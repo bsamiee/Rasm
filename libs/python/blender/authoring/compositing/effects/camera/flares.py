@@ -279,4 +279,4 @@ lens_flare: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["GhostColoring", "LensFlare", "LightRays", "SourceKind", "lens_flare", "light_rays"]
+__all__ = ["GhostColoring", "LensFlare", "LightRays", "LightSource", "SourceKind", "lens_flare", "light_rays"]

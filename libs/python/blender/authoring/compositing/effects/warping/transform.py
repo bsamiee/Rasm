@@ -217,4 +217,4 @@ transform: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Transform", "transform"]
+__all__ = ["CornerPin", "Perspective", "Transform", "transform"]

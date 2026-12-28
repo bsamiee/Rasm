@@ -270,4 +270,4 @@ def shader_rows(kinds: tuple[type[bpy.types.ShaderNode], ...]) -> tuple[tuple[st
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Preflight", "preflight"]
+__all__ = ["Preflight", "file_audit", "preflight"]

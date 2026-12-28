@@ -15,7 +15,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.records.faults import Reason
 from rasm.render.cameras.framing import framed
 from rasm.render.errors import RenderReason
-from rasm.render.execution.preflight import preflight
+from rasm.render.execution.preflight import file_audit, preflight
 from rasm.render.resolution.overscan import add_overscan, remove_overscan
 from rasm.testing.outcomes import refused, settled
 
@@ -102,3 +102,18 @@ def test_an_hdr_movie_takes_a_codec_and_a_depth_that_keep_its_range(scene: bpy.t
     settled(write(scene, {"display_settings.display_device": "Rec.2100-PQ", "render.image_settings": movie, "render.ffmpeg": {"format": "MPEG4", "encoder": "SOFTWARE", "codec": codec}}))
     assert scene.view_settings.is_hdr
     assert {fault.reason for fault in preflight(scene).swap().default_value(())} == faults
+
+
+def test_what_a_file_misses_is_named_at_once(scene: bpy.types.Scene, tmp_path: Path) -> None:
+    """A material slot, a group and a texture left empty and an image moved away each leave a render without them, unseen until it is done."""
+    settled(file_audit())
+    mesh, missing = bpy.data.meshes.new("Wall"), tmp_path / "moved.png"
+    mesh.materials.append(None)
+    scene.collection.objects.link(bpy.data.objects.new("Wall", mesh))
+    tree = bpy.data.materials.new("Plaster").node_tree
+    assert tree is not None
+    for kind in (bpy.types.ShaderNodeTexImage, bpy.types.ShaderNodeGroup):
+        tree.nodes.new(kind.__name__)
+    image = bpy.data.images.new("Plaster", width=2, height=2)
+    image.source, image.filepath = "FILE", str(missing)
+    assert {fault.member for fault in refused(file_audit(), Reason.ABSENT)} == {"0", "node_tree", "image", str(missing)}

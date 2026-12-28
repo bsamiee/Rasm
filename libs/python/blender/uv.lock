@@ -1849,7 +1849,7 @@ dependencies = [
     { name = "rasm-blender-review" },
     { name = "rasm-rasters" },
     { name = "rasm-render-jobs", extra = ["supervision"] },
-    { name = "rasm-testing", extra = ["arrays", "ocio"] },
+    { name = "rasm-testing", extra = ["ocio"] },
 ]
 
 [[package]]

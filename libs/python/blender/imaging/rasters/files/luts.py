@@ -2,19 +2,20 @@
 
 from collections.abc import Iterable, Mapping
 from enum import IntEnum
+from functools import partial
 from itertools import starmap
 import math
 import pathlib
 from typing import Self
 
-from expression import Error, NOTHING, Option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
 import numpy
 import PyOpenColorIO
 
 from rasm.rasters.color.lattices import Lattice
-from rasm.rasters.color.processors import called, processor
+from rasm.rasters.color.processors import called, converted, processor
 from rasm.rasters.files.buffers import Coding, Depth
 from rasm.rasters.files.images import ImageFile, read_file, write_codes
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -132,6 +133,10 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
         """Encodes every source under OCIO 2.5 before publishing each path atomically in mapping order."""
         context = PyOpenColorIO.Config() if config is None else config
 
+        def sampled(source: PyOpenColorIO.GroupTransform, lattice: Lattice) -> Outcome[PyOpenColorIO.GroupTransform]:
+            """Holds a source at the nodes of a spaced lattice, as the baker spreads channels that never mix evenly over the whole range."""
+            return Ok(source) if lattice.shaper.shaper.is_none() else lattice.samples().bind(lambda nodes: converted(context, source, nodes)).map(lattice.transform)
+
         def baked(source: PyOpenColorIO.Processor, lattice: Lattice) -> str:
             baking = PyOpenColorIO.Config()
             entry = PyOpenColorIO.ColorSpace(name="source")
@@ -151,7 +156,7 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
         def encoded(path: pathlib.Path, source: PyOpenColorIO.GroupTransform) -> Outcome[tuple[pathlib.Path, str]]:
             return (
                 self.lattice
-                .map(lambda lattice: processor(context, source).bind(lambda built: called(baked, path, built, lattice)))
+                .map(lambda lattice: sampled(source, lattice).bind(partial(processor, context)).bind(lambda built: called(baked, path, built, lattice)))
                 .default_with(lambda: called(source.write, path, formatName=self.format.name, config=context))
                 .map(lambda text: (path, text))
             )
