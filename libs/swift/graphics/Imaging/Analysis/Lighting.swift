@@ -61,5 +61,5 @@ extension imaging_lighting {
 }
 
 extension imaging_light {
-    public func lamp(seen view: shading_camera_view, albedo: Float = 0.18) -> Relighting_lamp { imaging_light_lamp(self, view.camera, albedo) }
+    public func lamp(seen view: shading_camera_view, albedo: Float = 0.18) -> metal_light { imaging_light_lamp(self, view.camera, albedo) }
 }
