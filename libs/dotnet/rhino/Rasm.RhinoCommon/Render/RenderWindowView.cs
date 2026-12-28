@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Events;
@@ -12,8 +11,6 @@ using Rhino.Render.DataSources;
 using Rhino.UI;
 using Rhino.UI.Controls;
 using Rhino.UI.Controls.DataSource;
-
-[assembly: InternalsVisibleTo(nameof(HostTypes))]
 
 namespace Rasm.RhinoCommon.Render;
 
