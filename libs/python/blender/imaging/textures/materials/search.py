@@ -202,15 +202,9 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
 # --- [LOOKS]
 
 
-class _Seen(msgspec.Struct, frozen=True):
-    appearance: Appearance
-    picture: str
-    extent: tuple[float, float]
-
-
 class _Looks(msgspec.Struct, frozen=True):
-    stages: Mapping[str, Mapping[str, _Seen]]
-    chains: Mapping[str, _Seen]
+    stages: Mapping[str, Mapping[str, Look]]
+    chains: Mapping[str, Look]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -218,15 +212,10 @@ class _Looks(msgspec.Struct, frozen=True):
 
 def _looks(path: Path, /) -> Outcome[Mapping[tuple[str, str], Look]]:
     """Reads the looks of presets by stage and name, and those of chains by name alone."""
-
-    def look(seen: _Seen, /) -> Look:
-        return Look(seen.appearance, path.with_suffix("") / seen.picture, seen.extent)
-
-    def named(held: _Looks, /) -> Mapping[tuple[str, str], Look]:
-        presets = {(stage, name): look(seen) for stage, group in held.stages.items() for name, seen in group.items()}
-        return presets | {(name, ""): look(seen) for name, seen in held.chains.items()}
-
-    return RecordFile(path=path, decoder=msgspec.json.Decoder(_Looks)).read().map(named)
+    folder = path.with_suffix("")
+    decoder = msgspec.json.Decoder(_Looks, dec_hook=lambda kind, name: kind(folder, name))
+    presets = RecordFile(path=path, decoder=decoder).read()
+    return presets.map(lambda held: {(stage, name): look for stage, group in (*held.stages.items(), *((name, {"": look}) for name, look in held.chains.items())) for name, look in group.items()})
 
 
 def _match(search: MaterialSearch, stages: Mapping[str, Stage], kinds: Mapping[int, AnswerKind], words: tuple[tuple[str, float], ...], held: ctypes.Structure, /) -> Match:
