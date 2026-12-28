@@ -13,7 +13,7 @@
     },
     "material_zoning": {
         "streaks": {
-            "source": "Strings of cobalt 0.3 to 1 mm wide that fold and run in bundles, read from five cast pieces 12 to 18 mm thick in the Wedgwood collection of the Victoria and Albert Museum. Their share follows the deep blue piece WE.18779-2014",
+            "source": "Chosen for a melt stirred with a little cobalt glass, its sheets 0.6 mm thick on average",
             "layers": {
                 "folds": [
                     { "name": "major", "amplitude": 0.012, "wavelength": 0.045, "hinge": 0.2, "persistence": 0.05, "roughness": 0.3, "octaves": 3 },
@@ -25,7 +25,7 @@
             },
             "content": { "grading": { "contrast": 4.0, "coherence": 0.4 }, "clouds": { "size": 0.02, "stretch": 4.0, "contrast": 1.6, "hurst": 0.5 } },
             "second": "cobalt_glass",
-            "share": 0.016
+            "share": 0.015
         }
     },
     "material_glass_forming": {
