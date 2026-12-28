@@ -415,7 +415,7 @@ auto shown_point(const Formed_rows formed, const device material_tables& tables,
 [[gnu::always_inline]] auto fiber_response(const metal_fiber optics, const thread Shading_point& at, const Passage passage) {
     const float4 color = at.texel.surface.base;
     const auto spread = Microfacets{at.texel.base_slope_covariance}.tensor(at.texel.frame);
-    const Fiber fiber{optics, Fiber::absorbing(color.rgb * color.a, optics.spread), at.patch.plane.across, at.texel.outward};
+    const Fiber fiber{optics, Fiber::absorbing(color.rgb * color.a, optics.spread), at.patch.plane.across, at.texel.outward, at.texel.surface.metamerism};
     return Scattering_response{viewed(fiber, with<&Passage::variance>(passage, passage.variance + spread))};
 }
 
@@ -553,15 +553,19 @@ struct Scene {
         return with<&material_path::radiance, &material_path::reflected>(path, float3(path.radiance) + kept.radiance, float3(path.reflected) + kept.mirrored);
     }
 
-    auto lit(const Ray ray, const thread Shading_point& at, const float opacity) const -> Seen_light {
+    auto lit(const Ray ray, const thread Shading_point& at, const uint part, const float opacity) const -> Seen_light {
         const bool opens = view->round == 0U;
         const auto shone = [&] {
             const uint before = view->round * material_shaded_lamps;
             const Environment sky{opens ? view->environment : with<&metal_environment::gain>(view->environment, float3(0.0F))};
             const Masked_room room{sky, Masks{view->masks, opens ? view->mask_count : 0U}, at.patch.point};
             const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view->light_count, before)}, at.patch.point};
-            const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
-            return surface.lit(around, -ray.direction, view->exterior_ior, view->white_luminance) * float3(opacity);
+            const auto strand = [&] { return fiber_response(tables->parts[part].fiber, at, at.texel.passage(-ray.direction, view->exterior_ior)).response.lit(around); };
+            const auto layers = [&] {
+                const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
+                return surface.lit(around, -ray.direction, view->exterior_ior, view->white_luminance);
+            };
+            return (at.is_strand() ? strand() : layers()) * float3(opacity);
         };
         const auto beyond = [&] {
             const float3 glare = lamps().balanced(ray.origin, ray.direction, float2(0.0F, INFINITY), INFINITY, 0.0F, true, [](const float) { return float3(1.0F); });
@@ -1224,7 +1228,7 @@ template <bool Traces>
         const Shading_point at = shown();
         const float covered = hit.missed() ? 0.0F : Traces ? 1.0F : at.texel.surface.opacity;
         const bool opens = view.round == 0U;
-        Gathered_light{picture, reflected}.gather(view.frame, opens, target, scene.lit(ray, at, covered), covered * float(opens));
+        Gathered_light{picture, reflected}.gather(view.frame, opens, target, scene.lit(ray, at, hit.part, covered), covered * float(opens));
     };
     !metal::is_null_texture(places) ? pointed() : metal::is_null_texture(picture) ? guided() : lit();
 }
