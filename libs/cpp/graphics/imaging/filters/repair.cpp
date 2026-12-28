@@ -55,12 +55,12 @@ auto carried(const Picture_repair& settings, const scheduling_request& request) 
         .and_then([&] { return within("height", request.height, 1.0, longest_side); })
         .and_then([&] { return within("picture", asks(imaging_repair_role_picture) ? 1.0 : 0.0, 1.0, 1.0); })
         .and_then([&] { return within("holes", asks(imaging_repair_role_holes) ? 1.0 : 0.0, 1.0, 1.0); })
-        .and_then([&] { return within("repair.black", double{settings.repair.black}, smallest, greatest); })
+        .and_then([&] { return within("repair.black", settings.repair.black, smallest, greatest); })
         .and_then([&] { return within("repair.donors", settings.repair.donors, 0.0, stated); })
-        .and_then([&] { return within("widest", double{settings.widest}, 0.0, longest_side); })
+        .and_then([&] { return within("widest", settings.widest, 0.0, longest_side); })
         .and_then([&] { return within("rounds", settings.rounds, 1.0, 8.0); })
         .and_then([&] { return within("search.radius", search.radius, 1.0, repair_most_radius); })
-        .and_then([&] { return within("search.along", double{std::hypot(search.along.x, search.along.y)}, settings.searches != 0U ? 0.999 : 0.0, 1.001); });
+        .and_then([&] { return within("search.along", std::hypot(search.along.x, search.along.y), settings.searches != 0U ? 0.999 : 0.0, 1.001); });
 }
 
 // --- [SPREAD]

@@ -37,10 +37,10 @@ auto carried(const imaging_deconvolution& settings, const scheduling_request& re
         .and_then([&] { return within("height", request.height, 1.0, longest_side); })
         .and_then([&] { return within("filter.width", filter.width, 1.0, imaging_deconvolution_most_taps); })
         .and_then([&] { return within("filter.height", filter.height, 1.0, imaging_deconvolution_most_taps); })
-        .and_then([&] { return within("filter.noise", double{filter.noise}, 1e-6, 1.0); })
-        .and_then([&] { return within("filter.smoothness", double{filter.smoothness}, 0.0, unbounded); })
-        .and_then([&] { return within("overshoot", double{settings.overshoot}, 0.0, double{std::numeric_limits<float>::max()}); })
-        .and_then([&] { return within("clipping", double{settings.clipping}, double{std::numeric_limits<float>::min()}, unbounded); })
+        .and_then([&] { return within("filter.noise", filter.noise, 1e-6, 1.0); })
+        .and_then([&] { return within("filter.smoothness", filter.smoothness, 0.0, unbounded); })
+        .and_then([&] { return within("overshoot", settings.overshoot, 0.0, double{std::numeric_limits<float>::max()}); })
+        .and_then([&] { return within("clipping", settings.clipping, double{std::numeric_limits<float>::min()}, unbounded); })
         .and_then([&] { return within("rounds", settings.rounds, 1.0, imaging_deconvolution_most_rounds); });
 }
 

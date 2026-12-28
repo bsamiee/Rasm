@@ -263,8 +263,8 @@ auto carried(std::string_view place, const Film_wear& wear) -> std::expected<voi
 }
 
 auto accepted(const Film_photograph& photograph, const scheduling_request& request, const Film_frame& frame) -> std::expected<void, scheduling_refusal> {
-    constexpr double least = std::numeric_limits<float>::min();
-    constexpr double most = std::numeric_limits<float>::max();
+    constexpr auto least = std::numeric_limits<float>::min();
+    constexpr auto most = std::numeric_limits<float>::max();
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     const bool prints = is_printed(photograph);
     return within("width", request.width, 1.0, widest)

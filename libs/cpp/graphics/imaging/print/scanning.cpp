@@ -32,7 +32,7 @@ constexpr auto unbounded = std::numeric_limits<double>::max();
 auto pictured(std::uint32_t columns, std::uint32_t rows, const packed_float2& size) -> std::expected<void, scheduling_refusal> {
     constexpr double longest_side = 16384.0;
     return within("columns", columns, 1.0, longest_side).and_then([&] { return within("rows", rows, 1.0, longest_side); }).and_then([&] {
-        return within("size", double{std::min(size.x, size.y)}, smallest, unbounded);
+        return within("size", std::min(size.x, size.y), smallest, unbounded);
     });
 }
 
@@ -49,9 +49,9 @@ auto densest(std::uint32_t columns, std::uint32_t rows, const packed_float2& siz
 auto planned(const Scanned_picture& scanned, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [scan, columns, rows] = scanned;
     return pictured(columns, rows, scan.size)
-        .and_then([&] { return within("scan.texel_size", double{scan.texel_size}, smallest, unbounded); })
-        .and_then([&] { return within("scan.gutter_reach", double{scan.gutter_reach}, scan.gutter > 0.0F ? smallest : 0.0, unbounded); })
-        .and_then([&] { return within("scan.white", double{scan.white}, double{scan.black} + smallest, unbounded); })
+        .and_then([&] { return within("scan.texel_size", scan.texel_size, smallest, unbounded); })
+        .and_then([&] { return within("scan.gutter_reach", scan.gutter_reach, scan.gutter > 0.0F ? smallest : 0.0, unbounded); })
+        .and_then([&] { return within("scan.white", scan.white, double{scan.black} + smallest, unbounded); })
         .transform([&] {
             Plan plan{request, imaging_scan_role_picture};
             const float widest = std::hypot(scan.texel_size, scan.focus * (scan.gutter + scan.lift));
@@ -63,8 +63,8 @@ auto planned(const Scanned_picture& scanned, const scheduling_request& request) 
 auto planned(const Photographed_page& photographed, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [photograph, columns, rows] = photographed;
     return pictured(columns, rows, photograph.size)
-        .and_then([&] { return within("photograph.distance", double{photograph.distance}, smallest, unbounded); })
-        .and_then([&] { return within("photograph.reach", double{photograph.reach}, photograph.rise > 0.0F ? smallest : 0.0, unbounded); })
+        .and_then([&] { return within("photograph.distance", photograph.distance, smallest, unbounded); })
+        .and_then([&] { return within("photograph.reach", photograph.reach, photograph.rise > 0.0F ? smallest : 0.0, unbounded); })
         .transform([&] {
             constexpr float grazing = 0.1F;
             Plan plan{request, imaging_scan_role_picture};

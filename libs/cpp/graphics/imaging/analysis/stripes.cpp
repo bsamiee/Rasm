@@ -27,10 +27,10 @@ using scheduling::within;
 auto carried(const Imaging_stripes& stripes, bool moves) -> std::expected<void, scheduling_refusal> {
     constexpr auto least = double{std::numeric_limits<float>::min()};
     constexpr auto most = double{std::numeric_limits<float>::max()};
-    return within("rows.spacing", double{stripes.rows.spacing}, 2.0, most)
-        .and_then([&] { return within("rows.pitch", double{stripes.rows.pitch}, least, most); })
-        .and_then([&] { return within("rows.middle", double{stripes.rows.middle}, least, 1.0); })
-        .and_then([&] { return within("rows.reach", double{stripes.rows.reach}, 1.0, most); })
+    return within("rows.spacing", stripes.rows.spacing, 2.0, most)
+        .and_then([&] { return within("rows.pitch", stripes.rows.pitch, least, most); })
+        .and_then([&] { return within("rows.middle", stripes.rows.middle, least, 1.0); })
+        .and_then([&] { return within("rows.reach", stripes.rows.reach, 1.0, most); })
         .and_then([&] { return moves ? within("motion.span", std::abs(double{stripes.motion.span}), least, most) : std::expected<void, scheduling_refusal>{}; });
 }
 

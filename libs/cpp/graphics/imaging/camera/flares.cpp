@@ -52,7 +52,7 @@ auto each_accepted(const Rows& rows, auto accept) -> std::expected<void, schedul
 auto accepted(const imaging_flare_scene& scene) -> std::expected<void, scheduling_refusal> {
     const auto element = [&](const imaging_flare_element& stated, std::uint32_t row) {
         return within("elements.copies", stated.copies, 1.0, imaging_flare_copy_limit, row).and_then([&] { return within("elements.spacing", stated.spacing, least, unbounded, row); }).and_then([&] {
-            return within("elements.colors", double{stated.colors.first} + double{stated.colors.count}, 0.0, static_cast<double>(scene.color_count), row);
+            return within("elements.colors", static_cast<double>(stated.colors.first) + static_cast<double>(stated.colors.count), 0.0, static_cast<double>(scene.color_count), row);
         });
     };
     const auto traced = [&](const Lens_prescription& glass, std::uint32_t) {
@@ -63,7 +63,7 @@ auto accepted(const imaging_flare_scene& scene) -> std::expected<void, schedulin
             .and_then([&] { return within("flare.lens.focus.sensor_height", focus.sensor_height, least, unbounded); });
     };
     return within("lamp_count", static_cast<double>(scene.lamp_count), 1.0, imaging_lamp_limit)
-        .and_then([&] { return within("flare.elements", scene.flare.elements, 0.0, scene.elements != nullptr ? imaging_flare_element_limit : 0.0); })
+        .and_then([&] { return within("flare.elements", scene.flare.elements, 0.0, scene.elements != nullptr ? static_cast<double>(imaging_flare_element_limit) : 0.0); })
         .and_then([&] {
             return each_accepted(listed(scene.lamps, scene.lamp_count), [](const imaging_lamp& lamp, std::uint32_t row) static { return within("lamps.radius", lamp.radius, 0.0, unbounded, row); });
         })
@@ -99,7 +99,8 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
             picture == Resource::none && depth == Resource::none ? Resource::none : plan.run({.function = "imaging_lamp_measure"}, strip, {.resources = {picture, depth}, .records = {lamps}});
         const auto reflections = scene.glass != nullptr ? reflections_of(plan, *scene.glass) : Resource::none;
         const auto elements = scene.flare.elements > 0U ? Record{elements_of(scene)} : Record{imaging_flare_element{}};
-        const auto colors = scene.color_count > 0U ? Record{listed(scene.colors, scene.color_count)} : Record{packed_float4{}};
+        const auto colors =
+            scene.color_count > 0U ? Record{listed(static_cast<const std::byte*>(static_cast<const void*>(scene.colors)), scene.color_count * sizeof(packed_float4))} : Record{packed_float4{}};
         const auto light = light_of(request);
         const auto lit = [&](Resource before, std::uint32_t lamp, const scheduling_resource& output) {
             return plan.run({.function = "imaging_flare_draw", .weight = work_of(scene)},

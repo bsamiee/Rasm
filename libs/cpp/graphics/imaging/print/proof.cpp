@@ -145,14 +145,14 @@ auto printable(std::span<const Print_plate> plates, float side) -> std::expected
         return held.and_then([&] { return within("plates.screen.lattice.columns", plate.screen.lattice.columns, plate.screen.ruling > 0.0F ? 1.0 : 0.0, double{screen_tile_side}, row); })
             .and_then([&] {
                 const float finest = longest_side / texels_per_row * plate.screen.lattice.aspect * inch / side;
-                return within("plates.screen.ruling", double{plate.screen.ruling}, 0.0, plate.screen.layout == screen_layout_form ? double{finest} : greatest, row);
+                return within("plates.screen.ruling", plate.screen.ruling, 0.0, plate.screen.layout == screen_layout_form ? double{finest} : greatest, row);
             })
             .and_then([&] { return within("plates.channel", plate.channel, 0.0, double{plate_limit_count - 1U}, row); });
     });
 }
 
 auto exposable(const Plate_setter* _Nullable setter) -> std::expected<void, scheduling_refusal> {
-    return within("setter", setter != nullptr ? 1.0 : 0.0, 1.0, 1.0).and_then([&] { return within("setter.resolution", double{setter->resolution}, smallest, greatest); }).and_then([&] {
+    return within("setter", setter != nullptr ? 1.0 : 0.0, 1.0, 1.0).and_then([&] { return within("setter.resolution", setter->resolution, smallest, greatest); }).and_then([&] {
         return within("setter.first_column", setter->first_column % 8U, 0.0, 0.0);
     });
 }
@@ -164,15 +164,15 @@ auto creased(const Shop& shop) -> std::expected<void, scheduling_refusal> {
             const auto row = static_cast<std::uint32_t>(index) + 1U;
             return held.and_then([&] { return within("rips.count", rip.count, 2.0, double{tearing_limit_points}, row); })
                 .and_then([&] { return within("rips.first", rip.first, 0.0, static_cast<double>(shop.sheet.point_count) - rip.count, row); })
-                .and_then([&] { return within("rips.straying", double{rip.straying}, smallest, greatest, row); });
+                .and_then([&] { return within("rips.straying", rip.straying, smallest, greatest, row); });
         });
     };
     return within("fold_count", shop.sheet.fold_count, 0.0, double{paper_limit_folds})
         .and_then([&] { return within("curl_count", shop.sheet.curl_count, 0.0, double{paper_limit_curls}); })
         .and_then([&] { return within("rip_count", shop.sheet.rip_count, 0.0, double{tearing_limit_rips}); })
         .and_then([&] { return within("fastener_count", shop.sheet.fastener_count, 0.0, double{tearing_limit_fasteners}); })
-        .and_then([&] { return within("sheet.size", double{std::min(shop.sheet.size.x, shop.sheet.size.y)}, smallest, greatest); })
-        .and_then([&] { return within("process.stock.density", double{shop.process.stock.density}, smallest, greatest); })
+        .and_then([&] { return within("sheet.size", std::min(shop.sheet.size.x, shop.sheet.size.y), smallest, greatest); })
+        .and_then([&] { return within("process.stock.density", shop.process.stock.density, smallest, greatest); })
         .and_then(drawn);
 }
 
@@ -189,7 +189,7 @@ auto carried(const Print_proof& proof, const scheduling_request& request, const 
         .and_then([&] { return within("columns", proof.columns, 1.0, double{longest_side}); })
         .and_then([&] { return within("rows", proof.rows, 1.0, double{longest_side}); })
         .and_then([&] { return within("rounds", proof.rounds, 1.0, 32.0); })
-        .and_then([&] { return within("process.size", double{std::min(proof.process.size.x, proof.process.size.y)}, smallest, greatest); })
+        .and_then([&] { return within("process.size", std::min(proof.process.size.x, proof.process.size.y), smallest, greatest); })
         .and_then([&] { return printable(shop.plates, std::max(proof.process.size.x, proof.process.size.y)); })
         .and_then([&] { return asks(request.wanted, print_role_bits) ? exposable(proof.setter) : accepted; });
 }
@@ -536,7 +536,7 @@ auto planned(const Print_proof& proof, const scheduling_request& request) -> std
     const auto accepted = std::expected<void, scheduling_refusal>{};
     return within("width", request.width, 1.0, double{longest_side})
         .and_then([&] { return within("height", request.height, 1.0, double{longest_side}); })
-        .and_then([&] { return within("process.texel_size", double{shop.process.texel_size}, smallest, greatest); })
+        .and_then([&] { return within("process.texel_size", shop.process.texel_size, smallest, greatest); })
         .and_then([&] { return creased(shop); })
         .and_then([&] { return bare ? accepted : carried(proof, request, shop); })
         .transform([&] { return bare ? laid_bare(shop, request) : printed(shop, request); });
