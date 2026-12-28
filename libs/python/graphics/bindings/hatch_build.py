@@ -52,16 +52,17 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
             held = (listing,) if listed else tuple(form.format(project) for project in projects for form in self.config["files"])
             build_data["artifacts"] = [(self._folder / file).as_posix() for file in (*held, *(Path(document).name for document in self.config.get("documents", ())))]
             return
-        documents = {str(root / "libs/cpp" / file): self._placed(Path(file).name) for file in self.config.get("documents", ())}
+        placed = {str(root / "libs/cpp" / file): self._placed(Path(file).name) for file in self.config.get("documents", ())}
         local = self.target_name == "wheel" and f"{sys.platform}-{platform.machine()}".lower() in platforms
         try:
-            written = self._written(root, projects, required=version == "standard" or not listed) if local or not listed else {}
-            placed = documents | (written or self._listed(root / "libs/cpp", listing))
+            if local or not listed:
+                placed |= self._written(root, projects, required=version == "standard" or not listed)
+            if listed and self._placed(listing) not in placed.values():
+                placed |= self._listed(root / "libs/cpp", listing)
         except (OSError, subprocess.CalledProcessError) as error:
             if version == "standard":
                 raise
             self.app.display_warning(f"This install holds no {listing}, so nothing that reads it works. {error}")
-            placed = documents
         if version == "standard":
             self.build_config.build_force_include.update(placed)
         else:
@@ -87,7 +88,7 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
                 return next(mac_platforms())
             case "linux", _:
                 versions = {(int(major), int(minor)) for file in files if file.suffix == ".so" for major, minor in re.findall(rb"GLIBC_(\d+)\.(\d+)", file.read_bytes())}
-                return "_".join(("manylinux", *map(str, max((2, 17), *versions)), platform.machine()))
+                return "_".join(("manylinux", *map(str, max(versions | {(2, 17)})), platform.machine()))
             case _:
                 return re.sub(r"\W", "_", sysconfig.get_platform())
 
@@ -96,13 +97,11 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
         preset, needed = self.config["configuration"], self.config.get("files", ({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so"), "{}.json"))
         build = root / ".artifacts" / "cmake" / (preset if isinstance(preset, str) else preset[sys.platform])
         names = {project: next((name for name in (project, f"{project}-processor") if all((build / project / form.format(name)).exists() for form in needed)), None) for project in projects}
-        if missing := [project for project, name in names.items() if name is None]:
-            if not required:
-                return {}
+        if required and (missing := [project for project, name in names.items() if name is None]):
             files = ", ".join(form.format(project) for project in missing for form in needed)
             raise FileNotFoundError(f"No build wrote all of {files}. Run {' and '.join(f'`nx build {project} -c {build.name}`' for project in missing)}")
         forms = (*needed, "{}.metallib", "{}.mtl4archive")
-        return {str(source): self._placed(form.format(project)) for project, name in names.items() for form in forms if (source := build / project / form.format(name)).exists()}
+        return {str(source): self._placed(form.format(project)) for project, name in names.items() if name is not None for form in forms if (source := build / project / form.format(name)).exists()}
 
     def _listed(self, include: Path, name: str, /) -> dict[str, str]:
         """Lists a library from its declarations, compiling no shader, and places the listing. The tools it runs load their own libraries, not those a wrapper put before the interpreter's."""

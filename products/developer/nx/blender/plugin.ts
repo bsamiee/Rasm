@@ -83,7 +83,7 @@ const plugin = Plugin({
             );
             const splitPack = runningPlatforms.length < supportedPlatforms.length;
             const extraSuites = suiteDirs(file);
-            const local = (dir: string) => workspaces.get(ownerOf(dir) ?? owner ?? '')?.localDependencies(dir) ?? [];
+            const local = (dir: string) => Array.fromNullishOr(ownerOf(dir) ?? owner).flatMap((workspace) => workspaces.get(workspace)?.localDependencies(dir) ?? []);
             const used = Array.dedupe([...closure, ...extraSuites.flatMap(local), ...Array.fromNullishOr(testSupport).flatMap(local)]);
             const settings = new Map(
                 yield* UvWorkspace.settings(
@@ -100,7 +100,7 @@ const plugin = Plugin({
             const environments = (dir: string, name: string) => resolveOutput(posix.join(context.cacheRoot, 'blender', 'environments', '{projectName}'), dir, name);
             const suiteTargets = ({ dir, name, workspace, dependsOn }: { readonly dir: string; readonly name: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']> }) =>
                 Array.fromNullishOr(testSupport).flatMap((support) => {
-                    const suiteDeps = Array.dedupe([...(workspaces.get(workspace)?.localDependencies(dir) ?? []), ...(workspaces.get(workspace)?.localDependencies(support) ?? [])]).filter((dependency) => dependency !== dir && dependency !== support && dependency !== root);
+                    const suiteDeps = Array.dedupe([...local(dir), ...local(support)]).filter((dependency) => dependency !== dir && dependency !== support && dependency !== root);
                     const native = UvWorkspace.nativeBuilds(
                         Array.dedupe([...closure, ...suiteDeps]).flatMap((dependency) => packageAt(dependency)?.builds ?? []),
                         targetName('build'),
@@ -110,7 +110,7 @@ const plugin = Plugin({
                         .filter(({ files }) => files > 0)
                         .map(({ group, files }) => {
                             const suitePackage = owners.get(dir)?.name;
-                            const sharedInputs = ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, ...[support, ...suiteDeps].flatMap(NxWorkspace.filesIn), ...lockInputs(workspace)];
+                            const sharedInputs = ['default', { dependentTasksOutputFiles: native.length > 0 ? '**/*' : ARCHIVE_OUTPUTS }, ...[support, ...suiteDeps].flatMap(NxWorkspace.filesIn), ...lockInputs(workspace)];
                             const sharedOptions = { manifest: file, workspace, testSupport: support, environmentPath: posix.join(environments(dir, name), group), ...(isProbe && { testDependencies: true }), ...Struct.pick(options, ['artifactsPath']), ...(suitePackage !== undefined && { suitePackage }) };
                             const description = `Runs Blender host ${SUITES[group]} against ${file} built by ${packTarget}`;
                             const target = { executor: executor('test-host'), dependsOn: [...dependsOn, ...native], inputs: sharedInputs };

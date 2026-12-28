@@ -15,7 +15,7 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.bindings.errors import NativeFailure, NativeReason
-from rasm.bindings.listing import NativeType
+from rasm.bindings.listing import installed, NativeType
 from rasm.bindings.metal import Queue
 from rasm.bindings.values import Records
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -82,7 +82,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
         Returns:
             Library, or a fault for a missing or unreadable file, a function it lacks, a listing of another build or a device it cannot run on.
         """
-        base = cls.shipped if path is None else path
+        base = installed(cls.shipped.with_suffix(".json")).with_suffix("") if path is None else path
 
         def beside(form: str, /) -> Path:
             return base.with_name(form.format(base.name))
