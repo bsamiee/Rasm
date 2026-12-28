@@ -72,14 +72,12 @@ internal sealed record WorkspaceView {
     public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
     public WaveformSignal Waveform { get; init; } = WaveformSignal.Luma;
     public Option<WaveformCell> ScopeColumn { get; init; }
-    public HashSet<Key> Visible { get; init; }
     public Option<Guid> Entry { get; init; }
     internal Option<(Guid Entry, int Frame)> CameraFrame { get; init; }
     internal CameraLoop CameraLoop { get; init; }
     internal double CameraSpeed { get; init; } = 1d;
     internal bool CameraFields { get; init; } = true;
     internal Option<(Guid Entry, bool Target)> PlanPath { get; init; }
-
     internal Option<CameraPlayback> CameraPlayback { get; init; }
     public int Moment { get; init; }
     internal HashMap<int, KeptGeneration> PinnedPrints { get; init; }

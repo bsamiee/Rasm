@@ -107,8 +107,8 @@ internal sealed class RemoteInterpreter(
 
     protected internal override Fin<Execution<Seq<SchemaStep>>> Reconcile(SchemaMode mode) => Value(new Command.Reconcile(mode));
 
-    protected internal override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention)
-        => Value(new Command.Maintain(mode, retention));
+    protected internal override Fin<Execution<Seq<MaintenanceStep>>> Maintain(Maintenance policy, bool inspect)
+        => Value(new Command.Maintain(policy, inspect));
 
     // --- [EVENTS]
 

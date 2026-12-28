@@ -38,7 +38,7 @@ public sealed record StorageFailure(WriteDisposition Disposition, object? Eviden
         => error.CausalChain().OfType<StorageFailure>().Any(failure => failure.Disposition == disposition);
 }
 
-public sealed record RetryAfter(object? Subject, NodaTime.Duration Delay) {
+internal sealed record RetryAfter(object? Subject, NodaTime.Duration Delay) {
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Subject} (retry after {Delay.TotalMilliseconds:F0}ms)");
 }
 

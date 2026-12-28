@@ -117,7 +117,7 @@ public sealed class SearchTests(PostgresCluster cluster) {
             SELECT i, ARRAY[cos(i), sin(i)]::vector FROM generate_series(1, 8000) i;
             """);
         _ = await load.ExecuteNonQueryAsync(token);
-        Seq<MaintenanceStep> findings = await store.Run(Maintenance.Run(MaintenanceMode.Inspect, new Retention())).RunAsync(token);
+        Seq<MaintenanceStep> findings = await store.Run(new Maintenance().Run(inspect: true)).RunAsync(token);
         Assert.Contains(findings.OfType<MaintenanceStep.Finding>(), static finding => finding.Subject is "points" && finding.Remedy.IsSome);
         _ = await store.Run(SearchIndex.Rebuild<Point>()).RunAsync(token);
         await using NpgsqlCommand lists = db.CreateCommand("""

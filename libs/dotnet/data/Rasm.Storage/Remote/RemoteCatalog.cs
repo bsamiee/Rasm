@@ -155,7 +155,7 @@ public sealed class RemoteCatalog {
             Command.RemoveValue remove => KeyValue.Remove(remove.Keyspace, remove.Key, remove.When).Map<Reply>(static removed => new Reply.Flag(removed)),
             Command.ScanValues scan => KeyValue.Scan(scan.Keyspace, Some(scan.Page)).Map<Reply>(static keys => new Reply.Strings(keys)),
             Command.Reconcile reconcile => StoreSchema.Reconcile(reconcile.Mode).Map<Reply>(static steps => new Reply.SchemaSteps(steps)),
-            Command.Maintain maintain => Maintenance.Run(maintain.Mode, maintain.Retention).Map<Reply>(static steps => new Reply.MaintenanceSteps(steps)),
+            Command.Maintain maintain => maintain.Policy.Run(maintain.Inspect).Map<Reply>(static steps => new Reply.MaintenanceSteps(steps)),
             Command.Enqueue enqueue => Work.Enqueue(enqueue.Queue, enqueue.Partition, enqueue.Data, enqueue.MaxAttempts, enqueue.Priority, enqueue.Delay, enqueue.Dedupe)
                 .Map<Reply>(static work => new Reply.Work(work)),
             Command.Lease lease => Work.Lease<Reply>(lease.Queue, lease.Worker, lease.Duration, lease.Count, lease.Partition, lease.MaxActive,

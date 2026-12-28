@@ -262,10 +262,10 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             ? Session(SqlAccess.Direct, (db, at) => schema.Reconcile(Sources, db, at, mode))
             : Locked((db, at) => schema.Reconcile(Sources, db, at, mode)));
 
-    protected override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention)
-        => from upkeep in PostgresMaintenance.Run(Sources, mode, retention, (access, read) => Opened(access, None, read))
+    protected override Fin<Execution<Seq<MaintenanceStep>>> Maintain(Maintenance policy, bool inspect)
+        => from upkeep in PostgresMaintenance.Run(Sources, policy, inspect, (access, read) => Opened(access, None, read))
            from plan in Locked((db, at) =>
-               from cleared in Cleared<NpgsqlTid>(db, at, mode, retention)
+               from cleared in Cleared<NpgsqlTid>(db, at, policy, inspect)
                from changes in upkeep(db, at)
                select cleared + changes)
            select Execution.Direct(plan.Run() | @catch(

@@ -20,11 +20,6 @@ public enum SchemaMode {
     ApplyAllowRebuild,
 }
 
-public enum MaintenanceMode {
-    Inspect,
-    Apply,
-}
-
 public enum IndexKind {
     BTree,
     Unique,
@@ -146,7 +141,20 @@ public closed record SchemaStep(string ObjectName) {
     public sealed record Hazard(string ObjectName, string Reason) : SchemaStep(ObjectName);
 }
 
-public sealed record Retention(Option<NodaTime.Duration> FinishedWork = default, Option<NodaTime.Duration> SilentSubscribers = default);
+[Description("Clears what has expired, mends the indexes and reports what a person has to look at. Work and subscribers stay unless a time is given for them")]
+public sealed record Maintenance(Option<NodaTime.Duration> FinishedWork = default, Option<NodaTime.Duration> SilentSubscribers = default) {
+    [Description("Inspecting lists what a run would do, and changes nothing")]
+    public Operation<Seq<MaintenanceStep>> Run(bool inspect = false)
+        => new(Replay.Idempotent, (target, scope, _) => (
+                Fault.Unless(scope.IsNone, StorageReason.Unsupported, (Maintenance: this, Scope: scope)),
+                Fault.Unless(
+                    FinishedWork.ForAll(static span => span >= NodaTime.Duration.Zero) && SilentSubscribers.ForAll(static span => span >= NodaTime.Duration.Zero),
+                    StorageReason.Invalid,
+                    this))
+            .Apply(static (_, _) => unit)
+            .As()
+            .Bind(_ => target.Maintain(this, inspect)));
+}
 
 [TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MaintenanceStep(string Subject) {
@@ -417,16 +425,4 @@ public static class SchemaSpec {
             columns.Map(static pair => (pair.From, To: pair.To.MemberName)),
             onDelete,
             period.Map(static pair => (pair.From, To: pair.To.MemberName)));
-}
-
-public static class Maintenance {
-    public static Operation<Seq<MaintenanceStep>> Run(MaintenanceMode mode, Retention retention)
-        => new(Replay.Idempotent, (target, scope, _) => Fault
-            .Unless(scope.IsNone, StorageReason.Unsupported, (Mode: mode, Scope: scope))
-            .Bind(_ => Fault.Unless(
-                retention.FinishedWork.ForAll(static span => span >= NodaTime.Duration.Zero)
-                    && retention.SilentSubscribers.ForAll(static span => span >= NodaTime.Duration.Zero),
-                StorageReason.Invalid,
-                retention))
-            .Bind(_ => target.Maintain(mode, retention)));
 }

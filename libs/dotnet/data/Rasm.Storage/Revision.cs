@@ -115,9 +115,5 @@ public closed record Precondition {
         => Fault.Unless(!when.Exists(static condition => condition is Absent), StorageReason.Invalid, when).Bind(_ => Revisioned(when));
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
-public closed record WriteOutcome<T>(T Value) {
-    public sealed record Created(T Value) : WriteOutcome<T>(Value);
-
-    public sealed record Deduplicated(T Value) : WriteOutcome<T>(Value);
-}
+[Description("What a write left in the store. Deduplicated says that it stood there before")]
+public sealed record WriteOutcome<T>(T Value, bool Deduplicated = false);

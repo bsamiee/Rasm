@@ -44,7 +44,7 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
         }
 
         await using Store store = await database.Open(Now).RunAsync(token);
-        Seq<MaintenanceStep> findings = await store.Run(Maintenance.Run(MaintenanceMode.Inspect, new Retention())).RunAsync(token);
+        Seq<MaintenanceStep> findings = await store.Run(new Maintenance().Run(inspect: true)).RunAsync(token);
         Assert.Contains(findings, static step => step is MaintenanceStep.Finding { Subject: "words", Remedy.IsSome: true });
         SearchRequest oak = new(SearchQuery.Parse("oak").ThrowIfFail());
         Assert.Empty(await store.Run(SearchIndex.Query<Sheet>(oak, 2)).RunAsync(token));

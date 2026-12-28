@@ -149,14 +149,14 @@ public abstract class QueueTests {
         WriteOutcome<Guid> first = await store.Run(enqueue).RunAsync(token);
         Lease<int, int> lease = Assert.Single(await store.Run(Work.Lease("pay", Worker, Minute, Number, Number)).RunAsync(token));
         _ = await store.Run(lease.Finish(WorkOutcome.Complete)).RunAsync(token);
-        Retention retention = new(FinishedWork: NodaTime.Duration.FromSeconds(1));
+        Maintenance maintenance = new(FinishedWork: NodaTime.Duration.FromSeconds(1));
         Clock.Advance(TimeSpan.FromSeconds(59));
-        _ = await store.Run(Maintenance.Run(MaintenanceMode.Apply, retention)).RunAsync(token);
+        _ = await store.Run(maintenance.Run()).RunAsync(token);
         Assert.Equal(new WriteOutcome<Guid>.Deduplicated(first.Value), await store.Run(enqueue).RunAsync(token));
         Clock.Advance(TimeSpan.FromSeconds(1));
-        _ = await store.Run(Maintenance.Run(MaintenanceMode.Inspect, retention)).RunAsync(token);
+        _ = await store.Run(maintenance.Run(inspect: true)).RunAsync(token);
         Assert.Equal(WorkStatus.Completed, Assert.Single(await store.Run(Work.Inspect("pay", Number, Number)).RunAsync(token)).Status);
-        _ = await store.Run(Maintenance.Run(MaintenanceMode.Apply, retention)).RunAsync(token);
+        _ = await store.Run(maintenance.Run()).RunAsync(token);
         Assert.Empty(await store.Run(Work.Inspect("pay", Number, Number)).RunAsync(token));
         Assert.NotEqual(first.Value, (await store.Run(enqueue).RunAsync(token)).Value);
     }

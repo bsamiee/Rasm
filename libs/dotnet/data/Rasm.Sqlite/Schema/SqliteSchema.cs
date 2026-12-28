@@ -293,13 +293,13 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
 
     // --- [MAINTENANCE]
 
-    internal IO<Seq<MaintenanceStep>> Merged(DataConnection db, MaintenanceMode mode) {
+    internal IO<Seq<MaintenanceStep>> Merged(DataConnection db, bool inspect) {
         return toSeq(Tables.Values).Choose(static table => table.Lexical).ChooseM(Merge);
 
         IO<Option<MaintenanceStep>> Merge(SqliteLexical lexical)
             => from segments in IO.liftAsync(env => db.ExecuteAsync<long>($"SELECT count(DISTINCT segid) FROM {$"{lexical.Name}_idx".Quoted()}", env.Token))
                from merged in when(
-                   segments > 1 && mode is MaintenanceMode.Apply,
+                   segments > 1 && !inspect,
                    IO.liftAsync(env => db.FTS5OptimizeAsync(lexical.Rows(db), env.Token).ToUnit()))
                select segments > 1 ? Some<MaintenanceStep>(new MaintenanceStep.Rebuilt(lexical.Name)) : None;
     }

@@ -215,7 +215,7 @@ internal sealed class FolderInterpreter : StoreInterpreter {
 
     protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where) => _queues.Inspect(queue, where);
 
-    protected internal override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention) => _queues.Maintain(mode, retention);
+    protected internal override Fin<Execution<Seq<MaintenanceStep>>> Maintain(Maintenance policy, bool inspect) => _queues.Maintain(policy, inspect);
 
     // --- [NOTICES]
 

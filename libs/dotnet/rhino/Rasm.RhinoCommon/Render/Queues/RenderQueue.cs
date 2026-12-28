@@ -141,7 +141,7 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     public IO<Unit> Clear(NodaTime.Duration keep = default)
         => from before in Use(store => store.Run(Work.Inspect(Name, Codec, Codec)))
-           from cleared in Use(store => store.Run(Maintenance.Run(MaintenanceMode.Apply, new Retention(FinishedWork: keep))))
+           from cleared in Use(store => store.Run(new Maintenance(FinishedWork: keep).Run()))
            from after in Use(store => store.Run(Work.Inspect(Name, Codec, Codec)))
            let left = toHashSet(after.Map(static item => item.Id))
            let models = Submissions(after)

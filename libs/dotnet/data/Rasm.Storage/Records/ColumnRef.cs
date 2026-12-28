@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
 using LinqToDB;
@@ -145,12 +146,12 @@ public sealed record ColumnRef<T> where T : class {
             ? Expression.MakeBinary(kind, Expression.Call(ColumnRef.s_ordinal, access, constant), Expression.Constant(0))
             : Expression.MakeBinary(kind, access, constant);
 
-    internal Fin<(Expression Equal, Expression After)> Seek(ParameterExpression row, ColumnDescriptor column, SortOrder order, FilterValue value, MappingSchema mapping)
+    internal Fin<(Expression Equal, Expression After)> Seek(ParameterExpression row, ColumnDescriptor column, ListSortDirection order, FilterValue value, MappingSchema mapping)
         => Operands(row, column, value, mapping, (access, bound) => (
             StoreMapping.Equal(access, bound),
             order switch {
-                SortOrder.Ascending => StoreMapping.GreaterThan(access, bound),
-                SortOrder.Descending => StoreMapping.LessThan(access, bound),
+                ListSortDirection.Ascending => StoreMapping.GreaterThan(access, bound),
+                ListSortDirection.Descending => StoreMapping.LessThan(access, bound),
             }));
 
     private Fin<TResult> Operands<TResult>(ParameterExpression row, ColumnDescriptor? column, FilterValue value, MappingSchema mapping,

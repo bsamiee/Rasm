@@ -106,7 +106,7 @@ public sealed class WorkerTests(PostgresCluster cluster) {
         await cancel.CancelAsync();
         _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(token));
         WriteOutcome<Guid> retry = await store.Run(enqueue).RunAsync(token);
-        _ = Assert.IsType<WriteOutcome<Guid>.Created>(retry);
+        Assert.False(retry.Deduplicated);
         Assert.NotEqual(await written.Task.WaitAsync(token), retry.Value);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand rows = db.CreateCommand("SELECT count(*) FROM store.work");
