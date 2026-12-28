@@ -52,7 +52,7 @@ class WhiteBalance(CompositorRecord, frozen=True, kw_only=True):
 
 
 def sample_white(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
-    """Take the light in the picture from an area that should be white or gray."""
+    """Take the light in the picture from a spot that should be white or gray."""
     return (
         Samples
         .of(PyOpenColorIO.GetCurrentConfig(), file.rgba(), working=file.colorspace)
@@ -61,7 +61,7 @@ def sample_white(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCom
                 samples
                 .mean()
                 .bind(lambda mean: WhitePoint.of(samples.basis @ mean))
-                .to_result_with(partial(Fault.of, Reason.OUTSIDE, white_balance.title, entry.name, member="an area lit by a white light"))
+                .to_result_with(partial(Fault.of, Reason.OUTSIDE, white_balance.title, entry.name, member="a spot that looks white or gray under its light"))
             )
         )
         .bind(lambda white: white_balance.revised(addon, scene, entry, lambda held: Ok(msgspec.structs.replace(held, source=White(temperature=white.temperature, tint=white.tint)))))
@@ -76,7 +76,7 @@ white_balance: Final = CompositorEffect(
     pointwise=True,
     synonyms=("white balance", "kelvin", "temperature", "tint", "warmth", "cool", "chromatic adaptation", "bradford"),
     main=(WhiteBalance.source, White.temperature),
-    registers=(READ.measuring(sample_white, icon="EYEDROPPER"),),
+    registers=(READ.picking(sample_white),),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

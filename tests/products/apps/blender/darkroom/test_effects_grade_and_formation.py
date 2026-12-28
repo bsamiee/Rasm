@@ -3,10 +3,10 @@
 from collections.abc import Callable, Mapping
 import math
 from pathlib import Path
-from types import ModuleType
 
 import bpy
 from expression import NOTHING
+import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
@@ -21,6 +21,7 @@ from rasm.compositing.effects.records import Stage
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.blending import blended
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.controls.curves import CurvePoints
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import Reason
@@ -231,50 +232,41 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
         settled(offered.removed(addon, camera_scene, lookup_entry.name))
 
 
-@pytest.mark.parametrize(
-    "hue, build_invalid",
-    [
-        pytest.param(False, lambda mod, base: ((mod.Knot(x=0.0, y=0.0),), *base[1:]), id="rgb-single-knot"),
-        pytest.param(False, lambda mod, base: ((mod.Knot(x=0.0, y=0.0), mod.Knot(x=0.0, y=1.0)), *base[1:]), id="rgb-duplicate-x"),
-        pytest.param(False, lambda _mod, base: base[:3], id="rgb-missing-channel"),
-        pytest.param(True, lambda mod, base: ((mod.Knot(x=0.0, y=0.0), mod.Knot(x=2.0, y=0.5)), *base[1:]), id="hue-out-of-bounds-x"),
-    ],
-)
-def test_curves_and_hue_curves_reject_invalid_knots(extension: Extension, build_invalid: Callable[[ModuleType, tuple[object, ...]], tuple[object, ...]], *, hue: bool) -> None:
-    """`Curves` and `HueCurves` reject invalid knot counts, duplicate X coordinates, missing channels, and out-of-range X bounds."""
-    curves_mod = extension.module("effects.grade.curves")
-    cls = curves_mod.hue_curves.record if hue else curves_mod.curves.record
-    with pytest.raises(ValueError, match="curves required"):
-        cls(curves=build_invalid(curves_mod, cls().curves))
-
-
-def test_curves_and_hue_curves_match_ocio_spline_grades(
+def test_curves_bend_the_values_of_the_grading_space(
     extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
-    """`Curves` and `HueCurves` match `GradingRGBCurveTransform` and `GradingHueCurveTransform` in the compositor."""
-    curves_mod = extension.module("effects.grade.curves")
-    knot = curves_mod.Knot
-    base_rgb, base_hue = curves_mod.curves.record(), curves_mod.hue_curves.record()
-
-    lifted_master = (knot(x=-7.0, y=-7.0), knot(x=0.0, y=0.6), knot(x=7.0, y=7.0))
-    rgb_record = curves_mod.curves.record(curves=(*base_rgb.curves[:3], lifted_master))
-    rgb_entry = place_effect(camera_scene, curves_mod.curves, record=rgb_record)
+    """The master curve acts on every channel in the color timing space, and the red curve on red alone."""
+    curves_mod, points = extension.module("effects.grade.curves"), extension.vendored(CurvePoints)
+    straight, lifted, lowered = ((0.0, 0.0), (1.0, 1.0)), ((0.0, 0.0), (0.4, 0.5), (1.0, 1.0)), ((0.0, 0.0), (0.5, 0.4), (1.0, 1.0))
+    record = curves_mod.Curves(curves=points(maps=(lowered, straight, straight, lifted), clip=(0.0, 0.0, 1.0, 1.0), tone="STANDARD"))
     plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.3, 0.6, 1.0)), dtype=numpy.float32), (4, 1, 1))
-    rgb_out = sampler((rgb_entry,), plane)
-    master = PyOpenColorIO.GradingBSplineCurve([-7.0, -7.0, 0.0, 0.6, 7.0, 7.0])
-    rgb = PyOpenColorIO.GradingRGBCurveTransform(values=PyOpenColorIO.GradingRGBCurve(master=master), style=PyOpenColorIO.GRADING_LIN)
-    expected_rgb = ocio_rgb(ocio_config, rgb, plane[0, :, :3])
-    assert_pixels_close(rgb_out[0, :, :3], expected_rgb, rtol=1e-2, atol=5e-3, label="curves-vs-ocio")
+    out = sampler((place_effect(camera_scene, curves_mod.curves, record=record),), plane)
 
-    boosted_sat = (knot(x=0.0, y=1.4), knot(x=0.5, y=0.7), knot(x=1.0, y=1.4))
-    hue_record = curves_mod.hue_curves.record(curves=(base_hue.curves[0], boosted_sat, *base_hue.curves[2:]))
-    hue_entry = place_effect(camera_scene, curves_mod.hue_curves, record=hue_record)
-    hue_out = sampler((hue_entry,), plane)
-    hue_values = PyOpenColorIO.GradingHueCurve(PyOpenColorIO.GRADING_LIN)
-    hue_values.hue_sat = PyOpenColorIO.GradingBSplineCurve([0.0, 1.4, 0.5, 0.7, 1.0, 1.4], PyOpenColorIO.HUE_SAT)
-    hue = PyOpenColorIO.GradingHueCurveTransform(values=hue_values, style=PyOpenColorIO.GRADING_LIN)
-    expected_hue = ocio_rgb(ocio_config, hue, plane[0, :, :3])
-    assert_pixels_close(hue_out[0, :, :3], expected_hue, rtol=2e-2, atol=8e-3, label="hue-curves-vs-ocio")
+    linear, timing = PyOpenColorIO.ROLE_SCENE_LINEAR, PyOpenColorIO.ROLE_COLOR_TIMING
+    codes = numpy.interp(ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=linear, dst=timing), plane[0, :, :3]), *numpy.transpose(lifted)).astype(numpy.float32)
+    codes[:, 0] = numpy.interp(codes[:, 0], *numpy.transpose(lowered))
+    expected = ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=timing, dst=linear), codes)
+    assert_pixels_close(out[0, :, :3], expected, rtol=2e-2, atol=5e-3, label="curves-in-grading-space")
+
+
+def test_hue_curves_change_the_hue_they_name_and_close_at_red(extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
+    """Untouched curves keep the picture. Lowering saturation at green grays green alone. Ends at different heights leave no step across red."""
+    curves_mod = extension.module("effects.grade.curves")
+    plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.5, 0.1, 0.1, 1.0), (0.1, 0.5, 0.1, 1.0), (0.1, 0.1, 0.5, 1.0)), dtype=numpy.float32), (4, 1, 1))
+    assert_pixels_close(sampler((place_effect(camera_scene, curves_mod.hue_curves),), plane)[0, :, :3], plane[0, :, :3], rtol=0.0, atol=5e-3, label="hue-curves-neutral")
+
+    def drawn(heights: tuple[float, ...]) -> object:
+        return msgspec.structs.replace(curves_mod.HUE_CURVE, maps=(tuple((index / 6.0, height) for index, height in enumerate(heights)),), handle="VECTOR")
+
+    gray_green = curves_mod.HueCurves(hue_vs_saturation=drawn((0.5, 0.5, 0.0, 0.5, 0.5, 0.5, 0.5)))
+    out = sampler((place_effect(camera_scene, curves_mod.hue_curves, record=gray_green),), plane)[0]
+    assert float(numpy.ptp(out[2, :3])) < 0.02
+    assert_pixels_close(out[(0, 1, 3), :3], plane[0, (0, 1, 3), :3], rtol=0.0, atol=5e-3, label="hue-curves-elsewhere")
+
+    beside_red = numpy.tile(numpy.asarray(((0.5, 0.1005, 0.1, 1.0), (0.5, 0.1, 0.1005, 1.0)), dtype=numpy.float32), (4, 1, 1))
+    uneven = curves_mod.HueCurves(hue_vs_luminance=drawn((0.9, 0.5, 0.5, 0.5, 0.5, 0.5, 0.2)))
+    first, second = sampler((place_effect(camera_scene, curves_mod.hue_curves, record=uneven),), beside_red)[0, :, 0]
+    assert float(first) == pytest.approx(float(second), rel=0.02)
 
 
 # --- [FORMATION]

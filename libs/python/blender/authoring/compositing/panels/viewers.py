@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
-from functools import cached_property, partial, update_wrapper
+from functools import cached_property, partial, update_wrapper, wraps
 from typing import Annotated, ClassVar, Final, Protocol, TYPE_CHECKING
 
 import bpy
@@ -10,7 +10,6 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block
 import msgspec
 import PyOpenColorIO
-from rasm.rasters.frames import Rectangle
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
@@ -28,9 +27,11 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Condition, JobRunning
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.datablocks.rna.writes import written
+from rasm.editors.image_editor.quads import PickPoint, rectangle_picker
 from rasm.editors.image_editor.viewers import RENDER_VIEWER, shown_image
 from rasm.editors.layout.buttons import operator_button
 from rasm.editors.layout.rows import RowDraw
+from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.screens.arrangements import EditorState
 from rasm.nodes.graphs.topology import End, INPUTS, OUTPUTS
@@ -41,6 +42,7 @@ from rasm.nodes.trees.ownership import OwnedNodes
 from rasm.rasters.color.processors import called
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
+from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.capture.color_origins import entering_space
@@ -67,6 +69,12 @@ class ViewTarget(Named):
 
     node: Annotated[str, bpy.props.StringProperty(name="Node", description="Group node key holding the output", default=INPUTS)]
     socket: Annotated[str, bpy.props.StringProperty(name="Socket", description="Output socket key", default=COLOR_INPUT.key)]
+
+
+class PickedSpot(PickPoint, Named):
+    """Entry, and the spot of the shown render that sets it."""
+
+    radius: Annotated[int, bpy.props.IntProperty(name="Sample Radius", description="Pixels sampled each side of pick", min=0, max=3, default=2)]
 
 
 class PendingRead(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -158,7 +166,16 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
             form=Named, run=update_wrapper(partial(self.measured, measure, native=native), measure), options=frozenset(), icon=icon, condition=running if condition is None else running & condition
         )
 
-    def measured(self, measure: Measure, call: Call[Named], *, native: bool = False) -> Outcome[OperatorResult]:
+    def picking(self, measure: Measure, /) -> Operator[PickedSpot]:
+        """Builds the command measuring the spot clicked on in the shown render, as it enters the named entry."""
+
+        @wraps(measure)
+        def picked(call: Call[PickedSpot], box: Rect) -> Outcome[OperatorResult]:
+            return self.measured(measure, call, region=Some(Rectangle(left=box.x, bottom=box.y, right=box.right, top=box.top)))
+
+        return msgspec.structs.replace(rectangle_picker("EYEDROPPER", PickedSpot, picked), icon="EYEDROPPER", options=frozenset())
+
+    def measured(self, measure: Measure, call: Call[Named], *, native: bool = False, region: Option[Rectangle] = NOTHING) -> Outcome[OperatorResult]:
         """Views the named entry's input, the completed frame read by the measure."""
         title = bpy.path.display_name(measure.__name__)
 
@@ -172,7 +189,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
                     option
                     .of_optional(scene.compositor_effects.get(call.properties.name))
                     .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=call.properties.name))
-                    .bind(lambda entry: self.entering(call.addon, scene, entry, consumed, native=native))
+                    .bind(lambda entry: self.entering(call.addon, scene, entry, consumed, region, native=native))
                 )
             )
             .map(lambda _: Finished())
