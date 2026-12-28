@@ -282,18 +282,27 @@ public closed record ObjectTarget {
         => this switch {
             All query => IO.lift(() => query.ActiveInViewport.Traverse(view => InDocument(doc, view)).As()
                 .Map(active => direct is not null && active.IsNone && query.LayerIndices.IsNone
-                    && query.Settings is [{ ClassTypeFilter: null, IncludeGrips: false, IncludePhantoms: false } settings]
+                    && query.Settings is [{ ClassTypeFilter: null, IncludeGrips: false, IncludePhantoms: false, IdefObjects: false } settings]
                     ? direct(doc.Objects, settings)
-                    : project(Candidates(doc.Objects, query, active)))),
+                    : project(Candidates(doc, query, active)))),
             Selected query => IO.lift(() => project(Candidates(doc.Objects, query))),
-            Bounded query => IO.lift(() => project(doc.Objects.GetObjectList(query.Settings).OfType<RhinoObject>().Where(query.Includes))),
+            Bounded query => IO.lift(() => project(Scanned(doc, query.Settings).Where(query.Includes))),
             _ => In(doc).Map(rows => project(rows)),
         };
 
-    private static IEnumerable<RhinoObject> Candidates(ObjectTable table, All query, Option<RhinoViewport> active) {
+    private static IEnumerable<RhinoObject> Scanned(RhinoDoc doc, ObjectEnumeratorSettings settings) {
+        IEnumerable<RhinoObject> found = doc.Objects.GetObjectList(settings).OfType<RhinoObject>();
+        return settings is { IdefObjects: true, DeletedObjects: false }
+            ? Held(Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Bind(static definition => Conversions.Rows(definition.GetObjectIds())).ToFrozenSet())
+            : found;
+
+        IEnumerable<RhinoObject> Held(FrozenSet<Guid> members) => found.Where(row => !row.IsInstanceDefinitionGeometry || members.Contains(row.Id));
+    }
+
+    private static IEnumerable<RhinoObject> Candidates(RhinoDoc doc, All query, Option<RhinoViewport> active) {
         IEnumerable<RhinoObject> Matches() => query.Settings switch {
-            [ObjectEnumeratorSettings settings] => table.GetObjectList(settings).OfType<RhinoObject>(),
-            var filters => filters.AsEnumerable().SelectMany(table.GetObjectList).OfType<RhinoObject>().DistinctBy(static row => row.RuntimeSerialNumber),
+            [ObjectEnumeratorSettings settings] => Scanned(doc, settings),
+            var filters => filters.AsEnumerable().SelectMany(settings => Scanned(doc, settings)).DistinctBy(static row => row.RuntimeSerialNumber),
         };
         IEnumerable<RhinoObject> onLayers = query.LayerIndices.Match(
             Some: layers => layers.ToFrozenSet() is { Count: > 0 } allowed ? Matches().Where(row => allowed.Contains(row.Attributes.LayerIndex)) : [],
