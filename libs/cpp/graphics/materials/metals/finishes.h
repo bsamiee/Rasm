@@ -24,7 +24,7 @@ typedef struct material_pass {
         USUAL(0.0F, 0.8F);
     float etch PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the grain relief the pass leaves open, 0 smearing the grains under");
 #ifdef __METAL_VERSION__
-    auto over(const struct Worked_face met, const struct Surface_location at, const uint32_t seed, const float film) const -> struct Worked_face;
+    auto over(const struct Finished_face met, const struct Surface_location at, const uint32_t seed, const float film) const -> struct Finished_face;
     auto through(const struct Surface_state coated, const struct Surface_state ground, const float thickness, const uint32_t seed) const -> struct Surface_state;
 #endif
 } material_pass;
@@ -52,7 +52,7 @@ typedef struct ROLE(finish, 0.1F) material_finish {
 
 #ifdef __METAL_VERSION__
 
-struct Worked_face {
+struct Finished_face {
     metal_surface_properties surface;
     Worked_relief relief{};
     float3 metal MEANING("Color of the bare metal, linear Rec.709") = 1.0F;
@@ -75,10 +75,10 @@ struct Worked_metal {
 
 // --- [PASSES]
 
-[[gnu::always_inline]] inline auto material_pass::over(const Worked_face met, const Surface_location at, const uint seed, const float film) const -> Worked_face {
+[[gnu::always_inline]] inline auto material_pass::over(const Finished_face met, const Surface_location at, const uint seed, const float film) const -> Finished_face {
     constexpr float finest = 1.0e-7F;
     constexpr float patch_stretch = 3.0F;
-    const Tool_contact contact = tool.over(met.relief, at, seed, film);
+    const Worked_face contact = tool.over(met.relief, at, seed, film);
     const float dent = blows.active() ? blows.depth() : 0.0F;
     const auto beaten = [&] { return struck(blows, rolled(at, tool.lay), branch(seed, 8U), tool.lay.angle); };
     const Tooled_relief dents = dent > 0.0F ? beaten() : Tooled_relief{};
@@ -125,7 +125,7 @@ struct Worked_metal {
 }
 
 [[gnu::always_inline]] inline auto material_pass::through(const Surface_state coated, const Surface_state ground, const float thickness, const uint seed) const -> Surface_state {
-    const Worked_face made = over(Worked_face{.surface = ground.surface, .metal = ground.surface.conductor.rgb, .clean = ground.surface.conductor_weight}, coated.stock, seed, thickness);
+    const Finished_face made = over(Finished_face{.surface = ground.surface, .metal = ground.surface.conductor.rgb, .clean = ground.surface.conductor_weight}, coated.stock, seed, thickness);
     const float dulled = 1.0F - made.untouched;
     const float opened = 1.0F - made.intact;
     const auto rubbed = with<&metal_surface_properties::roughness, &metal_surface_properties::coat_roughness>(coated.surface,
@@ -152,7 +152,7 @@ inline auto material_finish::swell(const Surface_location at) const -> Dual<2> {
         const Dual<2> flash = Crease_profile{.width = 0.5F * parting.width, .repeat = parting.spacing}(across)*parting.height;
         return {flash.without_unresolved_variance(), parting.height, parting.height, parting.width};
     };
-    const Worked_face stock{
+    const Finished_face stock{
         .surface = held.surface,
         .relief = parting.width * parting.height > 0.0F ? flashed() : Worked_relief{},
         .metal = held.surface.conductor.rgb,
@@ -162,7 +162,7 @@ inline auto material_finish::swell(const Surface_location at) const -> Dual<2> {
         .facets = held.glint_density,
         .facet_roughness = held.glint_roughness
     };
-    const Worked_face made = fold(Steps<material_finish_passes>(), stock, [&](const uint index, const Worked_face met) -> Worked_face {
+    const Finished_face made = fold(Steps<material_finish_passes>(), stock, [&](const uint index, const Finished_face met) -> Finished_face {
         return passes[index].tool.share > 0.0F ? passes[index].over(met, at, branch(seed, 24U + index), film) : met;
     });
     const float removed = held.surface.conductor.a > 0.0F ? (1.0F - made.intact) * metal::min(held.oxide, 1.0F - held.surface.conductor.a) : 0.0F;

@@ -85,7 +85,7 @@ typedef struct material_tool_marks {
     float span PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length over which the tool stays straight, bridging shorter hollows and following longer ones, 0 reaching everywhere as acid does")
         USUAL(0.001F, 0.2F);
 #ifdef __METAL_VERSION__
-    auto over(const struct Worked_relief met, const struct Surface_location at, const uint32_t seed, const float film = 0.0F) const -> struct Tool_contact;
+    auto over(const struct Worked_relief met, const struct Surface_location at, const uint32_t seed, const float film = 0.0F) const -> struct Worked_face;
 #endif
 } material_tool_marks;
 
@@ -133,7 +133,7 @@ struct Worked_relief {
     }
 };
 
-struct Tool_contact {
+struct Worked_face {
     Worked_relief relief;
     Dual<2> pressed MEANING("Share of its full load the tool put on this place");
     float3 spread MEANING("Slopes a pixel hides inside the marks");
@@ -415,7 +415,7 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
 
 // --- [PASSES]
 
-[[gnu::always_inline]] inline auto material_tool_marks::over(const Worked_relief met, const Surface_location at, const uint seed, const float film) const -> Tool_contact {
+[[gnu::always_inline]] inline auto material_tool_marks::over(const Worked_relief met, const Surface_location at, const uint seed, const float film) const -> Worked_face {
     constexpr float finest = 1.0e-7F;
     const bool cutting = cut.feed > 0.0F;
     const bool grinding = grit.active();
