@@ -4,6 +4,10 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { material_corner_trimming = 0x8000 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(pattern) material_set_corner {
@@ -91,8 +95,6 @@ typedef struct material_unit_totals {
     uint32_t units MEANING("Units found, those past the capacity included");
     uint32_t corners;
 } material_unit_totals;
-
-enum { material_corner_trimming = 0x8000 };
 
 typedef enum __attribute__((enum_extensibility(closed))) material_unit_listing : uint32_t {
     material_unit_listing_whole MEANING("Every unit can be listed"),

@@ -276,8 +276,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     const float2 up(steps.up);
     const float along = metal::abs(steps.along.x);
     const uint times = fold(Steps<most>(), 1U, [](const uint, const uint held) { return held + 1U; }, [&](const uint held) { return unlike(safe_div(up.x, along), held); });
-    const bool level = steps.along.y == 0.0F && along > 0.0F && up.y > 0.0F;
-    const float2 repeat = level ? float2(along, up.y * float(times)) : float2(0.0F);
+    const float2 repeat = steps.along.y == 0.0F && laid.angle == 0.0F ? float2(along, metal::abs(up.y) * float(times)) : float2(0.0F);
     return metal::select(float2(0.0F), repeat, repeat < float(most) * laid.pitch());
 }
 
