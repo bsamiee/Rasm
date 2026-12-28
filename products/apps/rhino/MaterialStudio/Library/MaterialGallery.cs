@@ -14,9 +14,12 @@ using Rasm.Materials;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Events;
+using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns;
@@ -49,6 +52,7 @@ internal sealed record MaterialQuery {
     public Option<Palette> Colors { get; init; }
     public AppearanceSearch Likeness { get; init; } = AppearanceSearch.Default;
     public UnitsNet.Length Width { get; init; } = UnitsNet.Length.FromMeters(1d);
+    public Option<LightingSetup> Lighting { get; init; }
     public bool SelectionOnly { get; init; }
     public Option<Key> Tile { get; init; }
 
@@ -110,6 +114,17 @@ internal static class MaterialGallery {
 
     private static IO<Unit> Asking(StudioState state, Func<MaterialQuery, Fin<MaterialQuery>> change)
         => StudioState.Read(state.Document).Bind(now => IO.lift(change(Query(now)))).Bind(query => state.Bring(bench => bench with { Gallery = query }));
+
+    private static IO<Unit> UnderLamps(StudioState state)
+        => from stand in Viewports.With(state.Document, ViewportTarget.Active, view => IO.lift(() => (
+               Target: new RigTarget.Fixed(view.Viewport.CameraTarget, Quantities.As(UnitsNet.Length.FromMeters(1d), state.Document.ModelUnits)),
+               Basis: new RigBasis.View(view.Viewport.Id))))
+           from lights in LightRig.Standing(state.Document, stand.Target, stand.Basis)
+           from shining in IO.lift(Fault.Unless(!lights.IsEmpty, RhinoReason.Missing, nameof(LightRig)))
+           from gamma in Lights.PreProcessGamma(state.Document)
+           let setup = LightingSetup.Around(lights, gamma)
+           from shown in Asking(state, query => query with { Lighting = Some(setup) })
+           select shown;
 
     internal static Fin<IO<Unit>> Dropped(StudioState state, DataTransfer transfer)
         => transfer switch {
@@ -216,6 +231,12 @@ internal static class MaterialGallery {
             Name = "Every tile shows",
             Help = "The same real width in every tile, so sizes compare.",
             Presets = [("0.3 m", 0.3d), ("1 m", 1d), ("3 m", 3d)],
+        },
+        Row.Run<StudioState>("Use Model Lights", UnderLamps) with {
+            Help = "Compare designs at the target of the active view. Choose again after moving a lamp or the camera.",
+        },
+        Row.Run<StudioState>("Use Studio Lights", static state => Asking(state, static query => query with { Lighting = None })) with {
+            Shown = static state => Query(state).Lighting.IsSome,
         },
         Row.Of(static (StudioState state) => state.Bench.Gallery.SelectionOnly) with {
             Name = "On the selection only",

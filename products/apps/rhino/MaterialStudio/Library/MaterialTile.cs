@@ -141,12 +141,12 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     internal ItemPicture.Live Picture(StudioState state)
         => (Entry.Bind(entry => Picture(state, new Candidate { Entry = Entry, Appearance = entry.Finish.Map<MaterialAppearance>(static finish => finish) }))
             || Physical.Bind(static held => held.ToOption()).Map(held => Previewed(Content, Contents.Pending(held.Surface.Create(state.Document))))).IfNone(() =>
-            new ItemPicture.Live((Content, state.Bench.Gallery.Width, state.Bench.Revision), (size, show) => Earlier.Bind(static saved => saved.Picture).Filter(static _ => DesignMaterial.Forming.IsFail)
+            new ItemPicture.Live((Content, state.Bench.Gallery.Width, state.Bench.Gallery.Lighting, state.Bench.Revision), (size, show) => Earlier.Bind(static saved => saved.Picture).Filter(static _ => DesignMaterial.Forming.IsFail)
                 .Map(static picture => IO.lift(() => SavedDesigns.Decoded(picture))).IfNone(() => IO.lift(() => Design).Bind(design => Drawn(state, design, size, show)))));
 
     internal static Option<ItemPicture.Live> Picture(StudioState state, Candidate candidate)
         => candidate.Finish.Filter(_ => candidate.Entry.IsNone || DesignMaterial.Forming.IsSucc).Map(finish => new ItemPicture.Live(
-                (finish.Design, state.Bench.Gallery.Width, candidate.Entry.Map(static entry => entry.Hash), state.Bench.Revision),
+                (finish.Design, state.Bench.Gallery.Width, state.Bench.Gallery.Lighting, candidate.Entry.Map(static entry => entry.Hash), state.Bench.Revision),
                 (size, show) => Drawn(state, finish.Design, size, show, Conversions.Present(candidate.Appearance == state.Appearance, state.Identity))))
             || candidate.Entry.Map(entry => Previewed((entry.Id, entry.Hash), entry.Content(state.Document)));
 
@@ -159,6 +159,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     private static IO<SKImage> Drawn(StudioState state, MaterialDesign design, SKSizeI size, Func<SKImage, IO<Unit>> show, Option<Key> edited = default)
         => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from picture in new DesignPicture(state.Bench.Gallery.Width, extent) {
+               Lighting = state.Bench.Gallery.Lighting,
                Subject = edited.Map<object>(key => (state.Document.RuntimeSerialNumber, key, extent)),
                Shown = sample => IO.lift(() => MaterialSampling.Shown(sample)).Bind(show),
            }.Draw(design, Some(state.Document))

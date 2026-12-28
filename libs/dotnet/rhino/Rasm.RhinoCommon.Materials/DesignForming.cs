@@ -19,6 +19,9 @@ namespace Rasm.RhinoCommon.Materials;
 
 [Description("A flat sample of a design seen straight on, which fills the picture at a real width")]
 public sealed record DesignPicture(UnitsNet.Length Width, PixelExtent Extent) {
+    [Description("Lamps around the middle of the sample, measured in meters with +z toward the camera. Omit for studio lighting")]
+    public Option<LightingSetup> Lighting { get; init; }
+
     [Description("Without perspective, as for a scale drawing")]
     public bool Orthographic { get; init; }
 
@@ -61,14 +64,14 @@ public class DesignForming {
         => (from library in Library(design)
             from program in use(library.Compile(design))
             from maps in program.Bake(new MaterialDomain.Tile(asked.Extent) { Width = Some(asked.Width), Edges = (WrapMode.Clamp, WrapMode.Clamp) }, [MaterialProperty.Color, MaterialProperty.CoatSlope])
-            from lit in IO.lift(() => Lit(maps))
+            from lit in IO.lift(() => Lit(maps, asked.Lighting))
             select lit).Bracket();
 
-    private static Fin<PixelFrame> Lit(MaterialMaps maps) {
-        LightingSetup rig = LightingSetup.ThreePoint;
+    private static Fin<PixelFrame> Lit(MaterialMaps maps, Option<LightingSetup> lighting) {
+        LightingSetup rig = lighting.IfNone(LightingSetup.ThreePoint);
         Vector3 sky = rig.Sky.Light;
         (Vector3 Toward, Vector3 Light)[] lamps = [.. rig.Lamps.Map(static lamp => (lamp.Toward, lamp.Light))];
-        Vector3 facing = Falling(Vector3.UnitZ);
+        Vector3 facing = lighting.IsSome ? Vector3.One : Falling(Vector3.UnitZ);
         return maps.Evaluate(new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb), MaterialProperty.Color, [MaterialProperty.CoatSlope],
             (texel, color) => new Vector4(color.AsVector3() * Falling(Vector3.Normalize(new Vector3(-texel.coat_slope.X, texel.coat_slope.Y, 1f))) / facing, color.W));
 
