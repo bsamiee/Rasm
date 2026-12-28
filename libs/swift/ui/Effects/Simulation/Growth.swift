@@ -79,8 +79,8 @@ internal import Vector
             unsafe [field_branch_station](unsafeUninitializedCapacity: room) { rows, written in
                 count =
                     switch form {
-                    case .branches(let asked): unsafe withUnsafePointer(to: asked) { asked in unsafe simulation_branches_grow(scene, asked, rows.baseAddress, room, &refusal) }
-                    case .discharge(let asked): unsafe withUnsafePointer(to: asked) { asked in unsafe simulation_discharge_grow(scene, asked, rows.baseAddress, room, &refusal) }
+                    case .branches(let asked): withUnsafePointer(to: asked) { asked in unsafe simulation_branches_grow(scene, asked, rows.baseAddress, room, &refusal) }
+                    case .discharge(let asked): withUnsafePointer(to: asked) { asked in unsafe simulation_discharge_grow(scene, asked, rows.baseAddress, room, &refusal) }
                     }
                 written = count > room ? 0 : count
             }
