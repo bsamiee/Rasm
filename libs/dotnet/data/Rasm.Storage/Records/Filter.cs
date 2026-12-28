@@ -51,7 +51,8 @@ public readonly union FilterValue(bool, long, double, decimal, string, Guid, Ins
             Choice { Name: var name, Ordinal: var ordinal } when type.IsEnum && Enum.TryParse(type, name, out object? item)
                 && Convert.ToDecimal(item, CultureInfo.InvariantCulture) == ordinal => item,
             NodaTime.Duration span when type == typeof(NodaTime.Duration) => span,
-            _ => throw new InvalidCastException($"{this} cannot be represented by {type}"),
+            bool or long or double or decimal or string or Guid or Instant or LocalDate or NodaTime.Duration or Binary or Choice or null
+                => throw new InvalidCastException($"{ToString()} cannot be represented by {type}"),
         };
 
     internal static FilterValue Parse(Type type, string text)
@@ -273,7 +274,7 @@ public static class Filter {
                 _ => null,
             };
 
-        static ArgumentException Unsupported(Expression body) => new($"{body} sets no column of {typeof(T)} against a value", nameof(test));
+        static ArgumentException Unsupported(Expression test) => new($"{test} sets no column of {typeof(T)} against a value", nameof(test));
     }
 
     public static Filter<T> IsNull<T>(ColumnRef<T> column) where T : class => new Filter<T>.IsNull(column);
