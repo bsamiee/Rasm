@@ -40,11 +40,11 @@
 namespace graphics::materials {
 
 struct Library : std::enable_shared_from_this<Library> {
-    Library(std::shared_ptr<const Catalog> listed, std::shared_ptr<const scheduling::Queue> opened)
+    Library(std::shared_ptr<const Catalog> listed, std::shared_ptr<scheduling::Queue> opened)
         : catalog{std::move(listed)}, queue{std::move(opened)}, state_size{stride("material_placed", 4U)}, losses{found_losses()} {}
 
     std::shared_ptr<const Catalog> catalog;
-    std::shared_ptr<const scheduling::Queue> queue;
+    std::shared_ptr<scheduling::Queue> queue;
     std::size_t state_size;
     std::map<std::string, Material_loss, std::less<>> losses;
 

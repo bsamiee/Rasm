@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iterator>
 #include <ranges>
+#include <span>
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
@@ -14,8 +15,8 @@
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
-using graphics::scheduling::Pass;
 using graphics::scheduling::Schedule;
+using graphics::scheduling::Step;
 using graphics::scheduling::stopped;
 
 namespace graphics::materials {
@@ -71,7 +72,7 @@ auto Forming_queue::batch(const Program& program, double piece, const Progress& 
     const auto take = [&] -> std::expected<void, Failure> { return stopped(data::outcomes::borrowed(progress.cancelled)) ? failure(Cause::cancelled, "the caller stopped the work") : run(); };
     const auto ready = [&] { return !tasks_.empty() && work < piece && !tasks_.front().alone && (taken.empty() || !tasks_.front().waits); };
     const auto form = [&](Schedule& schedule) {
-        recorder_.send = [&schedule](const Pass& pass) { return schedule.run(pass); };
+        recorder_.send = [&schedule](std::span<const Step> steps) { return schedule.run(steps); };
         return repeated(ready, take);
     };
     const auto settle = [&] {

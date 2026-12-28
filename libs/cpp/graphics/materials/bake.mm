@@ -218,7 +218,7 @@ auto graphics::materials::validate_domain(const Library& library, const material
 material_bake::material_bake(std::shared_ptr<const Program> stated, Host_object owner, const material_domain& over, Environment around, double bytes, scheduling_pace paced, float footprint)
     : domain{.bounds = over, .footprint = footprint, .owner = owner},
       environment{std::move(around)},
-      recorder{.domain = domain, .storing = {.device = stated->library->device()}},
+      recorder{.domain = domain, .queue = stated->library->queue, .storing = {.device = stated->library->device()}},
       pace_{paced},
       budget_{bytes},
       supplied_{
@@ -556,6 +556,7 @@ auto material_bake::edit(const material_program& program, std::optional<const ma
         same ? stop() : forget();
         auto measured = std::exchange(surveys.held, {});
         surveys.forming.clear();
+        recorder.queue = stated->library->queue;
         stages.open(std::move(stated));
         surveys.plan(*stages.program, stages.evaluations, stages.formings());
         surveys.inherit(std::move(measured), unchanged);

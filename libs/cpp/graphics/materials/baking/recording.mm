@@ -2,6 +2,7 @@
 #import <Metal/MTLCommandBuffer.h>
 
 #include <algorithm>
+#include <span>
 #include <vector>
 
 #include "bake.hpp"
@@ -12,7 +13,6 @@ using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
-using graphics::scheduling::Pass;
 using graphics::scheduling::Step;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -22,8 +22,8 @@ auto material_bake::record(const material_window& window, id<MTLCommandBuffer> c
     std::vector<Step> steps{};
     bool lasting{};
     const auto gathered = [&] {
-        recorder.send = [&](const Pass& pass) -> std::expected<void, Failure> {
-            steps.emplace_back(pass);
+        recorder.send = [&](std::span<const Step> given) -> std::expected<void, Failure> {
+            steps.append_range(given);
             return {};
         };
         return steps_.gather().transform([&](bool found) { lasting = found; });

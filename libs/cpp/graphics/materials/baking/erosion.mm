@@ -3,56 +3,22 @@
 #include <simd/simd.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <map>
-#include <ranges>
 #include <utility>
 #include <vector>
 
 #include "graphics/imaging/relief/transport.h"
-#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/operations.hpp"
+#include "graphics/scheduling/plan.hpp"
 
-using graphics::scheduling::Argument;
+using graphics::scheduling::Bound;
+using graphics::scheduling::planner_of;
 using graphics::scheduling::required;
-using graphics::scheduling::valid;
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
-
-namespace {
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto run(Recorder& recorder, const scheduling_plan& plan, const std::map<std::uint32_t, id<MTLTexture>>& supplied) -> std::map<std::uint32_t, id<MTLTexture>> {
-    const auto stated = viewed(plan.resources, plan.resource_count);
-    const auto given = [&](const scheduling_resource& content) { return content.source == scheduling_source_caller && supplied.contains(content.role); };
-    const auto placed = [&](const scheduling_resource& content) -> id<MTLTexture> {
-        return given(content) ? supplied.at(content.role) : recorder.image(static_cast<MTLPixelFormat>(content.format), MTLSizeMake(content.extent[0], content.extent[1], 1U));
-    };
-    const auto resources = stated | std::views::transform(placed) | std::ranges::to<std::vector<id<MTLTexture>>>();
-    std::ranges::for_each(viewed(plan.passes, plan.pass_count), [&](const scheduling_pass& pass) {
-        const auto of = [&](scheduling_argument_kind kind) {
-            return viewed(pass.arguments, pass.argument_count) | std::views::filter([kind](const scheduling_argument& argument) { return argument.kind == kind; });
-        };
-        const auto texture = [&](const scheduling_argument& argument) -> id<MTLTexture> { return argument.resource != 0U ? resources[argument.resource - 1U] : nil; };
-        const auto record = [](const scheduling_argument& argument) static {
-            return Argument{.slot = argument.slot, .value = std::vector<std::byte>{std::from_range, viewed(static_cast<const std::byte*>(argument.bytes), argument.size)}};
-        };
-        recorder.dispatch(pass.function,
-            MTLSizeMake(pass.grid[0], pass.grid[1], pass.grid[2]),
-            of(scheduling_argument_kind_texture) | std::views::transform(texture) | std::ranges::to<std::vector<id<MTLTexture> _Nullable>>(),
-            of(scheduling_argument_kind_record) | std::views::transform(record) | std::ranges::to<std::vector>());
-    });
-    return std::views::zip(stated, resources)
-           | std::views::filter([&](const auto& row) { return std::get<0>(row).source == scheduling_source_caller && !given(std::get<0>(row)); })
-           | std::views::transform([](const auto& row) static { return std::pair{std::get<0>(row).role, std::get<1>(row)}; })
-           | std::ranges::to<std::map>();
-}
-
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -63,37 +29,32 @@ auto erode(Recorder& recorder, const material_given& given, id<MTLTexture> relie
         constexpr MTLTextureSwizzleChannels channels{.alpha = MTLTextureSwizzleBlue};
         return required(levels_of(mesh, 0U, 1U, channels), nil, "the mesh has no view of sky openness");
     };
-    const auto bit = [](std::uint32_t role) static { return std::uint64_t{1U} << role; };
-    std::map<std::uint32_t, id<MTLTexture>> planes{
-        {imaging_erosion_role_levels, relief},
-        {imaging_erosion_role_sky, sky == nil && mesh != nil ? recorder.storing.kept(openness) : sky},
-        {imaging_erosion_role_supply, borrowed(given.supply)},
-        {imaging_erosion_role_hardness, found.hardness != nil ? found.hardness : borrowed(given.hardness)},
-        {imaging_erosion_role_pores, found.pores},
-        {imaging_erosion_role_damp, found.moisture},
-        {imaging_erosion_role_loose, found.loose},
-        {imaging_erosion_role_grains, found.matter},
-        {imaging_erosion_role_bed, found.base},
-        {imaging_erosion_role_sources, found.sources}
+    const auto bit = [](imaging_erosion_role role) static { return std::uint64_t{1U} << role; };
+    const std::array<std::pair<imaging_erosion_role, id<MTLTexture> _Nullable>, 10U> supplied{
+        {{imaging_erosion_role_levels, relief},
+            {imaging_erosion_role_sky, sky == nil && mesh != nil ? recorder.storing.kept(openness) : sky},
+            {imaging_erosion_role_supply, borrowed(given.supply)},
+            {imaging_erosion_role_hardness, found.hardness != nil ? found.hardness : borrowed(given.hardness)},
+            {imaging_erosion_role_pores, found.pores},
+            {imaging_erosion_role_damp, found.moisture},
+            {imaging_erosion_role_loose, found.loose},
+            {imaging_erosion_role_grains, found.matter},
+            {imaging_erosion_role_bed, found.base},
+            {imaging_erosion_role_sources, found.sources}}
     };
-    std::erase_if(planes, [](const auto& plane) static { return plane.second == nil; });
+    std::array<Bound, imaging_erosion_role_crust + 1U> planes{};
+    std::ranges::for_each(supplied, [&](const auto& plane) { planes[plane.first].resource = plane.second; });
     const imaging_erosion asked{.domain = recorder.domain.relief, .process = stated};
-    const scheduling_request request{
-        .width = static_cast<std::uint32_t>(raster.width),
-        .height = static_cast<std::uint32_t>(raster.height),
-        .held = std::ranges::fold_left(planes | std::views::keys | std::views::transform(bit), std::uint64_t{}, std::bit_or{}),
-        .wanted = bit(imaging_erosion_role_ground) | bit(imaging_erosion_role_runoff) | bit(imaging_erosion_role_soil) | (found.sources != nil ? bit(imaging_erosion_role_crust) : 0U)
-    };
-    std::vector<std::max_align_t> storage(imaging_erosion_plan(&asked, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
-    const auto size = imaging_erosion_plan(&asked, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr);
-    recorder.storing.outcome =
-        recorder.storing.outcome.and_then([&] { return valid({{.holds = size > 0U, .reason = "a storm needs a count of 0 or more and a distance above 0 for its water to run"}}); });
-    const auto formed = [&] { return run(recorder, *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))), planes); };
-    const auto made = size > 0U ? formed() : std::map<std::uint32_t, id<MTLTexture>>{};
-    const auto plane = [&](std::uint32_t role) -> id<MTLTexture> {
-        const auto held = made.find(role);
-        return held != made.end() ? held->second : nil;
-    };
+    const auto taken = found.sources != nil ? bit(imaging_erosion_role_crust) : 0U;
+    recorder.run(
+        {.planner = planner_of(imaging_erosion_plan),
+            .record = &asked,
+            .request =
+                {.width = static_cast<std::uint32_t>(raster.width),
+                    .height = static_cast<std::uint32_t>(raster.height),
+                    .wanted = bit(imaging_erosion_role_ground) | bit(imaging_erosion_role_runoff) | bit(imaging_erosion_role_soil) | taken},
+            .resources = planes});
+    const auto plane = [&](imaging_erosion_role role) { return static_cast<id<MTLTexture>>(planes[role].resource); };
     return {.ground = plane(imaging_erosion_role_ground), .runoff = plane(imaging_erosion_role_runoff), .matter = plane(imaging_erosion_role_soil), .crust = plane(imaging_erosion_role_crust)};
 }
 
