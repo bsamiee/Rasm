@@ -17,7 +17,7 @@ internal import Testing
 
     private func request(_ window: WindowSnapshot, _ quality: SwitcherThumbnail.Quality) throws -> SwitcherThumbnail {
         let source = SwitcherThumbnail.Source(window, scale: 2)
-        return try #require(SwitcherThumbnail(source: source, isVisible: true, box: CGSize(width: 80, height: 60), at: 2, quality: quality, configuration: SwitcherConfiguration()))
+        return try #require(SwitcherThumbnail(source: source, box: CGSize(width: 80, height: 60), at: 2, quality: quality, configuration: SwitcherConfiguration()))
     }
 
     private func demand(_ requests: [SwitcherThumbnail]) -> SwitcherThumbnailDemand {

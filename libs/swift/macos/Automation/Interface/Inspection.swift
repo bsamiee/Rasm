@@ -123,7 +123,7 @@ extension InterfaceQuery {
 
 private struct ProjectedNode {
     let node: Hierarchy<Element>.Node
-    let fields: [(name: NSAccessibility.Attribute, observation: InterfaceQuery.Results.Observation<Element>, count: Int?, offset: Int?)]
+    let fields: [InterfaceQuery.Results.Field<Element>]
     let links: Set<NSAccessibility.Attribute>
     let content: Hierarchy<Element>.Node?
     let frame: CGRect?
@@ -148,16 +148,12 @@ private struct ProjectedNode {
             case let count where count > request.maxAttributes && !node.limits.contains(.attributes): node.limits + [.attributes]
             default: node.limits
             }
-        let projected = ordered.compactMap { name in
+        let projected: [InterfaceQuery.Results.Field<Element>] = ordered.compactMap { name in
             let field = available[name]
             let observed = field.map { InterfaceQuery.Results.Observation($0.observation) } ?? protection
-            let visible = content.flatMap { _ in field }
-            let offset: Int? =
-                switch visible?.offset {
-                case let start? where start > 0: start
-                default: nil
-                }
-            return observed.map { value in (name: name, observation: value.guarded(name, contentProtection: protection), count: visible?.count, offset: offset) }
+            return observed.map { value in
+                .init(name: name, observation: value.guarded(name, contentProtection: protection), page: field, limit: request.maxArrayCount, withholding: protection != nil)
+            }
         }
         self.node = node
         self.links = links
@@ -183,9 +179,6 @@ private struct ProjectedNode {
     func bindReferences(_ references: [Element: ElementReference]) -> InterfaceQuery.Inspection.Result.Node? {
         references[node.id].map { reference in
             let (attributes, edges) = fields.partitioned { links.contains($0.name) }
-            let bind = { (field: (name: NSAccessibility.Attribute, observation: InterfaceQuery.Results.Observation<Element>, count: Int?, offset: Int?)) in
-                InterfaceQuery.Results.Attribute(name: field.name.rawValue, observation: field.observation.compactMap { references[$0] }, count: field.count, offset: field.offset)
-            }
             let actions = content?.actionNames.map { result in
                 EncodedResult(
                     result.map { names in
@@ -197,7 +190,7 @@ private struct ProjectedNode {
             }
             let parameters = content?.parameterizedAttributeNames.map { result in EncodedResult(result.map { $0.map(\.rawValue) }.mapError(AutomationError.init)) }
             return .init(
-                reference: reference, depth: node.depth, source: node.source, frame: frame, attributes: attributes.map(bind), edges: edges.map(bind), actions: actions,
+                reference: reference, depth: node.depth, source: node.source, frame: frame, attributes: attributes.map { $0.bind(references) }, edges: edges.map { $0.bind(references) }, actions: actions,
                 parameterizedAttributes: parameters, limits: limits, error: node.error.map { EncodedError(AutomationError($0)) })
         }
     }

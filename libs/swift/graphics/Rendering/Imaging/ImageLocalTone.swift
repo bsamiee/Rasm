@@ -71,8 +71,12 @@ internal import MemberwiseInit
         let halvings = short.leadingZeroBitCount.distance(to: Int.bitWidth - 1)
         let last = Int.bitWidth - (max(source.width, source.height) - 1).leadingZeroBitCount
         let bands = gains.lastIndex { $0 != 0 }.map { $0 + 1 } ?? 0
-        let shaping = contrast != .one || lift != .zero
-        let levels = min(last, shaping ? max(gains.count, min(halvings - 1, 2 + halvings / 2)) : bands)
+        let shaping =
+            switch (contrast, lift) {
+            case (.one, .zero): 0
+            default: min(halvings - 1, 2 + halvings / 2)
+            }
+        let levels = min(last, max(bands, shaping))
         let veil = measured ? max(1, halvings - 6) : 0
         let references = max(2, Int(intervals) + 1)
         let pairs = (references + 1) / 2

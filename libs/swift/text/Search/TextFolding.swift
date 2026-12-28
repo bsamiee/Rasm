@@ -39,7 +39,7 @@ struct TextFolding: Sendable {
     let locale: Locale
 
     func folded(_ text: some StringProtocol) -> String {
-        switch text.utf8.allSatisfy({ $0 < 128 }) {
+        switch text.utf8.allSatisfy(UTF8.isASCII) {
         case true: canonical(text).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         case false: String(normalized(String(text)).map(\.character))
         }
@@ -70,7 +70,7 @@ struct TextFolding: Sendable {
 
     private func canonical(_ text: some StringProtocol) -> String {
         let folded = text.folding(options: options, locale: locale)
-        return folded.utf8.allSatisfy { $0 < 128 } ? folded : withoutMarks(String(String.UnicodeScalarView(folded.unicodeScalars.map(widened))).precomposedStringWithCanonicalMapping)
+        return folded.utf8.allSatisfy(UTF8.isASCII) ? folded : withoutMarks(String(String.UnicodeScalarView(folded.unicodeScalars.map(widened))).precomposedStringWithCanonicalMapping)
     }
 
     private func widened(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
@@ -94,7 +94,7 @@ final class WordBreaker {
 
     func starts(in text: String) -> [String.Index] {
         let boundaries = text.indices.filter { index in text[index].isWordPart && (index == text.startIndex || !text[text.index(before: index)].isWordPart) }
-        return text.utf8.allSatisfy { $0 < 128 } ? boundaries : Set(boundaries + tokens(in: text)).sorted()
+        return text.utf8.allSatisfy(UTF8.isASCII) ? boundaries : Set(boundaries + tokens(in: text)).sorted()
     }
 
     private func tokens(in text: String) -> [String.Index] {
@@ -105,20 +105,6 @@ final class WordBreaker {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension String {
-    func ranges(ofFolded phrase: String) -> some Sequence<Range<String.Index>> {
-        let last = utf8.count - phrase.utf8.count
-        return sequence(state: 0) { start in
-            let (text, sought) = (utf8Span.span, phrase.utf8Span.span)
-            return (start..<max(start, last + 1)).first { offset in sought.indices.allSatisfy { index in text[offset + index] == sought[index] } }.map { offset in
-                start = offset + 1
-                let lower = utf8.index(startIndex, offsetBy: offset)
-                return lower..<utf8.index(lower, offsetBy: sought.count)
-            }
-        }.lazy.filter { range in range.lowerBound.samePosition(in: self) != nil && range.upperBound.samePosition(in: self) != nil }
-    }
-}
 
 extension Unicode.Scalar.Properties {
     fileprivate var isUnread: Bool {

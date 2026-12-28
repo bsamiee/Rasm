@@ -177,7 +177,7 @@
                         href="https://www.swift.org/install/macos/">Swift.org toolchains</a></p>
                 <section id="expression-forms-and-representation" class="level2">
                     <h2><span class="num">01</span> <a href="#expression-forms-and-representation">Expression forms and representation</a></h2>
-                    <p>Match a value once when its cases carry different data or permit different work. Keep independent choices in a set. Preserve the order and number of reads and the failure that stops them.</p>
+                    <p>Match a value once when its cases carry different data or permit different work. Use a set for independently selectable fields. Preserve the order and number of reads and the failure that stops them.</p>
                     <div class="grid"><table>
                             <thead>
                                 <tr>
@@ -365,7 +365,7 @@
                         and a transform pack can therefore preserve a distinct input and output type at every position. An array of erased results discards that positional relationship. <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0393-parameter-packs.md">SE-0393 parameter packs</a>, <a
                             href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0398-variadic-types.md">SE-0398 variadic generic types</a>, <a href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0408-pack-iteration.md">SE-0408 pack iteration</a></p>
                     <p>For a batch, retain <code>(repeat Result&lt;each Value, Failure&gt;)</code> when callers need every outcome. Derive the strict read with <code>(repeat try (each replies).get())</code> on those same results. Native positional replies keep one outcome per request, including repeated keys,
-                        missing slots, explicit nulls, malformed values and individual errors. A failed call or surplus replies fail the batch. A nonempty request also requires a decodable reply array. <code>zip</code> stops at the shorter input, <code>compactMap</code> closes gaps and a single value per key loses repeated positions. <a
+                        missing slots, explicit nulls, malformed values and individual errors. Reject the batch when the call fails, replies outnumber requests or a nonempty request lacks a decodable reply array. <code>zip</code> stops at the shorter input, <code>compactMap</code> closes gaps and a single value per key loses repeated positions. <a
                             href="https://github.com/swiftlang/swift/blob/76453fdde1c598a1fa9dd2e3139e422eecb9a1ed/stdlib/public/core/Zip.swift#L30-L51">Zip</a></p>
                     <p>A kernel with <code>&lt;let N: Int&gt;</code> and parameters <code>_ signal: [N of Float], _ window: [N of Float]</code> requires equal extents before it can multiply corresponding indices. Use <code>InlineArray { signal[$0] * window[$0] }</code> in a <code>[N of Float]</code>
                         result context to initialize the products directly at their fixed extent. A pair with unequal extents is rejected before either input is indexed. <code>[4 of Float]</code> spells <code>InlineArray&lt;4, Float&gt;</code>. Storage lies inline in its enclosing value, which can itself be heap

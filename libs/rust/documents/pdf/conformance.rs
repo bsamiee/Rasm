@@ -15,7 +15,8 @@ use validated::Validated;
 use xmp_writer::Namespace;
 
 use crate::metadata::{self, Xmp};
-use crate::objects::{entry, nested, stream_content};
+use crate::objects::streams;
+use crate::objects::{entry, nested};
 use crate::{Document, PdfError, Subject};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -61,7 +62,7 @@ impl OutputIntent {
         let existing = structure.objects.iter().filter_map(|(&id, object)| match object {
             Object::Stream(stream) if matches!(stream.dict.as_hashmap().get(N), Some(Object::Integer(4))) => Some((id, stream)),
             _ => None,
-        }).map(|(id, stream)| stream_content(stream).map(|bytes| (id, bytes)))
+        }).map(|(id, stream)| streams::content(structure, stream).map(|bytes| (id, bytes)))
             .process_results(|mut profiles| profiles.find(|(_, bytes)| bytes.as_ref() == self.data.as_ref()).map(|(id, _)| id))?;
         let profile = existing.map_or_else(
             || {

@@ -1,10 +1,10 @@
 import { Target } from '@rasm/automation-tools/target';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import type { Instances } from '@rasm/macos-automation/application/instances';
+import type { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Upstream } from '@rasm/mcp/upstream';
-import { SearchError } from '@rasm/search/errors';
-import { Array, Effect, Equivalence, Filter, Function, Option, Record, Result, Stream } from 'effect';
+import { Array, Effect, Equivalence, Option, Record, Result, Stream, Struct } from 'effect';
+import { McpSchema } from 'effect/ai';
 import { Host } from 'effect/net';
 import { products } from '#/products';
 
@@ -15,51 +15,62 @@ const SERVERS = Record.fromIterableWith(
     ({ code, host, server }) => [code, { prefix: `${host}_`, ...server }],
 );
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface RunningServer {
-    readonly application: typeof ApplicationCatalog.Application.Type;
-    readonly server: (typeof SERVERS)[string];
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const combine = <A, R>(streams: readonly Stream.Stream<readonly A[], never, R>[]) =>
+    Array.match(streams, { onEmpty: () => Stream.succeed([]), onNonEmpty: (open) => Stream.map(Stream.zipLatestAll(...Array.map(open, Stream.prepend([Array.empty<A>()]))), Array.flatten) });
 
 const ApplicationMcpServers = {
     instruction: `A running application's own MCP server adds its tools under its prefix, one of ${new Intl.ListFormat('en', { style: 'narrow' }).format(Record.values(SERVERS).map(({ prefix }) => prefix))}.`,
     upstreams: Stream.unwrap(
         Effect.gen(function* () {
-            const [{ changes }, client, { returnEarly }] = yield* Effect.all([ApplicationCatalog, AutomationClient, Target]);
+            const [{ changes }, client, { currentOption, returnEarly }] = yield* Effect.all([ApplicationCatalog, AutomationClient, Target]);
             return changes.pipe(
-                Stream.map(Array.filterMap(Filter.fromPredicateOption((application: typeof ApplicationCatalog.Application.Type) => Option.map(Record.get(SERVERS, application.product), (server) => ({ application, server }))))),
-                Stream.changesWith(Array.makeEquivalence(Equivalence.mapInput(Equivalence.Struct({ url: Equivalence.mapInput(Equivalence.String, (url: URL) => url.href), version: Option.makeEquivalence(Equivalence.String) }), ({ application }: RunningServer) => application))),
-                Stream.map(
-                    Array.map(({ application, server }: RunningServer) => {
-                        const openPorts = (instances: Instances) => Result.transposeMapOption(Array.head(instances.ofApplication(application).sameBundle), ({ listeningPorts }) => listeningPorts);
-                        const findHost = (listening: Option.Option<readonly number[]>) => Option.flatMap(listening, (ports) => Array.findFirst(server.hosts, ({ port }) => ports.includes(port)));
-                        return Upstream.http({
-                            peer: { application: application.url },
-                            key: `${server.path} in ${application.url.href}`,
-                            label: `${server.path} in ${application.name}`,
-                            prefix: server.prefix,
-                            endpoint: Effect.gen(function* () {
-                                const instances = yield* client.instances.get;
-                                const listening = yield* instances.pipe(openPorts, Effect.fromResult);
-                                const address = yield* Effect.fromOption(findHost(listening), () => SearchError.from({ _tag: 'Missing' }, `MCP server port ${application.name} listens on`, { candidates: Array.map(server.hosts, ({ port }) => `${port}`) })());
-                                const headers = yield* 'headers' in server ? server.headers(application) : Effect.succeed(Record.empty<string, string>());
-                                return { url: new URL(server.path, `http://${Host.formatHostPort(address)}`), headers };
-                            }),
-                            presence: client.instances.changes.pipe(
-                                Stream.map(openPorts),
-                                Stream.changesWith(Result.makeEquivalence(Option.makeEquivalence(Array.makeEquivalence(Equivalence.Number)), Function.constTrue)),
-                                Stream.tap((read) => Result.match(read, { onSuccess: () => Effect.void, onFailure: (failure) => Effect.logWarning(`${application.name} listening ports unread, its MCP server kept as last seen`, failure) })),
-                                Stream.filterMap(Function.identity),
-                                Stream.map(Function.flow(findHost, Option.isSome)),
+                Stream.map(Array.filterMap((application) => Result.map(Result.fromNullishOr(SERVERS[application.product], () => undefined), (server) => ({ application, server })))),
+                Stream.changesWith(Array.makeEquivalence(Equivalence.mapInput(Equivalence.Struct({ url: Equivalence.mapInput(Equivalence.String, (url: URL) => url.href), version: Option.makeEquivalence(Equivalence.String), build: Option.makeEquivalence(Equivalence.String) }), Struct.get('application')))),
+                Stream.switchMap((applications) =>
+                    combine(applications.map(({ application, server }) =>
+                        client.instances.changes.pipe(
+                            Stream.mapAccum(
+                                () => new Map<Instance['instance'], string>(),
+                                (before, listed) => {
+                                    const owners = Array.filterMap(listed.ofApplication(application).sameBundle, ({ instance, listeningPorts }) =>
+                                        Result.match(listeningPorts, {
+                                            onFailure: () => Result.fromNullishOr(before.get(instance), () => undefined),
+                                            onSuccess: (ports) => Result.fromOption(Option.map(Array.findFirst(server.hosts, ({ port }) => ports.includes(port)), Host.formatHostPort), () => undefined),
+                                        }).pipe(Result.map((address) => [instance, address] as const)),
+                                    );
+                                    return [new Map(owners), [owners]] as const;
+                                },
                             ),
-                            onCall: returnEarly(application),
-                        });
-                    }),
+                            Stream.changes,
+                            Stream.switchMap((owners) =>
+                                combine(owners.map(([instance, address]) => {
+                                    const url = new URL(server.path, `http://${address}`);
+                                    const label = `${server.path} in ${application.name} (${instance})`;
+                                    return Upstream.http({
+                                        peer: { application: application.url, instance },
+                                        key: `${url.href} for ${instance}`,
+                                        label,
+                                        prefix: server.prefix,
+                                        endpoint: Effect.map('headers' in server ? server.headers(application) : Effect.succeed({}), (headers) => ({ url, headers })),
+                                        onCall: returnEarly(application, instance),
+                                    }).pipe(
+                                        Stream.map(Array.map((source) => new Upstream({
+                                            ...source,
+                                            callTool: (name, args) =>
+                                                Effect.flatMap(Effect.all([currentOption, client.instances.get]), ([target, listed]) =>
+                                                    listed.isRunning(instance) && Option.match(target, { onNone: () => true, onSome: (selected) => selected.instance === instance })
+                                                        ? source.callTool(name, args)
+                                                        : Effect.fail(McpSchema.InvalidParams.make({ message: `${label}: select its running process to call this server` })),
+                                                ),
+                                        }))),
+                                    );
+                                })),
+                            ),
+                        ),
+                    )),
                 ),
-                Stream.switchMap((upstreams) => Array.match(upstreams, { onEmpty: () => Stream.succeed([]), onNonEmpty: (streams) => Stream.map(Stream.zipLatestAll(...Array.map(streams, Stream.prepend([Array.empty()]))), Array.flatten) })),
             );
         }),
     ),

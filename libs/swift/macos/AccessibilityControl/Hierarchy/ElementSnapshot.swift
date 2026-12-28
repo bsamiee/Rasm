@@ -26,13 +26,18 @@ public struct ElementSnapshotRequest: Hashable, Sendable {
     public var retryingOmissions: Bool
     public var excludingProtectedContent = false
     public var counting: [NSAccessibility.Attribute] = []
+    public var checkingSettable: [NSAccessibility.Attribute] = []
     public var excludingActionDescriptions: Set<NSAccessibility.Action> = []
     private let rolesByAttribute: [NSAccessibility.Attribute: Set<NSAccessibility.Role>]
     private let rolesByDetail: [Details: Set<NSAccessibility.Role>]
 
-    public init(attributes: [NSAccessibility.Attribute], details: Details = [], counting: [NSAccessibility.Attribute] = [], retryingOmissions: Bool = false, excludingProtectedContent: Bool = false) {
+    public init(
+        attributes: [NSAccessibility.Attribute], details: Details = [], counting: [NSAccessibility.Attribute] = [], checkingSettable: [NSAccessibility.Attribute] = [],
+        retryingOmissions: Bool = false, excludingProtectedContent: Bool = false
+    ) {
         self.init(attributes: attributes, details: details, rolesByAttribute: [:], rolesByDetail: [:], retryingOmissions: retryingOmissions)
         self.counting = counting
+        self.checkingSettable = checkingSettable
         self.excludingProtectedContent = excludingProtectedContent
     }
 
@@ -56,9 +61,10 @@ public struct ElementSnapshotRequest: Hashable, Sendable {
     public var actions: Result<[NSAccessibility.Action], AccessibilityError>? = nil
     public var descriptions: [NSAccessibility.Action: Result<String?, AccessibilityError>]? = nil
     public var window: Result<CGWindowID?, AccessibilityError>? = nil
-    public var settable: Result<Bool, AccessibilityError>? = nil
+    public var writability: [NSAccessibility.Attribute: Result<Bool, AccessibilityError>] = [:]
     public var counts: [NSAccessibility.Attribute: Result<Int, AccessibilityError>] = [:]
     public var rowCount: Result<Int, AccessibilityError>? = nil
+    public var settable: Result<Bool, AccessibilityError>? { writability[.value] }
 }
 
 public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Hashable, Sendable {
@@ -67,12 +73,21 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
         public let observation: AttributeObservation<Reference>
         @Init(default: nil) public let count: Int?
         @Init(default: 0) public let offset: Int
+        @Init(default: nil) public let error: AccessibilityError?
+        @Init(default: nil) public let countError: AccessibilityError?
+
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(name)
+            hasher.combine(observation)
+            hasher.combine(count)
+            hasher.combine(offset)
+        }
 
         fileprivate var protectsContent: Bool {
-            switch (name, observation) {
-            case (.subrole, .value(.text(let value))): value.isEmpty || value == NSAccessibility.Subrole.secureTextField.rawValue
-            case (.containsProtectedContent, .value(let value)): value.flag ?? true
-            case (_, .refused(.attributeUnsupported)), (_, .refused(.noValue)): false
+            switch (error, name, observation) {
+            case (nil, .subrole, .value(.text(let value))): value.isEmpty || value == NSAccessibility.Subrole.secureTextField.rawValue
+            case (nil, .containsProtectedContent, .value(let value)): value.flag ?? true
+            case (nil, _, .refused(.attributeUnsupported)), (nil, _, .refused(.noValue)): false
             default: true
             }
         }
@@ -102,7 +117,8 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
         self.init(
             id: id, observations: Self.fields(values),
             metadata: .init(
-                actions: actions.map { .success($0) }, descriptions: descriptions?.mapValues { .success($0) }, window: window.map { .success($0) }, settable: settable.map { .success($0) },
+                actions: actions.map { .success($0) }, descriptions: descriptions?.mapValues { .success($0) }, window: window.map { .success($0) },
+                writability: settable.map { [.value: .success($0)] } ?? [:],
                 rowCount: rows.map { .success($0) }))
     }
 
@@ -166,7 +182,7 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
         id: Other, failures: [Int: [AccessibilityError]], _ project: (AttributeObservation<Reference>) -> AttributeObservation<Other>
     ) -> ElementSnapshot<Other> {
         ElementSnapshot<Other>(
-            id: id, observations: observations.map { field in .init(name: field.name, observation: project(field.observation), count: field.count, offset: field.offset) }, metadata: metadata,
+            id: id, observations: observations.map { field in field.projecting(project(field.observation)) }, metadata: metadata,
             referenceFailures: failures)
     }
 
@@ -176,6 +192,12 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
         return Self(
             id: id, observations: changed + Self.fields(patch.filter { name, _ in !known.contains(name) }), metadata: metadata,
             referenceFailures: referenceFailures.filter { index, _ in observations.indices.contains(index) && patch[observations[index].name] == nil })
+    }
+}
+
+extension ElementSnapshot.Field {
+    func projecting<Other: Hashable & Sendable>(_ projected: AttributeObservation<Other>) -> ElementSnapshot<Other>.Field {
+        .init(name: name, observation: projected, count: count, offset: offset, error: error, countError: countError)
     }
 }
 
@@ -215,7 +237,7 @@ extension AXUIElement.Attributes {
                 case (_, .value): .malformed
                 default: observation
                 }
-            return ElementSnapshot<AXElementHandle>.Field(name: name, observation: evidence)
+            return ElementSnapshot<AXElementHandle>.Field(name: name, observation: evidence, error: slotErrors[name])
         }
     }
 
@@ -229,7 +251,9 @@ extension AXUIElement.Attributes {
         let projected = Set(request.attributes(for: snapshotRole))
         let visible = ordered.filter { projected.contains($0.name) || request.excludingProtectedContent && contentProtectionAttributes.contains($0.name) }
         let fields = visible.map { name, observation in
-            ElementSnapshot<AXElementHandle>.Field(name: name, observation: evidence?.observations[name] ?? observation, count: metadata.counts[name]?[case: \.success])
+            ElementSnapshot<AXElementHandle>.Field(
+                name: name, observation: evidence?.observations[name] ?? observation, count: metadata.counts[name]?[case: \.success],
+                error: (evidence?.observations[name] == nil ? slotErrors[name] : evidence?.slotErrors[name]), countError: metadata.counts[name]?[case: \.failure])
         }
         return .init(element: .init(id: AXElementHandle(element), observations: fields, metadata: metadata), attributes: self)
     }
@@ -332,7 +356,6 @@ extension AXUIElement {
         let metadata: ElementMetadata =
             switch withheld {
             case true: .init()
-            case false where batch.ordered.contains(where: { $0.observation == .missing }): throw .missing
             case false: snapshotMetadata(for: request, from: batch, until: deadline)
             }
         let retryingContent = (request.retryingOmissions || required != protection) && batch.ordered.contains { !protection.contains($0.name) }
@@ -369,6 +392,8 @@ extension AXUIElement {
             default: nil
             }
         let counts = Dictionary(uniqueKeysWithValues: OrderedSet(request.counting).map { name in (name, sample { () throws(AccessibilityError) in try attributeCount(name, until: deadline) }) })
+        let writable = OrderedSet(request.checkingSettable).union([NSAccessibility.Attribute.value].filter { _ in details.contains(.settableValue) })
+        let writability = Dictionary(uniqueKeysWithValues: writable.map { name in (name, sample { () throws(AccessibilityError) in try isSettable(name, until: deadline) }) })
         let collection: NSAccessibility.Attribute = role?.rowAttribute ?? .rows
         let rowCount: Result<Int, AccessibilityError>? =
             switch (details.contains(.rowCount), collection, batch.observations[.rowCount]?.projected?.index, counts[collection]) {
@@ -383,6 +408,6 @@ extension AXUIElement {
                 let drawing = drawingWindow(until: deadline)
                 try drawing.answer.check(process: process)
                 return drawing.window
-            }, settable: requested(.settableValue) { () throws(AccessibilityError) in try isSettable(.value, until: deadline) }, counts: counts, rowCount: rowCount)
+            }, writability: writability, counts: counts, rowCount: rowCount)
     }
 }

@@ -102,12 +102,10 @@ fn preserves_indirect_metadata_attachments_and_unrelated_document_state() -> Res
     let (unchanged, ()) = edit(&document, |_| Ok(()))?;
     assert_eq!(unchanged.bytes(), document.bytes());
 
-    let (revised, ()) = edit(&document, |parts| match parts.as_mut().map(|parts| &mut parts.root.content) {
-        Some(Content::Children(children)) => {
-            children.first_mut().metadata.as_mut().ok_or(PdfError::Parts("fixture metadata is missing"))?.set("Inspected", true);
-            Ok(())
-        }
-        _ => Err(PdfError::Parts("fixture parts are missing")),
+    let (revised, ()) = edit(&document, |parts| {
+        let record = parts.as_mut().and_then(|parts| parts.records_mut().next()).ok_or(PdfError::Parts("fixture record is missing"))?;
+        record.metadata.as_mut().ok_or(PdfError::Parts("fixture metadata is missing"))?.set("Inspected", true);
+        Ok(())
     })?;
     let raw = revised.structure()?;
     let parts = read(&revised)?.ok_or(Location::caller())?;

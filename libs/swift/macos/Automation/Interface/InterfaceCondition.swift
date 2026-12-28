@@ -2,6 +2,7 @@ public import AccessibilityControl
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Applications
+internal import AsyncAlgorithms
 internal import Concurrency
 internal import Encoding
 internal import System
@@ -39,15 +40,20 @@ extension ApplicationSession {
         let client = accessibility
         let subject: Element =
             switch condition {
-            case .focused: applicationRoot
-            case .selected: try AutomationError.catching { try client.application(target.receiver) }
+            case .focused, .selected: try AutomationError.catching { try client.application(target.receiver) }
             case .value: target.bound(to: client)
             }
-        let source = subject.withMessagingTimeout(min(deadline, policy.messagingTimeout))
+        let timeout = policy.messagingTimeout
+        let source = subject.withMessagingTimeout(min(deadline, timeout))
         let stopped = stopping.stream()
         let process = instance.process
         let notifications = condition.notifications
         let expires = clock.now.advanced(by: deadline)
+        let polling = AsyncTimerSequence(interval: max(.milliseconds(10), min(timeout, deadline / 4)), clock: clock).map { _ in () }
+        let host = switch condition {
+        case .focused where target.receiver != process: notices(of: .focusedUIElementChanged)
+        default: AsyncStream<Void> { $0.finish() }
+        }
         let read = { @Sendable () async throws(AutomationError) -> Bool in
             let remaining = clock.now.duration(to: expires)
             let limit: Duration =
@@ -55,7 +61,7 @@ extension ApplicationSession {
                 case ...Duration.zero: throw .unanswered
                 default: remaining
                 }
-            let matched = try await AutomationError.catching { try await target.read(in: process, via: client, timeout: limit, condition.matches) }
+            let matched = try await AutomationError.catching { try await target.read(in: process, via: client, timeout: min(limit, timeout), condition.matches) }
             return switch matched {
             case let matched?: matched
             case nil: throw .secureField
@@ -70,12 +76,10 @@ extension ApplicationSession {
         let reached: Bool? = try await Task.withDeadline(in: deadline, clock: clock) { () async throws(AutomationError) -> Bool in
             try await Task.race { () async throws(AutomationError) -> Bool in
                 try await source.withNotifications(notifications, bufferingPolicy: .bufferingNewest(1), mapping: AutomationError.init) { updates async throws(AutomationError) in
-                    let answers: [AXError] = notifications.compactMap { updates.registrations[$0] }
                     do {
                         return switch try await read() {
                         case true: true
-                        case false where answers.contains(where: \.isRegistrationAccepted): try await updates.contains { _ in try await read() }
-                        case false: throw AutomationError(answers.first ?? AXError.notificationUnsupported, process: source.process ?? process)
+                        case false: try await merge(updates.map { _ in () }, host, polling).contains { _ in try await read() }
                         }
                     } catch { throw AutomationError(error) }
                 }

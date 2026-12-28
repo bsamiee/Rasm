@@ -61,23 +61,22 @@ private struct Submitted: Sendable {
     let submission: GPUSubmission
     let frame: Int
     let output: WorkloadOutput
-    let encodeNs: Int
+    let encoding: Duration
 }
 
 extension Benchmark {
-    fileprivate func report(_ frame: Submitted, gpuNs: Int, allocatedBytes: @autoclosure () -> Int, history: [[any MTLAllocation]]) {
-        let retentions = frame.submission.retentions
+    fileprivate func report(_ retentions: SubmissionRetentions, encoding: Duration, gpuNs: Int, allocatedBytes: @autoclosure () -> Int, history: [[any MTLAllocation]]) {
         configuration.metrics.forEach { metric in
             switch metric {
             case MetalMetrics.gpuNs: measurement(metric, gpuNs)
-            case MetalMetrics.encodeNs: measurement(metric, frame.encodeNs)
+            case MetalMetrics.encodeNs: measurement(metric, Int(encoding / .nanoseconds(1)))
             case MetalMetrics.gpuAllocatedBytes: measurement(metric, allocatedBytes())
-            case MetalMetrics.gpuBytes: measurement(metric, totalSize(of: retentions?.allocations ?? []))
+            case MetalMetrics.gpuBytes: measurement(metric, totalSize(of: retentions.allocations))
             case MetalMetrics.gpuCreatedBytes:
                 let reused = Set(history.joined().lazy.map { ObjectIdentifier($0) })
-                let created = (retentions?.allocations ?? []).lazy.filter { !reused.contains(ObjectIdentifier($0)) }
+                let created = retentions.allocations.lazy.filter { !reused.contains(ObjectIdentifier($0)) }
                 measurement(metric, totalSize(of: created))
-            case MetalMetrics.gpuArgumentTables: measurement(metric, retentions?.argumentTables.count ?? 0)
+            case MetalMetrics.gpuArgumentTables: measurement(metric, retentions.argumentTables.count)
             default: return
             }
         }
@@ -91,17 +90,16 @@ private actor PipelinedSession {
     private let residency: any MTLResidencySet
     private let digests: [UInt64]
     private var inFlight: Submitted
-    private var known: [[any MTLAllocation]]
+    private var known: [[any MTLAllocation]] = []
     private var gpuEnd: CFTimeInterval = 0
     private var allocatedBytes = 0
 
-    private init(workload: WorkloadDescriptor, renderer: Renderer, ring: FrameRing, residency: any MTLResidencySet, digests: [UInt64], known: [[any MTLAllocation]], inFlight: Submitted) {
+    private init(workload: WorkloadDescriptor, renderer: Renderer, ring: FrameRing, residency: any MTLResidencySet, digests: [UInt64], inFlight: Submitted) {
         self.workload = workload
         self.renderer = renderer
         self.ring = ring
         self.residency = residency
         self.digests = digests
-        self.known = inFlight.submission.retentions.map { _ in known } ?? []
         self.inFlight = inFlight
     }
 
@@ -114,11 +112,11 @@ private actor PipelinedSession {
             let firstDigest = try await digest(of: first.output, for: workload.label, on: renderer)
             let second = try await ring.completed(workload, frame: 1)
             let digests = try alternating(firstDigest, await digest(of: second.output, for: workload.label, on: renderer), for: workload.label)
-            let known = [first, second].compactMap { $0.submission.retentions?.allocations }
-            let layout = try await ring.submit(label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU(known.joined().compactMap { $0 as? any MTLTexture }) }
+            let textures = [first, second].compactMap { $0.submission.retentions?.allocations }.joined().compactMap { $0 as? any MTLTexture }
+            let layout = try await ring.submit(label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU(textures) }
             _ = try await ring.awaitCompletion(layout)
             let session = PipelinedSession(
-                workload: workload, renderer: renderer, ring: ring, residency: residency, digests: digests, known: known,
+                workload: workload, renderer: renderer, ring: ring, residency: residency, digests: digests,
                 inFlight: try await ring.submitted(workload, frame: 0, retainsResources: retainsResources))
             try await session.settle()
             return session
@@ -130,7 +128,7 @@ private actor PipelinedSession {
 
     private func settle() async throws(any Error) {
         try await settle(after: median(of: 8), rounds: 12)
-        allocatedBytes = renderer.device.currentAllocatedSize
+        allocatedBytes = inFlight.submission.retentions.map { _ in renderer.device.currentAllocatedSize } ?? 0
     }
 
     private func settle(after previous: Int, rounds: Int) async throws(any Error) {
@@ -155,8 +153,10 @@ private actor PipelinedSession {
         benchmark?.stopMeasurement()
         let gpuNs = try gpuNanoseconds(metrics, after: gpuEnd, for: workload.label)
         gpuEnd = metrics.gpuEndTime
-        benchmark?.report(prior, gpuNs: gpuNs, allocatedBytes: max(0, renderer.device.currentAllocatedSize - allocatedBytes), history: known)
-        known = prior.submission.retentions.map { known.suffix(ring.depth.rawValue - 1) + [$0.allocations] } ?? known
+        known = prior.submission.retentions.map { retained in
+            benchmark?.report(retained, encoding: prior.encoding, gpuNs: gpuNs, allocatedBytes: max(0, renderer.device.currentAllocatedSize - allocatedBytes), history: known)
+            return known.suffix(ring.depth.rawValue - 1) + [retained.allocations]
+        } ?? []
         return gpuNs
     }
 
@@ -258,12 +258,12 @@ private func releaseResidency(_ set: any MTLResidencySet, from queue: any MTL4Co
 
 extension FrameRing {
     fileprivate func submitted(_ workload: WorkloadDescriptor, frame: Int, retainsResources: Bool) async throws(any Error) -> Submitted {
-        let start = BenchmarkSupport.Measurement.current == .timed ? ContinuousClock.now : nil
+        let start = retainsResources ? ContinuousClock.now : nil
         var output: WorkloadOutput?
         let submission = try await submit(label: workload.label, retainsResources: retainsResources) { graph throws(RenderingError) in output = try workload.encode(frame, &graph) }
-        let encodeNs = start.map { start in Int((ContinuousClock.now - start) / .nanoseconds(1)) } ?? 0
+        let encoding = start?.duration(to: .now) ?? .zero
         return switch output {
-        case let output?: Submitted(submission: submission, frame: frame, output: output, encodeNs: encodeNs)
+        case let output?: Submitted(submission: submission, frame: frame, output: output, encoding: encoding)
         case nil: throw WorkloadFailure.pixelsInvalid(workload.label)
         }
     }

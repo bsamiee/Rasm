@@ -21,6 +21,8 @@ use crate::{Document, PdfError, layers};
 
 mod intent;
 pub mod parts;
+#[cfg(feature = "separations")]
+pub mod preview;
 pub mod processing;
 #[cfg(feature = "separations")]
 pub mod separations;

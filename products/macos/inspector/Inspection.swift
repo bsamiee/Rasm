@@ -1,3 +1,4 @@
+internal import Accessibility
 internal import AccessibilityControl
 internal import AppKit
 internal import ApplicationServices.HIServices
@@ -21,6 +22,12 @@ internal import Processes
     enum Notice {
         case failure(String)
         case copied(String)
+
+        var text: String {
+            switch self {
+            case .failure(let text), .copied(let text): text
+            }
+        }
     }
 
     private static let timeout: Duration = .seconds(2)
@@ -35,21 +42,30 @@ internal import Processes
     private(set) var focusIssue: String?
     private(set) var destroyed: Set<Element> = []
     private(set) var selection = UUID()
+    private(set) var directedSelection: UUID?
     private(set) var selected: Row.ID?
     private(set) var outline = Outline<Row>([])
     private(set) var highlightID: UUID?
     private(set) var expanded: Set<Row.ID> = []
     var highlights = false
-    var followsFocus = false
+    var followsFocus = false {
+        didSet {
+            switch followsFocus {
+            case false: (pendingFocus, focusIssue) = (nil, nil)
+            case true: break
+            }
+        }
+    }
 
-    private var work: (task: Task<Void, Never>, pick: ClosedRange<Date>?)?
-    private var registrations: [ElementInspection.Scope: String] = [:]
+    private var work: (id: UUID, task: Task<Void, Never>, pick: ClosedRange<Date>?)?
+    private var pendingFocus: (process: ProcessInstance, element: Element, anchor: Element?)?
+    private var registrations: [Element: String] = [:]
     private var change: NSAccessibility.Notification?
     @ObservationIgnored private var client: AccessibilityClient?
     @ObservationIgnored private var applicationChanges: AsyncStream<Void>.Continuation?
     @ObservationIgnored private var highlight = ElementHighlight()
-    @ObservationIgnored private var windowUnavailable = false
-    @ObservationIgnored private var requiresVisibleWindow = false
+    private var minimizedWindow = false
+    private var containingWindow: WindowOwner = .unresolved
 
     var busy: Bool { work != nil }
     var pickInterval: ClosedRange<Date>? { work?.pick }
@@ -60,10 +76,11 @@ internal import Processes
         }
     }
     var observation: String? {
-        switch (removed, registrations.isEmpty, change) {
-        case (true, _, _): "Element removed. Live reads are unavailable."
-        case (false, true, nil): nil
-        default: [change.map { "Latest change · " + $0.rawValue }, registrations[.element], registrations[.window]].compactMap(\.self).joined(separator: "\n")
+        let messages = [change.map { "Latest change · " + $0.rawValue }, containingWindow.issue].compactMap(\.self) + registrations.values.sorted()
+        return switch (removed, messages.isEmpty) {
+        case (true, _): "Element removed. Live reads are unavailable."
+        case (false, true): nil
+        case (false, false): messages.joined(separator: "\n")
         }
     }
     var application: RunningApplication? { applications.first { $0.process == host } }
@@ -72,14 +89,20 @@ internal import Processes
     var sample: Hierarchy<Element>? { row?.capture?.graph }
     var exitTarget: ExitTarget { ExitTarget(processes: Set([host, root?.element.process, row?.element.process].compactMap(\.self)), source: source) }
     var limitReached: Bool { outline.rows.count >= HierarchyCapture.rowLimit }
-    var removed: Bool { row.map { destroyed.contains($0.element) } == true }
+    var removed: Bool { row.map { destroyed.contains($0.element) } == true || containingWindow.element.map(destroyed.contains) == true }
     var canRead: Bool { !removed && sample != nil }
+    var canReload: Bool { row != nil && !busy && !removed }
+
+    private func present(_ notice: Notice) {
+        self.notice = notice
+        AccessibilityNotification.Announcement(notice.text).post()
+    }
 
     // --- [APPLICATIONS]
 
     func reloadApplications() { applicationChanges?.yield() }
 
-    private func followApplications() async {
+    private func followApplications(ownedBy owner: AccessibilityClient) async {
         let (changes, update) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         applicationChanges = update
         let observation = NSWorkspace.shared.observe(\.runningApplications, options: [.initial, .new]) { _, _ in update.yield() }
@@ -90,21 +113,27 @@ internal import Processes
                     candidate.processIdentifier != ProcessInfo.processInfo.processIdentifier && (candidate.activationPolicy == .regular || candidate.activationPolicy == .accessory)
                 }
                 try Task.checkCancellation()
-                applications = running.sorted { left, right in left.displayName.localizedStandardCompare(right.displayName) == .orderedAscending }
-            } catch where !Task.isCancelled { notice = .failure(String(describing: error)) } catch { return }
+                switch self.client {
+                case let client? where client === owner: applications = running.sorted { left, right in left.displayName.localizedStandardCompare(right.displayName) == .orderedAscending }
+                default: return
+                }
+            } catch where !Task.isCancelled && self.client === owner { notice = .failure(String(describing: error)) } catch { return }
         }
     }
 
     func accessChanged() { applyAccess(AccessibilityClient.permission().status() == .granted) }
 
-    private func followAccess() async {
+    private func followAccess(ownedBy owner: AccessibilityClient) async {
         let permission = AccessibilityClient.permission()
         do {
             try await Permission.changes(of: [permission]).compactMap { changes in changes[permission] }.forEach { status in
                 try Task.checkCancellation()
-                self.applyAccess(status == .granted)
+                switch self.client {
+                case let client? where client === owner: self.applyAccess(status == .granted)
+                default: throw CancellationError()
+                }
             }
-        } catch where !Task.isCancelled { accessChanged() } catch {}
+        } catch where !Task.isCancelled && client === owner { accessChanged() } catch {}
     }
 
     private func applyAccess(_ granted: Bool) {
@@ -119,11 +148,12 @@ internal import Processes
 
     func open(_ process: ProcessInstance?) {
         followsFocus = false
+        notice = nil
         switch (process, client) {
         case (let process?, let client?) where allowed:
             do throws(AccessibilityError) { reset(to: try client.application(process), host: process) } catch {
                 reset(to: nil, host: process)
-                notice = .failure(String(describing: error.cause))
+                present(.failure(String(describing: error.cause)))
             }
         default: reset(to: nil, host: process)
         }
@@ -132,6 +162,7 @@ internal import Processes
     // --- [SELECTION]
 
     func focus() {
+        followsFocus = false
         switch (host, client) {
         case (let host?, let client?): find(host: host) { () async throws(AccessibilityError) in try await client.application(host).focusedUIElement(priority: .high, timeout: Self.timeout) }
         default: return
@@ -145,6 +176,7 @@ internal import Processes
             hideHighlight()
             let delay: Duration = .seconds(3)
             let start = Date.now
+            AccessibilityNotification.Announcement("Move the pointer over the element to inspect. Sampling in \(Int(delay / .seconds(1))) seconds.").post()
             find(host: nil, pick: start...start.addingTimeInterval(delay / .seconds(1))) { () async throws(AccessibilityError) -> Element? in
                 do { try await Task.sleep(for: delay) } catch { throw .cancelled }
                 switch CGEvent(source: nil)?.location {
@@ -164,16 +196,22 @@ internal import Processes
     func parent() {
         let entry = selected.flatMap { outline[$0] }
         switch (entry, entry?.parent) {
-        case (_, let parent?): select(parent)
+        case (_, let parent?): select(parent, directed: true)
         case (let entry?, nil) where !removed: find(host: host) { () async throws(AccessibilityError) in try await entry.item.element.parent(priority: .high, timeout: Self.timeout) }
         default: return
         }
     }
 
-    func select(_ id: Row.ID?) {
+    func select(_ id: Row.ID?, directed: Bool = false) {
         switch id {
         case let id? where outline[id] == nil: return
-        default: activate(id)
+        default:
+            pendingFocus = nil
+            activate(id)
+            switch directed {
+            case true: directedSelection = selection
+            case false: break
+            }
         }
         switch row {
         case let row? where row.capture == nil && !row.withheld && !removed:
@@ -182,18 +220,17 @@ internal import Processes
                 case true: firstPage(for: row)
                 case false: nil
                 }
-            capture(row, children: children)
+            capture(row, children: children, explicit: false)
         default: return
         }
     }
 
     private func activate(_ id: Row.ID?) {
-        (windowUnavailable, requiresVisibleWindow) = (false, false)
-        notice = nil
+        (minimizedWindow, containingWindow) = (false, .unresolved)
         (selection, selected, registrations, change) = (UUID(), id, [:], nil)
         details = ElementInspection()
         hideHighlight()
-        cancelRequest()
+        work.take()?.task.cancel()
         expanded.formUnion(id.map { Array(outline.ancestors(of: $0)) } ?? [])
     }
 
@@ -207,47 +244,73 @@ internal import Processes
     private func find(host: ProcessInstance?, pick: ClosedRange<Date>? = nil, _ resolve: @escaping @MainActor () async throws(AccessibilityError) -> Element?) {
         request(pick: pick, resolve) { target in
             switch target {
-            case let target?: self.reveal(target, host: host)
-            case nil: self.notice = .failure("No accessibility element found.")
+            case let target?: self.reveal(target, host: host, directed: true)
+            case nil: self.present(.failure("No accessibility element found."))
             }
         }
     }
 
-    private func reveal(_ target: Element, host: ProcessInstance?) {
+    private func reveal(_ target: Element, host: ProcessInstance?, directed: Bool = false) {
+        switch destroyed.contains(target) {
+        case true:
+            present(.failure("Element removed."))
+            return
+        case false: break
+        }
         switch row {
         case let current? where current.element == target: select(current.ancestor ?? current.id)
         default:
             switch outline.rows.first(where: { entry in entry.item.element == target && !entry.item.isLink }) {
             case let existing?: select(existing.id)
-            case nil where destroyed.contains(target): notice = .failure("Element removed.")
             case nil: reset(to: target, host: host)
             }
+        }
+        switch directed {
+        case true: directedSelection = selection
+        case false: break
         }
     }
 
     func cancelRequest() {
-        work?.task.cancel()
-        work = nil
-        visibilityChanged()
+        switch work.take() {
+        case let request?:
+            request.task.cancel()
+            AccessibilityNotification.Announcement("Request canceled.").post()
+            visibilityChanged()
+            applyPendingFocus()
+        case nil: break
+        }
     }
 
-    private func request<Value: Sendable>(pick: ClosedRange<Date>? = nil, _ read: @escaping @MainActor () async throws(AccessibilityError) -> Value, apply: @escaping @MainActor (Value) -> Void) {
+    private func request<Value: Sendable>(
+        pick: ClosedRange<Date>? = nil, explicit: Bool = true, _ read: @escaping @MainActor () async throws(AccessibilityError) -> Value,
+        apply: @escaping @MainActor (Value) -> Void
+    ) {
         work?.task.cancel()
-        notice = nil
+        switch explicit {
+        case true: notice = nil
+        case false: break
+        }
+        let id = UUID()
         let task = Task {
-            do {
-                try Task.checkCancellation()
-                let outcome = await Result { () async throws(AccessibilityError) in try await read() }
-                try Task.checkCancellation()
+            let outcome = await Result { () async throws(AccessibilityError) in
+                try AccessibilityError.checkCancellation()
+                return try await read()
+            }
+            switch self.work?.id {
+            case id? where !Task.isCancelled:
                 self.work = nil
                 switch outcome {
                 case .success(let value): apply(value)
+                case .failure(let failure) where explicit: self.present(.failure(String(describing: failure.cause)))
                 case .failure(let failure): self.notice = .failure(String(describing: failure.cause))
                 }
                 self.visibilityChanged()
-            } catch { return }
+                self.applyPendingFocus()
+            default: return
+            }
         }
-        work = (task, pick)
+        work = (id, task, pick)
     }
 
     // --- [HIERARCHY]
@@ -277,7 +340,7 @@ internal import Processes
 
     func reload() {
         switch row {
-        case let row? where !busy && !removed: capture(row, children: firstPage(for: row), reloading: true)
+        case let row? where canReload: capture(row, children: firstPage(for: row), reloading: true)
         default: return
         }
     }
@@ -291,7 +354,7 @@ internal import Processes
         }
     }
 
-    private func capture(_ row: Row, children: Range<Int>?, reloading: Bool = false) {
+    private func capture(_ row: Row, children: Range<Int>?, reloading: Bool = false, explicit: Bool = true) {
         switch client {
         case let client?:
             let cached: HierarchyCapture? =
@@ -299,10 +362,14 @@ internal import Processes
                 case true: nil
                 case false: row.capture
                 }
-            request { [destroyed] () async throws(AccessibilityError) in
+            request(explicit: explicit) { [destroyed] () async throws(AccessibilityError) in
                 try await HierarchyCapture.read(row.element, client: client, reusing: cached, children: children, excluding: destroyed, timeout: Self.timeout)
             } apply: { reading in
                 self.reconcile(reading.previews, replacing: (row.id, reading.capture), reloading: reloading)
+                switch explicit {
+                case true: AccessibilityNotification.Announcement(self.notice?.text ?? "Hierarchy updated.").post()
+                case false: break
+                }
             }
         case nil: return
         }
@@ -338,23 +405,35 @@ internal import Processes
                 try await details.reading(operation, from: row.element, timeout: Self.timeout)
             } apply: { details, evidence in
                 switch evidence {
-                case .success(let snapshot) where snapshot.canDisclose: self.details = details
-                default: self.reconcile([row.element: evidence])
+                case .success(let snapshot) where snapshot.canDisclose:
+                    self.followsFocus = false
+                    self.details = details
+                    AccessibilityNotification.Announcement("Element detail updated.").post()
+                default:
+                    self.reconcile([row.element: evidence])
+                    _ = self.notice.map { AccessibilityNotification.Announcement($0.text).post() }
                 }
             }
         default: return
         }
     }
 
-    func reveal(_ element: Element) { reveal(element, host: host) }
+    func reveal(_ element: Element) {
+        reveal(element, host: host, directed: true)
+    }
 
     // --- [EXPORT]
 
     func copyXML(_ content: Hierarchy<Element>.XMLContent) -> Bool {
         switch sample {
         case let graph? where canRead || content == .metadata:
-            do throws(AccessibilityError) { return try copy(graph.xml(content)) } catch {
-                notice = .failure(String(describing: error.cause))
+            do throws(AccessibilityError) {
+                switch try copy(graph.xml(content)) {
+                case true: present(.copied("Copied captured XML.")); return true
+                case false: present(.failure("Could not copy the sample to the clipboard.")); return false
+                }
+            } catch {
+                present(.failure(String(describing: error.cause)))
                 return false
             }
         default: return false
@@ -377,9 +456,9 @@ internal import Processes
                 }
                 switch xml {
                 case _ where self.selected != row.id || !self.canRead: return
-                case .success(let text) where self.copy(text): self.notice = .copied(summary)
-                case .success: self.notice = .failure("Could not copy the branch to the clipboard.")
-                case .failure(let failure): self.notice = .failure(String(describing: failure.cause))
+                case .success(let text) where self.copy(text): self.present(.copied(summary))
+                case .success: self.present(.failure("Could not copy the branch to the clipboard."))
+                case .failure(let failure): self.present(.failure(String(describing: failure.cause)))
                 }
             }
         default: return
@@ -387,7 +466,7 @@ internal import Processes
     }
 
     private func copy(_ text: String) -> Bool {
-        NSPasteboard.general.clearContents()
+        NSPasteboard.general.prepareForNewContents(with: .currentHostOnly)
         return NSPasteboard.general.setString(text, forType: .string)
     }
 
@@ -396,9 +475,9 @@ internal import Processes
     func followFocus(_ process: ProcessInstance?) async {
         switch (process, client) {
         case (let process?, let client?) where process == followedProcess && !Task.isCancelled:
-            (notice, focusIssue) = (nil, nil)
+                focusIssue = nil
             do throws(AccessibilityError) {
-                let application = try client.application(process)
+                let application = try client.application(process).withMessagingTimeout(Self.observationTimeout)
                 func locate() async throws(AccessibilityError) {
                     let focused = await Result { () async throws(AccessibilityError) in try await application.focusedUIElement(priority: .high, timeout: Self.timeout) }
                     try AccessibilityError.checkCancellation()
@@ -407,11 +486,20 @@ internal import Processes
                     case .success(let target):
                         focusIssue = nil
                         switch row?.element {
-                        case target? where !removed: return
-                        default: reveal(target, host: process)
+                        case target? where !removed: pendingFocus = nil
+                        default:
+                            let loaded = Set(outline.rows.lazy.filter { !$0.item.isLink }.map(\.item.element))
+                            let anchor = await loadedAncestor(of: target, among: loaded)
+                            try AccessibilityError.checkCancellation()
+                            switch process {
+                            case followedProcess?:
+                                pendingFocus = (process, target, anchor)
+                                applyPendingFocus()
+                            default: throw .cancelled
+                            }
                         }
-                    case .failure(let failure) where failure.isAbsent: focusIssue = "Waiting for a focused element"
-                    case .failure(let failure): focusIssue = "Unable to read focus · \(failure.cause)"
+                    case .failure(let failure) where failure.isAbsent: (pendingFocus, focusIssue) = (nil, "Waiting for a focused element")
+                    case .failure(let failure): (pendingFocus, focusIssue) = (nil, "Unable to read focus · \(failure.cause)")
                     }
                 }
                 try await application.withNotifications([.focusedUIElementChanged], bufferingPolicy: .bufferingNewest(1)) { updates async throws(AccessibilityError) in
@@ -426,6 +514,43 @@ internal import Processes
                 followsFocus = false
                 notice = .failure("Focus tracking unavailable · \(error.cause)")
             } catch { return }
+        default: return
+        }
+    }
+
+    private func loadedAncestor(of target: Element, among loaded: Set<Element>) async -> Element? {
+        let timeout = Self.observationTimeout
+        return await Task.withDeadline(in: timeout) {
+            let ancestors = target.withMessagingTimeout(timeout).traverse(through: .parent, includingRoot: true, budget: 12).compactMap { event -> Element? in
+                switch event {
+                case .element(let element, _) where loaded.contains(element): element
+                default: nil
+                }
+            }
+            var matches = ancestors.makeAsyncIterator()
+            return try? await matches.next(isolation: #isolation)
+        } ?? nil
+    }
+
+    private func applyPendingFocus() {
+        switch busy {
+        case true: return
+        case false: break
+        }
+        switch pendingFocus.take() {
+        case let focus? where focus.process == followedProcess && !destroyed.contains(focus.element):
+            let loaded = outline.rows.first { !$0.item.isLink && $0.item.element == focus.element }
+            let ancestor = focus.anchor.flatMap { anchor in outline.rows.first { !$0.item.isLink && $0.item.element == anchor && !destroyed.contains(anchor) } }
+            switch (loaded, ancestor) {
+            case (let entry?, _): select(entry.id)
+            case (nil, let ancestor?):
+                switch ancestor.id {
+                case selected?: break
+                default: select(ancestor.id)
+                }
+                focusIssue = "Focused element is within this branch. Use Pick Focus to inspect it directly."
+            case (nil, nil): reveal(focus.element, host: focus.process)
+            }
         default: return
         }
     }
@@ -452,64 +577,91 @@ internal import Processes
         }
     }
 
-    func followSelection(_ token: UUID, scope: ElementInspection.Scope = .element) async {
+    func followSelection(_ token: UUID) async {
         switch row {
         case let row? where token == selection && !removed && !Task.isCancelled:
-            do throws(AccessibilityError) {
-                let (subject, names) = try await scope.subscription(for: row.element, timeout: Self.observationTimeout)
-                try requireSelection(token)
-                switch subject {
-                case let target? where destroyed.contains(target):
-                    windowUnavailable = true
-                    hideHighlight()
-                    return
+            let selected = row.element
+            let owner = await WindowOwner.read(for: selected, timeout: Self.observationTimeout)
+            switch token {
+            case selection where !removed && !Task.isCancelled:
+                containingWindow = owner
+                visibilityChanged()
+            default: return
+            }
+            let common: [NSAccessibility.Notification] = [.valueChanged, .titleChanged, .uiElementDestroyed]
+            let geometry: [NSAccessibility.Notification] = [.moved, .resized]
+            let windowChanges: [NSAccessibility.Notification] = [.windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized]
+            switch owner {
+            case .window(selected): await observe(selected, names: common + windowChanges, selected: selected, window: true, token: token)
+            default:
+                async let elementWatch: Void = observe(selected, names: common + geometry, selected: selected, window: false, token: token)
+                switch owner {
+                case .window(let window) where !removed:
+                    await observe(window, names: windowChanges + [.uiElementDestroyed], selected: selected, window: true, token: token)
                 default: break
                 }
-                try await subject?.withNotifications(names) { updates async throws(AccessibilityError) in
-                    try self.requireSelection(token)
-                    let status = scope.status(of: updates)
-                    self.registrations[scope] = status.message
-                    switch scope {
-                    case .window:
-                        let minimized = try? await subject?.minimized(timeout: Self.observationTimeout)
-                        try self.requireSelection(token)
-                        self.windowUnavailable = minimized == true
-                        self.visibilityChanged()
-                    case .element: break
-                    }
-                    switch status.active {
-                    case false: return
-                    case true: break
-                    }
-                    try await updates.filter { event in event.binding == .success(event.target) }.forEach { event async throws(AccessibilityError) in
-                        try self.requireSelection(token)
-                        switch event.name {
-                        case .uiElementDestroyed:
-                            self.destroyed.insert(event.target)
-                            switch event.target {
-                            case row.element: self.activate(row.id)
-                            default:
-                                self.cancelRequest()
-                                self.windowUnavailable = true
-                                self.registrations[scope] = "Containing window closed."
-                                self.hideHighlight()
-                            }
-                            throw .cancelled
-                        case .windowMiniaturized:
-                            self.windowUnavailable = true
-                            self.hideHighlight()
-                        case .windowDeminiaturized:
-                            self.windowUnavailable = false
-                            self.visibilityChanged()
-                        default:
-                            self.change = event.name
-                            self.visibilityChanged()
-                        }
-                    }
-                }
-            } catch where token == selection && !removed && !Task.isCancelled && error.cause != .cancelled { registrations[scope] = "Unable to observe \(scope) · \(error.cause)" } catch { return }
+                await elementWatch
+            }
         default: return
         }
+    }
+
+    private func observe(_ subject: Element, names: [NSAccessibility.Notification], selected: Element, window: Bool, token: UUID) async {
+        do throws(AccessibilityError) {
+            try await subject.withMessagingTimeout(Self.observationTimeout).withNotifications(names) { updates async throws(AccessibilityError) in
+                try requireSelection(token)
+                let refused = updates.registrations.filter { !$0.value.isRegistrationAccepted }.map { name, code in "\(name.rawValue) · \(AccessibilityStatus(code).name)" }.sorted()
+                registrations[subject] =
+                    switch (subject == selected, refused) {
+                    case (true, []): "Watching for changes"
+                    case (false, []): nil
+                    default: "Unavailable notifications · " + refused.joined(separator: ", ")
+                    }
+                switch window {
+                case true:
+                    let minimized = try? await subject.minimized(timeout: Self.observationTimeout)
+                    try requireSelection(token)
+                    minimizedWindow = minimized == true
+                    visibilityChanged()
+                case false: break
+                }
+                switch refused.count < updates.registrations.count {
+                case false: return
+                case true: break
+                }
+                try await updates.forEach { event async throws(AccessibilityError) in
+                    try requireSelection(token)
+                    switch event.binding {
+                    case .success(event.target): break
+                    default: return
+                    }
+                    switch event.name {
+                    case .uiElementDestroyed:
+                        destroyed.insert(event.target)
+                        switch event.target {
+                        case selected: activate(row?.id)
+                        default:
+                            work.take()?.task.cancel()
+                            registrations[subject] = "Containing window closed."
+                            hideHighlight()
+                        }
+                        throw .cancelled
+                    case .windowMiniaturized:
+                        minimizedWindow = true
+                        hideHighlight()
+                    case .windowDeminiaturized:
+                        minimizedWindow = false
+                        visibilityChanged()
+                    default:
+                        change = event.name
+                        visibilityChanged()
+                    }
+                }
+            }
+        } catch where token == selection && !removed && !Task.isCancelled && error.cause != .cancelled {
+            let label = switch window { case true: "window"; case false: "element" }
+            registrations[subject] = "Unable to observe \(label) · \(error.cause)"
+        } catch { return }
     }
 
     private func requireSelection(_ token: UUID) throws(AccessibilityError) {
@@ -526,30 +678,62 @@ internal import Processes
         highlight.hide()
     }
 
-    func displayChanged(space: Bool = false) {
-        requiresVisibleWindow = requiresVisibleWindow || space
+    func displayChanged() {
         hideHighlight()
         visibilityChanged()
     }
 
+    func applicationVisibilityChanged(_ notification: Notification) {
+        let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        switch application?.processIdentifier {
+        case let pid? where pid == host?.pid || pid == row?.element.process?.pid || pid == containingWindow.element?.process?.pid: displayChanged()
+        default: return
+        }
+    }
+
     func visibilityChanged() {
-        let receiver = row?.element.process.flatMap { process in try? RunningApplication(process) }
         switch row {
-        case .some where highlights && pickInterval == nil && canRead && !windowUnavailable && application?.isHidden != true && receiver?.isHidden != true: highlightID = UUID()
+        case .some where highlights && pickInterval == nil && canRead && !minimizedWindow: highlightID = UUID()
         default: hideHighlight()
         }
     }
 
     func updateHighlight(_ token: UUID?) async {
-        do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
-        switch row {
-        case let row? where token != nil && token == highlightID:
+        switch (token, row) {
+        case (let token?, let row?) where token == highlightID:
+            do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
+            switch token {
+            case highlightID? where !Task.isCancelled: break
+            default: return
+            }
+            let owner = containingWindow
+            let processes = Set([host, row.element.process, owner.element?.process].compactMap { $0 })
+            switch processes.contains(where: { process in
+                (applications.first { $0.process == process } ?? (try? RunningApplication(process)))?.isHidden == true
+            }) {
+            case true: hideHighlight(); return
+            case false: break
+            }
+            let deadline = ContinuousClock.now + Self.observationTimeout
             let request = ElementSnapshotRequest(attributes: [.position, .size], details: .window, excludingProtectedContent: true)
             let snapshot = try? await row.element.snapshot(request, priority: .high, timeout: Self.observationTimeout)
-            switch snapshot {
-            case _ where token != highlightID || Task.isCancelled: return
-            case let evidence? where !evidence.canDisclose: reconcile([evidence.id: .success(evidence)])
-            default: highlight.show(snapshot?.frame, window: snapshot?.window, requiringVisibleWindow: requiresVisibleWindow)
+            switch (token == highlightID && !Task.isCancelled, snapshot) {
+            case (false, _): return
+            case (true, let evidence?) where !evidence.canDisclose:
+                hideHighlight()
+                reconcile([evidence.id: .success(evidence)])
+            case (true, let evidence?):
+                let window: CGWindowID? =
+                    switch (evidence.window, owner.element) {
+                    case (nil, let window?) where window != row.element:
+                        try? await window.snapshot(.init(attributes: [], details: .window), priority: .high, timeout: HierarchyCapture.remaining(until: deadline)).window
+                    default: evidence.window
+                    }
+                switch token {
+                case highlightID? where !Task.isCancelled: highlight.show(evidence.frame, window: window, outsideWindow: owner.isOutsideWindow)
+                default: return
+                }
+            case (true, nil): hideHighlight()
             }
         default: return
         }
@@ -563,9 +747,11 @@ internal import Processes
             case nil where !Task.isCancelled:
                 self.client = client
                 accessChanged()
-                async let access: Void = followAccess()
-                await followApplications()
-                await access
+                await withTaskGroup(of: Void.self) { group in
+                    group.addTask { await self.followAccess(ownedBy: client) }
+                    await followApplications(ownedBy: client)
+                    group.cancelAll()
+                }
                 switch self.client {
                 case let active? where active === client: close()
                 default: return
@@ -579,6 +765,7 @@ internal import Processes
         client.take()?.close()
         applicationChanges.take()?.finish()
         allowed = false
+        notice = nil
         reset(to: nil, host: nil)
     }
 }

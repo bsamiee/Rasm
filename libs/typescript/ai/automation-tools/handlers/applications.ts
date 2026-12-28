@@ -9,9 +9,8 @@ import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/tool-call';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Context, Effect, Equivalence, HashSet, Number, Option, Predicate, Record, Result, type Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Equivalence, HashSet, Number, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
 import { Target } from '#/target';
@@ -27,13 +26,13 @@ const CONJUNCTION = new Intl.ListFormat('en');
 type ApplicationsParameters = Tool.Parameters<(typeof AutomationTools)['tools']['applications']>;
 type ApplicationsResult = Tool.Success<(typeof AutomationTools)['tools']['applications']>;
 
-const LatestOpen = Context.Reference<{ readonly call: number }>('@rasm/automation-tools/handlers/applications/LatestOpen', { defaultValue: () => ({ call: 0 }) });
+const decodeInstance = Schema.decodeOption(Instance.fields.instance);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isPresenting = (state: Instance['state']) => Instance.windows(state).some(({ onScreen, presented, minimized, prompting, kind, title }) => onScreen && presented && !minimized && (prompting || (kind === undefined ? Boolean(title?.trim()) : InterfaceOutline.Kinds.isWindow(kind))));
-const targetOf = ({ target }: TargetState, instances: Instances) =>
-    target.pipe(
+const targetOf = ({ selected }: TargetState, instances: Instances) =>
+    selected.pipe(
         Option.map(Struct.get('instance')),
         Option.filter((instance) => instances.isRunning(instance)),
         Option.bindTo('target'),
@@ -46,33 +45,37 @@ const namesOf = (rows: readonly Installation[]) => CONJUNCTION.format(rows.map(S
 const defaultFor = Effect.fnUntraced(function* (documents: readonly URL[]) {
     const client = yield* AutomationClient;
     const sameBundle = Equivalence.mapInput(Equivalence.String, ({ url }: Installation) => url.href);
-    const listings = yield* Effect.forEach(documents, (document) => Effect.map(client.installationsOpening({ document }), Struct.get('installations')));
-    const defaults = Array.dedupeWith(
-        listings.flatMap((installations) => Array.take(installations, 1)),
-        sameBundle,
-    );
+    const openers = yield* Effect.forEach(documents, (document) => client.installationsOpening({ document }));
+    const listings = openers.map(Struct.get('installations'));
+    const defaults = Array.dedupe(openers.flatMap((listing) => Array.fromNullishOr(listing.default?.href)));
     const every = Array.reduce(Array.drop(listings, 1), Array.flatten(Array.take(listings, 1)), Array.intersectionWith(sameBundle));
-    return yield* Predicate.isTupleOf(defaults, 1) ? Effect.succeed(defaults[0].url.href) : McpSchema.InvalidParams.make({ message: `application required, documents open by default in ${namesOf(defaults)}, every document opens in ${namesOf(every)}` });
+    const available = Predicate.isTupleOf(defaults, 1) && openers.every((listing) => listing.default?.href === defaults[0]) && every.some(({ url }) => url.href === defaults[0]);
+    const defaultNames = defaults.map((href) => listings.flat().find(({ url }) => url.href === href)?.name ?? href);
+    return yield* available ? Effect.succeed(defaults[0]) : McpSchema.InvalidParams.make({ message: `application required, ${Array.isReadonlyArrayEmpty(defaults) ? 'no default application was reported' : `defaults: ${CONJUNCTION.format(defaultNames)}`}, ${Array.isReadonlyArrayEmpty(every) ? 'no application opens every document' : `every document opens in ${namesOf(every)}`}` });
 });
 const open = Effect.fnUntraced(function* ({ application, documents = [], activate = false, ...options }: ApplicationsParameters) {
-    const [client, handle, target, { call }] = yield* Effect.all([AutomationClient, Handle, Target, ToolCall]);
+    const [client, handle, target] = yield* Effect.all([AutomationClient, Handle, Target]);
+    const revision = yield* target.beginOpen;
     const row = yield* target.findUnclaimed(application ?? (yield* defaultFor(documents)));
-    yield* handle.set(LatestOpen, { call });
     const stillLatest = Effect.filterOrFail(
-        handle.get(LatestOpen),
-        (latest) => latest.call === call,
+        handle.get(TargetState.Current),
+        ({ opening }) => opening.revision === revision,
         () => AutomationToolsError.of({ _tag: 'TargetPreempted' }, row.name),
     );
-    const setTarget = (instance: Instance['instance']) => Effect.andThen(stillLatest, target.set(row, instance));
+    const setTarget = (instance: Instance['instance']) => target.set(row, instance, revision);
     const starting = Struct.pick(options, ['arguments', 'environment', 'new', 'openParameters']);
-    const isPlain = Array.isReadonlyArrayEmpty(documents) && Struct.keys(starting).every((field) => starting[field] === false);
-    const running = Array.findFirst((yield* client.instances.get).running, ({ instance }) => isPlain && instance === application);
+    const selected = Option.flatMap(Option.fromUndefinedOr(application), decodeInstance);
+    const isPlain = Array.isReadonlyArrayEmpty(documents) && (starting.new ?? false) === false && Array.isReadonlyArrayEmpty(starting.arguments ?? []) && Struct.keys(starting.environment ?? {}).length + Struct.keys(starting.openParameters ?? {}).length === 0;
+    const instances = yield* client.instances.get;
+    const running = Option.filter(selected, (instance) => isPlain && instances.isRunning(instance));
+    const destination = isPlain || starting.new === true ? undefined : selected.pipe(Option.bindTo('instance'), Option.getOrUndefined);
+    yield* stillLatest;
     const opened = yield* Option.match(running, {
-        onSome: ({ instance }) => Effect.succeed({ instance, created: false, replacedOnDisk: false, failed: [], opened: Option.none<Schema.Json>() }),
-        onNone: () => client.launch({ url: row.url, documents, ...starting }, ({ instance }) => Effect.andThen(target.lease([{ _tag: 'launching', instance, name: row.name }]), Effect.ignore(setTarget(instance), { log: 'Warn', message: 'target not taken at launch' }))),
+        onSome: (instance) => Effect.succeed({ instance, created: false, replacedOnDisk: false, failed: [], opened: Option.none<Schema.Json>(), activation: Option.none<never>() }),
+        onNone: () => client.launch({ url: row.url, documents, ...starting, ...destination, ...(activate && { activate }) }, ({ instance }) => Effect.andThen(target.lease([{ _tag: 'launching', instance, name: row.name }]), Effect.ignore(setTarget(instance), { log: 'Warn', message: 'target selection at launch failed' }))),
     });
     yield* stillLatest;
-    const activation = yield* activate ? client.activate({ instance: opened.instance }).pipe(AutomationError.toResult, Effect.asSome) : Effect.succeedNone;
+    const activation = yield* activate && Option.isSome(running) ? client.activate({ instance: opened.instance }).pipe(AutomationError.toResult, Effect.asSome) : Effect.succeed(opened.activation);
     const applicationInterface = yield* setTarget(opened.instance);
     const { watched } = applicationInterface;
     const states = yield* Server.use((server) => Stream.runHead(server.states(TargetState.Current)));
@@ -133,12 +136,14 @@ const describe = Effect.fnUntraced(function* (application: string) {
 const list = Effect.fnUntraced(function* ({ documents = [], installed = false }: ApplicationsParameters) {
     const [catalog, client, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Handle]);
     const [bundles, instances, target, listings, registered] = yield* Effect.all([catalog.byBundle, client.instances.get, handle.get(TargetState.Current), Effect.forEach(documents, (document) => client.installationsOpening({ document })), client.installed.get]);
-    const entries = Record.values(bundles);
+    const additional = yield* catalog.identifyInstallations(Array.dedupeWith(listings.flatMap(({ installations }) => installations.filter(({ url }) => !Record.has(bundles, url.href))), Equivalence.mapInput(Equivalence.String, ({ url }: Installation) => url.href)));
+    const offered = { ...bundles, ...Record.fromIterableBy(additional, ({ url }) => url.href) };
+    const entries = Record.values(offered);
     const openers = Array.groupBy(
         Array.zip(listings, documents).flatMap(([{ installations }, document]) => installations.map(({ url }) => ({ bundle: url.href, document }))),
         Struct.get('bundle'),
     );
-    const opening = Record.values(Record.intersection(openers, bundles, (matches, row) => ({ row, opens: matches.map(Struct.get('document')) })));
+    const opening = Record.values(Record.intersection(openers, offered, (matches, row) => ({ row, opens: matches.map(Struct.get('document')) })));
     const scope = Array.isReadonlyArrayEmpty(documents) ? entries.map((row) => ({ row, opens: Array.empty<URL>() })) : opening;
     const subject = `application opening ${CONJUNCTION.format(documents.map(Struct.get('href')))}`;
     yield* Array.isReadonlyArrayNonEmpty(documents) && Array.isReadonlyArrayEmpty(opening) ? SearchError.from({ _tag: 'Missing' }, subject, { candidates: entries.map(Struct.get('name')) })() : Effect.void;

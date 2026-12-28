@@ -43,7 +43,7 @@ extension ActionStep {
 extension ActionStep.PressSurface {
     static func inspect(windows numbers: Set<CGWindowID>, under hit: Element?, at point: CGPoint, in session: ApplicationSession) async throws(AutomationError) -> Self? {
         let accessibility = session.accessibility
-        let listed = try await AutomationError.catching { try await session.applicationRoot.windowFocus(seeking: numbers).target }
+        let listed = try await AutomationError.catching { try await session.applicationRoot.window(seeking: numbers) }
         let window: Element? =
             switch (listed, hit) {
             case (let found?, _): found
@@ -114,7 +114,6 @@ extension ActionStep {
         let scoped = rows.filter { row in namedWindows.contains(row.number) }
         let owned = try InstanceState.Window.servers(among: scoped, for: process)
         let visible = Set(rows.map(\.number))
-        let shownWindow = { @Sendable (number: CGWindowID) -> CGWindowID? in visible.contains(number) ? number : nil }
         let document = { @Sendable in windowRecords.first { row in row.isDocumentWindow(of: process) && visible.contains(row.id) }?.id }
         let eligible = Set(scoped.filter { row in owned.contains(row.owner) || (!path.isEmpty && row.statusBar) }.map(\.number))
         let requested = windows.filter(eligible.contains)
@@ -123,41 +122,24 @@ extension ActionStep {
         case (true, _), (_, false): ()
         }
         let front = try ProcessSerial.frontPID
-        let focus: (window: CGWindowID, drawing: CGWindowID)?
+        let focus: (window: CGWindowID, drawing: CGWindowID?)?
         switch contact {
         case .button, .hover, .wheel: focus = nil
         case .key, .text, .modifiers:
             do throws(AccessibilityError) {
-                let (focused, focusedWindow, mainWindow) = try await session.applicationRoot.observations(\.focusedUIElement, \.focusedWindow, \.mainWindow, retryingOmissions: true)
-                let held = try focused.observedValue
-                let (receiver, host) = try await held?.inputWindows(using: windowRecords) ?? (nil, nil)
-                func shown(_ window: Result<Element, AccessibilityError>) async throws(AccessibilityError) -> CGWindowID? {
-                    let number = try await window.observedValue?.reportedWindow
-                    return number.flatMap(shownWindow)
-                }
-                let destination: CGWindowID? =
-                    switch requested.first {
-                    case let number?: number
-                    case nil:
-                        switch try await shown(focusedWindow) ?? host.flatMap(shownWindow) {
-                        case let number?: number
-                        case nil: try await shown(mainWindow) ?? document()
-                        }
-                    }
-                focus = switch (destination, held, receiver) {
-                case (let target?, _?, let drawing?) where host == target || windowRecords[id: drawing]?.isHosted(in: target, among: windowRecords, by: process) == true: (target, drawing)
-                case (let target?, nil, _): (target, target)
-                case (let target?, _?, _) where !requested.isEmpty && modifiers.contains(.command) && front != process: (target, target)
-                case (nil, _, _) where windows.isEmpty: nil
-                default: throw AccessibilityError.absent
+                let current = try await session.applicationRoot.keyboardWindow(requested.first, among: windowRecords, by: process)
+                switch current {
+                case let current? where visible.contains(current.window): focus = current
+                default:
+                    let main = try await session.applicationRoot.observations(\.mainWindow, retryingOmissions: true).observedValue?.reportedWindow
+                    focus = ([main].compactMap(\.self).first(where: visible.contains) ?? document()).map { ($0, nil) }
                 }
             } catch { throw AutomationError(error) }
         }
         let menuShortcut = focus == nil || !allowed.contains(.focused)
         switch (contact, revealing, modifiers.contains(.command), path.isEmpty && input.pacing.isSinglePress && front != process && menuShortcut && windows.isEmpty) {
-        case (.key(let key), true, true, true):
-            let prompted = await session.hasPromptingContainer
-            switch prompted ? nil : try await session.menuItem(matching: KeyChord(key, modifiers)) {
+        case (.key(let key), true, true, true) where await !session.hasPromptingContainer:
+            switch try await session.menuItem(matching: KeyChord(key, modifiers)) {
             case let menuRef?:
                 let item = ElementReference.control(menuRef)
                 var ready = try await ActionStep(.press(.press), on: item, from: from).targeting(item, among: windowRecords, on: session, environment: environment)
@@ -205,7 +187,7 @@ extension ActionStep {
                 }
             }
         let window = focus?.window ?? scrolled?.window ?? landing?.number ?? numbers.first
-        let route = (focus?.drawing ?? window).map(InputRoute.window(number:))
+        let drawing = focus?.drawing ?? window
         switch contact {
         case .button, .wheel: try await session.requireReachable(control: aimed, window: window, point: path.first?.point.map { sample in CGPoint(x: sample.at.x, y: sample.at.y) })
         case .hover, .key, .text, .modifiers: ()
@@ -252,15 +234,16 @@ extension ActionStep {
             }
         let tried = reached.flatMap(\.tried)
         let planned: PlannedStep =
-            switch (pressed, route) {
+            switch (pressed, drawing) {
             case (let pressed?, _) where pressed.plan.opening == nil:
                 pressed.with { planned in
                     planned.window = pressed.window ?? window
                     planned.tried = tried + pressed.tried
                 }
-            case (_, let route?):
+            case (_, let drawing?):
                 PlannedStep(
-                    window: window, plan: .posting(route: route, inputs: [input.along(samples)], readBack: scrolled?.readBack ?? ReadBack(of: input, observing: policy.observations)), tried: tried)
+                    window: window, plan: .posting(window: drawing, inputs: [input.along(samples)], readBack: scrolled?.readBack ?? ReadBack(of: input, observing: policy.observations)), tried: tried,
+                    needsPromotion: focus != nil && focus?.drawing == nil)
             case (_, nil): throw AutomationError.absent
             }
         return PreparedStep(planned: planned, landing: landing, resolution: resolution, revealed: reached.compactMap(\.scrolled).last, aimed: aimed)
@@ -268,17 +251,27 @@ extension ActionStep {
 }
 
 extension WindowRecord {
-    fileprivate func isHosted(in target: CGWindowID, among records: IdentifiedArrayOf<WindowRecord>, by process: pid_t) -> Bool {
-        switch (id, parentID) {
-        case (target, _): return true
-        case (_, let parent?) where parent != target: return false
-        case (_, nil) where isDocumentWindow(of: process) || records[id: target]?.bounds.contains(CGPoint(x: bounds.midX, y: bounds.midY)) != true: return false
-        default: return ownerPID == process || Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: ownerPID) }) == .success(process)
-        }
+    func serves(_ process: pid_t) -> Bool {
+        ownerPID == process || Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: ownerPID) }) == .success(process)
+    }
+
+    func isHosted(in host: CGWindowID, among records: IdentifiedArrayOf<WindowRecord>, by process: pid_t) -> Bool {
+        serves(process) && (id == host || parentID == host || records.projected(id, receiver: ownerPID, owner: process)?.id == host)
     }
 }
 
 extension Element {
+    func keyboardWindow(_ requested: CGWindowID?, among records: IdentifiedArrayOf<WindowRecord>, by process: pid_t) async throws(AccessibilityError) -> (window: CGWindowID, drawing: CGWindowID?)? {
+        let (focused, key) = try await observations(\.focusedUIElement, \.focusedWindow, retryingOmissions: true)
+        let held = try await focused.observedValue?.inputWindows(using: records)
+        let window = try await key.observedValue?.inputWindows(using: records)
+        let numbers = [held?.receiver, window?.receiver].compactMap(\.self)
+        return (requested ?? window?.host ?? held?.host).map { host in
+            let related = numbers.allSatisfy { records[id: $0]?.isHosted(in: host, among: records, by: process) == true }
+            return (host, numbers.first { _ in related })
+        }
+    }
+
     var reportedWindow: CGWindowID? {
         get async throws(AccessibilityError) {
             try await access { raw throws(AccessibilityError) in
@@ -291,11 +284,7 @@ extension Element {
         }
     }
 
-    func inputWindow(using records: IdentifiedArrayOf<WindowRecord>, fallback: CGWindowID?) async throws(AccessibilityError) -> CGWindowID? {
-        try await inputWindows(using: records).receiver ?? fallback
-    }
-
-    fileprivate func inputWindows(using records: IdentifiedArrayOf<WindowRecord>) async throws(AccessibilityError) -> (receiver: CGWindowID?, host: CGWindowID?) {
+    func inputWindows(using records: IdentifiedArrayOf<WindowRecord>) async throws(AccessibilityError) -> (receiver: CGWindowID?, host: CGWindowID?) {
         let (window, number): (Element?, CGWindowID?) =
             switch try await reportedWindow {
             case let number?: (self, number)

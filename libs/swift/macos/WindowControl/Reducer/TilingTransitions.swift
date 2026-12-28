@@ -729,7 +729,7 @@ extension DesktopState {
         case .activeSpaceChanged: cancelStripSwipe() + restoreDeferredStash() + reconcileVisibleWorkspaces()
         case .frontmostApplicationChanged(let pid): revealStash(of: pid, bundleID: windows.values.first { window in window.pid == pid }?.bundleID)
         case .missionControlChanged(let isActive): cover(isActive)
-        case .secureInputChanged(enabled: true): exitInteractionMode()
+        case .secureInputChanged(enabled: true): interruptInput()
         case .secureInputChanged(enabled: false): []
         case .application(let pid, let isResponsive): mark(pid, isResponsive: isResponsive)
         }
@@ -737,7 +737,13 @@ extension DesktopState {
 
     private mutating func cover(_ isMissionControlActive: Bool) -> [DesktopEffect] {
         self.isMissionControlActive = isMissionControlActive
-        return isMissionControlActive ? exitInteractionMode() : reconcileVisibleWorkspaces()
+        return isMissionControlActive ? interruptInput() : reconcileVisibleWorkspaces()
+    }
+
+    private mutating func interruptInput() -> [DesktopEffect] {
+        activeGesture = nil
+        hover = HoveredWindow()
+        return exitInteractionMode()
     }
 
     private mutating func mark(_ pid: pid_t, isResponsive: Bool) -> [DesktopEffect] {
@@ -811,13 +817,14 @@ extension DesktopState {
         case let window? where (!window.isHidden || focusedWindowID == windowID) && managed[windowID]?.isParked != true:
             windows[windowID] = window.with { hidden in hidden.isHidden = true }
             let key = managed[windowID]?.home
-            return (focusedWindowID == windowID ? observeFocus(nil) : []) + (key.map { key in reconcile(key) } ?? [])
+            return retireDrag(involving: windowID) + (focusedWindowID == windowID ? observeFocus(nil) : []) + (key.map { key in reconcile(key) } ?? [])
         case .some, nil: return []
         }
     }
 
     private mutating func forget(_ windowID: WindowSnapshot.ID, reconciling: Bool = true) -> [DesktopEffect] {
         forgetStash([windowID])
+        hover.window = hover.window == windowID ? nil : hover.window
         windows[windowID] = nil
         let drag = retireDrag(involving: windowID)
         zoneTabs = zoneTabs.compactMapValues { group in group.retaining { id in id != windowID } }

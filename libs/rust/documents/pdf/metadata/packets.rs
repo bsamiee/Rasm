@@ -7,7 +7,8 @@ use hayro_syntax::object::dict::keys::{METADATA, SUBTYPE, TYPE, VERSION};
 use lopdf::{Dictionary, Object, Stream};
 
 use crate::metadata::Xmp;
-use crate::objects::{entry, place, stream_content};
+use crate::objects::streams;
+use crate::objects::{dictionary, dictionary_mut, entry, place};
 use crate::{Document, PdfError, Refusal, Scope};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -15,7 +16,7 @@ use crate::{Document, PdfError, Refusal, Scope};
 pub fn packet_bytes(document: &Document, scope: Scope) -> Result<Option<Cow<'_, [u8]>>, PdfError> {
     let structure = document.structure()?;
     let owner = structure.get_object(scope.resolve(document)?)?;
-    Ok(content(structure, dictionary_of(owner)?)?)
+    Ok(content(structure, dictionary(owner)?)?)
 }
 
 pub fn edit_packet<T>(document: &Document, scope: Scope, edit: impl FnOnce(&mut Option<Xmp>) -> Result<T, PdfError>) -> Result<(Document, T), PdfError> {
@@ -36,7 +37,7 @@ pub fn replace_packets<'data>(document: &Document, packets: impl IntoIterator<It
     document.revise(|prior, delta| {
         let installs = changes.into_iter().try_fold(false, |installs, (id, (scope, bytes))| {
             let owner = prior.get_object(id)?;
-            let dictionary = dictionary_of(owner)?;
+            let dictionary = dictionary(owner)?;
             let unchanged = content(prior, dictionary).is_ok_and(|baseline| bytes == baseline.as_deref());
             match unchanged {
                 true => Ok(installs),
@@ -52,7 +53,7 @@ pub fn replace_packets<'data>(document: &Document, packets: impl IntoIterator<It
                         Xmp::parse(bytes)
                     }).transpose()?;
                     let mut owner = owner.clone();
-                    let dictionary = dictionary_of_mut(&mut owner)?;
+                    let dictionary = dictionary_mut(&mut owner)?;
                     stage(prior, delta, dictionary, bytes)?;
                     delta.set_object(id, owner);
                     Ok::<_, PdfError>(installs || bytes.is_some())
@@ -61,7 +62,7 @@ pub fn replace_packets<'data>(document: &Document, packets: impl IntoIterator<It
         })?;
         (installs && document.as_ref().version() < PdfVersion::Pdf14).then(|| {
             let mut owner = delta.objects.remove(&catalog).map_or_else(|| prior.get_object(catalog).cloned(), Ok)?;
-            promote(document, dictionary_of_mut(&mut owner)?);
+            promote(document, dictionary_mut(&mut owner)?);
             delta.set_object(catalog, owner);
             Ok::<_, PdfError>(())
         }).transpose()?;
@@ -95,25 +96,11 @@ pub(super) fn promote(document: &Document, catalog: &mut Dictionary) {
 }
 
 fn content<'held>(structure: &'held lopdf::Document, owner: &'held Dictionary) -> Result<Option<Cow<'held, [u8]>>, lopdf::Error> {
-    stream(structure, owner)?.map(stream_content).transpose()
+    stream(structure, owner)?.map(|stream| streams::content(structure, stream)).transpose()
 }
 
 fn stream<'held>(structure: &'held lopdf::Document, owner: &'held Dictionary) -> Result<Option<&'held Stream>, lopdf::Error> {
     entry(structure, owner, METADATA)?.map(Object::as_stream).transpose()
-}
-
-fn dictionary_of(owner: &Object) -> Result<&Dictionary, lopdf::Error> {
-    match owner {
-        Object::Stream(stream) => Ok(&stream.dict),
-        _ => owner.as_dict(),
-    }
-}
-
-fn dictionary_of_mut(owner: &mut Object) -> Result<&mut Dictionary, lopdf::Error> {
-    match owner {
-        Object::Stream(stream) => Ok(&mut stream.dict),
-        _ => owner.as_dict_mut(),
-    }
 }
 
 fn metadata_stream(prior: Option<&Stream>, bytes: &[u8]) -> Stream {

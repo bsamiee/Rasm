@@ -146,30 +146,31 @@ const recordingSource = (state: Instance['state'], entries: readonly Entry[]) =>
     const subject = Option.firstSomeOf([Option.liftPredicate(windows, Array.isArrayNonEmpty), Array.findFirst(targets, isReference), Option.map(Instance.frontWindow(state), ({ number }) => Array.of(number)), Array.head(targets)]);
     return Option.map(subject, (value) => (isTarget(value) ? Source.cases.element.make({ ref: value }) : Source.cases.windows.make({ numbers: value })));
 };
-const send = Effect.fnUntraced(function* (run: Run, state: Instance['state'], entries: Array.NonEmptyReadonlyArray<Entry>, isRecorded: boolean) {
+const send = Effect.fnUntraced(function* (run: Run, state: Instance['state'], entries: Array.NonEmptyReadonlyArray<Entry>) {
     const { target, longestSide, keyFrames } = run;
     const { index, operation } = Array.headNonEmpty(entries);
     const sourceOutcome = yield* Option.match(operation, { onNone: () => Effect.succeedNone, onSome: (each) => operateSource(run, each) }).pipe(
         AutomationError.toResult,
         Effect.map(Result.match({ onFailure: (error): Option.Option<(typeof Action.Outcome.Type)['outcomes'][number]> => error.pipe(Result.fail, Option.some), onSuccess: Option.map(Result.succeed) })),
     );
-    const source = isRecorded ? recordingSource(state, entries) : Option.none();
+    const linked = Option.isSome(sourceOutcome);
+    const source = run.record && !linked ? recordingSource(state, entries) : Option.none();
     const movie = UndefinedOr.map(run.movie, (url) => ShownImages.movieUrl(url, index));
     const record = Option.map(source, (recorded) => ({ source: recorded, longestSide: Option.some(longestSide), keyFrameLimit: keyFrames, ...(movie !== undefined && { movie }) }));
     const request = AutomationClient.use((client) => client.act({ instance: target.watched.instance, steps: Array.map(entries, Struct.get('step')), ...Struct.pick(run, ['through', 'observe']), ...record.pipe(Option.bindTo('record'), Option.getOrUndefined) }));
-    const reply = yield* Option.isNone(sourceOutcome) ? Effect.asSome(request) : Effect.succeedNone;
+    const reply = yield* linked ? Effect.succeedNone : Effect.asSome(request);
     const recorded = Option.all({ source, frames: Option.flatMapNullishOr(reply, Struct.get('frames')), after: Option.map(reply, Struct.get('state')) });
-    return { entries, reply, before: state, outcomes: Option.match(reply, { onNone: () => Option.toArray(sourceOutcome), onSome: Struct.get('outcomes') }), recorded: Option.map(recorded, Struct.assign({ movies: Array.fromNullishOr(movie) })) };
+    const gap = Option.liftPredicate({ steps: Array.dedupe(entries.map(Struct.get('index'))), reason: linked ? 'linkedSource' as const : Option.isNone(source) ? 'noSource' as const : 'noFrames' as const }, () => run.record && Option.isNone(recorded));
+    return { entries, reply, before: state, outcomes: Option.match(reply, { onNone: () => Option.toArray(sourceOutcome), onSome: Struct.get('outcomes') }), recorded: Option.map(recorded, Struct.assign({ movies: Array.fromNullishOr(movie) })), gap };
 });
 
 const runBatch = Effect.fnUntraced(function* (run: Run, { state, rest }: { readonly state: Instance['state']; readonly rest: readonly Pending[] }) {
     const [resolved, refusals] = yield* resolveBatch(run, state, rest);
     const left = Array.drop(rest, resolved.length);
     const entries = Array.dedupeWith(resolved.flat(), (each, other) => each.opener && other.opener && Equal.equals(each.step, other.step));
-    const isRecorded = run.record && entries.every(({ operation }) => Option.isNone(operation));
     const groups = Array.isReadonlyArrayNonEmpty(entries) ? Array.groupWith(entries, (each, next) => Option.isNone(each.operation) && Option.isNone(next.operation)) : [];
     const deliveries = yield* Stream.fromIterable(groups).pipe(
-        Stream.mapEffect((group) => send(run, state, group, isRecorded)),
+        Stream.mapAccumEffect(() => state, (before, group) => send(run, before, group).pipe(Effect.map((delivery) => [Option.match(delivery.reply, { onNone: () => before, onSome: Struct.get('state') }), [delivery]] as const))),
         Stream.takeUntil(isEnding),
         Stream.runCollect,
     );
@@ -262,6 +263,7 @@ const act = Effect.fnUntraced(function* ({ steps, record = false, ...options }: 
         unreadable: [...unreadableFiles, ...unreadableFrames],
         released: replies.flatMap(Struct.get('released')),
         movies: readableRecordings.flatMap(Struct.get('movies')),
+        recordingGaps: Array.getSomes(deliveries.map(Struct.get('gap'))),
         events: observed.map(Struct.get('change')),
         ...(yield* hostState(
             [watched.instance],

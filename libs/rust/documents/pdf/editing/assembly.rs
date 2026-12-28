@@ -12,6 +12,7 @@ use validated::Validated;
 use crate::layers::{self, Group};
 use crate::navigation;
 use crate::objects::{entry, nested, place, references};
+use crate::prepress::parts::{self, Content, Parts};
 use crate::{Document, PdfError, Subject};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -33,7 +34,7 @@ struct Source<'document> {
     structure: &'document lopdf::Document,
     labels: Vec<PageLabelRange>,
     groups: Vec<(ObjectId, Group)>,
-
+    records: Option<Parts>,
     pages: Vec<ObjectId>,
     sheets: HashSet<ObjectId>,
 }
@@ -83,11 +84,13 @@ where I: IntoIterator<Item = NEVec<usize>> {
 fn source(document: &Document) -> Validated<Source<'_>, PdfError> {
     match document.structure() {
         Ok(structure) => {
-            Validated::from(layers::entries(structure)).map2(Validated::from(navigation::read_labels(structure).map_err(PdfError::from)), |groups, labels| {
-                let pages = structure.page_iter().collect::<Vec<_>>();
-                let sheets = pages.iter().copied().collect();
-                Source { structure, labels, groups, pages, sheets }
-            })
+            let pages = structure.page_iter().collect::<Vec<_>>();
+            Validated::from(layers::entries(structure))
+                .map2(Validated::from(navigation::read_labels(structure).map_err(PdfError::from)), |groups, labels| (groups, labels))
+                .map2(Validated::from(parts::declared(structure, &pages)), |(groups, labels), records| {
+                    let sheets = pages.iter().copied().collect();
+                    Source { structure, labels, groups, records, pages, sheets }
+                })
         }
         Err(error) => Validated::fail(error),
     }
@@ -112,10 +115,22 @@ fn selection(source: &Source<'_>, pages: Option<&NEVec<usize>>) -> Result<Vec<(u
 
 fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'source>, &'source [(usize, ObjectId)])> + Clone, application: &str) -> Result<Document, PdfError> {
     let mut merged = lopdf::Document::with_version(parts.clone().map(|(source, _)| source.structure.version.as_str()).max());
-    let placed = parts.clone().map(|(source, chosen)| placement::append(source, &mut merged, chosen)).collect::<Result<NEVec<_>, _>>()?;
+    let structured = parts.clone().into_iter().any(|(source, _)| source.records.is_some());
+    let mut pages = Vec::new();
+    let mut jobs = Vec::new();
+    let placed = parts.clone().map(|(source, chosen)| {
+        let first = jobs.len();
+        match &source.records {
+            Some(records) => jobs.extend(records.selected(chosen.iter().map(|&(page, _)| page), pages.len())?),
+            None if structured && !chosen.is_empty() => jobs.push(Parts { root: parts::Part { content: Content::Pages(pages.len()..pages.len() + chosen.len()), .. }, .. }),
+            None => (),
+        }
+        let placement = placement::append(source, &mut merged, chosen, &mut jobs[first..])?;
+        pages.extend_from_slice(&placement.pages);
+        Ok::<_, PdfError>(placement)
+    }).collect::<Result<NEVec<_>, _>>()?;
     let roots = placed.nonempty_iter().map(|placement| placement.trailer.get(ROOT).and_then(Object::as_reference)).collect::<Result<NEVec<_>, _>>()?;
     let mut catalogs = roots.nonempty_iter().map(|&root| merged.get_dictionary(root).cloned()).collect::<Result<NEVec<_>, _>>()?;
-    let pages = placed.iter().flat_map(|placement| placement.pages.iter().copied()).collect::<Vec<_>>();
     let mut assembly = Assembly { structure: merged, held: placed.iter().flat_map(|placement| placement.originals.iter().copied()).collect() };
     let page_tree = assembly.structure.try_new_object_id()?;
     pages.iter().try_for_each(|&page| assembly.structure.get_dictionary_mut(page).map(|sheet| sheet.set(PARENT, page_tree)))?;
@@ -145,6 +160,7 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
     assembly.structure.set_object(*roots.first(), catalog);
     tree.map(|(tree, _)| assembly.structure.set_object(structure_root, tree));
     assembly.structure.trailer = placed.first().trailer.clone();
+    combined(jobs).map(|job| parts::write(&mut assembly.structure, &pages, &job)).transpose()?;
     crate::conformance::clear_claims(&mut assembly.structure)?;
     assembly.structure.prune_objects();
 
@@ -168,6 +184,21 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
     navigation::write_labels(&mut assembly.structure, pages.len(), &labels)?;
     NEVec::try_from_vec(registered).map(|registered| layers::apply(&mut assembly.structure, registered.as_ref(), Some(application))).transpose()?;
     Document::from_structure(assembly.structure)
+}
+
+fn combined(jobs: Vec<Parts>) -> Option<Parts> {
+    let jobs = NEVec::try_from_vec(jobs)?;
+    match jobs.iter().as_slice() {
+        [_] => Some(jobs.into_nonempty_iter().next().0),
+        _ => {
+            let record_level = jobs.first().record_level.filter(|_| jobs.iter().map(|job| job.record_level).all_equal()).map(|level| level + 1);
+            let names = &jobs.first().level_names;
+            let level_names = (!names.is_empty() && jobs.iter().all(|job| &job.level_names == names))
+                .then(|| core::iter::once("Document".to_owned()).chain(names.iter().cloned()).collect()).unwrap_or_default();
+            let children = jobs.into_nonempty_iter().map(|job| job.root).collect();
+            Some(Parts { root: parts::Part { content: Content::Children(children), .. }, record_level, level_names })
+        }
+    }
 }
 
 fn annotations(structure: &lopdf::Document, page: ObjectId) -> Result<impl Iterator<Item = ObjectId>, lopdf::Error> {

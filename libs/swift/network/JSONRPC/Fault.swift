@@ -1,4 +1,5 @@
 internal import Encoding
+internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,7 +35,7 @@ struct Fault: Encodable, Sendable {
     private let message: String
     private let data: (any Encodable & Sendable)?
 
-    private init(_ code: JSONRPCError.ErrorObject.Code, tag: String? = nil, _ message: String, data: (any Encodable & Sendable)? = nil) {
+    fileprivate init(_ code: JSONRPCError.ErrorObject.Code, tag: String? = nil, _ message: String, data: (any Encodable & Sendable)? = nil) {
         (self.code, self.tag, self.message, self.data) = (code, tag, message, data)
     }
 
@@ -96,6 +97,13 @@ struct Refusal: Decodable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Wire {
+    func refusal(_ id: JSONValue, by error: any Error) throws(JSONRPCError) -> Data? {
+        func encode(_ fault: Fault) throws(JSONRPCError) -> Data { try encoded(Message<JSONValue>.failure(id: id, error: fault)) }
+        do throws(JSONRPCError) { return try Fault(error, in: dialect).map(encode) } catch { return try encode(Fault(.internalError, error.reason.name)) }
+    }
+}
 
 extension DecodingError {
     fileprivate var context: Context? {

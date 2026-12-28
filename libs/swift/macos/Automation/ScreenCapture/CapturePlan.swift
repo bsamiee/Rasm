@@ -81,7 +81,17 @@ extension ApplicationSession {
         case .failure(let unread): return Array(repeating: .failure(unread), count: source.windows?.count ?? 1)
         }
         let parents = rows.compactMapValues(\.parent)
-        let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        let presentedMenus: [CGWindowID: Set<CGWindowID>] =
+            switch menus {
+            case false: [:]
+            case true:
+                Dictionary(grouping: open.values.filter { $0.kind == .menu && !$0.closed }.flatMap { menu -> [(host: CGWindowID, menu: CGWindowID)] in
+                    let lineage = Swift.sequence(first: menu) { current in
+                        (current.parent ?? openedBy[current.ref]?.container).flatMap { open[$0] ?? bars[$0] }
+                    }.dropFirst().prefix(open.count + bars.count)
+                    return menu.window.map { number in lineage.compactMap(\.window).filter { $0 != number }.map { ($0, number) } } ?? []
+                }, by: \.host).mapValues { Set($0.map(\.menu)) }
+            }
         let targets: [Result<(row: InstanceState.Window?, crop: CGRect?), AutomationError>] =
             switch source {
             case .windows(let numbers): numbers.map { number in rows[number].map { row in .success((row: row, crop: nil)) } ?? .failure(AutomationError.absent) }
@@ -125,10 +135,11 @@ extension ApplicationSession {
                     let bounds = (named?.frame ?? target.row?.frame ?? .infinite).intersection(target.crop ?? .infinite)
                     let joined: [SCWindow] =
                         (target.crop == nil ? named : nil).map { window in
-                            listed.filter { other in
+                            let menuWindows = presentedMenus[window.windowID] ?? []
+                            return listed.filter { other in
                                 other.windowID != window.windowID
                                     && (Swift.sequence(first: other.windowID) { number in parents[number] }.dropFirst().prefix(parents.count).contains(window.windowID)
-                                        || menus && other.windowLayer >= max(window.windowLayer, menuLevel))
+                                        || menuWindows.contains(other.windowID))
                             }
                         } ?? []
                     let area = target.crop == nil ? joined.map(\.frame).reduce(bounds) { joint, next in joint.union(next) } : bounds

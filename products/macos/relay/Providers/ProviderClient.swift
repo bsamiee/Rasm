@@ -72,12 +72,11 @@ nonisolated struct ActiveLogin: Sendable {
     }
 
     func hasLoginToRemove(of account: Account, in store: LoginStore) throws(AccountError) -> Bool {
-        switch (store, try identified().identity) {
+        try AccountError.checkCancellation()
+        return switch (store, try identified().identity) {
         case (.saved(let id), _) where id != account.id: throw AccountError.activeAccountChanged(account.provider)
-        case (_, let identity?) where identity.isSameAccount(as: account.identity):
-            try AccountError.checkCancellation()
-            return true
-        case (.saved, nil): return false
+        case (_, let identity?) where identity.isSameAccount(as: account.identity): true
+        case (.saved, nil): false
         default: throw AccountError.activeAccountChanged(account.provider)
         }
     }

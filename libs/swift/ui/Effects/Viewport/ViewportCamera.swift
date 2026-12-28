@@ -20,15 +20,17 @@ public struct ViewportCamera: Sendable {
         let rows = simd_double4x4(simd_double(columns.0), simd_double(columns.1), simd_double(columns.2), simd_double(columns.3)).transpose
         let (across, up, stored, weight) = rows.columns
         let (x, y, z, w) = (simd_make_double3(across), simd_make_double3(up), simd_make_double3(stored), simd_make_double3(weight))
+        let normal = simd_cross(x, y)
         let divisor = simd_length_squared(w)
-        let start =
+        let start: Double =
             switch divisor {
-            case 0: simd_dot(z, simd_cross(x, y))
+            case 0: simd_dot(z, normal) * weight.w
+            case _ where simd_dot(w, normal) == 0: 0
             default: (stored.w * divisor).addingProduct(-simd_dot(z, w), weight.w)
             }
         let finite = [across, up, stored, weight].allSatisfy { row in row.indices.allSatisfy { row[$0].isFinite } }
         switch start {
-        case _ where finite && start != 0 && simd_length_squared(x) > 0 && simd_length_squared(y) > 0:
+        case _ where finite && start != 0:
             let inferred: DepthOrder =
                 switch start.sign {
                 case .minus: .forward
@@ -82,14 +84,13 @@ public struct ViewportPlane: Sendable {
     public let yAxis: SIMD3<Float>
 
     public init?(origin: SIMD3<Float>, normal: SIMD3<Float>, xAxis: SIMD3<Float>) {
-        let n = simd_normalize(normal)
-        let tangent = xAxis - n * simd_dot(n, xAxis)
-        let span = simd_length(tangent)
-        switch span {
-        case Float.leastNonzeroMagnitude...Float.greatestFiniteMagnitude where origin.x.isFinite && origin.y.isFinite && origin.z.isFinite:
+        let n = simd_double(normal)
+        let up = simd_cross(n, simd_double(xAxis))
+        switch simd_length_squared(up) {
+        case Double.leastNonzeroMagnitude...Double.greatestFiniteMagnitude where origin.x.isFinite && origin.y.isFinite && origin.z.isFinite:
             self.origin = origin
-            self.xAxis = tangent / span
-            yAxis = simd_cross(n, tangent / span)
+            self.xAxis = SIMD3<Float>(simd_normalize(simd_cross(up, n)))
+            yAxis = SIMD3<Float>(simd_normalize(up))
         default: return nil
         }
     }

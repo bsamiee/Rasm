@@ -20,8 +20,6 @@ use crate::objects::page_id;
 
 pub(crate) const POINTS_PER_INCH: f64 = 72.0;
 
-pub(crate) fn per_point(resolution: Resolution) -> f64 { resolution.get::<per_inch>() / POINTS_PER_INCH }
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Source {
@@ -124,14 +122,13 @@ impl Document {
         Ok(DocumentEditor::from_bytes(bytes)?)
     }
 
-    pub(crate) fn embedded(&self) -> Result<(pdf::PdfDocument, usize), PdfError> {
+    pub(crate) fn embedded(&self) -> Result<pdf::PdfDocument, PdfError> {
         let source = match self.is_encrypted()? {
             true => pdf::Pdf::new(serialize(self.structure()?.clone())?),
             false => pdf::Pdf::new(Arc::new(self.0.pdf.data().clone())),
         }
         .map_err(|_| PdfError::Load(LoadPdfError::Invalid))?;
-        let count = source.pages().len();
-        Ok((pdf::PdfDocument::new(Arc::new(source)), count))
+        Ok(pdf::PdfDocument::new(Arc::new(source)))
     }
 
     // --- [WRITING]
@@ -170,6 +167,8 @@ pub fn frame(page: &Page<'_>) -> (Affine, Size) {
     let (width, height) = page.render_dimensions();
     (page.initial_transform(true).to_kurbo().then_scale(unit), Size::new(f64::from(width), f64::from(height)) * unit)
 }
+
+pub(crate) fn per_point(resolution: Resolution) -> f64 { resolution.get::<per_inch>() / POINTS_PER_INCH }
 
 pub(crate) fn serialize(mut structure: lopdf::Document) -> Result<Vec<u8>, PdfError> {
     let mut bytes = Vec::new();

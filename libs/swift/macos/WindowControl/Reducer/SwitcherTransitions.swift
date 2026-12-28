@@ -114,7 +114,7 @@ extension DesktopState {
                         }
                         return native.map { key in requestSpace(for: key, selecting: target.target) } ?? revealSwitcherWindow(window, in: key)
                     } ?? []
-                case .application(let pid, let launchDate): applications.contains { app in app.pid == pid && app.launchDate == launchDate } ? [.activateApplication(pid: pid)] : []
+                case .application(let pid, _): applications.contains { app in SwitcherCandidate.application(app).target == target.target } ? [.activateApplication(pid: pid)] : []
                 }
             } ?? [])
     }

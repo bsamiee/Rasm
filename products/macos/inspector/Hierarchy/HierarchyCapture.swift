@@ -10,15 +10,18 @@ nonisolated struct HierarchyCapture: Sendable {
         let rows: [Inspection.Row.Step]
         let next: Int
         let reported: Int?
+        let lastReported: Int?
+        let hasMore: Bool
         let error: AccessibilityError?
+        let countError: AccessibilityError?
 
-        var hasMore: Bool { reported.map { next < $0 } == true }
         var unresolved: Int { next - rows.count }
-        var isIncomplete: Bool { unresolved > 0 || error != nil || reported.map { $0 < next } == true }
+        var isIncomplete: Bool { unresolved > 0 || error != nil || countError != nil || reported.map { $0 < next } == true }
 
         func nextRange(limit: Int) -> Range<Int>? {
-            switch reported {
-            case let count? where count > next && limit > 0: next..<(next + min(limit, count - next))
+            let capacity = min(limit, (reported ?? .max) - next)
+            switch capacity {
+            case let capacity where hasMore && capacity > 0: next..<(next + capacity)
             default: nil
             }
         }
@@ -40,10 +43,19 @@ nonisolated struct HierarchyCapture: Sendable {
     let page: Page?
 
     private var childrenEdge: Hierarchy<Element>.Edge? { graph.rootNode?.edges.first { $0.attribute == .children } }
+    private var childrenField: ElementSnapshot<Element>.Field? { graph.rootNode?.fields.first { $0.name == .children } }
     private var issue: AccessibilityError? { graph.rootNode?.error ?? graph.limits.first { $0 == .unavailable || $0 == .deadline }.map(AccessibilityError.incomplete) }
 
-    var childCount: Int? { page?.reported ?? childrenEdge?.count }
-    fileprivate var isBranch: Bool { max(childCount ?? 0, page?.rows.count ?? childrenEdge?.references.count ?? 0) > 0 }
+    var childCount: Int? {
+        switch page {
+        case let page?: page.reported
+        case nil: childrenEdge?.count
+        }
+    }
+    fileprivate var isBranch: Bool {
+        max(childCount ?? 0, page?.rows.count ?? childrenEdge?.references.count ?? 0) > 0 || page?.hasMore == true
+            || page == nil && childrenField?.countError?.isAbsent == false
+    }
     var isIncomplete: Bool { issue != nil || page?.isIncomplete == true }
 
     @concurrent static func read(
@@ -67,21 +79,25 @@ nonisolated struct HierarchyCapture: Sendable {
         default: return Reading(capture: current, previews: [element: current.sample])
         }
         let edge = current.childrenEdge
-        let reported = edge?.count ?? cached?.childCount
-        let start = edge?.offset ?? min(offset, reported ?? offset)
+        let field = current.childrenField
+        let reported = edge?.count
+        let start = edge?.offset ?? offset
         let slots = edge?.references ?? []
+        let next = start + slots.count
         let error: AccessibilityError? =
-            switch cached {
-            case nil: nil
-            case .some: current.issue
+            switch (field?.error ?? current.issue, slots.isEmpty) {
+            case (nil, true) where limit > 0 && reported.map({ start < $0 }) == true: .missing
+            case (let error, _): error
             }
-        switch (cached, slots.isEmpty) {
-        case (.some, true) where limit > 0 && reported.map({ start < $0 }) != false: throw error ?? .missing
+        switch (cached, slots.isEmpty, error) {
+        case (.some, true, let error?) where limit > 0: throw error
         default: break
         }
         let rows = slots.enumerated().compactMap { index, child in child.map { Inspection.Row.Step(element: $0, relationship: .children, slot: start + index) } }
         let retained = cached?.page?.rows.prefix { $0.slot < start } ?? []
-        let page = Page(rows: Array(retained) + rows, next: start + slots.count, reported: reported, error: error ?? cached?.page?.error)
+        let page = Page(
+            rows: Array(retained) + rows, next: next, reported: reported, lastReported: reported ?? cached?.page?.lastReported ?? cached?.childCount,
+            hasMore: field?.nextOffset(after: slots.count, requesting: limit) != nil, error: error, countError: field?.countError)
         let original = cached ?? current
         let capture = Self(graph: original.graph, sample: original.sample, page: page)
         try AccessibilityError.checkCancellation()
@@ -115,6 +131,17 @@ nonisolated struct HierarchyCapture: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ElementSnapshot.Field where Reference == Element {
+    nonisolated func nextOffset(after returned: Int, requesting limit: Int) -> Int? {
+        let (next, overflow) = offset.addingReportingOverflow(returned)
+        switch (count, countError) {
+        case (let total?, _) where error == nil && returned > 0 && !overflow && next < total: return next
+        case (nil, .some) where error == nil && returned > 0 && !overflow && returned == limit: return next
+        default: return nil
+        }
+    }
+}
 
 extension Hierarchy.Node where Reference == Element {
     fileprivate nonisolated var reading: Result<ElementSnapshot<Element>, AccessibilityError> {

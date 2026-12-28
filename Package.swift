@@ -168,7 +168,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], exclude: ["AGENTS.md", "CLAUDE.md", "icons", "Relay.entitlements", "RelayMain.swift", "Widget"], packageAccess: false, swift: resourceSwiftSettings + [.defaultIsolation(MainActor.self)]
         ), ["Concurrency", "Encoding", "Interface", "AsyncAlgorithms", "CasePathsCore", "IdentifiedCollections", "InMemoryTracing", "OrderedCollections", "Subprocess", "Tracing"]
     ),
-    (library("RelayWidget", "products/macos/relay/Widget", ["ColorUI", "MemberwiseInit"], exclude: ["Info.plist", "RelayWidgetMain.swift"], packageAccess: false, swift: resourceSwiftSettings), nil),
+    (library("RelayWidget", "products/macos/relay/Widget", ["ColorUI", "MemberwiseInit"], exclude: ["Info.plist", "RelayWidgetMain.swift"], packageAccess: false), nil),
 
     // --- [DATA]
 
@@ -183,7 +183,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "Materials", "libs/swift/graphics/Materials", ["Concurrency", "ImagingLayout", "MaterialsLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "MemberwiseInit", "OrderedCollections"],
-            swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin"]), nil
+            plugins: ["InterfaceDigestPlugin"]), nil
     ),
     (
         library(
@@ -269,7 +269,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
             [
-                "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms",
+                "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "Keyboard", "OverlayLayout", "Pointer", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms",
                 "CasePaths", "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
             ], metal: ["Color", "Desktop", "Effects", "OverlayLayout", "Rendering", "AsyncAlgorithms"])
     ),
@@ -342,7 +342,7 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "Color", "ColorUI", "Concurrency", "Containers", "Desktop", "Effects", "Host", "Interface", "Materials", "MaterialsLayout", "Pointer", "Rendering", "ShadingLayout", "Algorithms",
                 "CasePaths", "HeapModule", "MemberwiseInit", "OrderedCollections", "Tagged"
             ], swift: resourceSwiftSettings), Suite(["Effects", "Interface", "Pointer", "Algorithms", "OrderedCollections"], metal: [])
-    ), (library("ColorUI", "libs/swift/ui/Color", ["Color"], swift: resourceSwiftSettings), nil),
+    ), (library("ColorUI", "libs/swift/ui/Color", ["Color"]), nil),
     (
         library(
             "Effects", "libs/swift/ui/Effects",
@@ -367,6 +367,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 ]
 
 let layouts: [Target] = [
+    .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"),
     .systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"),
     .target(
         name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging",
@@ -399,7 +400,7 @@ let internalTargets: [Target] = [
 
     // --- [NATIVE]
 
-    .systemLibrary(name: "CDarwin", path: "libs/swift/system/CDarwin"), .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"),
+    .systemLibrary(name: "CDarwin", path: "libs/swift/system/CDarwin"),
     .target(
         name: "MacOSSPI", path: "libs/swift/macos/MacOSSPI", cSettings: cSettings, cxxSettings: cxxSettings,
         linkerSettings: [

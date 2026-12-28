@@ -1,0 +1,84 @@
+use std::collections::{BTreeSet, HashSet};
+
+use indexmap::IndexMap;
+use lopdf::{Dictionary, Object, ObjectId, Stream};
+use smallvec::SmallVec;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+pub(crate) struct Relocation(IndexMap<ObjectId, ObjectId>);
+
+impl Relocation {
+    pub(crate) fn reserve(target: &mut lopdf::Document, sources: BTreeSet<ObjectId>) -> Result<Self, lopdf::Error> {
+        sources.into_iter().map(|source| target.try_new_object_id().map(|target| (source, target))).collect::<Result<_, _>>().map(Self)
+    }
+
+    pub(crate) fn target(&self, source: ObjectId) -> Option<ObjectId> { self.0.get(&source).copied() }
+
+    pub(crate) fn ids(&self) -> impl Iterator<Item = (ObjectId, ObjectId)> + '_ { self.0.iter().map(|(&source, &target)| (source, target)) }
+
+    pub(crate) fn remap(&self, mut object: Object) -> Object {
+        self.rewrite(&mut object);
+        object
+    }
+
+    pub(crate) fn rewrite(&self, object: &mut Object) {
+        let mut pending = SmallVec::<[_; 8]>::new();
+        pending.push(object);
+        while let Some(value) = pending.pop() {
+            match value {
+                Object::Reference(source) => *value = self.target(*source).map_or(Object::Null, Object::Reference),
+                Object::Array(items) => pending.extend(items),
+                Object::Dictionary(entries) | Object::Stream(Stream { dict: entries, .. }) => pending.extend(entries.iter_mut().map(|(_, value)| value)),
+                Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) => (),
+            }
+        }
+    }
+
+    pub(crate) fn dictionary(&self, fields: impl IntoIterator<Item = (Vec<u8>, Object)>) -> Dictionary {
+        fields.into_iter().map(|(key, value)| (key, self.remap(value))).collect()
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn reachable<'held>(
+    source: &'held lopdf::Document,
+    roots: impl IntoIterator<Item = &'held Object>,
+    admit: impl Fn(ObjectId, Option<&Object>) -> Result<bool, lopdf::Error>,
+) -> Result<BTreeSet<ObjectId>, lopdf::Error> {
+    let mut pending = roots.into_iter().collect::<Vec<_>>();
+    let mut seen = HashSet::new();
+    let mut found = BTreeSet::new();
+    while let Some(value) = pending.pop() {
+        match value {
+            Object::Reference(id) if seen.insert(*id) => {
+                let target = source.objects.get(id);
+                match admit(*id, target)?.then_some(target).flatten() {
+                    Some(target) => {
+                        found.insert(*id);
+                        pending.push(target);
+                    }
+                    None => (),
+                }
+            }
+            Object::Array(items) => pending.extend(items),
+            Object::Dictionary(entries) | Object::Stream(Stream { dict: entries, .. }) => pending.extend(entries.iter().map(|(_, value)| value)),
+            Object::Reference(_) | Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) => (),
+        }
+    }
+    Ok(found)
+}
+
+pub(crate) fn import(
+    target: &mut lopdf::Document,
+    source: &lopdf::Document,
+    roots: impl IntoIterator<Item = Object>,
+    admit: impl Fn(ObjectId, Option<&Object>) -> Result<bool, lopdf::Error>,
+) -> Result<(Vec<Object>, Relocation), lopdf::Error> {
+    let roots = roots.into_iter().collect::<Vec<_>>();
+    let admitted = reachable(source, &roots, admit)?;
+    let relocation = Relocation::reserve(target, admitted)?;
+    target.objects.extend(relocation.ids().map(|(id, destination)| (destination, relocation.remap(source.objects[&id].clone()))));
+    Ok((roots.into_iter().map(|object| relocation.remap(object)).collect(), relocation))
+}

@@ -157,12 +157,13 @@ extension WindowAccess {
             switch (try workers?(target.ownerPID), processes) {
             case (let worker?, let processes?):
                 try WindowServerError.catching {
-                    try processes.windows(through: worker).read(target.id) { window throws(AccessibilityError) in
+                    let state: (isEnabled: Bool?, isFullScreen: Bool)?? = try processes.windows(through: worker).read(target.id) { window throws(AccessibilityError) in
                         let read = try window.attributes([.fullScreen, .closeButton]).answered()
                         return try read.element(.closeButton).map { button throws(AccessibilityError) in
-                            (try button.value(.enabled)?.requiredFlag(), try read.value(.fullScreen)?.requiredFlag() == true)
+                            (isEnabled: try button.value(.enabled)?.requiredFlag(), isFullScreen: try read.value(.fullScreen)?.requiredFlag() == true)
                         }
                     }
+                    return state ?? nil
                 }
             case (nil, _), (_, nil): nil
             }

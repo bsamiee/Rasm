@@ -11,7 +11,7 @@ use xot::{NameId, Node, Xot};
 use super::Options;
 use crate::conformance::{GTS_PDFX_VERSION, OutputIntent};
 use crate::metadata::Xmp;
-use crate::objects::stream_content;
+use crate::objects::streams;
 use crate::{PdfError, Refusal};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -107,8 +107,8 @@ pub(super) fn close(structure: &mut lopdf::Document, press: &Press, archival: Op
         .transpose()?;
 
     let metadata = structure.catalog()?.get(METADATA)?.as_reference()?;
-    let stream = structure.get_object_mut(metadata)?.as_stream_mut()?;
-    let mut packet = Xmp::parse(stream_content(stream)?.as_ref())?;
+    let stream = structure.get_object(metadata)?.as_stream()?;
+    let mut packet = Xmp::parse(streams::content(structure, stream)?.as_ref())?;
     let mut writer = XmpWriter::new();
     writer.pdfx_version(press.level.xmp_version()).trapped(press.trapped);
     let missing = |name| PdfError::Named { name: Arc::from(name), refusal: Refusal::Metadata };
@@ -126,7 +126,7 @@ pub(super) fn close(structure: &mut lopdf::Document, press: &Press, archival: Op
     }
     packet.merge(writer)?;
     older.then(|| extend_schema(&mut packet)).transpose()?;
-    stream.set_plain_content(packet.serialize()?.into_bytes());
+    structure.get_object_mut(metadata)?.as_stream_mut()?.set_plain_content(packet.serialize()?.into_bytes());
     Ok(())
 }
 

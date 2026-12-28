@@ -16,12 +16,27 @@ internal import WindowServer
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SpaceSnapshot: Encodable, Hashable, Sendable {
+    private enum CodingKeys: CodingKey {
+        case id
+        case type
+        case shown
+        case display
+    }
+
     public let id: UInt64
     public let type: UInt32
     public let shown: Bool
     public let display: UUID?
 
     init(_ record: SpaceRecord, display: UUID?) { (id, type, shown, self.display) = (record.id.rawValue, record.rawType, record.isOrderedIn, display) }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(String(id), forKey: .id)
+        try fields.encode(type, forKey: .type)
+        try fields.encode(shown, forKey: .shown)
+        try fields.encodeIfPresent(display, forKey: .display)
+    }
 }
 
 @CasePathable @dynamicMemberLookup @TaggedEncodable public enum InstanceState: Equatable, Sendable {
@@ -53,6 +68,8 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
         public let usage: Result<ResourceUsage.Interval, Errno>?
         public internal(set) var statusItems: Result<Int, AutomationError>?
         public internal(set) var statusItemFailure: AutomationError? = nil
+        public internal(set) var windowFailure: AutomationError? = nil
+        public internal(set) var inputFailure: AutomationError? = nil
 
         public var prompting: Bool { windows.contains(where: \.prompting) }
     }
@@ -151,6 +168,8 @@ extension InstanceState.Activity: Encodable {
         case usage
         case statusItems
         case statusItemFailure
+        case windowFailure
+        case inputFailure
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
@@ -161,6 +180,8 @@ extension InstanceState.Activity: Encodable {
         try fields.encodeIfPresent(usage, forKey: .usage)
         try fields.encodeIfPresent(statusItems, forKey: .statusItems)
         try fields.encodeIfPresent(statusItemFailure, forKey: .statusItemFailure)
+        try fields.encodeIfPresent(windowFailure, forKey: .windowFailure)
+        try fields.encodeIfPresent(inputFailure, forKey: .inputFailure)
     }
 }
 

@@ -2,7 +2,9 @@ import 'effect/schema/SchemaJITCompiler/enable';
 import { fileURLToPath } from 'node:url';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
+import { Target } from '@rasm/automation-tools/target';
 import { AutomationToolkit } from '@rasm/automation-tools/toolkit';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceRpcs } from '@rasm/macos-automation/interface/rpcs';
 import { Cli } from '@rasm/mcp/cli.node';
@@ -12,7 +14,8 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { main } from '@rasm/process/main.node';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Effect, Function, Layer, Option, Path, Predicate, Schema } from 'effect';
+import { Array, Effect, Function, Layer, Option, Path, Predicate, Schema, Stream } from 'effect';
+import { McpSchema } from 'effect/ai';
 import { ApplicationMcpServers } from '#/application-mcp-servers';
 import { Applications } from '#/applications';
 import { Declarations } from '#/declarations';
@@ -43,10 +46,23 @@ main()(
                 const [path, { identifier }, toolSpecs, { identify, logs }] = yield* Effect.all([Path.Path, Cli, Applications.toolSpecs, AdobeInstallation]);
                 const links = yield* UxpPeer.listen({ protocols: [InterfaceRpcs, PeerTools] });
                 const plugins = yield* makeLinkedPlugins(links, identifier);
-                const pluginTools = Upstream.peers(links.changes, {
-                    label: ({ identity }: Effect.Success<typeof links.current>[number]) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`,
-                    events: ({ client }) => client.events(),
-                });
+                const pluginTools = Stream.unwrap(Effect.gen(function* () {
+                    const [{ currentOption }, { instances }] = yield* Effect.all([Target, AutomationClient]);
+                    return Upstream.peers(links.changes, {
+                        label: ({ identity }: Effect.Success<typeof links.current>[number]) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`,
+                        events: ({ client }) => client.events(),
+                    }).pipe(
+                        Stream.map(Array.map((source) => new Upstream({
+                            ...source,
+                            callTool: (name, args) => Effect.flatMap(Effect.all([currentOption, instances.get]), ([target, listed]) => {
+                                const [owner, ...others] = listed.running.filter(({ url, name }) => UxpPeer.runsIn({ url, name: name ?? '' })(source.peer));
+                                return owner !== undefined && Array.isReadonlyArrayEmpty(others) && Option.match(target, { onNone: () => true, onSome: ({ instance }) => instance === owner.instance })
+                                    ? source.callTool(name, args)
+                                    : Effect.fail(McpSchema.InvalidParams.make({ message: `${source.label}: select its only running process to call this plugin` }));
+                            }),
+                        }))),
+                    );
+                }));
                 const upstreams = Layer.unwrap(Effect.map(Applications.route, (route) => Upstream.layer([pluginTools, ApplicationMcpServers.upstreams], { route })));
                 const automation = AutomationToolkit.layer({
                     identify,
@@ -65,10 +81,10 @@ main()(
                         return { image: (yield* client.render({ target })).image, title: target.leaf };
                     }),
                     logFolders: (application) => Effect.map(logs(application), Option.toArray),
-                    source: (application) =>
+                    source: (application, watched) =>
                         Effect.map(
-                            plugins.find(application, InterfaceRpcs),
-                            Option.map(({ client }) => ({ describe: (payload) => Effect.map(Effect.all([client.describe(payload), toolSpecs(application)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)), operate: client.operate })),
+                            plugins.lookup({ application, watched }, InterfaceRpcs),
+                            ({ peer }) => Option.map(peer, ({ client }) => ({ describe: (payload) => Effect.map(Effect.all([client.describe(payload), toolSpecs(application)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)), operate: client.operate })),
                         ),
                 });
                 return Layer.merge(upstreams, Declarations.resources).pipe(Layer.provideMerge(automation));

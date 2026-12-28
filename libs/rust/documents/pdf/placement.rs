@@ -2,7 +2,7 @@ use core::{iter, ptr};
 use std::collections::{BTreeSet, HashMap};
 
 use hayro_syntax::Pdf;
-use hayro_syntax::object::dict::keys::{ART_BOX, BBOX, BLEED_BOX, FORM, GROUP, RESOURCES, ROOT, SUBTYPE, TRIM_BOX, TYPE, VERSION, XOBJECT};
+use hayro_syntax::object::dict::keys::{ART_BOX, BBOX, BLEED_BOX, CATALOG, FORM, GROUP, PAGE, PAGES, RESOURCES, ROOT, SUBTYPE, TRIM_BOX, TYPE, VERSION, XOBJECT};
 use hayro_syntax::page::Page;
 use indexmap::IndexMap;
 use kurbo::{Affine, Rect};
@@ -11,12 +11,14 @@ use lopdf::{Dictionary, Object, ObjectId, Stream, dictionary};
 
 use crate::document::frame;
 use crate::layers::{self, Group};
-use crate::objects::{entry, import, page_content, page_id, place, resources, version};
+use crate::objects::graph::import;
+use crate::objects::streams;
+use crate::objects::{entry, page_id, place, resources, version};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Boundary {
     Media,
     Crop,
@@ -169,8 +171,12 @@ where 'document: 'placement {
         let imported = match current {
             Some(current) if ptr::eq(document.as_ref(), current.as_ref()) => roots,
             _ => {
-                let (imported, moved) = import(output, structure, roots)?;
-                groups.extend(layers::entries(structure)?.into_iter().filter_map(|(id, group)| Some((*moved.get(&id)?, group))));
+                let (imported, moved) = import(output, structure, roots, |_, object| match object {
+                    Some(Object::Dictionary(dictionary)) => Ok(!matches!(entry(structure, dictionary, TYPE)?.and_then(|kind| kind.as_name().ok()), Some(PAGE | PAGES | CATALOG))),
+                    Some(_) => Ok(true),
+                    None => Ok(false),
+                })?;
+                groups.extend(layers::entries(structure)?.into_iter().filter_map(|(id, group)| Some((moved.target(id)?, group))));
                 imported
             }
         };
@@ -186,7 +192,7 @@ where 'document: 'placement {
 
 fn page_form(structure: &lopdf::Document, page: &Page<'_>) -> Result<Stream, PdfError> {
     let id = page_id(page)?;
-    let mut form = form(Boundary::Media.raw(page)?, resources(structure, id)?.cloned().unwrap_or_default(), page_content(structure, id)?.unwrap_or_default().into_owned())?;
+    let mut form = form(Boundary::Media.raw(page)?, resources(structure, id)?.cloned().unwrap_or_default(), streams::joined(structure, id)?.unwrap_or_default().into_owned())?;
     place(&mut form.dict, GROUP, entry(structure, structure.get_dictionary(id)?, GROUP)?.cloned());
     Ok(form)
 }

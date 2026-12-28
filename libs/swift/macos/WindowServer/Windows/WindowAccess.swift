@@ -114,7 +114,7 @@ struct WindowAccess: Sendable {
             return try worker.performSync(call: call) { () throws(AccessibilityError) -> Value? in
                 switch (id, target) {
                 case (nil, _): return try body(worker.application, worker)
-                case (let id?, let target?) where target.id == id && target.element.process == worker.identity:
+                case (let id?, let target?) where target.id == id && worker.identity != nil && target.element.process == worker.identity:
                     _ = try target.element.receiver()
                     return try body(target.element.element, worker)
                 case (.some, .some): throw .notOpen
@@ -184,6 +184,7 @@ struct WindowAccess: Sendable {
 
     private static func accessibilityFailure(_ error: WindowServerError) -> AccessibilityError? {
         switch error {
+        case .accessibilityResponse(let response): response
         case .privacy(let error): .privacy(error)
         case .accessibility(let status): .accessibility(status)
         case .unanswered: .unanswered
@@ -193,6 +194,7 @@ struct WindowAccess: Sendable {
         case .unresponsive(let stall): .unresponsive(stall: stall)
         case .circuitOpen(let retryAfter): .circuitOpen(retryAfter: retryAfter)
         case .cancelled: .cancelled
+        case .recoveryPending(let causes), .aggregate(let causes): causes.lazy.compactMap { accessibilityFailure($0) }.first(where: \.isUnanswered)
         default: nil
         }
     }

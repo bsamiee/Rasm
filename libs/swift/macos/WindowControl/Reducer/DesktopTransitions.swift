@@ -52,7 +52,15 @@ extension DesktopState {
         let layoutChanged =
             prior.maximumTileStack != policy.maximumTileStack || prior.stripLayout != policy.stripLayout || prior.defaultLayoutMode != policy.defaultLayoutMode || prior.padding != policy.padding
             || previous.zones != zones
-        let steering = layoutChanged ? cancelStripSwipe() : []
+        let steering: [DesktopEffect] =
+            switch interactionMode {
+            case .radial where prior.radialSlotCount != policy.radialSlotCount || prior.radialMetrics != policy.radialMetrics || prior.radialSlotCommands != policy.radialSlotCommands
+                || prior.radialCenterCommand != policy.radialCenterCommand || prior.lockRadialMenuToCenter != policy.lockRadialMenuToCenter: cancelRadial()
+            case .swiping where layoutChanged: cancelStripSwipe()
+            case .dragging(let session) where layoutChanged || previous.input.eventTap.drag != next.input.eventTap.drag: cancelDrag(session)
+            default: []
+            }
+        hover = prior.hoverFocus == policy.hoverFocus ? hover : HoveredWindow()
         (layoutChanged ? Array(layoutWorkspaces.keys) : []).forEach { key in
             layoutWorkspaces[key] = layoutWorkspaces[key].map { workspace in
                 let bounds = display(uuid: key.surface.displayUUID).map { display in display.paddedBounds(using: policy.padding) }
@@ -107,6 +115,7 @@ extension DesktopState {
             } ?? []
         case (.hotKey(let id, let shortcut, .cancelled), .switcher(let current)): current.input.hold?.bindingID == id && current.input.hold?.shortcut == shortcut ? cancelSwitcher() : []
         case (.hotKey, _), (.hotKeyAvailabilityChanged, _), (.eventTapCutOff, _), (.eventTapRestored, _): []
+        case _ where isMissionControlActive: []
         case (.keyChord(let shortcut), _): bindings.link(matching: shortcut).map { link in executeKey(link) } ?? []
         case (.switcher(let event), _): steerSwitcher(event)
         case (.modifierTrigger(let trigger), _): steerRadial(trigger.phase, at: trigger.cursorLocation, movement: nil, modifiers: trigger.activeModifiers)
@@ -127,6 +136,7 @@ extension DesktopState {
 
     func claims(_ kind: TrackpadGestureEvent.Kind) -> Bool {
         switch (activeGesture, interactionMode, kind) {
+        case _ where isMissionControlActive: false
         case (nil, .radial, .swipe), (nil, .radial, .pinch): true
         case (nil, .idle, _): kind.binding.flatMap { policy.gestureBindings[$0] } != nil
         default: false

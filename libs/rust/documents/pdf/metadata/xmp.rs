@@ -46,12 +46,16 @@ impl Xmp {
     }
 
     pub fn set_text(&mut self, name: (&str, &str), text: &str) -> Result<(), PdfError> {
-        self.edit_property(name, |tree, node| {
-            let property = Value { tree, node };
-            property.literal().ok_or_else(|| invalid("expected a literal property"))?;
-            let target = property.base().node;
-            set_literal(tree, target, text)
-        })
+        let attribute = self.property(name).exactly_one().ok().filter(|&node| self.tree.is_attribute_node(node));
+        match attribute {
+            Some(node) => set_literal(&mut self.tree, node, text),
+            None => self.edit_property(name, |tree, node| {
+                let property = Value { tree, node };
+                property.literal().ok_or_else(|| invalid("expected a literal property"))?;
+                let target = property.base().node;
+                set_literal(tree, target, text)
+            }),
+        }
     }
 
     pub fn write<'schema>(&mut self, name: (&str, &str), path: &[Step<'_>], write: impl FnOnce(Element<'_, 'schema>)) -> Result<(), PdfError> {
@@ -193,7 +197,7 @@ impl Xmp {
                 !self.tree.node_name(attribute).is_some_and(|name| {
                     let (local, namespace) = self.tree.name_ns_str(name);
                     namespace == self.tree.namespace_str(self.tree.xml_namespace())
-                        || (namespace == Namespace::Rdf.url() && matches!(local, "about" | "nodeID" | "ID"))
+                        || (namespace == Namespace::Rdf.url() && local != "type")
                 })
             }).chain(self.tree.children(node).filter(move |&child| self.tree.is_element(child)))
         })

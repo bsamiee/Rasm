@@ -208,7 +208,8 @@ struct Glyph_mosaic {
                 return metal::length_squared(tangent) > 0.0F ? record.follow * metal::precise::atan2(tangent.y, tangent.x) : 0.0F;
             };
             const float turn = record.follow > 0.0F ? alignment() : 0.0F;
-            const float2 uv = rotation(turn) * cell.local + 0.5F;
+            const float2 within = cell.local * cell.pitch / metal::max(cell.pitch.x, cell.pitch.y);
+            const float2 uv = within * rotation(turn) + 0.5F;
             const float inset = 0.5F / float(site.image.get_height());
             const float2 tile = metal::clamp(uv, inset, 1.0F - inset);
             const float mark = metal::all(uv == metal::saturate(uv)) ? float(site.image.sample(glyphs, float2((rank + tile.x) / count, tile.y)).a) : 0.0F;

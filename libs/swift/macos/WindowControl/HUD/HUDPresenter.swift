@@ -79,6 +79,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private lazy var proxies = ProxyAnimatorController(host: host)
     private var navigation: [UUID: WorkspaceNavigationController] = [:]
     private lazy var switcher: SurfacePanel<SwitcherPanelView> = panel(SwitcherPanelView.profile)
+    private lazy var thumbnails = SwitcherThumbnails(clock: clock)
     private var latestSwitcherSession: UInt64?
     private lazy var zoneEditor: SurfacePanel<EditorPanel<ZoneEditorModel, ZoneLayoutEditorView>> = panel(Self.editorProfile, cancelling: .interactionCancelled)
     private lazy var workspaceCapture: SurfacePanel<EditorPanel<DesktopCaptureEditorModel<WindowSnapshot.ID>, DesktopCaptureEditorView<WindowSnapshot.ID>>> = panel(
@@ -190,43 +191,70 @@ final class ActiveGlassPanel: GlassVariantPanel {
 
     // --- [PRESENTATION]
 
-    func show(_ next: DesktopOverlays, policy: DesktopPolicy, on connection: ServerConnection, activeDisplay: Display?, accent: (Display?) async -> PerceptualColor?) async {
+    func show(_ next: DesktopOverlays, in desktop: DesktopState, on connection: ServerConnection, accent: (Display) async -> PerceptualColor?) async {
         request &+= 1
         let turn = request
+        let policy = desktop.policy
+        switch policy.flashDuration {
+        case ...Duration.zero where toastDismissal != nil: dismissToast()
+        default: ()
+        }
         let isRestyled = style.map { style in style != (policy, settings) } ?? false
-        let isTinted = next.panel != shown.panel || next.preview != shown.preview || next.border != shown.border
+        let panelChanged = isRestyled || next.panel != shown.panel
+        let panelDisplay: Display? =
+            switch next.panel {
+            case _ where !panelChanged: nil
+            case .radial(let radial, _, _): desktop.display(containing: radial.origin)
+            case .switcher(let state): state.displayID.flatMap(desktop.display(id:)) ?? desktop.activeDisplay
+            case .zoneEditor(let edit): desktop.display(id: edit.displayID)
+            case .capture: desktop.activeDisplay
+            case nil: nil
+            }
+        let previewDisplay = next.preview.flatMap { preview in desktop.display(id: preview.displayID) }
+        let borderDisplay = next.border.flatMap(desktop.display(for:))
         let displays = Set(shown.navigation.keys).union(next.navigation.keys).filter { display in isRestyled || next.navigation[display] != shown.navigation[display] }
-        let tint = isRestyled || isTinted ? await accent(activeDisplay) : nil
-        var navigationTints: [UUID: PerceptualColor] = [:]
-        await displays.compactMap { display in next.navigation[display] }.async.forEach { navigation in navigationTints[navigation.display.uuid] = await accent(navigation.display) }
+        let layers = [(panelChanged, panelDisplay), (next.preview != shown.preview, previewDisplay), (next.border != shown.border, borderDisplay)]
+        let destinations = layers.filter { changed, _ in isRestyled || changed }.compactMap(\.1) + displays.compactMap { next.navigation[$0]?.display }
+        var tints: [UUID: PerceptualColor] = [:]
+        await destinations.uniqued(on: \.uuid).async.forEach { display in tints[display.uuid] = await accent(display) }
+        func tint(_ display: Display?) -> PerceptualColor? { display.flatMap { tints[$0.uuid] } }
         switch turn {
         case request: ()
         default: return
         }
         let previous = exchange(&shown, with: next)
         style = (policy, settings)
-        switch isRestyled || next.panel != previous.panel {
+        switch panelChanged {
         case true:
             remove(previous.panel, unlessIn: next.panel)
-            present(next.panel, policy: policy, on: connection, accent: tint.map(AdaptiveColor.init(uniform:)))
+            present(next.panel, policy: policy, on: connection, accent: tint(panelDisplay).map(AdaptiveColor.init(uniform:)))
         case false: ()
         }
         switch (previous.preview, next.preview) {
         case (nil, nil): ()
         case (let old, let new) where old == new && !isRestyled: ()
-        case (_, let preview?): zonePreview.present(preview, cursor: preview.cursor, accent: tint.map(AdaptiveColor.init(uniform:)))
+        case (_, let preview?): zonePreview.present(preview, cursor: preview.cursor, accent: tint(previewDisplay).map(AdaptiveColor.init(uniform:)))
         case (.some, nil): zonePreview.dismiss()
         }
         switch (previous.border, next.border) {
         case (nil, nil): ()
         case (let old, let new) where old == new && !isRestyled: ()
-        case (_, let window?): do throws(WindowServerError) { try focusBorder.show(window, on: connection, accent: tint) } catch { logger.error("\(String(describing: error), privacy: .public)") }
+        case (_, let window?):
+            do throws(WindowServerError) { try focusBorder.show(window, on: connection, accent: tint(borderDisplay)) } catch {
+                shown.border = nil
+                focusBorder.hide()
+                logger.error("Focus border unavailable: \(String(describing: error), privacy: .public)")
+            }
         case (.some, nil): focusBorder.hide()
         }
-        displays.forEach { display in present(next.navigation[display], on: display, accent: navigationTints[display].map(AdaptiveColor.init(uniform:))) }
+        displays.forEach { display in present(next.navigation[display], on: display, accent: tints[display].map(AdaptiveColor.init(uniform:))) }
     }
 
     private func remove(_ panel: DesktopOverlays.Panel?, unlessIn next: DesktopOverlays.Panel?) {
+        switch panel {
+        case .switcher(let prior) where prior.id != next?.switcher?.id: thumbnails.reset(session: prior.id)
+        default: ()
+        }
         switch (panel, next) {
         case (.radial, .radial), (.switcher, .switcher), (.zoneEditor, .zoneEditor), (.capture, .capture), (nil, _): ()
         case (.radial, _): radial.hide()
@@ -242,10 +270,10 @@ final class ActiveGlassPanel: GlassVariantPanel {
         switch panel {
         case .radial(let state, let selection, let canAdvance):
             radial.show(state, selection: selection, metrics: policy.radialMetrics, canAdvance: canAdvance, accent: accent, commands: policy.radialSlotCommands)
-        case .switcher(let state): present(state, policy: policy, on: connection)
+        case .switcher(let state): present(state, policy: policy, on: connection, accent: accent)
         case .zoneEditor(let edit):
             let editor = edit.layout.map { layout in
-                EditorPanel(source: ZoneEditorModel(layout: layout, referenceSize: edit.displayBounds.size), title: LocalizedStringResource("Apply", bundle: .module)) { [send] edited in
+                EditorPanel(source: ZoneEditorModel(layout: layout, referenceSize: edit.displayBounds.size), title: LocalizedStringResource("Apply", bundle: .module), accent: accent) { [send] edited in
                     send(.execute(command: .zones(.assign(layout: edited.layout, surface: edit.surface))))
                 } cancel: { [send] in
                     send(.interactionCancelled)
@@ -258,7 +286,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
             case nil: ()
             }
         case .capture(let capture):
-            let editor = EditorPanel(source: capture, title: LocalizedStringResource("Save", bundle: .module), canSave: \.canSave) { [send] edited in
+            let editor = EditorPanel(source: capture, title: LocalizedStringResource("Save", bundle: .module), accent: accent, canSave: \.canSave) { [send] edited in
                 send(.execute(command: .workspace(.save(layout: edited.snapshot))))
             } cancel: { [send] in
                 send(.interactionCancelled)
@@ -270,7 +298,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         }
     }
 
-    private func present(_ state: SwitcherState, policy: DesktopPolicy, on connection: ServerConnection) {
+    private func present(_ state: SwitcherState, policy: DesktopPolicy, on connection: ServerConnection, accent: AdaptiveColor?) {
         latestSwitcherSession = state.id
         switch toastSwitcherSession {
         case let session? where session != state.id: dismissToast()
@@ -280,7 +308,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         let screen = NSScreen.screens.first { screen in screen.cgDirectDisplayID == state.displayID?.rawValue } ?? NSScreen.main
         let size = SwitcherPanelView.preferredSize(in: screen?.visibleFrame.size ?? .zero, columns: policy.switcherColumns, configuration: settings.switcher)
         switcher.show(at: .screen(displayID: state.displayID?.rawValue), size: size, referenceScreen: screen) {
-            SwitcherPanelView(state: state, policy: policy, configuration: settings.switcher, capture: CaptureService(connection: connection), send: send)
+            SwitcherPanelView(state: state, policy: policy, configuration: settings.switcher, accent: accent, thumbnails: thumbnails, capture: CaptureService(connection: connection), send: send)
         }
     }
 
@@ -449,6 +477,7 @@ struct Draft<Model: Equatable> {
 private struct EditorPanel<Model: Equatable, Editor: View>: View {
     let source: Model
     let title: LocalizedStringResource
+    let accent: AdaptiveColor?
     var canSave: (Model) -> Bool = { _ in true }
     let save: (Model) -> Void
     let cancel: () -> Void
@@ -464,6 +493,6 @@ private struct EditorPanel<Model: Equatable, Editor: View>: View {
                 Button(LocalizedStringResource("Cancel", bundle: .module), role: .cancel, action: cancel)
                 Button(title) { save(draft[of: source]) }.disabled(!canSave(draft[of: source])).keyboardShortcut(.defaultAction)
             }
-        }.onChange(of: source) { undoManager?.removeAllActions() }.onDisappear { undoManager?.removeAllActions() }
+        }.environment(\.themeAccent, accent).onChange(of: source) { undoManager?.removeAllActions() }.onDisappear { undoManager?.removeAllActions() }
     }
 }

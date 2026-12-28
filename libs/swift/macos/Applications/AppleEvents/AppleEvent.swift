@@ -5,6 +5,7 @@ internal import Encoding
 package import Foundation
 public import Privacy
 internal import Processes
+internal import Synchronization
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -67,14 +68,14 @@ extension NSAppleEventDescriptor {
     }
 
     static func withDeadline<Value: Sendable>(
-        _ deadline: ContinuousClock.Instant?, _ operation: @escaping @Sendable () async throws(ApplicationError) -> Value
+        _ deadline: ContinuousClock.Instant?, expiring: () -> ApplicationError = { .deadlineExpired }, _ operation: @escaping @Sendable () async throws(ApplicationError) -> Value
     ) async throws(ApplicationError) -> Value {
         switch deadline {
         case nil: try await operation()
         case let deadline?:
             switch try await Task.withDeadline(in: ContinuousClock.now.duration(to: deadline), clock: ContinuousClock(), operation) {
             case let value? where ContinuousClock.now < deadline: value
-            case .some, nil: throw .unanswered(AppleEventStatus(OSStatus(errAETimeout)))
+            case .some, nil: throw expiring()
             }
         }
     }
@@ -86,21 +87,25 @@ extension NSAppleEventDescriptor {
     ) async throws(ApplicationError) -> Value {
         try ApplicationError.checkCancellation()
         let outcome = Deferred<Value, ApplicationError>()
+        let submitted = Mutex(false)
         let worker = Task(executorPreference: blockingCalls) {
             outcome.resolve(
                 with: Result { () throws(ApplicationError) -> Value in
-                    try ApplicationError.checkCancellation()
-                    let timeout: TimeInterval =
-                        switch (application.isAlive, deadline.map { ContinuousClock.now.duration(to: $0) }) {
-                        case (false, _): throw .notRunning
-                        case (true, nil): NSAppleEventTimeOutDefault
-                        case (true, let remaining?) where remaining > .zero: remaining / .seconds(1)
-                        case (true, .some): throw .unanswered(AppleEventStatus(OSStatus(errAETimeout)))
-                        }
+                    let timeout = try submitted.withLock { admitted throws(ApplicationError) -> TimeInterval in
+                        try ApplicationError.checkCancellation()
+                        guard application.isAlive else { throw .notRunning }
+                        let remaining = deadline.map { ContinuousClock.now.duration(to: $0) }
+                        guard remaining.map({ $0 > .zero }) ?? true else { throw .deadlineExpired }
+                        admitted = true
+                        return remaining.map { $0 / .seconds(1) } ?? NSAppleEventTimeOutDefault
+                    }
                     let reply = try ApplicationError.catching { try event.sendEvent(options: options, timeout: timeout) }
-                    return switch reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? noErr {
-                    case noErr: try reading(reply.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null())
-                    case let status:
+                    let reported = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))
+                    let status = reported?.coerce(toDescriptorType: DescType(typeSInt32))?.int32Value
+                    return switch (reported, status) {
+                    case (nil, _), (_, noErr?): try reading(reply.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null())
+                    case (_?, nil): throw .invalidReply
+                    case (_, let status?):
                         throw .replied(
                             AppleEventStatus(status),
                             message: (reply.paramDescriptor(forKeyword: AEKeyword(keyErrorString)) ?? reply.paramDescriptor(forKeyword: AEKeyword(kOSAErrorBriefMessage)))?.stringValue,
@@ -108,19 +113,23 @@ extension NSAppleEventDescriptor {
                     }
                 })
         }
-        return try await withTaskCancellationHandler { () async throws(ApplicationError) in
-            try await withDeadline(deadline, outcome.value)
-        } onCancel: {
-            worker.cancel()
+        defer { worker.cancel() }
+        return try await withDeadline(deadline, expiring: { submitted.withLock(\.self) ? .unanswered(AppleEventStatus(OSStatus(errAETimeout))) : .deadlineExpired }) {
+            () async throws(ApplicationError) in try await outcome.value()
         }
     }
 }
 
 extension RunningApplication {
     public func automationStatus(
-        eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompting: Bool = false
+        eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompting: Bool = false, by deadline: ContinuousClock.Instant? = nil
     ) async throws(ApplicationError) -> Permission.Status {
-        try await blocking { () throws(ApplicationError) in
+        try ApplicationError.checkCancellation()
+        let outcome = Deferred<Permission.Status, ApplicationError>()
+        let worker = Task(executorPreference: blockingCalls) {
+            outcome.resolve(with: Result { () throws(ApplicationError) in
+                try ApplicationError.checkCancellation()
+                guard deadline.map({ ContinuousClock.now < $0 }) ?? true else { throw .deadlineExpired }
             let target = isAlive ? NSAppleEventDescriptor(processIdentifier: process.pid) : nil
             let access: Permission.Status =
                 switch target.map({ target in unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompting) }) {
@@ -131,6 +140,9 @@ extension RunningApplication {
                 case nil: throw .notRunning
                 }
             return Permission.appleEvents.restricting(access)
+            })
         }
+        defer { worker.cancel() }
+        return try await NSAppleEventDescriptor.withDeadline(deadline, outcome.value)
     }
 }

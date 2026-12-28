@@ -86,14 +86,8 @@ extension Element {
     package func textMarkerRange(for offsets: Range<Int>, on raw: AXUIElement) throws(AccessibilityError) -> TextMarkerRange? {
         try raw.fullTextMarkerRange().flatMap { whole throws(AccessibilityError) in
             switch try raw.indices(of: whole) {
-            case let extent? where offsets == 0..<extent.count: TextMarkerRange(owner: self, value: whole)
             case let extent? where offsets.lowerBound >= 0 && offsets.upperBound <= extent.count:
-                try raw.markerRange(for: offsets, in: whole, at: extent).map { range throws(AccessibilityError) in
-                    switch try raw.indices(of: range) {
-                    case let span? where span.lowerBound == extent.lowerBound + offsets.lowerBound && span.count == offsets.count: TextMarkerRange(owner: self, value: range)
-                    default: throw .init(.notEnoughPrecision, process: raw.process)
-                    }
-                }
+                try raw.exactMarkerRange(for: offsets, in: whole, at: extent).map { TextMarkerRange(owner: self, value: $0) }
             case .some: throw .init(.illegalArgument, process: process?.pid)
             case nil: nil
             }
@@ -112,10 +106,7 @@ extension Element {
     }
 
     package func text(in range: TextMarkerRange, on raw: AXUIElement) throws(AccessibilityError) -> String? {
-        switch try raw.isTextProtected() {
-        case true: nil
-        case false: try raw.text(in: range.value(on: self))
-        }
+        try raw.unprotected { () throws(AccessibilityError) in try raw.text(in: range.value(on: self)) }.flatMap(\.self)
     }
 
     public func select(
@@ -146,15 +137,23 @@ extension AXUIElement {
     // --- [TEXT_CONTENT]
 
     package func isTextProtected() throws(AccessibilityError) -> Bool {
-        let names: [NSAccessibility.Attribute] = [.subrole, .containsProtectedContent]
-        return try attributes(names, required: Set(names), until: ProcessRequests.deadline).isProtected()
+        try attributes(contentProtectionAttributes.elements, required: Set(contentProtectionAttributes), until: ProcessRequests.deadline).isProtected()
+    }
+
+    package func unprotected<Value>(call: AccessibilityCall = .read, _ operation: () throws(AccessibilityError) -> Value) throws(AccessibilityError) -> Value? {
+        switch try isTextProtected() {
+        case true: return nil
+        case false:
+            let value = try operation()
+            return switch call {
+            case .read where try isTextProtected(): nil
+            default: .some(value)
+            }
+        }
     }
 
     package func textViaMarkers() throws(AccessibilityError) -> String? {
-        switch try isTextProtected() {
-        case true: nil
-        case false: try fullTextMarkerRange().flatMap(text(in:))
-        }
+        try unprotected { () throws(AccessibilityError) in try fullTextMarkerRange().flatMap(text(in:)) }.flatMap(\.self)
     }
 
     fileprivate func text(in range: AXTextMarkerRange) throws(AccessibilityError) -> String? { try projectedValue(.stringForTextMarkerRange, passing: range, projecting: \.text) }
@@ -162,10 +161,7 @@ extension AXUIElement {
     // --- [ATTRIBUTED_TEXT]
 
     package func textRuns(in requested: Range<Int>? = nil, includesBounds: Bool = true) throws(AccessibilityError) -> [TextRun<AXElementHandle>] {
-        switch try isTextProtected() {
-        case true: []
-        case false: try attributedRuns(in: requested, includesBounds: includesBounds)
-        }
+        try unprotected { () throws(AccessibilityError) in try attributedRuns(in: requested, includesBounds: includesBounds) } ?? []
     }
 
     private func attributedRuns(in requested: Range<Int>?, includesBounds: Bool) throws(AccessibilityError) -> [TextRun<AXElementHandle>] {
@@ -212,25 +208,33 @@ extension AXUIElement {
             case false: nil
             }
         }
-        let source: (styled: AttributedText<AXElementHandle>, origin: Int, span: Range<Int>?, markers: AXTextMarkerRange?)? =
+        let source: (styled: AttributedText<AXElementHandle>, span: Range<Int>?, markers: AXTextMarkerRange?)? =
             switch (indexed, offsets) {
-            case (let text?, let range?): (text, range.lowerBound, range, nil)
+            case (let text?, let range?): (text, range, nil)
             case (nil, _) where available.contains(.attributedStringForTextMarkerRange):
                 try whole.get().flatMap { full throws(AccessibilityError) in
-                    let indices: Range<Int>? =
-                        switch visible != nil && convertsMarkers {
-                        case true: try documentRange.get()
-                        case false: nil
+                    switch visible {
+                    case nil:
+                        return try projectedValue(.attributedStringForTextMarkerRange, passing: full, projecting: \.attributedText).map { ($0, nil, full) }
+                    case let range?:
+                        let indices = try documentRange.get()
+                        let span = indices.map { range.clamped(to: 0..<$0.count) } ?? range
+                        let length = Element.names.lengthForMarkerRange.name
+                        let acquired: AXTextMarkerRange? =
+                            switch (indices, span) {
+                            case (_, let span) where span.isEmpty: nil
+                            case (let indices?, _) where span == 0..<indices.count: full
+                            case (let indices?, _) where convertsMarkers: try exactMarkerRange(for: span, in: full, at: indices)
+                            case (nil, _) where span.lowerBound == 0 && available.contains(length):
+                                switch try projectedValue(length, passing: full, projecting: \.index) {
+                                case span.count?: full
+                                default: nil
+                                }
+                            default: nil
+                            }
+                        return try acquired.flatMap { clipped throws(AccessibilityError) in
+                            try projectedValue(.attributedStringForTextMarkerRange, passing: clipped, projecting: \.attributedText).map { ($0, span, clipped) }
                         }
-                    let span = indices.flatMap { visible?.clamped(to: 0..<$0.count) } ?? visible
-                    switch (indices, span) {
-                    case (_, let span?) where span.isEmpty: return nil
-                    case (let indices?, let span?):
-                        let clipped = try markerRange(for: span, in: full, at: indices)
-                        return try projectedValue(.attributedStringForTextMarkerRange, passing: clipped ?? full, projecting: \.attributedText).map { text in
-                            (text, clipped.map { _ in span.lowerBound } ?? 0, span, clipped)
-                        }
-                    default: return try projectedValue(.attributedStringForTextMarkerRange, passing: full, projecting: \.attributedText).map { ($0, 0, span, nil) }
                     }
                 }
             default: nil
@@ -238,13 +242,29 @@ extension AXUIElement {
         return try source.map { source throws(AccessibilityError) in
             let styled = source.styled
             let text = styled.text as NSString
-            let extent = try AttributeValue<AXElementHandle>.range(location: source.origin, length: text.length).characterRange.required()
-            let window = source.span?.clamped(to: extent) ?? extent
+            let origin = source.span?.lowerBound ?? 0
+            let window = try AttributeValue<AXElementHandle>.range(location: origin, length: text.length).characterRange.required()
+            switch source.span {
+            case let span? where window.upperBound > span.upperBound: throw .init(.notEnoughPrecision, process: process)
+            default: break
+            }
             let markerLine = Element.names.lineForMarker.name
             let lineMarkers = Element.names.markerRangeForLine.name
+            lazy var matchingCoordinates = Result { () throws(AccessibilityError) -> Range<Int>? in
+                switch try documentRange.get() {
+                case let indices? where try characterCount.available().flatMap(\.self) == indices.count: indices
+                default: nil
+                }
+            }
+            lazy var markerCoordinates = Result { () throws(AccessibilityError) -> Range<Int>? in
+                switch source.markers {
+                case .some: try documentRange.get()
+                case nil: try matchingCoordinates.get()
+                }
+            }
             let lineIndices: Range<Int>? =
                 switch window.count > 1 && convertsMarkers && available.isSuperset(of: [markerLine, lineMarkers]) {
-                case true: try documentRange.get()
+                case true: try markerCoordinates.get()
                 case false: nil
                 }
             let markerStarts: [Int]? =
@@ -266,34 +286,26 @@ extension AXUIElement {
                 switch markerStarts {
                 case let starts?: starts
                 case nil where window.count > 1 && available.isSuperset(of: [.lineForIndex, .rangeForLine]):
-                    try lineStarts(
-                        in: window, lineAt: { index throws(AccessibilityError) in try projectedValue(.lineForIndex, passing: index as NSNumber, projecting: \.index) },
-                        startOf: { line throws(AccessibilityError) in try projectedValue(.rangeForLine, passing: line as NSNumber, projecting: \.characterRange?.lowerBound) }) ?? []
+                    switch source.markers {
+                    case .some where try matchingCoordinates.get() == nil: []
+                    default:
+                        try lineStarts(
+                            in: window, lineAt: { index throws(AccessibilityError) in try projectedValue(.lineForIndex, passing: index as NSNumber, projecting: \.index) },
+                            startOf: { line throws(AccessibilityError) in try projectedValue(.rangeForLine, passing: line as NSNumber, projecting: \.characterRange?.lowerBound) }) ?? []
+                    }
                 case nil: []
                 }
             let markerBounds = Element.names.boundsForMarkerRange.name
             func markers(for span: Range<Int>) throws(AccessibilityError) -> AXTextMarkerRange? {
                 switch source.markers {
-                case let clipped? where span == source.span: return clipped
-                case nil where indexed == nil && span == extent: return try whole.get()
-                case nil where indexed != nil && visible == nil && span == offsets: return try whole.get()
-                case _ where !convertsMarkers && (span.lowerBound != 0 || span != extent): return nil
+                case let clipped? where span == (source.span ?? window): return clipped
                 default:
                     return try whole.get().flatMap { whole throws(AccessibilityError) in
-                        switch try documentRange.get() {
+                        switch try markerCoordinates.get() {
                         case let indices? where span == 0..<indices.count: return whole
-                        case let indices? where convertsMarkers && span.upperBound <= indices.count: return try markerRange(for: span, in: whole, at: indices)
-                        case nil where indexed != nil && span.lowerBound == 0 && span == extent:
-                            let length = Element.names.lengthForMarkerRange.name
-                            let measured: Int? =
-                                switch available.contains(length) {
-                                case true: try projectedValue(length, passing: whole, projecting: \.index)
-                                case false: nil
-                                }
-                            return switch measured {
-                            case .some(span.upperBound): whole
-                            case nil where try characterCount.get() == span.upperBound: whole
-                            default: nil
+                        case let indices? where convertsMarkers && span.upperBound <= indices.count:
+                            do throws(AccessibilityError) { return try exactMarkerRange(for: span, in: whole, at: indices) } catch where error.cause == .accessibility(AccessibilityStatus(.notEnoughPrecision)) {
+                                return nil
                             }
                         default: return nil
                         }
@@ -301,14 +313,18 @@ extension AXUIElement {
                 }
             }
 
-            return try runs(styled, text: text, origin: source.origin, window: window, lineStarts: starts) { piece throws(AccessibilityError) in
+            return try runs(styled, text: text, origin: origin, window: window, lineStarts: starts) { piece throws(AccessibilityError) in
                 let markerFrame: CGRect? =
                     switch includesBounds && available.contains(markerBounds) {
                     case true: try markers(for: piece).flatMap { range throws(AccessibilityError) in try bounds(markerBounds, passing: range) }
                     case false: nil
                     }
                 return switch markerFrame {
-                case nil where includesBounds && available.contains(.boundsForRange): try bounds(.boundsForRange, passing: Self.encoded(piece))
+                case nil where includesBounds && available.contains(.boundsForRange):
+                    switch source.markers {
+                    case .some where try matchingCoordinates.get() == nil: nil
+                    default: try bounds(.boundsForRange, passing: Self.encoded(piece))
+                    }
                 default: markerFrame
                 }
             }
@@ -362,7 +378,7 @@ extension AXUIElement {
 
     fileprivate func fullTextMarkerRange() throws(AccessibilityError) -> AXTextMarkerRange? { try projectedValue(.textMarkerRangeForUIElement, passing: self, decoding: AXTextMarkerRange.decode) }
 
-    fileprivate func markerRange(for offsets: Range<Int>, in whole: AXTextMarkerRange, at indices: Range<Int>) throws(AccessibilityError) -> AXTextMarkerRange? {
+    fileprivate func exactMarkerRange(for offsets: Range<Int>, in whole: AXTextMarkerRange, at indices: Range<Int>) throws(AccessibilityError) -> AXTextMarkerRange? {
         func endpoint(_ offset: Int) throws(AccessibilityError) -> AXTextMarker? {
             switch offset {
             case 0: AXTextMarkerRangeCopyStartMarker(whole)
@@ -373,10 +389,16 @@ extension AXUIElement {
         switch offsets {
         case 0..<indices.count: return whole
         default:
-            return try endpoint(offsets.lowerBound).flatMap { start throws(AccessibilityError) in
+            let range = try endpoint(offsets.lowerBound).flatMap { start throws(AccessibilityError) in
                 switch offsets.isEmpty {
                 case true: AXTextMarkerRangeCreate(nil, start, start)
                 case false: try endpoint(offsets.upperBound).map { AXTextMarkerRangeCreate(nil, start, $0) }
+                }
+            }
+            return try range.map { range throws(AccessibilityError) in
+                switch try self.indices(of: range) {
+                case let span? where span.lowerBound == indices.lowerBound + offsets.lowerBound && span.count == offsets.count: range
+                default: throw .init(.notEnoughPrecision, process: process)
                 }
             }
         }

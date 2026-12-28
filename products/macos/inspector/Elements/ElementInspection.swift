@@ -1,103 +1,93 @@
 internal import AccessibilityControl
 internal import AppKit
 internal import ApplicationServices.HIServices
+internal import CoreGraphics
 internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct ElementInspection: Sendable {
-    enum Scope: Hashable, Sendable {
-        case element, window
-
-        func subscription(for selected: Element, timeout: Duration) async throws(AccessibilityError) -> (Element?, [NSAccessibility.Notification]) {
-            switch self {
-            case .element: return (selected, [.valueChanged, .titleChanged, .moved, .resized, .uiElementDestroyed])
-            case .window:
-                let (role, window) = try await selected.observations(\.role, \.window, timeout: timeout)
-                let names: [NSAccessibility.Notification] = [.windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized]
-                return switch (role, window) {
-                case (.success(.application), _): (nil, [])
-                case (.success(.window), _), (_, .success(selected)): (selected, names)
-                default: (try window.get(), names + [.uiElementDestroyed])
-                }
-            }
-        }
-
-        func status(of observation: ElementObservation) -> (message: String?, active: Bool) {
-            let refused = observation.registrations.filter { !$0.value.isRegistrationAccepted }.map { name, code in "\(name.rawValue) · \(AccessibilityStatus(code).name)" }.sorted()
-            let message: String? =
-                switch (self, refused) {
-                case (.element, []): "Watching for changes"
-                case (.window, []): nil
-                default: "Unavailable notifications · " + refused.joined(separator: ", ")
-                }
-            return (message, refused.count < observation.registrations.count)
-        }
-    }
-
     enum Request: Sendable {
         case refresh
         case capabilities
         case attribute(NSAccessibility.Attribute, offset: Int = 0)
-        case parameter(NSAccessibility.ParameterizedAttribute, [Int], @Sendable (Element, Duration) async throws(AccessibilityError) -> AttributeValue<Element>)
+        case parameter(NSAccessibility.ParameterizedAttribute, [String], @Sendable (Element, Duration) async throws(AccessibilityError) -> AttributeValue<Element>)
     }
 
     struct Parameter: Identifiable, Sendable {
         private struct Input<Value: Sendable>: Sendable {
             let labels: (String, String?)
-            let parse: @Sendable (Int, Int?) -> (Value, [Int])?
+            let parse: @Sendable (String, String) -> (Value, [String])?
         }
 
         let id: NSAccessibility.ParameterizedAttribute
         let labels: (String, String?)
-        let request: @Sendable (Int?, Int?) -> Request?
+        let request: @Sendable (String, String) -> Request?
 
         private init<Argument, Value>(_ attribute: ParameterizedAttribute<Argument, Value>, _ input: Input<Argument>, output: @escaping @Sendable (Value) -> AttributeValue<Element>) {
             id = attribute.name
             labels = input.labels
             request = { first, second in
-                switch first {
-                case let index? where (0..<NSNotFound).contains(index):
-                    input.parse(index, second).map { argument, values in
-                        .parameter(attribute.name, values) { element, timeout async throws(AccessibilityError) in
-                            output(try await element.parameterizedAttribute(attribute)(argument, timeout: timeout))
-                        }
+                input.parse(first, second).map { argument, values in
+                    .parameter(attribute.name, values) { element, timeout async throws(AccessibilityError) in
+                        output(try await element.parameterizedAttribute(attribute)(argument, timeout: timeout))
                     }
-                default: nil
                 }
             }
         }
 
         static let choices: [Self] = {
             let names = Element.Names()
-            let interval = Input<Range<Int>>(labels: ("Start", "End (exclusive)")) { start, end in
-                switch end {
-                case let end? where (start..<NSNotFound).contains(end): (start..<end, [start, end])
+            @Sendable func index(_ text: String) -> Int? {
+                Int(text.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { value in
+                    switch value {
+                    case 0..<NSNotFound: value
+                    default: nil
+                    }
+                }
+            }
+            let interval = Input<Range<Int>>(labels: ("Start (UTF-16)", "End (exclusive)")) { first, second in
+                switch (index(first), index(second)) {
+                case (let start?, let end?) where start <= end: (start..<end, [String(start), String(end)])
                 default: nil
                 }
             }
-            let cell = Input<(column: Int, row: Int)>(labels: ("Column", "Row")) { column, row in
-                switch row {
-                case let row? where (0..<NSNotFound).contains(row): ((column, row), [column, row])
+            let cell = Input<(column: Int, row: Int)>(labels: ("Column", "Row")) { first, second in
+                switch (index(first), index(second)) {
+                case (let column?, let row?): ((column, row), [String(column), String(row)])
                 default: nil
                 }
             }
-            func position(_ label: String) -> Input<Int> { Input(labels: (label, nil)) { index, _ in (index, [index]) } }
-            let index = position("Index")
+            func position(_ label: String) -> Input<Int> { Input(labels: (label, nil)) { first, _ in index(first).map { ($0, [String($0)]) } }
+            func coordinates<Value: Sendable>(_ labels: (String, String), _ convert: @escaping @Sendable (CGFloat, CGFloat) -> Value) -> Input<Value> {
+                Input(labels: labels) { first, second in
+                    switch (Double(first.trimmingCharacters(in: .whitespacesAndNewlines)), Double(second.trimmingCharacters(in: .whitespacesAndNewlines))) {
+                    case (let x?, let y?) where x.isFinite && y.isFinite: (convert(CGFloat(x), CGFloat(y)), [String(x), String(y)])
+                    default: nil
+                    }
+                }
+            }
+            let screenPoint = coordinates(("Screen X", "Screen Y")) { CGPoint(x: $0, y: $1) }
+            let layoutPoint = coordinates(("Layout X", "Layout Y")) { CGPoint(x: $0, y: $1) }
+            let size = coordinates(("Width", "Height")) { CGSize(width: $0, height: $1) }
+            let offset = position("Index (UTF-16)")
             let range: @Sendable (Range<Int>) -> AttributeValue<Element> = AttributeValue<Element>.characterRange(_:)
             return [
                 Self(names.stringForRange, interval, output: AttributeValue.text(value:)), Self(names.boundsForRange, interval, output: AttributeValue.rect(value:)),
                 Self(names.attributedStringForRange, interval, output: AttributeValue.attributedText(value:)), Self(names.rtfForRange, interval, output: AttributeValue.data(value:)),
-                Self(names.cellForColumnAndRow, cell, output: AttributeValue.element(id:)), Self(names.lineForIndex, index, output: AttributeValue.integer(value:)),
-                Self(names.rangeForIndex, index, output: range), Self(names.styleRangeForIndex, index, output: range), Self(names.rangeForLine, position("Line"), output: range)
+                Self(names.cellForColumnAndRow, cell, output: AttributeValue.element(id:)), Self(names.lineForIndex, offset, output: AttributeValue.integer(value:)),
+                Self(names.rangeForIndex, offset, output: range), Self(names.styleRangeForIndex, offset, output: range), Self(names.rangeForLine, position("Line"), output: range),
+                Self(names.rangeForPosition, screenPoint, output: range), Self(names.layoutPointForScreenPoint, screenPoint, output: AttributeValue.point(value:)),
+                Self(names.screenPointForLayoutPoint, layoutPoint, output: AttributeValue.point(value:)),
+                Self(names.layoutSizeForScreenSize, size, output: AttributeValue.size(value:)), Self(names.screenSizeForLayoutSize, size, output: AttributeValue.size(value:))
             ]
         }()
     }
 
     private(set) var refreshed: ElementSnapshot<Element>?
-    private(set) var attribute: (name: NSAccessibility.Attribute, graph: Hierarchy<Element>)?
+    private(set) var attribute: (name: NSAccessibility.Attribute, graph: Hierarchy<Element>, writability: Result<Bool, AccessibilityError>?)?
     private(set) var capabilities: (names: Element.Capabilities, details: ElementMetadata)?
-    private(set) var response: (name: NSAccessibility.ParameterizedAttribute, arguments: [Int], value: AttributeValue<Element>)?
+    private(set) var response: (name: NSAccessibility.ParameterizedAttribute, arguments: [String], value: AttributeValue<Element>)?
 
     // --- [READING]
 
@@ -138,8 +128,22 @@ struct ElementInspection: Sendable {
                 .init(
                     attributes: [name], relationships: [], maxDepth: 0, maxNodes: 1, maxArrayCount: HierarchyCapture.pageSize, arrayOffsets: offsets, timeout: remaining(),
                     excludingProtectedContent: true))
-            next.attribute = (name, graph)
-            return (next, graph.rootReading)
+            let evidence = graph.rootReading
+            switch (evidence, offset, attribute) {
+            case (.success(let captured), 0, _) where captured.canDisclose:
+                let refreshed = await Result { () async throws(AccessibilityError) in
+                    try await element.snapshot(.init(attributes: [], checkingSettable: [name], excludingProtectedContent: true), timeout: remaining())
+                }
+                switch refreshed {
+                case .success(let protection) where !protection.canDisclose: return (next, .success(protection))
+                case .success(let observed): next.attribute = (name, graph, observed.metadata.writability[name])
+                case .failure(let error) where error.cause == .cancelled: throw error
+                case .failure(let error): next.attribute = (name, graph, .failure(error))
+                }
+            case (_, _, let previous?) where previous.name == name: next.attribute = (name, graph, previous.writability)
+            default: next.attribute = (name, graph, nil)
+            }
+            return (next, evidence)
         case .capabilities:
             let (report, evidence) = try await protected(details: [.actionDescriptions, .settableValue]) { () async throws(AccessibilityError) in
                 try await element.capabilities([.attributes, .parameterizedAttributes], timeout: remaining())

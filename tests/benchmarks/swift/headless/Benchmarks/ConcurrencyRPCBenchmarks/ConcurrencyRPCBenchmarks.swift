@@ -32,16 +32,11 @@ private struct Socket: Sendable {
             let result = await Result { () async throws(any Error) in
                 try await URL(filePath: "/tmp", directoryHint: .isDirectory).withTemporaryDirectory { directory async throws(any Error) in
                     let transport = Transport.socket(directory.appending(component: "rpc.sock"))
-                    let ready = Deferred<Void, Never>()
-                    let server = Server(on: transport, onReady: { ready.resolve() }, answer)
+                    let client = Connection<JSONRPCError>(to: transport)
+                    let server = Server(on: transport, onReady: { opened.resolve(client) }, answer)
                     try await withThrowingTaskGroup(of: Void.self) { group in
                         group.addTask { try await server.run() }
-                        group.addTask {
-                            try await ready.value()
-                            let connection = Connection<JSONRPCError>(to: transport)
-                            opened.resolve(connection)
-                            try await connection.run()
-                        }
+                        group.addTask { try await opened.outcome()?.get().run() ?? client.close() }
                         _ = try await group.next()
                         group.cancelAll()
                         try await group.waitForAll()

@@ -107,22 +107,19 @@ public enum ParticleLayers: Sendable {
     fileprivate struct ImageKeys: Sendable {
         let buffer: any MTLBuffer
         let halfSlots: Int
-        let countsOffset: Int
+        let targetOffset: Int
         let drawOffset: Int
+        let countsOffset: Int
         let dispatchOffset: Int
 
-        static func length(for count: UInt64) throws(RenderingError) -> Int {
+        init(count: UInt64, allocating: (Int) throws(RenderingError) -> any MTLBuffer) throws(RenderingError) {
             try RenderingError.require(1...(UInt64(1) << (UInt32.bitWidth - 2)) ~= count, .parameters)
-            let indirect = MemoryLayout<MTLDrawPrimitivesIndirectArguments>.stride + MemoryLayout<SIMD2<UInt32>>.stride + MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride
-            return 2 * Int(count) * MemoryLayout<SIMD2<UInt32>>.stride + indirect
-        }
-
-        init(count: UInt64, buffer: any MTLBuffer) {
-            self.buffer = buffer
             halfSlots = Int(count)
-            drawOffset = 2 * halfSlots * MemoryLayout<SIMD2<UInt32>>.stride
+            targetOffset = halfSlots * MemoryLayout<SIMD2<UInt32>>.stride
+            drawOffset = 2 * targetOffset
             countsOffset = drawOffset + MemoryLayout<MTLDrawPrimitivesIndirectArguments>.stride
             dispatchOffset = countsOffset + MemoryLayout<SIMD2<UInt32>>.stride
+            buffer = try allocating(dispatchOffset + MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride)
         }
     }
 
@@ -199,8 +196,9 @@ public enum ParticleLayers: Sendable {
         try RenderingError.require(0...1 ~= spacing && spacing > 0 && 1...Int(UInt32.max) ~= extent.x && 1...Int(UInt32.max) ~= extent.y && 0...1 ~= minimumAlpha, .parameters)
         let spacing = max(1, Int((spacing * Float(min(extent.x, extent.y))).rounded()))
         let layout = ImageLattice(images: images, extent: extent, spacing: spacing, aligned: false)
-        let keys = ImageKeys(
-            count: layout.count, buffer: try ring.device.buffer(of: UInt8.self, count: ImageKeys.length(for: layout.count), options: .storageModeShared, label: "ImageParticles.Order"))
+        let keys = try ImageKeys(count: layout.count) { length throws(RenderingError) in
+            try ring.device.buffer(of: UInt8.self, count: length, options: .storageModeShared, label: "ImageParticles.Order")
+        }
         let ticket = try await ring.submit(label: "Image particle correspondence", after: producers) { graph throws(RenderingError) in
             let passes = try sortImagePoints(images, keys: keys, order: order, minimumAlpha: minimumAlpha, layout: layout, groupWidth: 1)
             try EffectLibrary.encode(passes, into: &graph, label: "Image particle correspondence")
@@ -245,12 +243,12 @@ public enum ParticleLayers: Sendable {
             case .authored(let pairs): pairs.count
             }
         try RenderingError.require(count <= limit, .capacity(count, limit: limit))
-        let pairing: (mode: shader_image_pairing, halfSlots: UInt32, argument: Pass.Argument, dynamic: (keys: ImageKeys, order: ImageOrder, minimumAlpha: Float)?)
+        let pairing: (mode: shader_image_pairing, halfSlots: UInt32, argument: Pass.Argument?, dynamic: (keys: ImageKeys, order: ImageOrder, minimumAlpha: Float)?)
         switch correspondence {
-        case .aligned: pairing = (.aligned, 0, .value(layout.grids), nil)
+        case .aligned: pairing = (.aligned, 0, nil, nil)
         case .covered(let order, let minimumAlpha):
             try RenderingError.require(0...1 ~= minimumAlpha, .parameters)
-            let keys = ImageKeys(count: layout.count, buffer: try graph.buffer(of: UInt8.self, count: ImageKeys.length(for: layout.count), label: "ImageParticles.Order"))
+            let keys = try ImageKeys(count: layout.count) { length throws(RenderingError) in try graph.buffer(of: UInt8.self, count: length, label: "ImageParticles.Order") }
             pairing = (.covered, UInt32(keys.halfSlots), .buffer(keys.buffer), (keys, order, minimumAlpha))
         case .preparedCoverage(let prepared, _, _): pairing = (.covered, UInt32(prepared.keys.halfSlots), .buffer(prepared.keys.buffer), nil)
         case .authored(let pairs):
@@ -295,7 +293,7 @@ public enum ParticleLayers: Sendable {
         let evaluate = EffectLibrary.pass(
             "image_particle_keys", textures: images, buffers: [.buffer(keys.buffer), .value(layout.grids), .value(layout.bounds), .value(ordering), .value(threshold)],
             grid: .threads(MTLSize(width: 2 * halfSlots, height: 1, depth: 1)))
-        let passes = try ImageSorting.pairs(in: keys.buffer, at: [0, halfSlots], count: halfSlots, descending: true)
+        let passes = try ImageSorting.pairs(in: keys.buffer, at: [0, keys.targetOffset], count: halfSlots, descending: true)
         let coverageBindings: [Pass.Argument] = [
             .buffer(keys.buffer), .value(ordering), .buffer(keys.buffer, offset: keys.drawOffset), .buffer(keys.buffer, offset: keys.countsOffset), .buffer(keys.buffer, offset: keys.dispatchOffset)
         ]
@@ -351,6 +349,9 @@ public enum ParticleLayers: Sendable {
         let starts = starts ?? Scatter(spacing: spacing, size: Varying(spacing / 2), density: 1, seed: seed)
         try RenderingError.require(startGuide != nil || !(starts.readsPicture || starts.needsLight), .requiredInput)
         try RenderingError.require(starts.spacing.isFinite && starts.spacing * side >= 1 && starts.size.value.isFinite && starts.size.value > 0, .parameters)
+        let request = RenderRequest(
+            .mesh("curl_ribbons"), fragment: "curl_ribbons_ink", attachments: [.init(destination.pixelFormat, blend: .additive)], geometryConstants: [1: .bool(volume)], sampleCount: destination.sampleCount)
+        let pipeline = try EffectLibrary.pipelineLibrary(on: device).prepared(request)
         let shape = (domain.minimum, domain.extent, count, length, seed)
         let cache: RibbonHistory = try session.resources(of: RibbonHistory.self, for: shape, in: graph) { allocator throws(RenderingError) in
             let samples = try allocator.buffer(of: shader_ribbon_sample.self, count: count * length, label: "Ribbons.Samples")
@@ -368,17 +369,22 @@ public enum ParticleLayers: Sendable {
             let advance = Pass(
                 "curl_ribbons_step", bindings: bindings.merging([.texture(1): .texture(startGuide)]) { _, value in value }, library: .bundle(EffectLibrary.bundle), constants: constants,
                 grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
-            let turn = EffectLibrary.pass("curl_ribbons_advance", buffers: [.buffer(cache.head), .value(settings)], constants: constants, grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
+            let turn = EffectLibrary.pass("curl_ribbons_advance", buffers: [.buffer(cache.head), .value(settings)], grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
             try EffectLibrary.encode([advance, turn], into: &graph)
         }
         let style = shader_ribbon_style(viewport: SIMD4(pixels.x, pixels.y, width.amount, width.worldSpace ? 1 : 0), root: root, tip: tip, softness: softness)
         let view = try domain.camera.map { camera throws(RenderingError) in Pass.Argument.value(try camera.view(of: destination)) }
-        let buffers: [Pass.Argument?] = [.buffer(cache.samples), .buffer(cache.head), .value(settings), .value(style), view]
-        let shader = Pass.RenderShader.mesh("curl_ribbons", fragment: "curl_ribbons_ink", library: .bundle(EffectLibrary.bundle), constants: constants, blendModes: [.additive])
-        let pieces = MTLSize(width: 1 + (length - 2) / Int(ribbon_segments), height: count, depth: 1)
-        let strands = Pass.render(into: destination, label: "Effects.Ribbons") {
-            .mesh(shader, .threadgroups(pieces), meshThreads: MTLSize(width: Int(ribbon_lanes), height: 1, depth: 1), meshBindings: Pass.bindings(buffers: buffers))
+        let pieces = 1 + (length - 2) / Int(ribbon_segments)
+        let total = pieces * count
+        let limit = pipeline.maxTotalThreadgroupsPerMeshGrid
+        let threads = MTLSize(width: Int(ribbon_lanes), height: 1, depth: 1)
+        let batches = stride(from: 0, to: total, by: limit).map { first in
+            let grid = SIMD3(UInt32(length), UInt32(pieces), UInt32(first))
+            let buffers: [Pass.Argument?] = [.buffer(cache.samples), .buffer(cache.head), .value(grid), .value(style), view]
+            let groups = MTLSize(width: min(limit, total - first), height: 1, depth: 1)
+            return Pass.RenderCommand.mesh(.compiled(pipeline), .threadgroups(groups), meshThreads: threads, meshBindings: Pass.bindings(buffers: buffers))
         }
+        let strands = Pass.render(into: destination, label: "Effects.Ribbons") { batches }
         try EffectLibrary.encode([strands], into: &graph, label: "Effects.Ribbons")
     }
 }

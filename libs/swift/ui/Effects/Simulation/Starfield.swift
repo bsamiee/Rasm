@@ -48,7 +48,8 @@ internal import simd
             let half = places.effectiveSpacing / 2
             let offset = place.map { place in SIMD2(Float(Double((place.x - 0.5) * size.width / side) - half), Float(Double((place.y - 0.5) * size.height / side) - half)) }
             var record = places.record(at: time, travel: offset ?? .zero, stream: Self.self, masks: masks.varying)
-            record.elements.gain.value *= Float(members)
+            let count = Float(Double(record.elements.gain.value) * members)
+            record.elements.gain.value = count.isFinite ? max(0, count) : 0
             return record
         }
     }
@@ -131,7 +132,7 @@ internal import simd
             streak: drifted(exposure), zenith: .init(x: 0, y: finite(view.radians), z: finite(zenith.radians)),
             extinction: .init(x: bounded(Double(airOpacity.x)), y: bounded(Double(airOpacity.y)), z: bounded(Double(airOpacity.z))), flight: finite(flight * exposure), instrument_radius: 0,
             halo: haloShare, halo_radius: bounded(haloRadius), halo_falloff: bounded(haloFalloff, 1.01...8), spikes: bounded(spikes, 0...(1 - haloShare)), spike_length: bounded(rayLength),
-            spike_width: bounded(rayWidth, .ulpOfOne...Float.greatestFiniteMagnitude), spike_count: Float(min(max(0, points), 64)),
+            spike_width: bounded(rayWidth, .ulpOfOne...Float.greatestFiniteMagnitude), spike_count: Float(min(max(0, points), Int(metal_star_most_spikes))),
             spike_angle: finite(rotation.radians.remainder(dividingBy: 2 * .pi)), twinkle: abs(finite(twinkle)), twinkle_rate: abs(finite(rate)), twinkle_color: bounded(twinkleColor, 0...1),
             shutter: Float(exposure), floor: bounded(floor, .leastNormalMagnitude...Float.greatestFiniteMagnitude), crowding: bounded(crowding))
         let (frame, within) = GeneratedLayer.centered(in: pixels)

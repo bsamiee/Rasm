@@ -418,7 +418,7 @@ internal enum ProceduralFunction: String, EffectFunction {
         session: ComputeEffectSession, width: Int, height: Int, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph, pixelFormat: MTLPixelFormat = .rg32Float
     ) throws(RenderingError) -> any MTLTexture {
         try RenderingError.require([.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat), .pixelFormat(pixelFormat))
-        try RenderingError.require(spots.pictures(in: CGSize(width: width, height: height)).isEmpty, .requiredInput)
+        try RenderingError.require(!spots.readsPicture && !spots.needsLight, .requiredInput)
         let field = try session.resources(of: Self.self, for: (width, height, pixelFormat, spots), in: graph) { allocator throws(RenderingError) in
             let first = try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label)
             let second = try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label)

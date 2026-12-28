@@ -109,10 +109,10 @@ public enum BlurEffect: Sendable {
         public var edge: shader_blur_edge = .normalize
         public var deviation: CGFloat = 0.5
 
-        public var drivers: EffectDriver { radius.follows?.drivers ?? [] }
+        public var drivers: EffectDriver { radius.modulation?.drivers ?? [] }
 
         public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
-            let axes = radius.follows?.needsLight == true ? [.both] : GaussianAxis.both.spatialOrder
+            let axes = radius.modulation?.needsLight == true ? [.both] : GaussianAxis.both.spatialOrder
             return axes.map { axis in .inline { size in draw(along: axis, in: size, context: context, budget: budget).inline } }
         }
 
@@ -125,7 +125,7 @@ public enum BlurEffect: Sendable {
 
         private func draw(along axis: GaussianAxis, in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
             let record = record(along: axis, context: context, budget: budget)
-            return EffectDraw(BlurFunction.field, record, images: [radius.follows?.picture(in: size)?.image], reach: axis.reach(abs(record.radius.value)))
+            return EffectDraw(BlurFunction.field, record, images: [radius.modulation?.picture(in: size)?.image], reach: axis.reach(abs(record.radius.value)))
         }
 
         public func recipe(in _: CGSize, context: EffectContext, budget: EffectBudget) -> Recipe {
@@ -135,7 +135,7 @@ public enum BlurEffect: Sendable {
             return Recipe(
                 passes: reach < least_blur ? .copy : .single(.init(.field, record), support: reach * record.deviation),
                 scalars: [reach, record.radius.least, record.deviation, coverage.shape.z, coverage.shape.w, coverage.radius, coverage.feather] + endpoints,
-                field: reach >= least_blur && radius.follows?.readsPicture == true ? .required : .optional, fit: radius.follows?.pictureFit)
+                field: reach >= least_blur && radius.modulation?.readsPicture == true ? .required : .optional, fit: radius.modulation?.pictureFit)
         }
     }
 

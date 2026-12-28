@@ -19,7 +19,7 @@ struct RefreshScheduleTests {
 
     private func wait(_ schedule: RefreshSchedule, after elapsed: TimeInterval = 0, resets: [TimeInterval] = [], signInEnds: [TimeInterval] = []) -> Duration? {
         let now = Date.testEpoch + elapsed
-        return schedule.next(resets: resets.map(now.addingTimeInterval), signInEnds: signInEnds.map(now.addingTimeInterval), now: now)?.wait
+        return schedule.next(resets: resets.map(now.addingTimeInterval), changes: signInEnds.map(now.addingTimeInterval), now: now)?.wait
     }
 
     @Test(arguments: [(minutes: 1, rest: 5), (14, 5), (15, 15), (59, 15), (60, 30)]) func readsThinOutAfterTheMenuCloses(minutes: Int, rest: Int) {
@@ -57,7 +57,7 @@ struct RefreshScheduleTests {
 
     @Test func signInThatEndsWakesWithoutRead() {
         var schedule = schedule()
-        let next = schedule.next(resets: [], signInEnds: [.testEpoch.addingTimeInterval(20)], now: .testEpoch)
+        let next = schedule.next(resets: [], changes: [.testEpoch.addingTimeInterval(20)], now: .testEpoch)
         expectNoDifference(next?.wait, .seconds(21))
         expectNoDifference(next?.reads, false)
         schedule.apply(.init(displayIsAwake: false, networkIsReachable: true, savesEnergy: false))

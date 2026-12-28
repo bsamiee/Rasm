@@ -94,8 +94,9 @@ fn fitted(points: &[[Point; 2]], [first_source, first_target]: [Point; 2]) -> Op
             [u + target * source.x, v + target * source.y],
         ));
     let gram = Affine::new([xx, xy, xy, yy, 0., 0.]);
-    (gram.determinant() > f64::EPSILON * (xx + yy).powi(2)).then(|| {
-        let linear = (Affine::new([u.x, u.y, v.x, v.y, 0., 0.]) * gram.inverse()).then_scale(target_scale / source_scale);
+    let covariance = Affine::new([u.x, u.y, v.x, v.y, 0., 0.]);
+    (gram.determinant() > f64::EPSILON * (xx + yy).powi(2) && covariance.determinant().abs() > f64::EPSILON * (u.hypot2() + v.hypot2())).then(|| {
+        let linear = (covariance * gram.inverse()).then_scale(target_scale / source_scale);
         let origin = (first_target + target_mean) - linear * (first_source + source_mean);
         linear.then_translate(origin)
     })
@@ -131,7 +132,7 @@ pub fn overlay(sources: [&Document; 2], registrations: impl IntoIterator<Item = 
             };
             let layouts = NEVec::from((layout(first)?, registrations.map(layout).collect::<Result<_, _>>()?));
             let (mut output, sheets) = imposed(&layouts)?;
-            output.version = output.version.as_str().max(PdfVersion::Pdf15.as_str()).to_owned();
+            output.version = output.version.as_str().max("1.5").to_owned();
             layers::bind(&mut output, &sheets, &vec![groups.into_iter().map(|group| (group, 1)).collect::<Vec<_>>(); sheets.len()], None)?;
             Document::from_structure(output)
         }
@@ -149,7 +150,7 @@ fn tinted(
     };
     let configuration = ConfigurationBuilder::new().with_version(version).finish().map_err(PdfError::Configuration)?;
     let mut output = krilla::Document::new_with(SerializeSettings { configuration, enable_tagging: false, ..SerializeSettings::default() });
-    let [before, after] = [0, 1].map(|part| Validated::from(sources[part].embedded().map(|(pdf, _)| pdf)).map_err(Subject::Part(part).located()));
+    let [before, after] = [0, 1].map(|part| Validated::from(sources[part].embedded()).map_err(Subject::Part(part).located()));
     let embedded = before.map2(after, |first, second| [first, second]).ok()?;
     let colors = colors.map(|color| {
         let [red, green, blue, _] = color.to_rgba8().to_u8_array();

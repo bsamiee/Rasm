@@ -248,6 +248,10 @@ const InspectParameters = Schema.Struct({
     unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Lists openers of menus, dialogs, or options never seen open' })),
     from: Schema.optionalKey(InterfaceTree.Scope.cases.rows.fields.from.annotate({ description: 'First row of a collection read, 0 when absent' })),
     wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for a change since the last read' }))),
+    query: Schema.Struct(Struct.omit(InterfaceQuery.fields, ['root', 'inspection', 'parameterized']))
+        .annotate({ description: 'Select native elements within the root. Choose ordered descendants or application-provided search, then project attributes from the matches.' })
+        .pipe(Schema.optionalKey),
+    parameterized: InterfaceQuery.Parameterized.annotate({ description: 'Read one typed Accessibility parameterized attribute. Use in to select its element, and inspection details to discover names.' }).pipe(Schema.optionalKey),
     inspection: Schema.optionalKey(
         InterfaceQuery.fields.inspection.schema.annotate({
             description:
@@ -255,16 +259,19 @@ const InspectParameters = Schema.Struct({
         }),
     ),
 });
-const isSemanticRead = (input: typeof InspectParameters.Type): input is typeof InspectParameters.Type & { readonly in?: typeof ElementTarget.Type; readonly at?: never; readonly inspection?: never } => input.at === undefined && input.inspection === undefined && !Predicate.isObjectKeyword(input.in);
+const isSemanticRead = (input: typeof InspectParameters.Type): input is typeof InspectParameters.Type & { readonly in?: typeof ElementTarget.Type; readonly at?: never; readonly inspection?: never; readonly query?: never; readonly parameterized?: never } =>
+    input.at === undefined && input.inspection === undefined && input.query === undefined && input.parameterized === undefined && !Predicate.isObjectKeyword(input.in);
 const inspect = Tool.make('inspect', {
     description: 'Reads or searches the target interface, locates an element at a point, or inspects a bounded macOS Accessibility hierarchy',
     parameters: InspectParameters.check(
         Schema.makeFilter((input) => {
-            const { at, in: container, space, find, kind, unopened, from, wait } = input;
+            const { at, in: container, space, find, kind, unopened, from, wait, inspection, query, parameterized } = input;
             const native = !isSemanticRead(input);
             return refusals({
                 ...Record.map({ find, kind, unopened, wait }, (value) => native && value !== undefined && value !== false && 'requires a semantic read'),
                 in: at !== undefined && Predicate.isObjectKeyword(container) && !InterfaceQuery.fields.root.schema.guards.window(container) && 'use a window number, path or window root with at',
+                query: query !== undefined && (inspection !== undefined || parameterized !== undefined) && 'choose query, inspection or parameterized',
+                parameterized: parameterized !== undefined && inspection !== undefined && 'choose parameterized or inspection',
                 space: at === undefined && space !== undefined && 'takes at',
                 from: from !== undefined && (native || container === undefined) && 'requires a collection reference or path',
             });
@@ -275,6 +282,8 @@ const inspect = Tool.make('inspect', {
         inspection: Schema.optionalKey(
             InterfaceQuery.Results.fields.inspection.schema.mapFields((fields) => ({ ...Struct.omit(fields, ['xml']), ...Struct.pick(InterfaceQuery.Results.fields, ['visited', 'limits']), at: Schema.optionalKey(InterfaceElement.Point), window: Schema.optionalKey(InterfaceElement.WindowNumber) })),
         ),
+        query: Schema.Struct(Struct.pick(InterfaceQuery.Results.fields, ['matches', 'visited', 'limits'])).pipe(Schema.optionalKey),
+        parameterized: InterfaceQuery.Results.fields.parameterized,
         items: ShownElement.pipe(Schema.Array, Schema.optionalKey),
         remembered: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(RememberedItem)).annotate({ description: 'Items no read shows, under the path of their container; act and view take each ref' })),
         next: Schema.optionalKey(Schema.Struct({ in: InterfaceElement.Ref, from: InterfaceTree.Scope.cases.rows.fields.from })),
@@ -284,7 +293,7 @@ const inspect = Tool.make('inspect', {
         ...hostState,
     }),
     ...toolOptions,
-}).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Annotations.AlwaysLoad, true), Context.add(Annotations.Instructions, ['Search with inspect find before opening a menu or dialog, act takes each ref or path it prints.'])));
+}).annotateMerge(Context.make(Tool.Destructive, false).pipe(Context.add(Annotations.AlwaysLoad, true), Context.add(Annotations.Instructions, ['A semantic label path can open menus to reveal controls. Use inspection, query or parameterized for native reads of visible elements. Act takes each ref or path inspect prints.'])));
 
 const clipboard = Tool.make('clipboard', {
     description: 'Reads the clipboard (text, text with its HTML, files, or a picture shown as an image) with its reference. A press step at that reference copies what to holds.',
@@ -320,6 +329,7 @@ const act = Tool.make('act', {
         frames: omitDefault(Schema.Array(ShownImage), [], { decode: 'absent' }),
         unreadable: omitDefault(Schema.Array(AutomationError.Thrown).annotate({ description: 'Written files or key frames of a part of the run that could not be read, beside those that could' }), [], { decode: 'absent' }),
         movies: omitDefault(Schema.Array(Schema.URL), [], { decode: 'absent' }),
+        recordingGaps: omitDefault(Schema.Array(Schema.Struct({ steps: Schema.Array(Schema.Natural), reason: Schema.Literals(['linkedSource', 'noSource', 'noFrames']) })), [], { decode: 'absent' }),
         events: omitDefault(Schema.Array(InstanceEvent.fields.change), []),
         ...hostState,
     }),

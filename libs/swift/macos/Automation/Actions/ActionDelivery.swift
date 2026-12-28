@@ -13,7 +13,6 @@ internal import Keyboard
 internal import OrderedCollections
 internal import Processes
 internal import Synchronization
-internal import System
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,8 +21,7 @@ extension ActionStep {
     struct Delivery<Timing: Clock<Duration>>: Sendable {
         private struct InputEvidence: Sendable {
             let events: AsyncStream<ApplicationSession.Message>
-            let shot: (source: Capture.Source, first: CGImage, second: CGImage)?
-            let captureFailure: AutomationError?
+            let shot: Result<(source: Capture.Source, first: CGImage, second: CGImage), AutomationError>?
             let text: TextState?
         }
 
@@ -53,23 +51,21 @@ extension ActionStep {
                 report = await Result { () async throws(AutomationError) in try await area.report(within: environment.policy.rowSearchBudget) }
             default: report = nil
             }
-            let attempts = report?[case: \.failure].map { [StepOutcome.Attempt(route: confirmed.route?.kind ?? .accessibility, failure: $0)] } ?? []
+            let route: InputRoute? =
+                switch prepared.planned.plan {
+                case .posting: confirmed.route
+                case .proven(.unchanged): nil
+                case .proven, .pressing, .answered, .uncertain, .opening: .accessibility
+                }
+            let attempts = report?[case: \.failure].flatMap { failure in route.map { [StepOutcome.Attempt(route: $0.kind, failure: failure)] } } ?? []
             return StepOutcome(
-                proof: confirmed.proof, frame: prepared.planned.frame, route: confirmed.route, inputDelivery: confirmed.inputDelivery, tried: prepared.planned.tried + confirmed.tried + attempts,
+                proof: confirmed.proof, frame: prepared.planned.frame, route: route, inputDelivery: confirmed.inputDelivery, tried: prepared.planned.tried + confirmed.tried + attempts,
                 activation: confirmed.activation ?? prepared.activation, scrolled: report?[case: \.success] ?? prepared.revealed, resolved: prepared.resolution, evidence: confirmed.evidence,
                 openedContainer: prepared.openedContainer, restored: AutomationError([prepared.planned.restored, confirmed.restored, prepared.unrestored]))
         }
 
         private func record(_ number: CGWindowID) throws(AutomationError) -> WindowRecord? {
-            switch windowRecords[id: number] {
-            case let record?: record
-            case nil: try AutomationError.catching { try session.connection.window(id: number, reading: []) }
-            }
-        }
-
-        private func isUnrelated(_ window: WindowRecord) -> Bool {
-            let process = session.instance.process.pid
-            return window.ownerPID != process && Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: window.ownerPID) }) != .success(process)
+            try AutomationError.catching { try windowRecords[id: number] ?? session.connection.window(id: number, reading: []) }
         }
 
         // --- [ACCESSIBILITY_ACTIONS]
@@ -81,20 +77,15 @@ extension ActionStep {
             let front = try ProcessSerial.frontPID
             let windowID = target.window ?? prepared.planned.window ?? windowRecords.first { row in row.isDocumentWindow(of: process) }?.id
             let activation: InputRoute.WindowActivation? =
-                switch windowID {
-                case let number? where front != process && allowed.contains(.focused):
-                    try record(number).flatMap { window throws(AutomationError) in
-                        switch window.isTransientSurface || isUnrelated(window) {
-                        case true: nil
-                        case false: try InputRoute.activation(for: window, receiving: nil, host: process, connection: session.connection, windowRecords: windowRecords)
-                        }
-                    }
+                switch try windowID.flatMap(record) {
+                case let window? where front != process && allowed.contains(.focused) && !window.isTransientSurface && window.serves(process):
+                    try InputRoute.activation(for: window, receiving: nil, host: process, connection: session.connection, windowRecords: windowRecords)
                 default: nil
                 }
-            let windowChanged = merge(session.notices(of: .focusedWindowChanged), session.notices(of: .mainWindowChanged))
+
             let activated = try await InputRoute.withActivation(
                 activation, connection: session.connection,
-                onActivated: { activation, opened async throws(AutomationError) in try await activateAndPromote(activation, opened: opened, seeing: windowChanged) },
+                onActivated: activateAndPromote,
                 { () async throws(AutomationError) -> StepOutcome in
                     let changes = session.live.stream()
                     let uncertain: Bool
@@ -118,16 +109,15 @@ extension ActionStep {
                     case .success: observed
                     }
                 })
-            let restored = AutomationError([activated.promoted, activated.closed])
             return switch activated.value {
-            case .success(let outcome): outcome.with { updated in updated.restored = AutomationError([updated.restored, restored]) }
-            case .failure(let failure): throw failure.adding([restored])
+            case .success(let outcome): outcome.with { updated in updated.restored = AutomationError([updated.restored, activated.closed]) }
+            case .failure(let failure): throw failure.adding([activated.closed])
             }
         }
 
         // --- [INPUT_EVENTS]
 
-        private func deliver(_ inputs: [Input<Sample>], along entry: InputRoute, _ readBack: ReadBack, _ prepared: PreparedStep) async throws(AutomationError) -> StepOutcome {
+        private func deliver(_ inputs: [Input<Sample>], along entry: CGWindowID, _ readBack: ReadBack, _ prepared: PreparedStep) async throws(AutomationError) -> StepOutcome {
             let lifted = try environment.held.withLock { contacts throws(AutomationError) -> HeldContact? in
                 let overlap = inputs.first { input in input.pacing.edge != .up && contacts[input.contact] != nil }
                 return switch overlap {
@@ -137,36 +127,43 @@ extension ActionStep {
             }
             let allowed = InputRoute.Kind.allowed(from: step.from, through: environment.policy.through)
             let barred = try foreign ? InstanceState.Window.listed(in: session.connection, where: \.statusBar).contains { bar in bar.number == prepared.planned.window } : false
-            let target = prepared.planned.window ?? entry.number
             let process = session.instance.process.pid
-            let front = try ProcessSerial.frontPID
+            let entryWindow = try record(entry)
             let receiver: WindowRecord =
-                switch try lifted?.window ?? record(entry.number) {
+                switch lifted?.window ?? entryWindow {
                 case let receiver?: receiver
                 case nil: throw .absent
                 }
-            let unrelated = isUnrelated(receiver)
-            let transient = try receiver.isTransientSurface || target != receiver.id && record(target)?.isTransientSurface == true
-            let focusing =
-                !unrelated && !transient && allowed.contains(.focused)
-                && (step.from == .focused
-                    || (step.from ?? .accessibility) == .accessibility && front != process
-                        && inputs.contains { input in input.contact.key != nil || input.contact.text != nil || input.contact.button != nil })
-            let route: InputRoute =
-                switch (lifted, entry) {
-                case (let lifted?, _): lifted.route
-                case (nil, .window(let number)) where focusing && number != 0: .focused(number: number)
-                case (nil, _): entry
+            let host = target.window ?? entry
+            let destination: WindowRecord? =
+                switch host {
+                case entry: entryWindow
+                default: try record(host)
                 }
-            let receiving = !unrelated || (barred && route.kind == .window && route.number == target)
-            return switch allowed.contains(route.kind) && receiving {
-            case true: try await attempt(route, inputs, readBack, prepared, receiver: receiver, lifted: lifted, barred: barred)
-            case false: throw .undelivered(routes: [StepOutcome.Attempt(route: route.kind, failure: .refused)])
-            }
+            let keyboard = lifted == nil && inputs.contains { $0.contact.isKeyboard }
+            let related = receiver.serves(process)
+            let background = try ProcessSerial.frontPID != process
+            let promoting = step.from == .focused || step.from != .window && (prepared.planned.needsPromotion || background && inputs.contains { $0.contact.isKeyboard || $0.contact.button != nil })
+            let focusing = related && !receiver.isTransientSurface && destination?.isTransientSurface != true && allowed.contains(.focused) && promoting
+            let route: InputRoute =
+                switch lifted {
+                case let lifted?: lifted.route
+                case nil where focusing: .focused(number: entry)
+                case nil: .window(number: entry)
+                }
+            let receiving = related || (barred && route.kind == .window && route.number == host)
+            let keyboardWindow: WindowRecord? =
+                switch (allowed.contains(route.kind) && receiving, keyboard, destination) {
+                case (false, _, _): throw .undelivered(routes: prepared.planned.tried)
+                case (true, true, nil): throw .notOpen(nearest: nil)
+                case (true, true, let window?): window
+                case (true, false, _): nil
+                }
+            return try await attempt(route, inputs, readBack, prepared, receiver: receiver, keyboardWindow: keyboardWindow, lifted: lifted, barred: barred)
         }
 
         private func attempt(
-            _ route: InputRoute, _ inputs: [Input<Sample>], _ readBack: ReadBack, _ prepared: PreparedStep, receiver: WindowRecord, lifted: HeldContact?, barred: Bool
+            _ route: InputRoute, _ inputs: [Input<Sample>], _ readBack: ReadBack, _ prepared: PreparedStep, receiver: WindowRecord, keyboardWindow: WindowRecord?, lifted: HeldContact?, barred: Bool
         ) async throws(AutomationError) -> StepOutcome {
             let process = session.instance.process.pid
             let pointer = inputs.first { $0.contact.button != nil }
@@ -218,64 +215,52 @@ extension ActionStep {
                 let typing = inputs.contains { input in input.contact.key != nil || input.contact.text != nil }
                 let focus = lifted == nil ? prepared.planned.focus : nil
                 let evidence = Mutex<InputEvidence?>(nil)
-                @Sendable func observe() async throws(AutomationError) {
-                    let shot: (source: Capture.Source, first: CGImage, second: CGImage)?
-                    let captureFailure: AutomationError?
-                    do throws(AutomationError) {
-                        switch drawing {
-                        case let source?: shot = (source, try await session.still(source), try await session.still(source))
-                        case nil: shot = nil
-                        }
-                        captureFailure = nil
-                    } catch {
-                        shot = nil
-                        captureFailure = error
+                @Sendable func requireFocus() async throws(AutomationError) {
+                    switch keyboardWindow {
+                    case let host?: try await requireKeyboardWindow(host, receiving: receiver, through: route.kind)
+                    case nil: return
                     }
+                    switch focus {
+                    case let focus? where try await !focus.element.acceptsKeyboardFocus(within: session.policy.lineageLimit): throw .readBack(nil)
+                    default: break
+                    }
+                }
+                @Sendable func observe() async throws(AutomationError) {
+                    switch focus {
+                    case let focus?: try await requireKeyboardFocus(focus.element)
+                    case nil: ()
+                    }
+                    let shot: Result<(source: Capture.Source, first: CGImage, second: CGImage), AutomationError>? =
+                        switch drawing {
+                        case let source?: await Result { () async throws(AutomationError) in (source, try await session.still(source), try await session.still(source)) }
+                        case nil: nil
+                        }
                     let before: TextState? =
                         switch typing && readBack.change != nil {
                         case true: await textState()
                         case false: nil
                         }
-                    switch (focus?.element, drawing != nil || readBack.change != nil) {
-                    case (let element?, true) where try await !element.acceptsKeyboardFocus(within: session.policy.lineageLimit): throw .readBack(nil)
-                    default: ()
-                    }
+                    try await requireFocus()
                     try await AutomationError.catching {
                         switch (focus?.element, focus?.selection) {
                         case (let element?, let selection?) where try await !element.selectionMatches(selection): throw AutomationError.readBack(nil)
                         default: ()
                         }
                     }
-                    let sample = InputEvidence(events: session.live.stream(), shot: shot, captureFailure: captureFailure, text: before)
+                    let sample = InputEvidence(events: session.live.stream(), shot: shot, text: before)
                     evidence.withLock { $0 = sample }
                 }
                 let receipts = await session.eventReports()
-                let windowChanged = merge(session.notices(of: .focusedWindowChanged), session.notices(of: .mainWindowChanged))
+
                 let valued = readBack.position.map { _ in session.notices(of: .valueChanged) }
-                let focusEvents: AsyncStream<ApplicationSession.Message>? =
-                    switch focus {
-                    case .some: await session.messages()
-                    case nil: nil
-                    }
-                let focusNotices = focus.map { _ in
-                    merge(
-                        merge(session.notices(of: .focusedUIElementChanged), session.notices(of: .selectedTextChanged)),
-                        merge(session.notices(of: .focusedWindowChanged), session.notices(of: .mainWindowChanged)))
-                }
                 let dropping = inputs.contains { input in input.contact.button != nil && input.pacing.edge != .down && (input.path.count > 1 || lifted != nil) }
                 let notices = dropping ? session.dragNotices.stream() : nil
                 var retireLifted = false
                 let posted = try await route.post(
                     consume delivery, for: process, connection: session.connection, clock: environment.clock, expected: receiver,
                     landing: prepared.landing.flatMap { $0.number == route.number ? ($0.owner, $0.frame, environment.policy.landingTolerance) : nil },
-                    onActivated: { activation, opened async throws(AutomationError) in try await activateAndPromote(activation, opened: opened, seeing: windowChanged) },
-                    beforePrimaryInput: { () async throws(AutomationError) in
-                        switch (focus, focusEvents, focusNotices) {
-                        case (let focus?, let events?, let notices?): try await requireKeyboardFocus(focus.element, seeing: events, notices: notices)
-                        default: ()
-                        }
-                        try await observe()
-                    },
+                    onActivated: activateAndPromote,
+                    beforePrimaryInput: observe, beforeStroke: requireFocus,
                     matching: { proving async throws(AutomationError) in
                         let arrival = Deferred<Bool, AutomationError>()
                         async let receipt = { () async -> Result<Bool, AutomationError> in
@@ -287,7 +272,7 @@ extension ActionStep {
                             try await answered(by: notices) { () async throws(AutomationError) in
                                 let before = evidence.withLock(\.self)
                                 return try await confirm(
-                                    readBack, through: route.kind, seeing: before?.events ?? .finished, valued: valued, shot: before?.shot, textCheck: before?.text,
+                                    readBack, through: route.kind, seeing: before?.events ?? .finished, valued: valued, shot: try? before?.shot?.get(), textCheck: before?.text,
                                     ignoringFocusAndSelection: focus?.prepared == true
                                 ) { await arrival.outcome() == .success(true) }
                             }
@@ -317,7 +302,13 @@ extension ActionStep {
                     default: []
                     }
                 let receipt = StepOutcome.InputDelivery(posted: posted.posted, processReceipt: arrival == .success(true), uncertain: arrival == .failure(.unansweredMayHaveRun))
-                let captureFailure = evidence.withLock { $0?.captureFailure }
+                let captureFailure: AutomationError? = evidence.withLock { sample in
+                    switch sample?.shot {
+                    case .failure(let failure)?: failure
+                    default: nil
+                    }
+                }
+                let restoration: [AutomationError?] = [posted.restored] + released.map(Optional.some)
                 let deliveryAttempts = [captureFailure, arrival?[case: \.failure]].compactMap(\.self).map { StepOutcome.Attempt(route: route.kind, failure: $0) }
                 let confirmed: StepOutcome =
                     switch proof {
@@ -329,7 +320,7 @@ extension ActionStep {
                     outcome.route = route
                     outcome.inputDelivery = receipt
                     outcome.tried = deliveryAttempts + outcome.tried
-                    outcome.restored = AutomationError([outcome.restored, posted.restored] + released.map(Optional.some))
+                    outcome.restored = AutomationError([outcome.restored] + restoration)
                 }
             }
             let summoned = { (listed: Set<CGWindowID>, consent: ForegroundConsent) async throws(AutomationError) -> StepOutcome in

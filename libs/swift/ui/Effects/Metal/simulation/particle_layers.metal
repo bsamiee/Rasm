@@ -14,6 +14,8 @@
 constant bool ribbon_planar [[function_constant(0)]];
 constant bool ribbon_volume [[function_constant(1)]];
 constant uint image_pairing [[function_constant(2)]];
+constant bool image_covered = image_pairing == shader_image_pairing_covered;
+constant bool image_authored = image_pairing == shader_image_pairing_authored;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -117,11 +119,11 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     constant uint4& lattices [[buffer(1)]],
     constant shader_image_placement& bounds [[buffer(2)]],
     constant shader_image_particle_motion& motion [[buffer(3)]],
-    const device uint2* const correspondence [[buffer(4)]],
+    const device uint2* const correspondence [[buffer(4), function_constant(image_covered)]],
+    const device float4* const pairs [[buffer(4), function_constant(image_authored)]],
     const uint index [[thread_position_in_grid]]) {
-    const bool covering = shader_image_pairing(image_pairing) == shader_image_pairing_covered;
     const uint slots = motion.slots;
-    const uint2 counts = covering ? correspondence[2U * slots + sizeof(uint4) / sizeof(uint2)] : uint2(0U);
+    const uint2 counts = image_covered ? correspondence[2U * slots + sizeof(uint4) / sizeof(uint2)] : uint2(0U);
     const uint total = metal::max(counts.x, counts.y);
     const auto covered = [&]() {
         const auto point = [&](const uint offset, const uint count, const uint2 lattice) -> Image_endpoint {
@@ -131,25 +133,15 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         return metal::array<Image_endpoint, 2>{point(0U, counts.x, lattices.xy), point(slots, counts.y, lattices.zw)};
     };
     const auto authored = [&]() {
-        const float4 pair = reinterpret_cast<const device float4*>(correspondence)[index];
+        const float4 pair = pairs[index];
         return metal::array<Image_endpoint, 2>{Image_endpoint{pair.xy, pair.x >= 0.0F}, Image_endpoint{pair.zw, pair.z >= 0.0F}};
     };
     const auto aligned = [&]() {
         const Image_endpoint endpoint{image_particle_uv(index, lattices.xy), true};
         return metal::array<Image_endpoint, 2>{endpoint, endpoint};
     };
-    const auto endpoints_of = [&]() -> metal::array<Image_endpoint, 2> {
-        switch (shader_image_pairing(image_pairing)) {
-        case shader_image_pairing_aligned:
-            return aligned();
-        case shader_image_pairing_covered:
-            return covered();
-        case shader_image_pairing_authored:
-            return authored();
-        }
-    };
     const auto evaluate = [&]() -> shader_image_particle {
-        const auto endpoints = endpoints_of();
+        const auto endpoints = image_covered ? covered() : image_authored ? authored() : aligned();
         const float2 from = endpoints[0].uv;
         const float2 to = endpoints[1].uv;
         const float2 first = from.x >= 0.0F ? bounds.source.xy + from * bounds.source.zw : bounds.target.xy + to * bounds.target.zw;
@@ -166,7 +158,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const float radius = motion.radius * (1.0F - motion.shrink * (1.0F - movement));
         return {float4(metal::mix(first, second, along) + displacement, radius, 0.0F), ink};
     };
-    particles[index] = !covering || index < total ? evaluate() : shader_image_particle{float4(0.0F), float4(0.0F)};
+    particles[index] = !image_covered || index < total ? evaluate() : shader_image_particle{float4(0.0F), float4(0.0F)};
 }
 
 [[vertex]] auto image_particles_vertex(
@@ -277,16 +269,17 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
 [[mesh, max_total_threads_per_threadgroup(ribbon_lanes)]] void curl_ribbons(metal::mesh<Layer_particle, void, 2U * (ribbon_segments + 1U), 2U * ribbon_segments, metal::topology::triangle> strand,
     const device shader_ribbon_sample* const history [[buffer(0)]],
     const device uint4& head [[buffer(1)]],
-    constant uint3& settings [[buffer(2)]],
+    constant uint3& layout_grid [[buffer(2)]],
     constant shader_ribbon_style& layout [[buffer(3)]],
     constant metal_depth_view& camera [[buffer(4), function_constant(ribbon_volume)]],
-    const uint2 group [[threadgroup_position_in_grid]],
+    const uint group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]]) {
-    const uint length = settings.x;
+    const auto [length, pieces, first] = layout_grid;
+    const uint piece = first + group;
     const uint valid = head.y;
-    const uint age = group.x * ribbon_segments + lane - 1U;
+    const uint age = (piece % pieces) * ribbon_segments + lane - 1U;
     const bool followed = age + 1U < valid;
-    const shader_ribbon_sample sample = age < valid ? history[group.y * length + (head.x + length - age) % length] : shader_ribbon_sample{};
+    const shader_ribbon_sample sample = age < valid ? history[(piece / pieces) * length + (head.x + length - age) % length] : shader_ribbon_sample{};
     const float4 newer = metal::simd_shuffle_up(sample.point, ushort(1U));
     const float4 older = metal::simd_shuffle_down(sample.point, ushort(1U));
     const float3 p = sample.point.xyz;

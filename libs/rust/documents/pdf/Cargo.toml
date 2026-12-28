@@ -22,7 +22,7 @@ bench   = false
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
-geospatial  = ["dep:geo-types", "dep:rasm-site", "dep:serde_json"]
+geospatial  = ["dep:geo-types", "dep:nalgebra", "dep:rasm-site", "dep:serde_json"]
 ocr         = ["pdf_oxide/ocr-tract", "dep:pdf-writer", "dep:unicode-bidi"]
 office      = ["pdf_oxide/office"]
 separations = ["pdf_oxide/rendering"]
@@ -47,7 +47,7 @@ unicode-normalization = { workspace = true }
 unicode-segmentation = { workspace = true }
 rasn                 = { workspace = true, public = true }
 rasn-cms             = { workspace = true, public = true }
-strict-num           = { workspace = true }
+strict-num           = { workspace = true, public = true }
 typed_floats         = { workspace = true, public = true }
 jiff                 = { workspace = true, public = true }
 xot                  = { workspace = true, public = true }
@@ -69,6 +69,7 @@ linebender_resource_handle = { workspace = true }
 parlance             = { workspace = true }
 kurbo                = { workspace = true, public = true }
 geo-types            = { workspace = true, public = true, optional = true }
+nalgebra             = { workspace = true, optional = true }
 rasm-site            = { workspace = true, public = true, optional = true }
 rstar                = { workspace = true }
 serde_json           = { workspace = true, optional = true }

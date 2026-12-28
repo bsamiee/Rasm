@@ -46,7 +46,11 @@ enum DropAnswer: Equatable, Sendable {
         switch (self, confirmed) {
         case (_, .failure), (.silent, _), (.open, _): confirmed
         case (.refusing, .success), (.settled(accepted: false), .success): .failure(.dropRefused)
-        case (.settled(accepted: true), .success(let outcome)) where [.unanswered, .posted, .delivered].contains(outcome.proof): .success(outcome.with { $0.proof = .accepted })
+        case (.settled(accepted: true), .success(let outcome)) where [.unanswered, .posted, .delivered].contains(outcome.proof):
+            .success(outcome.with { accepted in
+                accepted.proof = .accepted
+                accepted.tried.removeAll { $0.failure == .noChangeSeen }
+            })
         case (.settled(accepted: true), .success): confirmed
         }
     }

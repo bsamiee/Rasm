@@ -103,7 +103,7 @@ extension ServerConnection {
         default:
             try withQueryConnection { _ throws(WindowServerError) in
                 try WindowServerError.checkCancellation()
-                _ = transport.setCurrentSpace(sharedConnectionID, resolved.displayUUID, resolved.spaceID)
+                try SpaceChange.checkSubmission(transport.setCurrentSpace(sharedConnectionID, resolved.displayUUID, resolved.spaceID), awaitingObservation: true)
             }
             return try await SpaceChange.settled(within: timeout, clock: clock) { [self] in
                 let current = managedDisplays().first { $0.displayUUID == resolved.displayUUID }?.activation.current
