@@ -52,7 +52,7 @@ from rasm.render.capture.frames import CompletedRender
 from rasm.render.capture.results import RENDERS, ResultRead
 from rasm.render.compositor_effects import Enabled, move_effect
 from rasm.render.dependencies import content_fingerprint
-from rasm.render.execution.render import private_scenes
+from rasm.render.execution.render import is_private
 from rasm.render.previews.compositor import RoutedEntry, Staging
 from rasm.render.previews.feeds import PictureFeed, PreviewPriority
 from rasm.render.previews.revisions import REVISIONS
@@ -495,7 +495,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         def outdated(scene: bpy.types.Scene, *_: object) -> Outcome[None]:
             """Has the icons still on screen ask again, so that no other is made anew."""
             state, source = self.states[addon], IdReference.of(scene)
-            if scene.session_uid not in private_scenes():
+            if not is_private(scene):
                 state.asked = {place: held if place[0] != source else (held[0], object()) for place, held in state.asked.items() if place[0] != source or place[1] is PreviewPriority.ACTIVE}
             return Ok(None)
 

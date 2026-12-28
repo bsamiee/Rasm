@@ -1,8 +1,9 @@
 """Renders of any part of a scene, the files each one wrote, and what may take the place of Blender alone for them."""
 
+from collections import Counter
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager, ExitStack
-from contextvars import Context, ContextVar, copy_context
+from contextlib import AbstractContextManager, contextmanager, ExitStack
+from contextvars import Context, copy_context
 from functools import partial
 from itertools import chain, pairwise
 import os
@@ -24,6 +25,8 @@ from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.iterables import reachable
 from rasm.records.progress import continued, each, replied, run_steps, within
+from rasm.records.transactions import marked
+from rasm.render.capture.slots import active_slot
 from rasm.render.compositor_effects import render_trees
 from rasm.render.execution.replay import hold_settings, LayerPasses, PassSource, replaying, ScenePasses
 from rasm.render.files.written import frame_files, movie_files, Written
@@ -87,12 +90,14 @@ class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         operator: `bpy.ops.render.render`, or `bpy.ops.render.opengl` for a 3D View.
         properties: Values of the operator.
         instant: Whether it is over too soon to give Blender's windows back meanwhile.
+        silent: Whether Blender calls no handler as somebody cancels it, as with an animation of a 3D View, whose files the scene shows once it is complete.
     """
 
     scene: bpy.types.Scene
     operator: OperatorFunction
     properties: Mapping[str, OperatorValue]
     instant: bool = False
+    silent: bool = False
 
     def _run(self, context: "rna_enums.OperatorContextItems") -> Outcome[object]:
         return call_operator(self.operator, self.properties, context=context, override=placed(self.scene))
@@ -118,7 +123,8 @@ class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             started = self._run("INVOKE_DEFAULT")
             while bpy.app.is_job_running("RENDER"):
                 yield 0.0
-        return Error(Fault.of(BlenderReason.CANCELLED, self.scene)) if cancelled else started
+        shown = active_slot(self.scene).map(lambda slot: slot.is_animation).default_value(value=False)
+        return Error(Fault.of(BlenderReason.CANCELLED, self.scene)) if started.is_ok() and (cancelled or (self.silent and not shown)) else started
 
 
 type RenderSteps[T] = Generator[NativeRender, Outcome[object], Outcome[T]]
@@ -151,7 +157,7 @@ class _Listener(msgspec.Struct, frozen=True, eq=False):
             self.faults.extend(self.held.copy().run(bpy_call, self.body, self.body, scene).bind(lambda answer: answer).swap().default_value(()))
 
 
-_PRIVATE: Final = ContextVar[frozenset[int]](f"{__name__}_private", default=frozenset())
+_PRIVATE: Final = Counter[int]()
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -197,13 +203,16 @@ def driven[T](steps: RenderSteps[T], /) -> Outcome[T]:
 def awaited[T](steps: RenderSteps[T], /) -> Generator[float, None, Outcome[T]]:
     """Runs a render over the main loop, each run of Blender's own as a job that Escape ends, for an operator that goes on in steps.
 
-    What the render holds of the scene goes back once it is done, when the generator is closed, and before an undo replaces the scene.
+    What the render holds of the scene goes back once it is done, before an undo replaces the scene, and when the generator is closed, though not before a run of Blender's own is over.
 
     Returns:
         What the render returns, or a fault where it was cancelled.
 
     Yields:
         Nothing done yet, for as long as Blender renders.
+
+    Raises:
+        GeneratorExit: When it is closed.
     """
     events, answer = bpy.app.handlers, list[Outcome[T]]()
     going = replied(steps, partial(NativeRender.answered, job=True), answer)
@@ -215,8 +224,30 @@ def awaited[T](steps: RenderSteps[T], /) -> Generator[float, None, Outcome[T]]:
         for event in (events.undo_pre, events.redo_pre):
             event.append(undone)
             scope.callback(event.remove, undone)
-        yield from going
+        try:
+            while (share := next(going, None)) is not None:
+                yield share
+        except GeneratorExit:
+            _closed(going, scope.pop_all())
+            raise
     return answer[0] if answer else Error(Fault.of(BlenderReason.CANCELLED, "Render"))
+
+
+def _closed(going: Generator[float], scope: ExitStack, /) -> None:
+    """Closes a render over the main loop, then its scope, once no run of Blender's own reads what it holds of the scene.
+
+    Blender ends such a run ahead of an undo and as it replaces the file, which comes after `load_pre`, and offers no script a way to. What went with a file is not put back.
+    """
+
+    def ended() -> float | None:
+        if bpy.app.is_job_running("RENDER"):
+            return 0.1
+        bpy_call("Render", going.close)
+        bpy_call("Render", scope.close)
+        return None
+
+    if (wait := ended()) is not None:
+        bpy.app.timers.register(ended, first_interval=wait, persistent=True)
 
 
 def _replayed(scene: bpy.types.Scene, passes: PassSource, namespace: str, run: Callable[[range | None], RenderSteps[tuple[Written, ...]]], span: range | None, /) -> RenderSteps[tuple[Written, ...]]:
@@ -281,19 +312,14 @@ def rendering(scene: bpy.types.Scene, /) -> bool:
 # --- [SCOPES]
 
 
-@contextmanager
-def private(*scenes: bpy.types.Scene) -> Generator[None]:
+def private(*scenes: bpy.types.Scene) -> AbstractContextManager[None]:
     """Keeps scenes to their caller for the scope. What they render is a step of another picture, which nothing finishes or reads."""
-    token = _PRIVATE.set(_PRIVATE.get() | {scene.session_uid for scene in scenes})
-    try:
-        yield
-    finally:
-        _PRIVATE.reset(token)
+    return marked(_PRIVATE, *(scene.session_uid for scene in scenes))
 
 
-def private_scenes() -> frozenset[int]:
-    """Returns the session ids of the scenes `private` keeps, which every handler leaves alone."""
-    return _PRIVATE.get()
+def is_private(scene: bpy.types.Scene, /) -> bool:
+    """Whether `private` keeps a scene, which every handler then leaves alone, one on the thread that renders too."""
+    return _PRIVATE[(scene.original or scene).session_uid] > 0
 
 
 @contextmanager
@@ -418,10 +444,10 @@ __all__ = [
     "awaited",
     "driven",
     "held_call",
+    "is_private",
     "listening",
     "placed",
     "private",
-    "private_scenes",
     "render",
     "render_scope",
     "render_steps",
