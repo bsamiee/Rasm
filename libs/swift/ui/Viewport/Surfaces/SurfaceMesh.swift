@@ -1,9 +1,9 @@
 internal import Algorithms
-internal import Concurrency
 public import Meshes
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
+internal import Synchronization
 internal import ViewportLayout
 public import simd
 
@@ -13,12 +13,36 @@ public enum MeshPositions: Sendable {
     case single([SIMD3<Float>])
     case double([SIMD3<Double>])
 
-    fileprivate var local: (origin: SIMD3<Double>, places: [SIMD3<Float>]) {
+    var count: Int {
         switch self {
-        case .single(let places): return (.zero, places)
+        case .single(let places): places.count
+        case .double(let places): places.count
+        }
+    }
+
+    var areFinite: Bool {
+        switch self {
+        case .single(let places): places.allSatisfy { place in (place.x + place.y + place.z).isFinite }
+        case .double(let places): places.allSatisfy { place in (place.x + place.y + place.z).isFinite }
+        }
+    }
+
+    subscript(place: Int) -> SIMD3<Double> {
+        switch self {
+        case .single(let places): SIMD3<Double>(places[place])
+        case .double(let places): places[place]
+        }
+    }
+
+    fileprivate func write(to storage: MeshStorage) -> SIMD3<Double> {
+        switch self {
+        case .single(let places):
+            storage.write(places.lazy.map { place in packed_float3(place) }, to: .positions)
+            return .zero
         case .double(let places):
             let origin = BoundingBox(places).center
-            return (origin, places.map { place in SIMD3<Float>(place - origin) })
+            storage.write(places.lazy.map { place in packed_float3(SIMD3<Float>(place - origin)) }, to: .positions)
+            return origin
         }
     }
 }
@@ -26,6 +50,13 @@ public enum MeshPositions: Sendable {
 public enum MeshAttribute<Value: BitwiseCopyable & Sendable>: Sendable {
     case vertices([Value])
     case corners([Value])
+
+    var isByVertex: Bool {
+        switch self {
+        case .vertices: true
+        case .corners: false
+        }
+    }
 
     fileprivate func fits(vertices: Int, corners: Int) -> Bool {
         switch self {
@@ -44,31 +75,47 @@ public struct SurfaceMesh: Sendable {
         public let slot: Int
     }
 
+    private final class CornerNormals: Sendable {
+        private let held = Mutex<MeshStorage?>(nil)
+
+        @unsafe func column(of mesh: SurfaceMesh) -> UnsafePointer<packed_float3>? {
+            let made = held.withLock { held in
+                held =
+                    held
+                    ?? (try? MeshStorage([.normals: 3 * mesh.triangleCount], on: mesh.storage.buffer.device, label: "Viewport.CornerNormals")).map { made in
+                        let (normals, corners): (UnsafeMutableBufferPointer<packed_float3>, UnsafeMutableBufferPointer<UInt32>) = unsafe (mesh.storage.rows(.normals), mesh.storage.rows(.triangles))
+                        unsafe made.write(corners.lazy.map { corner in unsafe normals[Int(corner)] }, to: .normals)
+                        return made
+                    }
+                return held
+            }
+            return unsafe made.flatMap { made in unsafe made.column(.normals) }
+        }
+    }
+
     public let origin: SIMD3<Double>
     public let bounds: BoundingBox
     public let parts: [Part]
     public let order: [UInt32]?
-    public let vertexCount: Int
-    public let triangleCount: Int
     public let slotCount: Int
-    public let edgeCount: Int
     let drawnEdgeCount: Int
-    let storage: any MTLBuffer
-    private let columns: (triangles: Int, normals: Int?, coordinates: Int?, slots: Int?, parts: Int?, colors: Int?, edges: Int?, sides: Int?, marks: Int?, values: Int?)
+    let byVertex: viewport_vertex_flags
+    let storage: MeshStorage
+    private let outline: MeshStorage?
+    private let cornerNormals = CornerNormals()
+
+    // --- [CREATION]
 
     @concurrent public init(
         positions: MeshPositions, triangles: [UInt32], normals: MeshAttribute<SIMD3<Float>>? = nil, coordinates: MeshAttribute<SIMD2<Float>>? = nil, colors: MeshAttribute<SIMD4<Float>>? = nil,
         slots: [UInt32] = [], parts: [UInt32] = [], lines: [SIMD2<UInt32>] = [], values: [Float] = [], isOutlined: Bool = true, on device: any MTLDevice
     ) async throws(RenderingError) {
         try RenderingError.checkCancellation()
-        let (origin, places) = positions.local
-        let count = triangles.count / 3
-        let isPlaced = places.allSatisfy { place in place.x.isFinite && place.y.isFinite && place.z.isFinite }
-        let isDrawn =
-            (count > 0 || !lines.isEmpty) && triangles.count.isMultiple(of: 3) && triangles.allSatisfy { corner in corner < places.count } && lines.allSatisfy { line in line.max() < places.count }
-        func fits(_ attribute: MeshAttribute<some BitwiseCopyable & Sendable>?) -> Bool { attribute?.fits(vertices: places.count, corners: triangles.count) ?? true }
-        let isStated = fits(normals) && fits(coordinates) && fits(colors) && (values.isEmpty || values.count == places.count)
-        try RenderingError.require(isPlaced && isDrawn && isStated && [slots, parts].allSatisfy { column in column.isEmpty || column.count == count }, .parameters)
+        let (vertices, corners) = (positions.count, triangles.count)
+        func fits(_ attribute: MeshAttribute<some BitwiseCopyable & Sendable>?) -> Bool { attribute?.fits(vertices: vertices, corners: corners) ?? true }
+        let isStated = fits(normals) && fits(coordinates) && fits(colors) && (values.isEmpty || values.count == vertices)
+        let isWhole = vertices > 0 && corners.isMultiple(of: 3) && triangles.allSatisfy { corner in corner < vertices }
+        try RenderingError.require(isStated && isWhole && [slots, parts].allSatisfy { column in column.isEmpty || column.count == corners / 3 }, .parameters)
 
         let order = Self.grouping(parts)
         func arranged<Value>(_ column: [Value], width: Int = 1) -> [Value] {
@@ -77,98 +124,76 @@ public struct SurfaceMesh: Sendable {
             case .some, nil: column
             }
         }
-        let (corners, slots, parts) = (arranged(triangles, width: 3), arranged(slots), arranged(parts))
-        let packed = places.map { place in packed_float3(place) }
-        func cornered<Value>(_ attribute: MeshAttribute<Value>) -> [Value] {
+        let arrangedTriangles = arranged(triangles, width: 3)
+        func rows(_ attribute: MeshAttribute<some BitwiseCopyable & Sendable>?) -> Int { attribute.map { attribute in attribute.isByVertex ? vertices : corners } ?? 0 }
+        let storage = try MeshStorage(
+            [
+                .positions: vertices, .triangles: corners, .normals: rows(normals), .coordinates: coordinates == nil ? 0 : corners, .slots: slots.count, .parts: parts.count, .colors: rows(colors),
+                .values: values.count
+            ], on: device)
+        func write<Value, Row: BitwiseCopyable>(_ attribute: MeshAttribute<Value>?, to column: MeshStorage.Column, _ row: @escaping (Value) -> Row) {
             switch attribute {
-            case .vertices(let values): corners.map { corner in values[Int(corner)] }
-            case .corners(let values): arranged(values, width: 3)
-            }
-        }
-        let net =
-            try isOutlined || !lines.isEmpty
-            ? Self.edges(
-                of: packed, corners: corners, lines: lines, normals: normals.map { normals in cornered(normals).map { normal in packed_float3(normal) } } ?? [], slots: slots, parts: parts) : nil
-
-        let lengths: [Int?] = [
-            MemoryLayout<packed_float3>.stride * places.count, MemoryLayout<UInt32>.stride * corners.count, normals.map { _ in MemoryLayout<packed_float3>.stride * corners.count },
-            coordinates.map { _ in MemoryLayout<SIMD2<Float>>.stride * corners.count }, slots.isEmpty ? nil : MemoryLayout<UInt32>.stride * count,
-            parts.isEmpty ? nil : MemoryLayout<UInt32>.stride * count, colors.map { _ in MemoryLayout<SIMD4<Float16>>.stride * corners.count },
-            net.map { net in MemoryLayout<viewport_edge>.stride * net.edges.count }, net.map { net in MemoryLayout<UInt32>.stride * net.sides.count },
-            lines.isEmpty ? nil : net.map { net in MemoryLayout<UInt32>.stride * net.edges.count }, values.isEmpty ? nil : MemoryLayout<Float>.stride * values.count
-        ]
-        let starts = lengths.reductions(0) { start, length in start + ((length ?? 0) + 15) / 16 * 16 }
-        let held = zip(lengths, starts).map { length, start in length.map { _ in start } }
-        let storage = try device.buffer(of: SIMD4<Float>.self, count: starts[lengths.count] / 16, options: .storageModeShared, label: "Viewport.Mesh")
-        func write<Column: Collection>(_ column: Column, at start: Int) where Column.Element: BitwiseCopyable {
-            let bytes = column.count * MemoryLayout<Column.Element>.stride
-            let destination = unsafe UnsafeMutableRawBufferPointer(start: storage.contents().advanced(by: start), count: bytes)
-            _ = unsafe destination.initializeMemory(as: Column.Element.self, fromContentsOf: column)
-        }
-        func writeCorners<Value, Row: BitwiseCopyable>(_ attribute: MeshAttribute<Value>?, at start: Int, as row: @escaping (Value) -> Row) {
-            switch attribute {
-            case .vertices(let values)?: write(corners.lazy.map { corner in row(values[Int(corner)]) }, at: start)
-            case .corners(let values)?: write(arranged(values, width: 3).lazy.map(row), at: start)
+            case .vertices(let values)?: storage.write(values.lazy.map(row), to: column)
+            case .corners(let values)?: storage.write(arranged(values, width: 3).lazy.map(row), to: column)
             case nil: ()
             }
         }
-        write(packed, at: starts[0])
-        write(corners, at: starts[1])
-        writeCorners(normals, at: starts[2]) { normal in packed_float3(normal) }
-        writeCorners(coordinates, at: starts[3]) { place in place }
-        write(slots, at: starts[4])
-        write(parts, at: starts[5])
-        writeCorners(colors, at: starts[6]) { color in SIMD4<Float16>(color) }
-        write(net?.edges ?? [], at: starts[7])
-        write(net?.sides ?? [], at: starts[8])
-        write(lines.isEmpty ? [] : net?.marks ?? [], at: starts[9])
-        write(values, at: starts[10])
-
-        let slotCount = Int(slots.max() ?? 0) + 1
-        let faces = MeshFaces(places: places, keys: places.map(MeshFaces.key), corners: corners, slots: slots, slotCount: slotCount)
-        let ranges = count == 0 ? [] : parts.isEmpty ? [0..<count] : (0..<count).chunked(by: { first, second in parts[first] == parts[second] })
-        let measured = ranges.map { range in faces.part(range, id: parts.isEmpty ? 0 : parts[range.lowerBound], from: origin) }
-        (self.origin, self.order, self.storage, self.slotCount) = (origin, order, storage, slotCount)
-        (vertexCount, triangleCount, edgeCount, drawnEdgeCount) = (places.count, count, net?.edges.count ?? 0, net?.drawn ?? 0)
-        columns = (starts[1], held[2], held[3], held[4], held[5], held[6], held[7], held[8], held[9], held[10])
-        self.parts = measured
-        let drawn = BoundingBox(lines.lazy.flatMap { line in [line.x, line.y] }.map { vertex in origin + SIMD3<Double>(places[Int(vertex)]) })
-        bounds = measured.reduce(drawn) { held, part in held.union(part.bounds) }
+        let origin = positions.write(to: storage)
+        storage.write(arrangedTriangles, to: .triangles)
+        write(normals, to: .normals) { normal in packed_float3(normal) }
+        write(colors, to: .colors) { color in SIMD4<Float16>(color) }
+        switch coordinates {
+        case .vertices(let values)?: storage.write(arrangedTriangles.lazy.map { corner in values[Int(corner)] }, to: .coordinates)
+        case .corners, nil: write(coordinates, to: .coordinates) { place in place }
+        }
+        storage.write(arranged(slots), to: .slots)
+        storage.write(arranged(parts), to: .parts)
+        storage.write(values, to: .values)
+        let byVertex: viewport_vertex_flags = [normals?.isByVertex == true ? .normals : [], colors?.isByVertex == true ? .colors : []]
+        try self.init(storage, from: origin, byVertex: byVertex, order: order, lines: lines, isOutlined: isOutlined)
     }
 
-    private static func edges(
-        of places: [packed_float3], corners: [UInt32], lines: [SIMD2<UInt32>], normals: [packed_float3], slots: [UInt32], parts: [UInt32]
-    ) throws(RenderingError) -> (edges: [viewport_edge], drawn: Int, sides: [UInt32], marks: [UInt32]) {
-        let (vertices, triangles, room) = (places.count, corners.count / 3, corners.count + lines.count)
-        try RenderingError.require(room < Int(UInt32.max), .capacity(room, limit: Int(UInt32.max)))
-        let ends = lines.flatMap { line in [line.x, line.y] }
-        var (sides, marks, counts) = ([UInt32](repeating: 0, count: corners.count), [UInt32](repeating: 0, count: room), viewport_edge_counts())
-        func found<Element>(_ column: [Element], _ body: (UnsafePointer<Element>?) -> Void) { column.withUnsafeBufferPointer { held in unsafe body(held.isEmpty ? nil : held.baseAddress) } }
-        let edges = unsafe [viewport_edge](unsafeUninitializedCapacity: room) { edges, count in
-            unsafe found(places) { places in
-                unsafe found(corners) { corners in
-                    unsafe found(ends) { ends in
-                        unsafe found(normals) { normals in
-                            unsafe found(slots) { slots in
-                                unsafe found(parts) { parts in
-                                    switch unsafe (places, edges.baseAddress) {
-                                    case (let positions?, let edges?):
-                                        let mesh = unsafe viewport_mesh(
-                                            positions: positions, triangles: corners, lines: ends, normals: normals, slots: slots, parts: parts, vertex_count: UInt32(vertices),
-                                            triangle_count: UInt32(triangles), line_count: UInt32(lines.count), by_vertex: [])
-                                        counts = withUnsafePointer(to: mesh) { mesh in unsafe viewport_edges_write(mesh, edges, &sides, &marks) }
-                                    case (nil, _), (_, nil): ()
-                                    }
-                                }
-                            }
-                        }
-                    }
+    init(
+        _ storage: MeshStorage, from origin: SIMD3<Double> = .zero, byVertex: viewport_vertex_flags = [], order: [UInt32]? = nil, lines: [SIMD2<UInt32>] = [], isOutlined: Bool = true
+    ) throws(RenderingError) {
+        let faces = MeshFaces(storage)
+        let vertices = storage.count(of: .positions)
+        try RenderingError.require(storage.count(of: .triangles) > 0 || !lines.isEmpty, .requiredInput)
+        try RenderingError.require(faces.areSound && lines.allSatisfy { line in line.max() < vertices }, .parameters)
+        try RenderingError.checkCancellation()
+        let outline = try isOutlined || !lines.isEmpty ? Self.outline(of: storage, byVertex: byVertex, lines: lines) : nil
+        try RenderingError.checkCancellation()
+        (self.storage, self.origin, self.byVertex, self.order, self.outline, drawnEdgeCount) = (storage, origin, byVertex, order, outline?.edges, outline?.drawn ?? 0)
+        let slotCount = faces.slotCount
+        (self.slotCount, parts) = (slotCount, faces.parts(from: origin, among: slotCount))
+        bounds = parts.reduce(BoundingBox(lines.lazy.flatMap { line in [line.x, line.y] }.map { vertex in origin + SIMD3<Double>(faces.place(Int(vertex))) })) { held, part in held.union(part.bounds) }
+    }
+
+    private static func outline(of storage: MeshStorage, byVertex: viewport_vertex_flags, lines: [SIMD2<UInt32>]) throws(RenderingError) -> (edges: MeshStorage, drawn: Int) {
+        let (vertices, corners) = (storage.count(of: .positions), storage.count(of: .triangles))
+        let room = corners + lines.count
+        try RenderingError.require(room < Int(UInt32.max) && vertices < Int(UInt32.max), .capacity(max(room, vertices), limit: Int(UInt32.max)))
+        let found = try MeshStorage([.edges: room, .sides: corners, .marks: room], on: storage.buffer.device, label: "Viewport.FoundEdges")
+        let counts = lines.withUnsafeBytes { ends -> viewport_edge_counts in
+            let positions: UnsafePointer<packed_float3>? = unsafe storage.column(.positions)
+            switch unsafe (positions, found.rows(.edges, as: viewport_edge.self).baseAddress) {
+            case (let positions?, let edges?):
+                let mesh = unsafe viewport_mesh(
+                    positions: positions, triangles: storage.column(.triangles), lines: lines.isEmpty ? nil : ends.assumingMemoryBound(to: UInt32.self).baseAddress, normals: storage.column(.normals),
+                    slots: storage.column(.slots), parts: storage.column(.parts), vertex_count: UInt32(vertices), triangle_count: UInt32(corners / 3), line_count: UInt32(lines.count),
+                    by_vertex: byVertex.intersection(.normals))
+                return withUnsafePointer(to: mesh) { mesh in unsafe viewport_edges_write(mesh, edges, found.rows(.sides, as: UInt32.self).baseAddress, found.rows(.marks, as: UInt32.self).baseAddress)
                 }
+            case (nil, _), (_, nil): return viewport_edge_counts()
             }
-            count = Int(counts.written)
         }
-        try RenderingError.require(!edges.isEmpty, .capacity(room, limit: 0))
-        return (edges, Int(counts.drawn), sides, Array(marks.prefix(edges.count)))
+        let written = Int(counts.written)
+        try RenderingError.require(written > 0, .capacity(room, limit: 0))
+        let edges = try MeshStorage([.edges: written, .sides: corners, .marks: lines.isEmpty ? 0 : written], on: storage.buffer.device, label: "Viewport.Edges")
+        unsafe edges.write(found.rows(.edges, as: viewport_edge.self).prefix(written), to: .edges)
+        unsafe edges.write(found.rows(.sides, as: UInt32.self), to: .sides)
+        unsafe edges.write(found.rows(.marks, as: UInt32.self).prefix(edges.count(of: .marks)), to: .marks)
+        return (edges, Int(counts.drawn))
     }
 
     private static func grouping(_ parts: [UInt32]) -> [UInt32]? {
@@ -177,66 +202,92 @@ public struct SurfaceMesh: Sendable {
         return isGrouped ? nil : (0..<UInt32(parts.count)).sorted { first, second in parts[Int(first)] < parts[Int(second)] }
     }
 
+    // --- [READING]
+
+    public var vertexCount: Int { storage.count(of: .positions) }
+
+    public var triangleCount: Int { storage.count(of: .triangles) / 3 }
+
+    public var edgeCount: Int { outline?.count(of: .edges) ?? 0 }
+
     public var isClosed: Bool { parts.allSatisfy(\.isClosed) }
 
-    public var hasColors: Bool { columns.colors != nil }
+    public var hasColors: Bool { storage.count(of: .colors) > 0 }
 
     public var partCount: Int { Int(parts.lazy.map(\.id).max() ?? 0) + 1 }
 
-    // --- [READING]
+    var buffers: [any MTLBuffer] { [storage.buffer, outline?.buffer].compactMap(\.self) }
 
     var placement: simd_double4x4 { simd_double4x4(SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(origin, 1)) }
 
     func addresses(from triangle: Int = 0) -> (positions: UInt64, triangles: UInt64, normals: UInt64, slots: UInt64, parts: UInt64, colors: UInt64) {
-        func address(_ start: Int?, stride: Int) -> UInt64 { start.map { start in storage.gpuAddress + UInt64(start + triangle * stride) } ?? 0 }
-        let index = MemoryLayout<UInt32>.stride
-        return (
-            storage.gpuAddress, address(columns.triangles, stride: 3 * index), address(columns.normals, stride: 3 * MemoryLayout<packed_float3>.stride), address(columns.slots, stride: index),
-            address(columns.parts, stride: index), address(columns.colors, stride: 3 * MemoryLayout<SIMD4<Float16>>.stride)
+        (
+            storage.address(of: .positions), storage.address(of: .triangles, at: 3 * triangle), storage.address(of: .normals, at: byVertex.contains(.normals) ? 0 : 3 * triangle),
+            storage.address(of: .slots, at: triangle), storage.address(of: .parts, at: triangle), storage.address(of: .colors, at: byVertex.contains(.colors) ? 0 : 3 * triangle)
         )
     }
 
     func topology(after start: SIMD3<Int>) -> viewport_topology {
-        func address(_ start: Int?) -> UInt64 { start.map { start in storage.gpuAddress + UInt64(start) } ?? 0 }
-        return viewport_topology(
-            edges: address(columns.edges), sides: address(columns.sides), marks: address(columns.marks), attributes: address(columns.values), first_edge: UInt32(clamping: start.x),
-            first_triangle: UInt32(clamping: start.y), first_vertex: UInt32(clamping: start.z), drawn_edges: UInt32(clamping: drawnEdgeCount))
+        viewport_topology(
+            edges: outline?.address(of: .edges) ?? 0, sides: outline?.address(of: .sides) ?? 0, marks: outline?.address(of: .marks) ?? 0, attributes: storage.address(of: .values),
+            first_edge: UInt32(clamping: start.x), first_triangle: UInt32(clamping: start.y), first_vertex: UInt32(clamping: start.z), drawn_edges: UInt32(clamping: drawnEdgeCount))
     }
 
     var segments: [(start: SIMD3<Double>, end: SIMD3<Double>)] {
-        let edges: UnsafePointer<viewport_edge>? = unsafe column(at: columns.edges)
-        let places: UnsafePointer<packed_float3>? = unsafe column(at: 0)
-        func place(_ vertex: UInt32, in places: UnsafePointer<packed_float3>) -> SIMD3<Double> {
-            let stored = unsafe places[Int(vertex)]
-            return origin + SIMD3(Double(stored.x), Double(stored.y), Double(stored.z))
-        }
-        return switch unsafe (edges, places) {
-        case (let edges?, let places?): (0..<edgeCount).map { index in unsafe (place(edges[index].ends.0, in: places), place(edges[index].ends.1, in: places)) }
-        case (nil, _), (_, nil): []
-        }
+        let faces = MeshFaces(storage)
+        func place(_ vertex: UInt32) -> SIMD3<Double> { origin + SIMD3<Double>(faces.place(Int(vertex))) }
+        return unsafe outline?.rows(.edges, as: viewport_edge.self).map { edge in (place(edge.ends.0), place(edge.ends.1)) } ?? []
     }
 
     @unsafe public var body: mesh_body {
         unsafe mesh_body(
-            positions: column(at: 0), vertex_count: vertexCount, triangles: column(at: columns.triangles), triangle_count: triangleCount, normals: column(at: columns.normals),
-            coordinates: column(at: columns.coordinates), slots: column(at: columns.slots), parts: column(at: columns.parts), frame: nil)
-    }
-
-    @unsafe private func column<Element>(at start: Int?) -> UnsafePointer<Element>? {
-        unsafe start.map { start in unsafe UnsafePointer(storage.contents().advanced(by: start).assumingMemoryBound(to: Element.self)) }
+            positions: storage.column(.positions), vertex_count: vertexCount, triangles: storage.column(.triangles), triangle_count: triangleCount,
+            normals: byVertex.contains(.normals) ? cornerNormals.column(of: self) : storage.column(.normals), coordinates: storage.column(.coordinates), slots: storage.column(.slots),
+            parts: storage.column(.parts), frame: nil)
     }
 }
 
 // --- [MEASURES] ------------------------------------------------------------------------
 
-struct MeshFaces {
-    let places: [SIMD3<Float>]
-    let keys: [UInt64]
-    let corners: [UInt32]
-    let slots: [UInt32]
-    let slotCount: Int
+@safe private struct MeshFaces {
+    private let places: UnsafeMutableBufferPointer<packed_float3>
+    private let corners: UnsafeMutableBufferPointer<UInt32>
+    private let slots: UnsafeMutableBufferPointer<UInt32>
+    private let names: UnsafeMutableBufferPointer<UInt32>
 
-    static func key(_ place: SIMD3<Float>) -> UInt64 {
+    init(_ storage: MeshStorage) { unsafe (places, corners, slots, names) = (storage.rows(.positions), storage.rows(.triangles), storage.rows(.slots), storage.rows(.parts)) }
+
+    var slotCount: Int { unsafe Int(slots.max() ?? 0) + 1 }
+
+    var areSound: Bool {
+        let count = unsafe UInt32(clamping: places.count)
+        return unsafe corners.allSatisfy { corner in corner < count } && places.allSatisfy { place in (place.x + place.y + place.z).isFinite }
+    }
+
+    func place(_ vertex: Int) -> SIMD3<Float> {
+        let held = unsafe places[vertex]
+        return SIMD3(held.x, held.y, held.z)
+    }
+
+    private func corner(_ corner: Int) -> SIMD3<Float> { unsafe place(Int(corners[corner])) }
+
+    // --- [PARTS]
+
+    func parts(from origin: SIMD3<Double>, among slotCount: Int) -> [SurfaceMesh.Part] {
+        let count = unsafe corners.count / 3
+        let ranges = unsafe count == 0 ? [] : names.isEmpty ? [0..<count] : (0..<count).chunked(by: { first, second in unsafe names[first] == names[second] })
+        return ranges.map { range in part(range, id: unsafe names.isEmpty ? 0 : names[range.lowerBound], from: origin, among: slotCount) }
+    }
+
+    private func part(_ triangles: Range<Int>, id: UInt32, from origin: SIMD3<Double>, among slotCount: Int) -> SurfaceMesh.Part {
+        let range = (3 * triangles.lowerBound)..<(3 * triangles.upperBound)
+        let least = range.reduce(SIMD3<Float>(repeating: .infinity)) { held, corner in simd_min(held, self.corner(corner)) }
+        let most = range.reduce(SIMD3<Float>(repeating: -.infinity)) { held, corner in simd_max(held, self.corner(corner)) }
+        let box = BoundingBox(minimum: origin + SIMD3<Double>(least), maximum: origin + SIMD3<Double>(most))
+        return SurfaceMesh.Part(id: id, triangles: triangles, bounds: box, isClosed: encloses(range), slot: slotCount == 1 ? 0 : widestSlot(triangles, among: slotCount))
+    }
+
+    private static func key(_ place: SIMD3<Float>) -> UInt64 {
         let lanes = place + .zero
         return mixed(mixed(UInt64(lanes.x.bitPattern) << 32 | UInt64(lanes.y.bitPattern), 0x9E37_79B9_7F4A_7C15), UInt64(lanes.z.bitPattern))
     }
@@ -246,26 +297,17 @@ struct MeshFaces {
         return product.high ^ product.low
     }
 
-    func part(_ triangles: Range<Int>, id: UInt32, from origin: SIMD3<Double>) -> SurfaceMesh.Part {
-        let range = (3 * triangles.lowerBound)..<(3 * triangles.upperBound)
-        let least = range.reduce(SIMD3<Float>(repeating: .infinity)) { held, corner in simd_min(held, places[Int(corners[corner])]) }
-        let most = range.reduce(SIMD3<Float>(repeating: -.infinity)) { held, corner in simd_max(held, places[Int(corners[corner])]) }
-        let box = BoundingBox(minimum: origin + SIMD3<Double>(least), maximum: origin + SIMD3<Double>(most))
-        return SurfaceMesh.Part(id: id, triangles: triangles, bounds: box, isClosed: encloses(range), slot: slots.isEmpty ? 0 : widestSlot(triangles))
-    }
-
     private func encloses(_ range: Range<Int>) -> Bool {
         range.reduce(UInt64.zero) { sum, corner in
-            let from = keys[Int(corners[corner])]
-            let to = keys[Int(corners[corner % 3 == 2 ? corner - 2 : corner + 1])]
+            let (from, to) = (Self.key(self.corner(corner)), Self.key(self.corner(corner % 3 == 2 ? corner - 2 : corner + 1)))
             return from == to ? sum : from < to ? sum &+ Self.mixed(from, to) : sum &- Self.mixed(to, from)
         } == 0
     }
 
-    private func widestSlot(_ triangles: Range<Int>) -> Int {
+    private func widestSlot(_ triangles: Range<Int>, among slotCount: Int) -> Int {
         let areas = triangles.reduce(into: [Float](repeating: 0, count: slotCount)) { areas, triangle in
-            let (a, b, c) = (places[Int(corners[3 * triangle])], places[Int(corners[3 * triangle + 1])], places[Int(corners[3 * triangle + 2])])
-            areas[Int(slots[triangle])] += simd_length(simd_cross(b - a, c - a))
+            let (a, b, c) = (corner(3 * triangle), corner(3 * triangle + 1), corner(3 * triangle + 2))
+            unsafe areas[Int(slots[triangle])] += simd_length(simd_cross(b - a, c - a))
         }
         return areas.indices.max { first, second in areas[first] < areas[second] } ?? 0
     }

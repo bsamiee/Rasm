@@ -19,7 +19,7 @@ final class MeshResidency: Sendable {
     }
 
     static func holding(_ objects: [ModelObject], after held: MeshResidency?, on device: any MTLDevice) throws(RenderingError) -> MeshResidency {
-        let storages = objects.map(\.mesh.storage).keyed(by: ObjectIdentifier.init)
+        let storages = objects.flatMap(\.mesh.buffers).keyed(by: ObjectIdentifier.init)
         try RenderingError.require(storages.values.allSatisfy { storage in storage.device === device }, .sameDevice)
         return switch held {
         case let held? where held.storages.keys == storages.keys: held
@@ -76,8 +76,8 @@ final class ModelNumbering: Equatable, Sendable {
         members = objects.enumerated().map { index, object in
             let address = materials.map { materials in materials.gpuAddress + UInt64(starts[index] * MemoryLayout<UInt32>.stride) } ?? 0
             return Member(
-                firstPart: UInt32(firstParts[index]), rows: firstRows[index]..<firstRows[index + 1], rank: ranks[index], material: slots[index][0], slots: slots[index], materials: lists[index].isEmpty ? 0 : address,
-                cuts: object.mesh.parts.map { part in naming == .slots ? UInt32(part.slot) : number(object.material(cutting: part)) })
+                firstPart: UInt32(firstParts[index]), rows: firstRows[index]..<firstRows[index + 1], rank: ranks[index], material: slots[index][0], slots: slots[index],
+                materials: lists[index].isEmpty ? 0 : address, cuts: object.mesh.parts.map { part in naming == .slots ? UInt32(part.slot) : number(object.material(cutting: part)) })
         }
         owners = objects.enumerated().flatMap { index, object in repeatElement(index, count: object.mesh.parts.count) }
         let counts = objects.flatMap { object in object.mesh.parts.map { part in object.isHidden ? 0 : ModelBodies.room(for: part.triangles.count) } }

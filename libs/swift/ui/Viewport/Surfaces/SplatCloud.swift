@@ -21,6 +21,8 @@ public struct SplatCloud: Sendable {
     public struct Splat: BitwiseCopyable, Sendable {
         private let record: effect_splat
 
+        fileprivate var middle: SIMD3<Float> { SIMD3(record.center.x, record.center.y, record.center.z) }
+
         public init(center: SIMD3<Float>, opacity: Float, axes: simd_float3x3) {
             let (first, second, third) = axes.columns
             record = effect_splat(center: packed_float3(center), opacity: min(max(0, opacity), 1), axes: (packed_float3(first), packed_float3(second), packed_float3(third)))
@@ -40,19 +42,20 @@ public struct SplatCloud: Sendable {
     public let count: Int
     public let degree: Degree
     public let origin: SIMD3<Double>
+    public let bounds: BoundingBox?
 
-    public init(splats: any MTLBuffer, harmonics: any MTLBuffer, count: Int, degree: Degree, from origin: SIMD3<Double> = .zero) throws(RenderingError) {
+    public init(splats: any MTLBuffer, harmonics: any MTLBuffer, count: Int, degree: Degree, from origin: SIMD3<Double> = .zero, within bounds: BoundingBox? = nil) throws(RenderingError) {
         let isHeld = count > 0 && splats.length / MemoryLayout<Splat>.stride >= count && harmonics.length / (MemoryLayout<Harmonic>.stride * degree.coefficients) >= count
         try RenderingError.require(isHeld, .parameters)
         try RenderingError.require(splats.device === harmonics.device, .sameDevice)
-        (self.splats, self.harmonics, self.count, self.degree, self.origin) = (splats, harmonics, count, degree, origin)
+        (self.splats, self.harmonics, self.count, self.degree, self.origin, self.bounds) = (splats, harmonics, count, degree, origin, bounds)
     }
 
     public init(_ splats: [Splat], harmonics: [Harmonic], degree: Degree, from origin: SIMD3<Double> = .zero, on device: any MTLDevice) throws(RenderingError) {
         try RenderingError.require(!splats.isEmpty && harmonics.count == splats.count * degree.coefficients, .parameters)
         try self.init(
             splats: device.buffer(copying: splats.span, label: "Viewport.Splats"), harmonics: device.buffer(copying: harmonics.span, label: "Viewport.SplatHarmonics"), count: splats.count,
-            degree: degree, from: origin)
+            degree: degree, from: origin, within: BoundingBox(splats.lazy.map { splat in origin + SIMD3<Double>(splat.middle) }))
     }
 }
 
@@ -62,6 +65,8 @@ extension SplatCloud: Equatable {
 
 @MemberwiseInit(.public) public struct ModelCloud: Equatable, Sendable {
     @Init(label: "_") public var cloud: SplatCloud
+    public var name: String = ""
+    public var group: ModelGroup.ID? = nil
     public var box: BoundingBox? = nil
     public var variance: Float = effect_splats.whole.variance
     public var sprites: effect_sprites = .standard
