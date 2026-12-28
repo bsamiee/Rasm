@@ -190,7 +190,7 @@ package final class ProcessRequests: Sendable {
         }
     }
 
-    static var deadline: ContinuousClock.Instant? { current?.deadline }
+    package static var deadline: ContinuousClock.Instant? { current?.deadline }
 
     private func deadline(after timeout: Duration, startingAt start: ContinuousClock.Instant) -> ContinuousClock.Instant? {
         switch timeout {
@@ -585,12 +585,7 @@ package final class ProcessRequests: Sendable {
         case let end? where end <= (current?.worker.currentInstant() ?? .now): throw .system(.timedOut)
         default: break
         }
-        do throws(AccessibilityError) { return try read() } catch {
-            switch (current, error.cause) {
-            case (let context?, .accessibility(let status)) where status.code == .failure: throw schedule.withLock { $0.active[context.id]?.rejected } ?? error
-            default: throw error
-            }
-        }
+        return try read()
     }
 
     func read(
@@ -602,7 +597,7 @@ package final class ProcessRequests: Sendable {
                 held.roleReads[target, default: (0, 0)].count += 1
                 return (held.roleRevision, held.roles[target])
             }
-            let outcome = Result { () throws(AccessibilityError) -> AXUIElement.Read in
+            let outcome = Result { () throws(AccessibilityError) in
                 let read = try target.snapshot(requesting: request, knownRole: knownRole, until: Self.deadline)
                 try check(element.owner)
                 return read
@@ -610,8 +605,8 @@ package final class ProcessRequests: Sendable {
             state.withLock { held in
                 let active = held.roleReads[target, default: (0, 0)]
                 switch (outcome, held.termination) {
-                case (.success(let read), nil) where revision > active.revisionFloor && read.attributes.observations[.role] != nil:
-                    held.roles[target] = read.attributes.snapshotRole
+                case (.success(let read), nil) where revision > active.revisionFloor && read.role != nil:
+                    held.roles[target] = read.role?.projected?.snapshotRole
                     held.roleReads[target]?.revisionFloor = revision
                 default: break
                 }

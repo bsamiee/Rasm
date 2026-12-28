@@ -34,7 +34,7 @@ public final class EventTap: Sendable {
     private let live = Mutex<Live?>(nil)
 
     public init(
-        _ origin: Source, eventsOfInterest: CGEventMask, placement: CGEventTapPlacement = .headInsertEventTap, options: CGEventTapOptions = .defaultTap, thread: DedicatedRunLoopThread? = nil,
+        _ origin: Source, eventsOfInterest: CGEventMask, placement: CGEventTapPlacement = .headInsertEventTap, options: CGEventTapOptions = .defaultTap, enabled: Bool = true, thread: DedicatedRunLoopThread? = nil,
         handler: @escaping @Sendable (EventTap, CGEventType, CGEvent) -> CGEvent?
     ) throws(WindowServerError) {
         let thread = thread ?? Self.eventThread
@@ -63,11 +63,14 @@ public final class EventTap: Sendable {
             case nil where options == .listenOnly: throw Permission.listenEvent.missing.map(WindowServerError.privacy) ?? .refused
             case nil: throw Permission.accessibility.missing.map(WindowServerError.privacy) ?? .refused
             }
+        CGEvent.tapEnable(tap: port, enable: false)
         switch CFMachPortCreateRunLoopSource(nil, port, 0) {
         case let source?:
-            CGEvent.tapEnable(tap: port, enable: false)
             live.withLock { $0 = Live(port: port, source: RunLoopSource(source: source, runLoop: thread.runLoop), registration: registration, thread: thread) }
-            CGEvent.tapEnable(tap: port, enable: true)
+            switch enabled {
+            case true: CGEvent.tapEnable(tap: port, enable: true)
+            case false: ()
+            }
         case nil:
             CFMachPortInvalidate(port)
             throw .refused

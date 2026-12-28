@@ -438,7 +438,12 @@ package struct ApplicationAssistance: Hashable, Sendable {
         let read = { () throws(WindowServerError) in try batch.accessor.frame(request.windowID, request.pid) }
         return try settle(read(), for: request, in: batch, verifying: batch.policy.verifiesReadBack) { frame throws(WindowServerError) in
             try self.send(.position(frame.origin), to: request, in: batch)
-            return try read()
+            do throws(WindowServerError) {
+                switch try read() {
+                case let observed?: return observed
+                case nil: throw .unanswered
+                }
+            } catch { throw .recoveryPending(error.errors) }
         }
     }
 
@@ -539,7 +544,12 @@ package struct ApplicationAssistance: Hashable, Sendable {
         let request = FrameWriteRequest(windowID: windowID, pid: pid, targetFrame: target)
         do throws(WindowServerError) { return try place(request, in: batch) } catch where FrameWriteOutcome.failure(error).needsReadBack {
             let failure = error
-            let observation = withTaskCancellationShield { Result { () throws(WindowServerError) in try observed(request, in: batch) } }
+            let observation = withTaskCancellationShield {
+                Result { () throws(WindowServerError) in
+                    try requireCurrent(request, in: batch)
+                    return try observed(request, in: batch)
+                }
+            }
             return switch observation {
             case .success(let frame) where failure.cause == .unansweredMayHaveRun: frame
             case .success(let frame): throw failure.adding([.readBack(.rect(frame))])
@@ -563,6 +573,10 @@ package struct ApplicationAssistance: Hashable, Sendable {
             default: previous
             }
         let actions = mode.actions(from: current, to: request.targetFrame, in: batch.displays, tolerance: batch.policy.readBackTolerance, isLanding: previous == nil)
+        switch (actions.isEmpty, request.placement) {
+        case (true, nil): return request.targetFrame
+        default: break
+        }
         let refusal = actions.enumerated().firstNonNil { index, action -> WindowServerError? in
             do throws(WindowServerError) {
                 try send(action, to: request, in: batch)
@@ -574,10 +588,16 @@ package struct ApplicationAssistance: Hashable, Sendable {
                 }
             }
         }
-        return switch (refusal, previous) {
+        switch (refusal, previous) {
         case (let failure?, _): throw failure
-        case (nil, .some): request.targetFrame
-        case (nil, nil): try confirm(request, in: batch)
+        case (nil, .some): return request.targetFrame
+        case (nil, nil):
+            do throws(WindowServerError) { return try confirm(request, in: batch) } catch where !actions.isEmpty {
+                switch error.cause {
+                case .readBack, .unanswered, .unansweredMayHaveRun, .recoveryPending: throw error
+                default: throw .recoveryPending(error.errors)
+                }
+            }
         }
     }
 
@@ -614,6 +634,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
         let differs = { (lhs: CGPoint, rhs: CGPoint) in max(abs(lhs.x - rhs.x), abs(lhs.y - rhs.y)) > tolerance }
         switch (observed, request.placement) {
         case (nil, _): throw .unanswered
+        case (let frame?, _) where !frame.isFiniteNonEmpty: throw .unanswered
         case (let frame?, nil) where verifying && (differs(frame.origin, target.origin) || max(abs(frame.width - target.width), abs(frame.height - target.height)) > tolerance):
             throw .readBack(.rect(frame))
         case (let frame?, nil): return frame

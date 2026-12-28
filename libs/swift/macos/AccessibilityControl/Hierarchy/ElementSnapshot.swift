@@ -1,5 +1,5 @@
 public import AppKit
-@unsafe @preconcurrency package import ApplicationServices.HIServices
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
@@ -198,6 +198,17 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
 }
 
 extension ElementSnapshot.Field {
+    public func nextOffset(requesting limit: Int) -> Int? {
+        let slots = observation.projected?.list?.count ?? 0
+        let (next, overflow) = offset.addingReportingOverflow(slots)
+        return switch (count, countError) {
+        case _ where error != nil || offset < 0 || slots == 0 || slots > limit || overflow: nil
+        case (let total?, _) where next < total: next
+        case (nil, .some) where slots == limit && next < .max: next
+        default: nil
+        }
+    }
+
     func projecting<Other: Hashable & Sendable>(_ projected: AttributeObservation<Other>) -> ElementSnapshot<Other>.Field {
         .init(name: name, observation: projected, count: count, offset: offset, error: error, countError: countError)
     }
@@ -206,7 +217,7 @@ extension ElementSnapshot.Field {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AttributeValue {
-    fileprivate var snapshotRole: NSAccessibility.Role? {
+    var snapshotRole: NSAccessibility.Role? {
         switch self {
         case .text(let role) where !role.isEmpty: NSAccessibility.Role(rawValue: role)
         default: nil
@@ -243,12 +254,7 @@ extension AXUIElement.Attributes {
         }
     }
 
-    fileprivate func protectionOnly(for element: AXUIElement) -> AXUIElement.Read {
-        let fields = protectionFields
-        return .init(element: .init(id: AXElementHandle(element), observations: fields), attributes: retaining(fields.map { ($0.name, $0.observation) }))
-    }
-
-    fileprivate func snapshot(of element: AXUIElement, requesting request: ElementSnapshotRequest, metadata: ElementMetadata, evidence: Self?) -> AXUIElement.Read {
+    fileprivate func snapshot(of element: AXUIElement, requesting request: ElementSnapshotRequest, metadata: ElementMetadata, evidence: Self?) -> ElementSnapshot<AXElementHandle> {
         let projected = Set(request.attributes(for: snapshotRole))
         let visible = ordered.filter { projected.contains($0.name) || request.excludingProtectedContent && contentProtectionAttributes.contains($0.name) }
         let fields = visible.map { name, observation in
@@ -256,7 +262,7 @@ extension AXUIElement.Attributes {
                 name: name, observation: evidence?.observations[name] ?? observation, count: metadata.counts[name]?[case: \.success],
                 error: (evidence?.observations[name] == nil ? slotErrors[name] : evidence?.slotErrors[name]), countError: metadata.counts[name]?[case: \.failure])
         }
-        return .init(element: .init(id: AXElementHandle(element), observations: fields, metadata: metadata), attributes: self)
+        return .init(id: AXElementHandle(element), observations: fields, metadata: metadata)
     }
 }
 
@@ -315,12 +321,9 @@ extension ElementSnapshot where Reference == AXElementHandle {
 }
 
 extension AXUIElement {
-    package struct Read: Sendable {
-        package let element: ElementSnapshot<AXElementHandle>
-        package let attributes: Attributes
-    }
-
-    package func snapshot(requesting request: ElementSnapshotRequest, knownRole: NSAccessibility.Role? = nil, until deadline: ContinuousClock.Instant? = nil) throws(AccessibilityError) -> Read {
+    func snapshot(
+        requesting request: ElementSnapshotRequest, knownRole: NSAccessibility.Role? = nil, until deadline: ContinuousClock.Instant? = nil
+    ) throws(AccessibilityError) -> (element: ElementSnapshot<AXElementHandle>, role: AttributeObservation<AXElementHandle>?) {
         let scoped = request.attributes(for: knownRole)
         let (protection, evidence): (OrderedSet<NSAccessibility.Attribute>, [NSAccessibility.Attribute]) =
             switch request.excludingProtectedContent {
@@ -332,9 +335,10 @@ extension AXUIElement {
             case true: protection.union([.role])
             case false: protection
             }
+        let recovery = AttributeRecovery(retryingOmissions: request.retryingOmissions, protecting: request.excludingProtectedContent)
         func read(_ names: [NSAccessibility.Attribute], requiring required: OrderedSet<NSAccessibility.Attribute>) throws(AccessibilityError) -> (batch: Attributes, withheld: Bool) {
             let batch = try ProcessRequests.sample(until: deadline) { () throws(AccessibilityError) in
-                try attributes(names + required.subtracting(names), retryingOmissions: request.retryingOmissions, required: Set(required), until: deadline).answered()
+                try attributes(names + required.subtracting(names), recovery: recovery, required: Set(required), until: deadline).answered()
             }
             return (batch, request.excludingProtectedContent && Result(catching: batch.isProtected) != .success(false))
         }
@@ -359,19 +363,16 @@ extension AXUIElement {
             case true: .init()
             case false: snapshotMetadata(for: request, from: batch, until: deadline)
             }
-        let retryingContent = (request.retryingOmissions || required != protection) && batch.ordered.contains { !protection.contains($0.name) }
         let final: (batch: Attributes, withheld: Bool)? =
             switch request.excludingProtectedContent && !withheld {
-            case true where metadata != .init() || retryingContent: try read(evidence, requiring: protection)
+            case true where metadata != .init() || batch.supplementedContent: try read(evidence, requiring: protection)
             default: nil
             }
-        let result: Read =
-            switch final?.withheld ?? withheld {
-            case true: (final?.batch ?? batch).protectionOnly(for: self)
-            case false: batch.snapshot(of: self, requesting: request, metadata: metadata, evidence: final?.batch)
-            }
         try AccessibilityError.checkCancellation()
-        return result
+        return switch final?.withheld ?? withheld {
+        case true: (.init(id: AXElementHandle(self), observations: (final?.batch ?? batch).protectionFields), nil)
+        case false: (batch.snapshot(of: self, requesting: request, metadata: metadata, evidence: final?.batch), batch.observations[.role])
+        }
     }
 
     private func snapshotMetadata(for request: ElementSnapshotRequest, from batch: Attributes, until deadline: ContinuousClock.Instant?) -> ElementMetadata {
@@ -406,7 +407,7 @@ extension AXUIElement {
         return ElementMetadata(
             actions: names, descriptions: descriptions,
             window: requested(.window) { () throws(AccessibilityError) in
-                let drawing = drawingWindow(until: deadline)
+                let drawing = try drawingWindow(until: deadline)
                 try drawing.answer.check(process: process)
                 return drawing.window
             }, writability: writability, counts: counts, rowCount: rowCount)

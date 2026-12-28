@@ -21,7 +21,7 @@ public struct ScreenFrameInfo: Sendable {
     public let displayTime: UInt64?
     public let dirtyRects: [CGRect]
 
-    public init?(_ sample: CMSampleBuffer) {
+    public init?(_ sample: CMSampleBuffer, clock: CMClock? = nil) {
         let attachments = sample.sampleAttachments.first
         func value(_ key: SCStreamFrameInfo) -> Any? { attachments?[.init(rawValue: key.rawValue as CFString)] }
         let content = value(.contentRect)
@@ -34,8 +34,19 @@ public struct ScreenFrameInfo: Sendable {
         contentRect = area
         scaleFactor = (value(.scaleFactor) as? CGFloat).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         contentScale = (value(.contentScale) as? CGFloat).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        displayTime = value(.displayTime) as? UInt64
-        dirtyRects = (value(.dirtyRects) as? [Any] ?? []).compactMap(Self.rect)
+        displayTime =
+            switch value(.displayTime) as? UInt64 {
+            case let time? where time > 0: time
+            default:
+                clock.flatMap { source in
+                    let stamp = sample.presentationTimeStamp
+                    let host = stamp.isNumeric ? source.convertTime(stamp, to: CMClock.hostTimeClock) : .invalid
+                    return host.isNumeric && host > .zero ? CMClock.convertHostTimeToSystemUnits(host) : nil
+                }
+            }
+        let supplied = value(.dirtyRects) as? [Any] ?? []
+        let decoded = supplied.compactMap(Self.rect)
+        dirtyRects = decoded.count == supplied.count ? decoded : []
     }
 
     private static func rect(_ value: Any?) -> CGRect? {

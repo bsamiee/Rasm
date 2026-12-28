@@ -100,7 +100,7 @@ extension NSAppleEventDescriptor {
             outcome.resolve(
                 with: Result { () throws(ApplicationError) -> Value in
                     try ApplicationError.checkCancellation()
-                    guard application.isAlive else { throw .notRunning }
+                    try application.requireLive()
                     let timeout = try dispatch.withLock { state throws(ApplicationError) -> TimeInterval in
                         try ApplicationError.checkCancellation()
                         guard state == .queued else { throw .cancelled }
@@ -152,6 +152,16 @@ extension NSAppleEventDescriptor {
     }
 }
 
+extension Permission.Status {
+    package func requireAutomation() throws(ApplicationError) {
+        switch self {
+        case .granted: ()
+        case .denied, .restricted: throw .notPermitted(AppleEventStatus(OSStatus(errAEEventNotPermitted)))
+        case .notDetermined: throw .notPermitted(AppleEventStatus(OSStatus(errAEEventWouldRequireUserConsent)))
+        }
+    }
+}
+
 extension RunningApplication {
     public func automationStatus(
         eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompting: Bool = false, by deadline: ContinuousClock.Instant? = nil
@@ -161,17 +171,19 @@ extension RunningApplication {
         let worker = Task(executorPreference: blockingCalls) {
             outcome.resolve(with: Result { () throws(ApplicationError) in
                 try ApplicationError.checkCancellation()
-                let target = isAlive ? NSAppleEventDescriptor(processIdentifier: process.pid) : nil
+                try requireLive()
+                let target = NSAppleEventDescriptor(processIdentifier: process.pid)
                 try ApplicationError.checkCancellation()
                 guard deadline.map({ ContinuousClock.now < $0 }) ?? true else { throw .deadlineExpired }
+                let result = withExtendedLifetime(target) { unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompting) }
                 let access: Permission.Status =
-                    switch target.map({ target in unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompting) }) {
-                    case noErr?: .granted
-                    case OSStatus(errAEEventNotPermitted)?: .denied
-                    case OSStatus(errAEEventWouldRequireUserConsent)?: .notDetermined
-                    case let status?: throw ApplicationError(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))
-                    case nil: throw .notRunning
+                    switch result {
+                    case noErr: .granted
+                    case OSStatus(errAEEventNotPermitted): .denied
+                    case OSStatus(errAEEventWouldRequireUserConsent): .notDetermined
+                    case let status: throw ApplicationError(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))
                     }
+                try requireLive()
                 return Permission.appleEvents.restricting(access)
             })
         }

@@ -90,9 +90,10 @@ struct FocusDriver: Sendable {
                     case .some: try postKeyFocus(serial, windowID, true)
                     case nil: ()
                     }
-                    try focusKeyWindow(serial, windowID, options, clicking)
+                    do throws(WindowServerError) { try focusKeyWindow(serial, windowID, options, clicking) } catch where handoff != nil { throw error.afterSubmission }
                     switch raises {
-                    case true: try access.send(.raise, windowID, pid)
+                    case true:
+                        do throws(WindowServerError) { try access.send(.raise, windowID, pid) } catch { throw error.afterSubmission }
                     case false: ()
                     }
                 }
@@ -109,7 +110,7 @@ struct FocusDriver: Sendable {
                 do throws(WindowServerError) {
                     try await WindowServerError.catching { try await clock.sleep(for: delay) }
                     try await focus()
-                } catch { throw WindowServerError.unansweredMayHaveRun.adding([error]) }
+                } catch { throw error.afterSubmission }
             }
         case (let delay?, _):
             try await WindowServerError.catching { try await clock.sleep(for: delay) }
@@ -148,12 +149,17 @@ final class FocusObservation: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NSRunningApplication {
-    package static func request(_ pid: pid_t, _ action: (NSRunningApplication) -> Bool) throws(WindowServerError) {
+    fileprivate static func running(_ pid: pid_t) throws(WindowServerError) -> NSRunningApplication {
         switch NSRunningApplication(processIdentifier: pid) {
-        case nil: throw .noSuchProcess
-        case let application? where application.isTerminated: throw .noSuchProcess
-        case let application? where !action(application): throw .refused
-        default: ()
+        case let application? where !application.isTerminated: application
+        default: throw .noSuchProcess
+        }
+    }
+
+    package static func request(_ pid: pid_t, _ action: (NSRunningApplication) -> Bool) throws(WindowServerError) {
+        switch action(try running(pid)) {
+        case true: ()
+        case false: throw .refused
         }
     }
 }
@@ -191,25 +197,38 @@ extension ServerConnection {
             case let worker?: worker
             case nil: throw .noSuchProcess
             }
-        try NSRunningApplication.request(pid) { application in !application.isHidden || application.unhide() }
-        switch target.isMinimized {
-        case true?: try await access.perform(pid: pid, call: .action) { () throws(WindowServerError) in try access.send(.system(.unminimize), id, pid) }
+        let application = try NSRunningApplication.running(pid)
+        let isUnclicked = unclicked.match(executable: application.executableURL, name: application.localizedName)
+        let hidden = application.isHidden
+        switch hidden {
+        case true where !application.unhide() && application.isHidden: throw .refused
         default: ()
         }
-        let isUnclicked = NSRunningApplication(processIdentifier: pid).map { unclicked.match(executable: $0.executableURL, name: $0.localizedName) } ?? false
-        let previous: CGWindowID? =
-            switch handoffDelay {
-            case .some: try await focusedWindow(through: worker)
-            case nil: nil
+        do throws(WindowServerError) {
+            switch target.isMinimized {
+            case true?:
+                try await access.perform(pid: pid, call: .action) { [self] () throws(WindowServerError) in
+                    _ = try currentWindow(matching: target)
+                    try access.send(.system(.unminimize), id, pid)
+                }
+            default: ()
             }
-        let options = ProcessSerial.FrontOptions(raisingAllWindows: raisingAllWindows)
-        try await FocusDriver.skyLight.focus(id, of: pid, through: access, raises: raises, replacing: previous, handoff: handoffDelay, options: options, clicking: !isUnclicked, clock: clock) { candidate throws(WindowServerError) in
-            switch candidate {
-            case id: _ = try self.currentWindow(matching: target)
-            case _ where try self.window(id: candidate, reading: [])?.ownerPID == pid: ()
-            default: throw .absent
+        } catch where hidden { throw error.afterSubmission }
+        do throws(WindowServerError) {
+            let previous: CGWindowID? =
+                switch handoffDelay {
+                case .some: try await focusedWindow(through: worker)
+                case nil: nil
+                }
+            let options = ProcessSerial.FrontOptions(raisingAllWindows: raisingAllWindows)
+            try await FocusDriver.skyLight.focus(id, of: pid, through: access, raises: raises, replacing: previous, handoff: handoffDelay, options: options, clicking: !isUnclicked, clock: clock) { candidate throws(WindowServerError) in
+                switch candidate {
+                case id: _ = try self.currentWindow(matching: target)
+                case _ where try self.window(id: candidate, reading: [])?.ownerPID == pid: ()
+                default: throw .absent
+                }
             }
-        }
+        } catch where hidden || target.isMinimized == true { throw error.afterSubmission }
         do throws(WindowServerError) {
             try await verification.confirm(clock: clock) { [self] remaining async throws(WindowServerError) -> Bool in
                 switch await Self.isFrontmost(pid) {
@@ -217,7 +236,7 @@ extension ServerConnection {
                 default: false
                 }
             }
-        } catch where error.cause == .cancelled { throw WindowServerError.unansweredMayHaveRun.adding([error]) }
+        } catch { throw error.afterSubmission }
     }
 
     public func activateApplication(
@@ -234,16 +253,19 @@ extension ServerConnection {
                 } catch where error == WindowServerError(CGError.notImplemented) { return false }
             } ?? false
         switch (instance.hasExited, sent) {
-        case (true, _): throw .noSuchProcess
+        case (true, true): throw WindowServerError.noSuchProcess.afterSubmission
+        case (true, false): throw .noSuchProcess
         case (false, false): try NSRunningApplication.request(pid) { $0.isActive || $0.activate(options: options.applicationOptions) }
         case (false, true): ()
         }
-        try await verification.confirm(clock: clock) { _ async throws(WindowServerError) in
-            switch instance.hasExited {
-            case true: throw .noSuchProcess
-            case false: await Self.isFrontmost(pid)
+        do throws(WindowServerError) {
+            try await verification.confirm(clock: clock) { _ async throws(WindowServerError) in
+                switch instance.hasExited {
+                case true: throw .noSuchProcess
+                case false: await Self.isFrontmost(pid)
+                }
             }
-        }
+        } catch { throw error.afterSubmission }
     }
 
     public func focusedWindow(of pid: pid_t) async throws(WindowServerError) -> CGWindowID? {

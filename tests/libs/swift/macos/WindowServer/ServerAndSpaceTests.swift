@@ -126,13 +126,13 @@ private final class TestSpaceState: Sendable {
             setCurrentSpace: { [self] _, displayUUID, spaceID in
                 state.withLock { current in
                     current.switchedSpaces.append((displayUUID, spaceID))
-                    return true
+                    return .success
                 }
             },
             setSpacesVisible: { [self] _, spaceIDs, visible in
                 state.withLock { current in
                     current.visibilityUpdates.append((spaceIDs, visible))
-                    return true
+                    return .success
                 }
             })
     }

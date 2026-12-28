@@ -38,7 +38,8 @@ package struct ServerTransport: Sendable {
     var spaceLayout: @MainActor @Sendable () -> SpaceLayout = { .separate }
     var spaceChanges: @Sendable () -> AsyncStream<Void> = { AsyncStream(unfolding: { nil }) }
     package var setCurrentSpace: @Sendable (Int32, UUID, SpaceRecord.ID) -> CGError = { _, _, _ in .success }
-    package var setSpacesVisible: @Sendable (Int32, [SpaceRecord.ID], Bool) -> Bool = { _, _, _ in true }
+    var setMainSpace: (@Sendable (Int32, SpaceRecord.ID) -> CGError)?
+    package var setSpacesVisible: @Sendable (Int32, [SpaceRecord.ID], Bool) -> CGError = { _, _, _ in .success }
 }
 
 extension ServerTransport {
@@ -66,9 +67,8 @@ extension ServerTransport {
         hardwareButtonHeld: { button in CGEventSource.buttonState(.hidSystemState, button: button) }, setWindowCaptureIgnored: ServerTransport.ignoreCapture(_:of:on:),
         windows: { connection, selection, excludesDesktop, fields in ServerTransport.windows(selection, excludingDesktopElements: excludesDesktop, reading: fields, on: connection) },
         managedDisplays: ServerTransport.queryManagedDisplays(on:), windowAt: ServerTransport.window(at:on:),
-        windowSpaces: { connection, window, options in
-            (copySkyLightWindowSpaces(connection: connection, windows: [window].span, options: options, backend: .preferred) as? [NSNumber])?.map { SpaceRecord.ID(rawValue: $0.uint64Value) }
-        }, spaceIDs: ServerTransport.querySpaceIDs(on:in:), spaceRecord: { connection, id, fields in SpaceRecord(confirmed: id, on: connection, reading: fields) },
+        windowSpaces: { connection, window, options in SpaceRecord.membership(of: window, on: connection, options: options) },
+        spaceIDs: ServerTransport.querySpaceIDs(on:in:), spaceRecord: { connection, id, fields in SpaceRecord(confirmed: id, on: connection, reading: fields) },
         activeSpace: { connection throws(WindowServerError) in
             switch SLSGetActiveSpace?(connection) {
             case 0?: nil
@@ -86,6 +86,7 @@ extension ServerTransport {
             }
         }, spaceChanges: { NSWorkspace.shared.notificationCenter.signals(of: NSWorkspace.self, for: .activeSpaceDidChange) },
         setCurrentSpace: { connection, display, space in setSkyLightCurrentSpace(connection: connection, display: display.uuidString as CFString, space: space.rawValue) },
+        setMainSpace: { connection, space in setSkyLightCurrentSpace(connection: connection, display: mainDisplayIdentifier as CFString, space: space.rawValue) },
         setSpacesVisible: { connection, spaces, visible in setSkyLightSpacesVisibility(connection: connection, spaces: spaces.map(\.rawValue).span, visible: visible) })
 
     // --- [CONNECTIONS]

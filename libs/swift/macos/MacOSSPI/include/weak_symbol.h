@@ -19,6 +19,6 @@
 #define SPI_WEAK_OBJECT(type, name, symbol, fallback) \
     [[gnu::nothrow]] static inline type name(void) { \
         [[clang::weak_import]] extern type _Nullable const symbol; \
-        type _Nullable const value = &symbol != nullptr ? symbol : nil; \
-        return value != nil ? value : fallback; \
+        type _Nullable const value = &symbol != nullptr ? symbol : nullptr; \
+        return value != nullptr ? value : fallback; \
     }

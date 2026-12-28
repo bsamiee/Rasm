@@ -134,7 +134,7 @@ extension CaptureService {
         return switch ranked.max(by: { lhs, rhs in lhs.rank < rhs.rank })?.record {
         case let window?:
             try await captureWindow(
-                window.id, region: area.map(window.bounds.intersection), options: CaptureOptions(scale: 1), catalog: Catalog(windows: windows, screen: nil), ownerPID: window.ownerPID)
+                window.id, region: area.map(window.bounds.intersection), options: CaptureOptions(scale: 1), catalog: Catalog(windows: windows), ownerPID: window.ownerPID)
         case nil: nil
         }
     }

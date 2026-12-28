@@ -6,7 +6,7 @@ internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct ElementInspection: Sendable {
+nonisolated struct ElementInspection: Sendable {
     enum Request: Sendable {
         case refresh
         case capabilities
@@ -17,16 +17,19 @@ struct ElementInspection: Sendable {
     struct Parameter: Identifiable, Sendable {
         private struct Input<Value: Sendable>: Sendable {
             let labels: (String, String?)
+            let guidance: String
             let parse: @Sendable (String, String) -> (Value, [String])?
         }
 
         let id: NSAccessibility.ParameterizedAttribute
         let labels: (String, String?)
+        let guidance: String
         let request: @Sendable (String, String) -> Request?
 
         private init<Argument, Value>(_ attribute: ParameterizedAttribute<Argument, Value>, _ input: Input<Argument>, output: @escaping @Sendable (Value) -> AttributeValue<Element>) {
             id = attribute.name
             labels = input.labels
+            guidance = input.guidance
             request = { first, second in
                 input.parse(first, second).map { argument, values in
                     .parameter(attribute.name, values) { element, timeout async throws(AccessibilityError) in
@@ -46,21 +49,23 @@ struct ElementInspection: Sendable {
                     }
                 }
             }
-            let interval = Input<Range<Int>>(labels: ("Start (UTF-16)", "End (exclusive)")) { first, second in
+            let interval = Input<Range<Int>>(labels: ("Start (UTF-16)", "End (exclusive)"), guidance: "Enter nonnegative UTF-16 offsets with the end at or after the start.") { first, second in
                 switch (index(first), index(second)) {
                 case (let start?, let end?) where start <= end: (start..<end, [String(start), String(end)])
                 default: nil
                 }
             }
-            let cell = Input<(column: Int, row: Int)>(labels: ("Column", "Row")) { first, second in
+            let cell = Input<(column: Int, row: Int)>(labels: ("Column", "Row"), guidance: "Enter whole column and row numbers starting at zero.") { first, second in
                 switch (index(first), index(second)) {
                 case (let column?, let row?): ((column, row), [String(column), String(row)])
                 default: nil
                 }
             }
-            func position(_ label: String) -> Input<Int> { Input(labels: (label, nil)) { first, _ in index(first).map { ($0, [String($0)]) } }
+            func position(_ label: String) -> Input<Int> {
+                Input(labels: (label, nil), guidance: "Enter a whole number starting at zero.") { first, _ in index(first).map { ($0, [String($0)]) } }
+            }
             func coordinates<Value: Sendable>(_ labels: (String, String), _ convert: @escaping @Sendable (CGFloat, CGFloat) -> Value) -> Input<Value> {
-                Input(labels: labels) { first, second in
+                Input(labels: labels, guidance: "Enter two finite numbers.") { first, second in
                     switch (Double(first.trimmingCharacters(in: .whitespacesAndNewlines)), Double(second.trimmingCharacters(in: .whitespacesAndNewlines))) {
                     case (let x?, let y?) where x.isFinite && y.isFinite: (convert(CGFloat(x), CGFloat(y)), [String(x), String(y)])
                     default: nil
@@ -91,33 +96,38 @@ struct ElementInspection: Sendable {
 
     // --- [READING]
 
-    func reading(_ request: Request, from element: Element, timeout: Duration) async throws(AccessibilityError) -> (Self, Result<ElementSnapshot<Element>, AccessibilityError>) {
+    @concurrent func reading(_ request: Request, from element: Element, timeout: Duration) async throws(AccessibilityError) -> (Self, Result<ElementSnapshot<Element>, AccessibilityError>) {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         func remaining() throws(AccessibilityError) -> Duration { try HierarchyCapture.remaining(until: deadline) }
-        func snapshot(_ attributes: [NSAccessibility.Attribute] = [], details: ElementSnapshotRequest.Details = []) async throws(AccessibilityError) -> ElementSnapshot<Element> {
-            try await element.snapshot(.init(attributes: attributes, details: details, retryingOmissions: true, excludingProtectedContent: true), timeout: remaining())
+        func snapshot(
+            _ attributes: [NSAccessibility.Attribute] = [], details: ElementSnapshotRequest.Details = [], checking: [NSAccessibility.Attribute] = []
+        ) async -> Result<ElementSnapshot<Element>, AccessibilityError> {
+            await Result { () async throws(AccessibilityError) in
+                let request = ElementSnapshotRequest(attributes: attributes, details: details, checkingSettable: checking, retryingOmissions: true, excludingProtectedContent: true)
+                return try await element.snapshot(request, timeout: remaining())
+            }
         }
         func protected<Value: Sendable>(
             details: ElementSnapshotRequest.Details = [], _ read: () async throws(AccessibilityError) -> Value
-        ) async throws(AccessibilityError) -> ((Value, ElementMetadata)?, ElementSnapshot<Element>) {
-            let before = try await snapshot()
-            switch before.canDisclose {
-            case false: return (nil, before)
-            case true: break
+        ) async throws(AccessibilityError) -> ((Value, ElementMetadata)?, Result<ElementSnapshot<Element>, AccessibilityError>) {
+            let before = await snapshot()
+            switch before {
+            case .success(let reading) where reading.canDisclose: break
+            default: return (nil, before)
             }
             let outcome = await Result(catching: read)
-            let after = try await snapshot(details: details)
-            return switch after.canDisclose {
-            case true: ((try outcome.get(), after.metadata), after)
-            case false: (nil, after)
+            let after = await snapshot(details: details)
+            return switch after {
+            case .success(let reading) where reading.canDisclose: ((try outcome.get(), reading.metadata), after)
+            default: (nil, after)
             }
         }
         var next = self
         switch request {
         case .refresh:
-            let reading = try await snapshot(HierarchyCapture.attributes)
-            next.refreshed = reading
-            return (next, .success(reading))
+            let reading = await snapshot(HierarchyCapture.attributes)
+            next.refreshed = try? reading.get()
+            return (next, reading)
         case .attribute(let name, let offset):
             let offsets: [NSAccessibility.Attribute: Int] =
                 switch offset {
@@ -131,14 +141,10 @@ struct ElementInspection: Sendable {
             let evidence = graph.rootReading
             switch (evidence, offset, attribute) {
             case (.success(let captured), 0, _) where captured.canDisclose:
-                let refreshed = await Result { () async throws(AccessibilityError) in
-                    try await element.snapshot(.init(attributes: [], checkingSettable: [name], excludingProtectedContent: true), timeout: remaining())
-                }
+                let refreshed = await snapshot(checking: [name])
                 switch refreshed {
-                case .success(let protection) where !protection.canDisclose: return (next, .success(protection))
-                case .success(let observed): next.attribute = (name, graph, observed.metadata.writability[name])
-                case .failure(let error) where error.cause == .cancelled: throw error
-                case .failure(let error): next.attribute = (name, graph, .failure(error))
+                case .success(let observed) where observed.canDisclose: next.attribute = (name, graph, observed.metadata.writability[name])
+                default: return (next, refreshed)
                 }
             case (_, _, let previous?) where previous.name == name: next.attribute = (name, graph, previous.writability)
             default: next.attribute = (name, graph, nil)
@@ -149,11 +155,11 @@ struct ElementInspection: Sendable {
                 try await element.capabilities([.attributes, .parameterizedAttributes], timeout: remaining())
             }
             next.capabilities = report
-            return (next, .success(evidence))
+            return (next, evidence)
         case .parameter(let name, let arguments, let read):
             let (response, evidence) = try await protected { () async throws(AccessibilityError) in try await read(element, remaining()) }
             next.response = response.map { value, _ in (name, arguments, value) }
-            return (next, .success(evidence))
+            return (next, evidence)
         }
     }
 }

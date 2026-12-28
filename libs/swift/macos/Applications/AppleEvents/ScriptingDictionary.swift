@@ -118,7 +118,9 @@ public struct ScriptingDictionary: Encodable, Sendable {
         var elements: [String] = []
         var respondsTo: [String] = []
 
-        static func direct(_ type: (types: Set<TypeName>, list: Bool)) -> Self { Self(name: "direct", code: AEKeyword(keyDirectObject), types: type.types, isList: type.list) }
+        static func direct(_ type: (types: Set<TypeName>, list: Bool), optional: Bool = false) -> Self {
+            Self(name: "direct", code: AEKeyword(keyDirectObject), types: type.types, isList: type.list, isOptional: optional)
+        }
 
         fileprivate var isDirect: Bool { code == AEKeyword(keyDirectObject) }
         fileprivate var acceptsText: Bool { types.contains(.primitive(.text)) || types.contains(.primitive(.any)) }
@@ -228,7 +230,15 @@ public struct ScriptingDictionary: Encodable, Sendable {
             visibleNames = OrderedSet(terms.filter { term in !term.isHidden }.map(\.name)).elements
         }
 
-        func contains(_ text: String) -> Bool { byName[text] != nil || FourCharCode(codeString: text).flatMap { code in byCode[code] } != nil }
+        func matches(_ text: String) -> [Term]? { byName[text] ?? FourCharCode(codeString: text).flatMap { code in byCode[code] } }
+
+        func accepts(_ arguments: Set<String>) -> Bool {
+            let supplied = Set(arguments.compactMap { name -> FourCharCode? in
+                guard let choices = matches(name), let code = choices.first?.code, choices.allSatisfy({ $0.code == code }) else { return nil }
+                return code
+            })
+            return supplied.count == arguments.count && terms.allSatisfy { term in term.isOptional || term.isDirect || supplied.contains(term.code) }
+        }
 
         private static func index<Key: Hashable>(_ terms: [Term], _ primary: (Term) -> Key, _ aliases: (Term) -> [Key]) -> [Key: [Term]] {
             let aliased: [(Key, [Term])] = terms.flatMap { (term: Term) -> [(Key, [Term])] in aliases(term).map { key in (key, [term]) } }
@@ -298,7 +308,8 @@ public struct ScriptingDictionary: Encodable, Sendable {
             .enumeration: enumerated.compactMap { entry in entry.element.term(members: entry.enumerators) }
         ]
         let parsed: [Command] = kinds[.command, default: []].compactMap { element in
-            let parameters: [Term] = OrderedSet(element.elements(.parameter).compactMap(typed)).elements + element.elements(.directParameter).map { parameter in Term.direct(parameter.declared) }
+            let direct = element.elements(.directParameter).map { parameter in Term.direct(parameter.declared, optional: parameter[flag: .optional]) }
+            let parameters = OrderedSet(element.elements(.parameter).compactMap(typed)).elements + direct
             let result: Term? = element.elements(.result).first.map { reply in Term.direct(reply.declared) }
             return switch (element[.name], element.code(as: UInt64.self)) {
             case (let name?, let code?):
@@ -349,11 +360,7 @@ extension ScriptingDictionary {
         switch prompting {
         case true:
             let status: Permission.Status = try await application.automationStatus(eventClass: eventClass, eventID: eventID, prompting: true, by: deadline)
-            switch status {
-            case .granted: ()
-            case .denied, .restricted: throw .notPermitted(AppleEventStatus(OSStatus(errAEEventNotPermitted)))
-            case .notDetermined: throw .notPermitted(AppleEventStatus(OSStatus(errAEEventWouldRequireUserConsent)))
-            }
+            try status.requireAutomation()
         case false: ()
         }
         let target = NSAppleEventDescriptor(processIdentifier: application.process.pid)
@@ -418,27 +425,24 @@ extension ScriptingDictionary {
     // --- [COMMANDS]
 
     public func command(_ query: Command.Query, taking arguments: Set<String> = []) throws(ApplicationError) -> Command {
-        let tiers = [Command.language, commands, Command.required]
+        let matching = { (matches: (Command) -> Bool) in
+            let declared = commands.filter(matches)
+            return [Command.language.filter(matches), declared, declared.isEmpty ? Command.required.filter(matches) : []]
+        }
         let (named, kind, text): ([[Command]], String, String?) =
             switch query {
-            case .name(let name): (tiers.map { $0.filter { command in command.name == name || command.synonyms.contains(name) } }, "command", query.description)
-            case .event(let eventClass, let eventID): (tiers.map { $0.filter { command in command.eventClass == eventClass && command.eventID == eventID } }, "command", query.description)
+            case .name(let name): (matching { $0.name == name || $0.synonyms.contains(name) }, "command", query.description)
+            case .event(let eventClass, let eventID): (matching { $0.eventClass == eventClass && $0.eventID == eventID }, "command", query.description)
             case .script: (scripts, query.description, nil)
             }
-        let takes = { (command: Command) -> Bool in
-            let parameters = Scope(command.parameters)
-            let required = command.parameters.filter { parameter in !parameter.isDirect && !parameter.isOptional }
-            let supplied = required.allSatisfy { parameter in
-                arguments.contains(parameter.name) || arguments.contains(parameter.code.codeString) || parameter.synonyms.contains(where: arguments.contains)
-            }
-            return arguments.allSatisfy(parameters.contains) && supplied
-        }
-        let found: [Command] = named.lazy.map { tier in tier.filter(takes) }.first { taking in !taking.isEmpty } ?? []
+        let takes = { (command: Command) in Scope(command.parameters).accepts(arguments) }
+        let found = named.lazy.map { $0.filter(takes) }.first { !$0.isEmpty } ?? []
         let subject = arguments.isEmpty ? kind : "\(kind) (\(arguments.sorted().joined(separator: ", ")))"
         return try SearchError.single(
             found, subject: subject, query: text,
             candidates: named.joined().isEmpty
-                ? OrderedSet(tiers.joined().filter { command in takes(command) && !command.isHidden }.map(\.name)).elements : Scope(named.joined().flatMap(\.parameters)).visibleNames,
+                ? OrderedSet((Command.language + commands + Command.required).filter { command in takes(command) && !command.isHidden }.map(\.name)).elements
+                : Scope(named.joined().flatMap(\.parameters)).visibleNames,
             named: \.code.codeString
         ).mapError(ApplicationError.unmatched).get()
     }
@@ -462,6 +466,7 @@ extension ScriptingDictionary {
             let term = try Self.resolve(key, in: scopes).get()
             return (term.code, try value.descriptor(as: term.types, in: self))
         }
+        guard !resolved.parameters.contains(where: { $0.isDirect && !$0.isOptional }) || parameters.contains(where: { $0.0 == AEKeyword(keyDirectObject) }) else { throw .encodingFailed }
         let event = try NSAppleEventDescriptor.event(
             class: resolved.eventClass, id: resolved.eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters.requiringUniqueKeywords(),
             attributes: [(AEKeyword(keySubjectAttr), .null())])

@@ -122,14 +122,14 @@ private struct BundleInfo: Decodable {
     private let info: Info
     private let plist: Data
 
-    private var resources: Result<URLResourceValues, ApplicationError> {
+    private var quarantineInfo: Result<Quarantine?, ApplicationError> {
         Result { () throws(ApplicationError) in
-            try ApplicationError.catching { try url.resourceValues(forKeys: [.applicationIsScriptableKey, .quarantinePropertiesKey]) }
+            try ApplicationError.catching { try url.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties.map(Quarantine.init) }
         }
     }
 
-    public var quarantine: Quarantine? { resources[case: \.success]?.quarantineProperties.map(Quarantine.init) }
-    public var isScriptable: Bool { get throws(ApplicationError) { try resources.get().applicationIsScriptable == true } }
+    public var quarantine: Quarantine? { quarantineInfo[case: \.success].flatMap(\.self) }
+    public var isScriptable: Bool { get throws(ApplicationError) { try ApplicationError.catching { try url.resourceValues(forKeys: [.applicationIsScriptableKey]).applicationIsScriptable == true } } }
     public var appIntents: [AppIntent] { get throws(ApplicationError) { try Bundle(url: url).map(AppIntent.declared(by:)) ?? [] } }
 
     public subscript<Value>(dynamicMember keyPath: KeyPath<Info, Value>) -> Value { info[keyPath: keyPath] }
@@ -139,12 +139,15 @@ private struct BundleInfo: Decodable {
         hasher.combine(plist)
     }
 
-    public func encode(to encoder: any Encoder) throws(any Error) {
+    public func encode(to encoder: any Encoder) throws(any Error) { try encode(to: encoder, includingAppIntents: true) }
+
+    package func encode(to encoder: any Encoder, includingAppIntents: Bool) throws(any Error) {
         try info.encode(to: encoder)
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        let resources = self.resources
-        let intents = Result { () throws(ApplicationError) in try appIntents }
-        let unreadable = [resources[case: \.failure], intents[case: \.failure]].compactMap(\.self)
+        let scriptable = Result { () throws(ApplicationError) in try isScriptable }
+        let quarantine = quarantineInfo
+        let intents = includingAppIntents ? Result { () throws(ApplicationError) in try appIntents } : nil
+        let unreadable = [scriptable[case: \.failure], quarantine[case: \.failure], intents?[case: \.failure]].compactMap(\.self)
         let policy: String =
             switch info.activationPolicy {
             case .regular: "regular"
@@ -156,10 +159,10 @@ private struct BundleInfo: Decodable {
         try fields.encodeIfPresent(executable, forKey: .executable)
         try fields.encode(identifier, forKey: .identifier)
         try fields.encode(name, forKey: .name)
-        try fields.encodeIfPresent(resources[case: \.success].map { $0.applicationIsScriptable == true }, forKey: .scriptable)
+        try fields.encodeIfPresent(scriptable[case: \.success], forKey: .scriptable)
         try fields.encode(policy, forKey: .activationPolicy)
-        try fields.encodeIfPresent(resources[case: \.success]?.quarantineProperties.map(Quarantine.init), forKey: .quarantine)
-        try fields.encodeIfPresent(intents[case: \.success], forKey: .appIntents)
+        try fields.encodeIfPresent(quarantine[case: \.success].flatMap(\.self), forKey: .quarantine)
+        try fields.encodeIfPresent(intents?[case: \.success], forKey: .appIntents)
         try fields.encodeIfPresent(unreadable.isEmpty ? nil : unreadable, forKey: .unreadable)
     }
 }

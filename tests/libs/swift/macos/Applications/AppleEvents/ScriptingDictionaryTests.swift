@@ -25,12 +25,15 @@ private func candidates(_ value: AppleEventValue, in dictionary: ScriptingDictio
 
 private struct Row: Decodable {
     let name: String
+    let code: String
+    let optional: Bool?
     let parameters: [Self]?
     let enumerators: [Self]?
 }
 
 private struct Listing: Decodable {
     let command: [Row]
+    let scriptCandidates: [Row]
     let `class`: [Row]
 }
 
@@ -41,7 +44,7 @@ private let definition = Data(
         <suite name="Standard Suite" code="core">
             <command name="open" code="aevtodoc">
                 <synonym name="launch file"/>
-                <direct-parameter type="file"/>
+                <direct-parameter type="file" optional="yes"/>
             </command>
             <command name="purge" code="Fixtprge" hidden="yes"/>
             <command name="do script" code="miscdosc">
@@ -105,8 +108,11 @@ struct ScriptingDictionaryTests {
     }
 
     @Test func resolvesCommandsByName() throws {
-        expectNoDifference(try dictionary.command(.name("launch file"), taking: []).name, "open")
+        let open = try dictionary.command(.name("launch file"), taking: [])
+        expectNoDifference(open.name, "open")
+        expectNoDifference(open.parameters.first?.isOptional, true)
         expectNoDifference(try dictionary.command(.script, taking: ["runtime"]).name, "do script")
+        #expect(throws: ApplicationError.self) { try dictionary.command(.script, taking: ["language", "runtime"]) }
     }
 
     @Test func resolvesClassesByPluralAndSynonym() throws {
@@ -175,18 +181,18 @@ struct ScriptingDictionaryTests {
         expectNoDifference(candidates(property("missing"), in: parsed), ["alphaProp", "betaProp", "gammaProp"])
     }
 
-    @Test func skipsScriptCommandsWithUnsuppliedRequiredParametersInFavorOfTextListScriptCommands() throws {
+    @Test func sendsTheAdvertisedEventCodeEvenWhenTwoScriptCommandsShareAName() throws {
         let dual = Data(
             """
             <?xml version="1.0" encoding="UTF-8"?>
             <dictionary title="Dual">
                 <suite name="Misc" code="misc">
-                    <command name="do script" code="miscdosc">
+                    <command name="run source" code="miscdosc">
                         <direct-parameter type="text"/>
-                        <parameter name="from" code="from" type="text"/>
+                        <parameter name="from" code="src " type="text"><synonym code="orig"/></parameter>
                         <parameter name="dialogs" code="dlog" type="boolean" optional="yes"/>
                     </command>
-                    <command name="do javascript" code="miscDjxM">
+                    <command name="run source" code="miscDjxM">
                         <direct-parameter type="text"/>
                         <parameter name="with arguments" code="jarg" optional="yes">
                             <type type="text" list="yes"/>
@@ -197,8 +203,28 @@ struct ScriptingDictionaryTests {
             </dictionary>
             """.utf8)
         let parsed = try ScriptingDictionary(definition: dual)
-        expectNoDifference(try parsed.command(.script, taking: ["direct"]).name, "do javascript")
-        expectNoDifference(try parsed.command(.script, taking: []).name, "do javascript")
-        expectNoDifference(try parsed.command(.script, taking: ["direct", "from"]).name, "do script")
+        let listing = try JSONDecoder().decode(Listing.self, from: JSONEncoder().encode(parsed))
+        expectNoDifference(listing.scriptCandidates.map(\.code), ["miscDjxM", "miscdosc"])
+        expectNoDifference(try parsed.command(.script, taking: ["direct"]).eventID, 0x446A_784D)
+        expectNoDifference(try parsed.command(.script).eventID, 0x446A_784D)
+
+        let candidate = try #require(listing.scriptCandidates.last)
+        expectNoDifference(candidate.parameters?.first { parameter in parameter.name == "from" }?.optional, false)
+        expectNoDifference(candidate.parameters?.first { parameter in parameter.name == "dialogs" }?.optional, true)
+        let query = try #require(ScriptingDictionary.Command.Query(eventCode: candidate.code))
+        let arguments: [String: AppleEventValue] = ["direct": .text("sample source"), "0x73726320": .text("fixture document")]
+        let command = try parsed.command(query, taking: Set(arguments.keys))
+        expectNoDifference(try parsed.command(query, taking: ["direct", "orig"]), command)
+        #expect(throws: ApplicationError.encodingFailed) { try parsed.event(command, ["from": .text("fixture document")], to: 641, activation: .preserveForeground) }
+        let pid: pid_t = 641
+        let receiver = NSAppleEventDescriptor(processIdentifier: pid)
+        let event = try parsed.event(command, arguments, to: pid, activation: .preserveForeground)
+        let address = event.attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))
+        expectNoDifference(event.eventClass, 0x6D69_7363)
+        expectNoDifference(event.eventID, 0x646F_7363)
+        expectNoDifference(address?.descriptorType, receiver.descriptorType)
+        expectNoDifference(address?.data, receiver.data)
+        expectNoDifference(event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue, "sample source")
+        expectNoDifference(event.paramDescriptor(forKeyword: 0x7372_6320)?.stringValue, "fixture document")
     }
 }

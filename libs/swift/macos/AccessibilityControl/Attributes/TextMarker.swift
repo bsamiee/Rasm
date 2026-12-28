@@ -5,6 +5,7 @@ internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 internal import CoreGraphics
 internal import Foundation
+internal import OrderedCollections
 internal import Processes
 
 // --- [VALUES] --------------------------------------------------------------------------
