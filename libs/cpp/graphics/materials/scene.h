@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "bake.h"
 #include "design.h"
 #include "geometry.h"
 #include "geometry/meshes/body.h"
@@ -13,7 +14,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/fiber.h"
-#include "materials.h"
 #include "texel.h"
 
 #ifdef __cplusplus
@@ -35,8 +35,8 @@ ROWS(light_mask);
 ROWS(lamp_emitter);
 
 typedef struct material_light_rig {
-    metal_light_rows lights MEANING(
-        "Lights with positions in units of size. The handles of their picture and profile hold MTLTextures, and masks is the place of their first one in the list below, counted from 0");
+    metal_light_rows lights
+        MEANING("Lights with positions in units of size. The handles of their picture and profile hold MTLTextures, and masks is the place of their first one in the list below, counted from 0");
     light_mask_rows masks MEANING("Windows, blinds and leaves the lights shine through, with places in units of size and MTLTextures in the handles of their pictures");
     lamp_emitter_rows emitters MEANING("Spectra the lights name by their place in this list, counted from 1");
     void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, null for the backdrop");
@@ -75,8 +75,8 @@ typedef struct material_shape {
     packed_float3 center MEANING("Where the middle of a form, or the origin of a mesh, stands in the scene, in meters");
     metal_packed_quaternion turn MEANING("Rotation about that place, all 0 for none");
     void* _Nullable positions MEANING("Texture of points in meters with coverage in alpha, for material_form_positions");
-    const mesh_body* _Nullable mesh MEANING(
-        "Triangles of material_form_mesh, copied. One unit of its coordinates spans the maps, and a body without them takes the maps from the axis each triangle faces most");
+    const mesh_body* _Nullable mesh
+        MEANING("Triangles of material_form_mesh, copied. One unit of its coordinates spans the maps, and a body without them takes the maps from the axis each triangle faces most");
     const material_strand_point* _Nullable points MEANING("Catmull-Rom control points of material_form_strands, copied");
     size_t point_count;
     const uint32_t* _Nullable segments MEANING("First control point of each segment, copied");
@@ -133,20 +133,20 @@ typedef struct material_picture {
                            "format MetalFX writes");
     void* _Nullable reflected MEANING("Part of the radiance mirrored by the surface shown or by a pane before it, which moves with its image. Gathered as the radiance is, in a texture of the same "
                                       "kind. A denoised picture has none");
-    void* _Nullable normals MEANING(
-        "Shading normal in the scene. This and every plane below is null where nobody reads it. All but the identities show the first surface that is no clear pane, through the middle of each pixel, "
-        "and are drawn as the picture starts anew");
+    void* _Nullable normals MEANING("Shading normal in the scene. This and every plane below is null where nobody reads it. All but the identities show the first surface that is no clear pane, "
+                                    "through the middle of each pixel, "
+                                    "and are drawn as the picture starts anew");
     void* _Nullable diffuse MEANING("Share of light the surface scatters, after the panes before it");
     void* _Nullable specular MEANING("Share of light it mirrors straight on, after the panes before it");
     void* _Nullable depths MEANING("Distance along the view in the coding of the shot");
     void* _Nullable motions MEANING("Pixels right and down from this picture to the one before in the same radiance texture. Two lanes more, as in frame_motion_field, hold the share of its history a "
                                     "pixel keeps and the meters the surface stood farther away then");
     void* _Nullable roughness;
-    void* _Nullable reflections MEANING(
-        "Meters from the surface to what the first surface met mirrors there, so a denoiser can follow a reflection past it. Below 0 where a pane mirrors something nearer than the surface behind it");
+    void* _Nullable reflections MEANING("Meters from the surface to what the first surface met mirrors there, so a denoiser can follow a reflection past it. Below 0 where a pane mirrors something "
+                                        "nearer than the surface behind it");
     void* _Nullable changes MEANING("1 where the shape seen changed its material or form since the picture before");
-    void* _Nullable identities MEANING(
-        "Two 32-bit unsigned channels holding the object with its part, the material and the cut of the first surface met, panes too, as viewport_identity_packed lays them out");
+    void* _Nullable identities
+        MEANING("Two 32-bit unsigned channels holding the object with its part, the material and the cut of the first surface met, panes too, as viewport_identity_packed lays them out");
 } material_picture;
 
 // --- [VALUES] --------------------------------------------------------------------------
