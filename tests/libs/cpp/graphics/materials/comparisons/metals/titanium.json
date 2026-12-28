@@ -1,4 +1,23 @@
 [
-    { "name": "substance-random-brushed-titanium", "reference": "Random Brushed Titanium_Substance", "width": 1.0, "formed": [{ "stage": "material_alloy", "base": "titanium" }, { "chain": "angel_hair_finish" }, { "stage": "material_tarnish", "base": "passive_titanium" }, { "chain": "handling_marks" }] },
-    { "name": "brushed-satin", "reference": "Brushed Satin Titanium Metal_13292_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "titanium" }, { "chain": "satin_finish" }, { "stage": "material_tarnish", "base": "passive_titanium" }] }
+    {
+        "name": "substance-random-brushed-titanium",
+        "reference": "Random Brushed Titanium_Substance",
+        "width": 0.28,
+        "formed": [
+            { "stage": "material_alloy", "base": "titanium" },
+            { "stage": "material_metal_finish", "base": "angel_hair", "tool": { "lay": { "sweep": 0.012, "spot": 0.02, "pitch": 0.026 }, "grit": { "grooves": { "width": 0.00013, "length": 0.023, "density": 0.35 } } }, "roughness": 0.35, "loss": 0.22, "rebound": 0.32, "mottle": 0.3, "mottle_size": 0.017 },
+            { "stage": "material_tarnish", "base": "passive_titanium" },
+            { "chain": "handling_marks" }
+        ]
+    },
+    {
+        "name": "brushed-satin",
+        "reference": "Brushed Satin Titanium Metal_13292_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "titanium" },
+            { "stage": "material_metal_finish", "base": "long_belt", "tool": { "grit": { "grooves": { "width": 0.00022, "length": 0.09, "density": 0.34 }, "grades": 2, "abundance": 1.3 } }, "roughness": 0.27, "loss": 0.14, "rebound": 0.32 },
+            { "stage": "material_tarnish", "base": "passive_titanium" }
+        ]
+    }
 ]

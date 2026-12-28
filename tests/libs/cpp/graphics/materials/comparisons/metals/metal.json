@@ -6,7 +6,8 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
-            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "mill_scale" }] }
+            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.031, 0.031, 0.032], "roughness": 0.5 } }, "thickness": 0.48, "spread": 0.32, "size": 0.041 },
+            { "stage": "material_tarnish", "matter": "magnetite", "thickness": 0.071, "spread": 1.2, "size": 0.005 }
         ]
     },
     {
@@ -16,24 +17,42 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "grit_blast" },
-            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "chipped_red" }] },
-            { "stage": "material_metal_finish", "base": "scoring" }
+            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "chipped_red", "film": { "thickness": 0.000045 }, "loss": { "age": 0.62, "breakage": 0.16, "scatter": 0.00065 }, "cracks": { "shrunk": 0.18 } }] },
+            { "stage": "material_scratches", "base": "keys", "strokes": { "length": 0.075, "width": 0.00063, "density": 0.047, "depth": -0.000083, "displaced": 0.08 } },
+            { "stage": "material_scratches", "base": "wiping", "strokes": { "length": 0.026, "width": 0.00021, "density": 0.042, "depth": -0.000042, "orientation_spread": 0.52, "displaced": 0.15 } }
         ]
     },
     {
         "name": "ambientcg-chainmail-004",
         "reference": "Chainmail 004_ambientCG#procedural",
-        "width": 0.062,
-        "formed": [{ "stage": "material_mail", "base": "flat_riveted" }, { "stage": "material_alloy", "base": "chromium" }, { "chain": "scuffed_finish" }, { "stage": "material_tarnish", "base": "straw", "thickness": 0.04 }, { "stage": "material_corrosion", "base": "flash_rust", "age": 0.02 }]
+        "width": 0.0624,
+        "formed": [
+            { "stage": "material_mail", "base": "flat_riveted", "cell": [0.0078, 0.00455], "links": { "ring": { "lean": 0.68, "wire": { "width": 0.00116 } } }, "slack": 0.02, "turned": 0.06 },
+            { "stage": "material_alloy", "base": "chromium" },
+            { "chain": "scuffed_finish" },
+            { "stage": "material_tarnish", "matter": "magnetite", "thickness": 0.164, "spread": 0.35, "size": 0.002 },
+            {
+                "stage": "material_corrosion",
+                "base": "flash_rust",
+                "age": 0.005,
+                "system": {
+                    "attack": { "sites": { "spacing": 0.003, "delay": 0.29, "speed": 0.013, "speed_spread": 0.45, "raggedness": 0.25, "generations": 3 }, "drift": [0, 0.0007], "preference": { "cluster": 0.007, "clustering": 0.36 } },
+                    "bleed": 0.0002,
+                    "outer": { "lepidocrocite": { "matter": { "fresh": { "color": [0.145, 0.038, 0.016] } } } }
+                }
+            }
+        ]
     },
     {
         "name": "substance-battered-nickel",
         "reference": "Battered Nickel_Substance",
-        "width": 1.0,
+        "width": 1,
         "formed": [
-            { "stage": "material_marks", "base": "battered" },
             { "stage": "material_alloy", "base": "nickel" },
-            { "stage": "material_metal_finish", "base": "grit_blast", "name": "grit" }
+            { "stage": "material_metal_finish", "base": "grit_blast", "name": "grit", "roughness": 0.58, "loss": 0.082 },
+            { "stage": "material_marks", "base": "battered", "share": 0.21, "size": 0.043, "depth": 0.066, "spread": 0.76 },
+            { "stage": "material_scratches", "base": "keys", "strokes": { "width": 0.00022, "depth": -0.000025, "length": 0.17, "density": 0.013, "orientation_spread": 1.6 } },
+            { "stage": "material_tarnish", "matter": "magnetite", "thickness": 0.006, "spread": 0.52, "size": 0.025 }
         ]
     }
 ]
