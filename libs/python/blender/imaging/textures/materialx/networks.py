@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from typing import Final
 
 from expression import Error, Ok, option, Some
 from MaterialX.PyMaterialXCore import (
@@ -25,10 +24,6 @@ import numpy
 
 from rasm.records.faults import Outcome
 from rasm.textures.errors import MaterialXError
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_TEXT: Final = frozenset((FILENAME_TYPE_STRING, STRING_TYPE_STRING))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -137,7 +132,7 @@ def _text(value: float | str | tuple[float, ...], /) -> str:
 def _accepts(definition: NodeDef, inputs: Mapping[str, Operand], /) -> bool:
     ports = {port.getName(): port.getType() for port in definition.getActiveInputs()}
     shapes = ((ports.get(name, ""), _shape(value)) for name, value in inputs.items())
-    return all(kind == shape or (kind in _TEXT if shape == 0 else component_count(kind) == shape) for kind, shape in shapes)
+    return all(kind == shape or (kind in {FILENAME_TYPE_STRING, STRING_TYPE_STRING} if shape == 0 else component_count(kind) == shape) for kind, shape in shapes)
 
 
 def _shape(value: Operand, /) -> str | int:
@@ -165,6 +160,11 @@ def unwrap[T](subject: object, outcome: Outcome[T], /) -> T:
             return value
         case Error(faults):
             raise MaterialXError(subject, faults)
+
+
+def is_connected(port: PortElement, /) -> bool:
+    """Whether a node or a graph feeds a port."""
+    return bool(port.getNodeName() or port.getNodeGraphString() or port.getOutputString())
 
 
 def component_count(kind: str, /) -> int:
@@ -250,4 +250,4 @@ def graph_values[T](
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Network", "Stated", "component_count", "graph_values", "selected_output", "unwrap"]
+__all__ = ["Network", "Stated", "component_count", "graph_values", "is_connected", "selected_output", "unwrap"]

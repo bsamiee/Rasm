@@ -55,17 +55,7 @@ _MIRROR: Final = 0.25
 
 
 def shader_writer(document: Document, live: LiveTree, frame: Frame, value: Callable[[Input, str], Operand | None], kept: Callable[[Node, Expr], Node], /) -> Callable[[str, Expr], Node]:
-    """Returns a function that writes the surface, volume or displacement of a material, each Blender node kept on what stands for it.
-
-    A part no MaterialX node states raises `InexpressibleError`.
-
-    Args:
-        document: Document taking the nodes.
-        live: Terms of the material.
-        frame: Scene and object the material is read on.
-        value: Writes a term as a MaterialX type.
-        kept: Records a Blender node on what stands for it.
-    """
+    """Returns a function that writes the surface, volume or displacement of a material by `value`, each Blender node `kept` on what stands for it. A part no MaterialX node states raises `InexpressibleError`."""
     network, units = Network(document), length_units()
     node = network.node
     surface = network.definition(OPENPBR, SURFACE_SHADER_TYPE_STRING)

@@ -463,32 +463,27 @@ def _octaves(expr: Expr, /) -> int | None:
 # --- [READING]
 
 
-class HeightField(Struct, frozen=True):
-    """Height waiting for the normal map that turns it into a bump."""
-
-    height: Input
-    strength: Input
-
-
 class PortValue(Struct, frozen=True):
     """A value read from a document.
 
     Attributes:
-        value: Expression, literal or height waiting for its normal map.
+        value: Expression or literal.
         components: Scalar components where the expression alone loses one.
         encoding: Color space of a file name.
         unit: MaterialX unit of distance.
+        strength: Set for a height that waits for the normal map turning it into a bump.
     """
 
-    value: Input | HeightField
+    value: Input
     components: tuple[Input[float], ...] = ()
     encoding: str = ""
     unit: str = ""
+    strength: Input = None
 
     @property
     def term(self) -> Input:
         """Expression or literal, refusing a height outside a normal map."""
-        if isinstance(self.value, HeightField):
+        if self.strength is not None:
             raise MaterialXError("heighttonormal", "Blender turns a height into a normal only at its normalmap")
         return self.value
 
@@ -784,15 +779,15 @@ def height_field(node: ReadNode, /) -> PortValue | None:
     """Keeps a height sampled over the drawn chart for the normal map that reads it."""
     if _uv_maps((node.terms["texcoord"],)) != {""}:
         return None
-    return PortValue(HeightField(node.terms["in"], product(node.terms["scale"], 1.0 / (SLOPE_GAIN * node.scene.receiver.density))))
+    return PortValue(node.terms["in"], strength=product(node.terms["scale"], 1.0 / (SLOPE_GAIN * node.scene.receiver.density)))
 
 
 def normal_vector(node: ReadNode, /) -> PortValue:
     """Reads a bump, a tangent-space normal on the chart of its image, or a normal in a frame of its own."""
     sample, scale = node.inputs["in"], node.inputs["scale"]
     tangent, bitangent, normal = authored = tuple(node.inputs[axis].term for axis in ("tangent", "bitangent", "normal"))
-    if isinstance(sample.value, HeightField):
-        return PortValue(bump(sample.value.height, distance=scale.term, strength=sample.value.strength, normal=normal))
+    if sample.strength is not None:
+        return PortValue(bump(sample.value, distance=scale.term, strength=sample.strength, normal=normal))
     charts = _uv_maps(held for held in _behind((sample.term,)) if held.kind is bpy.types.ShaderNodeTexImage)
     chart = next(iter(charts)) if len(charts) == 1 else ""
     along, across = (scale.channel(index if node.width("scale") > 1 else 0) for index in range(2))

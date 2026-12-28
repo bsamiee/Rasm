@@ -49,7 +49,7 @@ from rasm.records.transactions import commit
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materials.profiles import Delivery
 from rasm.textures.materialx.documents import data_library, read_document
-from rasm.textures.materialx.networks import Network
+from rasm.textures.materialx.networks import is_connected, Network
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -314,7 +314,7 @@ def material_plan(document: Document, material: Node, scene: Scene, /) -> Outcom
 
     def terminal(name: str, owner: Node, /) -> Input:
         port = owner.getActiveInput(name)
-        if port is None or not (port.getNodeName() or port.hasNodeGraphString() or port.hasOutputString()):
+        if port is None or not is_connected(port):
             return None
         try:
             return read(port).term

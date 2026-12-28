@@ -10,6 +10,7 @@ from typing import Final, Literal
 
 from expression import Ok
 from MaterialX.PyMaterialXCore import Document, Node
+from MaterialX.PyMaterialXGenShader import getUdimCoordinates
 from msgspec import Struct
 from msgspec.structs import astuple, replace
 import numpy
@@ -400,7 +401,7 @@ def _wrapped(modes: tuple[str, str], /) -> tuple[str, str]:
 
 def _corner(tile: str, /) -> Samples:
     """Lower left corner of a UDIM tile."""
-    return numpy.array(((int(tile) - 1001) % 10, (int(tile) - 1001) // 10) if tile else (0, 0), dtype=numpy.float64)
+    return numpy.array(getUdimCoordinates([tile])[0] if tile else (0.0, 0.0), dtype=numpy.float64)
 
 
 # --- [AUTHORING]

@@ -52,7 +52,7 @@ from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.textures.errors import TextureReason
 from rasm.textures.materialx.documents import data_library, read_document, resolved_filename, search_path
-from rasm.textures.materialx.networks import component_count
+from rasm.textures.materialx.networks import component_count, is_connected
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -221,7 +221,7 @@ def chart_outputs(document: Document, names: Collection[str] = (), /) -> Outcome
     scopes = (document, *(graph for graph in document.getNodeGraphs() if graph.getDocument() is document and graph.getNodeDef() is None))
 
     def is_shown(port: PortElement, /) -> bool:
-        return _connected(port) and component_count(port.getType()) > 0 and port.getType() not in {"boolean", "integer"}
+        return is_connected(port) and component_count(port.getType()) > 0 and port.getType() not in {"boolean", "integer"}
 
     def decoded(port: Input, /) -> Input:
         node = port.getConnectedNode()
@@ -400,10 +400,6 @@ def read_texture(path: Path, layer: str, width: int, encoding: str | None, targe
     return opened(path, decoded, straight=True)
 
 
-def _connected(port: PortElement, /) -> bool:
-    return bool(port.getNodeName() or port.getNodeGraphString() or port.getOutputString())
-
-
 def limited_octaves(nodes: Iterable[Node], context: GenContext, /) -> Outcome[None]:
     """Adds up the octaves of fractal noise one pixel evaluates, twice in noise of 2 or 4 lanes, against what one GPU command finishes in time.
 
@@ -413,7 +409,7 @@ def limited_octaves(nodes: Iterable[Node], context: GenContext, /) -> Outcome[No
 
     def counted(node: Node, port: Input, /) -> Outcome[tuple[int, str]]:
         place, held = f"{node.getActiveSourceUri()}:{node.getNamePath()}", option.of_optional(port.getInterfaceInput()).default_value(port)
-        if isinstance(count := held.getValue(), int) and not _connected(held):
+        if isinstance(count := held.getValue(), int) and not is_connected(held):
             return Ok((max(count, 0) * (2 - context.getTypeDesc(node.getType()).getSize() % 2), place))
         return Error(Fault.of(Reason.OUTSIDE, place, held.getNodeName() or held.getNodeGraphString() or held.getValueString(), member="a constant count of octaves"))
 
@@ -516,7 +512,7 @@ def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path,
     default = ports.get("default")
     if not files or default is None:
         return Ok(None)
-    if any(map(_connected, files.values())):
+    if any(map(is_connected, files.values())):
         return Error(Fault.of(Reason.OUTSIDE, place, member="static texture filenames"))
     if not any(file.getValueString() for file in files.values()):
         node.addInput("in", node.getType()).copyContentFrom(node.getActiveInput("default") or default)
@@ -526,13 +522,13 @@ def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path,
         return Ok(None)
     samplers = {name: ports[name] for name in ("uaddressmode", "vaddressmode", "filtertype", "layer") if name in ports}
     settings, width = {name: port.getValueString() for name, port in samplers.items()}, context.getTypeDesc(node.getType()).getSize()
-    if any(map(_connected, samplers.values())):
+    if any(map(is_connected, samplers.values())):
         return Error(Fault.of(Reason.OUTSIDE, place, member="static texture address and filter modes"))
     if settings.get("filtertype") == "cubic":
         return Error(Fault.of(Reason.OUTSIDE, place, "cubic", member="Metal texture filters"))
     if "constant" in {settings.get("uaddressmode"), settings.get("vaddressmode")}:
         colors = tuple(numpy.asarray(default.getValue(), dtype=numpy.float32).ravel())
-        if _connected(default) or not any(colors == (level,) * min(width, 3) + (1.0,) * max(width - 3, 0) for level in (0.0, 1.0)):
+        if is_connected(default) or not any(colors == (level,) * min(width, 3) + (1.0,) * max(width - 3, 0) for level in (0.0, 1.0)):
             return Error(Fault.of(Reason.OUTSIDE, place, default.getValueString(), member="opaque black or white Metal border"))
         samplers["default"] = default
     for name, port in samplers.items():
