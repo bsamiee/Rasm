@@ -83,7 +83,7 @@ public sealed class PlansTests {
     [Fact]
     public async Task ARefusedParentAttributeLeavesNoOrphanedChildDefinition() {
         using Point point = new(Point3d.Origin);
-        PlannedMember link = new PlannedMember.Instance("Bracket", Transform.Identity) { Attributes = [AttributeSteps.Decals(new DecalEdit.Remove(1u))] };
+        PlannedMember link = new PlannedMember.Instance("Bracket", Transform.Identity) { Attributes = [AttributeSteps.Decals(new DecalEdit.Remove(1))] };
         (Fin<RowChanges> outcome, string[] names) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from written in Plans.Reconcile(doc, [Block("Shelf", link), Block("Bracket", new PlannedMember.Shape(point))]).Try().Run().As()
             select (written, doc.InstanceDefinitions.Where(static row => !row.IsDeleted).Select(static row => row.Name).ToArray())));

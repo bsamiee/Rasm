@@ -92,9 +92,6 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
                 return unit;
             }))) with { Holds = style => style.IsFieldOverriden(field) == overridden };
 
-    public static Step<DimensionStyle> ClearAllFieldOverrides()
-        => Step.Write<DimensionStyle>(static style => IO.lift(style.ClearAllFieldOverrides)) with { Holds = static style => !style.HasFieldOverrides };
-
     public static Step<DimensionStyle> SetLettering(RhinoDoc doc, StyleMetrics metrics)
         => Step.Write<DimensionStyle>(staged =>
             (from advance in Advance(staged)
