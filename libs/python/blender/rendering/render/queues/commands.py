@@ -227,14 +227,14 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     @cached_property
     def preference(self) -> Preference[QueuePreferences]:
         """Queue preferences with a notice test after the fields."""
-        return Preference(self.key, QueuePreferences, items=(Button(self.test_notice),))
+        return Preference(key=self.key, form=QueuePreferences, items=(Button(self.test_notice),))
 
     # --- [REGISTRATION]
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers queue state, render sets, framing, output routing, and the renderer."""
-        return (self.sent, QUEUES, *self.sets.prerequisites, FrameSize.attachment, *FileOutputs.prerequisites, RENDERS)
+        return (self.sent, QUEUES, *self.sets.prerequisites, *FileOutputs.prerequisites, RENDERS)
 
     def declarations(self, addon: Addon) -> Outcome[Declarations]:
         """Registers commands and the queue observation started after each registration and file load."""

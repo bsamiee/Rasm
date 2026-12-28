@@ -35,7 +35,7 @@ from rasm.render.capture.files import consume_capture, rewrite_exr, save_canonic
 from rasm.render.capture.frames import CompletedRender, Consume, FrameCapture, picture_hash, source_file
 from rasm.render.capture.slots import active_slot, selected, shown_slot, slot_picture, slots_of
 from rasm.render.execution.render import private_scenes, rendering
-from rasm.render.files.written import native_files, node_files, Written
+from rasm.render.files.written import frame_files, Written
 from rasm.render.formats import EXR, OutputFormat
 from rasm.render.paths.templates import path_version
 from rasm.render.resolution.overscan import base_framing
@@ -247,9 +247,8 @@ class Renders:
 
     def finishes_animation(self, scene: bpy.types.Scene, /) -> Outcome[bool]:
         """Reports whether a file an animation writes needs a registered finisher."""
-        settings, rows = scene.render, tuple(finish for row in self.finishers for finish in row.rows)
-        native = native_files(scene, animation=True) if settings.save_output and not settings.is_movie_format else Ok(())
-        return combined(native, node_files(scene, self.addon.manifest.id, animation=True)).map(lambda own, routed: any(finish.accepts(file) for file in (*own, *routed) for finish in rows))
+        rows = tuple(finish for row in self.finishers for finish in row.rows)
+        return frame_files(scene, self.addon.manifest.id, animation=True).map(lambda files: any(finish.accepts(file) for file in files for finish in rows))
 
     def _finished(self, scene: bpy.types.Scene, files: tuple[Written, ...], /) -> Outcome[None]:
         return reduce(lambda done, row: done.bind(lambda _: row.windowed(scene, files, self.addon)), self.finishers, Ok(None))

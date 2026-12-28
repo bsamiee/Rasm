@@ -25,7 +25,7 @@ from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.iterables import reachable
 from rasm.render.execution.replay import engined, LayerPasses, PassSource, replaying, ScenePasses
-from rasm.render.files.written import movie_files, native_files, node_files, Written
+from rasm.render.files.written import frame_files, movie_files, Written
 from rasm.render.resolution.regions import Framing, RenderRegion
 from rasm.render.view_layers.selection import layer_of, rendered_layers
 
@@ -131,9 +131,8 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
     before: dict[str, tuple[int, ...] | None] = {}
 
     def expected() -> Outcome[tuple[Written, ...]]:
-        animation = span is not None
-        native = native_files(scene, animation=animation) if (settings.save_output and not settings.is_movie_format if animation else call.write is True) else Ok(())
-        return combined(native, node_files(scene, namespace, animation=animation)).map(lambda own, routed: tuple({file.path: file for file in (*own, *routed)}.values()))
+        found = frame_files(scene, namespace, animation=span is not None, own=call.write is True if span is None else None)
+        return found.map(lambda files: tuple({file.path: file for file in files}.values()))
 
     def begun() -> Outcome[None]:
         return expected().map(lambda wanted: before.update((file.path, _stamp(file.path)) for file in wanted))

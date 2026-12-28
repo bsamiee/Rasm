@@ -1,7 +1,7 @@
 """Pass file settings of each view layer, their presets and commands, and the handlers that keep the File Output nodes to them."""
 
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import functools
 from typing import Annotated, ClassVar, Final
 
@@ -40,6 +40,8 @@ from rasm.records.names import label
 from rasm.render.files.nodes import render_layer
 from rasm.render.files.passes import FileSocket, FileSplit, PASS_FILES, PassFiles, reconcile_passes, sources, VectorSpace
 from rasm.render.paths.templates import OutputPath, Outputs, ScenePaths
+from rasm.render.resolution.controls import FrameSize
+from rasm.render.resolution.overscan import add_overscan
 from rasm.render.view_layers.passes import CryptomatteKind, Derived, Family, LightSlot, lobe_group, named_entities, PassFlags, Recolor, Recoloring
 from rasm.render.view_layers.selection import colors, layer_listing, LAYER_TAG, LayerTag, rendered_layers, Role
 from rasm.render_jobs.outputs import Output
@@ -130,13 +132,26 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
             color=(color.r, color.g, color.b),
         )
 
-    def reconciled(self, scene: bpy.types.Scene, path: Outcome[OutputPath]) -> Outcome[bool]:
+    def reconciled(self, scene: bpy.types.Scene, path: Outcome[OutputPath], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Brings the files of every layer that renders to its settings."""
-        return reconcile_passes(scene, {layer.name: self.chosen(layer) for layer in rendered_layers(scene)}, path, self.addon.manifest.id)
+        return reconcile_passes(scene, {layer.name: self.chosen(layer) for layer in rendered_layers(scene)}, path, self.addon.manifest.id, scope=scope)
 
-    def placed(self, scene: bpy.types.Scene, path: OutputPath) -> Outcome[OutputPath]:
-        """Stores path as the scene's render path, then reconciles routing to it."""
-        return path.write(scene, namespace=self.addon.manifest.id).bind(lambda _: self.reconciled(scene, Ok(path))).map(lambda _: path)
+    def set_up(self, scene: bpy.types.Scene, path: OutputPath, /, *, scope: ExitStack | None = None) -> Outcome[None]:
+        """Gives a scene everything its settings state for a render: the overscan, the path, and the files of each layer. A button, a queue and the command line all render what this leaves.
+
+        A scope takes it back when it closes. The file of a queued job keeps it, with the frame the scene had before its overscan.
+
+        Returns:
+            Nothing, or the fault of the first part Blender refused.
+        """
+        return (
+            FrameSize.attachment
+            .read(self.addon, scene)
+            .bind(lambda held: add_overscan(scene, held.overscan, self.addon.manifest.id, scope=scope))
+            .bind(lambda _: path.write(scene, namespace=self.addon.manifest.id, scope=scope))
+            .bind(lambda _: self.reconciled(scene, Ok(path), scope=scope))
+            .map(lambda _: None)
+        )
 
     def refreshed(self, context: bpy.types.Context) -> Outcome[None]:
         """Reconciles every editable scene with stored layer routing, owned runtime scenes skipped."""
@@ -196,7 +211,7 @@ class FileOutputs(msgspec.Struct, frozen=True):
     """Controls for authoring view layer pass files and presets."""
 
     key: ClassVar[Identifier] = ROUTING.key
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (ROUTING, LAYER_TAG, ScenePaths.attachment)
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (ROUTING, LAYER_TAG, ScenePaths.attachment, FrameSize.attachment)
     presets: ClassVar[Preset[PassPreset]] = Preset(key=key, decoder=msgspec.json.Decoder(PassPreset))
     ownership: ClassVar[Ownership[bpy.types.CompositorNodeTree]] = PASS_FILES
     title: ClassVar[str] = label(key)

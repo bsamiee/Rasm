@@ -17,7 +17,6 @@ import msgspec
 
 from rasm.blend_files.session import BlendFile, save_blend
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import context_member, struct_at
 from rasm.datablocks.rna.writes import write
@@ -30,17 +29,18 @@ from rasm.records.transactions import unwrap
 from rasm.render.capture.frames import source_file
 from rasm.render.capture.results import RENDERS
 from rasm.render.execution.engines import samples
+from rasm.render.execution.render import render_scope, RenderCall
 from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
+from rasm.render.files.nodes import file_output_nodes
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.paths.images import frame_file, written_out
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.queues.plans import JobScope, Plan, PLAN_DECODER, ranged, reserved, scene_of
 from rasm.render.queues.progress import no_trailing, PrepareArguments, Refused
 from rasm.render.queues.queue import Dispatcher
-from rasm.render.resolution.controls import FrameSize
 from rasm.render.resolution.regions import Framing
 from rasm.render.view_layers.passes import PassFlags
-from rasm.render.view_layers.selection import layer_of, rendered_layers
+from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import Output
 from rasm.render_jobs.queues.files import QueueFiles, RunFile
 from rasm.render_jobs.queues.inventory import FixedCamera, Job, RenderQueue
@@ -102,32 +102,17 @@ def job_name(part: int, scope: JobScope, /) -> str:
 
 
 def hold_scope(held: ExitStack, scene: bpy.types.Scene, scope: JobScope, /) -> Outcome[None]:
-    """Gives a scene the values, camera, view layer and frames of a job until the scope unwinds."""
-
-    def filmed(_: object) -> Outcome[object]:
-        match scope.camera:
-            case FixedCamera(camera=name):
-                return write(scene, {"camera": IdName(name=name), **{f"timeline_markers[{index}].camera": None for index in range(len(scene.timeline_markers))}}, scope=held)
-            case _:
-                return Ok(None)
-
-    def layered(_: object) -> Outcome[object]:
-        name = scope.layer
-        return Ok(None) if name is None else layer_of(scene, name).bind(lambda _: accumulated(write(layer, {"use": layer.name == name}, scope=held) for layer in scene.view_layers))
-
-    def timed(_: object) -> Outcome[object]:
-        frames = scope.frames
-        return Ok(None) if frames is None else write(scene, {"frame_start": frames.start, "frame_end": frames.end, "frame_step": max(1, frames.step)}, scope=held)
-
-    values = Ok(None) if scope.values is None else scope.values.apply(scene, scope=held).outcome
-    return values.bind(filmed).bind(layered).bind(timed).map(lambda _: None)
+    """Has a scene hold what `render` would for the part a job renders, and the job's frames, until the scope unwinds."""
+    camera, frames = scope.camera.camera if isinstance(scope.camera, FixedCamera) else None, scope.frames
+    call = RenderCall(layers=None if scope.layer is None else (scope.layer,), camera=camera, values=() if scope.values is None else ((scene, scope.values),))
+    ready = held.enter_context(render_scope(scene, call))
+    timed = Ok(None) if frames is None else write(scene, {"frame_start": frames.start, "frame_end": frames.end, "frame_step": max(1, frames.step)}, scope=held)
+    return combined(ready, timed).map(lambda *_: None)
 
 
 def hold_paths(held: ExitStack, scene: bpy.types.Scene, source: Path | None, /) -> Outcome[None]:
     """Has a scene and the File Output nodes of its effects write where they do from the file it is in, as a job renders from another one, until the scope unwinds."""
-    trees = nested(effect.node_group for effect in scene.compositor_effects if effect.node_group is not None)
-    nodes = (node for tree in trees if tree.is_editable for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
-    routed = accumulated(write(node, {"directory": written_out(node.directory, source), "file_name": written_out(node.file_name, source)}, scope=held) for node in nodes)
+    routed = accumulated(write(node, {"directory": written_out(node.directory, source), "file_name": written_out(node.file_name, source)}, scope=held) for node in file_output_nodes(scene))
     return combined(write(scene.render, {"filepath": written_out(scene.render.filepath, source)}, scope=held), routed).map(lambda *_: None)
 
 
@@ -292,23 +277,13 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
                 )
             )
 
-        def located(active: bpy.types.ViewLayer) -> Outcome[tuple[Job, frozenset[str]]]:
-            with bpy.context.temp_override(view_layer=active):
-                return (
-                    FrameSize
-                    .grow(addon, scene)
-                    .bind(lambda _: ScenePaths.path(addon, scene, day=day, file=source))
-                    .bind(lambda path: dispatcher.routing.placed(scene, (path if scope.version is None else path.versioned(scope.version)).resolved))
-                    .bind(lambda placed: routed(placed, active))
-                )
+        def located(path: OutputPath) -> Outcome[tuple[Job, frozenset[str]]]:
+            placed = (path if scope.version is None else path.versioned(scope.version)).resolved
+            return dispatcher.routing.set_up(scene, placed).bind(lambda _: context_member(bpy.context, bpy.types.ViewLayer)).bind(partial(routed, placed))
 
-        with ExitStack() as held, bpy.context.temp_override(scene=scene):
-            return (
-                hold_scope(held, scene, scope)
-                .bind(lambda _: hold_paths(held, scene, source))
-                .bind(lambda _: layer_of(scene, scope.layer) if scope.layer is not None else context_member(bpy.context, bpy.types.ViewLayer))
-                .bind(located)
-            )
+        with ExitStack() as held:
+            ready = hold_scope(held, scene, scope).bind(lambda _: hold_paths(held, scene, source))
+            return ready.bind(lambda _: ScenePaths.path(addon, scene, day=day, file=source)).bind(located)
 
     return call_operator(bpy.ops.wm.open_mainfile, {"filepath": str(capture)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
 
