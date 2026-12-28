@@ -31,7 +31,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_shape_measur
 } simulation_shape_measure;
 
 typedef struct SUBJECT(form) simulation_shape {
-    uint32_t field ENTRY("fields", "Field that cuts a shape out of its box, as a picture, a stroke, a volume or a noise does. 0 fills the whole box");
+    uint32_t field FIELD("Field that cuts a shape out of its box, as a picture, a stroke, a volume or a noise does. 0 fills the whole box");
     field_lane lane MEANING("Lane of that field, as the fourth of a picture with an alpha");
     simulation_shape_measure measure;
     float radius PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Rounding of the box. Half the extent on every axis gives a ball");
