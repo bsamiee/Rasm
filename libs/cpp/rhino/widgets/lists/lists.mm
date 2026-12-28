@@ -27,7 +27,7 @@
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/interaction/solvers.hpp"
+#include "rhino/widgets/interaction/events.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/motion/motions.hpp"
 #include "rhino/widgets/motion/scalars.hpp"

@@ -26,9 +26,11 @@
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/picks.hpp"
 #include "rhino/widgets/interaction/constraints.hpp"
+#include "rhino/widgets/interaction/events.hpp"
+#include "rhino/widgets/interaction/getters.hpp"
 #include "rhino/widgets/interaction/monitors.hpp"
-#include "rhino/widgets/interaction/solvers.hpp"
-#include "rhino/widgets/interaction/transforms.hpp"
+#include "rhino/widgets/interaction/pointers.hpp"
+#include "rhino/widgets/interaction/steps.hpp"
 
 using data::outcomes::borrowed;
 

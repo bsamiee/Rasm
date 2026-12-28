@@ -1,3 +1,5 @@
+#include "magnets.hpp"
+
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -14,6 +16,9 @@
 #include <utility>
 #include <vector>
 
+#include "drags.hpp"
+#include "holds.hpp"
+#include "inversions.hpp"
 #include "rhino/identities.h"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
@@ -25,7 +30,7 @@
 #include "rhino/widgets/primitives/rulers.hpp"
 #include "rhino/widgets/text/formats.hpp"
 #include "rhino/widgets/text/lettering.hpp"
-#include "solvers.hpp"
+#include "steps.hpp"
 
 namespace rhino::widgets {
 

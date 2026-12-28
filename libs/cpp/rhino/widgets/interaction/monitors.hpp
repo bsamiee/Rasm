@@ -7,9 +7,9 @@
 #include <functional>
 #include <memory>
 
+#include "holds.hpp"
 #include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
-#include "solvers.hpp"
 
 namespace rhino::widgets {
 

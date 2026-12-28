@@ -39,8 +39,13 @@
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/views.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/interaction/solvers.hpp"
-#include "rhino/widgets/interaction/transforms.hpp"
+#include "rhino/widgets/interaction/captures.hpp"
+#include "rhino/widgets/interaction/drags.hpp"
+#include "rhino/widgets/interaction/events.hpp"
+#include "rhino/widgets/interaction/getters.hpp"
+#include "rhino/widgets/interaction/holds.hpp"
+#include "rhino/widgets/interaction/pointers.hpp"
+#include "rhino/widgets/interaction/steps.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
 #include "rhino/widgets/lists/lists.hpp"
@@ -602,17 +607,7 @@ auto run(
     event.contact = contact.or_else([&] {
         return view.transform([&](const CRhinoViewport& current) {
             const auto observation = pointer_contact(current);
-            return rhino_display_contact{
-                .hold = 0U,
-                .initiating_part = held.row().id,
-                .editing_part = held.row().id,
-                .captured_definition = held.defined,
-                .definition = held.defined,
-                .origin = observation,
-                .sampled = observation,
-                .part = held.index,
-                .reserved = 0U
-            };
+            return rhino_display_contact{.hold = 0U, .definition = held.defined, .origin = observation, .sampled = observation, .part = held.index, .reserved = 0U};
         });
     });
     const auto origin = view.transform(serial_of);
@@ -923,17 +918,7 @@ auto handle_mouse_down(
                                                     part.secondary.first,
                                                     hit->point(),
                                                     now,
-                                                    rhino_display_contact{
-                                                        .hold = 0U,
-                                                        .initiating_part = part.id,
-                                                        .editing_part = part.id,
-                                                        .captured_definition = held.defined,
-                                                        .definition = held.defined,
-                                                        .origin = observed,
-                                                        .sampled = observed,
-                                                        .part = target.part,
-                                                        .reserved = 0U
-                                                    });
+                                                    rhino_display_contact{.hold = 0U, .definition = held.defined, .origin = observed, .sampled = observed, .part = target.part, .reserved = 0U});
         };
         const auto primary = [&] {
             auto fields = overlay.fields(target, pointer.viewport);

@@ -22,6 +22,9 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "getters.hpp"
+#include "inversions.hpp"
+#include "pointers.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -35,8 +38,7 @@
 #include "rhino/widgets/motion/motions.hpp"
 #include "rhino/widgets/motion/rails.hpp"
 #include "rhino/widgets/motion/scalars.hpp"
-#include "solvers.hpp"
-#include "transforms.hpp"
+#include "steps.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::Overloaded;

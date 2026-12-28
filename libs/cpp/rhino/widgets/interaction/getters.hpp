@@ -1,97 +1,28 @@
 #pragma once
 
-#import <AppKit/NSEvent.h>
 #include <boost/scope/scope_exit.hpp>
-#include <boost/scope/unique_resource.hpp>
-#include <dispatch/dispatch.h>
 
 #include <array>
 #include <concepts>
 #include <cstdint>
 #include <expected>
-#include <flat_set>
 #include <functional>
 #include <memory>
 #include <optional>
-#include <span>
 #include <type_traits>
 #include <utility>
 
+#include "captures.hpp"
 #include "constraints.hpp"
+#include "holds.hpp"
+#include "pointers.hpp"
 #include "rhino/errors.hpp"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 
 namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [POINTERS]
-
-enum class Snap_source : std::uint8_t { geometry, added_point, construction_point, inference };
-
-struct Snap_mark {
-    ON_3dPoint point;
-    CRhinoAppSettings::osnap_mode mode;
-    Snap_source source{Snap_source::geometry};
-
-    static auto observed(const CRhinoSnapEvent& event) -> bool {
-        return event.m_snap_mode != CRhinoAppSettings::os_none || event.m_bInferred || event.m_bConstructionPointSnap || event.m_snap_point_index >= 0;
-    }
-
-    auto operator==(const Snap_mark&) const -> bool = default;
-};
-
-struct Pointer {
-    ON_3dPoint point;
-    ON_Line ray{};
-    ON_2dPoint screen{};
-    std::optional<Snap_mark> snap{};
-    std::optional<double> typed{};
-    std::optional<double> pressure{};
-    std::optional<ON_2dPoint> device{};
-    std::optional<double> dpi{};
-    Clock::time_point at;
-    std::uint32_t modifiers{};
-
-    auto same_input(const Pointer& other) const -> bool {
-        return point == other.point && screen == other.screen && ray == other.ray && snap == other.snap && typed == other.typed && pressure == other.pressure && device == other.device
-               && dpi == other.dpi && modifiers == other.modifiers;
-    }
-};
-
-// --- [LOWERING]
-
-struct Authority;
-struct Edit_sample;
-
-struct Cancel_source {
-    auto operator()(dispatch_source_t source) const noexcept -> void { dispatch_source_cancel(source); }
-};
-
-class Lowering {
-public:
-    Lowering(const std::shared_ptr<List>& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part);
-
-    Lowering(Lowering&&) noexcept = default;
-    auto operator=(Lowering&&) -> Lowering& = delete;
-    ~Lowering();
-
-    auto components() const noexcept [[clang::lifetimebound]] -> const std::flat_set<std::uint32_t>&;
-
-    auto mark(Clock::time_point at, const Edit_sample& sample, const std::shared_ptr<Authority>& authority) -> void;
-
-    auto stop() noexcept -> void;
-
-private:
-    struct Loop;
-    std::shared_ptr<Loop> loop_;
-    boost::scope::unique_resource<dispatch_source_t, Cancel_source> source_;
-};
-
-// --- [GETTERS]
 
 struct Pane {
     double value;
@@ -114,13 +45,6 @@ struct Drag_result {
     std::optional<CRhinoView&> view{};
     std::optional<ON_Xform> last_transform{};
     unsigned int viewport{};
-};
-
-struct Unbind_getter {
-    std::shared_ptr<Authority> authority;
-    std::reference_wrapper<CRhinoGet> getter;
-
-    auto operator()() const noexcept -> void;
 };
 
 class Defined_drag;
@@ -212,27 +136,6 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto format_of(const List& list [[clang::lifetimebound]], std::uint32_t component) -> const rhino_format&;
-
-auto stepped_component(const List& list, std::uint32_t part) -> std::optional<std::uint32_t>;
-
-// --- [POINTERS]
-
-auto modifiers() -> std::uint32_t;
-
-auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, Clock::time_point now, std::optional<const CRhinoGetPoint&> getter = std::nullopt) -> Pointer;
-
-auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, Clock::time_point now, std::optional<const ON_2iPoint&> window = std::nullopt)
-    -> std::expected<Pointer, values::Rhino_error>;
-
-auto pointer_over(const CRhinoViewport& viewport, NSEvent* event, Clock::time_point now) -> std::expected<Pointer, values::Rhino_error>;
-
-auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional<ON_Line> ray = std::nullopt) -> std::optional<CRhinoPickContext>;
-
-auto past_grip_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewport, const Pointer& pointer) -> bool;
-
-// --- [GETTERS]
-
 template <typename Step>
     requires std::invocable<Step&>
 auto first_answer(Step step) -> std::invoke_result_t<Step&>::value_type {
@@ -242,15 +145,5 @@ auto first_answer(Step step) -> std::invoke_result_t<Step&>::value_type {
     }
     return *std::move(answer);
 }
-
-auto gizmo(Scene& state, std::shared_ptr<List> list, const CRhinoDoc& document, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
-
-auto drag(Scene& state,
-    const std::shared_ptr<List>& list,
-    std::uint32_t part,
-    const CRhinoDoc& document,
-    const CRhinoMouseEventArgs& mouse,
-    Clock::time_point now,
-    const std::shared_ptr<Authority>& authority = {}) -> std::optional<CRhinoCommand::result>;
 
 }

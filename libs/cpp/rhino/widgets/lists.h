@@ -934,9 +934,6 @@ typedef struct rhino_display_pointer {
 
 typedef struct rhino_display_contact {
     uint64_t hold;
-    uint64_t initiating_part;
-    uint64_t editing_part;
-    uint64_t captured_definition;
     uint64_t definition;
     rhino_display_pointer origin;
     rhino_display_pointer sampled;

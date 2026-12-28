@@ -20,6 +20,8 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
+#include "holds.hpp"
+#include "pointers.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
@@ -31,8 +33,7 @@
 #include "rhino/widgets/motion/motions.hpp"
 #include "rhino/widgets/motion/scalars.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
-#include "solvers.hpp"
-#include "transforms.hpp"
+#include "steps.hpp"
 
 using data::outcomes::borrowed;
 

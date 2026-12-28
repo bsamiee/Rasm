@@ -33,9 +33,10 @@
 #include "rhino/viewport/views.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/insets/digests.hpp"
+#include "rhino/widgets/interaction/events.hpp"
+#include "rhino/widgets/interaction/holds.hpp"
 #include "rhino/widgets/interaction/monitors.hpp"
-#include "rhino/widgets/interaction/solvers.hpp"
-#include "rhino/widgets/interaction/transforms.hpp"
+#include "rhino/widgets/interaction/pointers.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
 #include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
@@ -239,19 +240,9 @@ auto point_in(const Overlay& owner, const CRhinoViewport& viewport, std::optiona
     const auto observed = [](const std::shared_ptr<List>& list) static { return magic_enum::enum_flags_test(list->rows->presence, rhino_presence_flags_observe); };
     const auto report = [&](const std::shared_ptr<List>& list) {
         const auto part = list->interaction.hover_viewport == viewport.RuntimeSerialNumber() ? list->interaction.hovered : std::nullopt;
-        const auto id = part.transform([&](std::uint32_t index) { return list->rows->parts[index].id; }).value_or(0U);
         auto event = Event::in(rhino_display_event_kind_hovered, viewport);
-        event.contact = rhino_display_contact{
-            .hold = 0U,
-            .initiating_part = id,
-            .editing_part = id,
-            .captured_definition = list->defined,
-            .definition = list->defined,
-            .origin = sampled,
-            .sampled = sampled,
-            .part = part.value_or(std::numeric_limits<std::uint32_t>::max()),
-            .reserved = 0U
-        };
+        event.contact =
+            rhino_display_contact{.hold = 0U, .definition = list->defined, .origin = sampled, .sampled = sampled, .part = part.value_or(std::numeric_limits<std::uint32_t>::max()), .reserved = 0U};
         notify(*list, event);
     };
     std::ranges::for_each(owner.lists() | std::views::filter(observed), report);
