@@ -44,10 +44,8 @@ from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.images import read_image
 from rasm.image_data.settings import ImageSettings
 from rasm.lighting_design.references.photographs import fitted_lighting
-from rasm.lighting_design.references.presets import DISTRIBUTIONS, GELS, read_setup, REFERENCES
-from rasm.lighting_design.references.setups import ReferenceLighting
-from rasm.lighting_design.rigs.placement import Rig
-from rasm.lighting_design.rigs.presets import Matched, RIGS
+from rasm.lighting_design.references.setups import DISTRIBUTIONS, GELS, read_setup, ReferenceLighting, REFERENCES
+from rasm.lighting_design.rigs.placement import Matched, Rig, RIGS
 from rasm.lights.placement import match_rig, place_rig, remove_rig, RIG_EMPTY, rig_frame, RIG_OWNERSHIPS, RigAxes, RigFocus, StandingRig
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied
@@ -253,12 +251,9 @@ def refresh_rig(rig: IdReference[bpy.types.Object], addon: Addon) -> Outcome[Opt
 
 def change_rig(addon: Addon, context: bpy.types.Context, change: Callable[[bpy.types.Object, RigSetup, RigState], Outcome[RigState]]) -> Outcome[Finished]:
     """Writes the state a change derives from the resolved rig's setup and state."""
-    return (
-        context_member(context, bpy.types.ViewLayer)
-        .bind(lambda layer: active_rig(layer, addon))
-        .bind(lambda rig: combined(RIG_SETTINGS.read(addon, rig), rig_state(addon, rig)).bind(partial(change, rig)).bind(lambda state: rig_store(addon).write(rig, state)))
-        .map(lambda _: Finished())
-    )
+    found = context_member(context, bpy.types.ViewLayer).bind(lambda layer: active_rig(layer, addon))
+    changed = found.bind(lambda rig: combined(RIG_SETTINGS.read(addon, rig), rig_state(addon, rig)).bind(partial(change, rig)).bind(lambda state: rig_store(addon).write(rig, state)))
+    return changed.map(lambda _: Finished())
 
 
 def write_reference(addon: Addon, context: bpy.types.Context, lighting: Callable[[RigSetup, RigState], Outcome[ReferenceLighting]]) -> Outcome[Finished]:
@@ -288,11 +283,8 @@ def write_reference(addon: Addon, context: bpy.types.Context, lighting: Callable
 
 def read_photograph(image: bpy.types.Image | None, lamps: int) -> Outcome[ReferenceLighting]:
     """Finds the setup with the light of the picture a rig reads."""
-    return (
-        present("Rig", "reference image", image)
-        .bind(lambda held: read_image(held, PyOpenColorIO.GetCurrentConfig(), working=REC709_SCENE))
-        .bind(lambda file: fitted_lighting(file.rgba(), lamps=lamps))
-    )
+    read = present("Rig", "reference image", image).bind(lambda held: read_image(held, PyOpenColorIO.GetCurrentConfig(), working=REC709_SCENE))
+    return read.bind(lambda file: fitted_lighting(file.rgba(), lamps=lamps))
 
 
 def active_reference(addon: Addon, context: bpy.types.Context) -> Outcome[ReferenceLighting]:
@@ -336,17 +328,12 @@ def rig_arrange(call: Call) -> Outcome[Finished]:
 @Operator.of()
 def rig_remove(call: Call) -> Outcome[Finished]:
     """Removes the resolved rig's lights, empty, and collection."""
-    return (
-        combined(
-            context_member(call.context, bpy.types.ViewLayer)
-            .bind(lambda layer: active_rig(layer, call.addon))
-            .filter_with(lambda rig: RIG_EMPTY.tag(call.addon.manifest.id, rig).is_some(), lambda rig: Fault.of(Reason.ABSENT, rig, member=RIG_EMPTY.key)),
-            context_member(call.context, bpy.types.Scene),
-        )
-        .bind(lambda rig, scene: remove_rig(scene, namespace=call.addon.manifest.id, center=rig))
-        .bind(lambda count: REFERENCE_IMAGE.remove(call.addon.manifest.id, unused=True).map(lambda purged: count + purged))
-        .map(lambda count: Finished(reports=(("INFO", f"Removed {count} rig data-blocks"),)))
-    )
+    namespace = call.addon.manifest.id
+    found = context_member(call.context, bpy.types.ViewLayer).bind(lambda layer: active_rig(layer, call.addon))
+    owned = found.filter_with(lambda rig: RIG_EMPTY.tag(namespace, rig).is_some(), lambda rig: Fault.of(Reason.ABSENT, rig, member=RIG_EMPTY.key))
+    removed = combined(owned, context_member(call.context, bpy.types.Scene)).bind(lambda rig, scene: remove_rig(scene, namespace=namespace, center=rig))
+    purged = removed.bind(lambda count: REFERENCE_IMAGE.remove(namespace, unused=True).map(lambda more: count + more))
+    return purged.map(lambda count: Finished(reports=(("INFO", f"Removed {count} rig data-blocks"),)))
 
 
 @Operator.of(ReferencePhotograph, invoke=Popup.properties())
