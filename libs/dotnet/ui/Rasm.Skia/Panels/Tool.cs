@@ -5,6 +5,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
@@ -110,7 +111,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
         private Snapshot<TState> State => Owner.State;
         private Option<TState> Target => State.Targets.Head;
         private CultureInfo Culture => Context.Format.Culture;
-        private Search Filter { get; } = Owner.Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything);
+        private Search Filter { get; } = Search.Everything.With(Owner.Query);
 
         internal View Panel() {
             Seq<(bool Divides, View View)> lines = Arranged.Lines.Choose(parts => Line(parts).Map(view => (Divides: parts.ForAll(PanelPart.Divider.Equals), view))).Strict();
@@ -187,9 +188,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
                 Key = Tool.SearchField,
                 Kind = ControlKind.Search,
                 Placeholder = Tool.Search.Prompt,
-                Clears = true,
                 Collapses = collapses,
-                PreserveOnBlur = true,
                 Closed = from state in Target from close in Tool.Search.Closed select close(state),
                 Submitted = (from state in Target from submit in Tool.Search.Submitted select (Func<string, IO<Unit>>)(words => submit(state, query, words)))
                     || Owner.Declared.SearchArrangement.Filter(static results => results is Arrangement.Gallery).Map<Func<string, IO<Unit>>>(results => First(results)),

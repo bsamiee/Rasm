@@ -61,7 +61,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
                 Name = Readout.Words.Write(culture, "Search"),
                 Format = State.Format,
             }) : None;
-        Search filter = query.Bind(static held => held.Value).Map(static text => Search.Of(text)).IfNone(Filter);
+        Search filter = query.IsSome ? Search.Everything.With(query) : Filter;
         Drawing drawing = new(this, context, layout, saved, columns, filter);
         Seq<(Group<TState> Group, Key Key)> groups = Groups.Map((group, index) => (Group: group, Key: group.Key.IfNone(() => new Key.Position((uint)index))))
             .Filter(held => Shown(held.Group)).Strict();

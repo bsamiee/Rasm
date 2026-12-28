@@ -37,16 +37,11 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
 
     public override View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
-        Search query = Query.Bind(static held => held.Value).Map(Search.Of).IfNone(Search.Everything);
+        Search asked = Find.With(Query);
         Seq<Exhibit> matching = Exhibits.Distinct(static exhibit => exhibit.Key)
-            .Map(exhibit => exhibit with { Item = exhibit.Item.In(culture) })
-            .Filter(exhibit => Find.Matches(exhibit.Item, culture) && query.Matches(exhibit.Item, culture)).Strict();
+            .Map(exhibit => exhibit with { Item = exhibit.Item.In(culture) }).Filter(exhibit => asked.Matches(exhibit.Item, culture)).Strict();
         bool offersMatrix = !Tiers.IsEmpty && !States.IsEmpty;
-        Option<View> content = matching.IsEmpty ? None : Selected.Map(Selection) || (offersMatrix ? Some(Matrix(matching)) : None);
-        return Query.Map(bound => new Flex(PhysicalAxis.Vertical, [
-            new TextField(bound) { Key = Slots.Search, Kind = ControlKind.Search, Clears = true, PreserveOnBlur = true },
-            .. content.ToSeq(),
-        ]) { Gap = Gap.Row }.Grown()).IfNone(() => content.IfNone(Empty));
+        return Query.Above((matching.IsEmpty ? Query.Unfound(culture) : Selected.Map(Selection) || (offersMatrix ? Some(Matrix(matching)) : None)).IfNone(Empty));
 
         View Selection(Bound<Key> selected) {
             HashSet<Key> offered = toHashSet(matching.Map(static exhibit => exhibit.Key));
@@ -98,7 +93,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                     ]) { Align = UnitPoint.Center }] : []);
 
             Text Label(string value, StyleRole style, TypeRole type)
-                => new(query.Marked(value, Find.Marked(value, culture), [], culture)) { Role = type, MaxLines = 1, Style = new(style) };
+                => new(asked.Marked(value, culture)) { Role = type, MaxLines = 1, Style = new(style) };
 
             Grid Row(Key key, int row, ElementStyle style, Seq<View> cells, Option<string> label = default)
                 => new(tracks, [cells]) {

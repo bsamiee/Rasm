@@ -99,6 +99,7 @@
     "Warning": "تحذير",
     "Informational": "معلومات",
     "Verbose": "تفصيلي",
+    "Log": "سجل الأحداث",
     "Log.Repeated": "{count, plural, zero {لم يُسجَّل} one {سُجِّل مرة واحدة} two {سُجِّل مرتين} few {سُجِّل \u2068{count, number, integer}\u2069 مرات} many {سُجِّل \u2068{count, number, integer}\u2069 مرة} other {سُجِّل \u2068{count, number, integer}\u2069 مرة}}",
     "Log.LevelCount": "\u2068{level}\u2069، {count, plural, zero {لا توجد إدخالات} one {إدخال واحد} two {إدخالان} few {\u2068{count, number, integer}\u2069 إدخالات} many {\u2068{count, number, integer}\u2069 إدخالًا} other {\u2068{count, number, integer}\u2069 إدخال}}",
     "Chart.Points": "{count, plural, zero {لا توجد نقاط بيانات} one {نقطة بيانات واحدة} two {نقطتا بيانات} few {\u2068{count, number, integer}\u2069 نقاط بيانات} many {\u2068{count, number, integer}\u2069 نقطة بيانات} other {\u2068{count, number, integer}\u2069 نقطة بيانات}}",

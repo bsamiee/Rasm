@@ -197,22 +197,21 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
             View face = picked is [var only] ? Choices<T>.Drawn(only)
                 : summary.Map<View>(static text => new Text(text) { Role = TypeRole.Body, MaxLines = 1 })
                     .IfNone(() => held.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder });
-            View trigger = new Flex(PhysicalAxis.Horizontal, face.Stretched(PhysicalAxis.Horizontal),
-                new Layers { Style = new(StyleRole.Chevron) { States = [StyleState.Chosen] } }) {
+            return new FieldFrame(held, face.Stretched(PhysicalAxis.Horizontal)) {
                 Key = new Key.Named(nameof(Menu)).Under(held.Key),
-                Align = UnitPoint.Leading,
-                Style = new(StyleRole.Button) { States = held.Settable ? [] : [StyleState.Disabled] },
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-                Accessibility = new() { Role = AccessibilityRole.PopUpButton, Label = held.Name, Help = held.Help, Value = summary },
-            };
-            return !held.Settable ? trigger : new Opening(trigger, () => Query.Map<View>(query => new Fitted(Popup(Find, unitIO),
-                new Flex(PhysicalAxis.Vertical, new TextField(query) { Kind = ControlKind.Search },
-                    Popup(query.Value.Map(Search.Of).Filter(static search => !search.Terms.IsEmpty).IfNone(Find), query.Write(EditPhase.Commit, ""))) { Gap = Gap.Row }) { Along = PhysicalAxis.Vertical })
-                .IfNone(() => Popup(Find, unitIO)));
+                Role = StyleRole.Button,
+                States = held.Settable ? [] : [StyleState.Disabled],
+                Opens = new FieldList(() => Query.IsNone ? Popup(None) : new Fitted(Popup(None), Popup(Query)) { Along = PhysicalAxis.Vertical }),
+                Accessibility = new() { Role = AccessibilityRole.PopUpButton, Value = summary },
+            }.Drawn(culture);
         }
 
-        View Popup(Search find, IO<Unit> after)
-            => Value is Bound<T> one ? choices.Picking(find, one.Value, value => one.Write(EditPhase.Commit, value) >> after) : Changing(new Arrangement.List(), find);
+        CollectionView<T> Popup(Option<Bound<string>> query) {
+            Search find = Search.Everything.With(query).Terms.IsEmpty ? Find : Search.Everything;
+            return (Value is Bound<T> one
+                ? choices.Picking(find, one.Value, value => one.Write(EditPhase.Commit, value) >> query.Map(static asked => asked.Write(EditPhase.Commit, "")).IfNone(unitIO))
+                : Changing(new Arrangement.List(), find)) with { Query = query };
+        }
 
         View Typed()
             => Value switch {

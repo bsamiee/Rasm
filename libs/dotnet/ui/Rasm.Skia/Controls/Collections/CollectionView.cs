@@ -29,7 +29,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     [Description("Items still on their way, none, or an error, shown where the items stand")]
     public Option<Content<Seq<T>>> Arrival { get; init; }
     [Description("Height to expect of an item before it is drawn")]
-    public Option<Func<Key, float>> Estimate { get; init; }
+    public Option<Func<T, float>> Estimate { get; init; }
 
     // --- [FINDING]
 
@@ -254,7 +254,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         HashSet<Key> ends = toHashSet(rows.Sections.Choose(static section => section.Rows.Last).Map(static row => row.Key));
         return Lined(rows.Sections.Map(static section => (section, section.Rows.Map(static row => row.Key))), culture,
             key => rows.ByKey.Find(key).Map(entry => draw(entry.Row, ends.Contains(key))),
-            key => rows.ByKey.Find(key).Map(entry => Estimate.Map(read => read(key)).IfNone(() => estimate(entry.Row, ends.Contains(key)))), fallback);
+            key => rows.ByKey.Find(key).Map(entry => Estimate.Map(read => read(entry.Row.Item.Item)).IfNone(() => estimate(entry.Row, ends.Contains(key)))), fallback);
     }
 
     internal View.List Lined(Seq<(CollectionSection<T> Section, Seq<Key> Lines)> sections, CultureInfo culture,
