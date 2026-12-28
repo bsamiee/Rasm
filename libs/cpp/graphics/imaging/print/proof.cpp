@@ -383,7 +383,8 @@ auto threshold_tiles(Plan& plan, const Shop& shop) -> Resource {
     return plan.prepared(imaging_print_role_thresholds, content, [&](Plan& made) {
         const auto thresholds = made.result(imaging_print_role_thresholds, content);
         const auto mark = made.supplied(imaging_print_role_mark, plane(scheduling_format_any, 1U, 1U));
-        std::ranges::for_each(std::views::indices(shop.proof.process.count), [&](std::uint32_t index) { screen_tile(made, shop, index, thresholds, mark); });
+        const auto screened = [&](std::uint32_t index) { return index == 0U || shop.plates[index].screen.ruling > 0.0F; };
+        std::ranges::for_each(std::views::indices(shop.proof.process.count) | std::views::filter(screened), [&](std::uint32_t index) { screen_tile(made, shop, index, thresholds, mark); });
         return thresholds;
     });
 }
