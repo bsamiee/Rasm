@@ -36,21 +36,20 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
         CultureInfo culture = context.Format.Culture;
         Columns columns = Fitted(context).IfNone(() => Filled(context));
         ElementStyle spacing = ElementStyle.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength(columns.Gap))] });
-        Seq<(Option<View> Heading, Seq<Band> Bands)> sections = Rows.Sections.Map(section => (
-            section.Name.Map(name => CollectionRows<T>.Heading(name, section.Rows[0].Key, section.Rows.Count, culture)),
+        Seq<(CollectionSection<T> Section, Seq<Band> Bands)> sections = Rows.Sections.Map(section => (section,
             Collection.Proportion.Map(proportion => Justified(section.Rows, proportion, columns, context.Width)).IfNone(() => Gridded(section.Rows, columns)))).Strict();
         Seq<Band> bands = sections.Bind(static section => section.Bands).Strict();
         HashMap<Key, Band> byKey = Keyed.Index(bands.Map(static band => (band.Key, band)));
         Lazy<HashMap<Key, Key>> entries = new(() => Keyed.Index(bands.Bind(static band => band.Cells.Map(placed => (placed.Cell.Row.Key, band.Key)))));
-        bool spatial = Collection.Span.IsSome && Collection.Proportion.IsNone && sections.Count is 1;
+        bool spatial = Collection.Span.IsSome && Collection.Proportion.IsNone && sections.Count is 1 && !bands.IsEmpty;
         Interaction.Choose choose = Collection.Chooser(Rows) with { Entry = key => entries.Value.Find(key).IfNone(key) };
         AccessibilityProperties speech = Collection.CollectionSpeech(choose, spatial ? AccessibilityRole.Grid : AccessibilityRole.List, PhysicalAxis.Vertical);
-        return choose.Drawn(member => new View.Scroll(PhysicalAxis.Vertical, CollectionRows<T>.Lined(
-            sections.Map(static section => (section.Heading, section.Bands.Map(static band => band.Key))), Collection.Addition(culture),
+        return choose.Drawn(member => new View.Scroll(PhysicalAxis.Vertical, Collection.Lined(
+            sections.Map(static section => (section.Section, section.Bands.Map(static band => band.Key))), culture,
             key => byKey.Find(key).Map<View>(band => new View.Grid(band.Tracks, band.Cells.Map(placed => member(Carded(placed.Cell, placed.Size, band.Fixed, columns.Captioned, spatial, culture), placed.Cell.Row.Key))) {
                 Style = spacing,
                 Align = UnitPoint.Center,
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                Width = Sizing.Fill,
             }),
             key => byKey.Find(key).Map(static band => band.Height), context.Theme.Control) with {
             Anchor = Selection.Of(Collection.Chosen).Lead.Bind(lead => entries.Value.Find(lead)),
@@ -151,7 +150,7 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
     // --- [CELLS]
 
     private View Carded(Placed cell, SKSize size, bool isFixed, bool captioned, bool spatial, CultureInfo culture) {
-        View card = new Card<T>(Collection, Rows, cell.Row, Rows.ByKey[cell.Row.Key].Index) {
+        View card = new Card<T>(Collection, Rows, cell.Row) {
             BoxSizing = new BoxSizing(Sizing.Fill, isFixed ? new Sizing.Fixed(new StyleLength(size.Height)) : Sizing.Content) {
                 Aspect = isFixed ? None : Factor.Validated(size.Width / size.Height).ToOption(),
                 Span = cell.Span,

@@ -132,7 +132,7 @@ public sealed class CollectionViewTests(RasterFixture ui) {
         (Key wall, Key brick) = (new Key.Named("wall"), new Key.Named("brick"));
         Atom<Seq<Key>> carried = Atom(Seq<Key>());
         CollectionView<Key> parts = new(Bound.ReadOnly(RasterFixture.Pane, "Parts", Seq(wall)), static key => new Item<Key>(key.Identifier), identity) {
-            Arrangement = tabled ? new Arrangement.Table() : new Arrangement.Outline(),
+            Arrangement = tabled ? new Arrangement.Table() : new Arrangement.List(),
             Columns = Some(Seq(new Column<Key>(new Key.Named("name"), "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) })),
             Children = Some<Func<Key, Seq<Key>>>(key => key == wall ? [brick] : []),
             Open = Some(Bound.ReadOnly(new Key.Named("open"), "Open", HashSet(wall))),

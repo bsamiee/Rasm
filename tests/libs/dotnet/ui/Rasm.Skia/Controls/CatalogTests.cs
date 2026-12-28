@@ -69,7 +69,7 @@ public sealed class CatalogTests(RasterFixture raster) {
             new ComparisonMode.SideBySide(), new ComparisonMode.Wipe(Held(nameof(ComparisonMode.Wipe), Fraction.Half)), new ComparisonMode.Difference(), new ComparisonMode.Slices(),
         ];
         Seq<Arrangement> arrangements = [
-            new Arrangement.List(), new Arrangement.Outline(), new Arrangement.Gallery(), new Arrangement.Icons(), new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs(),
+            new Arrangement.List(), new Arrangement.Gallery(), new Arrangement.Icons(), new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs(),
             new Arrangement.Frames(), new Arrangement.Sheets(SKMatrix.Identity, new StyleLength { Controls = 1f }, Factor.Unit, Limits.Open) { Callout = Side.Trailing },
         ];
         return [

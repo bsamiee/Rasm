@@ -80,7 +80,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
                 (true, _) => pinned.IsEmpty ? query.Unfound(culture).ToSeq() : [],
                 (false, Arrangement.Line) => Seq<View>(Evenly(sections.Map(static held => held.Section), Gap.Group)),
                 (false, Arrangement.Tabs) => layout.Map<View>(held => Tabbed(held, sections)).ToSeq() + (layout.IsSome ? [] : sections.Map(static held => held.Section)),
-                (false, Arrangement.Form or Arrangement.Icons or Arrangement.List or Arrangement.Outline or Arrangement.Table
+                (false, Arrangement.Form or Arrangement.Icons or Arrangement.List or Arrangement.Table
                     or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets or Arrangement.Sentence) => sections.Map(static held => held.Section),
             },
         ]) {
@@ -196,7 +196,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
                 Arrangement.Sentence sentence => Noted(new Sentence<TState>(group, sentence, State, lines.Map(static line => (line.Index, line.Face))), lines),
                 Arrangement.Frames => Noted(Framed(lines), lines),
                 Arrangement.Line when group.Arrangement.IsSome => Evenly(lines.Map(line => (View)new Flex(PhysicalAxis.Vertical, Cells([line]).Flatten())), Gap.Row),
-                Arrangement.Form or Arrangement.Line or Arrangement.Icons or Arrangement.List or Arrangement.Outline
+                Arrangement.Form or Arrangement.Line or Arrangement.Icons or Arrangement.List
                     or Arrangement.Table or Arrangement.Sheets or Arrangement.Gallery or Arrangement.Tabs
                     => lines.Exists(static line => line.Row.Arrangement.Exists(static layout => layout is Arrangement.Frames)) ? Noted(Framed(lines), lines)
                         : lines.Exists(static line => line.Row.Samples.IsSome) ? new Grid(Columns, Cells(lines)).Stretched(PhysicalAxis.Horizontal)

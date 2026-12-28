@@ -2,6 +2,7 @@ using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
@@ -29,7 +30,7 @@ public sealed record Breadcrumbs(Seq<Destination> Path, Func<Key, IO<Unit>> Pres
     }
 
     private Flex Pressing(Destination crumb)
-        => Tabs.Faced(crumb.Face) with {
+        => crumb.Face.Lined(TypeRole.Label, sectioned: true) with {
             Behavior = Behavior.None with { Interaction = crumb.Enabled ? Some<Interaction>(new Interaction.Press(_ => Pressed(crumb.Key))) : None },
         };
 

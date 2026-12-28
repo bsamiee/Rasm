@@ -85,12 +85,7 @@ internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func
     // --- [FACES]
 
     internal static View Drawn(Item<T> item) {
-        View face = item.Picture.Map(static picture => LivePicture.Pictured(picture)).IfNone(() => new View.Flex(PhysicalAxis.Horizontal,
-            item.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq()
-            + Seq<View>(new View.Text(item.Name) { Role = TypeRole.Body, MaxLines = 1 })
-            + item.Note.Map<View>(static note => new View.Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()) {
-            Align = UnitPoint.Center,
-        });
+        View face = item.Picture.Map(static picture => LivePicture.Pictured(picture)).IfNone(() => item.Lined(TypeRole.Body));
         return face with { Accessibility = face.Accessibility.Combine(new() { Label = item.Name, Help = item.Note }) };
     }
 }
@@ -187,7 +182,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
             => arrangement switch {
                 Forms.Arrangement.Form => Collapsed(),
                 Forms.Arrangement.Line => Linear(PhysicalAxis.Horizontal),
-                Forms.Arrangement.Tabs or Forms.Arrangement.Icons or Forms.Arrangement.List or Forms.Arrangement.Outline
+                Forms.Arrangement.Tabs or Forms.Arrangement.Icons or Forms.Arrangement.List
                     or Forms.Arrangement.Table or Forms.Arrangement.Frames or Forms.Arrangement.Gallery or Forms.Arrangement.Sheets
                     or Forms.Arrangement.Sentence => Changing(arrangement, Find),
             };
