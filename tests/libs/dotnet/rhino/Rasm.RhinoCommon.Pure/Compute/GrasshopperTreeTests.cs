@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Compute;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.Testing;
-using Rasm.Storage.Digests;
 using Rhino.Geometry;
 using Xunit;
 
@@ -129,77 +128,62 @@ public sealed class GrasshopperTreeTests {
         Assert.Equal([Some(5)], grafted.Branch(GrasshopperPath.From(1, 2).ThrowIfFail()).IfNone([]));
     }
 
-    // --- [CODECS]
+    // --- [ITEMS]
 
     [Fact]
-    public void PrimitiveAndGeometryValueCodecsRoundTripAndRejectInvalidValues() {
-        Assert.True(GrasshopperCodecs.Boolean.Decode(GrasshopperCodecs.Boolean.Encode(true).ThrowIfFail()).ThrowIfFail());
-        Assert.Equal(42, GrasshopperCodecs.Integer.Decode(GrasshopperCodecs.Integer.Encode(42).ThrowIfFail()).ThrowIfFail());
-        Assert.Equal(3.5d, GrasshopperCodecs.Number.Decode(GrasshopperCodecs.Number.Encode(3.5d).ThrowIfFail()).ThrowIfFail());
-        _ = Expect.FailedReason(GrasshopperCodecs.Number.Encode(double.NaN), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(GrasshopperCodecs.Number.Encode(double.PositiveInfinity), RhinoReason.OutOfRange);
+    public void ValuesRoundTripThroughTheirItemAndInvalidOnesAreRefused() {
+        Assert.True(RoundTripped(value: true));
+        Assert.Equal(42, RoundTripped(42));
+        Assert.Equal(3.5d, RoundTripped(3.5d));
+        _ = Expect.FailedReason(GrasshopperItem.Of(double.NaN), RhinoReason.OutOfRange);
+        _ = Expect.FailedReason(GrasshopperItem.Of(double.PositiveInfinity), RhinoReason.OutOfRange);
 
-        Assert.Equal("hello \"world\"", GrasshopperCodecs.Text.Decode(GrasshopperCodecs.Text.Encode("hello \"world\"").ThrowIfFail()).ThrowIfFail());
-        Assert.Equal("unquoted-text", GrasshopperCodecs.Text.Decode("unquoted-text").ThrowIfFail());
+        Assert.Equal("hello \"world\"", RoundTripped("hello \"world\""));
+        Assert.Equal("unquoted-text", new GrasshopperItem("System.String", "unquoted-text").Read<string>().ThrowIfFail());
 
         Point3d point = new(1.25d, -2.5d, 3.75d);
-        Assert.Equal(point, GrasshopperCodecs.Point.Decode(GrasshopperCodecs.Point.Encode(point).ThrowIfFail()).ThrowIfFail());
-        Assert.Equal(point, GrasshopperCodecs.Point.Decode("[1.25,-2.5,3.75]").ThrowIfFail());
-        _ = Expect.FailedReason(GrasshopperCodecs.Point.Encode(Point3d.Unset), RhinoReason.Invalid);
+        Assert.Equal(point, RoundTripped(point));
+        Assert.Equal(point, new GrasshopperItem("Rhino.Geometry.Point3d", "[1.25,-2.5,3.75]").Read<Point3d>().ThrowIfFail());
+        _ = Expect.FailedReason(GrasshopperItem.Of(Point3d.Unset), RhinoReason.Invalid);
 
-        Vector3d vector = new(0d, 1d, -2d);
-        Assert.Equal(vector, GrasshopperCodecs.Vector.Decode(GrasshopperCodecs.Vector.Encode(vector).ThrowIfFail()).ThrowIfFail());
-
+        Assert.Equal(new Vector3d(0d, 1d, -2d), RoundTripped(new Vector3d(0d, 1d, -2d)));
         Line line = new(new Point3d(0d, 0d, 0d), new Point3d(1d, 2d, 3d));
-        Assert.Equal(line, GrasshopperCodecs.Line.Decode(GrasshopperCodecs.Line.Encode(line).ThrowIfFail()).ThrowIfFail());
-
-        Interval interval = new(-5d, 10d);
-        Assert.Equal(interval, GrasshopperCodecs.Interval.Decode(GrasshopperCodecs.Interval.Encode(interval).ThrowIfFail()).ThrowIfFail());
-
+        Assert.Equal(line, RoundTripped(line));
+        Assert.Equal(new Interval(-5d, 10d), RoundTripped(new Interval(-5d, 10d)));
         Transform transform = Transform.Translation(2d, -3d, 4d);
-        Assert.Equal(transform, ComputeJson.Deserialize<Transform>(ComputeJson.Serialize(transform).ThrowIfFail()).ThrowIfFail());
-
+        Assert.Equal(transform, RoundTripped(transform));
         MeshFace face = new(0, 1, 2, 3);
-        Assert.Equal(face, ComputeJson.Deserialize<MeshFace>(ComputeJson.Serialize(face).ThrowIfFail()).ThrowIfFail());
+        Assert.Equal(face, RoundTripped(face));
+
+        static T RoundTripped<T>(T value) where T : notnull => GrasshopperItem.Of(value).Bind(static item => item.Read<T>()).ThrowIfFail();
     }
 
     [Fact]
-    public void TreeEncodingAndDecodingPreserveSparseShapeAndTagFailuresWithBranchAndIndex() {
-        GrasshopperPath p0 = GrasshopperPath.From(0, 0).ThrowIfFail();
-        GrasshopperPath p1 = GrasshopperPath.From(0, 1).ThrowIfFail();
-        GrasshopperTree<Point3d> source = GrasshopperTree.OfBranches([
-            (p0, []),
-            (p1, [None, Some(new Point3d(1d, 2d, 3d))]),
-        ]).ThrowIfFail();
-
-        GrasshopperTree<GrasshopperItem> encoded = GrasshopperCodecs.EncodeTree(source, GrasshopperCodecs.Point).ThrowIfFail();
-        GrasshopperTree<Point3d> decoded = GrasshopperCodecs.DecodeTree(encoded, GrasshopperCodecs.Point).ThrowIfFail();
-        Assert.Equal(source, decoded);
-
+    public void AnUnreadableItemNamesItsBranchIndexAndType() {
+        GrasshopperPath branch = GrasshopperPath.From(0, 1).ThrowIfFail();
         GrasshopperTree<GrasshopperItem> corrupt = GrasshopperTree.OfBranches([
-            (p1, [Some(new GrasshopperItem("Rhino.Geometry.Point3d", "not-json"))]),
+            (branch, [None, Some(new GrasshopperItem("Rhino.Geometry.Point3d", "not-json"))]),
         ]).ThrowIfFail();
-        Fault<RhinoReason> fault = Expect.FailedReason(GrasshopperCodecs.DecodeTree(corrupt, GrasshopperCodecs.Point), RhinoReason.Mismatched);
-        Assert.Equal((p1, 0, "Rhino.Geometry.Point3d", "Rhino.Geometry.Point3d"), Assert.IsType<(GrasshopperPath, int, string, string)>(fault.Subject));
+        Fault<RhinoReason> fault = Expect.FailedReason(corrupt.Read<Point3d>(), RhinoReason.Mismatched);
+        Assert.Equal((branch, 1, "Rhino.Geometry.Point3d", "Rhino.Geometry.Point3d"), Assert.IsType<(GrasshopperPath, int, string, string)>(fault.Subject));
     }
 
     // --- [ARCHIVES]
 
     [Fact]
-    public void RhinoArchiveRoundTripsJsonWithValueEqualityAndDigest() {
+    public void ARhinoArchiveRoundTripsJsonWithValueEquality() {
         byte[] payload = [1, 2, 3, 4, 5, 6, 7, 8];
         RhinoArchive archive = RhinoArchive.From(80, 20260301u, payload).ThrowIfFail();
-        RhinoArchive reparsed = GrasshopperCodecs.Archive.Decode(GrasshopperCodecs.Archive.Encode(archive).ThrowIfFail()).ThrowIfFail();
+        RhinoArchive reparsed = RhinoArchive.FromJson(archive.ToJson()).ThrowIfFail();
 
         Assert.Equal(archive, reparsed);
         Assert.Equal(archive.GetHashCode(), reparsed.GetHashCode());
-        Assert.Equal(ContentDigest.Compute(DigestKind.Sha256, payload), reparsed.Digest);
         _ = Expect.FailedReason(RhinoArchive.From(0, 1u, payload), RhinoReason.OutOfRange);
         _ = Expect.FailedReason(RhinoArchive.From(80, 1u, []), RhinoReason.Invalid);
     }
 
     [Fact]
-    public void GrasshopperArchiveInflatesRawDeflateAndGzipEnforcesLimitsAndComputesSemanticDigest() {
+    public void AGrasshopperArchiveInflatesRawDeflateAndGzipWithinItsLimit() {
         byte[] semanticPayload = Encoding.UTF8.GetBytes(new string('A', 2048) + "GH_ARCHIVE_MARKER");
         byte[] fastestDeflate = Compress(semanticPayload, gzip: false, CompressionLevel.Fastest);
         byte[] smallestDeflate = Compress(semanticPayload, gzip: false, CompressionLevel.SmallestSize);
@@ -210,9 +194,8 @@ public sealed class GrasshopperTreeTests {
         GrasshopperArchive gzip = GrasshopperArchive.FromBytes(gzipped).ThrowIfFail();
 
         Assert.Equal(semanticPayload, fastest.Inflate(semanticPayload.Length).ThrowIfFail().ToArray());
+        Assert.Equal(semanticPayload, smallest.Inflate(semanticPayload.Length).ThrowIfFail().ToArray());
         Assert.Equal(semanticPayload, gzip.Inflate(semanticPayload.Length).ThrowIfFail().ToArray());
-        Assert.Equal(fastest.InflatedDigest(semanticPayload.Length).ThrowIfFail(), smallest.InflatedDigest(semanticPayload.Length).ThrowIfFail());
-        Assert.Equal(fastest.InflatedDigest(semanticPayload.Length).ThrowIfFail(), gzip.InflatedDigest(semanticPayload.Length).ThrowIfFail());
 
         _ = Expect.FailedReason(fastest.Inflate(semanticPayload.Length - 1), RhinoReason.OutOfRange);
         _ = Expect.FailedReason(fastest.Inflate(0), RhinoReason.OutOfRange);

@@ -1,4 +1,3 @@
-using Rasm.Storage.Digests;
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
@@ -12,9 +11,7 @@ public sealed class GrasshopperArchive : IEquatable<GrasshopperArchive> {
 
     public ReadOnlyMemory<byte> Data => _data;
 
-    public ContentDigest CompressedDigest { get; }
-
-    private GrasshopperArchive(byte[] data) => (_data, CompressedDigest) = (data, ContentDigest.Compute(DigestKind.Sha256, data));
+    private GrasshopperArchive(byte[] data) => _data = data;
 
     public static Fin<GrasshopperArchive> FromBytes(ReadOnlySpan<byte> bytes) => Admitted(bytes.ToArray());
 
@@ -44,14 +41,15 @@ public sealed class GrasshopperArchive : IEquatable<GrasshopperArchive> {
            from written in IO.lift(() => target.Write(scratch.Span[..count]))
            select count is 0 ? Next.Done<Unit, ReadOnlyMemory<byte>>(target.ToArray()) : Next.Loop<Unit, ReadOnlyMemory<byte>>(unit);
 
-    public Fin<ContentDigest> InflatedDigest(int limit) => Inflate(limit).Map(static bytes => ContentDigest.Compute(DigestKind.Sha256, bytes.Span));
-
-    public bool Equals([NotNullWhen(true)] GrasshopperArchive? other)
-        => other is not null && CompressedDigest == other.CompressedDigest && _data.AsSpan().SequenceEqual(other._data);
+    public bool Equals([NotNullWhen(true)] GrasshopperArchive? other) => other is not null && _data.AsSpan().SequenceEqual(other._data);
 
     public override bool Equals([NotNullWhen(true)] object? obj) => obj is GrasshopperArchive other && Equals(other);
 
-    public override int GetHashCode() => CompressedDigest.GetHashCode();
+    public override int GetHashCode() {
+        HashCode hash = new();
+        hash.AddBytes(_data);
+        return hash.ToHashCode();
+    }
 
     private static Fin<GrasshopperArchive> Admitted(byte[] data) => Fault.Unless(data.Length > 0, RhinoReason.Invalid, typeof(GrasshopperArchive)).Map(_ => new GrasshopperArchive(data));
 
