@@ -47,9 +47,9 @@ internal static class ViewportHandles {
             => Spatial(effect)
                 + Frame.Camera.Sheet.Each(State<T, T>(effect.Id).Derived
                     + (effect is Effect<FlareScene> { State.Lamps: var lamps } ? lamps : []).Map((_, at) => Focus(effect.Id,
-                        held => held is Effect<FlareScene> { State.Lamps: var placed } ? placed.At(at).Bind(static lamp => lamp is FlareSource.Point point ? Some(point) : None) : None,
-                        Fin<Effect> (held, point) => held is Effect<FlareScene> flare
-                            ? flare with { State = flare.State with { Lamps = flare.State.Lamps.Map((lamp, index) => index == at ? point : lamp).Strict() } }
+                        held => held is Effect<FlareScene> { State.Lamps: var placed } ? placed.At(at).Bind(static lamp => lamp.Place is LampPlace.Seen seen ? Some(seen) : None) : None,
+                        Fin<Effect> (held, seen) => held is Effect<FlareScene> flare
+                            ? flare with { State = flare.State with { Lamps = flare.State.Lamps.Map((lamp, index) => index == at ? lamp with { Place = seen } : lamp).Strict() } }
                             : Fault.Of(FinishingReason.Missing, held.Id)).Derived.Filter(static bound => bound is Bound<Vector2> { Value.IsSome: true })).Flatten())
                 + Monoid.combine(effect.Where.Layers.Map((layer, at) => Placed(effect.Id, layer.Source, at)));
 
@@ -361,7 +361,7 @@ internal static class ViewportHandles {
             Option<KeyPlanSnapshot> plan = KeyPlanSnapshot.Held(workspace);
             return CameraGuides.RailHandles(state, entry, guides: plan.ForAll(static snapshot => snapshot.Tracks.IsEmpty)) + plan.Map(snapshot =>
                 CameraGuides.Traces(snapshot.Tracks) + CameraGuides.CueStations(workspace, entry, snapshot.Cues)
-                + snapshot.Displayed(workspace.View).Find(camera => camera.Entry == workspace.View.Entry)
+                + snapshot.Displayed(workspace.View).Find(camera => camera.Key == PanelInterface.KeyOf(entry.Id))
                     .Filter(camera => !workspace.Picture.LiveCamera.Exists(live => camera.Camera.SameProjection(live)))
                     .Map(static camera => CameraGuides.Frustum(camera.Camera)).IfNone(Widget.Empty)).IfNone(Widget.Empty);
         }).IfNone(Widget.Empty);

@@ -143,15 +143,12 @@ internal static unsafe class Impressions {
     }
 
     private static Work Formed(Printing.Form form, PixelExtent extent) {
-        Picture picture = form.Guides[^1].Picture;
-        Seq<(Structure_source Kind, Picture Picture)> guides = form.Strokes.IsEmpty
-            ? form.Guides
-            : (Kind: Structure_source.vectors, Picture: WarpMaps.Brushwork(form.Strokes, picture)).Cons(form.Guides);
-        return Work.Draw((guides, form.Smoothing), extent, (scope, state, destination) =>
-            (from source in scope.Image(picture)
-             from structure in Filtering.Structure(new Target(scope, source, destination, extent), state.Smoothing, state.guides)
-             from copied in scope.Copy(structure, destination, extent)
-             select copied).Bracket());
+        Option<Picture> strokes = form.Strokes.IsEmpty ? None : Some(WarpMaps.Brushwork(form.Strokes, form.Picture));
+        return Work.Draw((form, strokes), extent, (scope, _, destination) => scope.Record(nameof(Planners.imaging_structure_plan),
+            _ => new imaging_structure { deviation = form.Smoothing, faint = MediaTypes.imaging_structure_faint }, (imaging_structure_role.form, destination), [
+                (imaging_structure_role.strokes, strokes), (imaging_structure_role.positions, form.Positions), (imaging_structure_role.normals, form.Normals),
+                (imaging_structure_role.outlines, form.Outlines), (imaging_structure_role.picture, form.Picture),
+            ]));
     }
 
     // --- [PLACES]

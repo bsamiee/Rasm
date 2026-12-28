@@ -110,7 +110,7 @@ internal static class Contours {
         FieldGraph Following(Field share, FieldAnswer answer)
             => new() {
                 Controls = Seq((Whole: stated.width, Control: FieldControl.Of(static (ref imaging_contour_line held) => ref held.width, share)),
-                        (stated.meters, FieldControl.Of(static (ref imaging_contour_line held) => ref held.meters, share))).Filter(static row => row.Whole > 0f)
+                        (Whole: stated.meters, Control: FieldControl.Of(static (ref imaging_contour_line held) => ref held.meters, share))).Filter(static row => row.Whole > 0f)
                     .Map(row => row.Control with { Answer = answer with { Knots = answer.Knots.Map(knot => knot with { value = row.Whole * knot.value }).Strict() } }).Strict(),
             };
     }

@@ -2,9 +2,9 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Types.Assistant;
 using GrasshopperIO.DataBase;
 using Rasm.Grasshopper.Parameters;
+using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.Storage.Files;
 using Xunit;
 
@@ -19,7 +19,7 @@ internal sealed class VersionType : IDefined<TypeDefinition> {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class StoredFormTests {
-    private sealed record Sample(Guid Piece, float Weight, long Order, decimal Price, AccessVariability Access, BendExtent Extent);
+    private sealed record Sample(Guid Piece, float Weight, long Order, decimal Price, AccessVariability Access, Swing Extent);
 
     private sealed record Crack(double Width);
 
@@ -39,7 +39,7 @@ public sealed class StoredFormTests {
         => RhinoHost.RunAsync(
             from archive in IO.lift(static () => Node.Create("Wall"))
             let sample = new Sample(new(0x2f6e4a10, 0x91c3, 0x4d57, 0x8a, 0x02, 0x7e, 0x5b, 0xc9, 0x34, 0xd6, 0xf8), 1.5f, long.MaxValue, 0.1m,
-                AccessVariability.ItemsAndTwigs, new BendExtent.Angle(0.25))
+                AccessVariability.ItemsAndTwigs, new Swing.Angle(0.25))
             let cuts = ImmutableDictionary<string, int>.Empty.Add("Upper", 7).Add("Lower", 7)
             let schedule = StoredForm.Of<ImmutableDictionary<string, int>>()
             from written in IO.lift(StoredForm.Of<Sample>().Write(archive, "Sample", sample))
@@ -51,7 +51,7 @@ public sealed class StoredFormTests {
                 Assert.Equal(sample, restored);
                 Assert.Equal(cuts.OrderBy(static pair => pair.Key, StringComparer.Ordinal), relisted.OrderBy(static pair => pair.Key, StringComparer.Ordinal));
                 GrasshopperIO.IReader? node = read.FindReader("Sample");
-                Assert.Equal((nameof(AccessVariability.ItemsAndTwigs), nameof(BendExtent.Angle)), (node?.String("Access"), node?.FindReader("Extent")?.String("Case")));
+                Assert.Equal((nameof(AccessVariability.ItemsAndTwigs), nameof(Swing.Angle)), (node?.String("Access"), node?.FindReader("Extent")?.String("Case")));
             })
             select unit);
 

@@ -13,13 +13,8 @@ namespace Rasm.Imaging.Print;
 
 public sealed record Halftone(
     [property: Description("Plates in print order with their inks and screens, and the paper")] PrintProof Print,
-    [property: Description("Distance between neighboring dots of the first plate")][property: Usual(0.005d, 0.08d)] ShortSideLength Size) : IEffect<Halftone>, IDomains<Halftone> {
+    [property: Description("Distance between neighboring dots of the first plate")][property: Usual(0.005d, 0.08d)] ShortSideLength Size) : IEffect<Halftone> {
     private static readonly float s_inch = (float)Length.FromInches(1m).Meters;
-
-    public static Seq<DomainRule<Halftone>> Domains { get; } = [
-        DomainRule.Of(static (Halftone state) => state.Print, static state => PrintProof.Presets.Offered(state.Print)),
-        DomainRule.Of(static (Halftone state) => state.Mark, static state => ScreenMark.Presets.Offered(state.Mark.ToSeq())),
-    ];
 
     public static Halftone Default { get; } = new(PrintProof.BlackNewsprint, ShortSideLength.Create(PixelExtent.Reference.Share(8d)));
 

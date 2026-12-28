@@ -19,9 +19,7 @@ public sealed record FilmGrain(
     [property: Description("Stock whose crystals the picture is made of")] FilmStock Stock,
     [property: Description("Width of the picture on the film")][property: Range(1e-3d, 0.3d)] UnitsNet.Length FrameWidth,
     [property: Description("0 gives the three layers one grain, 1 each its own")][property: Range(0d, 1d)] float Chroma,
-    int Seed) : IEffect<FilmGrain>, IDomains<FilmGrain> {
-    public static Seq<DomainRule<FilmGrain>> Domains { get; } = [DomainRule.Of(static (FilmGrain state) => state.Stock, static state => FilmStock.Presets.Offered(state.Stock))];
-
+    int Seed) : IEffect<FilmGrain> {
     public static FilmGrain Default { get; } = new(1f, FilmStock.Vision3_250d, FilmGauge.Super35.PictureWidth, 1f, 0);
     public static FilmGrain Super16 { get; } = Default with { Stock = FilmStock.Vision3_500t, FrameWidth = FilmGauge.Super16.PictureWidth };
     public static FilmGrain Super8 { get; } = Super16 with { FrameWidth = FilmGauge.Super8.PictureWidth };

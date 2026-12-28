@@ -94,7 +94,11 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
 
     [Description("Works over a shape, whose header stands in the record and whose steps stand behind it")]
     internal static Fin<KernelRecord> Shaped(DistanceField field, Matrix3x2 frame, Func<metal_field_program_parameters, KernelRecord> record)
-        => DistanceProgram.Of(field, frame).Map(shape => (Head: record(shape.Header), Steps: Walked(shape))).Map(static drawn => drawn.Head with { Record = drawn.Head.Record.Followed(drawn.Steps) });
+        => Plain(field, frame).Map(shape => (Head: record(shape.Header), Steps: Walked(shape))).Map(static drawn => drawn.Head with { Record = drawn.Head.Record.Followed(drawn.Steps) });
+
+    [Description("Steps of a shape for a kernel that binds no picture of distances")]
+    internal static Fin<DistanceProgram> Plain(DistanceField field, Matrix3x2 frame)
+        => DistanceProgram.Of(field, frame).Bind(static shape => Fault.Unless(shape.Distances.IsNone, ImagingReason.Unsupported, nameof(DistanceField.Traced)).Map(_ => shape));
 
     internal static Seq<BoundRecord<KernelSource>> Walked(DistanceProgram shape) => shape.Steps.Map(static step => BoundRecord.Of<metal_field_instruction_parameters, KernelSource>(step)).Strict();
 

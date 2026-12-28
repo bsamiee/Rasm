@@ -16,14 +16,22 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Panes {
-    internal static unsafe IO<Unit> Glazed(Target target, ImageFilter.Glazed glazed) {
+    internal static IO<Unit> Glazed(Target target, ImageFilter.Glazed glazed)
+        => target.Scope.Record(nameof(NativeMethods.effect_layer_plan), pins => Stated(pins, glazed, target.Extent),
+            (effect_layer_role.picture, target.Destination), [(effect_layer_role.layer, target.Source)]);
+
+    internal static unsafe PlannedOperation Planned(ImageFilter.Glazed glazed)
+        => new(BundledNativeLibrary.Export(nameof(NativeMethods.effect_layer_plan)), pins => (nint)pins.Of<effect_layer_drawing>(new[] { Stated(pins, glazed, glazed.Canvas) }),
+            glazed.Canvas, [new PlannedResource((uint)effect_layer_role.layer, None, Filled: true)]) { Wanted = 1UL << (int)effect_layer_role.picture };
+
+    private static unsafe effect_layer_drawing Stated(PinnedMemory pins, ImageFilter.Glazed glazed, PixelExtent extent) {
         (Glass pane, PixelExtent canvas) = (glazed.Pane, glazed.Canvas);
         Vector2 size = new(canvas.Width, canvas.Height);
         float thickness = (float)pane.Thickness.Pixels(canvas);
         float corner = (float)pane.Corner.Pixels(canvas);
         float bezel = (float)pane.Bezel.Pixels(canvas);
         bool shaped = corner > 0f || bezel > 0f;
-        return target.Scope.Record(nameof(NativeMethods.effect_layer_plan), pins => new effect_layer_drawing {
+        return new() {
             layer = new effect_layer {
                 body = new effect_layer_body {
                     material = ShadingTypes.metal_surface_properties_dielectric with {
@@ -47,9 +55,9 @@ internal static class Panes {
                     ? new[] { new effect_layer_region { rectangle = Vector128.Create(0f, 0f, size.X, size.Y), radii = Vector128.Create(corner), smoothness = 1f } } : []),
                 lamps = pins.Of<metal_light>(pane.Lamps.Map(lamp => Placed(lamp, canvas.ShortSide)).ToArray()),
             },
-            margin = new Vector4(-glazed.Origin.X, -glazed.Origin.Y, glazed.Origin.X + target.Extent.Width - size.X, glazed.Origin.Y + target.Extent.Height - size.Y),
+            margin = new Vector4(-glazed.Origin.X, -glazed.Origin.Y, glazed.Origin.X + extent.Width - size.X, glazed.Origin.Y + extent.Height - size.Y),
             pixel = 1f, encoding = ColorEncoding.Linear(glazed.Working).Stored, reads = 64u, across = pane.Across.Code, down = pane.Down.Code,
-        }, (effect_layer_role.picture, target.Destination), [(effect_layer_role.layer, target.Source)]);
+        };
     }
 
     private static unsafe effect_layer_face Side(Glass pane, PixelExtent canvas, Option<FieldPressing> figure, Option<GlassGrain> grain, PinnedMemory pins) {

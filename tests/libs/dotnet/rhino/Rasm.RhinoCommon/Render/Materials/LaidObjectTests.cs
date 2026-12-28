@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Numerics;
-using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Designs;
@@ -19,7 +18,6 @@ namespace Rasm.RhinoCommon.Tests.Render.Materials;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[SupportedOSPlatform("macos")]
 public sealed class LaidObjectTests {
     private static readonly SurfaceMeasurement s_measurement = new(UnitsNet.Length.FromCentimeters(5), new SurfaceMeasures(LaidObject.Reads(DesignMaterial.Definition.Default.Design)));
 

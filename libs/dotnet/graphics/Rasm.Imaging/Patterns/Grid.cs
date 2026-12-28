@@ -72,10 +72,12 @@ public sealed record Grid(
                select Some<EffectResult>(new EffectResult.Layer(drawn));
     }
 
-    [Description("The grid at a place, its cells so high in the lengths of that place")]
+    [Description("The grid at a place, its cells so high in the lengths of that place. A line grows no wider than what covers a whole cell")]
     public Field Drawn(field_placement place, float cell, HashSeed seed) {
         bool dotted = Pattern == GridPattern.Dots;
         bool alternating = Pattern == GridPattern.Checker;
+        float whole = Pattern.Map(
+            lines: 1f, checker: 1f, brick: 1f, dots: float.Hypot(1f, (float)Aspect * (SquashPeriod > 0 ? float.Max((float)Squash, 1f) : 1f)), hexagon: 2f * Rise, triangle: 1f / (2f * Rise));
         RecordField<field_ornament> strap = Read(shading_ornament_reading.strap);
         return dotted || Pattern == GridPattern.Lines
             ? strap.Combined(field_operation.product, LineColor, field_lane.x)
@@ -92,7 +94,7 @@ public sealed record Grid(
                         squash = (float)Squash, squash_every = uint.CreateSaturating(SquashPeriod), alternating = alternating ? 1u : 0u,
                     },
                 },
-                strap = new shading_ornament_strap { width = (dotted ? 2f : 1f) * LineWidth.Share / Cell, crown = 1f, seed = seed.Hashed },
+                strap = new shading_ornament_strap { width = float.Min((dotted ? 2f : 1f) * LineWidth.Share / Cell, whole), crown = 1f, seed = seed.Hashed },
                 place = place, size = cell, reading = reading,
             });
             return Pattern == GridPattern.Hexagon ? Celled(new Vector2(1.5f, Rise), new Vector2(0f, 2f * Rise), Even(6, Vector2.Zero, 0d))
@@ -115,13 +117,13 @@ public sealed record Grid(
 
     [Description("The same grid through an edge wider than a pixel, drawn past its sides so that the blur meets nothing but the grid there")]
     private Fin<Picture> Softened(double deviation, EffectContext context) {
-        int margin = (int)double.Ceiling(4d * deviation);
+        int margin = int.Min((int)double.Ceiling(4d * deviation), ((int)ShadingTypes.grid_longest_side - int.Max(context.Extent.Width, context.Extent.Height)) / 2);
         return PixelExtent.Validated(context.Extent.Width + 2 * margin, context.Extent.Height + 2 * margin).Map(Picture (around) => {
             Vector2 middle = Vector2.Transform(Vector2.Zero, context.Shares(Placement)) * context.Extent.Point(Vector2.One) + new Vector2(margin) - around.Point(Vector2.One) / 2f;
             Field grid = Drawn(Placement.Laid(context.Canvas) with { origin = new Vector3(middle / around.ShortSide, 0f) }, Cell * context.Canvas.ShortSide / around.ShortSide, context.Seeded(Seed));
             return new Picture.Filtered(
-                new Picture.Filtered(new Picture.Pattern(around, grid).Converted(ColorEncoding.LinearSrgb, context.Encoding), new ImageFilter.Gaussian(deviation, WrapMode.Clamp)),
-                new ImageFilter.Crop(new Rectangle(margin, margin, context.Extent.Width, context.Extent.Height)));
+                new Picture.Filtered(grid.Drawn(around), new ImageFilter.Gaussian(deviation, WrapMode.Clamp)),
+                new ImageFilter.Crop(new Rectangle(margin, margin, context.Extent.Width, context.Extent.Height))).Converted(ColorEncoding.LinearSrgb, context.Encoding);
         });
     }
 }

@@ -14,9 +14,7 @@ namespace Rasm.Imaging.Print;
 public sealed record InkPrint(
     [property: Description("Plates in print order with their inks, screens and press units, the paper, the print head and the lamp")] PrintProof Print) : IEffect<InkPrint>, IDomains<InkPrint> {
     public static Seq<DomainRule<InkPrint>> Domains { get; } = [
-        DomainRule.Of(static (InkPrint state) => state.Print, static state => PrintProof.Presets.Offered(state.Print)),
-        DomainRule.Of(static (InkPrint state) => state.Original, static state => Copiers.Offered(state.Original.ToSeq())),
-        DomainRule.Of(static (InkPrint state) => state.Toner, static state => Copiers.Offered(state.Toner.ToSeq())),
+        DomainRule.Of(static (InkPrint state) => state.Toner, static state => (Copiers.Map(static copier => copier.Value) + state.Toner.ToSeq()).Distinct()),
         DomainRule.Of(static (InkPrint state) => state.Relief, static _ => EffectFiles.Picture),
         DomainRule.Of(static (InkPrint state) => state.ScreenPicture, static _ => EffectFiles.Picture),
         DomainRule.Of(static (InkPrint state) => state.Bends, static _ => EffectFiles.Picture),

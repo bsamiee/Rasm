@@ -32,7 +32,7 @@ public sealed class GradingTests(Fixtures fixtures) {
         Workspace room = Studio.Room(doc) with { Stack = EffectChain.Validated([masked, light, extra, formation, print]).ThrowIfFail() };
         Snapshot<Workspace> snapshot = await RhinoHost.RunAsync(use(StateSource.Held(room).Open(new(CultureInfo.InvariantCulture)))
             .Bind(static store => store.Now).Bracket());
-        Property<Workspace, Seq<Effect>> films = EffectRows.Films(snapshot, new Arrangement.List()).Member;
+        Property<Workspace, Seq<Effect>> films = EffectRows.List(snapshot).Member;
 
         Assert.Equal(Some(Seq(print, formation, extra, masked)), films.Read(room));
         Expect.FailedReason(films.Written(room, [formation, print, extra, masked]), ImagingReason.StageBorder);

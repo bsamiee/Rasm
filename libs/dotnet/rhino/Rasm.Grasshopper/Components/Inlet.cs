@@ -30,6 +30,7 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
     internal Seq<Error> Errors { get; init; }
     internal bool Timed { get; private init; }
     internal Func<object?, Fin<object?>>? Project { get; private init; }
+    internal Func<Seq<object?>, object?> Joined { get; private init; } = static values => values[0];
 
     private static readonly Seq<Guid> s_tolerances = [AbsoluteTolerancePin.Id, RelativeTolerancePin.Id, AngularTolerancePin.Id];
     private static readonly HashMap<Type, Inlet> s_contexts = toHashMap(Seq<(Type, Inlet)>(
@@ -86,8 +87,8 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
             Inlet inlet = new Input(slot).Read<T>();
             return inlet with {
                 Iteration = Some(typeof(T)),
-                Read = at => at.Iterations.Traverse(peer => inlet.Read(peer).Bind(value => Conversions.Cast<T>(value, typeof(T)))
-                    .Map(value => new Iteration<T>(value, peer))).As().Map(static object? (rows) => rows),
+                Read = at => inlet.Read(at).Bind(static value => Conversions.Cast<T>(value, typeof(T))).Map(static object? (value) => value),
+                Joined = static values => values.Map(static value => new Iteration<T>((T)value!)).Strict(),
             };
         }
     }

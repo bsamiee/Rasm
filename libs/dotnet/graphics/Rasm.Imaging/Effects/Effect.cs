@@ -48,6 +48,9 @@ public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context);
 
+    [Description("These settings where they take the place of others. A look of one part alone leaves the other parts as they were")]
+    public TSelf Over(TSelf held) => this is TSelf whole ? whole : held;
+
     public EffectContext After(float mix, EffectContext context) => context;
 
     [Description("How far the effect reads around a pixel, none when it needs the whole picture")]
@@ -71,7 +74,9 @@ public sealed record EffectLook<T>(string Key, T State) where T : class, IEffect
 }
 
 public closed record EffectResult {
-    public sealed record Replacement(Picture Pass) : EffectResult;
+    public sealed record Replacement(Picture Pass) : EffectResult {
+        [Description("Way the planes of the scene go along with the picture, as where a glitch tears it")] public Option<Warp> Moves { get; init; }
+    }
 
     public sealed record Layer(Picture Pass) : EffectResult {
         public Option<Picture> Backdrop { get; init; }
@@ -106,9 +111,12 @@ public closed record EffectResult {
 
     [Description("Way the planes of the scene follow the picture. None where it still shows them in place")]
     internal Fin<Option<Warp>> Followed(Picture input, Effect effect, EffectContext context)
-        => this is Movement { Warp: var warp, Finish: var finish } && (effect.Blend == BlendingMode.Normal || finish.IsSome)
-            ? effect.Where.Masks(input, context, effect.Mix).Bind(masks => Placed(warp, masks, effect, context)).Map(Some)
-            : Option<Warp>.None;
+        => (this switch {
+            Movement { Finish.IsSome: true, Warp: var warp } => Some(warp),
+            Movement { Warp: var warp } when effect.Blend == BlendingMode.Normal => Some(warp),
+            Replacement { Moves: var moves } when effect.Blend == BlendingMode.Normal => moves,
+            Replacement or Layer or Movement => None,
+        }).Traverse(warp => effect.Where.Masks(input, context, effect.Mix).Bind(masks => Placed(warp, masks, effect, context))).As();
 
     private static Fin<Warp> Placed(Warp warp, Seq<Mask> masks, Effect effect, EffectContext context)
         => Coverage.Plane(masks, context.Extent).Map(plane => warp.Shared(new VaryingNumber(effect.Mixed, Coverage: plane)));
@@ -141,6 +149,7 @@ public sealed partial class EffectFamily {
 
 public abstract record EffectKind([property: Description("Name of the kind in a saved chain, which also sets its random patterns")] string Key, EffectStage Stage, EffectFamily Family) {
     private const string Discriminator = "$type";
+    private static readonly Property<Effect> s_mix = Property.Of(static (Effect held) => held.Mix.Value);
 
     [Description("Works on single pixels, so only a picture at its full size shows it")] public bool Fine { get; init; }
     public Seq<string> Synonyms { get; init; }
@@ -167,8 +176,10 @@ public abstract record EffectKind([property: Description("Name of the kind in a 
 
     private protected Guid FirstId => new(XxHash128.Hash(Encoding.UTF8.GetBytes(Key)), bigEndian: true);
 
-    public virtual Seq<Effect> Around(Effect effect, int count)
-        => Main.IfNone(static () => Property.Of(static (Effect held) => held.Mix.Value)).Across(effect, count);
+    [Description("Setting that says how strong the effect is, its own main one or how far it mixes in. None for a kind that has neither")]
+    public Option<Property<Effect>> Strength => Main || Some(s_mix).Filter(_ => Mixes);
+
+    public virtual Seq<Effect> Around(Effect effect, int count) => Main.IfNone(s_mix).Across(effect, count);
 
     public static EffectKind<T> Of<T>(string key, EffectStage stage, EffectFamily family, Option<Property<Effect>> main = default) where T : class, IEffect<T>
         => new(key, stage, family, T.Default) { Main = main };
@@ -188,13 +199,10 @@ public abstract record EffectKind([property: Description("Name of the kind in a 
 }
 
 public sealed record EffectKind<T>(string Key, EffectStage Stage, EffectFamily Family, T State) : EffectKind(Key, Stage, Family) where T : class, IEffect<T> {
-    [Description("Looks that stand under this kind, where several kinds share a type")]
-    public Func<T, bool> Shows { get; init; } = static _ => true;
-
     public override Type StateType => typeof(T);
 
     public override Seq<(string Key, string Name, Effect Effect)> Looks
-        => T.Looks.Filter(look => Shows(look.State)).Map<(string Key, string Name, Effect Effect)>(look => (look.Key, look.Name, Opened(FirstId, look.State) with {
+        => T.Looks.Map<(string Key, string Name, Effect Effect)>(look => (look.Key, look.Name, Opened(FirstId, look.State) with {
             Exposure = (look.Exposure || Exposure).IfNone(0f),
             Blend = look.Blend,
             Where = look.Where.Layers.IsEmpty ? Where : look.Where,
@@ -234,8 +242,10 @@ public abstract record Effect(Guid Id) {
     public Coverage Where { get; init; } = Coverage.Whole;
     public Seq<Motion> Motions { get; init; }
 
+    private protected abstract Effect Over(Effect held);
+
     public Effect Replacing(Effect held)
-        => this with {
+        => Over(held) with {
             Id = held.Id,
             On = held.On,
             Mix = held.Mix.Follows.IsNone ? Mix.Map(_ => held.Mix.Value) : held.Mix,
@@ -295,6 +305,8 @@ public abstract record EffectReader<TResult> {
 
 public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) where T : class, IEffect<T> {
     public override EffectKind Kind => Of;
+
+    private protected override Effect Over(Effect held) => held is Effect<T> same ? this with { State = State.Over(same.State) } : this;
 
     public override EffectNeeds Needs
         => Runs

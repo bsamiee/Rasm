@@ -195,11 +195,11 @@ public closed class Picture : KernelResource {
                 _ => s_values,
             },
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
-                or ProceduralField.NoiseMask
-                or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.Shading { Counts: true } ? s_values : s_colors,
+                or ProceduralField.NoiseMask or ProceduralField.DamagedSignal { Moves: true }
+                or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.SurfacePicture { Counts: true } ? s_values : s_colors,
             Pattern pattern => pattern.Stated,
             Filtered { Filter: ImageFilter.ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),
-            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Burned { Wanted: imaging_film_burn_role.heat } or ImageFilter.Defects or ImageFilter.Repair { Evidence: true } } => s_values,
+            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Burned { Wanted: imaging_film_burn_role.heat } or ImageFilter.Defects or ImageFilter.Repair { Evidence: true } or ImageFilter.Painted { Surface: true } } => s_values,
             Masked => s_values,
             Filtered { Filter: ImageFilter.Photographed { Wanted: film_role.transmitted or film_role.projected or film_role.picture, Working: var working } } =>
                 new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(working))),
@@ -226,6 +226,13 @@ public closed class Picture : KernelResource {
         => new Positional(this, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
 
     public Picture Times(Picture light) => BlendingMode.Multiply.Composite(Opaque, light.Opaque, 1f, []).WithAlpha(this);
+
+    [Description("The picture times a start and so much of the red and the green of a picture of numbers")]
+    internal Picture Weighed(Picture numbers, float start, float red, float green = 0f)
+        => Times(new Point(numbers.Opaque, new ColorTransform.Affine(new(red, red, red, 0f, green, green, green, 0f, 0f, 0f, 0f, 0f, start, start, start, 1f))));
+
+    [Description("The picture with so much of the light of another added")]
+    public Picture Plus(Picture light, float amount = 1f) => BlendingMode.Normal.Layered(this, light, amount, [], addsLight: true);
 
     public Picture Exposed(float stops) => stops is 0f ? this : new Point(this, Exposure(stops));
 

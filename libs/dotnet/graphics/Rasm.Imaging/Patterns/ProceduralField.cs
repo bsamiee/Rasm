@@ -223,5 +223,7 @@ public closed record ProceduralField {
         public float Grain { get; init; }
         public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
         public Vector2 Speeds { get; init; }
+        [Description("Gives the way from each pixel to the one it takes, in pixels right and down with 1 in the third lane, in place of the damaged picture")]
+        public bool Moves { get; init; }
     }
 }

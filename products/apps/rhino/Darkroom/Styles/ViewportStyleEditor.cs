@@ -354,10 +354,10 @@ internal static class ViewportStyleEditor {
             ("Edit", Offered(doc, Asked)),
             ("Copy", Offered(doc, static (workspace, styles, choice) =>
                 from style in styles.Variation(workspace, choice)
-                from name in Named(workspace.Document, style.CopyName)
+                from name in GradeCommands.Named(workspace.Document, style.CopyName, "Style.Field.Name")
                 from kept in styles.Keep(workspace.Document, style.Copied(name))
                 select unit)),
-            ("Rename", Saved(doc, static (document, styles, style) => Named(document, style.Edits.Name)
+            ("Rename", Saved(doc, static (document, styles, style) => GradeCommands.Named(document, style.Edits.Name, "Style.Field.Name")
                 .Bind(name => styles.Keep(document, style.Revise(edits => edits with { Name = name }))).Map(static _ => unit))),
             ("Restore", Saved(doc, static (document, styles, style) => styles.Keep(document, style.Reset()).Map(static _ => unit))),
             ("Delete", Saved(doc, static (document, styles, style) => styles.Forget(document, style))),
@@ -381,12 +381,6 @@ internal static class ViewportStyleEditor {
            from style in GradeCommands.Chosen(doc, "Command.WhichStyle", styles.SavedStyles, static style => style.Edits.Name)
            from done in act(doc, styles, style)
            select done;
-
-    private static IO<string> Named(RhinoDoc doc, string current)
-        => Prompt.Of(Wording.Write(LocalText.Culture, "Style.Field.Name"), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {
-            Default = current,
-            Entry = TextEntry.Literal,
-        }).Ask(doc).Map(static entered => entered.Value.Trim());
 
     [Description("Edits a style in the prompt through the draft an open panel shows. Enter keeps the style, and a cancel puts back what the panel held")]
     private static IO<Unit> Asked(Workspace workspace, ViewportComparison styles, ViewportStyleChoice choice) {

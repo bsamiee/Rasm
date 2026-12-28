@@ -59,13 +59,8 @@ internal static class RenderPicture {
         => kind switch {
             PictureKind.Graded graded => Displayed(frame, graded.Stack, extent, crop),
             PictureKind.Stops stops => frame.Run<Unit>(Contours, stops.Stack.Supplied(frame.Source.Roles), extent, crop: crop).Map(static ran => ran.Picture),
-            PictureKind.Keyed keyed => frame.Run(keyed.Stack.Supplied(frame.Source.Roles), extent, MTLPixelFormat.RGBA32Float, crop, Some(ColorEncoding.Srgb), Some((keyed.Key, keyed.Against switch {
-                CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
-                CompareSide.Look look => Some<FramePicture>(ComparisonGrade(workspace, look.Id)),
-                CompareSide.Prior => workspace.Picture.RegisteredPrevious.Map<FramePicture>(static prior => prior),
-                CompareSide.Channel channel => Some<FramePicture>(channel.Source),
-                CompareSide.Model => None,
-            }))),
+            PictureKind.Keyed keyed => frame.Run(keyed.Stack.Supplied(frame.Source.Roles), extent, MTLPixelFormat.RGBA32Float, crop, Some(ColorEncoding.Srgb),
+                Some((keyed.Key, Under(workspace, frame, keyed.Against)))),
             PictureKind.Isolated isolated => frame.Run(graph => Isolated(graph, isolated), isolated.Stack.Supplied(frame.Source.Roles), extent, crop: crop, needs: isolated.Mask.Needs)
                 .Map(static ran => ran.Picture),
             PictureKind.Film film => Differenced(workspace, frame, film, extent,
@@ -74,15 +69,19 @@ internal static class RenderPicture {
         };
 
     internal static Func<Size, IO<CameraFrame>> Compared(Workspace workspace, GradedFrame frame, CompareSide side)
+        => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(bound => side is CompareSide.Model model
+            ? Captured(workspace, new ViewportTarget.Id(model.Viewport), frame.Camera, model.Mode, frame.Extent.Fitted(bound))
+            : from under in IO.lift(Under(workspace, frame, side).ToFin(Fault.Of(FinishingReason.Missing, side)))
+              from texture in frame.Run(under, bound, output: Some(ColorEncoding.Srgb))
+              select Framed(texture, side is CompareSide.Channel ? None : workspace.Picture.Tones));
+
+    private static Option<FramePicture> Under(Workspace workspace, GradedFrame frame, CompareSide side)
         => side switch {
-            CompareSide.Plain => Shown(workspace, frame, new PictureKind.Graded(EffectChain.Empty)),
-            CompareSide.Look look => Shown(workspace, frame, new PictureKind.Graded(ComparisonGrade(workspace, look.Id))),
-            CompareSide.Prior => workspace.Picture.RegisteredPrevious.Match(
-                Some: prior => Shown(workspace, prior, new PictureKind.Graded(EffectChain.Empty)),
-                None: () => _ => IO.fail<CameraFrame>(Fault.Of(FinishingReason.Missing, nameof(PictureReading.RegisteredPrevious)))),
-            CompareSide.Channel channel => Shown(workspace, frame, new PictureKind.Channel(channel.Source)),
-            CompareSide.Model model => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(bound =>
-                Captured(workspace, new ViewportTarget.Id(model.Viewport), frame.Camera, model.Mode, frame.Extent.Fitted(bound))),
+            CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
+            CompareSide.Look look => Some<FramePicture>(ComparisonGrade(workspace, look.Id).Supplied(frame.Source.Roles)),
+            CompareSide.Prior => workspace.Picture.RegisteredPrevious.Map<FramePicture>(static prior => prior),
+            CompareSide.Channel channel => Some<FramePicture>(channel.Source),
+            CompareSide.Model => None,
         };
 
     internal static EffectChain ComparisonGrade(Workspace workspace, Guid look)

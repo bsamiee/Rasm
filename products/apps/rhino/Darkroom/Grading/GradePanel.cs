@@ -91,23 +91,23 @@ internal static class GradePanel {
         View effects = Section(Wording.Write(culture, "Picture.Effects"), [
             .. listed.IsEmpty ? [] : Seq(Tool("Layers", Wording.Write(culture, "Picture.Layers"), "Layers.NoPicture", new PictureTool.Layers())),
             (PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = add }).Button(form.State, LabelPresentation.IconOnly),
-        ], listed.IsEmpty ? [] : [EffectRows.Films(form.State, new Arrangement.List(), Some(Detail)).Button(form.State).Stretched(PhysicalAxis.Horizontal)],
+        ], listed.IsEmpty ? [] : [EffectRows.List(form.State, Detail).Button(form.State).Stretched(PhysicalAxis.Horizontal)],
             summary: culture.Figure(listed.Count));
         View Detail(Effect effect) {
             Option<PictureDifference> reach = workspace.Picture.Reaches.Find(effect.Id);
-            Key film = EffectRows.FilmKey(effect);
-            bool near = form.State.Hovered.Exists(key => key.Within(film));
+            Key key = EffectRows.DifferenceKey(effect);
+            bool hovered = form.State.Hovered.Exists(held => held.Within(key));
             Seq<PlaneRole> missing = EffectRows.MissingGuides(workspace, effect);
             bool available = workspace.Picture.Frame.IsSome && missing.IsEmpty;
             bool comparable = available && !workspace.Walking;
-            bool emphasized = near || effect.Kind.Fine;
+            bool emphasized = hovered || effect.Kind.Fine;
             Option<string> formation = EffectLayers.Formation(effect, culture);
             string note = Wording.FilmCaption(effect, reach, emphasized, culture);
-            Seq<View> plate = workspace.Picture.Frame.Filter(_ => available && formation.IsNone).Map<View>(frame => new EffectPlate(
+            Seq<View> difference = workspace.Picture.Frame.Filter(_ => available && formation.IsNone).Map<View>(frame => new EffectCard(
                 new View.Flex(PhysicalAxis.Vertical,
                     new View.Text(Wording.Write(culture, "Picture.EffectDifference")) { Role = TypeRole.Label },
                     new View.Text(note) { Role = TypeRole.Note }) { Gap = Gap.Inner },
-                Some<View>(new Film(workspace, effect, emphasized)), RenderPicture.Aspect(frame.Extent), effect.On, near) { Key = film }).ToSeq();
+                Some<View>(new EffectDifference(workspace, effect, emphasized)), RenderPicture.Aspect(frame.Extent), effect.On, hovered) { Key = key }).ToSeq();
             Form<Workspace> fields = form with {
                 Key = PanelInterface.KeyOf(effect.Id),
                 Groups = effect.Read(new EffectParameters(Some(workspace))).Map(group =>
@@ -136,7 +136,7 @@ internal static class GradePanel {
                 (false, true, _, false) => [new View.Text(Wording.Write(culture, "Layers.NoPicture")) { Role = TypeRole.Note }],
                 _ => [],
             };
-            return new View.Flex(PhysicalAxis.Vertical, [.. proof, fields, .. plate, .. tools]) { Gap = Gap.Row };
+            return new View.Flex(PhysicalAxis.Vertical, [.. proof, fields, .. difference, .. tools]) { Gap = Gap.Row };
         }
 
         View title = Title(workspace, form.State);

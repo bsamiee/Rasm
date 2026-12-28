@@ -42,9 +42,10 @@ internal sealed class ParameterLayout {
 
     internal Seq<int> Repeated(Name key) => _series.Find(key).IfNone([]);
 
+    internal Seq<int> Inlets(Port port) => port.Placement is Placement.Repeated ? Repeated(port.Key) : _indices.Find((Side.Input, port.Key)).ToSeq();
+
     internal Seq<IParameter> Attached(Port port, Side side)
-        => port.Placement is Placement.Repeated ? Repeated(port.Key).Map(index => Inputs[index])
-            : _indices.Find((side, port.Key)).Map(index => side is Side.Input ? Inputs[index] : Outputs[index]).ToSeq();
+        => side is Side.Input ? Inlets(port).Map(index => Inputs[index]) : _indices.Find((side, port.Key)).Map(index => Outputs[index]).ToSeq();
 
     // --- [CREATION]
 

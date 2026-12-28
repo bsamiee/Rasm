@@ -16,7 +16,7 @@ internal sealed record WallGeometry(string LayerName, string Mark) {
 
     internal IO<int> Replace(RhinoDoc doc, Seq<(string Wall, Seq<(GeometryBase Shape, Action<ObjectAttributes> Drawn)> Parts)> walls)
         => from layer in Layers.Table.Put(doc, LayerName, Style)
-           from earlier in walls.Map(static wall => wall.Wall).Distinct().Strict().MapM(wall => new ObjectTarget.UserString(Mark, Some(wall)).In(doc).Map(static found => found.Map(static part => part.Id).Strict()))
+           from earlier in walls.Map(static wall => wall.Wall).Distinct().Strict().MapM(wall => ObjectTarget.UserString(Mark, Some(wall)).In(doc).Map(static found => found.Map(static part => part.Id).Strict()))
            let stale = earlier.Flatten().Strict()
            from cleared in unless(stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
            from added in walls.MapM(wall => Added(doc, layer.Index, wall.Wall, wall.Parts))

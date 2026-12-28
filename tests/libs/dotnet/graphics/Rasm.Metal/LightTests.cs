@@ -64,7 +64,7 @@ public sealed class LightTests {
     [Fact]
     public void AFlareOverAPlaceOfThePictureGlowsThereWithoutTheDepthOfTheScene() {
         PixelExtent extent = PixelExtent.Validated(320, 180).ThrowIfFail();
-        FlareScene glow = new() { Lamps = [new FlareSource.Point(new Vector2(0.25f, 0.75f))], Elements = [FlareElement.Glow] };
+        FlareScene glow = new() { Lamps = [new FlareSource(new LampPlace.Seen(new Vector2(0.25f, 0.75f)))], Elements = [FlareElement.Glow] };
         EffectChain chain = EffectSamples.Chain(glow);
         Picture dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, Vector4.UnitW), extent);
 

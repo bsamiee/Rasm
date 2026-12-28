@@ -16,7 +16,7 @@ namespace Rasm.Imaging.Painting;
 public closed record Tiling : ProceduralField {
     [Description("Pieces set over a picture, each in the color of what it covers or of a glass on hand")]
     public sealed record Laid(Picture Input, Mosaic Mosaic, HashSeed Cuts, HashSeed Faces, Gamut Working) : Tiling {
-        public Option<Picture> Form { get; init; }
+        [Description("What the rows follow, are cut along and move with")] public FormLead Lead { get; init; } = new();
         public Option<Picture> Detail { get; init; }
         public Option<Picture> Glasses { get; init; }
         public Option<Picture> Borders { get; init; }
@@ -27,7 +27,7 @@ public closed record Tiling : ProceduralField {
 
     [Description("A picture set in the characters of a sheet")]
     public sealed record Typeset(Picture Input, GlyphPage Page, Glyphs Sheet, HashSeed Seed, Gamut Working) : Tiling {
-        public Option<Picture> Form { get; init; }
+        [Description("What the rows of characters follow, stop at and move with")] public FormLead Lead { get; init; } = new();
     }
 
     public sealed record Glyphs : Tiling {
@@ -89,12 +89,12 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         return from detail in DetailPlane.Traverse(context.Required).As()
                from drawing in Regions.Traverse(role => context.Required(role).Bind(regions => Greatest(regions).Map(greatest => (Regions: regions, Greatest: greatest)))).As()
-               from form in Form.Traverse(guides => guides.Measured(input, (float)Course.Smoothing.Pixels(context.Canvas), context)).As()
+               from lead in Form.Traverse(guides => guides.Led(input, context.Encoding, (float)Course.Smoothing.Pixels(context.Canvas), context)).As()
                from glasses in Table(Glasses)
                from borders in Table(Borders)
                let draw = Clock.At(context).Period
                select Some(context.Replacement(new Tiling.Laid(input, this, context.Seeded(Cuts.Seed, draw), context.Seeded(Setting.Seed, draw), context.Working) {
-                   Form = form, Detail = detail, Drawing = drawing, Glasses = glasses, Borders = borders,
+                   Lead = lead.IfNone(static () => new FormLead()), Detail = detail, Drawing = drawing, Glasses = glasses, Borders = borders,
                }));
 
         Fin<Option<Picture>> Table(Seq<MosaicGlass> held)
@@ -143,6 +143,6 @@ public sealed partial record GlyphPage : IEffect<GlyphPage> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from sheet in Tiling.Glyphs.Validated(Characters, Size.Pixels(context.Canvas), Font)
-           from form in Form.Traverse(guides => guides.Measured(input, (float)Course.Smoothing.Pixels(context.Canvas), context)).As()
-           select Some(context.Replacement(new Tiling.Typeset(input, this, sheet, context.Seeded(Seed, Clock.At(context).Period), context.Working) { Form = form }));
+           from lead in Form.Traverse(guides => guides.Led(input, context.Encoding, (float)Course.Smoothing.Pixels(context.Canvas), context)).As()
+           select Some(context.Replacement(new Tiling.Typeset(input, this, sheet, context.Seeded(Seed, Clock.At(context).Period), context.Working) { Lead = lead.IfNone(static () => new FormLead()) }));
 }

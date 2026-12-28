@@ -2,7 +2,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using CsCheck;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Xunit;
 
@@ -22,7 +21,7 @@ public sealed class CageControlTests {
                 ((3, 4, 2), new Vector3d(-1d, 4d, 2d)))).ThrowIfFail();
             Point3d sample = Cube.PointAt(u, v, w);
             Seq<Point3d> hosted = await RhinoHost.RunAsync(RhinoHost.Bound(
-                new CageControl(lattice).Create().Bind(control => new Morph.Cage(control).Points(ModelGrid.Model, [sample]))));
+                new Morph.Cage(lattice).Control(ModelGrid.Model).Bind(control => new Morph.Cage(control).With(ModelGrid.Model, prepared => prepared.Points([sample])))));
             RhinoHost.PointsClose(lattice.At(sample), Assert.Single(hosted), ModelGrid.Model.Absolute);
         }, iter: 16);
 
@@ -33,13 +32,13 @@ public sealed class CageControlTests {
             from s in Enumerable.Range(0, 2)
             from r in Enumerable.Range(0, 2)
             select ((r, s, t), (ControlChange)(2d * Vector3d.ZAxis))))).ThrowIfFail();
-        CageLocalizer sphere = new(new Point3d(5, 5, 5), SupportDistance: 4d, FalloffDistance: 4d);
-        CageLocalizer box = new(new BoundingBox(4, 4, 4, 6, 6, 6), SupportDistance: 0.5, FalloffDistance: 0.5);
-        (CageControl read, Seq<Point3d> moved) = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from control in new CageControl(lifted) { Localizers = [sphere, box] }.Create()
-            from state in CageControl.Read(control)
-            from points in new Morph.Cage(state.Control).Points(ModelGrid.Model, [new Point3d(5, 5, 5), new Point3d(5, 5, 8)])
-            select (state.Control, points)));
+        CageLocalizer sphere = new(SupportDistance: 4d, FalloffDistance: 4d, new Point3d(5, 5, 5));
+        CageLocalizer box = new(SupportDistance: 0.5, FalloffDistance: 0.5, new BoundingBox(4, 4, 4, 6, 6, 6));
+        (Morph.Cage read, Seq<Point3d> moved) = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from control in new Morph.Cage(lifted) { Localizers = [sphere, box] }.Control(ModelGrid.Model)
+            from state in Morph.Cage.Read(control)
+            from points in state.Cage.With(ModelGrid.Model, prepared => prepared.Points([new Point3d(5, 5, 5), new Point3d(5, 5, 8)]))
+            select (state.Cage, points)));
         Assert.True(read.HasOpaqueLocalizers);
         Assert.Equal(sphere, Assert.Single(read.Localizers));
         Assert.Collection(moved,
@@ -54,9 +53,9 @@ public sealed class CageControlTests {
         (Curve Origin, Curve Target) guides = (origin, target);
         Interval half = new(origin.Domain.Min, origin.Domain.Mid);
         Seq<Interval> read = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from control in new CageControl(guides) { Within = [half] }.Create()
-            from state in Scopes.Acquired(CageControl.Read(control))
-            select state.Control.Within));
+            from control in new Morph.Cage(guides) { Within = [half] }.Control(ModelGrid.Model)
+            from state in Morph.Cage.Read(control)
+            select state.Cage.Within));
         Assert.Equal(half, Assert.Single(read));
     }
 }

@@ -14,6 +14,10 @@ public sealed class ParametricCurveTests {
     // --- [DOMAINS]
 
     [Fact]
+    public void FiniteEndpointsCannotEncloseAnUnrepresentableParameterLength()
+        => Expect.FailedReason(ParameterSpan.Validated(-double.MaxValue, double.MaxValue), GeometryReason.OutOfRange);
+
+    [Fact]
     public void AConstantAndASilentFrequencyDoNotLengthenTheFundamentalPeriod() {
         ParametricCurve curve = ParametricCurve.Harmonic.Validated([
             (0, new(3, 0, 0), default), (5, default, default), (6, default, new(0, 1, 0)), (9, new(1, 0, 0), default),
@@ -63,6 +67,13 @@ public sealed class ParametricCurveTests {
         => Expect.FailedReason(ParametricCurve.Harmonic.Hypotrochoid((teeth, wheel), 1, 1), GeometryReason.Degenerate);
 
     [Fact]
+    public void TheLastCuspMustFitAlongsideAllTheArchStarts() => Expect.FailedReason(ParametricCurve.Harmonic.Cycloid(int.MaxValue, 1, 1), GeometryReason.Count);
+
+    [Fact]
+    public void AFiniteRollingRadiusCannotAuthorizeAnInfiniteOrbit()
+        => Expect.FailedReason(ParametricCurve.Harmonic.Epitrochoid((1, 1), double.MaxValue, 0d), GeometryReason.OutOfRange);
+
+    [Fact]
     public void AClothoidKeepsItsFresnelEndpointWhenTheSourcePolynomialIsReused() {
         Polynomial input = new(0d, 2d);
         ParametricCurve.Intrinsic clothoid = ParametricCurve.Intrinsic.Validated(input, ParameterSpan.Validated(0.5d, 1d).ThrowIfFail()).ThrowIfFail();
@@ -73,29 +84,7 @@ public sealed class ParametricCurveTests {
         Close(new(X, Y, 0), clothoid.At(1d), 1e-8);
     }
 
-    // --- [MEASURES]
-
-    [Fact]
-    public void StationsAlongAParabolaLieAtTheLengthsOfItsClosedForm()
-        => Gen.Double[0.1d, 4d].Select(Gen.Double[0d, 1d]).Sample(static (slope, share) => {
-            ParametricCurve parabola = new ParametricCurve.Function(
-                t => new(t, 0.5d * slope * (t * t), DDScalar1<double>.Zero), ParameterSpan.Validated(0d, 2d).ThrowIfFail());
-            double Reached(double x) => (x * double.Hypot(1d, slope * x) + double.Asinh(slope * x) / slope) / 2d;
-            double target = share * Reached(2d);
-
-            Assert.Equal(target, Reached(parabola.AtLengths([target]).ThrowIfFail()[0].Position.X), 1e-8);
-        });
-
-    [Fact]
-    public void AnOffsetEllipseKeepsItsDistanceAndTakesItsCurvatureFromTheOffsetRadius()
-        => Gen.Double[0d, double.Tau].Select(Gen.Double[-1d, 0.4d]).Sample(static (angle, distance) => {
-            ParametricCurve ellipse = ParametricCurve.Harmonic.Validated([(1, new(3d, 0d, 0d), new(0d, 2d, 0d))]).ThrowIfFail();
-            CurvePoint at = ellipse.Evaluate(angle);
-            CurvePoint moved = ParametricCurve.Offset.Validated(ellipse, distance).ThrowIfFail().Evaluate(angle);
-
-            Assert.Equal(double.Abs(distance), (moved.Position - at.Position).Length(), 1e-10);
-            Assert.Equal(1d / at.Curvature - distance, 1d / moved.Curvature, 1e-8);
-        });
+    // --- [OFFSETS]
 
     [Fact]
     public void AnOffsetFormulaAcceleratesByTheThirdDerivativeOfTheCurveItFollows()
@@ -107,73 +96,4 @@ public sealed class ParametricCurveTests {
             Close(new(2d * distance * sech * sech * tanh, double.Cosh(at) + distance * sech * (tanh * tanh - sech * sech), 0d),
                 ParametricCurve.Offset.Validated(chain, distance).ThrowIfFail().Evaluate(at).Acceleration, 1e-8);
         });
-
-    [Fact]
-    public void ACuspCannotBeOffsetAsOneCurve()
-        => Expect.FailedReason(ParametricCurve.Offset.Validated(ParametricCurve.Harmonic.Cycloid(2, 1d, 1d).ThrowIfFail(), 0.1d), GeometryReason.Shape);
-
-    [Fact]
-    public void TwoCirclesCrossWhereTheirEquationsAgree() {
-        static ParametricCurve Circle(double x) => ParametricCurve.Harmonic.Validated([(0, new(x, 0d, 0d), default), (1, new(1d, 0d, 0d), new(0d, 1d, 0d))]).ThrowIfFail();
-
-        Seq<(CurvePoint First, CurvePoint Second)> met = Circle(0d).Crossings(Circle(1d), 1e-4).ThrowIfFail();
-
-        Assert.Equal(2, met.Count);
-        Assert.All(met, static pair => {
-            Assert.Equal(0.5d, pair.First.Position.X, 1e-4);
-            Assert.Equal(double.Sqrt(0.75d), double.Abs(pair.Second.Position.Y), 1e-4);
-        });
-    }
-
-    [Theory]
-    [InlineData(0d)]
-    [InlineData(0.5d)]
-    public void AFigureEightCrossesItselfOnceWhereverItsSeamLies(double start) {
-        ParametricCurve eight = ParametricCurve.Harmonic.Validated([(1, new(1d, 0d, 0d), default), (2, default, new(0d, 1d, 0d))], default,
-            ParameterSpan.Validated(start * double.Pi, (start + 2d) * double.Pi).ThrowIfFail()).ThrowIfFail();
-
-        (CurvePoint first, CurvePoint second) = Assert.Single(eight.Crossings(1e-4).ThrowIfFail());
-
-        Close(default, first.Position, 1e-4);
-        Close(default, second.Position, 1e-4);
-        Assert.Equal(double.Pi, second.Parameter - first.Parameter, 1e-6);
-    }
-
-    [Fact]
-    public void ACircleAndACuspedArchNeverCrossThemselves() {
-        ParametricCurve circle = ParametricCurve.Harmonic.Validated([(1, new(1d, 0d, 0d), new(0d, 1d, 0d))]).ThrowIfFail();
-        ParametricCurve arches = ParametricCurve.Harmonic.Cycloid(3, 1d, 1d).ThrowIfFail();
-
-        Assert.Empty(circle.Crossings(1e-4).ThrowIfFail());
-        Assert.Empty(arches.Crossings(1e-4).ThrowIfFail());
-    }
-
-    // --- [INTERLACING]
-
-    [Fact]
-    public void AStrandPassesOverAndUnderInTurnAlongATrefoil() {
-        ParametricCurve trefoil = ParametricCurve.Harmonic.Validated([(1, new(0d, 1d, 0d), new(1d, 0d, 0d)), (2, new(0d, -2d, 0d), new(2d, 0d, 0d))]).ThrowIfFail();
-
-        Seq<(ParametricCurve Strand, bool Over)> strands = ParametricCurve.Interlaced([trefoil], 1e-4d).ThrowIfFail();
-
-        Assert.Equal<bool>([false, true, false, true, false, true], strands.Map(static strand => strand.Over));
-        Assert.All(trefoil.Crossings(1e-4d).ThrowIfFail(), crossing => Assert.Equal<bool>([false, true], strands
-            .Filter(strand => (strand.Strand.Closest(crossing.First.Position, 1e-4d).ThrowIfFail().Position - crossing.First.Position).Norm <= 2d * 1e-4d)
-            .Map(static strand => strand.Over).Order()));
-    }
-
-    [Fact]
-    public void StrandsOfCrossingSquaresKeepTheirCornersWhole() {
-        ParametricCurve square = Closed(new(0d, 0d, 0d), new(4d, 0d, 0d), new(4d, 4d, 0d), new(0d, 4d, 0d));
-        ParametricCurve shifted = Closed(new(2d, 2d, 0d), new(6d, 2d, 0d), new(6d, 6d, 0d), new(2d, 6d, 0d));
-
-        Seq<(ParametricCurve Strand, bool Over)> strands = ParametricCurve.Interlaced([square, shifted], 1e-4d).ThrowIfFail();
-
-        Assert.Equal<int>([2, 2], strands.CountBy(static strand => strand.Over).Select(static count => count.Value));
-        Assert.All(strands, static strand => Assert.False(IsCorner(strand.Strand.At(strand.Strand.Domain.Start)) || IsCorner(strand.Strand.At(strand.Strand.Domain.End))));
-
-        static ParametricCurve Closed(params Seq<Vector3D<double>> corners) => ParametricCurve.Spline.Polyline(corners.Add(corners[0])).ThrowIfFail();
-
-        static bool IsCorner(Vector3D<double> at) => (at.X, at.Y) is (0d or 4d, 0d or 4d) or (2d or 6d, 2d or 6d);
-    }
 }

@@ -50,7 +50,7 @@ public sealed class EffectLimitsTests {
         { Posterize.Default with { DitherCell = ShortSideLength.Create(0.01f) }, Posterize.Default with { DitherCell = ShortSideLength.Create(0f) } },
         { Lit(1000d), Lit(0d) },
         { Growing(1.5f), Growing(1.6f) },
-        { Grid.Default with { Cell = ShortSideLength.Create(1e-9f) }, Grid.Default with { Cell = ShortSideLength.Create(1e-10f) } },
+        { Grid.Default with { Cell = ShortSideLength.Create(1e-10f) }, Grid.Default with { Cell = ShortSideLength.Create(0f) } },
         { RadialWarp.Kaleidoscope with { Zoom = 24f }, RadialWarp.Kaleidoscope with { Zoom = float.NaN } },
     };
 

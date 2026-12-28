@@ -80,7 +80,7 @@ internal sealed record MeasuredPlace(
 
     internal MeasuredPlane Plane<T>(material_property property, ReadOnlyMemory<T> rows, Func<T, Vector4> lanes) => new(property, Frame(rows, lanes));
 
-    internal IO<Seq<MeasuredPlane>> Lines(mesh_edge_kind kind, material_property property, Func<MeshLinePlanes, ReadOnlyMemory<float>> plane, float sign = 1f)
+    internal IO<Seq<MeasuredPlane>> Lines(mesh_edge_kind kind, material_property property, Func<MeshLineReadings, ReadOnlyMemory<float>> plane, float sign = 1f)
         => (from lines in use(Scene.Edges(new() { body = (uint)Body, kind = kind, crease = Asked.Crease, gap = Asked.Gap }))
             from read in Texels.Nearest(lines, Asked.Reach, Asked.Up)
             select Seq(Plane(property, plane(read), value => new Vector4(sign * value)))).Bracket();

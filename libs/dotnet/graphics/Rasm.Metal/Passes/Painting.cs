@@ -4,6 +4,8 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
+using Rasm.Imaging.Print;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
@@ -14,6 +16,13 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Painting {
+    extension(FormLead lead) {
+        internal Seq<(imaging_guide Kind, PlannedSource Source)> Guides
+            => [(imaging_guide.outlines, lead.Outlines), (imaging_guide.motion, lead.Motion.Map(static motion => motion.Vectors)), (imaging_guide.form, lead.Form)];
+
+        internal (float Seconds, motion_field Field) Moved => lead.Motion.Map(static motion => (motion.Seconds, motion.Field)).IfNone((0f, default(motion_field)));
+    }
+
     internal static unsafe IO<Unit> Hatch(Target target, ImageFilter.Hatched hatched)
         => from valid in IO.lift(Fault.Unless(
                hatched.Following is >= 0f and <= 1f && hatched.Toning is >= 0f and <= 1f && hatched.Slack is >= 0f and <= 1f
@@ -24,16 +33,15 @@ internal static class Painting {
                    bend = hatched.Relief.Map(static held => held.Bend).IfNone(0f), relief = hatched.Relief.Map(static held => held.Kind).IfNone(Hatch_relief.none), seed = hatched.Seed,
                    course = new imaging_course {
                        hand = (float)hatched.Hand.Radians, following = hatched.Following, smoothing = (float)hatched.Smoothing / target.Extent.ShortSide, faint = MediaTypes.imaging_structure_faint,
-                       contrast = hatched.Contrast, slack = hatched.Slack, interval = hatched.Motion.Map(static motion => motion.Seconds).IfNone(0f),
-                       motion = hatched.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)),
+                       contrast = hatched.Contrast, slack = hatched.Slack, interval = hatched.Lead.Moved.Seconds, motion = hatched.Lead.Moved.Field,
                    },
                },
                layers = pins.Of<Hatch_layer>(hatched.Layers.ToArray()), layer_count = (uint)hatched.Layers.Count,
            }, (imaging_hatching_role.drawing, target.Destination), [
-               (imaging_hatching_role.picture, target.Source), (imaging_hatching_role.relief, hatched.Relief.Map(static held => held.Picture)), (imaging_hatching_role.guides + (uint)imaging_guide.outlines, hatched.Outlines),
-               (imaging_hatching_role.guides + (uint)imaging_guide.motion, hatched.Motion.Map(static motion => motion.Vectors)), (imaging_hatching_role.guides + (uint)imaging_guide.form, hatched.Form),
+               (imaging_hatching_role.picture, target.Source), (imaging_hatching_role.relief, hatched.Relief.Map(static held => held.Picture)),
+               .. hatched.Lead.Guides.Map(static guide => (imaging_hatching_role.guides + (uint)guide.Kind, guide.Source)),
                .. hatched.Grounds.Bind(static ground => Seq(ground.Form, ground.Area)).Map(static (ground, index) => (imaging_hatching_role.grounds + (uint)index, new PlannedSource(ground))),
-           ], keeps: hatched.Motion.IsSome)
+           ], keeps: hatched.Lead.Motion.IsSome)
            select drawn;
 
     internal static IO<Unit> Flatten(Target target, ImageFilter.Flattened flattened)
@@ -44,10 +52,11 @@ internal static class Painting {
            select drawn;
 
     internal static IO<Unit> Stipple(Target target, ImageFilter.Stippled stippled)
-        => target.Scope.Record(nameof(Planners.imaging_stipple_plan), _ => stippled.Dots.Parameters(working: stippled.Working, luminance: stippled.Working.Luminance, interval: 0f, motion: default),
+        => target.Scope.Record(nameof(Planners.imaging_stipple_plan), _ => stippled.Dots.Parameters(working: stippled.Working, luminance: stippled.Working.Luminance, interval: stippled.Lead.Moved.Seconds, motion: stippled.Lead.Moved.Field),
             (imaging_stipple_role.finished, target.Destination), [
-                (imaging_stipple_role.picture, target.Source), (imaging_stipple_role.form, stippled.Form), (imaging_stipple_role.stamp, stippled.Stamp),
-            ], keeps: stippled.Dots.Following);
+                (imaging_stipple_role.picture, target.Source), (imaging_stipple_role.form, stippled.Lead.Form), (imaging_stipple_role.stamp, stippled.Stamp),
+                (imaging_stipple_role.motion, stippled.Lead.Motion.Map(static motion => motion.Vectors)),
+            ], keeps: stippled.Lead.Motion.IsSome);
 
     private static bool Labeled(Option<IMTLTexture> regions) => regions.Exists(static texture => texture.PixelFormat is MTLPixelFormat.R32Uint);
 
@@ -55,14 +64,15 @@ internal static class Painting {
         PaintedSheet work = painted.Work;
         return from regions in painted.Regions.Traverse(target.Scope.Texture).As()
                from drawn in target.Scope.Record(nameof(Planners.imaging_paint_plan), pins => new imaging_paint_work {
-                   palette = work.Palette.Parameters(working: Gamut.StandardRgb), sheet = work.Sheet.Parameters(working: Gamut.StandardRgb, pixel: (float)(work.Width.Meters / target.Extent.Width)),
-                   water = work.Water.Parameters(), light = work.Light.Parameters(),
+                   sheet = work.Sheet.Parameters(working: Gamut.StandardRgb, pixel: (float)(work.Width.Meters / target.Extent.Width)), light = work.Light.Parameters(),
+                   interval = painted.Lead.Moved.Seconds, motion = painted.Lead.Moved.Field,
+                   media = pins.Of<imaging_paint_medium>(work.Media.Map(static medium => medium.Parameters(working: Gamut.StandardRgb)).ToArray()), medium_count = (uint)work.Media.Count,
                    steps = pins.Of<imaging_paint_step>(work.Steps.Map(static step => step.Parameters()).ToArray()), step_count = (uint)work.Steps.Count,
-               }, (imaging_paint_role.shown, target.Destination), [
-                   (imaging_paint_role.picture, target.Source), (imaging_paint_role.relief, painted.Relief), (Labeled(regions) ? imaging_paint_role.labels : imaging_paint_role.numbers, regions), (imaging_paint_role.form, painted.Form),
-                   (imaging_paint_role.air, painted.Air),
+               }, (painted.Surface ? imaging_paint_role.surface : imaging_paint_role.shown, target.Destination), [
+                   (imaging_paint_role.picture, target.Source), (imaging_paint_role.relief, painted.Relief), (Labeled(regions) ? imaging_paint_role.labels : imaging_paint_role.numbers, regions), (imaging_paint_role.form, painted.Lead.Form),
+                   (imaging_paint_role.outlines, painted.Lead.Outlines), (imaging_paint_role.motion, painted.Lead.Motion.Map(static motion => motion.Vectors)), (imaging_paint_role.air, painted.Air),
                    .. painted.Strokes.Bind(static stroke => Seq(Some(stroke.Deposit), stroke.Contact)).Map(static (plane, index) => (imaging_paint_role.drawings + (uint)index, new PlannedSource(plane))),
-               ])
+               ], keeps: painted.Lead.Motion.IsSome)
                select drawn;
     }
 }

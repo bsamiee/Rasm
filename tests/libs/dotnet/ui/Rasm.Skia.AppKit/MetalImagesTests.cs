@@ -25,7 +25,7 @@ public sealed class MetalImagesTests {
     [InlineData(MTLPixelFormat.RGBA32Float, 16)]
     public void APrivateTextureOpensOnTheCpuWithItsExactTexelsFromOneCopy(MTLPixelFormat format, int texel) {
         IMTLDevice device = GraphiteDevice.Shared.ThrowIfFail().Device;
-        byte[] texels = [.. Enumerable.Range(0, texel * s_size.Width * s_size.Height).Select(static at => byte.CreateTruncating(at * 7))];
+        byte[] texels = Texels(texel);
         using IMTLTexture texture = Private(device, format, MTLTextureUsage.ShaderRead, texels, texel);
         using ImageSource source = MetalImages.Backed(texture, new Owner()).ThrowIfFail();
         ImageSource.Backed backed = Assert.IsType<ImageSource.Backed>(source);
@@ -40,21 +40,33 @@ public sealed class MetalImagesTests {
     }
 
     [Fact]
-    public void TheOwnerIsLetGoOnceAfterTheSourceAndEveryImage() {
+    public void AMappedTextureOpensInPlaceAndKeepsItsTexelsUntilItsLastImageReleases() {
         IMTLDevice device = GraphiteDevice.Shared.ThrowIfFail().Device;
-        using IMTLTexture texture = Private(device, MTLPixelFormat.RGBA8Unorm, MTLTextureUsage.ShaderRead, new byte[4 * s_size.Width * s_size.Height], 4);
+        int row = 4 * s_size.Width;
+        nuint alignment = device.GetMinimumLinearTextureAlignment(MTLPixelFormat.RGBA8Unorm);
+        nuint stride = ((nuint)row + alignment - 1) / alignment * alignment;
+        byte[] stored = [.. Enumerable.Range(0, (int)stride * s_size.Height).Select(static at => byte.CreateTruncating(at * 7))];
+        using IMTLBuffer storage = Assert.IsType<IMTLBuffer>(device.CreateBuffer((nuint)stored.Length, MTLResourceOptions.StorageModeShared), exactMatch: false);
+        Marshal.Copy(stored, 0, storage.Contents, stored.Length);
+        using MTLTextureDescriptor descriptor = new() {
+            PixelFormat = MTLPixelFormat.RGBA8Unorm, Width = (nuint)s_size.Width, Height = (nuint)s_size.Height, StorageMode = MTLStorageMode.Shared, Usage = MTLTextureUsage.ShaderRead,
+        };
+        using IMTLTexture texture = Assert.IsType<IMTLTexture>(storage.CreateTexture(descriptor, 0, stride), exactMatch: false);
         Owner owner = new();
         ImageSource source = MetalImages.Backed(texture, owner).ThrowIfFail();
         ImageSource.Backed backed = Assert.IsType<ImageSource.Backed>(source);
         SKImage first = backed.Open(new PaintDevice.Raster()).ThrowIfFail();
-        SKImage second = backed.Open(new PaintDevice.Raster()).ThrowIfFail();
+        SKImage last = backed.Open(new PaintDevice.Raster()).ThrowIfFail();
+        using (SKPixmap mapped = Assert.IsType<SKPixmap>(last.PeekPixels(), exactMatch: false))
+            Assert.Equal(storage.Contents, mapped.GetPixels());
 
         source.Dispose();
         first.Dispose();
-        int early = owner.Disposed;
-        second.Dispose();
 
-        Assert.Equal((0, 1), (early, owner.Disposed));
+        Assert.Equal(0, owner.Disposed);
+        Assert.Equal(Enumerable.Range(0, s_size.Height).SelectMany(at => stored.AsSpan(at * (int)stride, row).ToArray()), Stored(last, 4));
+        last.Dispose();
+        Assert.Equal(1, owner.Disposed);
     }
 
     [Fact]
@@ -70,19 +82,29 @@ public sealed class MetalImagesTests {
     }
 
     [Theory]
-    [InlineData(MTLTextureUsage.ShaderRead, true)]
-    [InlineData(MTLTextureUsage.ShaderWrite, false)]
-    public void AGraphiteOpenSamplesAReadableTextureAndCopiesAnyOther(MTLTextureUsage usage, bool sampled) {
+    [InlineData(MTLPixelFormat.RGBA8Unorm, 4)]
+    [InlineData(MTLPixelFormat.BGRA8Unorm, 4)]
+    [InlineData(MTLPixelFormat.RGBA16Float, 8)]
+    public void AGraphiteOpenWrapsASampledTextureAndReadsBackOneItCannotSample(MTLPixelFormat format, int texel) {
         GraphiteDevice shared = GraphiteDevice.Shared.ThrowIfFail();
-        using IMTLTexture texture = Private(shared.Device, MTLPixelFormat.RGBA8Unorm, usage, new byte[4 * s_size.Width * s_size.Height], 4);
-        using ImageSource source = MetalImages.Backed(texture, new Owner()).ThrowIfFail();
+        PaintDevice.Graphite device = new(shared.Recorder);
+        byte[] texels = Texels(texel);
+        using IMTLTexture sampled = Private(shared.Device, format, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite, texels, texel);
+        using IMTLTexture written = Private(shared.Device, format, MTLTextureUsage.ShaderWrite, texels, texel);
+        using ImageSource wrapping = MetalImages.Backed(sampled, new Owner()).ThrowIfFail();
+        using ImageSource reading = MetalImages.Backed(written, new Owner()).ThrowIfFail();
 
-        using SKImage image = Assert.IsType<ImageSource.Backed>(source).Open(new PaintDevice.Graphite(shared.Recorder)).ThrowIfFail();
+        using SKImage wrapped = Assert.IsType<ImageSource.Backed>(wrapping).Open(device).ThrowIfFail();
+        using SKImage read = Assert.IsType<ImageSource.Backed>(reading).Open(device).ThrowIfFail();
 
-        Assert.Equal(sampled, image.IsTextureBacked);
+        Assert.True(wrapped.IsTextureBacked);
+        Assert.False(read.IsTextureBacked);
+        Assert.Equal(texels, Stored(read, texel));
     }
 
     // --- [FIXTURES]
+
+    private static byte[] Texels(int texel) => [.. Enumerable.Range(0, texel * s_size.Width * s_size.Height).Select(static at => byte.CreateTruncating(at * 7))];
 
     private static IMTLTexture Private(IMTLDevice device, MTLPixelFormat format, MTLTextureUsage usage, byte[] texels, int texel) {
         using MTLTextureDescriptor descriptor = new() {

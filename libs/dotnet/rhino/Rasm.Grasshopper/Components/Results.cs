@@ -23,9 +23,37 @@ internal sealed record IterationPreview(int Index, Preview Preview, MetaData Met
 public sealed record Refined<T>(IO<T> Coarse, params Seq<Func<T, IO<T>>> Finer) where T : notnull;
 
 internal sealed record IterationResult(Func<Solving, Fin<Unit>> Write) {
+    private Option<Seq<Fin<IterationResult>>> Rows { get; init; }
     internal Option<IO<IterationResult>> Finer { get; init; }
 
     internal IO<IterationResult> Finest => Finer.Match(Some: static next => next.Bind(static finer => finer.Finest), None: () => IO.pure(this));
+
+    // --- [ROWS]
+
+    internal static IterationResult Over(Seq<Fin<IterationResult>> rows)
+        => new(static _ => unit) {
+            Rows = Some(rows),
+            Finer = rows.Exists(static row => row.Exists(static held => held.Finer.IsSome))
+                ? Some(rows.MapM(static row => row.Traverse(static held => held.Finer.IfNone(() => IO.pure(held))).As()).Map(Over))
+                : None,
+        };
+
+    internal Fin<IterationResult> Row(int place)
+        => Rows.Match<Fin<IterationResult>>(
+            Some: rows => place is not 0 ? rows[place] : rows[0].Match<Fin<IterationResult>>(
+                Succ: row => row.With(Write),
+                Fail: error => new IterationResult(at => Write(at).Bind(_ => Fin.Fail<Unit>(error)))),
+            None: () => place is 0 ? this : Fin.Fail<IterationResult>(Errors.None));
+
+    internal Fin<IterationResult> Matching(int count)
+        => Rows.ForAll(rows => rows.Count == count) ? this : Fault.Of(RhinoReason.Mismatched, (count, Rows.Map(static rows => rows.Count)));
+
+    private Fin<IterationResult> After(IterationResult coarser)
+        => coarser.Rows.Match<Fin<IterationResult>>(
+            Some: held => Matching(held.Count).Map(finer => finer with {
+                Rows = finer.Rows.Map(rows => rows.Zip(held, static (next, prior) => next.BindFail(error => prior.Map(row => row.Stopped(error)))).Strict()),
+            }),
+            None: () => this);
 
     // --- [COMPOSITION]
 
@@ -37,7 +65,7 @@ internal sealed record IterationResult(Func<Solving, Fin<Unit>> Write) {
         };
 
     internal IterationResult With(Func<Solving, Fin<Unit>> first)
-        => new(at => first(at).Bind(_ => Write(at))) { Finer = Finer.Map(next => next.Map(finer => finer.With(first))) };
+        => this with { Write = at => first(at).Bind(_ => Write(at)), Finer = Finer.Map(next => next.Map(finer => finer.With(first))) };
 
     internal static Fin<IterationResult> Reported(Fin<IterationResult> solved, Seq<SolveNotice> notices)
         => solved.BindFail(static error => SolveNotice.Cancels(error) ? error : new IterationResult(_ => error)).Map(result => result.Noticed(notices));
@@ -52,7 +80,7 @@ internal sealed record IterationResult(Func<Solving, Fin<Unit>> Write) {
            select result with { Finer = steps.Head.Map(step => result.Next(IO.lift(() => step(value)).Flatten(), steps.Tail, solved)) || result.Finer };
 
     private IO<IterationResult> Next<T>(IO<T> made, Seq<Func<T, IO<T>>> steps, Func<EnvIO, object?, Fin<IterationResult>> solved) where T : notnull
-        => Refining(made, steps, solved) | @catch(static error => !SolveNotice.Cancels(error), error => IO.lift(() => Stopped(error)));
+        => Refining(made, steps, solved).Bind(finer => IO.lift(finer.After(this))) | @catch(static error => !SolveNotice.Cancels(error), error => IO.lift(() => Stopped(error)));
 
     private IterationResult Stopped(Error error) {
         _ = error.IsExceptional ? Session.Failed(error) : unit;

@@ -81,6 +81,7 @@ struct Environment {
     std::array<id<MTLResource>, 2> maps;
     metal_environment row{};
     float white{};
+    std::optional<rhino_shading_light> sun{};
 
     static auto of(const rhino_shading_environment& stated) -> std::expected<Environment, values::Rhino_error> {
         const id<MTLTexture> radiance = (__bridge id<MTLTexture>)stated.radiance_texture;
@@ -88,12 +89,25 @@ struct Environment {
         const auto handle = [](id<MTLTexture> texture) static { return metal_filtered_texture{.handle = std::bit_cast<std::uint64_t>(texture.gpuResourceID)}; };
         const auto& [x, y, z, w] = stated.document_to_map_quaternion;
         const auto& [red, green, blue] = stated.gain_rgb;
+        const auto& [east, north, above] = stated.direction_to_sun;
+        const auto& [sun_red, sun_green, sun_blue] = stated.sun_on_white_rgb;
+        const auto sunlight = rhino_shading_light{
+            .position = {.x = east, .y = north, .z = above},
+            .placed = 0.0F,
+            .heading = {.x = -east, .y = -north, .z = -above},
+            .edge = everywhere,
+            .color = {.x = sun_red, .y = sun_green, .z = sun_blue},
+            .focus = 0.0F,
+            .falloff = {.x = 1.0F, .y = 0.0F, .z = 0.0F},
+            .reserved = 0.0F
+        };
         return all(require(radiance != nil && filtered != nil, values::Rhino_error::invalid), require(filtered.mipmapLevelCount > 1U && stated.white_nits > 0.0F, values::Rhino_error::out_of_range))
             .transform([&] {
                 return Environment{
                     .maps = {radiance, filtered},
                     .row = {.radiance = handle(radiance), .filtered = handle(filtered), .turn = {x, y, z, w}, .gain = {.x = red, .y = green, .z = blue}, .reserved = 0U},
-                    .white = stated.white_nits
+                    .white = stated.white_nits,
+                    .sun = sun_red + sun_green + sun_blue > 0.0F ? std::optional{sunlight} : std::nullopt
                 };
             });
     }
@@ -431,9 +445,13 @@ auto lighting_of(const CRhinoDisplayPipeline& pipeline, double meters, const std
             const auto color = linear_color(light.Ambient(), light.Intensity());
             return packed_float3{.x = sum.x + color.x, .y = sum.y + color.y, .z = sum.z + color.z};
         });
-        const auto rows = lights | std::views::filter(std::not_fn(surrounds)) | std::views::take(std::size_t{rhino_shading_most_lights}) | std::views::transform([&](const ON_Light& light) {
-            return light_row(light, pipeline.VP(), meters);
-        }) | std::ranges::to<std::vector>();
+        const auto sun = environment.and_then(&Environment::sun);
+        auto rows = lights
+                    | std::views::filter(std::not_fn(surrounds))
+                    | std::views::take(std::size_t{rhino_shading_most_lights} - (sun ? 1U : 0U))
+                    | std::views::transform([&](const ON_Light& light) { return light_row(light, pipeline.VP(), meters); })
+                    | std::ranges::to<std::vector>();
+        rows.append_range(sun);
         const auto sine = std::sin(sun_radius);
         const auto even = 1.0F / (sine * sine);
         metal_light distant{};

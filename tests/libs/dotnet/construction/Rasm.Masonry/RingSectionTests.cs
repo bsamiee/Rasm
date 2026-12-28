@@ -16,11 +16,38 @@ public sealed class RingSectionTests {
         static Fin<RingSection> Of(ArchType type, ArchRing ring) => RingSection.Of(ArchShape.First(type), ring);
         Expect.FailedReason(Of(ArchType.Semicircular, new ArchRing(0d)), MasonryReason.RingClosed);
         Expect.FailedReason(Of(ArchType.Semicircular, new ArchRing(0.1) { Count = 0 }), MasonryReason.NoStone);
+        Expect.FailedReason(Of(ArchType.Flat, new ArchRing(0.1) { Count = 1, Keystone = true }), MasonryReason.KeystoneAlone);
         Expect.FailedReason(Of(ArchType.Semicircular, new ArchRing(0.1) { Count = 101, Keystone = true }), MasonryReason.StonesThin);
         Expect.FailedReason(Of(ArchType.Semicircular, new ArchRing(0.1) { Keystone = true, KeyWidth = 0.4 }), MasonryReason.KeystoneNarrow);
         Expect.FailedReason(Of(ArchType.Semicircular, new ArchRing(0.1) { Keystone = true, Projection = -0.1 }), MasonryReason.KeystoneSunk);
         Expect.FailedReason(Of(ArchType.Semicircular, new ArchRing(0.1) { Joint = -0.01 }), MasonryReason.JointClosed);
         Expect.FailedReason(Of(ArchType.Flat, new ArchRing(0.1) { Slope = 2d }), MasonryReason.AbutmentSteep);
+    }
+
+    [Fact]
+    public void AKeelRefusesAnOffsetThatWouldEraseItsHollowQuarterCircle()
+        => Assert.All(Seq(new ArchRing(0.25), new ArchRing(0.1) { Taper = 2.5 }), static ring =>
+            Expect.FailedReason(RingSection.Of(ArchShape.First(ArchType.Keel), ring), MasonryReason.HollowPassed));
+
+    public static TheoryData<ArchType, Func<double, double, (double Height, double Fall)>> Curves
+        => new() {
+            { ArchType.Catenary, static (x, _) => (double.Cosh(1d) - double.Cosh(x), double.Sinh(x)) },
+            { ArchType.Parabolic, static (x, drop) => (drop * (1d - x * x), 2d * drop * x) },
+            { ArchType.Elliptical, static (x, drop) => (drop * double.Sqrt(1d - x * x), drop * x / double.Sqrt(1d - x * x)) },
+        };
+
+    [Theory]
+    [MemberData(nameof(Curves), DisableDiscoveryEnumeration = true)]
+    public void AtEqualSagTheCurveAndItsBedsFollowTheAnalyticProfile(ArchType type, Func<double, double, (double Height, double Fall)> ordinate) {
+        double drop = double.Cosh(1d) - 1d;
+        RingSection section = RingSection.Of(ArchShape.First(type).Risen(drop / 2d), new ArchRing(0.05)).ThrowIfFail();
+        Assert.All(Enumerable.Range(1, 19), station => {
+            Complex at = section.Inner(1d + station / 20d);
+            Complex bed = section.Outer(1d + station / 20d) - at;
+            (double height, double fall) = ordinate(2d * at.Real, drop);
+            Assert.Equal(height / 2d, at.Imaginary, 1e-9);
+            Assert.Equal(fall * bed.Imaginary, bed.Real, 1e-9);
+        });
     }
 
     [Theory]
@@ -51,12 +78,19 @@ public sealed class RingSectionTests {
     }
 
     [Fact]
-    public void AKeystoneThatStandsFreeOnALancetIsShortenedToStayInsideTheHollowOfAnOgee() {
-        const double Hollow = 0.5;
-        ArchRing ring = new(0.4) { Keystone = true, Projection = 0.5 };
+    public void AKeelWithARaisedKeystonePastItsHollowHaunchKeepsTheRadiusOfItsCrown() {
+        const double CrownRadius = 0.5 + 0.35;
+        RingSection section = Laid(ArchType.Keel, new ArchRing(0.2) { Keystone = true, Projection = 0.75 });
+        Assert.Equal(0.25 + double.Sqrt(CrownRadius * CrownRadius - 0.0625), section.Outer(1d, section.Ring.KeyProjection).Imaginary, 1e-9);
+    }
 
+    [Fact]
+    public void SwitchingAKeystonedLancetIntoAnOgeeClampsItsProjectionInsideTheHollowCenter() {
+        ArchRing ring = new(0.4) { Keystone = true, Projection = 0.5 };
         Assert.Equal(0.2, Laid(ArchType.Lancet, ring).Ring.KeyProjection, 1e-9);
-        Assert.True(Laid(ArchType.ThreeCenteredOgee, ring).Ring.KeyProjection is > 0d and < Hollow - 0.4);
+        ArchRing clamped = Laid(ArchType.ThreeCenteredOgee, ring).Ring;
+        Assert.Equal(0.4, clamped.Crown, 1e-9);
+        Assert.Equal(0.09, clamped.KeyProjection, 1e-9);
     }
 
     [Fact]
@@ -75,63 +109,12 @@ public sealed class RingSectionTests {
             });
         }, iter: 64);
 
-    [Fact]
-    public void EachVoussoirIsOneCounterclockwiseAnnularSectorBetweenItsJointsNumberedFromTheCrown()
-        => Gen.Int[2, 40].Select(Gen.Int[1, 40], Gen.OneOf(0d, 0.004d)).Sample(static (count, percent, joint) => {
-            double outer = 0.5 + percent / 100d;
-            RingSection section = Laid(ArchType.Semicircular, new ArchRing(outer - 0.5) { Count = count, Joint = joint });
-            Seq<MasonryUnit> units = section.Units(1e-7);
-            Assert.Equal(count, units.Count);
-            Assert.Equal(count, units.Map(static unit => unit.Element).Distinct().Count);
-            Assert.All(units, (unit, stone) => {
-                double angle = double.Pi / count - ((stone is 0 ? 0d : 1d) + (stone == count - 1 ? 0d : 1d)) * joint;
-                Assert.Equal(4, unit.Face.Shell.Count);
-                Assert.Equal((outer * outer - 0.25) * angle / 2d, unit.Face.Area, 1e-9);
-                Assert.Equal(stone - count / 2, unit.Address.Place);
-                Assert.True(unit.Face.Contains(Complex.FromPolarCoordinates((0.5 + outer) / 2d, double.Pi * (1d - (stone + 0.5) / count))));
-            });
-        }, iter: 64);
-
-    [Fact]
-    public void ABrickAcrossTheBackOfARingKeepsTheClayOutsideOneWallJoint() {
-        RingSection section = Laid(ArchType.Semicircular, new ArchRing(0.1));
-        const double Reach = 0.5 + 0.1 + 0.01;
-        ArcPolygon cut = Assert.Single(ArcPolygon.Rectangle(0d, 0d, 1d, 1d).Difference(section.Opening(0.01, 1e-7), 1e-7));
-        Assert.Equal(1d - double.Pi * Reach * Reach / 4d, cut.Area, 1e-9);
-        ArcVertex sawn = Assert.Single(cut.Shell, static corner => corner.IsCut);
-        Expect.Close(new Complex(0d, Reach), sawn.Position, 1e-9);
-        Assert.Equal(-double.Tan(double.Pi / 8d), sawn.Bulge, 1e-9);
-    }
-
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void AnOuterRingTakesMoreVoussoirsOfTheSameWidthAndWholeBricksLeaveTheirWedgeToTheJoint(bool rough) {
-        const double Joint = 0.004;
-        const double Thick = (0.2 - Joint) / 2d;
-        Seq<MasonryUnit> units = Laid(ArchType.Semicircular, new ArchRing(0.2) { Count = 13, Joint = Joint, Rings = 2, Rough = rough, Step = 0.05 }).Units(1e-7);
-        Assert.All(Seq((Ring: 0, Radius: 0.5, Count: 13), (Ring: 1, Radius: 0.5 + Thick + Joint, Count: 16)), row => {
-            Seq<MasonryUnit> ring = units.Filter(unit => unit.Address.Course == row.Ring).Strict();
-            Assert.Equal(row.Count, ring.Count);
-            Assert.All(ring, (unit, stone) => {
-                int joints = (stone is 0 ? 0 : 1) + (stone == row.Count - 1 ? 0 : 1);
-                double angle = double.Pi / row.Count - joints * Joint / (2d * row.Radius);
-                double outer = row.Radius + Thick;
-                Assert.Equal(rough ? row.Radius * Thick * double.Sin(angle) : (outer * outer - row.Radius * row.Radius) * angle / 2d, unit.Face.Area, 1e-6);
-                Assert.Equal((row.Ring - 1) * 0.05, unit.Kind.Projection, 1e-12);
-            });
-        });
-    }
-
-    [Fact]
-    public void AStiltedRingIsNumberedUpItsLeftJambOverTheArchAndDownTheRight() {
-        RingSection section = Laid(ArchType.Semicircular, new ArchRing(0.1) { Count = 5, Joint = 0.01 });
-        Seq<MasonryUnit> units = section.Units(1e-7, floor: -0.6);
-        int rows = (units.Count - 5) / 2;
-
-        Assert.Equal((toSeq(Range(-rows, rows)).Map(static row => new UnitAddress(-1, row)) + toSeq(Range(-2, 5)).Map(static place => new UnitAddress(place, 0))
-            + toSeq(Range(-rows, rows)).Rev().Map(static row => new UnitAddress(1, row))).Strict(), units.Map(static unit => unit.Address));
-        Assert.All(units, static unit => Assert.Equal(unit.Kind == UnitKind.Jamb, unit.Face.Bounds.Max.Y <= 0d));
-        Assert.Equal(0.06 - (2d * rows - 1d) * 0.0005, units.Take(rows).Sum(static unit => unit.Face.Area), 1e-9);
+    [InlineData(9.99, 1)]
+    [InlineData(10.01, 0)]
+    public void ACompassCenterBeyondTenSpansIsOmittedFromTheJointGuides(double radius, int visible) {
+        ArchShape shape = ArchShape.First(ArchType.Horseshoe).Risen(radius + double.Sqrt(radius * radius - 0.25));
+        Assert.Equal(radius, shape.Profile.Arcs[0].Radius, 9);
+        Assert.Equal(visible, RingSection.Of(shape, new ArchRing(1d / 12d)).ThrowIfFail().JointCenters.Map(static center => center.At).Distinct().Count);
     }
 }

@@ -75,28 +75,29 @@ public static class GlyphFonts {
 internal static class Tilings {
     internal static Fin<Work> Encode(Tiling field, PixelExtent extent)
         => field switch {
-            Tiling.Laid laid => Work.Draw(laid, extent, Laid),
-            Tiling.Typeset page => Proportion(page).Map(aspect => Work.Draw((Field: page, Sheet: (Picture)new Picture.Generated(page.Sheet.Extent, page.Sheet), Aspect: aspect), extent, Typeset)),
+            Tiling.Laid laid => Work.Draw(laid, extent, Laid, stable: laid.Lead.Motion.IsNone),
+            Tiling.Typeset page => Proportion(page).Map(aspect => Work.Draw((Field: page, Sheet: (Picture)new Picture.Generated(page.Sheet.Extent, page.Sheet), Aspect: aspect), extent, Typeset, stable: page.Lead.Motion.IsNone)),
             Tiling.Glyphs glyphs => Fault.Unless(extent == glyphs.Extent, MetalReason.Mismatch, (extent, glyphs.Extent)).Map(_ => Work.Draw(glyphs, glyphs.Extent, GlyphFonts.Drawn)),
         };
 
     private static IO<Unit> Laid(CommandScope scope, Tiling.Laid laid, MPSImage shown)
         => scope.Record(nameof(Planners.imaging_mosaic_plan),
             _ => laid.Mosaic.Parameters(working: laid.Working, cuts_seed: laid.Cuts.Parameters(), setting_seed: laid.Faces.Parameters(),
-                course_interval: 0f, course_motion: default, texels: default, numbers: laid.Drawing.Map(static held => held.Greatest).IfNone(0u), origin: default, whole: default), (imaging_mosaic_role.shown, shown), [
+                course_interval: laid.Lead.Moved.Seconds, course_motion: laid.Lead.Moved.Field, texels: default, numbers: laid.Drawing.Map(static held => held.Greatest).IfNone(0u), origin: default, whole: default), (imaging_mosaic_role.shown, shown), [
                     (imaging_mosaic_role.picture, laid.Input), (imaging_mosaic_role.detail, laid.Detail),
                     (imaging_mosaic_role.drawing, laid.Drawing.Map(static held => held.Regions)),
                     (imaging_mosaic_role.glasses, laid.Glasses), (imaging_mosaic_role.borders, laid.Borders),
-                    (imaging_mosaic_role.guides + (uint)imaging_guide.form, laid.Form),
-                ]);
+                    .. laid.Lead.Guides.Map(static guide => (imaging_mosaic_role.guides + (uint)guide.Kind, guide.Source)),
+                ], keeps: laid.Lead.Motion.IsSome);
 
     private static IO<Unit> Typeset(CommandScope scope, (Tiling.Typeset Field, Picture Sheet, float Aspect) state, MPSImage shown) {
         Tiling.Typeset page = state.Field;
         return scope.Record(nameof(Planners.imaging_glyph_plan),
             _ => page.Page.Parameters(working: page.Working, luminance: page.Working.Luminance, side: (uint)page.Sheet.Side, count: (uint)page.Sheet.Elements.Count,
-                seed: page.Seed.Parameters(), origin: default, whole: default, course_interval: 0f, course_motion: default) with { aspect = state.Aspect }, (imaging_glyph_role.shown, shown), [
-                    (imaging_glyph_role.picture, page.Input), (imaging_glyph_role.sheet, state.Sheet), (imaging_glyph_role.guides + (uint)imaging_guide.form, page.Form),
-                ]);
+                seed: page.Seed.Parameters(), origin: default, whole: default, course_interval: page.Lead.Moved.Seconds, course_motion: page.Lead.Moved.Field) with { aspect = state.Aspect }, (imaging_glyph_role.shown, shown), [
+                    (imaging_glyph_role.picture, page.Input), (imaging_glyph_role.sheet, state.Sheet),
+                    .. page.Lead.Guides.Map(static guide => (imaging_glyph_role.guides + (uint)guide.Kind, guide.Source)),
+                ], keeps: page.Lead.Motion.IsSome);
     }
 
     private static Fin<float> Proportion(Tiling.Typeset page)

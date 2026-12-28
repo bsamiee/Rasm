@@ -158,8 +158,10 @@ public sealed class EffectCatalog {
         Registered("color-vision", EffectStage.SceneLight, EffectFamily.Grading, ["color blind", "protanopia", "deuteranopia", "tritanopia", "daltonize"], static (ColorVision state) => state.Severity),
         Registered<GuidedFilter>("guided-filter", EffectStage.SceneLight, EffectFamily.Detail, ["edge preserving", "smooth"]),
         Registered("dehaze", EffectStage.SceneLight, EffectFamily.Atmosphere, ["haze", "mist", "atmosphere"], static (Dehaze state) => state.Strength),
-        Registered("depth-relight", EffectStage.SceneLight, EffectFamily.Grading,
-            ["relight", "fill light", "rim light", "depth", "normal"], static (DepthRelight state) => state.Light.Intensity),
+        Registered<DepthRelight>("depth-relight", EffectStage.SceneLight, EffectFamily.Grading, ["relight", "fill light", "rim light", "bounced light", "depth", "normal"]) with {
+            Main = Effect.Setting(Property.Of(static (RelightLamp lamp) => lamp.Intensity).Under<DepthRelight>(
+                static relight => relight.Lamps.Head, static (relight, lamp) => relight with { Lamps = lamp.Cons(relight.Lamps.Tail).Strict() })),
+        },
         Registered("camera-motion-blur", EffectStage.SceneLight, EffectFamily.Optics,
             ["shutter", "motion blur", "walkthrough", "camera movement"], static (CameraMotionBlur state) => state.Shutter.Seconds),
         Registered("ambient-occlusion", EffectStage.SceneLight, EffectFamily.Patterns,
@@ -213,17 +215,12 @@ public sealed class EffectCatalog {
             ["torn clip", "motion", "packet loss", "video codec", "pixel bleeding"], static (CodecStream state) => state.Damage.CorrectionsLight) with { Preset = nameof(CodecStream.Datamosh), State = CodecStream.Datamosh },
         Registered("glitch", EffectStage.Display, EffectFamily.Video,
             ["rgb split", "tear", "corrupt"], static (Glitch state) => state.Blocks.Density.Value),
-        Registered<PlayedVideo>("analog-video", EffectStage.Display, EffectFamily.Video, ["vhs", "tape", "ntsc", "pal", "secam", "tracking", "static", "antenna"]) with {
-            Preset = "Analog Video",
-            Shows = static video => video.Path.IsSome,
-        },
-        Registered<PlayedVideo>("screen-display", EffectStage.Display, EffectFamily.Video,
-            ["crt", "scanlines", "phosphor", "tv", "retro", "monitor", "terminal", "lcd", "oled", "led wall", "e-ink", "dot matrix", "handheld", "segment digits", "subpixels"]) with {
-            Preset = "Screen Display",
-            State = new() { Display = Display.Pvm20m4u },
-            Shows = static video => video.Display.IsSome,
+        Registered<PlayedVideo>("video-playback", EffectStage.Display, EffectFamily.Video,
+            ["vhs", "tape", "analog video", "ntsc", "pal", "secam", "tracking", "static", "antenna", "crt", "scanlines", "phosphor", "tv", "retro", "monitor", "terminal",
+                "lcd", "oled", "led wall", "e-ink", "dot matrix", "handheld", "segment digits", "subpixels", "filmed screen"]) with {
+            Preset = "Video Playback",
             Main = Effect.Setting(Property.Of(static (DisplayView view) => view.Zoom).Under<PlayedVideo>(
-                static video => video.View || video.Display.Map(DisplayView.Of), static (video, view) => video with { View = view })),
+                static video => video.View || video.Display.Map(DisplayView.Straight.For), static (video, view) => video with { View = view })),
         },
         Registered("gradient-fill", EffectStage.Display, EffectFamily.Patterns,
             ["gradient", "ramp", "wash", "backdrop"], static (GradientFill state) => state.Width) with { Exposure = 0f },

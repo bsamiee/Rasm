@@ -16,7 +16,7 @@ namespace Darkroom.Styles;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ComparisonPage(Guid Session, int Index) {
-    internal const int Length = 6;
+    internal const int Length = 8;
 
     internal static int Count(int items) => items <= 0 ? 1 : (items - 1) / Length + 1;
 
@@ -256,7 +256,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
             from mode in Viewports.With(doc, Target, static row => IO.lift(() => Viewports.Mode(row.Viewport)))
             let open = view.Head.Bind(static held => held.ViewportComparison)
             let latest = view.Head.Map(held => workspace with { View = held }).IfNone(workspace)
-            from same in IO.lift(() => guard<Error>(mode == Some(Current.Id) && doc.Views.ActiveView?.ActiveViewportID == ViewportId && Stays(open)
+            from same in IO.lift(() => guard<Error>(mode == Some(Current.Id) && Stays(open)
                 && (Session.IsNone || open.Exists(held => held.Current.Id == Current.Id && (registered.IsSome
                     || held.Choices(latest).Exists(item => item.Id == choice.Id && Equals(held.Appearance(item), Appearance(choice)))))), () => Errors.Cancelled).ToFin())
             select unit).OnMainThread;

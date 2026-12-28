@@ -94,21 +94,21 @@ public sealed record FieldAnswer(params Seq<field_knot> Knots) {
 
         static float Turn(float level) => float.AcosPi(1f - 2f * float.Clamp(level, 0f, 1f)) / 2f;
 
-        static Seq<field_knot> Rising(field_knot from, field_knot to) {
-            (float low, float high) = (Turn(from.at), Turn(to.at));
+        static Seq<field_knot> Rising(field_knot start, field_knot end) {
+            (float low, float high) = (Turn(start.at), Turn(end.at));
             int steps = (int)float.Ceiling((high - low) * Samples);
             return toSeq(Range(0, int.Max(steps, 1))).Map(step => {
-            float at = float.Lerp(low, high, (float)step / int.Max(steps, 1));
-            float level = (1f - float.CosPi(2f * at)) / 2f;
-            return step is 0 ? from with { at = low } : Knot(at, Vector4.Lerp(from.value, to.value, (level - from.at) / (to.at - from.at)));
-    });
+                float at = float.Lerp(low, high, (float)step / int.Max(steps, 1));
+                float level = (1f - float.CosPi(2f * at)) / 2f;
+                return step is 0 ? start with { at = low } : Knot(at, Vector4.Lerp(start.value, end.value, (level - start.at) / (end.at - start.at)));
+            });
         }
     }
 
     private static bool Near(Vector4 low, Vector4 high, Vector4 actual, double at)
         => Vector4.LessThanOrEqualAll(Vector4.Abs(Vector4.Lerp(low, high, (float)at) - actual), new Vector4(NearestLight) + 0.005f * Vector4.Abs(actual));
 
-private static field_knot Knot(float at, Vector4 value) => new() { at = at, value = value };
+    private static field_knot Knot(float at, Vector4 value) => new() { at = at, value = value };
 }
 
 // --- [NUMBERS]
@@ -256,13 +256,13 @@ public abstract class Field {
 
     private Seq<Field> Inputs
         => Parts.Choose(static part => part switch {
-            FieldPart.Following { Control.Field: var field } => Some(field),
-            FieldPart.Reading { Field: var field } => Some(field),
+            FieldPart.Following { Control.Field: var followed } => Some(followed),
+            FieldPart.Reading { Field: var read } => Some(read),
             FieldPart.Showing or FieldPart.Listing => None,
         });
 
     [Description("Pictures it shows, itself or through a field it reads")]
-    public Seq<Picture> Pictures => Ordered([this]).Bind(static field => field.Parts.Choose(static part => part is FieldPart.Showing shown ? shown.Picture : None)).Distinct().Strict();
+    public Seq<Picture> Pictures => Ordered([this]).Bind(static step => step.Parts.Choose(static part => part is FieldPart.Showing shown ? shown.Picture : None)).Distinct().Strict();
 
     [Description("Fields with all they read, each once and after what it reads itself")]
     public static Seq<Field> Ordered(Seq<Field> fields) {

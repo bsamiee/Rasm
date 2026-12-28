@@ -256,9 +256,9 @@ public static partial class ShaderTypes {
             wrap = source.Wrap.Code,
         };
 
-    internal static Shape_layer Parameters(this ShapeStyle source, Matrix3x2 frame, HashSeed seed, float band)
+    internal static population_style Parameters(this ShapeStyle source, HashSeed seed, float band)
         => new() {
-            frame = frame, edge = source.EdgeNoise.At(0d, seed), band = band, outline_offset = source.OutlineOffset.Share, outline_width = source.OutlineWidth.Share,
+            edge = source.EdgeNoise.At(0d, seed), band = band, outline_offset = source.OutlineOffset.Share, outline_width = source.OutlineWidth.Share,
             roughness = source.Roughness.Share, inverted = source.Inverted.Flag,
         };
 
