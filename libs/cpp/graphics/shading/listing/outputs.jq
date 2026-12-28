@@ -21,7 +21,7 @@ def member($book; $record): .key as $name | .value as $member | $member.scalar a
         usual_least: ($member.usual_least | measured($lane)), usual_most: ($member.usual_most | measured($lane)),
         input: ($member.input | if . == null then null else {unit, code: $book.codes[.unit], least: (.least | measured("float32")), most: (.most | measured("float32"))} | present end),
         when: $member.when, enumeration: $member.enumeration, flags: $member.flags, cases: ($member.cases | if . == null then null else stated_cases end),
-        pointer: $member.pointer, counts: $member.counts, share: $member.share, seed: $member.seed, per_piece: $member.per_piece, supplied: $member.supplied,
+        pointer: $member.pointer, counts: $member.counts, share: $member.share, seed: $member.seed, per_piece: $member.per_piece, per_surface: $member.per_surface, supplied: $member.supplied,
         subject: ($member.subject // (if $member.kind == "color" then "color" elif $member.seed then "variation" else null end)), meaning: (if $member.meaning == "" then null else $member.meaning end)
     } | present;
 

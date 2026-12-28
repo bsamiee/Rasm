@@ -27,20 +27,22 @@ from rasm.addons.screens.node_editor import NodeEditor
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color.baking import LutFile
-from rasm.datablocks.rna.conditions import AllOf, Equals
+from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.materials.surfaces.inputs import color_matrix
-from rasm.nodes.trees.insertion import insert_group, insert_on_links, select_node
+from rasm.nodes.trees.editing import select_node
+from rasm.nodes.trees.links import insert_on_links
 from rasm.rasters.color.calibration import Calibration, Colors
 from rasm.rasters.color.charts import PublishedChart
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.review.calibration.editing import ChartEditing
-from rasm.review.calibration.patches import Need, PlacedChart
+from rasm.review.calibration.patches import PlacedChart
+from rasm.review.errors import ReviewReason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -101,7 +103,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     actions: tuple[Content, ...] = ()
     ceiling: float = 1e4
     seed: Callable[[Addon], Outcome[Snapshot]] | None = None
-    shader: ClassVar[AllOf] = Equals(
+    shader: ClassVar[Condition] = Equals(
         descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, prop=bpy.types.SpaceNodeEditor.bl_rna.properties["tree_type"]), accepted=(bpy.types.ShaderNodeTree.__name__,)
     ) & Equals(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner="edit_tree", prop=bpy.types.ID.bl_rna.properties["is_editable"]))
 
@@ -130,10 +132,12 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         target_space = reference_space if target is Aim.REFERENCE else linear
 
         def held(image: bpy.types.Image | None, role: str) -> Outcome[tuple[bpy.types.Image, PlacedChart]]:
-            return option.of_optional(image).to_result_with(lambda: Fault.of(Need.CHOSEN, role)).bind(lambda found: self.charts.charting.record(addon, found).map(lambda record: (found, record)))
+            return (
+                option.of_optional(image).to_result_with(lambda: Fault.of(ReviewReason.CHOSEN, role)).bind(lambda found: self.charts.charting.record(addon, found).map(lambda record: (found, record)))
+            )
 
         def samples(image: bpy.types.Image, chart: PlacedChart) -> Outcome[Colors]:
-            return chart.sampled(config).bind(lambda found: found.to_result_with(lambda: Fault.of(Need.SAMPLED, image.name)))
+            return chart.sampled(config).bind(lambda found: found.to_result_with(lambda: Fault.of(ReviewReason.SAMPLED, image.name)))
 
         def aimed(chart: PublishedChart) -> Outcome[Colors]:
             match target:
@@ -142,7 +146,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case Aim.IMAGE:
                     return (
                         held(chosen.image, "target")
-                        .filter_with(lambda pair: pair[1].placement.chart is chart, lambda pair: Fault.of(Need.MATCHED, f"{chart.name}, got {pair[1].placement.chart.name}"))
+                        .filter_with(lambda pair: pair[1].placement.chart is chart, lambda pair: Fault.of(ReviewReason.MATCHED, f"{chart.name}, got {pair[1].placement.chart.name}"))
                         .bind(lambda pair: samples(*pair))
                     )
 
@@ -157,7 +161,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 effective = kept if chosen.gain else msgspec.structs.replace(kept, color_matrix=tuple(map(tuple, kept.matrix.tolist())), exposure=0.0)
                 return Calibrated(chosen=chosen, calibration=effective, fit=fit)
 
-            return normalized.bind(lambda found: found.to_result_with(lambda: Fault.of(Need.LIT, image.name))).map(finished)
+            return normalized.bind(lambda found: found.to_result_with(lambda: Fault.of(ReviewReason.LIT, image.name))).map(finished)
 
         def fitted(pair: tuple[bpy.types.Image, PlacedChart]) -> Outcome[Calibrated]:
             image, record = pair
@@ -192,7 +196,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 outlet = None if after is None else next((socket for socket in after.outputs if socket.enabled), None)
                 values = {**rows, "gain": math.exp2(calibration.exposure)}
                 with ExitStack() as rollback:
-                    made = insert_group(live.tree, color_matrix.group, call.addon.manifest.id, values, after=after, location=live.cursor, scope=rollback)
+                    made = color_matrix.group.insert(live.tree, call.addon.manifest.id, values, after=after, location=live.cursor, scope=rollback)
                     routed = made if outlet is None else made.bind(partial(insert_on_links, outlet, scope=rollback))
                     return commit(routed.bind(partial(select_node, scope=rollback)), rollback)
 

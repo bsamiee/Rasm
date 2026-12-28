@@ -696,24 +696,15 @@ static inline auto spun_color(const material_yarn yarn, const float3 dyed, const
 }
 
 static inline auto average_yarn_color(const material_yarn yarn, const float3 dyed, const float crest = 1.0F) -> float3 {
+    constexpr uint places = 8U;
     const Slub_mean slubs = average_slubs(yarn);
     const float3 spun = metal::mix(spun_color(yarn, dyed, ~0U, [](const float share) { return share; }), slubs.color, slubs.share);
-    const float depth = yarn.abrasion * crest;
-    const auto left = [&](const float x) { return thinned_dye(yarn, spun, depth * (1.0F - x * x)); };
-    const float3 faded = depth * yarn.dye_fade > 0.0F ? (5.0F * (left(0.112701665F) + left(0.887298335F)) + 8.0F * left(0.5F)) / 18.0F : spun;
-    const auto worn = [&] {
-        const float cut = depth - yarn.dye_depth;
-        const float2 edge = metal::sqrt(metal::max(float2(cut - yarn.fiber.diameter, cut), 0.0F) / depth);
-        const float middle = 0.5F * (edge.x + edge.y);
-        const float radius = 0.5F * (edge.y - edge.x);
-        const auto shown = [&](const float x) { return exposed_core(yarn, crest * (1.0F - x * x), depth * (1.0F - x * x)); };
-        const auto pair = [&](const float node) { return shown(middle - radius * node) + shown(middle + radius * node); };
-        const float transition = 0.568888889F * shown(middle) + 0.478628670F * pair(0.538469310F) + 0.236926885F * pair(0.906179846F);
-        const float rim = (1.0F - edge.y) * (1.0F - edge.y) * (2.0F + edge.y) / 3.0F;
-        return edge.x + radius * transition + yarn.core_share * crest * rim;
-    };
-    const float core = yarn.dye_depth > 0.0F && depth > yarn.dye_depth ? worn() : (2.0F / 3.0F) * crest * yarn.core_share;
-    return metal::mix(faded, float3(yarn.core), core);
+    return fold(Steps<places>(), float3(0.0F), [&](const uint place, const float3 sum) {
+        const float across = (float(place) + 0.5F) / float(places);
+        const float raised = crest * (1.0F - across * across);
+        const float worn = yarn.abrasion * raised;
+        return sum + metal::mix(thinned_dye(yarn, spun, worn), float3(yarn.core), exposed_core(yarn, raised, worn)) / float(places);
+    });
 }
 
 static inline auto shade_yarn_section(const material_yarn yarn, const Yarn_section section, const float3 dyed, const metal::float2x2 footprint) -> Cloth_sample {

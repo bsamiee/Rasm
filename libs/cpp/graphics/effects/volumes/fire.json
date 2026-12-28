@@ -72,7 +72,7 @@
     },
     "effect_flame": {
         "candle": {
-            "seed": 1,
+            "seed": { "seed": 1 },
             "width": 0.009,
             "height": 0.036,
             "root": 0.12,

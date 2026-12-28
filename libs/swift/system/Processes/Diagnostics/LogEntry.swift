@@ -156,9 +156,15 @@ extension LogEntry {
                 let matching = try source.predicate(filter)
                 return try ProcessError.catching {
                     let (store, floor) = try source.store(since: earliest)
-                    let oldest = try store.getEntries(at: store.position(date: floor)).first { _ in true }?.date
+                    let now = Date.now
+                    let oldest: Date? =
+                        switch source {
+                        case .process: floor
+                        case _ where now.timeIntervalSince(floor) <= span / .seconds(1): floor
+                        default: try store.getEntries(at: store.position(date: floor)).first { _ in true }?.date
+                        }
                     return try oldest.map { oldest in
-                        try newest(limit, since: max(floor, oldest), until: .now, over: span) { start, end in
+                        try newest(limit, since: max(floor, oldest), until: now, over: span) { start, end in
                             let inside = NSCompoundPredicate(andPredicateWithSubpredicates: [matching, Self.written(since: start)])
                             let entries = try store.getEntries(
                                 at: store.position(date: start), matching: NSCompoundPredicate(orPredicateWithSubpredicates: [inside] + [end].compacted().map(written(since:))))

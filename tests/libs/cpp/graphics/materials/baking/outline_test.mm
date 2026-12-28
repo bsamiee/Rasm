@@ -67,14 +67,13 @@ TEST_CASE("bricks drawn as paths bake into units with exact distances, lots and 
     const std::vector<vector_path> each(bricks.size(), vector_path{.verb_count = verbs.size()});
     const vector_paths paths{.paths = each.data(), .path_count = each.size(), .verbs = drawn.data(), .verb_count = drawn.size(), .points = points.data(), .point_count = points.size()};
     std::vector<vector_area> areas(bricks.size());
-    std::vector<std::uint32_t> tree(vector_paths_areas(&paths, vector_fill_rule_nonzero, 0, areas.data(), nullptr, 0U, nullptr) / sizeof(std::uint32_t));
-    REQUIRE(vector_paths_areas(&paths, vector_fill_rule_nonzero, 0, nullptr, tree.data(), tree.size() * sizeof(std::uint32_t), nullptr) == tree.size() * sizeof(std::uint32_t));
+    REQUIRE(vector_paths_areas(&paths, vector_fill_rule_nonzero, 0, areas.data(), nullptr, 0U, nullptr) > 0U);
     const auto units = std::views::enumerate(areas) | std::views::transform([](const auto& row) static {
         const auto& [index, area] = row;
         const auto number = static_cast<std::uint32_t>(index);
         return material_set_unit{.middle = area.middle, .along = {number % 2U == 0U ? 1.0F : -1.0F, 0.0F}, .size = area.size, .element = number + 11U, .lot = number + 5U};
     }) | std::ranges::to<std::vector>();
-    const material_drawing drawing{.tree = reinterpret_cast<const field_tree*>(tree.data()), .units = units.data(), .unit_count = units.size()};
+    const material_drawing drawing{.paths = &paths, .units = units.data(), .rule = vector_fill_rule_nonzero};
     const material_outline outline{.drawing = &drawing};
     const auto library = checked(Library::open());
     const auto program = checked(library.program(std::array{test::material::Node{

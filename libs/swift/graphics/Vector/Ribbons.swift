@@ -21,7 +21,8 @@ public import VectorLayout
     }
 
     package var strokes: [Stroke]
-    package var paints: [SIMD4<Float>]
+    package var paints: [SIMD4<Float>] = []
+    package var painted: Pass.Argument? = nil
     package var joined: Joined
     package var view: vector_ribbon_view
     package var page: vector_page = vector_page()
@@ -94,7 +95,7 @@ extension VectorRibbons {
             isInked
             ? [slot(vector_ribbon_slot_media): .array(strokes.map { stroke in stroke.medium ?? .even }), slot(vector_ribbon_slot_page): .value(page), .texture(0): .texture(heights)] : [:]
         let painted: [Pass.Binding: Pass.Argument] = [
-            slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes), slot(vector_ribbon_slot_paints): .array(paints),
+            slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes), slot(vector_ribbon_slot_paints): painted ?? .array(paints),
             slot(vector_ribbon_slot_widths): .array(widths.isEmpty ? [vector_width()] : widths)
         ]
         let shared: [Pass.Binding: Pass.Argument] = [slot(vector_ribbon_slot_ribbons): ribbons, slot(vector_ribbon_slot_strokes): .array(records), slot(vector_ribbon_slot_view): .value(view)]

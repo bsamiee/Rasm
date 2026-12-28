@@ -64,6 +64,4 @@ static inline uint32_t neural_input_count(const Neural_pass pass) {
 }
 
 static inline uint32_t neural_scratch_bytes(const Neural_pass pass) { return (pass.network.inputs + pass.network.width) * neural_rows * neural_weight_size; }
-
-static inline uint32_t neural_work(const Neural_pass pass) { return neural_weight_count(pass.network); }
 #endif

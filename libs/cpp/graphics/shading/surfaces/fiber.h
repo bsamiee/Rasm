@@ -16,8 +16,6 @@
 #ifdef __METAL_VERSION__
 namespace shading {
 
-constexpr constant uint fiber_lobes = 4U;
-
 constexpr constant float3 longitudinal_roughness_fit(0.726F, 0.812F, 3.7F);
 constexpr constant float3 azimuthal_roughness_fit(0.265F, 1.194F, 5.372F);
 constexpr constant float absorption_fit[] = {0.245F, 5.574F, -10.73F, 2.532F, -0.215F, 5.969F};

@@ -189,8 +189,7 @@ auto graphics::materials::validate_domain(const Library& library, const material
             {.holds = domain.padding <= 32767U, .reason = "padding reaches at most 32,767 texels"},
             {.holds = outline == nullptr || (outline->mask == nullptr) != (outline->drawing == nullptr), .reason = "an outline needs a mask or a drawing, and not both"},
             {.holds = outline == nullptr || outline->channel < sizeof(simd_float4) / sizeof(float), .reason = "a mask has four channels"},
-            {.holds = outline == nullptr || outline->drawing == nullptr || graphics::materials::complete(*outline->drawing),
-                .reason = "a drawing needs the outline of shapes, and a row for each shape it names"},
+            {.holds = outline == nullptr || outline->drawing == nullptr || outline->drawing->paths->path_count > 0U, .reason = "a drawing needs the path of one unit or more"},
             {.holds = outline == nullptr || outline->mask == nullptr
                       || std::max(domain.width, domain.height) <= (domain.across == metal_wrap_mode_code_periodic || domain.down == metal_wrap_mode_code_periodic ? 16384U : 32767U),
                 .reason = "a mask takes 16,384 texels a side where it repeats and 32,767 elsewhere"},
@@ -240,7 +239,7 @@ auto material_bake::create(const material_program& program,
     const auto around = environment ? *environment : material_environment{};
     const auto made = [&](std::shared_ptr<const Program> stated) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, Failure> {
         const auto share = static_cast<double>(memory > 0.0F ? std::min(memory, 1.0F) : usual_memory);
-        const auto bytes = share * static_cast<double>(graphics::materials::available(stated->library->device()));
+        const auto bytes = share * static_cast<double>(stated->library->room());
         std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>> bake{
             new material_bake{std::move(stated), Domain{.bounds = domain, .owner = owner_of(instance)}, Environment{around}, bytes, pace}
         };

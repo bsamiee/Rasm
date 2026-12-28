@@ -10,7 +10,7 @@ import numpy
 from rasm.addons.addon import Addon
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import compare, menu_switches, switch, where
-from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, multiply_matrices, separate_matrix, transform_direction, transform_point
+from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, separate_matrix, transform_direction
 from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, math, mix, vector_math
 from rasm.nodes.geometry.attributes import named_attribute
@@ -113,14 +113,14 @@ def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(addon: Add
     mat_expr = combine_matrix({(r + 1, c + 1): float(m_vals[r, c]) for r in range(4) for c in range(4)})
     inv_expr = invert_matrix(mat_expr)
     translation = (4.0, -1.5, 2.0)
-    prod_expr = multiply_matrices(mat_expr, combine_transform(translation=translation))
+    prod_expr = mat_expr @ combine_transform(translation=translation)
 
     p = named_attribute("p", bpy.types.NodeSocketVector)
     a = named_attribute("a")
-    xf_p = transform_point(p, mat_expr)
-    rt_p = transform_point(xf_p, inv_expr)
+    xf_p = mat_expr @ p
+    rt_p = inv_expr @ xf_p
     dir_p = transform_direction(p, mat_expr)
-    composition = transform_point(p, prod_expr)
+    composition = prod_expr @ p
     matrix_offset = combine_xyz(separate_matrix(prod_expr, 1, 4), separate_matrix(prod_expr, 2, 4), separate_matrix(prod_expr, 3, 4))
 
     math_terms = (array_api.hypot(array_api.sin(a), 2.0 * array_api.cos(a)), array_api.exp2(a), array_api.log(a + 1.0), array_api.less_equal(a, 0.0), array_api.greater_equal(a, 0.0))
@@ -143,6 +143,24 @@ def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(addon: Add
     numpy.testing.assert_array_equal(first, [30.0] * len(angles))
     numpy.testing.assert_array_equal(second, [40.0] * len(angles))
     numpy.testing.assert_allclose(out_grp, 2.0 * angles * angles - 3.0 * angles + 1.5, atol=1e-5)
+
+
+def test_a_node_carries_the_type_of_its_operand(addon: Addon) -> None:
+    """Read the second point of an integer past single precision, a vector and a flag, and combine flags, with no type named."""
+    first, second = numpy.array([True, True, False]), numpy.array([True, False, False])
+    columns = {
+        "count": numpy.array([7, 2**24 + 1, -3], dtype=numpy.int32),
+        "way": numpy.array([[1.0, -2.0, 3.0], [0.5, 4.0, -8.0], [0.0, 0.0, 1.0]], dtype=numpy.float32),
+        "first": first,
+        "second": second,
+    }
+    count, way = named_attribute("count", bpy.types.NodeSocketInt), named_attribute("way", bpy.types.NodeSocketVector)
+    a, b = (named_attribute(name, bpy.types.NodeSocketBool) for name in ("first", "second"))
+    read = (Expr.of(bpy.types.GeometryNodeFieldAtIndex, field, 1) for field in (count, way, a))
+    *points, both, either, neither = settled(evaluate_fields(addon.manifest.id, columns, *read, a & b, a | b, ~(a | b), native=True))
+    for point, column in zip(points, (columns["count"], columns["way"], first), strict=True):
+        numpy.testing.assert_array_equal(point, numpy.broadcast_to(column[1], column.shape), strict=True)
+    numpy.testing.assert_array_equal((both, either, neither), (first & second, first | second, ~(first | second)))
 
 
 def test_stock_node_links_keep_unlisted_field_values(addon: Addon) -> None:

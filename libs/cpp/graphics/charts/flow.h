@@ -1,5 +1,7 @@
 #pragma once
 
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/value_scale.h"
@@ -13,7 +15,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { chart_flow_most_steps = 32U, chart_flow_tile = 256U };
+enum : uint32_t { chart_flow_most_steps = 32U, chart_flow_tile = 256U, chart_trail_most_stations = 64U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,7 +23,13 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_flow_role : uint3
     chart_flow_role_vectors MEANING("Vector of the field at each texel in x and y. Not a number where nothing was measured"),
     chart_flow_role_noise MEANING("Tile the streaks are drawn from, which stays as long as their seed does"),
     chart_flow_role_arrows MEANING("A chart_arrow for each place, row after row, as many as chart_flow_arrows_over gives for the page"),
-    chart_flow_role_streaks MEANING("Length of the vector in x, how much of a pixel was measured in y, and the tone of its streak in z")
+    chart_flow_role_streaks MEANING("Length of the vector in x, how much of a pixel was measured in y, and the tone of its streak in z"),
+    chart_flow_role_joints
+    MEANING("A vector_joint for each station of each trail, from its tail to its head, as many trails as arrows. Its values hold the texel, the length of the vector and the seconds behind the head"),
+    chart_flow_role_distances MEANING("Page from the tail of a trail to each of its stations"),
+    chart_flow_role_paths MEANING("A vector_ribbon_path for each trail"),
+    chart_flow_role_trails MEANING("A vector_ribbon for each trail, all by the first stroke"),
+    chart_flow_role_paints MEANING("A vector_paint for each trail, by the length of the vector at its head")
 } chart_flow_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) chart_direction : uint32_t {
@@ -48,6 +56,17 @@ typedef struct SUBJECT(form) chart_flow {
     uint32_t reserved;
 } chart_flow;
 
+typedef struct SUBJECT(motion) chart_trails {
+    packed_float2 life PARAMETER(parameter_unit_second, 0x1p-10F, INFINITY, "Shortest and longest time a trail lasts before another starts near its place") USUAL(1.0F, 8.0F);
+    float tail PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time of its way that a trail shows behind its head") USUAL(0.2F, 3.0F);
+    float pace PARAMETER(parameter_unit_pixel, -INFINITY, INFINITY, "Page a vector of length 1 crosses in a second. Below 0 it runs back");
+    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Moment that is drawn. Trails depend on it alone, so a clip can be drawn in any order");
+    uint32_t stations PARAMETER(parameter_unit_one, 2U, chart_trail_most_stations, "Points each trail is drawn through") USUAL(8U, 32U);
+    field_response colors MEANING("Straight linear color at each share of the scale. Its knots are bound beside this record");
+    value_scale scale MEANING("Scale of the lengths of vectors");
+    shading_color_encoding encoding MEANING("Encoding of the target");
+} chart_trails;
+
 typedef struct SUBJECT(form) chart_arrow {
     packed_float2 at MEANING("Page point");
     float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Heading from the top of the page toward its right, not a number where nothing was measured");
@@ -55,6 +74,7 @@ typedef struct SUBJECT(form) chart_arrow {
 } chart_arrow;
 
 static_assert(sizeof(chart_flow) == 72U && alignof(chart_flow) == 4U);
+static_assert(sizeof(chart_trails) == 88U && alignof(chart_trails) == 8U && __builtin_offsetof(chart_trails, scale) == 48U);
 static_assert(sizeof(chart_arrow) == 16U && alignof(chart_arrow) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -79,11 +99,14 @@ typedef struct chart_flow_drawing {
     chart_flow flow;
     uint32_t width MEANING("Texels of the field");
     uint32_t height;
+    chart_trails trails MEANING("Read where trails are asked for");
+    const field_knot* _Nullable knots MEANING("Knots the colors of the trails read rows of");
+    size_t knot_count;
 } chart_flow_drawing;
 
-static_assert(sizeof(chart_flow_drawing) == 80U && alignof(chart_flow_drawing) == 4U);
+static_assert(sizeof(chart_flow_drawing) == 184U && alignof(chart_flow_drawing) == 8U);
 
-[[gnu::nothrow]] MEANING("Passes that draw the streaks of a field over the picture asked for, and the arrows on it") size_t chart_flow_plan(
+[[gnu::nothrow]] MEANING("Passes that draw the streaks of a field over the picture asked for, the arrows on it, and trails that run along it") size_t chart_flow_plan(
     const chart_flow_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus

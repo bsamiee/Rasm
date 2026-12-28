@@ -158,7 +158,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     const float across_middle = metal::copysign(metal::min(metal::abs(middle.point.y), 0.5F * parting), middle.point.y);
     const float2 place = middle.point.xy - float2(0.0F, across_middle) + field;
     const float down = rows > 0U ? metal::clamp(place.y, finest_relief, 2.0F * field.y - finest_relief) : place.y;
-    const Surface_location in_field{float3(place.x, down, middle.point.z), middle.dx, middle.dy};
+    const Surface_location in_field{float3(place.x, down, middle.point.z), middle.dx, middle.dy, middle.outward};
     const Surface_state bare = cells.laid(mounted ? panel.with<&Surface_state::site, &Surface_state::period>(in_field, Pattern_period{}) : held).with<&Surface_state::site>(held.site);
     const Surface_location at = bare.unit.within * wall_axes;
     const uint cell = mounted ? branch(panel.element, bare.element) : bare.element;

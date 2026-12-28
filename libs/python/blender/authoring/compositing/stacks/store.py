@@ -15,9 +15,8 @@ from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.effects.entries import group_context, PlacedEffect, tagged
 from rasm.compositing.effects.graphs import CameraFrame
 from rasm.compositing.stacks.graph import stack_group
-from rasm.compositing.stacks.layers import Adjustment, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, StackPlace, TITLE
+from rasm.compositing.stacks.layers import Adjustment, filled, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, StackPlace, structure, TITLE, values
 from rasm.compositing.stacks.recombination import LightGroups, Recombined
-from rasm.compositing.stacks.values import filled, structure, values
 from rasm.datablocks.animation.curves import copy_animation
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import OwnershipTag
@@ -119,7 +118,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
     def at(self, scene: bpy.types.Scene, /) -> Self:
         """Returns the same stack in an evaluated copy of its scene, and a nested one as it is."""
         owner = scene.compositor_effects[self.owner.name] if isinstance(self.owner, bpy.types.SceneCompositorEffect) else self.owner
-        return msgspec.structs.replace(self, effects=msgspec.structs.replace(self.effects, scene=scene), owner=owner)
+        return msgspec.structs.replace(self, effects=msgspec.structs.replace(self.effects, holder=scene), owner=owner)
 
     # --- [VALUES]
 
@@ -136,7 +135,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
         """Returns the interface panel of each layer by key, which has its name and holds its controls."""
 
         def held(tree: bpy.types.NodeTree) -> dict[str, bpy.types.NodeTreeInterfacePanel]:
-            keys = {native: key for (side, key), native in KeyedTree.of(tree, self.namespace).stored.items() if side == "PANEL"}
+            keys = {item.identifier: key for (side, key), item in KeyedTree.of(tree, self.namespace).resolved.items() if side == "PANEL"}
             items = () if tree.interface is None else tree.interface.root_panel.interface_items
             return {keys[item.identifier]: item for item in items if isinstance(item, bpy.types.NodeTreeInterfacePanel) and item.identifier in keys}
 

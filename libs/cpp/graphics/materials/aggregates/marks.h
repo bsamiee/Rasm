@@ -47,7 +47,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_marks {
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return share * size > 0.0F; }
 
-    auto landed(const Surface_location at, const float lay = 0.0F) const -> Impression;
+    auto landed(const Surface_location at, const float lay = 0.0F, const float through = 0.0F, const float beyond = 0.0F) const -> Impression;
 
     template <typename Rich>
     auto landed(const Surface_location at, const float lay, const Rich rich, const float richest, const float through = 0.0F, const float beyond = 0.0F) const -> Impression;
@@ -195,12 +195,11 @@ template <typename Rich>
     return active() ? pressed() : Impression{};
 }
 
-[[gnu::always_inline]] inline auto material_marks::landed(const Surface_location at, const float lay) const -> Impression {
-    return landed(at, lay, [](const Surface_location) { return Dual<2>(1.0F); }, 1.0F);
+[[gnu::always_inline]] inline auto material_marks::landed(const Surface_location at, const float lay, const float through, const float beyond) const -> Impression {
+    return landed(at, lay, [](const Surface_location) { return Dual<2>(1.0F); }, 1.0F, through, beyond);
 }
 
-MEANING("Opens a body wherever marks reach deeper than it is thick, its edge then lying at the hole") [[gnu::always_inline]] static inline auto pierced(
-    const Surface_state held, const Impression marks) -> Surface_state {
+[[gnu::always_inline]] static inline auto pierced(const Surface_state held, const Impression marks) -> Surface_state {
     const float thickness = held.surface.thickness;
     const auto opened = [&] {
         const float share = safe_div(1.0F, marks.pressed.value);
@@ -215,8 +214,7 @@ MEANING("Opens a body wherever marks reach deeper than it is thick, its edge the
 [[gnu::always_inline]] inline auto material_marks::operator()(const Surface_state held) const -> Surface_state {
     const float thickness = held.surface.thickness;
     const bool deep = depth * size > thickness;
-    const auto even = [](const Surface_location) { return Dual<2>(1.0F); };
-    const Impression marks = landed(held.site, 0.0F, even, 1.0F, deep ? thickness : INFINITY, 0.5F * size * float(deep && thickness > 0.0F));
+    const Impression marks = landed(held.site, 0.0F, deep ? thickness : INFINITY, 0.5F * size * float(deep && thickness > 0.0F));
     return pierced(held, marks).raised(thickness > 0.0F ? max(marks.rise, -thickness) : marks.rise);
 }
 

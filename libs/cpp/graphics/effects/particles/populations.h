@@ -120,8 +120,8 @@ static_assert(sizeof(population_emission) == 592U && alignof(population_emission
 static_assert(sizeof(population_draw) == 20U && alignof(population_draw) == 4U);
 static_assert(sizeof(population_relaxation) == 16U && alignof(population_relaxation) == 4U);
 static_assert(sizeof(population_lens) == 64U && alignof(population_lens) == 4U);
-static_assert(sizeof(population_sprite) == 356U && alignof(population_sprite) == 4U);
-static_assert(sizeof(effect_population_layer) == 904U && alignof(effect_population_layer) == 8U);
+static_assert(sizeof(population_sprite) == 392U && alignof(population_sprite) == 4U);
+static_assert(sizeof(effect_population_layer) == 936U && alignof(effect_population_layer) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -207,7 +207,7 @@ struct Stamped_shape {
 
     auto smooth() const -> float2 { return shape_coverages(style, seen(), 0.0F) * kept; }
 
-    auto rough() const -> float2 { return shape_coverages(style, field, local, key, pixel) * kept; }
+    auto rough() const -> float2 { return shape_coverages(style, field, local, pixel, key) * kept; }
 };
 
 struct Sprite {
@@ -236,7 +236,7 @@ struct Sprite {
     auto swayed(const float2 site) const -> float2 {
         const auto carried = [&] {
             const float3 place(site / drawn.wind.eddy, drawn.wind.evolution);
-            const uint field = seeded(drawn.style.seed);
+            const uint field = drawn.style.edge.seed;
             return drawn.wind.strength * metal::clamp(float2(perlin_noise(place, branch(field, 0U)), perlin_noise(place, branch(field, 1U))), -M_SQRT1_2_F, M_SQRT1_2_F);
         };
         return drawn.wind.strength > 0.0F && drawn.wind.eddy > 0.0F ? carried() : float2(0.0F);
@@ -265,7 +265,7 @@ struct Sprite {
             with<&Shape_layer::band>(drawn.style, metal::max(drawn.style.band, pixel) * steepness),
             field.scaled(scale),
             Facing(stamped.attitude, drawn.thinness).local(stamped.offset),
-            branch(seeded(drawn.style.seed), stamped.element.key),
+            stamped.element.key,
             pixel,
             kept * kept
         };

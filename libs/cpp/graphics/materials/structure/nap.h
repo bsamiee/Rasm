@@ -131,7 +131,7 @@ struct Nap_ground {
     metal::float2x2 axes MEANING("Directions of those two ways in the plane of the surface") = metal::float2x2(1.0F);
     float turn MEANING("Radians the form of the body turns the lie by there") = 0.0F;
 
-    [[gnu::always_inline]] static auto flat(const Surface_location at) -> Nap_ground { return {at.point.xy, metal::float2x2(at.sides[0].xy, at.sides[1].xy)}; }
+    [[gnu::always_inline]] static auto flat(const Surface_location at) -> Nap_ground { return {at.point.xy, at.tile()}; }
 
     auto mapped(const Nap_lie lie) const -> Nap_lie {
         const float2 laid = axes * lie.lean;

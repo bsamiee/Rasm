@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from itertools import islice
 import math
@@ -19,9 +19,10 @@ import msgspec
 from rasm.addons.lifecycle.logs import Log
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.files import atomic_write, copy_files, make_folder, read_with, RecordFile, remove_folder
+from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
+from rasm.records.files import atomic_write, copy_files, make_folder, read_with, RecordFile, remove_folder, Update
 from rasm.records.hashes import ContentHash
+from rasm.records.locks import with_lock
 from rasm.records.names import label
 from rasm.render.capture.frames import RenderSource
 
@@ -147,12 +148,14 @@ class StoredRenders:
 
     The folders are the list. A render is added or removed whole, and a note is written into its own record, so no session overwrites what another one stored.
     `changed` receives the keys of renders that are gone, whichever session removed them, and can be called while an editor draws.
+    `patience` is the longest wait for another session that stores or notes the same render. A note is refused after it, and a render is stored all the same.
     """
 
     folder: Path
     log: Log
     changed: Callable[[frozenset[ContentHash]], object]
     interval: float = 1.0
+    patience: timedelta = timedelta(seconds=2)
     _listing: _Listing = field(default_factory=_Listing, init=False)
 
     # --- [READS]
@@ -225,7 +228,8 @@ class StoredRenders:
     def add(self, render: StoredRender, fill: Callable[[RenderFiles], Outcome[object]], /) -> Outcome[StoredRender]:
         """Stores a render whole with the files `fill` writes. They replace those of a render under the same key, whose note stays."""
 
-        def stored(held: Option[StoredRender]) -> Outcome[StoredRender]:
+        def stored() -> Outcome[StoredRender]:
+            held = self.files(render.key).read().to_option().bind(identity)
             noted = held.map(lambda prior: msgspec.structs.replace(render, note=prior.note)).default_value(render)
 
             def written(stage: Path) -> Outcome[object]:
@@ -234,23 +238,35 @@ class StoredRenders:
 
             return atomic_write(self.files(render.key).folder, written).map(lambda _: noted)
 
-        added = stored(self.files(render.key).read().to_option().bind(identity))
+        added = with_lock(self._lock(render.key), lambda: Ok(stored()), timeout=self.patience).default_with(lambda _: stored())
         self._looked_again()
         return added
 
     def annotate(self, key: ContentHash, note: str, /) -> Outcome[StoredRender]:
-        """Writes the note of a render, which keeps it from being trimmed."""
+        """Writes the note of a render, which keeps it from being trimmed.
+
+        Returns:
+            Ok(render with its note), `ABSENT` for one that is gone, or `LOCKED` while another Blender stores or notes it.
+        """
         files = self.files(key)
 
-        def write(render: StoredRender) -> Outcome[StoredRender]:
-            """Writes the record and the time of the folder that other sessions look at."""
-            touched = files.record.write(render).bind(lambda _: catch(os.utime, exception=OSError)(self.folder).map_error(partial(Fault.of, Reason.UNWRITABLE, self.folder)))
-            return touched.map(lambda _: render)
+        def touched(update: Update[StoredRender]) -> Outcome[StoredRender]:
+            """Changes the time of the folder that other sessions look at."""
+            return catch(os.utime, exception=OSError)(self.folder).map(lambda _: update.after).map_error(partial(Fault.of, Reason.UNWRITABLE, self.folder))
 
-        held = files.read().bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, self.folder, member=files.folder.name)))
-        annotated = held.map(lambda render: msgspec.structs.replace(render, note=note)).bind(write)
+        def noted() -> Outcome[StoredRender]:
+            return files.record.update(lambda held: Ok(msgspec.structs.replace(held, note=note)), timeout=self.patience).bind(touched)
+
+        def told(faults: Faults) -> Faults:
+            return Fault.of(Reason.ABSENT, self.folder, member=files.folder.name) if any(isinstance(fault.cause, FileNotFoundError) for fault in faults) else faults
+
+        annotated = with_lock(self._lock(key), noted, timeout=self.patience).map_error(told)
         self._looked_again()
         return annotated
+
+    def _lock(self, key: ContentHash, /) -> Path:
+        """Names the lock of a render, outside the folder that storing it again replaces. Renders share sixteen, so none is left behind for each."""
+        return self.folder / f".{key.hex()[0]}.lock"
 
     def remove(self, keys: Iterable[ContentHash], /) -> Outcome[None]:
         """Removes renders with their files, those already gone included."""

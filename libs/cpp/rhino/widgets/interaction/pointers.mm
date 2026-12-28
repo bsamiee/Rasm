@@ -19,9 +19,9 @@
 #include "rhino/errors.hpp"
 #include "rhino/geometry.h"
 #include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/lists/lists.h"
 
 using data::outcomes::borrowed;
 

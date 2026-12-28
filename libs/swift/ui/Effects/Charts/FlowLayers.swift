@@ -5,6 +5,8 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
+public import Vector
+public import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,6 +43,21 @@ internal import ShadingLayout
     public var colors: ColorScale
 }
 
+@MemberwiseInit(.public) public struct TrailLayer: ChartLayer {
+    @Init(label: "_") public var field: FlowField
+    public var time: Double
+    public var speed: Double = 1
+    public var spacing: Double = 24
+    public var life: ClosedRange<Double> = 2...4
+    public var tail: Double = 1
+    public var stations: Int = 24
+    public var stroke: VectorStroke = VectorStroke(width: 1.5)
+    public var medium: vector_medium? = nil
+    public var paper: SeriesLayer.Paper = SeriesLayer.Paper()
+    public var colors: ColorScale
+    public var seed: UInt32 = 0
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FlowField {
@@ -72,10 +89,17 @@ extension FlowField {
         }
     }
 
-    fileprivate func plan(_ flow: chart_flow, size: SIMD2<Int>, writing: [chart_flow_role: Pass.Plan.Resource]) -> Pass.Plan {
-        Pass.Plan(
-            chart_flow_plan, chart_flow_drawing(flow: flow, width: UInt32(vectors.texture.width), height: UInt32(vectors.texture.height)), size: size, reading: [.vectors: .texture(vectors.texture)],
-            writing: writing, library: .bundle(EffectLibrary.bundle))
+    fileprivate func plan(
+        _ flow: chart_flow, size: SIMD2<Int>, writing: [chart_flow_role: Pass.Plan.Resource], trails: chart_trails = unsafe chart_trails(), knots: [field_knot] = []
+    ) -> Pass.Plan {
+        let (width, height) = (UInt32(vectors.texture.width), UInt32(vectors.texture.height))
+        nonisolated(unsafe) let trails = unsafe trails
+        return Pass.Plan(size: size, reading: [.vectors: .texture(vectors.texture)], writing: writing, library: .bundle(EffectLibrary.bundle)) { request, storage, bytes, refusal in
+            unsafe knots.withUnsafeBufferPointer { knots in
+                let drawing = unsafe chart_flow_drawing(flow: flow, width: width, height: height, trails: trails, knots: knots.baseAddress, knot_count: knots.count)
+                return unsafe withUnsafePointer(to: drawing) { drawing in unsafe chart_flow_plan(drawing, request, storage, bytes, refusal) }
+            }
+        }
     }
 }
 
@@ -123,5 +147,44 @@ extension ArrowLayer {
         let sheet = ChartFrame(across: ChartAxis(from: 0, to: Double(page.area.width)), up: ChartAxis(from: Double(page.area.height), to: 0))
         try graph.encode(field.plan(flow, size: size, writing: [.arrows: .buffer(arrows)]))
         return try marks.passes(on: page.holding(sheet), graph: &graph)
+    }
+}
+
+extension TrailLayer {
+    public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] { page.isNumbered ? [] : try drawn(on: page, graph: &graph) }
+
+    public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? { try await field.hit(by: pointer) }
+
+    private func drawn(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
+        let size = SIMD2(Int(page.area.width.rounded(.up)), Int(page.area.height.rounded(.up)))
+        let across = abs(Double(page.area.width) / (page.frame.across.highest - page.frame.across.lowest))
+        let up = abs(Double(page.area.height) / (page.frame.up.highest - page.frame.up.lowest))
+        var flow = try field.record(on: page.frame, over: page.area, pixel: 1)
+        (flow.spacing, flow.grain, flow.steps, flow.seed) = (Float(max(1, spacing)), 1, 1, seed)
+        flow.reference = max(abs(colors.scale.lowest), abs(colors.scale.highest), .leastNormalMagnitude)
+        let knots = colors.knots
+        var trails = unsafe chart_trails()
+        unsafe (trails.life, trails.tail) = (SIMD2(Float(life.lowerBound), Float(life.upperBound)), Float(max(0, tail)))
+        unsafe (trails.pace, trails.time) = (Float(speed * max(across, up)), Float(time.truncatingRemainder(dividingBy: 0x1p16)))
+        unsafe (trails.stations, trails.encoding, trails.scale) = (UInt32(min(max(stations, 2), Int(chart_trail_most_stations))), page.placement.encoding, colors.scale)
+        unsafe trails.colors = field_response(of: knots, blend: colors.blend)
+        let places = flow.arrows(width: Float(size.x), height: Float(size.y))
+        let count = Int(places.x) * Int(places.y)
+        let points = unsafe count * Int(trails.stations)
+        let joints = try graph.buffer(of: vector_joint.self, count: points, label: "Chart.TrailJoints")
+        let distances = try graph.buffer(of: Float.self, count: points, label: "Chart.TrailDistances")
+        let paths = try graph.buffer(of: vector_ribbon_path.self, count: count, label: "Chart.TrailPaths")
+        let ribbons = try graph.buffer(of: vector_ribbon.self, count: count, label: "Chart.Trails")
+        let paints = try graph.buffer(of: vector_paint.self, count: count, label: "Chart.TrailPaints")
+        try graph.encode(
+            field.plan(
+                flow, size: size, writing: [.joints: .buffer(joints), .distances: .buffer(distances), .paths: .buffer(paths), .trails: .buffer(ribbons), .paints: .buffer(paints)], trails: trails,
+                knots: knots))
+        let drawing = VectorRibbons(
+            strokes: [VectorRibbons.Stroke(width: stroke.width, style: stroke.style, medium: medium)], painted: .buffer(paints),
+            joined: VectorRibbons.Joined(paths: .buffer(paths), joints: .buffer(joints), distances: .buffer(distances)), view: page.placement.view(nearest: 0x1p-20), page: page.sheet(of: paper),
+            heights: paper.heights, gathers: medium != nil || colors.opacity < 1 || colors.stops.contains { stop in stop.color.w < 1 })
+        let grid = Pass.MeshGrid.threadgroups(MTLSize(width: count, height: 1, depth: 1))
+        return [try drawing.pass([(ribbons: .buffer(ribbons), grid: grid)], into: page.target, label: "Chart.Trails", graph: &graph)]
     }
 }

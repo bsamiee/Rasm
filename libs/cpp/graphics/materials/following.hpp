@@ -57,11 +57,15 @@ struct Field_plan {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto field_nodes(std::span<const material_node> fields, std::span<const field_type> added) -> std::vector<field_node>;
+auto field_nodes(std::span<const material_node> fields) -> std::vector<field_node>;
 
-auto plan_fields(const field_graph& fields, std::span<const material_node> stages) -> std::expected<Field_plan, field_lowered>;
+auto graph_of(std::span<const field_node> fields, std::span<const field_measurement> measurements = {}) -> field_graph;
 
-auto settled(const field_graph& fields, std::span<const field_control> controls, Record_bytes record) -> Record_bytes;
+auto varies(std::span<const field_node> fields, const field_control& control) -> bool;
+
+auto plan_fields(std::span<const field_node> fields, std::span<const material_node> stages) -> std::expected<Field_plan, field_lowered>;
+
+auto settled(std::span<const field_node> fields, std::span<const field_control> controls, Record_bytes record) -> Record_bytes;
 
 auto with_made_lists(const Definition& definition, Record_bytes record, const std::string& place) -> std::expected<Record_bytes, scheduling::Failure>;
 

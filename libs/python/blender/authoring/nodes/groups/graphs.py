@@ -36,13 +36,6 @@ RESULT: Final[Identifier] = "result"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class ZonePair(msgspec.Struct, frozen=True, kw_only=True):
-    """Native input and output nodes paired by Blender."""
-
-    input_key: Identifier
-    output_key: Identifier
-
-
 class End(msgspec.Struct, frozen=True, kw_only=True):
     """Link end at node key and socket address: identifier, item key, item name, or enabled position."""
 
@@ -71,12 +64,12 @@ class Node(Membered, frozen=True, kw_only=True):
 
 
 class Graph(Membered, frozen=True, kw_only=True, dict=True):
-    """Desired contents of one node tree, including nodes, links, and zone pairs."""
+    """Desired contents of one node tree: its nodes, its links, and the output node each zone input is paired with."""
 
     kind: type[bpy.types.NodeTree]
     nodes: Mapping[Identifier, Node] = MappingProxyType({})
     links: tuple[Link, ...] = ()
-    zones: tuple[ZonePair, ...] = ()
+    zones: Mapping[Identifier, Identifier] = MappingProxyType({})
 
     @staticmethod
     def of(kind: type[bpy.types.NodeTree], /, *roots: Expr) -> Outcome["Graph"]:
@@ -97,12 +90,12 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
         members: Mapping[str, Value] = MappingProxyType({}),
         nodes: Iterable[tuple[Identifier, Node]] = (),
         links: Iterable[Link] = (),
-        zones: Iterable[ZonePair] = (),
+        zones: Iterable[tuple[Identifier, Identifier]] = (),
     ) -> Outcome["Graph"]:
         """Compose graph parts, preserving link occurrences and applying final tree member overrides."""
-        held = (*parts, cls(kind=kind, members=members, links=tuple(links), zones=tuple(zones)))
+        held = (*parts, cls(kind=kind, members=members, links=tuple(links)))
         entries = (*(item for part in held for item in part.nodes.items()), *nodes)
-        pairs = tuple(dict.fromkeys(pair for part in held for pair in part.zones))
+        pairs = tuple(dict.fromkeys((*(pair for part in held for pair in part.zones.items()), *zones)))
 
         def competing[K: Hashable, T](rows: tuple[tuple[K, T], ...], member: str, /) -> Iterator[Outcome[None]]:
             index = dict(rows)
@@ -111,13 +104,13 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
         def composed(_: object) -> "Graph":
             overrides = {path: value for part in held for path, value in part.members.items()}
             unique = dict.fromkeys(occurrence for part in held for occurrence in occurrences(part.links))
-            return cls(kind=kind, members=overrides, nodes=dict(entries), links=tuple(link for link, _ in unique), zones=pairs)
+            return cls(kind=kind, members=overrides, nodes=dict(entries), links=tuple(link for link, _ in unique), zones=dict(pairs))
 
         conflicts = chain(
             (Error(Fault.of(Reason.OUTSIDE, kind, part.kind, member="tree kind")) for part in held if part.kind is not kind),
             competing(entries, "distinct node keys"),
-            competing(tuple((zone.input_key, zone.output_key) for zone in pairs), "one output per zone input"),
-            competing(tuple((zone.output_key, zone.input_key) for zone in pairs), "one input per zone output"),
+            competing(pairs, "one output per zone input"),
+            competing(tuple((output, entry) for entry, output in pairs), "one input per zone output"),
         )
         return accumulated(conflicts).map(composed)
 
@@ -133,7 +126,7 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
             (key, node.kind.__name__, node.members, tuple(node.inputs.items()), tuple(node.outputs.items()), node.content.map(lambda content: content.digest_form).to_optional(), node.parent)
             for key, node in sorted(self.nodes.items())
         )
-        return content_hash(Graph, encode((self.kind.__name__, self.members, declarations, self.links, self.zones)))
+        return content_hash(Graph, encode((self.kind.__name__, self.members, declarations, self.links, tuple(sorted(self.zones.items())))))
 
     @cached_property
     def steps(self) -> Mapping[Identifier, ContentHash]:
@@ -285,7 +278,7 @@ def _lowered(tree: type[bpy.types.NodeTree], roots: tuple[Expr, ...], /) -> Outc
         return node_class(tree, expr.kind).map(lambda kind: (key, Node(kind=kind, members=expr.members, inputs=literals, content=expr.content, derived=expr.key.is_none())))
 
     links = (Link(source=term, target=End(node=key, socket=address)) for key, expr in placed.items() for address, term in wired(expr) if isinstance(term, End))
-    zones = (ZonePair(input_key=keyed(partner.occurrence), output_key=key) for key, expr in placed.items() for partner in expr.paired.to_list())
+    zones = ((keyed(partner.occurrence), key) for key, expr in placed.items() for partner in expr.paired.to_list())
     return accumulated(starmap(claimed, placed.items())).bind(lambda nodes: Graph.merged(tree, nodes=nodes, links=links, zones=zones))
 
 
@@ -329,4 +322,4 @@ def occurrences(links: Iterable[Link], /) -> Iterable[tuple[Link, int]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["INPUTS", "OUTPUTS", "RESULT", "End", "Graph", "Link", "Node", "ZonePair"]
+__all__ = ["INPUTS", "OUTPUTS", "RESULT", "End", "Graph", "Link", "Node"]

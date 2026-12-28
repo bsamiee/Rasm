@@ -84,7 +84,7 @@ def surface_document(
             case None, (across, down):
                 node = network.node("tiledimage", texture.kind, name, **file, realworldimagesize=(across, down), realworldtilesize=(across, down))
                 for key in ("realworldimagesize", "realworldtilesize"):
-                    _measured(network.stated(node, key), "meter")
+                    Network.measure(network.stated(node, key), "meter")
             case _:
                 node = network.node("image", texture.kind, name, **file, texcoord=coordinates(), uaddressmode="clamp", vaddressmode="clamp")
         network.stated(node, "file").setColorSpace("srgb_texture" if texture.color else "raw")
@@ -118,7 +118,7 @@ def surface_document(
         unit = OPENPBR_LENGTHS.get(term)
         match unit, port.getDefaultGeomPropString():
             case str(), _:
-                _measured(network.connect(owner, port, operand(tuple(_scaled(component, 1.0 / length_units()[unit]) for component in components), kind, term)), unit)
+                Network.measure(network.connect(owner, port, operand(tuple(_scaled(component, 1.0 / length_units()[unit]) for component in components), kind, term)), unit)
             case _, "Nworld" | "Tworld":
                 encoded = operand(tuple(_scaled(component, 0.5, 0.5) for component in components), kind, f"{term}_encoded")
                 network.connect(owner, port, network.node("normalmap", kind, term, **{"in": encoded}))
@@ -145,7 +145,7 @@ def surface_document(
     material.setConnectedNode(SURFACE_SHADER_TYPE_STRING, shader)
     if height is not None:
         relief = network.node("displacement", DISPLACEMENT_SHADER_TYPE_STRING, "relief", displacement=channel(height) if isinstance(height, SurfaceLane) else height)
-        _measured(network.stated(relief, "displacement"), "meter")
+        Network.measure(network.stated(relief, "displacement"), "meter")
         material.setConnectedNode(DISPLACEMENT_SHADER_TYPE_STRING, relief)
     return document
 
@@ -156,11 +156,6 @@ def _scaled(component: float | SurfaceLane, gain: float, offset: float = 0.0, /)
             return msgspec.structs.replace(component, low=component.low * gain + offset, high=component.high * gain + offset)
         case value:
             return value * gain + offset
-
-
-def _measured(port: Input, unit: str, /) -> None:
-    port.setUnitType("distance")
-    port.setUnit(unit)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

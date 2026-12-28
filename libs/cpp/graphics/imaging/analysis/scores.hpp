@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <functional>
 #include <ranges>
-#include <utility>
 #include <vector>
 
 #include "graphics/scheduling/ordering.hpp"

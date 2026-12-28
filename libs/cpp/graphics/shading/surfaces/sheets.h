@@ -82,8 +82,13 @@ static inline auto sheet_light(const thread metal_surface_properties& surface) -
 template <typename Change>
 [[gnu::always_inline]] static inline auto repigmented(const thread metal_surface_properties& surface, const Change change) -> metal_surface_properties {
     const auto changed = [&](const float3 color, const float4 metamerism) { return change(Pigment::from(Band_spectrum::reflecting(color, metamerism))); };
+    const Sheet light = sheet_light(surface);
+    const Pigment own = metal::any(light.transmitted > 0.0F) ? layer_of(light, surface.metamerism) : Pigment::from(Band_spectrum::reflecting(surface.base.rgb, surface.metamerism));
+    const Pigment dyed = change(own);
+    const float quenched = metal::min(safe_div(own.absorption.shorter.x, dyed.absorption.shorter.x, 1.0F), 1.0F);
+    const auto sheet = [&] { return lit_through(surface, Stacked_light{}.under(dyed)); };
     const auto body = [&] {
-        const Band_spectrum face = changed(surface.base.rgb, surface.metamerism).opaque();
+        const Band_spectrum face = dyed.opaque();
         const Pigment beneath = changed(surface.subsurface.rgb, surface.metamerism);
         const float crossed = safe_div(Band_spectrum(1.0F).total(), beneath.scattering.total(), 1.0F);
         return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::metamerism>(surface,
@@ -92,8 +97,6 @@ template <typename Change>
             float4(surface.subsurface_radius.xyz * crossed, surface.subsurface_radius.w),
             face.metamerism());
     };
-    const Sheet light = sheet_light(surface);
-    const auto sheet = [&] { return lit_through(surface, Stacked_light{}.under(change(layer_of(light, surface.metamerism)))); };
     const auto clouded = [&](const metal_surface_properties held) {
         constexpr float clearest = 0x1p-20F;
         const auto banded = [](const float3 rate) { return Band_spectrum::reflecting(rate).mapped([](const float4 band) { return metal::max(band, 0.0F); }); };
@@ -110,14 +113,10 @@ template <typename Change>
             reach);
     };
     const auto lit = metal::any(light.transmitted > 0.0F) ? sheet() : body();
-    const auto quenched = [&] {
-        const Pigment own = metal::any(light.transmitted > 0.0F) ? layer_of(light, surface.metamerism) : Pigment::from(Band_spectrum::reflecting(surface.base.rgb, surface.metamerism));
-        return metal::min(safe_div(own.absorption.shorter.x, change(own).absorption.shorter.x, 1.0F), 1.0F);
-    };
     const bool deep = surface.transmission.a * surface.transmission_depth > 0.0F && metal::any(surface.scattering.rgb > 0.0F);
     return with<&metal_surface_properties::fuzz, &metal_surface_properties::fluorescence>(deep ? clouded(lit) : lit,
         surface.fuzz.a > 0.0F ? float4(changed(surface.fuzz.rgb, 0.0F).opaque().color(), surface.fuzz.a) : surface.fuzz,
-        surface.fluorescence.a > 0.0F ? surface.fluorescence * float4(float3(1.0F), quenched()) : surface.fluorescence);
+        surface.fluorescence * float4(float3(1.0F), quenched));
 }
 
 // --- [MOISTURE]

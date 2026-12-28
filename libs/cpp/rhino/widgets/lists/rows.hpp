@@ -14,7 +14,6 @@
 #include <expected>
 #include <flat_map>
 #include <flat_set>
-#include <functional>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -28,13 +27,12 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "lists.h"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/slot_map.hpp"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/primitives/geometry.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 
 namespace rhino::viewport {
@@ -55,6 +53,31 @@ inline constexpr std::uint32_t pair = 2U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Refusal;
+
+struct Geometry : std::variant<std::shared_ptr<const ON_Curve>,
+                      std::shared_ptr<const ON_Hatch>,
+                      std::shared_ptr<const ON_PointCloud>,
+                      std::shared_ptr<const ON_Mesh>,
+                      std::shared_ptr<const ON_Brep>,
+                      std::shared_ptr<const ON_Surface>,
+                      std::shared_ptr<const ON_SubD>,
+                      std::shared_ptr<const ON_Annotation>,
+                      std::shared_ptr<const ON_TextDot>,
+                      std::shared_ptr<const ON_Light>,
+                      std::shared_ptr<const ON_NurbsCage>> {
+    template <std::derived_from<ON_Geometry> Shape>
+    explicit Geometry(std::shared_ptr<const Shape> shape)
+        : variant{shape}, content_{content_of(*shape)} {}
+
+    static auto content_of(const ON_Geometry& shape) -> std::uint64_t { return (static_cast<std::uint64_t>(shape.ObjectType()) << 32U) | shape.DataCRC(0U); }
+
+    auto content() const noexcept -> std::uint64_t { return content_; }
+
+private:
+    std::uint64_t content_;
+};
+
 struct Value;
 
 // --- [ROWS]
@@ -67,18 +90,6 @@ struct Primitive {
         shape;
     std::shared_ptr<const void> resource{};
 };
-
-// --- [PRIMITIVES]
-
-struct Primitive_key {
-    std::uint64_t defined;
-    std::uint64_t values;
-    std::uint32_t primitive;
-
-    auto operator==(const Primitive_key&) const -> bool = default;
-};
-
-// --- [ROWS]
 
 struct Part_facts {
     std::vector<std::uint32_t> reads;
@@ -201,19 +212,28 @@ private:
     }
 };
 
+// --- [PRIMITIVES]
+
+struct Primitive_key {
+    std::uint64_t defined;
+    std::uint64_t values;
+    std::uint32_t primitive;
+
+    auto operator==(const Primitive_key&) const -> bool = default;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <std::derived_from<ON_Geometry> Derived>
+auto as(const Geometry& geometry [[clang::lifetimebound]]) -> std::optional<const Derived&> {
+    return geometry.visit(data::outcomes::Overloaded{
+        [](const std::shared_ptr<const Derived>& held) static { return data::outcomes::borrowed(held.get()); }, [](const auto&) static { return std::optional<const Derived&>{}; }
+    });
+}
 
 template <typename Row, std::size_t Count, typename Kind>
 consteval auto indexed(const std::array<Row, Count>& rows, Kind Row::* kind) -> bool {
     return Count == magic_enum::enum_count<Kind>() && std::ranges::all_of(std::views::indices(Count), [&](std::size_t index) { return std::cmp_equal(std::to_underlying(rows[index].*kind), index); });
-}
-
-template <auto Decode>
-auto from_unsigned(std::integral auto value) -> std::expected<std::invoke_result_t<decltype(Decode), unsigned int>, values::Rhino_error> {
-    return values::require(std::in_range<unsigned int>(value), values::Rhino_error::invalid).and_then([value] {
-        const auto host = Decode(static_cast<unsigned int>(value));
-        return values::require(std::cmp_equal(std::to_underlying(host), value), values::Rhino_error::invalid).transform([host] { return host; });
-    });
 }
 
 template <typename Value>
@@ -289,17 +309,25 @@ inline auto in_group(const Rows& rows, std::uint32_t group, std::optional<std::u
     return row && row->group == group;
 }
 
+inline auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> const ON_wString& { return rows.strings.find(range_key(range))->second; }
+
+constexpr auto refused_in(rhino_display_pool pool, std::uint32_t row = 0U) noexcept {
+    return [pool, row](values::Rhino_error error) noexcept { return Refusal{.error = error, .pool = pool, .row = row}; };
+}
+
+auto validate_list_rows(const values::Slot_map<std::shared_ptr<viewport::Drawing>>& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
+
+auto prepare_list_parts(Rows rows) -> std::expected<Rows, Refusal>;
+
+auto same(const Rows& rows, const rhino_motion& left, const rhino_motion& right) -> bool;
+
+auto same(const Rows& rows, const rhino_rail& from, const rhino_rail& to) -> bool;
+
 // --- [STATES]
 
 inline auto belongs_to(const rhino_part& part, const ON_UUID& view) -> bool {
     const auto viewport = std::bit_cast<ON_UUID>(part.viewport);
     return ON_UuidIsNil(viewport) || viewport == view;
-}
-
-// --- [ROWS]
-
-constexpr auto refused_in(rhino_display_pool pool, std::uint32_t row = 0U) noexcept {
-    return [pool, row](values::Rhino_error error) noexcept { return Refusal{.error = error, .pool = pool, .row = row}; };
 }
 
 // --- [STYLES]
@@ -317,15 +345,5 @@ inline auto themes_of(const Rows& rows [[clang::lifetimebound]], const rhino_par
 inline auto spans_of(const Rows& rows [[clang::lifetimebound]], const rhino_style& style) noexcept -> const Style_spans& {
     return rows.style_spans[static_cast<std::size_t>(&style - rows.styles.data())];
 }
-
-// --- [ROWS]
-
-auto validate_list_rows(const values::Slot_map<std::shared_ptr<viewport::Drawing>>& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
-
-auto prepare_list_parts(Rows rows) -> std::expected<Rows, Refusal>;
-
-auto same(const Rows& rows, const rhino_motion& left, const rhino_motion& right) -> bool;
-
-auto same(const Rows& rows, const rhino_rail& from, const rhino_rail& to) -> bool;
 
 }

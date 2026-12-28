@@ -73,7 +73,7 @@ struct Coat_frame {
         const float step = metal::max(at.footprint(), finest);
         const Skin_place skin = anatomy.mapped(Surface_location{.point = at.point, .dx = float3(step, 0.0F, 0.0F), .dy = float3(0.0F, step, 0.0F), .sides = at.sides}, seed);
         const auto metric = [&](const Dual<2> field) { return field.pulled_back(metal::float2x2(1.0F / step)); };
-        return {at.point.xy, metric(skin.along), metric(skin.across), metric(skin.belly), metric(skin.neck), metal::float2x2(skin.at.sides[0].xy, skin.at.sides[1].xy)};
+        return {at.point.xy, metric(skin.along), metric(skin.across), metric(skin.belly), metric(skin.neck), skin.at.tile()};
     }
 
     static auto level(const Dual<2> field, const float2 step) -> float { return field.value + metal::dot(step, field.slope + 0.5F * (field.curvature * step)); }
@@ -93,7 +93,7 @@ struct Coat_frame {
     auto rooted(const float2 step, const Surface_location at) const -> Surface_location {
         const metal::float2x2 axes(rise(along, step), rise(across, step));
         const auto turned = [&](const float3 way) { return float3(way.xy * axes, way.z); };
-        return {float3(place(step), at.point.z), turned(at.dx), turned(at.dy), metal::float3x3(0.0F), metal::float2x3(float3(sides[0], 0.0F), float3(sides[1], 0.0F))};
+        return {float3(place(step), at.point.z), turned(at.dx), turned(at.dy), at.outward, {{float3(sides[0], 0.0F), float3(sides[1], 0.0F)}}};
     }
 };
 

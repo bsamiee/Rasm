@@ -89,6 +89,9 @@ static_assert(sizeof(chart_band) == 280U && alignof(chart_band) == 8U && __built
 
 #ifndef __METAL_VERSION__
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wold-style-cast"
+
 MEANING("Buckets over a frame, none wider than so many units of its page, unless more than the most would be needed. Those that begin beside the frame carry the line in and out. The origin is the "
         "value "
         "its scale across is measured from") static inline chart_buckets chart_buckets_over(const chart_frame frame, const float page, const uint32_t most, const double origin) {
@@ -104,6 +107,8 @@ MEANING("Buckets over a frame, none wider than so many units of its page, unless
     const chart_buckets buckets = {size, first, (uint32_t)(__builtin_floorf(high / size) + 2.0F - first), (uint32_t)((int64_t)(origin / (double)size) + (int64_t)first)};
     return buckets;
 }
+
+#pragma clang diagnostic pop
 
 MEANING("Most parts gaps cut one line into") static inline uint32_t chart_series_runs(const chart_buckets buckets) { return buckets.count / 2U + 2U; }
 

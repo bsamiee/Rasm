@@ -144,6 +144,9 @@ static_assert(sizeof(chart_crowding) == 12U && alignof(chart_crowding) == 4U);
 
 // --- [CELLS]
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wold-style-cast"
+
 MEANING("Column and row of the cell nearest a place, where a cell is 1 across and 1 up") static inline packed_float2 chart_lattice_cell(
     const chart_lattice lattice, const float across, const float up) {
     const float squeezed = 0.75F;
@@ -180,9 +183,14 @@ MEANING("Share by which a cell of so many rows stands in for its marks") static 
     return crowding.handover.y > 0.0F ? share * share * (3.0F - 2.0F * share) : 0.0F;
 }
 
+#pragma clang diagnostic pop
+
 #ifndef __METAL_VERSION__
 
 // --- [LATTICES]
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wold-style-cast"
 
 MEANING("Bytes the bins of all cells take, with their categories") static inline size_t chart_bins_size(const chart_binning binning) {
     const size_t cells = binning.lattice.columns * (size_t)binning.lattice.rows;
@@ -258,6 +266,8 @@ MEANING("The cells a person sees between two sizes, each pair that is more one t
     };
     return seen;
 }
+
+#pragma clang diagnostic pop
 
 // --- [PLANS]
 

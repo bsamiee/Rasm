@@ -54,7 +54,7 @@ typedef struct rhino_shading_instance {
 typedef struct rhino_shading_visible {
     uint32_t instance;
     uint32_t planes MEANING("Clipping planes that cut it, a bit each");
-    uint32_t shown MEANING("Its number, counted from 1, in the view its finish was computed for. 0 where that view lacks it");
+    uint32_t shown MEANING("Its number, counted from 1, in the view its material was computed for. 0 where that view lacks it");
 } rhino_shading_visible;
 
 // --- [VIEW]
@@ -120,9 +120,9 @@ typedef struct rhino_shading_lighting {
 // --- [RESULTS]
 
 typedef struct rhino_shading_result {
-    material_texel texel MEANING("Values of the finish, which its maps vary");
+    material_texel texel MEANING("Values of the material, which its maps vary");
     rhino_shading_grid grid;
-    uint32_t unlit MEANING("1 for finished light, shown as it is");
+    uint32_t unlit MEANING("1 for light shown as it is");
 } rhino_shading_result;
 
 static_assert(sizeof(rhino_shading_vertex) == 24U && alignof(rhino_shading_vertex) == 4U);

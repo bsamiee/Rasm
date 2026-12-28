@@ -496,7 +496,7 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
 
     // --- [FURROWS]
 
-    const Surface_location grown = Surface_location::of(scar.point);
+    const Surface_location grown = Surface_location::of(scar.point, stem.outward);
     const material_girth covering = harvest.bare ? with<&material_girth::laid>(girth, stripping.laid) : girth;
     const Split_bark parting = since.value > 0.0F && furrows.active() ? covering.split(furrows, thick, since) : Split_bark{};
     const material_fractures cracks{

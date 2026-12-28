@@ -1,11 +1,20 @@
 {
+    "imaging_lamp": {
+        "lamp": { "title": "Lamp", "source": "Estimated, a disc as wide as the glow of the classic flare", "light": [1.0, 1.0, 1.0], "radius": 0.0533 }
+    },
+    "imaging_ghost_copies": {
+        "three_images": { "title": "Three images", "source": "Estimated", "count": 3, "sizes": [2.13, -0.97], "softness": [0.0074, 0.0148], "modulation": 0.25, "shift": 0.012 }
+    },
+    "imaging_shafts": {
+        "beams": { "title": "Beams", "source": "Estimated", "lamp": { "light": [0.55, 0.55, 0.55] }, "reach": 1.02, "density": 1.0, "falloff": 2.0, "samples": 32 }
+    },
     "imaging_flare_scene": {
         "classic": {
             "title": "Classic",
             "source": "Estimated, a glow, a star, a streak, a halo and seven ghosts",
             "flare": {
-                "lens": { "pupil": { "iris": { "blades": 6, "rotation": 1.0471976, "roundness": 0.0, "squeeze": 1.0 }, "axial_color": 0.055 } },
-                "dust": { "scale_x": 1.0, "scale_y": 1.0, "octaves": { "roughness": 0.5, "lacunarity": 2.0 }, "dimensions": 3, "basis": "perlin", "perlin": { "fractal": "fbm", "gain": 1.0 } },
+                "lens": { "pupil": { "iris": { "blades": 6, "rotation": 1.0471976, "roundness": 0.0, "squeeze": 1.0 }, "axial_color": 0.055, "spherical": -0.2, "barrel": 0.35 } },
+                "dust": { "wavelength": [1.0, 1.0, 1.0], "basis": "perlin", "octaves": { "roughness": 0.5, "lacunarity": 2.0 }, "perlin": { "fractal": "fbm", "gain": 1.0 } },
                 "reflected": 1.0
             },
             "elements": [
@@ -27,6 +36,30 @@
                 { "light": [0.74, 0.32, 0.92, 1.0] },
                 { "light": [1.0, 0.58, 0.22, 1.0] }
             ]
+        },
+        "three_blades": {
+            "title": "Three blades",
+            "source": "Estimated",
+            "base": "classic",
+            "flare": { "lens": { "pupil": { "iris": { "blades": 3, "rotation": 0.179, "roundness": 0.332 }, "axial_color": -0.1 } } }
+        },
+        "mirror_rings": {
+            "title": "Mirror lens",
+            "source": "Estimated, ghosts as thin rings around the mirror in the middle",
+            "base": "classic",
+            "flare": { "lens": { "pupil": { "iris": { "roundness": 0.796, "obstruction": 0.902 }, "axial_color": 0.189 } } }
+        },
+        "mirror_hexagons": {
+            "title": "Mirror lens with six blades",
+            "source": "Estimated",
+            "base": "classic",
+            "flare": { "lens": { "pupil": { "iris": { "obstruction": 0.902 }, "axial_color": 0.052 } } }
+        },
+        "round_ghosts": {
+            "title": "Round opening",
+            "source": "Estimated",
+            "base": "classic",
+            "flare": { "lens": { "pupil": { "iris": { "blades": 16, "roundness": 1.0 }, "axial_color": 0.012 } } }
         },
         "anamorphic": {
             "title": "Anamorphic",

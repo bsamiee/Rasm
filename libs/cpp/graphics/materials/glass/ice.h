@@ -97,7 +97,7 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
     const auto risen = [&] {
         const float pixel = at.footprint();
         const metal::float3x3 frame = growth_frame(growth);
-        const float3 pole = at.normal();
+        const float3 pole = -at.normal();
         const float3 way = pole * frame;
         const float turned = metal::length(way.xy);
         const float3 heading = turned > level ? (frame[2] - way.z * pole) / turned : frame[0];
@@ -189,7 +189,7 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
         const auto crystal = Cells<>{{}, disorder, 0.0F}(place);
         const uint key = crystal.identity();
         const float2 parted_by = crystal.nearest_wall().gap.slope;
-        const float closing = metal::clamp(-metal::dot(frame[0] * parted_by.x + frame[1] * parted_by.y, at.normal()), -steepest, steepest);
+        const float closing = metal::clamp(metal::dot(frame[0] * parted_by.x + frame[1] * parted_by.y, at.normal()), -steepest, steepest);
         const Dual<2> wall = crystal.border() * (breadth * metal::rsqrt(1.0F - closing * closing));
         const float seen = frequency_clamp(at.footprint() / breadth);
         const Dual<2> relief = (standing * normal_quantile(unit_draws(key, 4U).x) - exp(-squared(wall / parting)) * groove) * seen;

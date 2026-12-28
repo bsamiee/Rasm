@@ -22,6 +22,7 @@ using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
 using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
+using graphics::scheduling::sized;
 using graphics::scheduling::stated;
 using graphics::scheduling::within;
 
@@ -42,8 +43,7 @@ struct Ground {
 
 auto accepted(const imaging_erosion& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& [domain, process] = asked;
-    return every(within("width", request.width, 1.0, relief_side),
-        within("height", request.height, 1.0, relief_side),
+    return every(sized(request, relief_side),
         within("domain.texel_size.x", double{domain.texel_size.x}, least_normal, greatest_finite),
         within("domain.texel_size.y", double{domain.texel_size.y}, least_normal, greatest_finite),
         within("process.storm.storms", double{process.storm.storms}, 0.0, greatest_finite),

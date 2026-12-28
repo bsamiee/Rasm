@@ -117,7 +117,7 @@ final class PictureCache: Sendable {
         case .file(let url):
             switch CIImage(contentsOf: url, options: options) {
             case let read?: (name, image, texels) = (url.lastPathComponent, read, Texels(read.properties))
-            case nil: throw .unreadableImage(url)
+            case nil: throw .unreadable(url)
             }
         case .image(let drawn): (name, image, texels) = ("The image", CIImage(cgImage: drawn, options: options), Texels(drawn))
         case .texture(let texture): return MaterialProgram.ImageBinding(texture)

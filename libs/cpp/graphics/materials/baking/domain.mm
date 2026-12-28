@@ -47,11 +47,6 @@ auto segments_of(std::int64_t first, std::int64_t size, std::int64_t length, std
 
 // --- [START]
 
-auto leaves_of(const field_tree& tree) -> std::span<const field_tree_leaf> {
-    const auto* const nodes = static_cast<const field_tree_node*>(__builtin_assume_aligned(&tree + 1, alignof(field_tree_node)));
-    return {static_cast<const field_tree_leaf*>(__builtin_assume_aligned(nodes + tree.node_count, alignof(field_tree_leaf))), tree.leaf_count};
-}
-
 auto map_mask(Recorder& recorder, const material_outline& outline) -> Placement_maps {
     const auto raster = recorder.domain.raster;
     const auto level = outline.level > 0.0F ? outline.level : 0.5F;
@@ -192,14 +187,24 @@ auto Environment::samples() const -> std::array<id<MTLTexture> _Nullable, 9U> {
 
 auto Environment::hold(scheduling::Storing& storing) -> void {
     std::ranges::for_each(data::outcomes::borrowed(outline ? std::exchange(outline->drawing, nullptr) : nullptr), [&](const material_drawing& drawing) {
-        outlines = storing.copy(std::span{static_cast<const std::byte*>(__builtin_assume_aligned(drawing.tree, alignof(field_tree))), field_outline_tree_size(drawing.tree->leaf_count)});
-        units = storing.copy(std::span{drawing.units, drawing.unit_count});
+        const auto count = drawing.paths->path_count;
+        std::vector<vector_area> areas(count);
+        scheduling_refusal refusal{};
+        const auto size = vector_paths_areas(drawing.paths, drawing.rule, drawing.flatness, areas.data(), nullptr, 0U, &refusal);
+        storing.outcome = storing.outcome.and_then([&] { return size > 0U ? std::expected<void, scheduling::Failure>{} : std::expected<void, scheduling::Failure>{scheduling::refused(refusal)}; });
+        outlines = storing.room<std::byte>(size, MTLResourceStorageModeShared);
+        vector_paths_areas(drawing.paths, drawing.rule, drawing.flatness, nullptr, outlines.contents, outlines != nil ? size : 0U, nullptr);
+        const auto stated = scheduling::viewed(drawing.units, count);
+        units = storing.copy(std::views::indices(count) | std::views::transform([&](std::size_t path) {
+            const auto& area = areas[path];
+            auto unit = stated.empty() ? material_set_unit{.element = static_cast<std::uint32_t>(path) + 1U} : stated[path];
+            const bool sized = unit.size.x > 0.0F && unit.size.y > 0.0F;
+            unit.middle = sized ? unit.middle : area.middle;
+            unit.along = sized ? unit.along : area.along;
+            unit.size = sized ? unit.size : area.size;
+            return unit;
+        }) | std::ranges::to<std::vector>());
     });
-}
-
-auto complete(const material_drawing& drawing) -> bool {
-    return drawing.tree != nullptr && drawing.units != nullptr && drawing.tree->waypoint_count == 0U
-           && std::ranges::all_of(leaves_of(*drawing.tree), [&](const field_tree_leaf& leaf) { return leaf.source == field_none || leaf.source < drawing.unit_count; });
 }
 
 auto place(Recorder& recorder, const Environment& environment) -> Placement_maps {

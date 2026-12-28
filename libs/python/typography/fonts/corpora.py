@@ -1,12 +1,11 @@
 """Texts a face is measured and checked on, and the letter form, mark, word and pair runs they give."""
 
-from typing import Annotated
 lazy from itertools import product
 lazy from unicodedata import category
 
 import msgspec
 
-from rasm.fonts.sources.names import Form
+from rasm.fonts.sources.names import Code, Form
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -46,7 +45,7 @@ class Corpus(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
     joins: tuple[str, ...] = ()
     zwnj: tuple[str, ...] = ()
     ligatures: tuple[str, ...] = ()
-    letters: tuple[Annotated[int, msgspec.Meta(ge=0, le=0x10FFFF)], ...] = ()
+    letters: tuple[Code, ...] = ()
     vowels: tuple[str, ...] = ()
     mark_stacks: tuple[str, ...] = ()
 

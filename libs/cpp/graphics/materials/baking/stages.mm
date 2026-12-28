@@ -15,7 +15,6 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
-#include "graphics/materials/coatings/paint.h"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/sampling/pages.h"
 #include "graphics/scheduling/plan.hpp"
@@ -102,27 +101,6 @@ auto workload_of(const Catalog& catalog, const Node& node, float texel) -> std::
     }).value();
 }
 
-auto span_of(const Definition& of, std::span<const std::byte> record) -> float {
-    const auto film = [&] {
-        const auto stated = got<material_film>(record);
-        return stated.thickness > 0.0F ? std::max(stated.leveling, stated.filling) : 0.0F;
-    };
-    const auto inside = [&] {
-        return std::ranges::fold_left(std::views::zip(of.parameters, of.parts), 0.0F, [&](float widest, const auto& row) {
-            const auto& [parameter, part] = row;
-            const auto own = record.subspan(parameter.offset);
-            const bool listed = parameter.kind == material_parameter_kind_rows;
-            const auto list = listed ? got<field_knot_rows>(own) : field_knot_rows{};
-            const void* const first = list.first;
-            const auto count = part == nullptr ? 0UZ : listed ? std::size_t{list.count} : parameter.kind == material_parameter_kind_part ? std::size_t{std::max(1U, parameter.count)} : 0UZ;
-            const auto rows = listed && count > 0U ? viewed(static_cast<const std::byte*>(first), count * part->size) : own;
-            return std::ranges::fold_left(
-                std::views::indices(count), widest, [&](float held, std::size_t index) { return std::max(held, span_of(*part, rows.subspan(index * part->size, part->size))); });
-        });
-    };
-    return of.name == film_record ? film() : inside();
-}
-
 }
 
 // --- [TILES] ---------------------------------------------------------------------------
@@ -182,9 +160,9 @@ struct Stages::Tile_run {
 
     auto region() const -> Material_region { return recorder.domain.region(tile, stages.side, continued); }
 
-    auto standing(const Forming_step& step, std::size_t place, Material_region settings) const -> Material_region {
-        settings.moved = stages.points || (place + step.span != 0U && recorder.domain.bounds.positions == nullptr) ? 1U : 0U;
-        settings.spanned = step.span != 0U ? stages.spans_[step.span - 1U] : 0.0F;
+    auto standing(const Forming_step& step, Material_region settings) const -> Material_region {
+        settings.moved = stages.points || ((step.place != 0U || step.spanned > 0.0F) && recorder.domain.bounds.positions == nullptr) ? 1U : 0U;
+        settings.spanned = step.spanned;
         return settings;
     }
 
@@ -216,6 +194,7 @@ struct Stages::Tile_run {
             .reached = address(reached(), step.worn != 0U ? 1U : 0U, 1U),
             .risen = 0U,
             .level = 0U,
+            .second_level = 0U,
             .sunk = step.worn == 0U ? stages.sunk_[step.node] : 0.0F,
             .spanned = 0.0F
         };
@@ -233,7 +212,7 @@ struct Stages::Tile_run {
     auto surround(const Forming_step& step, std::optional<const Relief_survey&> survey, id<MTLBuffer> _Nullable before, id<MTLBuffer> after) const -> void {
         std::ranges::for_each(survey, [&](const Relief_survey& found) {
             const auto& maps = *found.around;
-            auto settings = standing(step, step.stands, stages.region_within(tile, continued, found));
+            auto settings = standing(step, stages.region_within(tile, continued, found));
             settings.finest = maps.finest;
             settings.lane = maps.lane;
             settings.windowed = maps.windowed;
@@ -271,13 +250,13 @@ struct Stages::Tile_run {
         wanted.append_range(stated.surfaces | std::views::transform(value));
         const auto run = [&](std::size_t) {
             const auto survey = stages.surveys.behind(evaluation);
-            auto settings = standing(step, step.stands, survey ? stages.region_within(tile, continued, *survey) : region());
+            auto settings = standing(step, survey ? stages.region_within(tile, continued, *survey) : region());
             settings.windowed = survey ? 1U : 0U;
             evaluations.supply(evaluation, stages.surveys.maps_of(evaluation));
             const auto [kernel, workload] = stages.evaluating(step, evaluation);
             auto pass = evaluations.evaluating(kernel, tile, settings, evaluation, [&](std::size_t surface) { return surface == before && step.found == 0U ? ground : state(value(surface)); });
             pass.workload = workload;
-            remember(pass, below(step));
+            remember(pass, follows ? below(step) : Material_history{});
             recorder.enqueue(stages.at_points(std::move(pass)));
         };
         std::ranges::for_each(std::exchange(evaluated[evaluation], wanted) != wanted ? std::optional{evaluation} : std::nullopt, run);
@@ -301,7 +280,7 @@ struct Stages::Tile_run {
             tile,
             {borrowed(bounds.positions), borrowed(bounds.charts), maps.relief, maps.distances, maps.units, borrowed(stages.environment.given.mesh)},
             {{3U, maps.stock}, {4U, state(step.after)}, {5U, maps.rows}, {6U, maps.outlines}},
-            standing(step, step.place, region())));
+            standing(step, region())));
         bind(placing, 7U, range(places(), step.place, stages.place_size_));
         recorder.enqueue(placing);
         surround(step, surveyed(&Stage_surveys::output, 0U), nil, state(step.after));
@@ -318,22 +297,26 @@ struct Stages::Tile_run {
     auto form(const Forming_step& step) -> void {
         const id<MTLBuffer> ground = ground_of(step);
         const id<MTLBuffer> after = state(step.after);
-        const id<MTLBuffer> _Nullable found = known(step.found);
-        const id<MTLBuffer> _Nullable level = known(step.level);
+        const std::array read{known(step.found), known(step.level), known(step.second_level)};
+        const auto copy = [&](id<MTLBuffer> _Nullable before, id<MTLBuffer> _Nullable within) {
+            std::ranges::for_each(filled(before != after ? before : nil),
+                [&](id<MTLBuffer> held) { recorder.enqueue(Recorder::pass({.name = "material_copied"}, tile, {}, {{3U, held}, {4U, after}, {5U, within}}, region())); });
+        };
         auto forming = called(step, ground, {{4U, after}, {5U, known(step.second)}});
         auto history = below(step);
         history.kept = address(depths(), step.kept, depth_size);
         history.top = address(depths(), step.top, depth_size);
         history.base = address(depths(), step.base, depth_size);
         history.taken = address(losses(), step.taken, sizeof(Stored_loss));
-        history.found = address(found, 1U, 1U);
+        history.found = address(read[0], 1U, 1U);
         history.risen = address(risen(), step.worn, sizeof(float));
-        history.level = address(level, 1U, 1U);
-        history.spanned = step.level != 0U ? stages.spans_[stages.inputs_[step.node].span - 1U] : 0.0F;
-        std::ranges::for_each(std::array{filled(found), filled(level)} | std::views::join, [&](id<MTLBuffer> read) { forming.reached.push_back(read); });
+        history.level = address(read[1], 1U, 1U);
+        history.second_level = address(read[2], 1U, 1U);
+        history.spanned = step.level != 0U ? stages.inputs_[step.node].spanned : 0.0F;
+        forming.reached.append_range(read | std::views::transform([](id<MTLBuffer> _Nullable held) static { return filled(held); }) | std::views::join);
         remember(forming, history);
-        std::ranges::for_each(ground != after ? std::optional{ground} : std::nullopt,
-            [&](id<MTLBuffer> before) { recorder.enqueue(Recorder::pass({.name = "material_copied"}, tile, {}, {{3U, before}, {4U, after}, {5U, step.worn != 0U ? reached() : nil}}, region())); });
+        copy(known(step.replaced), nil);
+        copy(ground, step.worn != 0U ? reached() : nil);
         recorder.enqueue(forming);
         surround(step, surveyed(&Stage_surveys::output, step.node + 1U), nil, after);
     }
@@ -394,12 +377,9 @@ auto Stages::open(std::shared_ptr<const Program> stated) -> void {
     const auto input = [&](const auto& numbered) {
         const auto& [index, node] = numbered;
         const auto loss = library.loss_of(node.stage);
-        const bool meets = loss != material_loss_none && node.stage != weathering_stage && !repeats(node);
-        const auto span = span_of(*catalog.record(node.stage), node.made.record);
-        const bool evens = span > 2.0F * texel;
-        const auto place = static_cast<std::size_t>(std::ranges::find_if(spans_, [=](float known) { return std::is_eq(known <=> span); }) - spans_.begin());
-        spans_.insert(spans_.end(), evens && place == spans_.size() ? 1U : 0U, span);
-        Stage_inputs made{.before = node.before, .second = node.second, .loss = loss, .meets = meets, .span = evens ? place + 1U : 0U};
+        const bool meets = loss == material_loss_none || (node.stage != weathering_stage && !repeats(node));
+        const auto spanned = library.spanned_by(node);
+        Stage_inputs made{.before = node.before, .second = node.second, .loss = loss, .meets = meets, .spanned = spanned > 2.0F * texel ? spanned : 0.0F};
         std::ranges::for_each(evaluations.needed(static_cast<std::size_t>(index)), [&](std::size_t evaluation) {
             const auto& read = evaluations.plan.evaluations[evaluation];
             std::ranges::for_each(std::views::concat(std::views::single(read.before), read.surfaces),
@@ -410,9 +390,8 @@ auto Stages::open(std::shared_ptr<const Program> stated) -> void {
     const auto evaluated = [&](const Field_evaluation& evaluation) {
         return std::ranges::fold_left(evaluation.results, Digest{}, [&](Digest held, std::uint32_t field) { return held.add(workload_of(catalog, fields[field - 1U], texel)); }).value();
     };
-    spans_.clear();
     inputs_.assign_range(std::views::enumerate(nodes) | std::views::transform(input));
-    losing_ = std::ranges::any_of(nodes, [&](const Node& node) { return library.remembers(node.stage); });
+    losing_ = std::ranges::any_of(nodes, [&](const Node& node) { return library.remembers(node); });
     plans_.assign_range(std::views::indices(nodes.size() + 1U) | std::views::transform([this](std::size_t surface) { return plan_formings(inputs_, surface); }));
     readings_.assign_range(plans_ | std::views::transform([this](const Forming_plan& plan)->id<MTLBuffer> _Nullable { return plan.readings.empty() ? nil : recorder.storing.copy(plan.readings); }));
     place_size_ = most(&Forming_plan::places) != 0U ? library.stride("material_placed", 7U) : 0U;
@@ -491,10 +470,31 @@ auto Stages::keep(const Window& source, std::uint32_t reduction, double room) ->
     kept_ = std::move(stated.first);
 }
 
+auto Stages::holds(const Kept_tile& kept, std::size_t begun) const -> bool {
+    const auto& plan = plans_.back();
+    const std::array history{plan.depths * depth_size, plan.losses * sizeof(Stored_loss), plan.places * place_size_};
+    const std::array lengths{kept.depths.length, kept.losses.length, kept.places.length};
+    return std::ranges::all_of(plan.live_at(begun), [&](std::size_t value) { return kept.states.contains(value); })
+           && (begun == plan.steps.size() || std::ranges::equal(lengths, history, [this](std::size_t length, std::size_t size) { return length >= size * tile_texels(); }));
+}
+
+auto Stages::shorten(std::size_t unchanged) -> void {
+    const auto& plan = plans_.back();
+    const auto at = plan.before(unchanged);
+    const auto shared = [&](const Surface_cut& cut) { return std::min(at, static_cast<std::size_t>(std::ranges::mismatch(cut.begun, plan.steps).in1 - cut.begun.begin())); };
+    std::erase_if(kept_, [&](const Surface_cut& cut) {
+        const auto left = shared(cut);
+        return left == 0U || (left < cut.begun.size() && std::ranges::none_of(cut.tiles | std::views::values, [&](const Kept_tile& kept) { return holds(kept, left); }));
+    });
+    std::ranges::for_each(kept_, [&](Surface_cut& cut) { cut.begun.resize(shared(cut)); });
+    const auto twice = std::ranges::unique(kept_, {}, [](const Surface_cut& cut) static { return cut.begun.size(); });
+    kept_.erase(twice.begin(), twice.end());
+}
+
 auto Stages::keep_before(std::size_t unchanged) -> void {
     const auto& plan = plans_.back();
     const auto at = plan.before(unchanged);
-    std::erase_if(kept_, [&](const Surface_cut& cut) { return cut.begun.size() > at || !std::ranges::equal(cut.begun, plan.steps | std::views::take(cut.begun.size())); });
+    shorten(unchanged);
     const bool fresh = at < plan.steps.size() && (kept_.empty() || kept_.back().begun.size() < at);
     kept_.insert(kept_.end(), fresh ? 1U : 0U, Surface_cut{.begun = plan.steps | std::views::take(at) | std::ranges::to<std::vector>()});
     inherit(sunk_, unchanged);
@@ -509,12 +509,9 @@ auto Stages::inherit(std::vector<float> depths, std::size_t unchanged) -> void {
 }
 
 auto Stages::follow(const Stages& first, std::size_t unchanged) -> void {
-    const auto& plan = plans_.back();
-    const auto shared = [&](const Surface_cut& cut) {
-        return side == first.side && cut.begun.size() <= plan.before(unchanged) && std::ranges::equal(cut.begun, plan.steps | std::views::take(cut.begun.size()));
-    };
-    kept_.assign_range(first.kept_ | std::views::filter(shared));
+    kept_ = side == first.side ? first.kept_ : std::vector<Surface_cut>{};
     kept_place_ = first.kept_place_;
+    shorten(unchanged);
     inherit(first.sunk_, unchanged);
 }
 
@@ -601,7 +598,7 @@ auto Stages::dispatches_of(const Forming_plan& plan, const Forming_step& step) c
     auto made = (forms ? evaluations.needed(step.node) : std::vector<std::size_t>{})
                 | std::views::transform([&](std::size_t evaluation) { return evaluating(step, evaluation); })
                 | std::ranges::to<std::vector>();
-    made.insert(made.end(), plan.copies(step) ? 1U : 0U, Dispatch{.kernel = {.name = "material_copied"}});
+    made.insert(made.end(), plan.copies(step), Dispatch{.kernel = {.name = "material_copied"}});
     made.push_back(forming(step));
     return made;
 }
@@ -614,11 +611,7 @@ auto Stages::form(const Tile& tile, metal_grid_origin continued, std::size_t cou
     const std::array history{plan.depths * depth_size * tile_texels(), plan.losses * sizeof(Stored_loss) * tile_texels(), plan.places * place_size_ * tile_texels()};
     const auto resumes = [&](const Surface_cut& cut) {
         const auto found = cut.tiles.find(key);
-        const auto fits = [&](const Kept_tile& kept) {
-            return std::ranges::all_of(plan.live_at(cut.begun.size()), [&](std::size_t value) { return kept.states.contains(value); })
-                   && (cut.begun.size() == plan.steps.size() || std::ranges::equal(std::array{kept.depths.length, kept.losses.length, kept.places.length}, history, std::greater_equal{}));
-        };
-        return finishes && found != cut.tiles.end() && fits(found->second);
+        return finishes && found != cut.tiles.end() && holds(found->second, cut.begun.size());
     };
     const auto resumed = std::ranges::find_last_if(kept_, resumes);
     const auto begun = resumed.empty() ? 0UZ : resumed.front().begun.size();

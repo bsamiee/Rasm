@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -21,7 +22,6 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "hosts.hpp"
-#include "interactions.hpp"
 #include "overlay.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -30,24 +30,18 @@
 #include "rhino/errors.hpp"
 #include "rhino/text.hpp"
 #include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/interaction/drags.hpp"
 #include "rhino/widgets/interaction/events.hpp"
 #include "rhino/widgets/interaction/guides.hpp"
 #include "rhino/widgets/interaction/holds.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"
-#include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/lists/states.hpp"
-#include "rhino/widgets/lists/values.hpp"
-#include "rhino/widgets/motion/rails.hpp"
-#include "rhino/widgets/styles/styles.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
-#include "rhino/widgets/text/candidates.hpp"
 #include "rhino/widgets/text/formats.hpp"
 #include "rhino/widgets/text/labels.hpp"
 #include "rhino/widgets/text/lettering.hpp"
@@ -57,9 +51,9 @@ using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
-namespace {
-
 // --- [VALUES] --------------------------------------------------------------------------
+
+namespace {
 
 constexpr values::Correspondence refusals{
     values::Row{.encoded = Parse_error::invalid, .decoded = L"Not a value"},
@@ -472,7 +466,7 @@ auto Entry::advance(Overlay& owner, Part target, Direction direction, Clock::tim
     };
     const auto next = port && selected ? (adjacent ? destination(target) : across()) : std::nullopt;
     const auto prior = owner.focus;
-    const auto ready = [&] { return !owner.entry && stage_of(owner.gesture) == Stage::idle && owner.focus_document == document && owner.focus_viewport == serial; };
+    const auto ready = [&] { return !owner.entry && owner.gesture.stage() == Stage::idle && owner.focus_document == document && owner.focus_viewport == serial; };
     const bool committed = accept(owner, now);
     const auto view = viewport::viewport_of(serial);
     const auto context =
@@ -647,19 +641,19 @@ auto enter_value(Overlay& overlay, const CRhinoDoc& document, Part part, std::op
     const auto current = overlay.part_of(part);
     const auto source = current.and_then([&](const Held_part& row) { return offered.or_else([&] { return first_field(overlay, row, port, Direction::forward); }); });
     const auto eligible = [&](const CRhinoViewport& view) { return view.DocumentRuntimeSerialNumber() == document_serial && overlay.shows(view); };
-    return values::require(source && target.transform(eligible).value_or(false) && stage_of(overlay.gesture) != Stage::commanded, values::Rhino_error::declined).and_then([&] {
+    return values::require(source && target.transform(eligible).value_or(false) && overlay.gesture.stage() != Stage::commanded, values::Rhino_error::declined).and_then([&] {
         const auto requested = current->reference();
         const auto dragging = overlay.gesture.held<Dragging>().transform(&Dragging::state).value_or(nullptr);
         const auto earlier = overlay.entry;
         std::ranges::for_each(borrowed(earlier.get()), [&](Entry& held) { held.close(overlay, now); });
-        const bool idle = !dragging && (!earlier || (!overlay.entry && stage_of(overlay.gesture) == Stage::idle));
+        const bool idle = !dragging && (!earlier || (!overlay.entry && overlay.gesture.stage() == Stage::idle));
         const auto settled = [&] {
             abandon(overlay, now);
             settle(*current->list, now);
             return overlay.part_of(requested);
         };
         const auto resolved = (idle ? settled() : overlay.part_of(requested)).and_then([&](Held_part row) -> std::optional<Held_part> {
-            return (!dragging && (row.list->pending || stage_of(overlay.gesture) != Stage::idle)) || overlay.entry ? std::nullopt : std::optional{std::move(row)};
+            return (!dragging && (row.list->pending || overlay.gesture.stage() != Stage::idle)) || overlay.entry ? std::nullopt : std::optional{std::move(row)};
         });
         return values::present(resolved, values::Rhino_error::declined).and_then([&](const Held_part& row) {
             const auto field = resolve_field(overlay, row, port, *current->rows, *source);

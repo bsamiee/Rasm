@@ -6,7 +6,7 @@ from pathlib import PurePath
 from typing import Literal, TYPE_CHECKING
 
 import bpy
-from expression import Error, Ok, option, Some
+from expression import Error, Ok, option
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -135,7 +135,7 @@ def _draw_setting(setting: Descriptor, added: Draw[BpyStruct] | None, context: b
     """Draws a value with its added item beside it, or above a curve that needs the width."""
     name, column = setting.prop.identifier, layout.column()
     template = template_of(setting.prop) if isinstance(setting.prop, bpy.types.PointerProperty) else None
-    for held in setting.owner_of(context, Some(owner)).to_list():
+    for held in setting.owner_of(context, owner).to_list():
         line = column.row(align=True)
         if template is None:
             line.prop(held, name, text="", index=setting.array_index.default_value(-1))

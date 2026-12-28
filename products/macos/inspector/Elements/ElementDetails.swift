@@ -1,6 +1,7 @@
 internal import AccessibilityControl
 internal import AppKit
 internal import ApplicationServices.HIServices
+internal import Encoding
 internal import Foundation
 internal import Processes
 internal import SwiftUI

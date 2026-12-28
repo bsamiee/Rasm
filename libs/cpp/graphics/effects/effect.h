@@ -345,8 +345,8 @@ template <typename Layer>
 
 [[gnu::always_inline]] static inline auto softened(const Layer_site<Texture_layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
     const auto measured = [&] {
-        const blurs::Overlapping_levels levels{at.layer.levels, at.site.bounds.zw};
-        const float4 color = blurs::softened(levels, at.site.within(place) - at.site.bounds.xy, blurs::spread_of(spread), at.site.reads, imaging_blur_edge_clamp);
+        const blurs::Overlapping_levels levels{at.layer.levels, at.layer.canvas.zw};
+        const float4 color = blurs::softened(levels, at.site.within(place) - at.layer.canvas.xy, blurs::spread_of(spread), at.site.reads, imaging_blur_edge_clamp);
         return float4(gamut_converted(color.rgb, at.site.encoding, {}), color.a);
     };
     return !metal::is_null_texture(at.layer.levels) && at.layer.levels.get_num_mip_levels() > 1U ? measured() : blurs::gathered(at.clamped_linear(), place, spread, at.site.reads, at.site.draw());

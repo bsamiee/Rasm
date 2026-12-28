@@ -10,6 +10,7 @@
 #include "downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 #include "morphology.hpp"
 
 namespace graphics::imaging {
@@ -82,8 +83,8 @@ auto planned(const imaging_defects& settings, const scheduling_request& request)
         within("search.isolation", double{search.isolation}, 0.0, greatest_finite),
         within("search.dark", double{search.dark}, 0.0, 1.0),
         within("search.bright", double{search.bright}, 0.0, 1.0),
-        within("spots", double{settings.spots}, 0.0, 16384.0),
-        within("growth", double{settings.growth}, 0.0, 16384.0))
+        within("spots", double{settings.spots}, 0.0, grid_longest_side),
+        within("growth", double{settings.growth}, 0.0, grid_longest_side))
         .transform([&] {
             Plan plan{request, imaging_defects_role_marks};
             const auto any = plan.picture(scheduling_format_any);

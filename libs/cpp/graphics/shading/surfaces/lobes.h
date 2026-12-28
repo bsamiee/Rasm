@@ -534,6 +534,11 @@ static inline auto responding(const float3 color, const float4 metamerism, const
     return {color, metamerism, flashing, value};
 }
 
+template <typename Response, typename Value>
+static inline auto seen_through(const Response response, const float3 passed, const Value value) {
+    return responding<Response::fewest>(passed * response.color, response.metamerism, response.flashing, value);
+}
+
 // --- [FRESNEL_WEIGHTS]
 
 static inline auto chosen(const float draw, const float share) -> Choice {
@@ -611,11 +616,6 @@ struct Hazy_facets {
     template <typename... At>
     auto strayed(const float index, const At... direction) const -> float {
         return mean([&](const Microfacets lobe) { return strayed_energy(index, lobe.alpha(direction...), direction.z...); });
-    }
-
-    template <typename Value>
-    [[gnu::always_inline]] auto mirrored(const float3 view, const float3 light, const float radius, const Value value) const -> Scattered {
-        return over([&](const Microfacets lobe) { return lobe.mirrored(view, light, radius, value); });
     }
 
     auto refracted(const float3 view, const float3 light, const float3 half_vector, const float index) const -> float2 {

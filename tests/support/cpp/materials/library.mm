@@ -77,7 +77,7 @@ auto Library::channels() const -> std::span<const material_channel> {
     return span_of(listed, count);
 }
 
-auto Library::usage() const -> material_usage { return material_library_usage_read(&handle()); }
+auto Library::usage() const -> scheduling_usage { return material_library_usage_read(&handle()); }
 
 // --- [PROGRAMS]
 

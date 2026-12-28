@@ -81,7 +81,7 @@ extension Warp {
 
 extension WarpMap {
     private init<Record: BitwiseCopyable & Sendable>(
-        _ kind: Warp_map_code, _ record: Record, following members: [FieldMember<Record>] = [], rows: Int = 0, image: Image? = nil, texture: (any MTLTexture)? = nil,
+        _ kind: warp_map_code, _ record: Record, following members: [FieldMember<Record>] = [], rows: Int = 0, image: Image? = nil, texture: (any MTLTexture)? = nil,
         leading payload: @escaping @Sendable (AuthoredRecord) -> AuthoredRecord = { head in head }
     ) {
         self.init(
@@ -108,7 +108,7 @@ extension WarpMap {
     }
 
     public init(
-        _ plane: Plane, reading: Warp_reading, gain: metal_packed_float4x4 = .identity, farthest: SIMD2<Float> = .zero, sampling: metal_sampling_code = .linear, in frame: EffectFrame,
+        _ plane: Plane, reading: warp_reading, gain: metal_packed_float4x4 = .identity, farthest: SIMD2<Float> = .zero, sampling: metal_sampling_code = .linear, in frame: EffectFrame,
         following members: [FieldMember<Warp_picture>] = []
     ) {
         @Sendable func placed(_ size: SIMD2<Float>, _ source: effect_plane_source, _ level: Varying = 0) -> AuthoredRecord {

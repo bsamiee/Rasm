@@ -1,5 +1,6 @@
 #include "clouds.hpp"
 #include "graphics/imaging/camera/aperture.h"
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
 #include "picture.h"
@@ -139,7 +140,6 @@ static inline auto returned_light(const effect_sky_source body, const metal::tex
     const uint2 position = grid_position();
     const uint2 size = texture_extent(output);
     const float2 uv = shading::sample_position(position) / float2(size);
-    const auto over = [](const float4 near, const float4 far) { return near + (1.0F - near.a) * far; };
     const float4 stood = sampled_or(scene, uv, float4(0.0F));
     const float4 sky = sampled_or(behind, uv, float4(0.0F));
     const shading_camera_depth coding = lens.view.depth;
@@ -149,7 +149,7 @@ static inline auto returned_light(const effect_sky_source body, const metal::tex
     const auto within = [&] {
         const bool stands = metal::is_null_texture(behind) || metal::isfinite(scene_distance(lens, world_ray(lens.view, shading::sample_position(position)), depth, position, size));
         const float4 seen(stood.rgb * sampled_or(transmission, uv, float4(1.0F)).rgb + stood.a * sampled_or(light, uv, float4(0.0F)).rgb, stood.a);
-        return over(cloud, stands ? over(seen, sky) : sky);
+        return source_over(stands ? source_over(sky, seen) : sky, cloud);
     };
-    output.write(finished(metal::is_null_texture(depth) ? over(stood, over(cloud, sky)) : within(), lens), position);
+    output.write(finished(metal::is_null_texture(depth) ? source_over(source_over(sky, cloud), stood) : within(), lens), position);
 }

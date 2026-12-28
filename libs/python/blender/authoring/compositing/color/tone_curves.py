@@ -12,7 +12,7 @@ from numpy.typing import NDArray
 
 from rasm.compositing.color.transforms import AXES, extreme, nonnegative, preserved, spanned
 from rasm.nodes.expressions.conditions import where
-from rasm.nodes.expressions.matrices import combine_matrix, invert_matrix, multiply_matrices, transform_direction
+from rasm.nodes.expressions.matrices import combine_matrix, invert_matrix, transform_direction
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 from rasm.nodes.groups.functions import node_group
 from rasm.rasters.color.processors import GRAY, Stops
@@ -177,7 +177,7 @@ class Rendering(msgspec.Struct, frozen=True, kw_only=True):
         insets, outsets = zip(*map(moved, offsets, (self.red, self.green, self.blue)), strict=True)
         white_point = tuple(map(float, white_xyz))
         to_xyz, from_xyz = (combine_matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(held)}) for held in (normalized, numpy.linalg.inv(normalized)))
-        return multiply_matrices(from_xyz, spanned(insets, white_point)), multiply_matrices(invert_matrix(spanned(outsets, white_point)), to_xyz)
+        return from_xyz @ spanned(insets, white_point), invert_matrix(spanned(outsets, white_point)) @ to_xyz
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

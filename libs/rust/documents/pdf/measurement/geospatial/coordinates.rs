@@ -142,7 +142,12 @@ struct Definition<'json> {
 }
 
 impl<'json> Definition<'json> {
-    fn parse(json: &'json str) -> Result<Self, serde_path_to_error::Error<serde_json::Error>> { serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(json)) }
+    fn parse(json: &'json str) -> Result<Self, RegistrationError> {
+        let mut input = serde_json::Deserializer::from_str(json);
+        let definition = serde_path_to_error::deserialize(&mut input)?;
+        input.end()?;
+        Ok(definition)
+    }
 
     fn degrees(mut self) -> Result<Crs, RegistrationError> {
         (matches!(self.kind, Kind::Geographic) && self.coordinate_system.axis.len() == 2).ok_or(RegistrationError::GeographicBase)?;

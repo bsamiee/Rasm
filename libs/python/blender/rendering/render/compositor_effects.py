@@ -1,6 +1,6 @@
 """Compositor effects of a scene: the picture a group takes and returns, the evaluations that run it, and its place in the stack."""
 
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager, ExitStack
 from enum import StrEnum
 from functools import partial
@@ -18,6 +18,7 @@ from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.trees.keys import GroupUser
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.transactions import commit, remove_on_exit, unwrap
 
@@ -121,7 +122,7 @@ def drop_lost_curves(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEf
     Returns:
         Nothing, or the refusal of Blender. A scene that shares its action with another keeps them, as they may run the other one's effect.
     """
-    lost = () if _shared(scene) else tuple(curve for curve in effect_curves(scene, effect) if catch(scene.path_resolve, exception=ValueError)(curve.data_path).is_error())
+    lost = () if shares_action(scene) else tuple(curve for curve in effect_curves(scene, effect) if catch(scene.path_resolve, exception=ValueError)(curve.data_path).is_error())
     data = scene.animation_data
     bag = None if data is None else anim_utils.animdata_get_channelbag_for_assigned_slot(data)
 
@@ -133,13 +134,27 @@ def drop_lost_curves(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEf
     return accumulated(map(dropped, lost)).map(lambda _: None)
 
 
-def _shared(scene: bpy.types.Scene, /) -> bool:
+def shares_action(scene: bpy.types.Scene, /) -> bool:
+    """Whether the keyframes of a scene also run another one, which keeps them where a part of this one goes."""
     slot = None if scene.animation_data is None else scene.animation_data.action_slot
     return slot is not None and any(user != scene for user in slot.users())
 
 
 def _cleared(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEffect, /) -> Outcome[int]:
-    return Ok(0) if _shared(scene) else clear_animation(effect)
+    return Ok(0) if shares_action(scene) else clear_animation(effect)
+
+
+def group_users(scene: bpy.types.Scene, /) -> tuple[tuple[GroupUser, bpy.types.NodeTree], ...]:
+    """Returns everything of a scene that runs a compositor group, with the group: its effects, then compositor strips and modifiers of strips, those inside meta strips as well."""
+    strips = () if scene.sequence_editor is None else scene.sequence_editor.strips_all
+    users: Iterable[GroupUser] = (*scene.compositor_effects, *(user for strip in strips for user in strip_users(strip)))
+    return tuple((user, user.node_group) for user in users if user.node_group is not None)
+
+
+def strip_users(strip: bpy.types.Strip, /) -> tuple[bpy.types.CompositorStrip | bpy.types.SequencerCompositorModifierData, ...]:
+    """Returns what runs compositor groups on a strip: a compositor strip itself, then its modifiers."""
+    own = (strip,) if isinstance(strip, bpy.types.CompositorStrip) else ()
+    return (*own, *(modifier for modifier in strip.modifiers if isinstance(modifier, bpy.types.SequencerCompositorModifierData)))
 
 
 @contextmanager
@@ -157,4 +172,19 @@ def keeping_active(scene: bpy.types.Scene, /) -> Generator[None]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["COLOR_INPUT", "COLOR_RESULT", "COMPOSITING", "Enabled", "add_effect", "drop_lost_curves", "duplicate_effect", "effect_curves", "keeping_active", "move_effect", "remove_effect"]
+__all__ = [
+    "COLOR_INPUT",
+    "COLOR_RESULT",
+    "COMPOSITING",
+    "Enabled",
+    "add_effect",
+    "drop_lost_curves",
+    "duplicate_effect",
+    "effect_curves",
+    "group_users",
+    "keeping_active",
+    "move_effect",
+    "remove_effect",
+    "shares_action",
+    "strip_users",
+]

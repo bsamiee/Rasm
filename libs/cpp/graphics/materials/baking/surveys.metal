@@ -96,11 +96,6 @@ auto wrapped_mesh(const metal::texture2d<float, metal::access::sample> mesh, con
                 return shapes;
             });
         };
-        const auto gradient_at = [&](const auto image, const Relief_domain domain, const float2 from, const float2 scale) {
-            const auto sample = [&](const float2 step) { return domain_sample(image, domain, (from + step) * scale, 0.0F); };
-            const auto change = [&](const float2 step) { return 0.5F * (sample(step) - sample(-step)); };
-            return metal::transpose(metal::float2x4(change(float2(1.0F, 0.0F)), change(float2(0.0F, 1.0F))));
-        };
         const auto opened = [&] {
             struct Opening {
                 float3 sky;
@@ -113,15 +108,15 @@ auto wrapped_mesh(const metal::texture2d<float, metal::access::sample> mesh, con
             };
             const auto over = [&]() -> Opening {
                 const float4 found = sky.read(nearest(material_surrounding_sky, sky));
-                return {found.xyz, seat.seen(Dual<2>(found.w, gradient_at(sky, domain_of(material_surrounding_sky), place(material_surrounding_sky, sky), float2(1.0F))[3]))};
+                const float2 rate =
+                    0.5F * central_difference([&](const float2 at) { return domain_sample(sky, domain_of(material_surrounding_sky), at, 0.0F).w; }, place(material_surrounding_sky, sky), 1.0F);
+                return {found.xyz, seat.seen(Dual<2>(found.w, rate))};
             };
             return metal::is_null_texture(sky) ? Opening{held.surroundings.sky, held.surroundings.visibility} : material_has_points || !windowed(material_surrounding_sky) ? around() : over();
         }();
         const auto flowing = [&] {
-            const float2 scale = coarser(runoff);
-            const float2 flow = domain_sample(runoff, region.domain, seat.at * scale, 0.0F).xy;
-            const auto rates = gradient_at(runoff, region.domain, seat.at, scale);
-            return metal::array<Differential, 2>{{seat.seen(Dual<2>(flow.x, rates[0])), seat.seen(Dual<2>(flow.y, rates[1]))}};
+            const auto lanes = spread(runoff);
+            return metal::array<Differential, 2>{{lanes[0], lanes[1]}};
         };
         const auto surrounded = [&](const Dual<2> loose, const Dual<2> water, const Dual<2> worn) -> Surface_surroundings {
             return with<&Surface_surroundings::sky,
@@ -157,11 +152,8 @@ auto wrapped_mesh(const metal::texture2d<float, metal::access::sample> mesh, con
             return before != nullptr ? left : lowered(left, worn);
         };
         const auto wetted = [&](const Surface_state left) {
-            const float2 scale = coarser(soil);
-            const auto rates = gradient_at(soil, region.domain, seat.at, scale);
-            const float4 found = domain_sample(soil, region.domain, seat.at * scale, 0.0F);
-            return left.with<&Surface_state::surroundings, &Surface_state::moisture>(
-                with<&Surface_surroundings::matter>(left.surroundings, found.rgb), seat.seen(saturate(Dual<2>(found.a, rates[3]))));
+            const auto lanes = spread(soil);
+            return left.with<&Surface_state::surroundings, &Surface_state::moisture>(with<&Surface_surroundings::matter>(left.surroundings, values_of(lanes).rgb), saturate(lanes[3]));
         };
         const bool has_erosion = !metal::is_null_texture(ground);
         const Surface_state left = has_erosion ? weathered() : held.with<&Surface_state::surroundings>(surrounded(held.surroundings.loose, held.surroundings.water, held.surroundings.worn));

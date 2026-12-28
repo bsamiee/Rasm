@@ -15,7 +15,6 @@
 #include "rhino/viewport/captures.h"
 #include "rhino/viewport/modes.h"
 #include "rhino/viewport/views.h"
-#include "rhino/views.h"
 #include "rhino_host/library_session.hpp"
 
 namespace {

@@ -27,9 +27,9 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.transactions import remove_on_exit
-from rasm.render.capture.files import exr_format, file_output
 from rasm.render.compositor_effects import add_effect, COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import FileItem, FileItems
+from rasm.render.formats import OutputFormat
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -77,7 +77,7 @@ def capture(addon: Addon, render: Callable[[bpy.types.Scene], Outcome[object]], 
                 sink = Expr(
                     kind=bpy.types.CompositorNodeOutputFile,
                     inputs=tuple(sources.items()),
-                    members=file_output(Path(directory), "", exr_format(colorspace)),
+                    members=OutputFormat.lossless(colorspace).file_output(Path(directory)),
                     content=Some(FileItems(items={key: FileItem(name=key, socket_type=DATA_TYPES[term.socket_type]) for key, term in sources.items()})),
                 )
                 group = NodeGroup.of("preview_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree)
@@ -104,4 +104,4 @@ def _covered(samples: NDArray[numpy.float32], coverage: NDArray[numpy.float32], 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Readback", "capture"]
+__all__ = ["Readback"]

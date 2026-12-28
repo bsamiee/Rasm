@@ -8,6 +8,7 @@
 #include <functional>
 #include <ranges>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/filters/downsampling.h"
 #include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
@@ -19,12 +20,12 @@ namespace graphics::imaging {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -35,7 +36,7 @@ constexpr auto widest_lamp = 16.0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto rows_of(const auto& rows) { return listed(rows.first, rows.count); }
+auto rows_of(const auto& rows) { return borrowed(rows.first, rows.count); }
 
 // --- [REFUSALS]
 
@@ -61,10 +62,10 @@ auto accepted(const imaging_flare_scene& scene) -> std::expected<void, schedulin
         within("elements.count", scene.elements.count, 0.0, imaging_flare_element_limit))
         .and_then([&] { return each_row(rows_of(scene.lamps), [](const imaging_lamp& lamp, std::uint32_t row) static { return within("lamps.radius", lamp.radius, 0.0, greatest_finite, row); }); })
         .and_then([&] { return each_row(rows_of(scene.elements), element); })
-        .and_then([&] { return each_row(listed(scene.glass, 1UZ), traced); })
-        .and_then([&] { return each_row(listed(scene.shafts, 1UZ), shaded); })
+        .and_then([&] { return each_row(borrowed(scene.glass, 1UZ), traced); })
+        .and_then([&] { return each_row(borrowed(scene.shafts, 1UZ), shaded); })
         .and_then([&] {
-            return each_row(listed(scene.ghosts, 1UZ), [](const imaging_ghost_copies& ghosts, std::uint32_t) static { return within("ghosts.count", ghosts.count, 1.0, imaging_ghost_limit); });
+            return each_row(borrowed(scene.ghosts, 1UZ), [](const imaging_ghost_copies& ghosts, std::uint32_t) static { return within("ghosts.count", ghosts.count, 1.0, imaging_ghost_limit); });
         });
 }
 

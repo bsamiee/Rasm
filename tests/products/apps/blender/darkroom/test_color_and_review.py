@@ -33,6 +33,7 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.luts import corrections, LutFormat
 from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.render import RenderCall
+from rasm.review.frames import FrameSource
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -261,12 +262,14 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
     assert confirmations == [2.35, 3.25]
 
 
-def test_frames_follow_render_slots_and_history_view_includes_exposure(
-    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, render_output_directory: Path
+def test_frames_follow_render_slots_and_the_view_they_are_shown_through(
+    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, render_output_directory: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two native renders keep their own scope pixels and clipped shares of the written file in their slots."""
-    frames, scopes, history = extension.module("rasm.review.frames"), extension.module("rasm.review.readings"), extension.module("review.image_editor").history
+    """Each slot gives its own pixels and the codes of the file its render wrote, with the history off as well, and a changed exposure brightens the picture without a second read."""
+    review = extension.module("review.image_editor")
+    frames, history = review.frames, review.history
     render = extension.module("catalog").effect_chain.render
+    renders = extension.module("rasm.render.capture.results").RENDERS[addon]
     request = extension.vendored(RenderCall)()
     camera = camera_scene.camera
     assert camera is not None
@@ -294,17 +297,19 @@ def test_frames_follow_render_slots_and_history_view_includes_exposure(
     exposure = extension.module("rasm.compositing.effects.color.exposure")
     base_view = settled(history.view(addon, camera_scene))
 
+    def shown() -> FrameSource:
+        (source,) = settled(frames.sources(addon, bpy.context)).values()
+        return source
+
     def expect_slot(stops: float, high: float) -> None:
-        capture = settled(scopes.scope_sample(addon, camera_scene))
-        assert isinstance(capture, Some)
-        source, graded, _ = capture.value
-        pixels = graded.default_value(source)
+        frame = settled(frames.decoded(addon, shown()))
         expected = numpy.broadcast_to(numpy.asarray(rgb, dtype=numpy.float32) * 2.0**stops, (height, width, 3))
-        assert_pixels_close(pixels[..., :3], expected, atol=2e-3, label=f"slot-{stops}")
-        assert frames.shown_frame(addon, bpy.context).bind(lambda frame: frame.clipped_share) == Some((0.0, high))
+        assert_pixels_close(frame.linear[..., :3], expected, atol=2e-3, label=f"slot-{stops}")
+        clipping = frame.clipping().value
+        assert (clipping.percent(clipping.low), clipping.percent(clipping.high)) == (0.0, high)
 
     with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
-        assert settled(render.rendered(addon, camera_scene, request)) == ()
+        assert settled(render.render(camera_scene, request, namespace=addon.manifest.id, finished=renders.delivery(camera_scene))) == ()
         image = camera_scene.render_image
         assert image is not None
         editor.image = image
@@ -314,10 +319,28 @@ def test_frames_follow_render_slots_and_history_view_includes_exposure(
 
         slots.active = slots.new(name="Brighter")
         place_effect(camera_scene, exposure.exposure, values={"stops": 1.0})
-        assert settled(render.rendered(addon, camera_scene, request)) == ()
+        assert settled(render.render(camera_scene, request, namespace=addon.manifest.id, finished=renders.delivery(camera_scene))) == ()
         expect_slot(1.0, 100.0)
 
         slots.active_index = original
         expect_slot(0.0, 0.0)
+
+        source = shown()
+        frame = settled(frames.decoded(addon, source))
+        plain = settled(frame.shown(settled(frames.view(bpy.context)))).pixels[..., :3]
+        camera_scene.view_settings.exposure += 1.0
+        assert shown() == source
+        assert (settled(frame.shown(settled(frames.view(bpy.context)))).pixels[..., :3] > plain).all()
+        camera_scene.view_settings.exposure -= 1.0
+
+        monkeypatch.setattr(settled(extension.module("rasm.render.execution.slots").RENDER_HISTORY.read(addon)), "capacity", 0)
+        assert settled(render.render(camera_scene, request, namespace=addon.manifest.id, finished=renders.delivery(camera_scene))) == ()
+        assert isinstance(shown().picture, int)
+        expect_slot(1.0, 100.0)
+
+        settled(history.browsed(addon, bpy.context)).baseline = "VIEW_LAYER"
+        before = settled(history.pictures.make(addon, (0, 0, 0), settled(history.earlier(addon, bpy.context, shown())))).rows
+        after = settled(settled(frames.decoded(addon, shown())).shown(settled(frames.view(bpy.context)))).pixels
+        assert_pixels_close(before[..., :3], after[..., :3], rtol=0.0, atol=2e-2, label="before effects, brightened by the exposure they add")
 
     assert settled(history.view(addon, camera_scene)).exposure == pytest.approx(base_view.exposure + 1.0, abs=1e-5)

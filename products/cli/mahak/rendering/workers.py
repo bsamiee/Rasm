@@ -7,6 +7,7 @@ from importlib.util import find_spec
 from itertools import batched, starmap
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -125,10 +126,11 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
                         return kept(path, target).map(lambda said: refused.update({target: said} if said else {}))
 
             def told(faults: Faults, /) -> Faults:
-                """Says what the machine printed in place of the command that ran it."""
+                """Says what the machine printed in place of the command that ran it, the script it was sent named alone."""
                 match faults[0].cause:
-                    case subprocess.CalledProcessError(returncode=status, output=printed):
-                        return Fault.of(Reason.FAILED, f"drawing on {' '.join(self.words) or 'this machine'}", refusal(printed or "") or f"It printed nothing and ended with status {status}")
+                    case subprocess.CalledProcessError(cmd=(*_, str(script)), returncode=status, output=printed):
+                        said = str(printed or "").replace(shlex.quote(script), "the drawing script").replace(script, "the drawing script")
+                        return Fault.of(Reason.FAILED, f"drawing on {' '.join(self.words) or 'this machine'}", refusal(said) or f"It printed nothing and ended with status {status}")
                     case _:
                         return faults
 

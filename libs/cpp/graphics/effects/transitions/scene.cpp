@@ -26,6 +26,7 @@ namespace {
 using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::every;
+using scheduling::memory;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reads;
@@ -229,7 +230,7 @@ auto shattered(Plan& plan, const Breakage& breakage, scheduling_pass pass, Reads
     bind(scheduling_access_written)(plan.result(effect_transition_role_picture, plan.picture(scheduling_format_any)));
     std::ranges::for_each(reads.resources, bind(scheduling_access_read));
     std::ranges::for_each(std::array{pieces, standing, tiles, geometry}, bind(scheduling_access_read));
-    arguments.push_back({.kind = scheduling_argument_kind_memory, .slot = 0U, .size = (std::uint64_t{grid.count} * sizeof(effect_transition_shard_layer) + 15U) / 16U * 16U});
+    arguments.push_back(memory(0U, std::uint64_t{grid.count} * sizeof(effect_transition_shard_layer)));
     plan.add(pass, std::move(arguments), {.records = {scene, Record{settings}, moment}});
 }
 
@@ -277,6 +278,8 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
         shatters ? shattered(plan, breakage, pass, std::move(reads)) : draw();
         return plan;
     });
+}
+
 }
 
 }

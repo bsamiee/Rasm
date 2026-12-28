@@ -4,6 +4,7 @@
 #include <expected>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/primitives.h"
@@ -13,11 +14,11 @@ namespace graphics::imaging {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::every;
 using scheduling::greatest_finite;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -54,7 +55,7 @@ auto planned(const imaging_motion_blur_scene& scene, const scheduling_request& r
                         plan.supplied(imaging_motion_blur_role_depth),
                         plan.supplied(imaging_motion_blur_role_behind),
                         plan.supplied(imaging_motion_blur_role_exposed)},
-                .records = {Record{scene.blur}, scene.blur.poses > 0U ? Record{tiles, listed(scene.poses, scene.blur.poses)} : Record{tiles, still_camera}}});
+                .records = {Record{scene.blur}, scene.blur.poses > 0U ? Record{tiles, borrowed(scene.poses, scene.blur.poses)} : Record{tiles, still_camera}}});
         return plan;
     });
 }

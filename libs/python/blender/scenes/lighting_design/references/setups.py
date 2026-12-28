@@ -9,9 +9,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.lighting_design.errors import LightingReason
 from rasm.rasters.color.colorimetry import Rgb
-from rasm.records.faults import Fault, Outcome
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Finite, NonNegative, Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -74,17 +73,14 @@ class ReferenceLighting(msgspec.Struct, frozen=True, kw_only=True, forbid_unknow
     highlights: tuple[Highlight, ...] = ()
 
     def plane(self, size: int, *, height: int | None = None) -> Outcome[NDArray[numpy.float32]]:
-        """Samples unclipped RGB at pixel centers, with a square extent by default."""
+        """Samples unclipped RGB at pixel centers, rows from the top, with a square extent by default."""
         rows = size if height is None else height
-        across = ((2.0 * numpy.arange(size, dtype=numpy.float64) + 1.0 - size) / size)[None, :]
-        centers = (rows - 2.0 * numpy.arange(rows, dtype=numpy.float64) - 1.0)[:, None]
-        return self._sample(across, centers / rows, (rows, centers))
+        return self.sample(((numpy.arange(size) + 0.5) / size)[None, :], ((rows - numpy.arange(rows) - 0.5) / rows)[:, None])
 
     def sample(self, u: NDArray[numpy.float64], v: NDArray[numpy.float64], /) -> Outcome[NDArray[numpy.float32]]:
         """Samples RGB at broadcastable normalized coordinates, with origin at the lower left."""
-        return self._sample(2.0 * u - 1.0, 2.0 * v - 1.0)
+        xs, ys = 2.0 * u - 1.0, 2.0 * v - 1.0
 
-    def _sample(self, xs: NDArray[numpy.float64], ys: NDArray[numpy.float64], grid: tuple[int, NDArray[numpy.float64]] | None = None, /) -> Outcome[NDArray[numpy.float32]]:
         @catch(exception=FloatingPointError)
         @numpy.errstate(over="raise", divide="raise", invalid="raise")
         def formed() -> NDArray[numpy.float32]:
@@ -104,12 +100,7 @@ class ReferenceLighting(msgspec.Struct, frozen=True, kw_only=True, forbid_unknow
                 )
 
             def shadow(blinds: Blinds) -> NDArray[numpy.float64]:
-                if grid is None:
-                    phase = blinds.slats * ys
-                else:
-                    rows, centers = grid
-                    phase = (numpy.remainder(blinds.slats, 2.0 * rows) / rows) * centers
-                period = numpy.remainder(phase, 2.0)
+                period = numpy.remainder(blinds.slats * ys, 2.0)
                 return numpy.asarray(blinds.shade + (1.0 - blinds.shade) * ((period > 0.0) & (period < 1.0)))[..., None]
 
             reach = numpy.hypot(xs, ys)
@@ -120,7 +111,7 @@ class ReferenceLighting(msgspec.Struct, frozen=True, kw_only=True, forbid_unknow
             edged = shaded + (rim.amount * numpy.where(reach > rim.radius, numpy.maximum(reach - rim.radius, 0.0) ** rim.falloff, 0.0))[..., None] * rim.gel.color if rim is not None else shaded
             return numpy.ascontiguousarray(edged * (1.0 - self.vignette * numpy.minimum(numpy.square(reach), 1.0))[..., None], dtype=numpy.float32)
 
-        return formed().map_error(partial(Fault.of, LightingReason.OVERFLOW, self, member="float32 radiance"))
+        return formed().map_error(partial(Fault.of, Reason.OUTSIDE, self, member="light float32 holds"))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

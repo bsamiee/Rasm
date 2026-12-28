@@ -31,6 +31,7 @@
 
 #include "graphics/materials/interface_digest.h"
 #include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/queue.h"
 #include "materials/library.hpp"
 #include "metal/compute_harness.hpp"
 
@@ -237,7 +238,7 @@ auto each_case(std::invocable<const Case&, material_program&> auto check) -> voi
 
 auto baked(material_program& program, Region region) -> Baked { return checked(test::material::bake(program, region)); }
 
-auto spent(const auto& work) -> material_usage {
+auto spent(const auto& work) -> scheduling_usage {
     const double before = library().usage().seconds;
     checked(work().transform([](const auto&) static {}));
     const auto after = library().usage();

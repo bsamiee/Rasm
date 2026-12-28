@@ -18,6 +18,7 @@
 #include "burn.h"
 #include "burn.hpp"
 #include "damage.h"
+#include "data/outcomes/borrowed.hpp"
 #include "emulsions.h"
 #include "frame.h"
 #include "grain.h"
@@ -28,6 +29,7 @@
 #include "light_leaks.h"
 #include "stocks.h"
 
+using data::outcomes::borrowed;
 using graphics::imaging::burned;
 using graphics::imaging::downsampled;
 using graphics::imaging::level_of;
@@ -35,12 +37,12 @@ using graphics::scheduling::as_role;
 using graphics::scheduling::every;
 using graphics::scheduling::greatest_finite;
 using graphics::scheduling::least_normal;
-using graphics::scheduling::listed;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
 using graphics::scheduling::Reach;
 using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
+using graphics::scheduling::sized;
 using graphics::scheduling::stated;
 using graphics::scheduling::within;
 
@@ -122,7 +124,7 @@ auto returned_by_base(Plan& plan, const Exposed_strip& film, Resource light) -> 
 auto developed(Plan& plan, const Exposed_strip& film, Resource light) -> Resource {
     const Record frame{film.frame};
     const auto& layers = film.stage.stock.layers;
-    const auto soft = diffused(plan, film, light, {layers[0].scatter, layers[1].scatter, layers[2].scatter, layers[3].scatter});
+    const auto soft = diffused(plan, film, light, packed_float4{layers[0].scatter, layers[1].scatter, layers[2].scatter, layers[3].scatter});
     const auto formed = plan.run({.function = "imaging_film_inhibition"}, film.image, {.resources = {soft, film.table}, .records = {frame}, .reach = {Reach{}}});
     const auto stillness = 1.0F - film.stage.development.agitation;
     const auto inhibitor = diffused(plan, film, formed, every_layer(film.stage.stock.inhibitor_reach * (1.0F + 3.0F * stillness)));
@@ -152,12 +154,12 @@ auto dyed(Plan& plan, const Exposed_strip& film, const scheduling_resource& outp
 }
 
 auto marked(auto record, const Film_wear& wear, const Film_frame& frame) -> Record {
-    const auto marks = listed(wear.marks, wear.mark_count);
-    const auto events = listed(wear.events, wear.event_count);
+    const auto marks = borrowed(wear.marks, wear.mark_count);
+    const auto events = borrowed(wear.events, wear.event_count);
     record.marking.frame = frame;
     record.marking.marks = static_cast<std::uint32_t>(marks.size());
     record.marking.events = static_cast<std::uint32_t>(events.size());
-    return Record{record, marks, events, listed(wear.points, wear.point_count)};
+    return Record{record, marks, events, borrowed(wear.points, wear.point_count)};
 }
 
 auto worn(Plan& plan, const Exposed_strip& film, const scheduling_resource& output, Resource dyes) -> Resource {
@@ -222,7 +224,7 @@ auto passed_through(Plan& plan, const std::optional<Film_gate>& gate, const Film
 }
 
 auto leaked(Plan& plan, const Film_photograph& photograph, const Film_frame& frame, const scheduling_resource& image) -> Resource {
-    auto leaks = listed(photograph.leaks, photograph.leak_count) | std::ranges::to<std::vector>();
+    auto leaks = borrowed(photograph.leaks, photograph.leak_count) | std::ranges::to<std::vector>();
     std::ranges::for_each(leaks, [&frame](Light_leak& leak) { leak.frame = frame; });
     const auto count = static_cast<std::uint32_t>(leaks.size());
     return plan.holds(film_role_exposed) ? plan.supplied(film_role_exposed, plane(scheduling_format_any, image.extent[0], image.extent[1]))
@@ -266,7 +268,7 @@ auto roles(std::uint64_t named, std::initializer_list<film_role> among) -> doubl
 
 auto carried(std::string_view place, const Film_wear& wear) -> std::expected<void, scheduling_refusal> {
     const auto last_point = [](const Film_marks& mark) static { return mark.shape == film_mark_code_path ? std::uint64_t{mark.first_point} + mark.points : std::uint64_t{0U}; };
-    const auto points = std::ranges::fold_left(listed(wear.marks, wear.mark_count) | std::views::transform(last_point), std::uint64_t{0U}, std::ranges::max);
+    const auto points = std::ranges::fold_left(borrowed(wear.marks, wear.mark_count) | std::views::transform(last_point), std::uint64_t{0U}, std::ranges::max);
     return every(within(place, wear.mark_count, 0.0, film_damage_limit_populations), within(place, wear.event_count, 0.0, film_damage_limit_events)).and_then([&] {
         return within(place, points, 0.0, wear.point_count);
     });
@@ -275,7 +277,7 @@ auto carried(std::string_view place, const Film_wear& wear) -> std::expected<voi
 auto accepted(const Film_photograph& photograph, const scheduling_request& request, const Film_frame& frame) -> std::expected<void, scheduling_refusal> {
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     const bool prints = is_printed(photograph);
-    return every(within("width", request.width, 1.0, widest), within("height", request.height, 1.0, widest))
+    return sized(request, widest)
         .and_then([&] {
             return within("scene",
                 roles(request.held, {film_role_scene, film_role_spectrum, film_role_light, film_role_negative, film_role_print, film_role_transmitted, film_role_projected}),

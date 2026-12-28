@@ -114,6 +114,8 @@ private:
     auto forming(const Forming_step& step) const -> Dispatch;
     auto region_within(const Tile& tile, metal_grid_origin continued, const Relief_survey& survey) const -> Material_region;
     auto most(std::size_t Forming_plan::* part) const -> std::size_t;
+    auto holds(const Kept_tile& kept, std::size_t begun) const -> bool;
+    auto shorten(std::size_t unchanged) -> void;
     auto inherit(std::vector<float> depths, std::size_t unchanged) -> void;
 
     std::vector<Stage_inputs> inputs_{};
@@ -124,7 +126,6 @@ private:
     bool losing_{};
     bool sampled_{};
     std::vector<float> sunk_{};
-    std::vector<float> spans_{};
     id<MTLBuffer> _Nullable depths_{};
     std::unordered_map<std::string, id<MTLBuffer>> scratch_{};
     std::vector<Surface_cut> kept_{};

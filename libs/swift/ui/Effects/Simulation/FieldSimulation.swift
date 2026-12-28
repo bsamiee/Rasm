@@ -35,10 +35,10 @@ public enum FieldSimulation: Sendable {
         try RenderingError.require(fluid.pressureIterations <= sweeps, .capacity(fluid.pressureIterations, limit: sweeps))
         let mask = try blocked(by: obstacles, image: obstacleImage, over: injection, in: context, session: session.instance(ObjectIdentifier(Fluid.self)), into: &graph)
         let field = try stored(Fluid.self, at: destination, formats: [.rg32Float, .rg32Float, .r32Float, .r32Float, .rgba16Float, .rgba16Float], session: session, in: graph)
-        let velocity = field.textures[0]
-        let advected = field.textures[1]
-        let divergence = field.textures[2]
-        let pressure = field.textures[3]
+        let velocity = field.kept.textures[0]
+        let advected = field.kept.textures[1]
+        let divergence = field.kept.textures[2]
+        let pressure = field.kept.textures[3]
         let (dye, nextDye) = graph.exchange(field.exchange)
         let predictor =
             deltaTime > 0 && fluid.advectionCorrection > 0
@@ -53,7 +53,7 @@ public enum FieldSimulation: Sendable {
         let bounds = SIMD2<Double>(extent)
         let light = SIMD2<Float>(simd_clamp(travel, -bounds, bounds))
         let lighting = SIMD4(light.x, light.y, fluid.shadowDepth, fluid.sourceHeight * extent.y)
-        let initialization = [velocity, pressure, dye].map { texture in EffectLibrary.seed("field_zero", arguments: field.seeds, textures: [texture]) }
+        let still = try Pass.fields([velocity, pressure, dye].map { texture in FieldTarget(.value(0), into: texture) }, over: FieldBox(SIMD2(1, 1))).passes
         func step() -> [Pass] {
             let swirls = fluid.swirl != 0
             let vorticity = swirls ? [EffectLibrary.pass("field_fluid_vorticity", textures: [divergence, velocity])] : []
@@ -73,10 +73,11 @@ public enum FieldSimulation: Sendable {
         }
         let prediction = predictor.map { EffectLibrary.pass("field_fluid_dust_predict", textures: [$0, dye, velocity, mask], buffers: [.value(deltaTime)]) }
         let passes =
-            initialization + (deltaTime > 0 ? step() : []) + [prediction].compactMap(\.self) + [
+            (deltaTime > 0 ? step() : []) + [prediction].compactMap(\.self) + [
                 EffectLibrary.pass("field_fluid_dust", textures: [destination, nextDye, dye, velocity, injection, predictor, mask], buffers: [.value(transport), .value(lighting)])
             ]
-        try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds)
+        try field.kept.fill(in: &graph, label: "Effects.Fluid.Start", still)
+        try EffectLibrary.encode(passes, into: &graph)
         let paced = motion_field(across: SIMD2(1, 0), down: SIMD2(0, 1), span: 1, moment: 0, confident: 0, fit: .stretched)
         return Warp.Motion(vectors: .texture(velocity), field: paced, seconds: Double(deltaTime))
     }
@@ -101,14 +102,13 @@ public enum FieldSimulation: Sendable {
 
     private static func stored(
         _ identity: Any.Type, at texture: any MTLTexture, formats: [MTLPixelFormat], session: ComputeEffectSession, in graph: borrowing PassGraph
-    ) throws(RenderingError) -> (seeds: any MTLBuffer, textures: [any MTLTexture], exchange: TextureExchange) {
+    ) throws(RenderingError) -> (kept: PreparedTextures, exchange: TextureExchange) {
         let width = texture.width
         let height = texture.height
         return try session.resources(of: identity, for: (width, height), in: graph) { allocator throws(RenderingError) in
             let label = String(describing: identity)
-            let seeds = try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: label)
             let textures = try formats.map { format throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: format, label: label) }
-            return (seeds, textures, TextureExchange(textures[textures.count - 2], textures[textures.count - 1]))
+            return (PreparedTextures(textures), TextureExchange(textures[textures.count - 2], textures[textures.count - 1]))
         }
     }
 }

@@ -12,7 +12,7 @@ import PyOpenColorIO
 from rasm.compositing.color.luts import curved, latticed
 from rasm.compositing.color.transforms import AXES, cdl, gamut_compression, logged
 from rasm.nodes.expressions.conditions import where
-from rasm.nodes.expressions.matrices import combine_matrix, transform_point
+from rasm.nodes.expressions.matrices import combine_matrix
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, math, positive, vector_math
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.settings.curves import CurvePoints, Points
@@ -62,7 +62,7 @@ def operation_nodes(config: PyOpenColorIO.Config, operation: PyOpenColorIO.Trans
         case PyOpenColorIO.MatrixTransform() if forward:
             cells = numpy.column_stack((numpy.reshape(operation.getMatrix(), (4, 4))[:3, :3], operation.getOffset()[:3]))
             linear = combine_matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(cells)})
-            return lambda color: Ok(transform_point(color, linear))
+            return lambda color: Ok(linear @ color)
         case PyOpenColorIO.RangeTransform() if forward:
             return lambda color: Ok(ranged(operation, color))
         case PyOpenColorIO.LogAffineTransform() | PyOpenColorIO.LogCameraTransform():

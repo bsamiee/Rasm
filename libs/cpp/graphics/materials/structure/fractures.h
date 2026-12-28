@@ -605,7 +605,7 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
         .joint = joint,
         .stray = rounds ? uneven_wall * (ground.gap + min(ground.edge, 0.0F)) * keeping : Dual<2>(),
         .inward = rounds ? safe_normalize(reciprocal * joint.slope) : float3(0.0F),
-        .sides = fringed ? metal::float2x2(0.0F) : metal::float2x2((across * stock.sides[0]).xy, (across * stock.sides[1]).xy)
+        .sides = fringed ? metal::float2x2(0.0F) : (across * stock).tile()
     };
     const auto banded = [&] {
         const auto places = with<&material_patches::seed>(set.bands, branch(branch(set.seed, bands), set.bands.seed));
@@ -1193,8 +1193,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         constexpr float contrast = 0.56F;
         const float drawn_out = thinning / filling.band;
         const auto along = found.stock.coordinates() * drawn_out;
-        const auto side = [&](const int axis) { return float3(0.0F, found.stock.sides[axis].xy * drawn_out); };
-        const auto at = Surface_location::of(Dual_vector<3, 2>{{{found.edge * (1.0F / filling.band), along[0], along[1]}}}, metal::float2x3(side(0), side(1)));
+        const auto side = [&](const int axis) { return float3(0.0F, found.stock.tile()[axis] * drawn_out); };
+        const auto at = Surface_location::of(Dual_vector<3, 2>{{{found.edge * (1.0F / filling.band), along[0], along[1]}}}, 1.0F, {{side(0), side(1)}});
         return Dual_vector<3, 2>::made([&](const int lane) { return rough<5U>(at, grouping, brownian, branch(branch(set.network.seed ^ found.name, laminae), uint(lane))) * contrast; });
     };
     const bool banded = filling.band > 0.0F && (filling.banding > 0.0F || filling.feathering > 0.0F || filling.core_share > 0.0F);

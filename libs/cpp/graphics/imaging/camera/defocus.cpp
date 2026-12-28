@@ -29,6 +29,8 @@ using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
+using scheduling::supplies;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -147,9 +149,12 @@ auto measured_radius(Plan& plan, const imaging_defocus_shot& shot) -> Resource {
     const auto share = plan.supplied(imaging_defocus_role_share, plane(scheduling_format_any, 0U, 0U));
     const auto chain = Field_chain::of(shot.fields);
     const auto measured = [&] {
-        return plan.run({.function = "imaging_defocus_radii", .constants = &chain.form, .constant_count = 1U},
+        return plan.run({.function = "imaging_defocus_radii"},
             radius == Resource::none ? as_role(imaging_defocus_role_radius, made) : made,
-            {.resources = {depth, radius, share}, .records = {Record{shot.defocus}, Record{chain.bytes}}, .handles = chain.handles(plan, imaging_defocus_role_followed, 1U)});
+            {.resources = {depth, radius, share},
+                .records = {Record{shot.defocus}, Record{chain.bytes}},
+                .constants = {chain.form},
+                .handles = chain.handles(plan, imaging_defocus_role_followed, 1U)});
     };
     return radius != Resource::none && share == Resource::none ? radius : measured();
 }
@@ -163,9 +168,8 @@ auto accepted(const imaging_defocus_shot& shot, const scheduling_request& reques
     const auto& focus = defocus.lens.focus;
     const Plan plan{request, imaging_defocus_role_picture};
     const bool measured = plan.holds(imaging_defocus_role_depth) && !plan.holds(imaging_defocus_role_radius);
-    return every(within("width", request.width, 1.0, longest),
-        within("height", request.height, 1.0, longest),
-        within("scene", plan.holds(imaging_defocus_role_scene) ? 1.0 : 0.0, plan.wants(imaging_defocus_role_picture) ? 1.0 : 0.0, 1.0),
+    return every(sized(request, longest),
+        supplies(request, imaging_defocus_role_scene, "scene", plan.wants(imaging_defocus_role_picture)),
         within("fields", Field_chain::of(shot.fields).pictures, 0.0, most_pictures),
         within("defocus.detail", defocus.detail, 4.0, imaging_defocus_detail_limit),
         within("defocus.highlight_detail", defocus.highlight_detail, 0.0, imaging_defocus_detail_limit),

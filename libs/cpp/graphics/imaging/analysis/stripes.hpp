@@ -69,13 +69,12 @@ inline auto stripes(
     const auto turned = kept(&Stripe_pairs::waves);
     const auto staged = [&](Stripes_stage stage, std::uint32_t level, Resource target, std::vector<Resource> bound) {
         record.level = level;
-        const std::array constants{scheduling_constant{.index = stripes_constant_stage, .value = stage, .type = scheduling_constant_type_uint}};
         const auto side = [&](std::uint32_t whole) { return (whole + (1U << level) - 1U) >> level; };
         const std::array sides{side(grid.width), side(grid.height)};
         const auto written = target != Resource::none ? target : plan.scratch(scheduling::plane(content.format, sides[0], sides[1]));
-        plan.update({.function = "imaging_stripes", .constants = constants.data(), .constant_count = constants.size(), .grid = {sides[0], sides[1], 1U}, .cut = scheduling_axis_flags_all},
+        plan.update({.function = "imaging_stripes", .grid = {sides[0], sides[1], 1U}, .cut = scheduling_axis_flags_all},
             written,
-            {.resources = std::move(bound), .records = {scheduling::Record{record}}},
+            {.resources = std::move(bound), .records = {scheduling::Record{record}}, .constants = {scheduling::constant(stripes_constant_stage, stage)}},
             scheduling_access_written);
         return written;
     };

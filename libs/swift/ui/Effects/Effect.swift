@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import ConcurrencyExtras
 public import CoreGraphics
 public import Foundation
@@ -156,18 +157,7 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
 // --- [CHAINS]
 
 @resultBuilder public struct EffectChain: SurfaceEffect {
-    public struct Metadata: Equatable, Hashable, Sendable {
-        public let drivers: EffectDriver
-        public let reducedTransparencyDrivers: EffectDriver
-        public let authoredColors: Set<Color>
-        public let degradesOnReduceTransparency: Bool
-        public let hasFiniteAnimations: Bool
-        public let allClockEffectsAreFinite: Bool
-        public let reducedTransparencyAllClockEffectsAreFinite: Bool
-    }
-
     private let entries: [(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey, occurrence: Int)]
-    public let metadata: Metadata
 
     public init(@EffectChain _ build: () -> Self) { self = build() }
 
@@ -177,18 +167,7 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
     }
 
     private init(_ effects: [(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey)]) {
-        let byKey = Dictionary(grouping: effects.indices) { effects[$0].key }
-        let occurrences = Dictionary(uniqueKeysWithValues: byKey.values.flatMap { $0.enumerated().map { ($0.element, $0.offset) } })
-        entries = effects.enumerated().map { offset, value in (value.effect, value.key, occurrences[offset, default: 0]) }
-        let allEffects = effects.map(\.effect)
-        let reducedEffects = allEffects.filter { !$0.degradesOnReduceTransparency }
-        let allClock = allEffects.filter { $0.drivers.contains(.clock) }
-        let reducedClock = reducedEffects.filter { $0.drivers.contains(.clock) }
-        metadata = Metadata(
-            drivers: EffectDriver(allEffects.lazy.map(\.drivers)), reducedTransparencyDrivers: EffectDriver(reducedEffects.lazy.map(\.drivers)),
-            authoredColors: Set(allEffects.lazy.flatMap(\.authoredColors)), degradesOnReduceTransparency: allEffects.contains(where: \.degradesOnReduceTransparency),
-            hasFiniteAnimations: allEffects.contains { $0 is any FiniteSurfaceEffect }, allClockEffectsAreFinite: !allClock.isEmpty && allClock.allSatisfy { $0 is any FiniteSurfaceEffect },
-            reducedTransparencyAllClockEffectsAreFinite: !reducedClock.isEmpty && reducedClock.allSatisfy { $0 is any FiniteSurfaceEffect })
+        entries = effects.indexed().map { index, value in (value.effect, value.key, effects[..<index].count { earlier in earlier.key == value.key }) }
     }
 
     private func map(_ change: (any SurfaceEffect) -> any SurfaceEffect) -> Self { Self(entries.map { entry in (change(entry.effect), entry.key) }) }
@@ -196,33 +175,21 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
     public var withoutFlashes: Self { map { effect in effect.withoutFlashes } }
     public var withoutTransparency: Self { map { effect in effect.withoutTransparency } }
 
-    public var drivers: EffectDriver { metadata.drivers }
-    public var authoredColors: Set<Color> { metadata.authoredColors }
-    public var degradesOnReduceTransparency: Bool { metadata.degradesOnReduceTransparency }
+    public var drivers: EffectDriver { EffectDriver(entries.lazy.map(\.effect.drivers)) }
+    public var authoredColors: Set<Color> { Set(entries.lazy.flatMap(\.effect.authoredColors)) }
+    public var degradesOnReduceTransparency: Bool { entries.contains(where: \.effect.degradesOnReduceTransparency) }
     public var resolvesOverTime: Bool { entries.contains(where: \.effect.resolvesOverTime) }
 
     public var steps: [Self] { entries.indices.map { last in Self(entries.prefix(through: last).map { entry in (entry.effect, entry.key) }) } }
 
     private func active(in context: EffectContext, budget: EffectBudget) -> some Sequence<any SurfaceEffect> { entries.lazy.map(\.effect).filter { $0.isEnabled(context: context, budget: budget) } }
 
-    internal func drivers(context: EffectContext, budget: EffectBudget) -> EffectDriver {
-        switch (budget.permitsShaders, context.reduceTransparency) {
-        case (false, _): []
-        case (true, false): metadata.drivers
-        case (true, true): metadata.reducedTransparencyDrivers
-        }
-    }
+    internal func drivers(context: EffectContext, budget: EffectBudget) -> EffectDriver { EffectDriver(active(in: context, budget: budget).map(\.drivers)) }
 
     internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? {
-        let allFinite = frame.context.reduceTransparency ? metadata.reducedTransparencyAllClockEffectsAreFinite : metadata.allClockEffectsAreFinite
-        switch (frame.budget.permitsShaders, allFinite) {
-        case (false, _): return []
-        case (true, false): return drivers(context: frame.context, budget: frame.budget).contains(.clock) ? nil : []
-        case (true, true):
-            let animated = active(in: frame.context, budget: frame.budget).filter { $0.drivers.contains(.clock) }
-            let windows = animated.compactMap { ($0 as? any FiniteSurfaceEffect)?.animationWindows(in: frame) }
-            return windows.count == animated.count ? windows.flatMap(\.self) : nil
-        }
+        let animated = active(in: frame.context, budget: frame.budget).filter { effect in effect.drivers.contains(.clock) }
+        let windows = animated.compactMap { effect in (effect as? any FiniteSurfaceEffect)?.animationWindows(in: frame) }
+        return windows.count == animated.count ? windows.flatMap(\.self) : nil
     }
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { active(in: context, budget: budget).flatMap { $0.passes(context: context, budget: budget) } }
@@ -247,7 +214,7 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
         }
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.metadata == rhs.metadata && lhs.entries.elementsEqual(rhs.entries) { lhs, rhs in lhs.key == rhs.key && lhs.effect.matches(rhs.effect) } }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.entries.elementsEqual(rhs.entries) { lhs, rhs in lhs.key == rhs.key && lhs.effect.matches(rhs.effect) } }
 
     public static func buildExpression(_ chain: Self) -> Self { chain }
 
@@ -268,19 +235,14 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
 
 public struct ImageEffectChain: ComputeEffect {
     private let effects: [any ComputeEffect]
-    public let drivers: EffectDriver
-    public let authoredColors: Set<Color>
-    public let degradesOnReduceTransparency: Bool
 
     public init(@ListBuilder<any ComputeEffect> _ effects: () -> [any ComputeEffect]) { self.init(effects()) }
 
-    public init(_ effects: [any ComputeEffect]) {
-        self.effects = effects.flatMap { effect in (effect as? Self)?.effects ?? [effect] }
-        drivers = EffectDriver(effects.lazy.map(\.drivers))
-        authoredColors = Set(effects.lazy.flatMap(\.authoredColors))
-        degradesOnReduceTransparency = effects.contains(where: \.degradesOnReduceTransparency)
-    }
+    public init(_ effects: [any ComputeEffect]) { self.effects = effects.flatMap { effect in (effect as? Self)?.effects ?? [effect] } }
 
+    public var drivers: EffectDriver { EffectDriver(effects.lazy.map(\.drivers)) }
+    public var authoredColors: Set<Color> { Set(effects.lazy.flatMap(\.authoredColors)) }
+    public var degradesOnReduceTransparency: Bool { effects.contains(where: \.degradesOnReduceTransparency) }
     public var withoutFlashes: Self { Self(effects.map { effect in effect.withoutFlashes }) }
     public var withoutTransparency: Self { Self(effects.map { effect in effect.withoutTransparency }) }
 
@@ -353,8 +315,12 @@ public struct ImageEffectChain: ComputeEffect {
 
 extension EffectChain: ComputeEffect {
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let drawn = entries.compactMap { entry in entry.effect as? any ComputeEffect }
-        try RenderingError.require(drawn.count == entries.count, .effectCase)
+        let drawn = try entries.map { entry throws(RenderingError) -> any ComputeEffect in
+            switch entry.effect as? any ComputeEffect {
+            case let effect?: effect
+            case nil: throw .refused(.init(.unfit, at: String(describing: type(of: entry.effect)), stating: "This effect draws on a view alone, and a texture takes a ComputeEffect"))
+            }
+        }
         try ImageEffectChain(drawn).encode(textures, in: frame, into: &graph)
     }
 }

@@ -31,16 +31,16 @@ from rasm.textures.materials.listing import Channel, Listing, packaged_listing, 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 COVERAGE: Final = "coverage"
-_PITCH: Final = "material:texel-meters"
+PITCH: Final = "material:texel-meters"
 _CHART: Final = "material:texcoord"
 _EDGE: Final = "material:edge-meters"
-_UNIFORM: Final = "material:texel"
+UNIFORM: Final = "material:texel"
 _LIMITS: Final = "material:limits"
 _PROPERTIES: Final = "material:properties"
 _IDENTITY: Final = "material:identity"
 _ADDRESSES: Final = ("material:vaddressmode", "material:uaddressmode")
 _WIRED: Final = frozenset({"conductor", "edge_tint", "scattering", "dispersion", "conductor_weight", "anisotropy", "coat_anisotropy", "coat_thickness"})
-_HAZE: Final = frozenset({"haze", "haze_roughness", "haze_anisotropy"})
+_HAZE: Final = frozenset({"haze", "haze_roughness", "haze_anisotropy", "haze_within"})
 _RELIEF: Final = frozenset({"height", "coat_height", "slope", "coat_slope", "slope_variance", "coat_slope_variance", "slope_covariance", "coat_slope_covariance", COVERAGE})
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -163,6 +163,14 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         outer, body, thickness = self.outermost, self["height"], self["coat_thickness"]
         return thickness if outer is body else numpy.where(outer > body, outer - body, thickness)
 
+    @property
+    def returned(self) -> Plane:
+        """Color of the light the body sends back, by its weight and with the haze that comes from inside it."""
+        body, haze = self["base_color"], self["haze"]
+        inside = haze[..., 3:] * self["haze_within"]
+        color = body[..., :3] if (body[..., 3:] == 1.0).all() else body[..., :3] * body[..., 3:]
+        return color * (1.0 - inside + inside * haze[..., :3]) if inside.any() else color
+
     @classmethod
     def of(
         cls,
@@ -246,36 +254,27 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         stored = tuple(channel for channel in self.listing.properties if not channel.derived)
         fed = {term: (channel.exchange, lanes) for channel in stored for term, lanes in zip(channel.inputs, (slice(3), slice(3, None)), strict=False)}
         given = {term: self[name][..., lanes] for term, (name, lanes) in fed.items()}
-        conductor, scattering, haze = (self[name] for name in ("conductor", "scattering", "haze"))
-        metalness, share = numpy.maximum(conductor[..., 3:], given["base_metalness"]), haze[..., :3] * haze[..., 3:]
+        conductor, scattering = self["conductor"], self["scattering"]
+        metalness, share = numpy.maximum(conductor[..., 3:], given["base_metalness"]), _faced(self["haze"][..., :3], self)
 
         def joined(body: Plane, metal: Plane, /) -> Plane:
             return body if numpy.array_equal(body, metal) or not metalness.any() else body + metalness * (metal - body)
 
-        def highlight(roughness: Plane, moment: Plane, variance: Plane, covariance: Plane, /) -> tuple[Plane, Plane]:
-            if not (moment.any() or covariance.any()):
-                return (numpy.minimum(roughness**4 + variance, 1.0) ** 0.25 if variance.any() else roughness), numpy.zeros((1, 1, 2), numpy.float32)
-            power = roughness**4
-            hidden = power + variance
-            leaning = power * moment + covariance
-            slant = numpy.linalg.norm(leaning, axis=-1, keepdims=True)
-            strength = slant / numpy.maximum(numpy.maximum(hidden, slant / (1.0 - 2.0**-12)), tiny)
+        def highlight(lobe: str, /) -> tuple[Plane, Plane]:
+            width, moment = _HIGHLIGHTS[lobe](self)
+            strength = numpy.minimum(numpy.linalg.norm(moment, axis=-1, keepdims=True), 1.0 - 2.0**-12)
             narrowed = numpy.sqrt(1.0 - strength**2)
-            widths = 2.0 * strength / (1.0 + strength + narrowed)
-            return (numpy.minimum(hidden, 1.0) * narrowed) ** 0.25, leaning / numpy.maximum(slant, tiny) * widths * numpy.array((1.0, -1.0), numpy.float32)
+            stretch = 2.0 * strength / (1.0 + strength + narrowed)
+            return width * narrowed**0.25, moment / numpy.maximum(strength, tiny) * stretch * numpy.array((1.0, -1.0), numpy.float32)
 
-        body, outer = ((self[f"{layer}slope_variance"], self[f"{layer}slope_covariance"]) for layer in ("", "coat_"))
-        specular, along = highlight(given["specular_roughness"], self["anisotropy"], *body)
-        coat, across = highlight(given["coat_roughness"], self["coat_anisotropy"], *outer)
-        wide, crossed = highlight(self["haze_roughness"], self["haze_anisotropy"], *body)
-
+        (specular, along), (coat, across), (wide, crossed) = map(highlight, ("resolved_", "coat_resolved_", "haze_resolved_"))
         optical, densest = (-numpy.log(numpy.clip(color[..., :3], tiny, 1.0)) for color in (self["transmission_color"], self.reach("transmission_color")[0]))
         clearing = 1.0 / max(1.0, float((self.reach("scattering")[1] * densest).max()), float(densest.max()) / -math.log(1e-5))
         span = numpy.where(given["transmission_depth"] > 0.0, numpy.float32(clearing), numpy.float32(1.0))
         farthest = self.reach("subsurface_radius_scale")[1].max(keepdims=True).reshape(1, 1, 1)
         reference, one = self["coat_thickness"], numpy.ones((1, 1, 1), numpy.float32)
         terms = given | {
-            "base_color": joined(given["base_color"] if (given["base_weight"] == 1.0).all() else given["base_color"] * given["base_weight"], conductor[..., :3]),
+            "base_color": joined(self.returned, conductor[..., :3]),
             "base_weight": one,
             "base_metalness": metalness,
             "specular_color": joined(given["specular_color"], self["edge_tint"]),
@@ -306,6 +305,13 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             omitted=tuple(name for name in self.listing.stored if name not in carried and (self.reach(name) != numpy.array(self.listing.channels[name].unformed, numpy.float32)).any()),
         )
 
+    def joined(self) -> Self:
+        """The same surface with one highlight, which holds its haze and the relief a texel hides, for a reader that has no other place for them."""
+        width, moment = _joined(self)
+        hidden = {name: numpy.array([[self.listing.channels[name].unformed]], numpy.float32) for name in (*_HAZE, "slope_variance", "slope_covariance")}
+        held = {**hidden, "base_color": _beside(self.returned, numpy.ones((1, 1, 1), numpy.float32)), "specular_roughness": width, "anisotropy": moment}
+        return msgspec.structs.replace(self, values={**self.values, **held}, limits={name: reach for name, reach in self.limits.items() if name not in held})
+
     # --- [FILES]
 
     @staticmethod
@@ -318,20 +324,24 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         redundant = {name for name, (parent, _) in self.listing.subchannels.items() if parent in self.values}
         return {name: plane for name, plane in self.values.items() if name not in redundant}
 
+    def fields(self, without: Container[str] = (), /) -> dict[str, str]:
+        """States where the texels lie and every stored property that is the same on all of them, as text any image file can hold."""
+        channels = self.listing.channels
+        uniform = {name: numpy.nan_to_num(plane[0, 0]).tolist() for name, plane in self._planes.items() if name not in without and plane.shape[:2] == (1, 1) and not channels[name].derived}
+        addresses = {name: "periodic" if repeated and self.uv_map is None else "clamp" for name, repeated in zip(_ADDRESSES, self.repeats, strict=True)}
+        placed = {PITCH: "" if self.pitch is None else str(self.pitch), _CHART: self.uv_map or "", _EDGE: "" if self.edge is None else str(self.edge), **addresses}
+        return {**{name: text for name, text in placed.items() if text}, UNIFORM: msgspec.json.encode(uniform).decode()}
+
+    def placed(self, fields: Mapping[str, str], /) -> Self:
+        """The same texels lying where the text fields of a file state."""
+        pitch, edge = (float(fields[name]) if name in fields else None for name in (PITCH, _EDGE))
+        rows, columns = (fields.get(name) != "clamp" for name in _ADDRESSES)
+        return msgspec.structs.replace(self, pitch=pitch, uv_map=fields.get(_CHART) or None, edge=edge, repeats=(rows, columns))
+
     def attributes(self, layers: Container[str] = (), /, *, metadata: Mapping[str, str] = MappingProxyType({})) -> dict[str, str]:
         """States where the texels lie, the limits of every property, and the values of the uniform ones the image layers omit."""
-        planes = self._planes
-        uniform = {name: numpy.nan_to_num(plane[0, 0]).tolist() for name, plane in planes.items() if name not in layers and plane.shape[:2] == (1, 1) and not self.listing.channels[name].derived}
-        addresses = {name: "periodic" if repeated and self.uv_map is None else "clamp" for name, repeated in zip(_ADDRESSES, self.repeats, strict=True)}
-        placed = {_PITCH: "" if self.pitch is None else str(self.pitch), _CHART: self.uv_map or "", _EDGE: "" if self.edge is None else str(self.edge), **addresses}
-        return {
-            **self.metadata,
-            **metadata,
-            **{name: text for name, text in placed.items() if text},
-            _UNIFORM: msgspec.json.encode(uniform).decode(),
-            _LIMITS: _limits_text({name: self.reach(name) for name in planes}),
-            _PROPERTIES: msgspec.json.encode(self.listing.properties).decode(),
-        }
+        limits = _limits_text({name: self.reach(name) for name in self._planes})
+        return {**self.metadata, **metadata, **self.fields(layers), _LIMITS: limits, _PROPERTIES: msgspec.json.encode(self.listing.properties).decode()}
 
     def write(self, path: Path, /, *, metadata: Mapping[str, str] = MappingProxyType({})) -> Outcome[Path]:
         """Writes one lossless OpenEXR part for each varying or derived property, and the uniform stored ones into its header."""
@@ -474,14 +484,12 @@ class MaterialFile(msgspec.Struct, frozen=True, eq=False):
                 level = {name: reach[None, :1] for name, reach in reaches.items() if (reach[0] == reach[1]).all()}
                 values = level | {name: numpy.array([[lanes]], numpy.float32) for name, lanes in (uniform or {}).items()}
                 texts = {name: value for name, value in file.metadata().items() if name.startswith("material:") and isinstance(value, str)}
-                pitch, edge = (float(texts[name]) if name in texts else None for name in (_PITCH, _EDGE))
                 spec = file.parts[layers[0][1].part]
-                metadata = {name: value for name, value in texts.items() if name not in {_PITCH, _CHART, _EDGE, _UNIFORM, _LIMITS, _PROPERTIES, *_ADDRESSES}}
-                rows_repeat, columns_repeat = (texts.get(name) != "clamp" for name in _ADDRESSES)
-                summary = MaterialMaps(held, values, (spec.full_height, spec.full_width), metadata, pitch, texts.get(_CHART) or None, edge, reaches, (rows_repeat, columns_repeat))
+                metadata = {name: value for name, value in texts.items() if name not in {PITCH, _CHART, _EDGE, UNIFORM, _LIMITS, _PROPERTIES, *_ADDRESSES}}
+                summary = MaterialMaps(held, values, (spec.full_height, spec.full_width), metadata, limits=reaches).placed(texts)
                 return Ok(cls(file, summary, {name: layer for name, layer in layers if name not in values}))
 
-            return combined(stated(file, _UNIFORM, dict[str, tuple[float, ...]]), stated(file, _LIMITS, dict[str, tuple[tuple[float, ...], tuple[float, ...]]])).bind(summarized)
+            return combined(stated(file, UNIFORM, dict[str, tuple[float, ...]]), stated(file, _LIMITS, dict[str, tuple[tuple[float, ...], tuple[float, ...]]])).bind(summarized)
 
         return Multilayer.read(path).bind(lambda file: schema(file).bind(partial(indexed, file)))
 
@@ -528,9 +536,15 @@ class MaterialFile(msgspec.Struct, frozen=True, eq=False):
 
 
 def _color(maps: MaterialMaps, /) -> Plane:
-    body, metal = maps["base_color"], maps["conductor"]
-    base = body[..., :3] * body[..., 3:]
-    return _beside(base + metal[..., 3:] * (metal[..., :3] * maps["conductor_weight"] - base), maps["geometry_opacity"])
+    metal, body = maps["conductor"], maps.returned
+    return _beside(body + metal[..., 3:] * (metal[..., :3] * maps["conductor_weight"] - body), maps["geometry_opacity"])
+
+
+def _faced(bands: Plane, maps: MaterialMaps, /) -> Plane:
+    """Share of the light off a face that its haze takes in some bands, without the haze from inside the body."""
+    share = bands * maps["haze"][..., 3:]
+    inside = share * maps["haze_within"]
+    return (share - inside) / numpy.maximum(1.0 - inside, numpy.finfo(numpy.float32).tiny) if inside.any() else share
 
 
 def _slope(layer: str, maps: MaterialMaps, /) -> Plane:
@@ -553,9 +567,20 @@ def _normal(layer: str, maps: MaterialMaps, /) -> Plane:
 
 
 def _highlight(roughness: str, moment: str, layer: str, maps: MaterialMaps, /) -> tuple[Plane, Plane]:
-    """Roughness and moment of a highlight widened by the relief a texel hides."""
-    power = maps[roughness] ** 4
-    whole, leaning = power + maps[f"{layer}slope_variance"], power * maps[moment] + maps[f"{layer}slope_covariance"]
+    return _resolved(maps[roughness] ** 4, maps[moment], layer, maps)
+
+
+def _joined(maps: MaterialMaps, /) -> tuple[Plane, Plane]:
+    """One highlight that stands for the sharp core and the haze around it, for a reader that has one."""
+    share = _faced(maps["haze"][..., :3].mean(axis=-1, keepdims=True), maps)
+    own, other = (1.0 - share) * maps["specular_roughness"] ** 4, share * maps["haze_roughness"] ** 4
+    power = own + other
+    return _resolved(power, (own * maps["anisotropy"] + other * maps["haze_anisotropy"]) / numpy.where(power > 0.0, power, 1.0), "", maps)
+
+
+def _resolved(power: Plane, moment: Plane, layer: str, maps: MaterialMaps, /) -> tuple[Plane, Plane]:
+    """Roughness and moment of a highlight, stated as the fourth power of its own, widened by the relief a texel hides."""
+    whole, leaning = power + maps[f"{layer}slope_variance"], power * moment + maps[f"{layer}slope_covariance"]
     most = numpy.maximum(whole, numpy.linalg.norm(leaning, axis=-1, keepdims=True))
     return numpy.minimum(whole, 1.0) ** 0.25, leaning / numpy.where(most > 0.0, most, 1.0)
 
@@ -615,16 +640,17 @@ def _windowed(file: Multilayer, picks: tuple[tuple[tuple[int, str], ...], ...], 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _HIGHLIGHTS: Final[Mapping[str, Callable[[MaterialMaps], tuple[Plane, Plane]]]] = MappingProxyType({
-    "": partial(_highlight, "specular_roughness", "anisotropy", ""),
-    "coat_": partial(_highlight, "coat_roughness", "coat_anisotropy", "coat_"),
-    "haze_": partial(_highlight, "haze_roughness", "haze_anisotropy", ""),
+    "resolved_": partial(_highlight, "specular_roughness", "anisotropy", ""),
+    "coat_resolved_": partial(_highlight, "coat_roughness", "coat_anisotropy", "coat_"),
+    "haze_resolved_": partial(_highlight, "haze_roughness", "haze_anisotropy", ""),
+    "joined_": _joined,
 })
 _DERIVED: Final[Mapping[str, Callable[[MaterialMaps], Plane]]] = MappingProxyType({
     "color": _color,
     "geometry_normal": partial(_normal, ""),
     "geometry_coat_normal": partial(_normal, "coat_"),
-    **{f"{lobe}resolved_roughness": lambda maps, highlight=highlight: highlight(maps)[0] for lobe, highlight in _HIGHLIGHTS.items()},
-    **{f"{lobe}direction": partial(_direction, highlight) for lobe, highlight in _HIGHLIGHTS.items()},
+    **{f"{lobe}roughness": lambda maps, highlight=highlight: highlight(maps)[0] for lobe, highlight in _HIGHLIGHTS.items()},
+    **{f"{lobe.removesuffix('resolved_')}direction": partial(_direction, highlight) for lobe, highlight in _HIGHLIGHTS.items()},
 })
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -18,22 +18,18 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "lists.h"
 #include "lists.hpp"
-#include "readers.hpp"
+#include "motions.hpp"
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/motion/motions.hpp"
-#include "rhino/widgets/motion/scalars.hpp"
 #include "rhino/widgets/primitives/primitives.hpp"
-#include "rhino/widgets/styles/styles.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
-#include "rhino/widgets/text/candidates.hpp"
 #include "rhino/widgets/text/formats.hpp"
+#include "rhino/widgets/text/labels.hpp"
 #include "rows.hpp"
-#include "states.hpp"
-#include "values.hpp"
+#include "scalars.hpp"
 
 using data::outcomes::borrowed;
 
@@ -50,11 +46,7 @@ struct Decisions {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-}
-
 // --- [EVALUATIONS]
-
-namespace {
 
 auto crowd(const List& list, Evaluation& evaluation, const View& view, Clock::time_point now) -> void {
     const Rows& rows = *list.rows;
@@ -277,7 +269,21 @@ auto frame_of(const CRhinoDisplayPipeline& pipeline, Clock::time_point at) -> Fr
     };
 }
 
-auto in_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now, bool complete, bool measuring) -> std::optional<Evaluation&> {
+}
+
+auto evaluation_for(List& list, unsigned int viewport, bool complete) -> Evaluation& { return workspace(list, viewport, complete, false); }
+
+auto is_animating(const List_snapshot& list, const Evaluation& evaluation, Clock::time_point now) -> bool { return now < list.settled || evaluation.fading; }
+
+auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation& {
+    const bool measured = view.serial != 0U;
+    Evaluation& evaluation = workspace(list, view.serial, false, measured);
+    evaluation.frame.reset();
+    return refresh(list, evaluation, view, now, !measured && evaluation.read_level == 0U);
+}
+
+auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now, bool measuring) -> std::optional<Evaluation&> {
+    const bool complete = output_pass(pipeline);
     return view_of(pipeline).and_then([&](const View& view) -> std::optional<Evaluation&> {
         Frame frame = frame_of(pipeline, now);
         auto slots = slots_of(list, view.serial, complete, measuring);
@@ -296,23 +302,6 @@ auto in_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_poi
         return current != slots.end() ? *current : advanced();
     });
 }
-
-}
-
-auto evaluation_for(List& list, unsigned int viewport, bool complete) -> Evaluation& { return workspace(list, viewport, complete, false); }
-
-auto is_animating(const List_snapshot& list, const Evaluation& evaluation, Clock::time_point now) -> bool { return now < list.settled || evaluation.fading; }
-
-auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation& {
-    const bool measured = view.serial != 0U;
-    Evaluation& evaluation = workspace(list, view.serial, false, measured);
-    evaluation.frame.reset();
-    return refresh(list, evaluation, view, now, !measured && evaluation.read_level == 0U);
-}
-
-auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&> { return in_frame(list, pipeline, now, output_pass(pipeline), false); }
-
-auto prepare_bounds(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&> { return in_frame(list, pipeline, now, output_pass(pipeline), true); }
 
 auto publish(List& list, Evaluation& evaluation) -> void {
     const auto publication = borrowed(evaluation.prepared && !evaluation.complete && evaluation.read_level == 0U && !evaluation.published ? &evaluation : nullptr);
@@ -389,7 +378,7 @@ auto Evaluation::remember() -> void {
 
 // --- [LISTS]
 
-auto evaluation_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen, View_source source) -> std::optional<Evaluation&> {
+auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen, View_source source) -> std::optional<Evaluation&> {
     const auto pipeline = screen_pipeline_of(viewport);
     const auto displayed = [&](const View& view) -> std::optional<Evaluation&> {
         const auto held = list.evaluation(view.serial);
@@ -411,7 +400,5 @@ auto evaluation_in(List& list, const CRhinoViewport& viewport, std::optional<Clo
     };
     return pipeline.and_then(view_of).and_then(displayed).or_else([&] { return source == View_source::sampled && viewport.DisplayPipeline() == nullptr ? measured() : std::nullopt; });
 }
-
-auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen) -> std::optional<Evaluation&> { return evaluation_in(list, viewport, unseen, View_source::sampled); }
 
 }

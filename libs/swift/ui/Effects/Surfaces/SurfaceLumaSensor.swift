@@ -97,7 +97,7 @@ public struct SurfaceLumaSensor: Sendable {
             let weights = SIMD3<Double>(Gamut.sRGB.luminanceWeights)
             let light: Double = sums[0] * weights.x + sums[1] * weights.y + sums[2] * weights.z
             return withExtendedLifetime(canvas) { sums[3] > 0 ? max(0, light) / sums[3] : nil }
-        case (nil, _), (_, nil): throw .unreadableImage(nil)
+        case (nil, _), (_, nil): throw .unreadable(nil)
         }
     }
 

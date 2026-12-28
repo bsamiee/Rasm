@@ -20,7 +20,7 @@
 #include "graphics/imaging/video/codecs.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"

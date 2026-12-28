@@ -12,6 +12,7 @@
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/shading/surfaces/location.h"
 #else
 #include "graphics/scheduling/plan.h"
 
@@ -35,17 +36,23 @@ enum {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef enum __attribute__((flag_enum)) imaging_anchor_flags : uint32_t {
+    imaging_anchor_flags_none = 0U,
+    imaging_anchor_flags_target MEANING("Where the camera sees the target, in place of the position") = 1U << 0U,
+    imaging_anchor_flags_foremost MEANING("In front of the scene, so that nothing hides it") = 1U << 1U
+} imaging_anchor_flags;
+
 typedef struct Anchor_parameters {
     shading_camera_pose camera;
     packed_float4 target;
     packed_float2 position;
-    uint32_t projected;
+    imaging_anchor_flags flags;
 } Anchor_parameters;
 
 // --- [LAMP]
 
 typedef struct SUBJECT(light) imaging_lamp {
-    Anchor_parameters anchor MEANING("Place on the picture, or a target the camera sees");
+    Anchor_parameters anchor SUPPLIED("Place on the picture, or a target the camera sees");
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1.0e+9F, "Light of its disc, in the scale of the picture") USUAL(0.0F, 1000.0F);
     float radius PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Radius of its disc in short sides of the picture, which lights the ghosts, softens their edges and widens the spikes of a star")
         USUAL(0.0F, 0.1F);
@@ -132,7 +139,7 @@ typedef struct SUBJECT(light) imaging_flare_element {
 
 typedef struct SUBJECT(light) imaging_flare {
     Lens lens;
-    metal_noise_source_parameters dust MEANING("Noise of the rays of a star");
+    field_noise dust MEANING("Noise of the rays of a star, one length to a ray");
     float reflected PARAMETER(parameter_unit_one, 0.0F, 1.0e+6F, "Factor on the light the faces of the glass reflect, 1 as in nature") USUAL(0.0F, 4.0F);
     uint32_t elements SUPPLIED("Rows of imaging_flare_element");
 } imaging_flare;
@@ -164,9 +171,9 @@ typedef struct SUBJECT(light) imaging_shafts {
 static_assert(sizeof(Anchor_parameters) == 164U && alignof(Anchor_parameters) == 4U && sizeof(imaging_lamp) == 184U && alignof(imaging_lamp) == 4U);
 static_assert(
     sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_ramp) == 12U && sizeof(imaging_flare_color) == 16U && sizeof(imaging_flare_element) == 172U && alignof(imaging_flare_element) == 4U);
-static_assert(sizeof(imaging_flare) == 376U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 220U && alignof(imaging_shafts) == 4U);
-static_assert(__builtin_offsetof(Anchor_parameters, target) == 136U && __builtin_offsetof(Anchor_parameters, projected) == 160U);
-static_assert(__builtin_offsetof(imaging_flare, dust) == 240U && __builtin_offsetof(imaging_flare, reflected) == 368U);
+static_assert(sizeof(imaging_flare) == 428U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 220U && alignof(imaging_shafts) == 4U);
+static_assert(__builtin_offsetof(Anchor_parameters, target) == 136U && __builtin_offsetof(Anchor_parameters, flags) == 160U);
+static_assert(__builtin_offsetof(imaging_flare, dust) == 240U && __builtin_offsetof(imaging_flare, reflected) == 420U);
 static_assert(__builtin_offsetof(imaging_flare_element, first) == 32U && __builtin_offsetof(imaging_flare_element, answer) == 132U);
 static_assert(__builtin_offsetof(imaging_shafts, reach) == 184U && __builtin_offsetof(imaging_shafts, seed) == 208U);
 
@@ -223,8 +230,9 @@ typedef struct SUBJECT(light) imaging_flare_scene {
 
 [[gnu::always_inline]] static inline auto anchor_point(const Anchor_parameters anchor) -> float3 {
     const float4 target = float4(anchor.target);
-    const Projected source = anchor.projected == 0U ? Projected{float2(anchor.position), INFINITY} : camera_pixel(anchor.camera, float4(target.xyz, target.w == 0.0F ? 0.0F : 1.0F));
-    return present(float3(source.point, source.depth), present(source.point));
+    const auto stated = [&](const imaging_anchor_flags flag) { return (uint(anchor.flags) & uint(flag)) != 0U; };
+    const Projected source = stated(imaging_anchor_flags_target) ? camera_pixel(anchor.camera, float4(target.xyz, target.w == 0.0F ? 0.0F : 1.0F)) : Projected{float2(anchor.position), INFINITY};
+    return present(float3(source.point, stated(imaging_anchor_flags_foremost) ? 0.0F : source.depth), present(source.point));
 }
 
 static inline auto falloff_power(const float share, const float power) -> float { return share <= 0.0F ? 0.0F : power == 0.0F ? 1.0F : metal::powr(share, power); }
@@ -233,7 +241,7 @@ static inline auto falloff_power(const float share, const float power) -> float 
 
 struct Flare_view {
     Lens_pupil pupil;
-    metal_noise_source_parameters dust;
+    field_noise dust;
     float2 half_size;
     float2 middle;
     float2 lamp;
@@ -304,7 +312,11 @@ static inline auto flare_star(const thread Flare_view& view, const thread imagin
         constexpr float2 noise_range(0.26F, 0.83F);
         const float turns = element.rays / math_tau;
         const float resolved = metal::saturate(1.0F - seen * turns);
-        const float grain = resolved > 0.0F ? metal::mix(0.5F, basis_sample(view.dust, float4(turns * heading, element.shimmer, 0.0F), seeded(element.seed)).value, resolved) : 0.5F;
+        const auto drawn = [&] {
+            const Field_site place(Surface_location{float3(turns * heading, element.shimmer), float3(0.0F), float3(0.0F)});
+            return with<&field_noise::seed>(view.dust, branch(view.dust.seed, seeded(element.seed))).share(place).value;
+        };
+        const float grain = resolved > 0.0F ? metal::mix(0.5F, drawn(), resolved) : 0.5F;
         return element.rays > 0.0F ? metal::saturate((grain - noise_range.x) / (noise_range.y - noise_range.x)) : 0.0F;
     };
     const auto spikes = [&] {

@@ -2,7 +2,8 @@
 
 from collections.abc import Mapping
 from itertools import starmap
-from typing import Annotated, ClassVar, override, Self
+from types import MappingProxyType
+from typing import Annotated, ClassVar, Final, Self
 
 import bpy
 from expression import Error, Ok, Some
@@ -10,10 +11,19 @@ import msgspec
 import numpy
 
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, output_type
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input
 from rasm.nodes.interfaces.items import ItemCollection, SocketItem, SocketItems
 from rasm.nodes.interfaces.sockets import NodeInput, Socket
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+COMPOSITE_OUTPUTS: Final[Mapping[str | int, type[bpy.types.NodeSocket]]] = MappingProxyType({
+    "Color": bpy.types.NodeSocketColor,
+    **dict.fromkeys(("Hit Normal", "Hit Position", "Normal", "Position"), bpy.types.NodeSocketVector),
+})
+"""Outputs of these nodes that hold more than a number, stated as a graph may be built while Blender registers extensions, when no node can be read."""
+SPACES: Final = frozenset({"1D", "2D", "3D", "4D"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -47,14 +57,9 @@ class NodeRecord(msgspec.Struct, frozen=True, kw_only=True):
         """Builds the node over its coordinates and stated fields, the reconciler leaving sockets the members disable unlinked."""
         rna, read = self.kind.bl_rna.properties, self.result if socket is None else socket
         stated = {field: value for field, value in msgspec.structs.asdict(self).items() if value is not None}
-        inputs = (*zip(self.coordinates, operands), *((bpy.path.display_name(field), value) for field, value in stated.items() if field not in rna))
-        return Expr(
-            kind=self.kind,
-            inputs=tuple((address, term) for address, term in inputs if term is not None),
-            members={field: value for field, value in stated.items() if field in rna},
-            socket=read,
-            socket_type=socket_type or output_type(self.kind, read),
-        )
+        given = (*zip(self.coordinates, operands), *((bpy.path.display_name(field), value) for field, value in stated.items() if field not in rna))
+        members, inputs = {field: value for field, value in stated.items() if field in rna}, tuple((address, term) for address, term in given if term is not None)
+        return Expr(kind=self.kind, inputs=inputs, members=members, socket=read, socket_type=socket_type or COMPOSITE_OUTPUTS.get(read, bpy.types.NodeSocketFloat))
 
 
 # --- [TEXTURES]
@@ -65,8 +70,8 @@ class Texture(NodeRecord, frozen=True, kw_only=True):
 
     @property
     def dimensions(self) -> str:
-        """Space the texture varies over, `1D` to `4D`."""
-        return "3D"
+        """Space the texture varies over, `1D` to `4D`, by the setting that states it."""
+        return next((value for value in msgspec.structs.astuple(self) if isinstance(value, str) and value in SPACES), "3D")
 
     def evolving(self, point: Expr, time: Input[float], /, *, socket: str | int | None = None, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
         """Builds the node at a point evolving over time, along W where the texture reads one and along Z where it reads three axes."""
@@ -97,11 +102,6 @@ class Noise(Texture, frozen=True, kw_only=True):
     gain: Number = None
     distortion: Number = None
 
-    @property
-    @override
-    def dimensions(self) -> str:
-        return self.noise_dimensions
-
 
 class Voronoi(Texture, frozen=True, kw_only=True):
     """Voronoi Texture node: fractal cellular distances, colors, and feature points."""
@@ -118,11 +118,6 @@ class Voronoi(Texture, frozen=True, kw_only=True):
     smoothness: Number = None
     exponent: Number = None
     randomness: Number = None
-
-    @property
-    @override
-    def dimensions(self) -> str:
-        return self.voronoi_dimensions
 
     def color_bounds(self) -> Outcome[tuple[float, float]]:
         """Returns [0, 1] for finite CPU Geometry Nodes colors in 1D with zero detail or roughness in F1, F2, or Smooth F1 with nonpositive smoothing."""
@@ -175,22 +170,12 @@ class Gabor(Texture, frozen=True, kw_only=True):
     orientation_2d: Number = None
     orientation_3d: Direction = None
 
-    @property
-    @override
-    def dimensions(self) -> str:
-        return self.gabor_type
-
 
 class WhiteNoise(Texture, frozen=True, kw_only=True):
     """White Noise Texture node: a uniform value and color hashed from the coordinates themselves."""
 
     kind = bpy.types.ShaderNodeTexWhiteNoise
     noise_dimensions: Annotated[str, Descriptor.of(kind, "noise_dimensions", bpy.types.EnumProperty)] = "3D"
-
-    @property
-    @override
-    def dimensions(self) -> str:
-        return self.noise_dimensions
 
 
 # --- [SURROUNDINGS]

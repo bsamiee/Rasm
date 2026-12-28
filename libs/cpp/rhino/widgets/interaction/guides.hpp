@@ -15,7 +15,6 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -30,10 +29,10 @@
 #include "rhino/geometry.hpp"
 #include "rhino/guides.h"
 #include "rhino/identities.hpp"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
+#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
 
 namespace rhino::widgets {
 

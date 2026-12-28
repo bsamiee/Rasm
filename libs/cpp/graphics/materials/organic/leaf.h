@@ -361,7 +361,8 @@ inline auto material_leaf_form::stalk_end() const -> float2 { return arc_point(s
     const Dual<2> reach = max(beside - margin, finest);
     const auto stem = along_arc(-along, across, safe_div(stalk_bend, stalk));
     const Dual<2> girth = 1.0F + smoothstep(0.7F, 1.0F, safe_div(stem[0], stalk)) * stalk_foot;
-    return {own.along, beside, own.run, margin, reach, saturate(beside / reach), stem[1], max(stem[0] - stalk, -stem[0]), girth, 0.5F * width * size, size, uint(left + 1.0F)};
+    const Dual<2> behind = stalk > 0.0F ? max(stem[0] - stalk, -stem[0]) : Dual<2>(INFINITY);
+    return {own.along, beside, own.run, margin, reach, saturate(beside / reach), stem[1], behind, girth, 0.5F * width * size, size, uint(left + 1.0F)};
 }
 
 [[gnu::always_inline]] inline auto material_leaf_form::cut(const Dual<2> margin, const Dual<2> reach, const Leaf_net& veins, const float pixel, const float spacing) const -> Dual<2> {
@@ -487,7 +488,7 @@ inline auto material_leaf_change::passed(const Surface_location at, const Leaf_n
         const float stray = drawn + (mottling * mottle > 0.0F ? mottling * rough(at, mottle, brownian, field).value : 0.0F);
         const float late = held_back * metal::exp(-safe_div(veins.veins.nearest.value, guard, INFINITY));
         const float distance = from[uint(origin)];
-        const float order = spread ? normal_survival(inward * distance * distance + stray - late) : distance / (reach * metal::exp2(stray)) + late;
+        const float order = spread ? normal_survival(inward * distance * distance + stray - late) : distance / (reach * metal::exp2(stray)) * (1.0F + late);
         return smootherstep(metal::saturate((taken * (1.0F + softness) - order) / softness));
     };
     return taken > 0.0F && (spread || reach > 0.0F) ? turned() : 0.0F;
@@ -499,7 +500,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
     const auto spotted = [&]() -> Leaf_growth {
         const auto strayed = [&](const uint axis) { return undulation(at, float3(0.35F * spots.size), branch(spots.seed, axis)) * (0.5F * raggedness * spots.size); };
         const Surface_location ragged = raggedness > 0.0F ? at.moved(float3(1.0F, 0.0F, 0.0F), strayed(1U)).moved(float3(0.0F, 1.0F, 0.0F), strayed(2U)) : at;
-        const Impression found = spots.landed(ragged, 0.0F, [](const Surface_location) { return Dual<2>(1.0F); }, 1.0F, 0.0F, metal::max(halo, 0.5F * fade));
+        const Impression found = spots.landed(ragged, 0.0F, 0.0F, metal::max(halo, 0.5F * fade));
         const Dual<2> cover = mix(found.pressed, shape_coverage(found.wall, fade), frequency_clamp(at.footprint() / spots.size)) * (1.0F - barred * veins);
         const float killed = killing * cover.value;
         const float threads = growth * cover.value;
@@ -526,8 +527,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
     const Leaf_place blade = form.laid(along, place[1]);
     const Leaf_net net = blade.margin.value < form.tooth + pixel ? veins.sampled(at, blade) : Leaf_net{};
     const Dual<2> margin = form.cut(blade.margin, blade.reach, net, pixel, veins.spacing);
-    const bool stalked = form.stalk * veins.midrib > 0.0F;
-    const Leaf_veins stem = stalked ? vein(blade.aside, blade.girth * veins.midrib, pixel).ending(blade.behind) : Leaf_veins{};
+    const Leaf_veins stem = vein(blade.aside, blade.girth * veins.midrib, pixel).ending(blade.behind);
 
     const auto eaten = [&] {
         const float2 outward = planar_normal(at, margin);
@@ -565,24 +565,16 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
     const material_leaf_face other = beneath > 0U ? upper : lower;
     const auto light = shading::Stacked_light{}.under(bloom(other)).under(half_of(1U - beneath)).under(half_of(beneath)).under(bloom(face) + growth.threads);
     const float4 down(float3(face.covering), face.covered * face.upright);
-    const auto formed = with<&metal_surface_properties::ior,
-        &metal_surface_properties::roughness,
-        &metal_surface_properties::opacity,
-        &metal_surface_properties::thickness,
-        &metal_surface_properties::fuzz,
-        &metal_surface_properties::fuzz_roughness>(shading::lit_through(dielectric_surface(), light),
-        ior,
-        metal::mix(1.0F, face.roughness, (1.0F - face.covered) * growth.bare),
-        occupied,
-        thickness * amount,
-        growth.fuzz.a > down.a ? growth.fuzz : down,
-        0.3F);
+    const auto skin = dielectric_surface(float3(1.0F), metal::mix(1.0F, face.roughness, (1.0F - face.covered) * growth.bare));
+    const auto formed =
+        with<&metal_surface_properties::ior, &metal_surface_properties::opacity, &metal_surface_properties::thickness, &metal_surface_properties::fuzz, &metal_surface_properties::fuzz_roughness>(
+            shading::lit_through(skin, light), ior, occupied, thickness * amount, growth.fuzz.a > down.a ? growth.fuzz : down, 0.3F);
 
     const Dual<2> waved = form.ripple > 0.0F ? undulation(at, float3(form.wavelength), branch(veins.seed, 8U)) * form.ripple : Dual<2>();
     const Dual<2> cupped = (squared(blade.outward) * (waved + form.cup) + net.cushion * form.quilting) * (1.0F - 2.0F * float(beneath)) + net.veins.rise * face.relief;
     const auto kind = growth.bare < 0.75F ? material_leaf_constituent_growth : woody > 0.5F ? material_leaf_constituent_vein : material_leaf_constituent_blade;
     const Surface_state whole = held.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::constituent, &Surface_state::constituent_edge>(
-        formed, stalked ? min(margin, blade.stalk(veins.midrib)) : margin, uint(kind), -min(net.veins.nearest, FLT_MAX));
+        formed, min(margin, blade.stalk(veins.midrib)), uint(kind), -min(net.veins.nearest, FLT_MAX));
     return pierced(whole.raised((stalk > 0.5F ? 0.5F * stem.rise : cupped) + growth.rise), bitten);
 }
 
@@ -593,9 +585,9 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
     const float pixel = held.stock.footprint();
     const auto stem = along_arc(place[0], place[1], bend);
     const Leaf_veins twig = vein(stem[1], width + thickening * max(stem[0], 0.0F), pixel).ending(max(-stem[0], stem[0] - length));
-    const auto rind = shading::lit_through(dielectric_surface(), shading::Stacked_light{}.under(leaf.wood.pigment(leaf.mass) * metal::max(twig.rise.value / leaf.thickness, 1.0F)));
-    const auto bark =
-        with<&metal_surface_properties::opacity, &metal_surface_properties::roughness, &metal_surface_properties::thickness>(rind, twig.cover.value, leaf.upper.roughness, twig.rise.value);
+    const auto rind = shading::Stacked_light{}.under(leaf.wood.pigment(leaf.mass) * metal::max(twig.rise.value / leaf.thickness, 1.0F));
+    const auto bark = with<&metal_surface_properties::opacity, &metal_surface_properties::thickness>(
+        shading::lit_through(dielectric_surface(float3(1.0F), leaf.upper.roughness), rind), twig.cover.value, twig.rise.value);
     const Surface_state bare = held.with<&Surface_state::surface>(bark).raised(0.5F * twig.rise);
 
     const uint nodes = Steps<material_shoot_nodes>(length / internode).count;

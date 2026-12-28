@@ -16,13 +16,12 @@
 #include <utility>
 #include <vector>
 
+#include "lists.h"
+#include "motions.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/motion/motions.hpp"
-#include "rhino/widgets/motion/rails.hpp"
 #include "rhino/widgets/primitives/primitives.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
-#include "rhino/widgets/text/candidates.hpp"
+#include "rhino/widgets/text/labels.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 
 namespace rhino::widgets {
@@ -138,6 +137,8 @@ struct Evaluation {
     bool fading{};
     bool measuring{};
 
+    auto labels_placed() const noexcept -> bool { return labeled && labeled->refreshes == refreshes; }
+
     auto accepted_choices() const -> std::optional<decltype(chosen)>;
 
     auto choices() const -> decltype(chosen);
@@ -160,9 +161,7 @@ auto evaluation_for(List& list, unsigned int viewport, bool complete = false) ->
 
 auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&;
 
-auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&>;
-
-auto prepare_bounds(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&>;
+auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now, bool measuring = false) -> std::optional<Evaluation&>;
 
 auto publish(List& list, Evaluation& evaluation) -> void;
 
@@ -174,14 +173,10 @@ auto evaluation_of(List& list [[clang::lifetimebound]], const CRhinoDisplayPipel
 
 auto viewless(List& list [[clang::lifetimebound]], Clock::time_point now) -> Evaluation&;
 
-auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen = std::nullopt) -> std::optional<Evaluation&>;
+auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen = std::nullopt, View_source source = View_source::sampled) -> std::optional<Evaluation&>;
 
 // --- [STATES]
 
 auto is_animating(const List_snapshot& list, const Evaluation& evaluation, Clock::time_point now) -> bool;
-
-// --- [LISTS]
-
-auto evaluation_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen, View_source source) -> std::optional<Evaluation&>;
 
 }

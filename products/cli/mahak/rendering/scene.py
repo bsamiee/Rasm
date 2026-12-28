@@ -634,7 +634,7 @@ def lit(scene: bpy.types.Scene, rig: Rig, span: float, gain: tuple[float, float,
     flags = tuple(Card(azimuth=bearing(flag.azimuth), elevation=math.radians(flag.elevation), size=math.radians(flag.width)) for flag in (rig.flag,) if flag is not None)
     metered = placement.Rig(illuminance=rig.illuminance, meter=Angle(elevation=math.pi / 2.0), color_strength=1.0, lights=lamps, ambient=sky, cards=flags)
     red, green, blue = (2.0**metered.exposure * share for share in gain)
-    required(place_rig(scene, metered, namespace=NAMESPACE, reach=span, gel=(red, green, blue)))
+    required(place_rig(scene, metered, namespace=NAMESPACE, radius=span, gel=(red, green, blue)))
 
 
 def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:

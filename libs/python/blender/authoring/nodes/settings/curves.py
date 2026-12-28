@@ -26,22 +26,6 @@ type Points = tuple[tuple[float, float], ...]
 type Handle = Literal["AUTO", "AUTO_CLAMPED", "VECTOR"]
 
 
-class CurveAxes(msgspec.Struct, frozen=True, kw_only=True):
-    """Height transform from record to native curve coordinates."""
-
-    scale: float = 1.0
-    slope: float = 0.0
-    offset: float = 0.0
-
-    def shown(self, x: float, y: float) -> float:
-        """Converts a record height to Blender curve coordinates."""
-        return self.scale * y + self.slope * x + self.offset
-
-    def held(self, x: float, y: float) -> float:
-        """Converts a Blender curve height to record coordinates."""
-        return (y - self.slope * x - self.offset) / self.scale
-
-
 class CurvePoints(EditorSettings, frozen=True, kw_only=True):
     """Curve maps, clipping, endpoint extension, and per-point interpolation."""
 
@@ -159,4 +143,4 @@ class ColorRamp(EditorSettings, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ColorRamp", "ColorStop", "CurveAxes", "CurvePoints", "Handle", "Points"]
+__all__ = ["ColorRamp", "ColorStop", "CurvePoints", "Handle", "Points"]

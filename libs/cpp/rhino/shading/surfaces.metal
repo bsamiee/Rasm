@@ -78,6 +78,16 @@ struct Placed_vertex {
     }
 };
 
+auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * safe_div(1.0F, metal::determinant(held)); }
+
+auto facing_plane(const float3 outward, const float3 stated, const metal::float2x3 eye, const metal::float2x2 material) -> Tangent_plane {
+    const float3 smooth = safe_normalize(stated);
+    const float3 normal = metal::any(smooth != 0.0F) ? smooth : safe_normalize(outward);
+    const metal::float2x3 axes = eye * inverted(material);
+    const auto flat = [&](const float3 axis) { return axis - metal::dot(axis, normal) * normal; };
+    return {flat(axes[0]), flat(axes[1]), normal};
+}
+
 struct Barycentric {
     float2 weight;
     metal::float2x2 step;
@@ -88,8 +98,7 @@ struct Barycentric {
         const float4 across = corners[1] - corners[0];
         const float4 down = corners[2] - corners[0];
         const metal::float2x2 edges(away(across), away(down));
-        const float inverted = safe_div(1.0F, metal::determinant(edges));
-        const metal::float2x2 inverse(inverted * float2(edges[1].y, -edges[0].y), inverted * float2(-edges[1].x, edges[0].x));
+        const metal::float2x2 inverse = inverted(edges);
         const float2 weight = -(inverse * away(corners[0]));
         const float distance = corners[0].w + metal::dot(weight, float2(across.w, down.w));
         return {weight, metal::float2x2(inverse[0] * (2.0F * distance / size.x), inverse[1] * (-2.0F * distance / size.y))};
@@ -98,17 +107,6 @@ struct Barycentric {
     auto at(const metal::float3x3 corners) const -> float3 { return corners[0] + weight.x * (corners[1] - corners[0]) + weight.y * (corners[2] - corners[0]); }
 
     auto moved(const metal::float3x3 corners) const -> metal::float2x3 { return metal::float2x3(corners[1] - corners[0], corners[2] - corners[0]) * step; }
-};
-
-struct Material_plane {
-    float3 across;
-    float3 down;
-
-    static auto of(const metal::float2x3 eye, const metal::float2x2 material, const float3 normal) -> Material_plane {
-        const float inverted = safe_div(1.0F, metal::determinant(material));
-        const auto flat = [&](const float3 axis) { return axis - metal::dot(axis, normal) * normal; };
-        return {flat(inverted * (material[1].y * eye[0] - material[0].y * eye[1])), flat(inverted * (material[0].x * eye[1] - material[1].x * eye[0]))};
-    }
 };
 
 // --- [LIGHT]
@@ -254,15 +252,15 @@ auto store(const metal::texture2d<Channel, metal::access::write> into, const uin
         const metal::float3x3 materials(first.material, second.material, third.material);
         const Barycentric seen = Barycentric::of(metal::float3x4(first.clip, second.clip, third.clip), float2(pixel) + 0.5F, float2(texture_extent(visibility)));
         const metal::float2x3 step = seen.moved(materials);
-        const float3 facing = safe_normalize(metal::cross(second.eye - first.eye, third.eye - first.eye));
-        const float3 smooth = safe_normalize(seen.at(metal::float3x3(first.normal, second.normal, third.normal)));
-        const float3 normal = metal::select(facing, smooth, bool3(metal::any(smooth != 0.0F)));
         const metal::float2x2 across(step[0].xy, step[1].xy);
-        const Material_plane plane = Material_plane::of(seen.moved(metal::float3x3(first.eye, second.eye, third.eye)), across, normal);
-        const metal::float3x3 frame = basis(normal);
+        const Tangent_plane plane = facing_plane(metal::cross(second.eye - first.eye, third.eye - first.eye),
+            seen.at(metal::float3x3(first.normal, second.normal, third.normal)),
+            seen.moved(metal::float3x3(first.eye, second.eye, third.eye)),
+            across);
+        const metal::float3x3 frame = basis(plane.outward);
         const float angle = metal::precise::atan2(metal::dot(plane.across, frame[1]), metal::dot(plane.across, frame[0])) * M_1_PI_F;
-        const float handed = metal::copysign(1.0F, metal::dot(metal::cross(plane.down, plane.across), normal));
-        return {float4(seen.at(materials), 1.0F), part.slot, float4(across[0], across[1]), float4(2.0F * octahedral_position(normal) - 1.0F, angle, handed)};
+        const float handed = metal::copysign(1.0F, metal::dot(metal::cross(plane.down, plane.across), plane.outward));
+        return {float4(seen.at(materials), 1.0F), part.slot, float4(across[0], across[1]), float4(2.0F * octahedral_position(plane.outward) - 1.0F, angle, handed)};
     };
     const Seen_surface surface = number.x != 0U ? surface_at() : Seen_surface{float4(0.0F), rhino_shading_absent, float4(0.0F), float4(0.0F)};
     store(positions, texel, surface.position);
@@ -343,13 +341,9 @@ template <uint... Map>
     const bool clipped = has_planes && is_clipped(camera, in.planes, in.eye);
     clipped ? metal::discard_fragment() : void();
     const material_texel texel = varied(result.texel, maps, shown, metal::make_integer_sequence<uint, rhino_shading_most_maps>{});
-    const float3 facing = safe_normalize(metal::cross(eye[1], eye[0]));
-    const float3 smooth = safe_normalize(in.normal);
-    const float3 normal = metal::select(facing, smooth, bool3(metal::any(smooth != 0.0F)));
     const float3 toward = camera.projection.perspective > 0.0F ? -safe_normalize(in.eye) : float3(camera.toward);
     const auto lit = [&] {
-        const Material_plane plane = Material_plane::of(eye, metal::float2x2(material[0].xy, material[1].xy), normal);
-        const Lit_surface at = lit_surface(texel, Tangent_plane{plane.across, plane.down, normal}, toward);
+        const Lit_surface at = lit_surface(texel, facing_plane(metal::cross(eye[1], eye[0]), in.normal, eye, metal::float2x2(material[0].xy, material[1].xy)), toward);
         const Viewport_lighting around{&lighting};
         return at.lit(Surroundings{around, around, in.eye}, toward, 1.0F, lighting.white).radiance;
     };

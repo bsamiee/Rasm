@@ -23,7 +23,7 @@ extension MaterialLibrary {
         let stored = Dictionary(uniqueKeysWithValues: channels.values.filter(\.isStored).map { channel in (channel.exchange, channel) })
         func stated<Value: Decodable>(_ name: String, as type: [String: Value].Type) throws(RenderingError) -> [String: Value] {
             try attributes[name].map { text throws(RenderingError) in
-                try RenderingError.bridging(as: { _ in .unreadableImage(url) }) { try JSONDecoder().decode(type, from: Data(text.utf8)) }
+                try RenderingError.bridging(as: { _ in .unreadable(url, as: "a material document") }) { try JSONDecoder().decode(type, from: Data(text.utf8)) }
             } ?? [:]
         }
         let whole = try stated("material:texel", as: [String: [Float]].self)
@@ -82,7 +82,7 @@ extension metal_wrap_mode_code {
         case "periodic": self = .periodic
         case "clamp": self = .clamp
         case "mirror": self = .mirror
-        case "black", "constant": self = .black
+        case "black", "constant": self = .transparentBlack
         default: return nil
         }
     }

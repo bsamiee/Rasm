@@ -1,7 +1,7 @@
 """Characters a face needs and its original lacks: composed from its own glyphs, digits on one pen, and words Unicode encodes as one sign."""
 
 import sys
-lazy from collections.abc import Collection
+lazy from collections.abc import Collection, Mapping
 lazy import copy
 lazy from functools import reduce
 lazy from heapq import nsmallest
@@ -10,19 +10,19 @@ lazy import math
 lazy from typing import Literal
 lazy import unicodedata
 
+lazy from expression import Ok
 lazy from fontTools.misc.transform import Identity, Offset, Scale, Transform
 lazy from fontTools.unicodedata import Blocks, ot_tags_from_script
 lazy import msgspec
 lazy import numpy
 lazy from scipy.special import cosdg, sindg
 
-lazy from rasm.fonts.compiled import CompiledFont
 lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face
 lazy from rasm.fonts.scripts.joining import joining_group
 lazy from rasm.fonts.scripts.languages import Composite, Language
 lazy from rasm.fonts.sources.glyphs import Component, Glyph, Role, Side, Source
-lazy from rasm.fonts.sources.lookups import LigatureSubstitution, Lookup, SingleSubstitution
+lazy from rasm.fonts.sources.lookups import Lookup, Substitution
 lazy from rasm.fonts.sources.names import Form, GlyphName
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Outcome
@@ -30,7 +30,7 @@ lazy from rasm.records.faults import Outcome
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def completed(source: Source, face: Face, /) -> Source:
+def completed(source: Source, face: Face, /) -> Outcome[Source]:
     """Draws the signs the coverage composes, seats a stem letter's drawn above mark over the stem where it strays, composes every required and kept-block character the source lacks, blanks the format controls at zero advance, and lays out their lookups."""
     script, coverage = face.script, face.coverage
     systems = frozendict({_suffix(language): language for language in coverage.languages})
@@ -70,19 +70,22 @@ def completed(source: Source, face: Face, /) -> Source:
     forms = {form.value: {source.key(name.codes[0]): name.text for name in added if len(name.codes) == 1 and name.form is form} for form in Form if form is not Form.ISOL}
     (tag, *_) = ot_tags_from_script(script.code)
     localized = {
-        language.system: frozendict({
+        (tag, language.system): _renaming({
             **{key: target for default, other in language.localized.items() for form in Form if (key := source.key(default, form)) in done.named and (target := source.key(other, form)) in done.named},
             **{copy.replace(name, suffixes=()).text: name.text for name in added if name.suffixes == (suffix,)},
         })
         for suffix, language in systems.items()
     }
+    written = frozenset(system for system, rules in localized.items() if rules)
     required = {(lead, *tail) for lead, tails in script.required_ligatures.items() for tail in ((), *zip(tails))}
-    return copy.replace(
-        done,
-        lookups=(
-            *(SingleSubstitution(features=frozendict(locl=frozendict({(tag, system): False})), order=-1, mapping=mapping) for system, mapping in localized.items() if mapping),
-            *(*_relaid(lookup, source, forms, required) for lookup in source.lookups),
-        ),
+    return Ok(
+        copy.replace(
+            done,
+            lookups=(
+                *(Substitution(features=frozendict(locl=frozendict({system: False})), order=-1, rules=localized[system]) for system in localized if system in written),
+                *(*_relaid(lookup, source, forms, required, written) for lookup in source.lookups),
+            ),
+        )
     )
 
 
@@ -213,30 +216,37 @@ def _resolved(source: Source, code: int, form: Form, /) -> tuple[str, ...]:
 # --- [LOOKUPS]
 
 
-def _relaid(lookup: Lookup, source: Source, forms: dict[str, dict[str, str]], required: Collection[tuple[int, ...]], /) -> tuple[Lookup, ...]:
-    """Drops a lookup's own `locl`, adds the drawn forms under their features, and moves the required ligatures of an optional feature to `rlig`."""
-    features = frozendict({tag: systems for tag, systems in lookup.features.items() if tag != "locl"})
+def _relaid(lookup: Lookup, source: Source, forms: Mapping[str, Mapping[str, str]], required: Collection[tuple[int, ...]], localized: Collection[tuple[str, str]], /) -> tuple[Lookup, ...]:
+    """Leaves a lookup's `locl` to the languages the face localizes no letter for, adds the drawn forms under their features, and moves the required ligatures of an optional feature to `rlig`."""
+    own = frozendict({system: needed for system, needed in lookup.features.get("locl", frozendict()).items() if system not in localized and system[1] != "dflt"})
+    features = frozendict({tag: own if tag == "locl" else systems for tag, systems in lookup.features.items() if tag != "locl" or own})
     match lookup:
         case _ if not features:
             return ()
-        case SingleSubstitution(mapping=held):
-            mappings = {tag: held | forms.get(tag, {}) for tag in features}
-            return tuple(
-                copy.replace(lookup, features=frozendict({tag: features[tag] for tag, own in mappings.items() if own == mapping}), mapping=mapping) for mapping in dict.fromkeys(mappings.values())
-            )
-        case LigatureSubstitution(rules=rules):
+        case Substitution(rules=rules) if all(len(parts) == 1 for parts in rules):
+            grown = {tag: rules | _renaming(forms.get(tag, {})) for tag in features}
+            return tuple(copy.replace(lookup, features=frozendict({tag: features[tag] for tag, held in grown.items() if held == kept}), rules=kept) for kept in dict.fromkeys(grown.values()) if kept)
+        case Substitution(rules=rules):
             promote = "rlig" not in features
-            rows = tuple((promote and source.named[target].name.codes[:2] in required, (parts, target)) for parts, target in rules)
+            rows = {parts: promote and source.named[target].name.codes[:2] in required for parts, (target, *_) in rules.items()}
             scopes = frozendict(rlig=frozendict(sorted((*scope.items() for scope in features.values()), key=lambda row: row[1]) if all(features.values()) else ()))
-            return tuple(copy.replace(lookup, features=scopes if needed else features, rules=tuple(rule for own, rule in rows if own is needed)) for needed in dict.fromkeys(own for own, _ in rows))
+            return tuple(
+                copy.replace(lookup, features=scopes if needed else features, rules=frozendict({parts: rules[parts] for parts, held in rows.items() if held is needed}))
+                for needed in dict.fromkeys(rows.values())
+            )
         case _:
             return (msgspec.structs.replace(lookup, features=features),)
+
+
+def _renaming(names: Mapping[str, str], /) -> frozendict[tuple[str, ...], tuple[str, ...]]:
+    """Substitution rules setting one glyph for another."""
+    return frozendict({(name,): (target,) for name, target in names.items()})
 
 
 # --- [DIGITS]
 
 
-def penned(source: Source, face: Face, /) -> Source:
+def penned(source: Source, face: Face, /) -> Outcome[Source]:
     """Draws the digits of the face's languages on one pen, a later language's as the first's apart from the values a language localizes, and sets their default widths, `pnum` and `tnum` each reaching its kind from either."""
     languages, proportions = face.coverage.languages, face.proportions
     zeros = tuple(language.zero for language in languages)
@@ -265,7 +275,7 @@ def penned(source: Source, face: Face, /) -> Source:
     drawings |= {name: drawings[name].transformed(matrix) for name, matrix in scales.items()}
     boxes = {name: box for name, outline in drawings.items() if (box := outline.bounds)}
     if not boxes:
-        return source
+        return Ok(source)
     models = {name: model for name, model in models.items() if model in boxes}
     widest = min(boxes, key=lambda name: (-boxes[name].width, held[name][0].name.codes))
     even = (held[widest][0].advance - boxes[widest].width) / 2
@@ -294,21 +304,21 @@ def penned(source: Source, face: Face, /) -> Source:
     order = max((lookup.order for lookup in source.lookups), default=0) + 1
     mapping = {name: alias.text for name, alias in aliases.items()}
     lookups = (
-        SingleSubstitution(features=frozendict({other: frozendict()}), order=order, mapping=frozendict(mapping)),
-        SingleSubstitution(features=frozendict({default: frozendict()}), order=order + 1, mapping=frozendict({alias: name for name, alias in mapping.items()})),
+        Substitution(features=frozendict({other: frozendict()}), order=order, rules=_renaming(mapping)),
+        Substitution(features=frozendict({default: frozendict()}), order=order + 1, rules=_renaming({alias: name for name, alias in mapping.items()})),
     )
     redrawn = frozenset((*mapping, *mapping.values()))
-    return copy.replace(source.replaced(*glyphs), lookups=(*(*_retained(lookup, redrawn) for lookup in source.lookups), *lookups))
+    return Ok(copy.replace(source.replaced(*glyphs), lookups=(*(*_retained(lookup, redrawn) for lookup in source.lookups), *lookups)))
 
 
 def _retained(lookup: Lookup, redrawn: frozenset[str], /) -> tuple[Lookup, ...]:
     """Drops the redrawn digits from a lookup's own `pnum` and `tnum`, its other features kept whole."""
     widths = {"pnum", "tnum"}
     match lookup:
-        case SingleSubstitution(features=features, mapping=mapping) if widths & features.keys():
+        case Substitution(features=features, rules=rules) if widths & features.keys():
             kept, selected = (frozendict({tag: systems for tag, systems in features.items() if (tag in widths) is chosen}) for chosen in (False, True))
-            remaining = frozendict({name: target for name, target in mapping.items() if name not in redrawn})
-            return (*((copy.replace(lookup, features=kept),) if kept else ()), *((copy.replace(lookup, features=selected, mapping=remaining),) if remaining else ()))
+            remaining = frozendict({parts: targets for parts, targets in rules.items() if redrawn.isdisjoint(parts)})
+            return (*((copy.replace(lookup, features=kept),) if kept else ()), *((copy.replace(lookup, features=selected, rules=remaining),) if remaining else ()))
         case _:
             return (lookup,)
 
@@ -316,7 +326,7 @@ def _retained(lookup: Lookup, redrawn: frozenset[str], /) -> tuple[Lookup, ...]:
 # --- [WORDS]
 
 
-def worded(source: Source, face: Face, original: CompiledFont, /) -> Outcome[Source]:
+def worded(source: Source, face: Face, /) -> Outcome[Source]:
     """Sets each word ligature of the face's languages the source lacks from its rows of text, each row centered under the first a mark gap apart, several rows held to a size in stem heights, at the stem's bearings.
 
     Returns:
@@ -336,7 +346,7 @@ def worded(source: Source, face: Face, original: CompiledFont, /) -> Outcome[Sou
                 )
                 for glyph, code in measures.requested(source, signs)
                 if not glyph.outline
-                for rows in (tuple(measures.text_outline(original, row).transformed(scale) for row in signs[code]),)
+                for rows in (tuple(measures.text_outline(source.original, row).transformed(scale) for row in signs[code]),)
                 for boxes in (tuple(row.bounds or Box(xmin=0.0, ymin=0.0, xmax=0.0, ymax=0.0) for row in rows),)
                 for seats in (accumulate(boxes, lambda above, box: box.shifted(above.middle[0] - box.middle[0], above.ymin - gap - box.ymax)),)
                 for drawn in (Outline.union(*(row.shifted(seat.xmin - box.xmin, seat.ymax - box.ymax) for row, box, seat in zip(rows, boxes, seats, strict=True))),)
@@ -345,7 +355,7 @@ def worded(source: Source, face: Face, original: CompiledFont, /) -> Outcome[Sou
             )
         )
 
-    return measures.placement(source, original, face.script.stem).map(lambda placed: set_rows(*placed))
+    return measures.placement(source, face.script.stem).map(lambda placed: set_rows(*placed))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -86,8 +86,7 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
         def cut(texels: int, held: tuple[tuple[int, Window], ...], /) -> Outcome[tuple[tuple[int, tuple[Job, Mapping[str, Path]]], ...]]:
             return textures.cut({scratch / str(at): _area(window) for at, window in held}, texels=texels).map(
                 lambda sets: tuple(
-                    (at, (Job(window=window, covered=part.size, relief=self.relief), {f"maps/{file.name}": file for file in part.files.values()}))
-                    for (at, window), part in zip(held, sets, strict=True)
+                    (at, (Job(window=window, covered=part.size, relief=self.relief), {f"maps/{file.name}": file for file in part.files})) for (at, window), part in zip(held, sets, strict=True)
                 )
             )
 

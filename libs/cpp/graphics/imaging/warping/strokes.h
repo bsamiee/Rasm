@@ -65,12 +65,12 @@ static_assert(sizeof(Warp_box) == 16U && sizeof(Warp_brushwork) == 16U && aligno
 
 #ifndef __METAL_VERSION__
 
-typedef enum __attribute__((enum_extensibility(closed))) Warp_strokes_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) warp_strokes_role : uint32_t {
     warp_strokes_role_earlier MEANING("Offsets the strokes are laid over"),
     warp_strokes_role_shield MEANING("Picture of what stands still from the start, 1 where nothing moves it"),
     warp_strokes_role_offsets MEANING("Ways to move in short sides, right and down, as a picture map reads them"),
     warp_strokes_role_frozen MEANING("What stands still after the last stroke, the shield of the strokes to come")
-} Warp_strokes_role;
+} warp_strokes_role;
 
 typedef struct Warp_brushing {
     Warp_brushwork work;

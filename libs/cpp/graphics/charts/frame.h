@@ -193,13 +193,13 @@ struct Interval {
         };
         const auto turned = [&] {
             const float2 radii = metal::mix(float2(frame.extent.x), float2(frame.extent.y), float2(low.y, high.y));
-            const float middle = 0.5F * (radii.x + radii.y);
+            const float ring = 0.5F * (radii.x + radii.y);
             const float turn = 0.5F * metal::abs(frame.sweep * (high.x - low.x));
-            const float narrow = safe_div(half_least.x, middle);
-            const float2 extent(metal::max(turn, narrow), metal::max(0.5F * metal::abs(radii.y - radii.x) - half_gap.y, half_least.y));
-            const float2 heading = bearing(frame.start + 0.5F * frame.sweep * (low.x + high.x));
-            const float4 corners = frame.sweep * (high.x - low.x) < 0.0F ? float4(edge.corners).yxwz : float4(edge.corners);
-            return Interval{float2(frame.origin), heading, extent, middle, radii.y < radii.x ? corners.zwxy : corners, float2(turn > narrow ? half_gap.x : 0.0F, half_gap.y), true};
+            const float narrow = safe_div(half_least.x, ring);
+            const float2 reach(metal::max(turn, narrow), metal::max(0.5F * metal::abs(radii.y - radii.x) - half_gap.y, half_least.y));
+            const float2 toward = bearing(frame.start + 0.5F * frame.sweep * (low.x + high.x));
+            const float4 ordered = frame.sweep * (high.x - low.x) < 0.0F ? float4(edge.corners).yxwz : float4(edge.corners);
+            return Interval{float2(frame.origin), toward, reach, ring, radii.y < radii.x ? ordered.zwxy : ordered, float2(turn > narrow ? half_gap.x : 0.0F, half_gap.y), true};
         };
         return frame.layout == chart_layout_round ? turned() : flat();
     }

@@ -67,7 +67,7 @@ class _RowMenu(Condition, frozen=True, kw_only=True):
     name: str
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return (ui := context.ui_list) is not None and ui.bl_idname == self.name
 
     @property
@@ -250,7 +250,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                 _flags: int = 0,
             ) -> None:
                 row = layout.row(align=True)
-                row.enabled = self.enabled is None or self.enabled.holds(context, Some(item))
+                row.enabled = self.enabled is None or self.enabled.holds(context, item)
                 value = icon if icons is None else getattr(item, icons.identifier)
                 if title is None:
                     row.label(text="", icon_value=value)

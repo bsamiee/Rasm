@@ -15,12 +15,11 @@ from rasm.compositing.effects.declaration import DerivedInputs
 from rasm.compositing.operations.coordinates import dimensions
 from rasm.datablocks.animation import curves
 from rasm.datablocks.animation.curves import Keyframes
-from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import menu_switches, switch
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
-from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.controls import controls, item_key
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.rasters.arithmetic import periodic
@@ -32,12 +31,6 @@ if TYPE_CHECKING:
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-FPS_PROP: Final = Descriptor.of(bpy.types.RenderSettings, "fps", bpy.types.IntProperty).prop
-FPS_BASE_PROP: Final = Descriptor.of(bpy.types.RenderSettings, "fps_base", bpy.types.FloatProperty).prop
-RATE: Final = Socket(key="frame_rate", kind=bpy.types.NodeSocketFloat, description="Scene frames per second", hide_in_modifier=True, default_value=FPS_PROP.default / FPS_BASE_PROP.default)
-LENGTH: Final = Socket(key="length", kind=bpy.types.NodeSocketFloat, description="Shutter length in frames", hide_in_modifier=True)
-OPENING: Final = Socket(key="opening", kind=bpy.types.NodeSocketFloat, description="Shutter opening relative to frame in shutter lengths", hide_in_modifier=True)
-SHUTTER: Final = (LENGTH, OPENING)
 OPENINGS: Final = MappingProxyType({"START": 0.0, "CENTER": -0.5, "END": -1.0})
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -80,31 +73,32 @@ class Clock(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Shutter(msgspec.Struct, frozen=True, kw_only=True):
-    """Shutter length in frames and opening offset relative to frame."""
+    """The scene's shutter, and the rate its frames run at."""
 
-    length: float = 0.5
-    opening: float = -0.5
+    length: Annotated[float, msgspec.Meta(description="Shutter length in frames")] = 0.5
+    opening: Annotated[float, msgspec.Meta(description="Shutter opening relative to frame in shutter lengths")] = -0.5
+    rate: Annotated[float, msgspec.Meta(description="Scene frames per second")] = 24.0
 
     @classmethod
     def of(cls, scene: bpy.types.Scene) -> Self:
-        """Reads shutter length and the opening offset `motion_blur_position` places in shutter lengths."""
-        return cls(length=scene.render.motion_blur_shutter, opening=OPENINGS[scene.render.motion_blur_position])
+        """Reads the frame rate, the shutter length and the opening offset `motion_blur_position` places in shutter lengths."""
+        return cls(length=scene.render.motion_blur_shutter, opening=OPENINGS[scene.render.motion_blur_position], rate=rate(scene))
 
-    @property
-    def values(self) -> dict[Identifier, Value]:
-        """Shutter input values by socket key."""
-        return {LENGTH.key: self.length, OPENING.key: self.opening}
+
+SHUTTER: Final = tuple(msgspec.structs.replace(socket, key=key) for key, part in controls(Shutter(), Shutter) for socket in part.socket.to_list())
 
 
 class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
-    """Numeric sockets sampled at both shutter endpoints into hidden pose sockets keyed `pose_<side>_<key>`, the shutter beside them."""
+    """Numeric sockets sampled at both shutter endpoints into hidden pose sockets keyed `pose_<side>_<key>`, those of `SHUTTER` beside them."""
 
     sockets: tuple[Socket, ...]
 
     @property
-    def poses(self) -> tuple[Socket, ...]:
-        """Hidden shutter sockets, then one hidden pose socket per posed socket and shutter endpoint."""
-        return (*SHUTTER, *(msgspec.structs.replace(socket, key=self.key(side, socket.key), hide_in_modifier=True) for side in range(2) for socket in self.sockets))
+    def derived(self) -> DerivedInputs:
+        """Hidden inputs of the shutter and of both poses, written again when the scene's shutter or frame rate changes."""
+        poses = (msgspec.structs.replace(socket, key=self.key(side, socket.key)) for side in range(2) for socket in self.sockets)
+        settings = ("motion_blur_shutter", "motion_blur_position", "fps", "fps_base")
+        return DerivedInputs(of=self.posed, sockets=(*SHUTTER, *poses), reads=tuple((bpy.types.RenderSettings, bpy.types.RenderSettings.bl_rna.properties[name]) for name in settings))
 
     @staticmethod
     def key(side: int, key: Identifier) -> Identifier:
@@ -116,7 +110,7 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
         shown = frozenset(socket.key for socket in self.sockets)
         return placed.values().map(
             lambda values: {
-                **Shutter.of(placed.scene).values,
+                **{item_key(Shutter, name): value for name, value in msgspec.structs.asdict(Shutter.of(placed.scene)).items()},
                 **{self.key(side, key): value for side in range(2) for key, value in values.items() if key in shown and not isinstance(value, EditorSettings)},
             }
         )
@@ -177,9 +171,6 @@ def held_frame(frame: Input[float], hold: Input[float], /) -> Expr:
     return math("MULTIPLY", math("FLOOR", math("DIVIDE", frame, hold)), hold)
 
 
-timing: Final = DerivedInputs(of=lambda placed: Ok({RATE.key: rate(placed.scene)}), sockets=(RATE,), reads=((bpy.types.RenderSettings, FPS_PROP), (bpy.types.RenderSettings, FPS_BASE_PROP)))
-
-
 # --- [NOISE]
 
 
@@ -226,13 +217,6 @@ def trailed(image: Expr, source: Input[float], opened: Expr, stepped: Expr) -> E
     return set_alpha(vector_math("DIVIDE", trail, coverage), trail["Alpha"] / coverage["Alpha"])
 
 
-shutter: Final = DerivedInputs(
-    of=lambda _addon, scene, _entry: Ok(Shutter.of(scene).values),
-    sockets=SHUTTER,
-    reads=tuple((bpy.types.RenderSettings, bpy.types.RenderSettings.bl_rna.properties[name]) for name in ("motion_blur_shutter", "motion_blur_position")),
-)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LENGTH", "OPENING", "RATE", "Clock", "Oscillation", "Shutter", "ShutterPoses", "WaveForm", "hashed", "origin", "rate", "shutter", "timing", "trailed"]
+__all__ = ["SHUTTER", "Clock", "Oscillation", "Shutter", "ShutterPoses", "WaveForm", "hashed", "origin", "rate", "trailed"]

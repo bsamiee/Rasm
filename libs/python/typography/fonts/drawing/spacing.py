@@ -12,13 +12,11 @@ lazy import msgspec
 lazy import numpy
 lazy from scipy.ndimage import maximum_filter1d
 
-lazy from rasm.fonts.compiled import CompiledFont
-lazy from rasm.fonts.corpora import Corpus
 lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face
 lazy from rasm.fonts.scripts.joining import JoiningType
 lazy from rasm.fonts.sources.glyphs import Glyph, Role, Side, Source
-lazy from rasm.fonts.sources.lookups import ChainedAdjustment, Context, PairAdjustment, ValueRecord
+lazy from rasm.fonts.sources.lookups import Adjustment, ChainedAdjustment, Context, ValueRecord
 lazy from rasm.fonts.sources.names import Form
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Outcome
@@ -26,7 +24,7 @@ lazy from rasm.records.faults import Outcome
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def spaced(source: Source, face: Face, original: CompiledFont, corpus: Corpus, /) -> Outcome[Source]:
+def spaced(source: Source, face: Face, /) -> Outcome[Source]:
     """Sets the word spaces from the original's shaped prose, kerns the letters that end a part, and widens a space under a mark wider than it.
 
     Returns:
@@ -34,7 +32,7 @@ def spaced(source: Source, face: Face, original: CompiledFont, corpus: Corpus, /
     """
 
     def kerned(stem: Box, scale: Transform, /) -> Source:
-        width = _word_space(source, face, original, corpus, scale.xx)
+        width = _word_space(source, face, scale.xx)
         blanks = _blanks(source, face)
         spaced = source.replaced(
             *(copy.replace(glyph, advance=width, anchors=tuple(copy.replace(anchor, x=width / 2) for anchor in glyph.anchors)) for name in blanks for glyph in (source.named[name],))
@@ -43,7 +41,7 @@ def spaced(source: Source, face: Face, original: CompiledFont, corpus: Corpus, /
         inherited = (
             msgspec.structs.replace(lookup, features=features)
             for lookup in source.lookups
-            if (features := frozendict({tag: systems for tag, systems in lookup.features.items() if not isinstance(lookup, PairAdjustment) or tag not in kern}))
+            if (features := frozendict({tag: systems for tag, systems in lookup.features.items() if not isinstance(lookup, Adjustment) or tag not in kern}))
         )
         pairs = _pairs(source, face, stem, blanks, width)
         floor = face.proportions.clearance * source.upem
@@ -56,20 +54,20 @@ def spaced(source: Source, face: Face, original: CompiledFont, corpus: Corpus, /
             spaced,
             lookups=(
                 *inherited,
-                *((PairAdjustment(features=kern, flags=LOOKUP_FLAG_IGNORE_MARKS, values=pairs),) if pairs else ()),
+                *((Adjustment(features=kern, flags=LOOKUP_FLAG_IGNORE_MARKS, rules=pairs),) if pairs else ()),
                 *((ChainedAdjustment(features=kern, rules=widened),) if widened else ()),
             ),
         )
 
-    return measures.placement(source, original, face.script.stem).map(lambda placed: kerned(placed[1], placed[2]))
+    return measures.placement(source, face.script.stem).map(lambda placed: kerned(placed[1], placed[2]))
 
 
-def _word_space(source: Source, face: Face, original: CompiledFont, corpus: Corpus, scale: float, /) -> float:
+def _word_space(source: Source, face: Face, scale: float, /) -> float:
     """Word space at the face's ratio of the median gap inside words, held to its band and corrected by the bearings the original adds between words."""
-    proportions, script = face.proportions, face.script
+    proportions, script, original = face.proportions, face.script, source.original
     space = original.encoded.get(script.spaces[0])
     body = 0.25 * original.outline(original.encoded[script.stem]).area
-    runs = tuple(original.shaped(line, language=language) for language, lines in corpus.prose.items() for line in lines)
+    runs = tuple(original.shaped(line, language=language) for language, lines in face.coverage.corpus.prose.items() for line in lines)
     words = tuple(
         tuple(
             Outline.union(*(outline for glyph, outline in group if glyph.name not in original.marks))
@@ -100,7 +98,7 @@ def _blanks(source: Source, face: Face, /) -> tuple[str, ...]:
     return tuple(sorted(name for name, glyph in source.named.items() if blank(glyph) and source.bounds(name) is None))
 
 
-def _pairs(source: Source, face: Face, stem: Box, blanks: tuple[str, ...], width: float, /) -> frozendict[tuple[str, str], ValueRecord]:
+def _pairs(source: Source, face: Face, stem: Box, blanks: tuple[str, ...], width: float, /) -> frozendict[tuple[str, ...], ValueRecord]:
     """Kerning of each letter and ligature that joins nothing after it to the median gap after upright letters, kept the clearance off the next part's first two letters and the next word's first and tightened no further than the clearance between their vowels."""
     proportions, script = face.proportions, face.script
     letters = tuple(

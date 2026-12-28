@@ -8,7 +8,7 @@
 #include <optional>
 #include <vector>
 
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 

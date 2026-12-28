@@ -5,7 +5,10 @@
         "garden_wall": { "climate": "yazd", "since": 1850, "until": 2026, "bearing": 3.1416, "shelter": 0.4 },
         "harbor_warehouse": { "climate": "hamburg_harbor", "since": 1905, "until": 2026, "bearing": 4.7124, "shelter": 0.2 },
         "smoky_street": { "climate": "london_smoke", "since": 1850, "until": 1956, "bearing": 3.1416, "shelter": 0.6 },
-        "gallery": { "climate": "museum_room", "since": 1956, "until": 2026 }
+        "gallery": { "climate": "museum_room", "since": 1956, "until": 2026 },
+        "north_wall": { "base": "town_wall", "since": 1966, "bearing": 0.0 },
+        "churchyard": { "base": "north_wall", "since": 1906 },
+        "damp_room": { "climate": "cellar", "since": 2010, "until": 2026 }
     },
     "material_setting": {
         "years": { "places": ["town_wall"], "quantity": "years" },

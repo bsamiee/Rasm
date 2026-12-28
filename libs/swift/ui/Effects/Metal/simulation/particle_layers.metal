@@ -170,34 +170,6 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
 
 [[fragment]] auto image_particles_ink(const Layer_particle in [[stage_in]]) -> half4 { return particle_ink(in, metal::length(in.local)); }
 
-[[vertex]] auto celebration_burst(constant float4& layout [[buffer(0)]],
-    constant float4& launch [[buffer(1)]],
-    constant float4& shape [[buffer(2)]],
-    constant float4& motion [[buffer(3)]],
-    const device float4* const colors [[buffer(4)]],
-    constant uint2& palette [[buffer(5)]],
-    const uint vertex_id [[vertex_id]],
-    const uint index [[instance_id]]) -> Layer_particle {
-    const float4 random = unit_draws(int4(as_type<int>(index), 0, 0, 0), palette.y);
-    const float time = motion.x;
-    const float age = motion.y;
-    const float2 origin = layout.xy * layout.zw;
-    const float2 flight = bearing(-M_PI_2_F + (random.x - 0.5F) * launch.y) * (launch.x * (1.0F - shape.w * random.y));
-    const float facing = metal::cospi(random.y + (3.0F + 5.0F * random.z) * time);
-    const float rotation_angle = math_tau * (random.z + random.w * time);
-    const float2 local = 2.0F * quad_corner(vertex_id) - 1.0F;
-    const float2 size = float2(shape.y * metal::max(metal::abs(facing), 0.08F), 1.0F) * (shape.x * (1.0F + shape.z * (random.w - 0.5F)));
-    const float2 travel = flight + float2(metal::sinpi(time * 9.0F + random.x) * launch.w, launch.z);
-    const float2 center = origin + travel;
-    const float2 displacement = rotation(rotation_angle) * (local * size);
-    const float4 ink = colors[index % palette.x];
-    const float brightness = metal::mix(0.6F, 1.0F, metal::abs(facing));
-    const float alpha = motion.z < 1.0F ? 1.0F - metal::smoothstep(motion.z, 1.0F, age) : 1.0F;
-    return Layer_particle{particle_coordinate(center + displacement, layout.zw), local, half4(premultiply(ink * float4(float3(brightness), 1.0F), alpha)), 0.12F};
-}
-
-[[fragment]] auto celebration_paper(const Layer_particle in [[stage_in]]) -> half4 { return particle_ink(in, metal::max(metal::abs(in.local.x), metal::abs(in.local.y))); }
-
 [[kernel]] void curl_ribbons_step(device shader_ribbon_sample* const history [[buffer(0)]],
     const device uint4& head [[buffer(1)]],
     constant uint3& settings [[buffer(2)]],

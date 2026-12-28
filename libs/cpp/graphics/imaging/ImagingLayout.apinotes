@@ -41,7 +41,6 @@ Tags:
     - { Name: Video_drive, EnumKind: CFClosedEnum }
     - { Name: Gradient_kind_code, EnumKind: CFClosedEnum }
     - { Name: imaging_ornament_color, EnumKind: CFClosedEnum }
-    - { Name: Bolt_limit, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_domain_code, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_limit, EnumKind: CFClosedEnum }
     - { Name: Transport_code, EnumKind: CFClosedEnum }
@@ -75,17 +74,6 @@ Globals:
     - { Name: hatch_layer_cut, SwiftName: Hatch_layer.cut }
     - { Name: hatch_layer_engraved_between, SwiftName: Hatch_layer.engravedBetween }
     - { Name: hatch_layer_engraved_dots, SwiftName: Hatch_layer.engravedDots }
-    - { Name: display_view_front, SwiftName: Display_view.front }
-    - { Name: display_tube_pvm_20m4u, SwiftName: imaging_display.pvm20m4u }
-    - { Name: display_tube_1084s, SwiftName: imaging_display.commodore1084s }
-    - { Name: display_tube_ibm_5153, SwiftName: imaging_display.ibm5153 }
-    - { Name: display_tube_television_27_inch, SwiftName: imaging_display.television27Inch }
-    - { Name: display_tube_ibm_5151, SwiftName: imaging_display.ibm5151 }
-    - { Name: display_panel_iphone_4, SwiftName: imaging_display.iphone4 }
-    - { Name: display_panel_pixel_2, SwiftName: imaging_display.pixel2 }
-    - { Name: video_raster_525, SwiftName: Video_raster.lines525 }
-    - { Name: video_raster_262, SwiftName: Video_raster.lines262 }
-    - { Name: video_raster_625, SwiftName: Video_raster.lines625 }
 Functions:
     - { Name: film_frame_index, SwiftName: 'Film_gauge.index(self:at:)' }
     - { Name: film_frame_shown, SwiftName: 'Film_gauge.frame(self:width:height:at:)' }

@@ -20,7 +20,7 @@ private struct BackgroundSurface<Background: BackgroundEffect>: FiniteSurfaceEff
         let pipelines: Set<EffectLibrary.Pipeline> = [.compute(effect.draw(in: EffectFrame(size: .square(1))).function.kernel)]
         return [
             .surface(configuration: configuration, cadence: drivers.contains(.clock) ? .display : .demand, pipelines: pipelines) { textures, frame, graph throws(RenderingError) in
-                try effect.encode(to: textures.destination, into: &graph, context: frame.context)
+                try effect.draw(in: frame).encode(textures, in: frame, into: &graph)
             }
         ]
     }

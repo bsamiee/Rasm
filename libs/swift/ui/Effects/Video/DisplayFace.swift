@@ -20,7 +20,7 @@ public import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let size = frame.bounds.size
-        let shown = display.screen.rate > 0 ? display_view_shown(seen, display.screen.rate, frame.context.time) : seen
+        let shown = display.screen.rate > 0 ? display_view_shown(seen, Float(frame.context.paced(Double(display.screen.rate))), frame.context.looped(frame.context.time)) : seen
         let fitted = imaging_display_fitted(display, Float(size.width), Float(size.height))
         return EffectDraw(effect_display(view: shown), payload: Data(elements: [fitted]), reach: size, spread: .zero)
     }

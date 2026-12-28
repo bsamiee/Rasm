@@ -3,15 +3,17 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <ranges>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 #include "catalog.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "fields/types.hpp"
+#include "fields/types.h"
 #include "forming.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/shading/fields/evaluation.h"
@@ -29,6 +31,41 @@ using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+template <typename Record>
+constexpr std::array<field_member, 0U> surface_field_members{};
+
+template <typename Record>
+    requires requires { &Record::surface; }
+constexpr std::array surface_field_members<Record>{field_member{.kind = field_member_kind_surface, .offset = __builtin_offsetof(Record, surface), .size = 0U}};
+
+template <>
+constexpr std::array surface_field_members<material_setting>{
+    field_member{.kind = field_member_kind_authored, .offset = __builtin_offsetof(material_setting, places), .size = sizeof(material_place)},
+    field_member{.kind = field_member_kind_made, .offset = __builtin_offsetof(material_setting, standings), .size = sizeof(material_standing)},
+    field_member{.kind = field_member_kind_surface, .offset = __builtin_offsetof(material_setting, surface), .size = 0U}
+};
+
+template <typename Record>
+constexpr auto surface_field_type(const char* name) -> field_type {
+    return {
+        .name = name,
+        .size = static_cast<std::uint32_t>(sizeof(Record)),
+        .derived = 0U,
+        .members = surface_field_members<Record>.data(),
+        .member_count = surface_field_members<Record>.size(),
+        .constant = std::is_same_v<Record, material_setting> ? material_setting_constant : nullptr,
+        .moving = nullptr,
+        .reach = nullptr,
+        .made = std::is_same_v<Record, material_setting> ? material_setting_made : nullptr
+    };
+}
+
+#define SURFACE_FIELD_TYPE(type) surface_field_type<type>(#type),
+constexpr std::array surface_field_types{SURFACE_FIELDS(SURFACE_FIELD_TYPE)};
+#undef SURFACE_FIELD_TYPE
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,11 +91,15 @@ struct Surface_reads {
 
 auto count_at(const Record_bytes& record, const Address& at) -> std::size_t { return got<std::uint32_t>(record.at({.list = at.list, .offset = at.offset + sizeof(void*)})); }
 
+auto shared_types() {
+    return std::views::iota(field_kind_none + 1U, std::uint32_t{field_kind_added})
+           | std::views::transform([](std::uint32_t kind) static -> const field_type& { return *field_kind_type(static_cast<field_kind>(kind)); });
+}
+
 auto making(std::string_view name) -> const field_type* _Nullable {
-    const auto kinds =
-        std::views::iota(field_kind_none + 1U, std::uint32_t{field_kind_added}) | std::views::transform([](std::uint32_t kind) static { return field_kind_type(static_cast<field_kind>(kind)); });
-    const auto found = std::ranges::find_if(kinds, [&](const field_type* type) { return type->made != nullptr && type->name == name; });
-    return found != kinds.end() ? *found : nullptr;
+    const auto kinds = shared_types();
+    const auto found = std::ranges::find_if(kinds, [&](const field_type& type) { return type.made != nullptr && type.name == name; });
+    return found != kinds.end() ? &*found : nullptr;
 }
 
 auto grown(Record_bytes record, const field_type& type, const field_member& member, const Part& part) -> std::expected<Record_bytes, Failure> {
@@ -82,9 +123,9 @@ auto grown(Record_bytes record, const field_type& type, const field_member& memb
 
 // --- [RECORDS]
 
-auto type_of(const field_graph& graph, std::uint32_t type) -> const field_type& {
-    return type < field_kind_added ? *field_kind_type(static_cast<field_kind>(type)) : viewed(graph.added, graph.added_count)[type - field_kind_added];
-}
+auto type_of(std::uint32_t type) -> const field_type& { return type < field_kind_added ? *field_kind_type(static_cast<field_kind>(type)) : surface_field_types[type - field_kind_added]; }
+
+auto controls_of(const auto& node) -> std::span<const field_control> { return viewed(node.controls, node.control_count); }
 
 // --- [LOWERING]
 
@@ -104,8 +145,9 @@ auto accepted(const field_lowered& answer) -> std::expected<field_lowered, field
 
 // --- [READING]
 
-auto reads_of(const field_graph& graph, std::span<const Surface_reads> earlier, const field_node& node) -> Surface_reads {
-    const auto& type = type_of(graph, node.type);
+auto reads_of(std::span<const Surface_reads> earlier, const field_node& node) -> Surface_reads {
+    const auto& type = type_of(node.type);
+    const bool measures = std::equal_to{}(type.members, surface_field_members<material_shelter>.data()) || std::equal_to{}(type.members, surface_field_members<material_curvature>.data());
     const auto member = [&](Surface_reads held, const field_member& read) -> Surface_reads {
         const auto number = got<std::uint32_t>(viewed(static_cast<const std::byte*>(node.record), type.size).subspan(read.offset));
         switch (read.kind) {
@@ -123,28 +165,27 @@ auto reads_of(const field_graph& graph, std::span<const Surface_reads> earlier, 
         }
         __builtin_verbose_trap("fields", "a member of a field is of a kind no case names");
     };
-    const Surface_reads itself{.measured = std::vector<std::uint32_t>(measures_relief(type) ? 1U : 0U, static_cast<std::uint32_t>(earlier.size()) + 1U)};
+    const Surface_reads itself{.measured = std::vector<std::uint32_t>(measures ? 1U : 0U, static_cast<std::uint32_t>(earlier.size()) + 1U)};
     const auto own = std::ranges::fold_left(viewed(type.members, type.member_count), itself, member);
-    return std::ranges::fold_left(viewed(node.controls, node.control_count), own, [&](const Surface_reads& held, const field_control& control) { return held.joined(earlier[control.field - 1U]); });
+    return std::ranges::fold_left(controls_of(node), own, [&](const Surface_reads& held, const field_control& control) { return held.joined(earlier[control.field - 1U]); });
 }
 
-auto reads_of(const field_graph& graph) -> std::vector<Surface_reads> {
+auto reads_of(std::span<const field_node> fields) -> std::vector<Surface_reads> {
     std::vector<Surface_reads> reads{};
-    reads.reserve(graph.field_count);
-    std::ranges::for_each(viewed(graph.fields, graph.field_count), [&](const field_node& node) { reads.push_back(reads_of(graph, reads, node)); });
+    reads.reserve(fields.size());
+    std::ranges::for_each(fields, [&](const field_node& node) { reads.push_back(reads_of(reads, node)); });
     return reads;
 }
 
-auto shares_of(const field_graph& graph, std::span<const material_node> stages) -> std::vector<Field_share> {
-    const auto controls = [](const auto& node) static { return viewed(node.controls, node.control_count); };
+auto shares_of(std::span<const field_node> fields, std::span<const material_node> stages) -> std::vector<Field_share> {
     std::vector<Field_share> shares{};
     const auto gather = [&](std::span<const field_control> held) {
         shares.append_range(held | std::views::filter([](const field_control& control) static {
             return control.response.measure != field_measure_value;
         }) | std::views::transform([](const field_control& control) static { return Field_share{.field = control.field, .measure = control.response.measure}; }));
     };
-    std::ranges::for_each(viewed(graph.fields, graph.field_count) | std::views::transform(controls), gather);
-    std::ranges::for_each(stages | std::views::transform(controls), gather);
+    std::ranges::for_each(fields, [&](const field_node& node) { gather(controls_of(node)); });
+    std::ranges::for_each(stages, [&](const material_node& node) { gather(controls_of(node)); });
     std::ranges::sort(shares);
     shares.erase(std::ranges::unique(shares).begin(), shares.end());
     return shares;
@@ -153,7 +194,7 @@ auto shares_of(const field_graph& graph, std::span<const material_node> stages) 
 // --- [PLANNING]
 
 struct Planner {
-    const field_graph& fields;
+    field_graph fields;
     std::vector<Surface_reads> reads;
     Field_plan plan{};
 
@@ -195,7 +236,7 @@ struct Planner {
                 return alone.bytes == 0U ? settle() : follow(std::move(stage), control, node.before);
             });
         };
-        return fold(viewed(node.controls, node.control_count), Followed_stage{}, place).transform([&](Followed_stage&& stage) { plan.stages.push_back(std::move(stage)); });
+        return fold(controls_of(node), Followed_stage{}, place).transform([&](Followed_stage&& stage) { plan.stages.push_back(std::move(stage)); });
     }
 };
 
@@ -203,10 +244,9 @@ struct Planner {
 
 // --- [EXPORTED]
 
-auto field_nodes(std::span<const material_node> fields, std::span<const field_type> added) -> std::vector<field_node> {
-    const auto shared = std::views::iota(field_kind_none + 1U, std::uint32_t{field_kind_added})
-                        | std::views::transform([](std::uint32_t kind) static { return std::string_view{field_kind_type(static_cast<field_kind>(kind))->name}; });
-    const auto names = std::views::concat(shared, added | std::views::transform([](const field_type& type) static { return std::string_view{type.name}; })) | std::ranges::to<std::vector>();
+auto field_nodes(std::span<const material_node> fields) -> std::vector<field_node> {
+    const auto named = std::views::transform([](const field_type& type) static { return std::string_view{type.name}; });
+    const auto names = std::views::concat(shared_types() | named, surface_field_types | named) | std::ranges::to<std::vector>();
     return fields | std::views::transform([&](const material_node& node) {
         const auto found = std::ranges::find(names, std::string_view{node.stage});
         return field_node{
@@ -218,17 +258,28 @@ auto field_nodes(std::span<const material_node> fields, std::span<const field_ty
     }) | std::ranges::to<std::vector>();
 }
 
-auto plan_fields(const field_graph& fields, std::span<const material_node> stages) -> std::expected<Field_plan, field_lowered> {
+auto graph_of(std::span<const field_node> fields, std::span<const field_measurement> measurements) -> field_graph {
+    return {
+        .fields = fields.data(),
+        .field_count = fields.size(),
+        .added = surface_field_types.data(),
+        .added_count = surface_field_types.size(),
+        .measurements = measurements.data(),
+        .measurement_count = measurements.size(),
+    };
+}
+
+auto varies(std::span<const field_node> fields, const field_control& control) -> bool { return lowered(graph_of(fields), std::span{&control, 1UZ}, {}).bytes != 0U; }
+
+auto plan_fields(std::span<const field_node> fields, std::span<const material_node> stages) -> std::expected<Field_plan, field_lowered> {
     const auto shares = shares_of(fields, stages);
     const field_distribution unmeasured{};
     const auto measurements = shares
                               | std::views::transform([&](const Field_share& share) { return field_measurement{.field = share.field, .measure = share.measure, .distribution = &unmeasured}; })
                               | std::ranges::to<std::vector>();
-    auto asked = fields;
-    asked.measurements = measurements.data();
-    asked.measurement_count = measurements.size();
+    const auto asked = graph_of(fields, measurements);
     return accepted(lowered(asked, {}, {})).and_then([&](const field_lowered&) {
-        Planner planner{.fields = asked, .reads = reads_of(asked), .plan = {.shares = shares}};
+        Planner planner{.fields = asked, .reads = reads_of(fields), .plan = {.shares = shares}};
         planner.plan.surfaced = std::views::enumerate(planner.reads)
                                 | std::views::filter([](const auto& numbered) static { return std::get<1>(numbered).following || !std::get<1>(numbered).named.empty(); })
                                 | std::views::transform([](const auto& numbered) static { return static_cast<std::uint32_t>(std::get<0>(numbered)) + 1U; })
@@ -237,7 +288,7 @@ auto plan_fields(const field_graph& fields, std::span<const material_node> stage
     });
 }
 
-auto settled(const field_graph& fields, std::span<const field_control> controls, Record_bytes record) -> Record_bytes {
+auto settled(std::span<const field_node> fields, std::span<const field_control> controls, Record_bytes record) -> Record_bytes {
     const auto lists = record.links | std::views::filter([](const List_link& link) static { return link.block == 0U; }) | std::views::transform([&](const List_link& link) {
         auto& rows = record.lists[link.target - 1U];
         const auto count = count_at(record, {.offset = link.offset});
@@ -250,7 +301,7 @@ auto settled(const field_graph& fields, std::span<const field_control> controls,
         };
     }) | std::ranges::to<std::vector>();
     const field_storage storage{.record = record.record.data(), .lists = lists.data(), .list_count = lists.size()};
-    auto asked = fields;
+    auto asked = graph_of(fields);
     asked.controls = controls.data();
     asked.control_count = controls.size();
     field_graph_lower(&asked, &storage);

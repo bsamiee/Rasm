@@ -56,14 +56,14 @@ extension OpenEXR {
         let isStated = width > 0 && height > 0 && !planes.isEmpty && layers.allSatisfy { layer in layer.channels.count <= SIMD4<Float>.scalarCount }
         try RenderingError.require(isStated && Set(planes.map(\.name)).count == planes.count, .parameters)
         let manager = FileManager.default
-        let staging = try RenderingError.bridging(as: RenderingError.exportFailed) {
+        let staging = try RenderingError.bridging(as: RenderingError.unwritten) {
             try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
         }
         defer { _ = Result { try manager.removeItem(at: staging) } }
         let staged = staging.appending(component: url.lastPathComponent)
         let header = header(of: planes)
         let table = (height + lines - 1) / lines * MemoryLayout<UInt64>.size
-        let file = try RenderingError.bridging(as: RenderingError.exportFailed) {
+        let file = try RenderingError.bridging(as: RenderingError.unwritten) {
             try (header + Data(count: table)).write(to: staged)
             let file = try FileHandle(forWritingTo: staged)
             _ = try file.seekToEnd()
@@ -83,9 +83,9 @@ extension OpenEXR {
                 offsets.append(end.stored)
                 end += UInt64(block.count)
             }
-            try RenderingError.bridging(as: RenderingError.exportFailed) { try blocks.forEach { block in try file.write(contentsOf: block) } }
+            try RenderingError.bridging(as: RenderingError.unwritten) { try blocks.forEach { block in try file.write(contentsOf: block) } }
         }
-        try RenderingError.bridging(as: RenderingError.exportFailed) {
+        try RenderingError.bridging(as: RenderingError.unwritten) {
             try file.seek(toOffset: UInt64(header.count))
             try file.write(contentsOf: offsets)
         }
@@ -178,7 +178,7 @@ public struct OpenEXRSource: Sendable {
     private let isMultipart: Bool
 
     public init(contentsOf url: URL) throws(RenderingError) {
-        let data = try RenderingError.bridging(as: { _ in .unreadableImage(url) }) { try Data(contentsOf: url, options: .mappedIfSafe) }
+        let data = try RenderingError.bridging(as: { _ in .unreadable(url) }, { try Data(contentsOf: url, options: .mappedIfSafe) })
         var cursor = Cursor(data: data)
         let (magic, version) = (try cursor.word(), try cursor.word())
         let isMultipart = version & 0x1000 != 0
@@ -188,7 +188,7 @@ public struct OpenEXRSource: Sendable {
         func stated(_ name: String, in header: [Attribute]) throws(RenderingError) -> Data {
             switch header.first(where: { attribute in attribute.name == name }) {
             case let attribute?: return attribute.value
-            case nil: throw .unreadableImage(url)
+            case nil: throw .unreadable(url)
             }
         }
         let window = try stated("dataWindow", in: headers[0])
@@ -206,7 +206,7 @@ public struct OpenEXRSource: Sendable {
             let isSame = try stated("dataWindow", in: header) == window
             switch OpenEXR.Compression(rawValue: try stated("compression", in: header).first ?? .max) {
             case let compression? where isSame: return (channels: channels, compression: compression)
-            case .some, nil: throw .unreadableImage(url)
+            case .some, nil: throw .unreadable(url)
             }
         }
         layers = layers.mapValues { names in names.sorted { one, other in Self.rank(one) < Self.rank(other) } }
@@ -300,7 +300,7 @@ public struct OpenEXRSource: Sendable {
             return switch (sample, split) {
             case (let sample?, let split?): (String(title[..<split]), String(title[title.index(after: split)...]), sample)
             case (let sample?, nil): ("", title, sample)
-            case (nil, _): throw .unreadableImage(nil)
+            case (nil, _): throw .unreadable(nil)
             }
         }
     }

@@ -19,7 +19,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -27,16 +26,12 @@
 #include "data/outcomes/traversal.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
-#include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/values.hpp"
-#include "rhino/widgets/motion/motions.hpp"
-#include "rhino/widgets/motion/rails.hpp"
-#include "rhino/widgets/motion/scalars.hpp"
-#include "rhino/widgets/primitives/geometry.hpp"
+#include "rhino/widgets/lists/scalars.hpp"
 #include "rhino/widgets/primitives/primitives.hpp"
 #include "rhino/widgets/primitives/rulers.hpp"
 #include "rhino/widgets/text/formats.hpp"
@@ -92,9 +87,7 @@ struct Calibration {
         return motion.transform([&](const rhino_motion& placed) { return motion_value_of(reader, placed, offset, value); }).value_or(value);
     }
 
-    auto value_at(double station) const -> std::optional<double> {
-        return motion.transform([&](const rhino_motion& placed) { return motion_input_of(reader, placed, offset, station); }).value_or(std::optional{station});
-    }
+    auto value_at(double station) const -> std::optional<double>;
 };
 
 struct Measured_ruler {
@@ -105,11 +98,23 @@ struct Measured_ruler {
     std::uint32_t owner;
 };
 
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace {
+auto motion_input_of(const Reader& reader, const rhino_motion& motion, std::size_t index, double placed) -> std::optional<double> {
+    const Rows& rows = reader.rows();
+    const std::span<const rhino_scalar> spans = slice(rows.scalars, motion.spans);
+    const auto ranged = [&] {
+        const rhino_component& component = rows.components[motion.components.first + index];
+        const ON_Interval reach{evaluate(reader, spans[2U * index]), evaluate(reader, spans[(2U * index) + 1U])};
+        return std::isnormal(reach.Length()) ? scale_of(component).bounded().value_at(reach.NormalizedParameterAt(placed)) : std::nullopt;
+    };
+    const auto valid = [](double value) static { return ON_IsValid(value) ? std::optional{value} : std::nullopt; };
+    return !ON_IsValid(placed) ? std::nullopt : spans.empty() ? std::optional{placed} : ranged().and_then(valid);
+}
+
+auto Calibration::value_at(double station) const -> std::optional<double> {
+    return motion.transform([&](const rhino_motion& placed) { return motion_input_of(reader, placed, offset, station); }).value_or(std::optional{station});
+}
 
 auto value_of(const Inversion& inversion, std::size_t index, double placed) -> double { return motion_input_of(inversion.reader, inversion.motion, index, placed).value_or(inversion.current[index]); }
 
@@ -432,18 +437,6 @@ auto solve(const Inversion& inversion, const std::flat_map<std::uint32_t, double
 
 }
 
-auto motion_input_of(const Reader& reader, const rhino_motion& motion, std::size_t index, double placed) -> std::optional<double> {
-    const Rows& rows = reader.rows();
-    const std::span<const rhino_scalar> spans = slice(rows.scalars, motion.spans);
-    const auto ranged = [&] {
-        const rhino_component& component = rows.components[motion.components.first + index];
-        const ON_Interval reach{evaluate(reader, spans[2U * index]), evaluate(reader, spans[(2U * index) + 1U])};
-        return std::isnormal(reach.Length()) ? scale_of(component).bounded().value_at(reach.NormalizedParameterAt(placed)) : std::nullopt;
-    };
-    const auto valid = [](double value) static { return ON_IsValid(value) ? std::optional{value} : std::nullopt; };
-    return !ON_IsValid(placed) ? std::nullopt : spans.empty() ? std::optional{placed} : ranged().and_then(valid);
-}
-
 auto invert(const Reader& reader,
     const Drag& drag,
     const Sample& sample,
@@ -537,9 +530,9 @@ auto Motion_start::at(const Reader& reader, const rhino_motion& motion, std::spa
     };
 }
 
-namespace {
-
 // --- [SNAPS]
+
+namespace {
 
 auto carries(const rhino_motion& motion, const rhino_ruler& ruler, std::uint32_t component) -> bool {
     return motion.kind == rhino_motion_kind_along && motion.rail == ruler.rail && contains(motion.components, component);
@@ -675,9 +668,9 @@ auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t
     return row.landmarks.count != 0U || rest.has_value() || !drag.candidates.empty() ? nearest() : std::nullopt;
 }
 
-namespace {
-
 // --- [STEPS]
+
+namespace {
 
 auto measured_rulers(const Reader& reader, std::uint32_t component) {
     return rulers_of(reader.rows(), reader.part(), component)

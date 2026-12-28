@@ -88,4 +88,4 @@ def document(stack: PlacedStack, config: PyOpenColorIO.Config, view: DisplayView
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["document"]
+__all__ = ()

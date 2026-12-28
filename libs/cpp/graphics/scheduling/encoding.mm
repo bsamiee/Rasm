@@ -38,6 +38,18 @@ constexpr bool same_number = std::to_underlying(Stated) == std::to_underlying(Na
 static_assert(same_number<scheduling_primitive_point, MTLPrimitiveTypePoint> && same_number<scheduling_primitive_line, MTLPrimitiveTypeLine>);
 static_assert(same_number<scheduling_primitive_line_strip, MTLPrimitiveTypeLineStrip> && same_number<scheduling_primitive_triangle, MTLPrimitiveTypeTriangle>);
 static_assert(same_number<scheduling_primitive_triangle_strip, MTLPrimitiveTypeTriangleStrip>);
+static_assert(same_number<scheduling_format_any, MTLPixelFormatInvalid> && same_number<scheduling_format_r8_unorm, MTLPixelFormatR8Unorm>);
+static_assert(same_number<scheduling_format_r16_unorm, MTLPixelFormatR16Unorm> && same_number<scheduling_format_r16_uint, MTLPixelFormatR16Uint>);
+static_assert(same_number<scheduling_format_r16_float, MTLPixelFormatR16Float> && same_number<scheduling_format_r32_uint, MTLPixelFormatR32Uint>);
+static_assert(same_number<scheduling_format_r32_float, MTLPixelFormatR32Float> && same_number<scheduling_format_rg16_float, MTLPixelFormatRG16Float>);
+static_assert(same_number<scheduling_format_rgba8_unorm, MTLPixelFormatRGBA8Unorm> && same_number<scheduling_format_rg11b10_float, MTLPixelFormatRG11B10Float>);
+static_assert(same_number<scheduling_format_rg32_uint, MTLPixelFormatRG32Uint> && same_number<scheduling_format_rg32_float, MTLPixelFormatRG32Float>);
+static_assert(same_number<scheduling_format_rgba16_unorm, MTLPixelFormatRGBA16Unorm> && same_number<scheduling_format_rgba16_float, MTLPixelFormatRGBA16Float>);
+static_assert(same_number<scheduling_format_rgba32_uint, MTLPixelFormatRGBA32Uint> && same_number<scheduling_format_rgba32_float, MTLPixelFormatRGBA32Float>);
+static_assert(same_number<scheduling_format_depth32_float, MTLPixelFormatDepth32Float>);
+static_assert(same_number<scheduling_constant_type_float, MTLDataTypeFloat> && same_number<scheduling_constant_type_int, MTLDataTypeInt>);
+static_assert(same_number<scheduling_constant_type_uint, MTLDataTypeUInt> && same_number<scheduling_constant_type_bool, MTLDataTypeBool>);
+static_assert(same_number<scheduling_comparison_less, MTLCompareFunctionLess> && same_number<scheduling_comparison_always, MTLCompareFunctionAlways>);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,6 +66,11 @@ struct Transfer {
 struct Bound_stage {
     std::span<const id<MTLTexture> _Nullable> textures;
     std::span<const Argument> arguments;
+};
+
+struct Launch {
+    simd_ulong3 group;
+    simd_ulong3 extent;
 };
 
 struct Groups {
@@ -83,15 +100,26 @@ auto storage_of(id<MTLAllocation> resource, bool written, std::size_t step) -> S
         .root = root,
         .placement = heap != nil && heap.type == MTLHeapTypePlacement ? NSMakeRange(placed.heapOffset, placed.allocatedSize) : NSRange{},
         .mapped = buffer != nil && buffer.storageMode == MTLStorageModeShared ? NSMakeRange(std::bit_cast<std::uintptr_t>(buffer.contents), buffer.length) : NSRange{},
+        .step = step,
         .surface = surface.surfaceID,
-        .written = written,
-        .step = step
+        .written = written
     };
 }
 
 auto read_only(id<MTLAllocation> resource) -> Access { return {.resource = resource, .written = false}; }
 
 auto overwritten(id<MTLAllocation> resource) -> Access { return {.resource = resource, .written = true}; }
+
+auto visibility_after(Conflict conflict) -> std::optional<MTL4VisibilityOptions> {
+    switch (conflict) {
+    case Conflict::none:
+        return std::nullopt;
+    case Conflict::shared:
+        return MTL4VisibilityOptionDevice;
+    case Conflict::aliased:
+        return every_write;
+    }
+}
 
 auto accesses_of(const Bound_stage& stage, const Slots& slots) -> std::vector<Access> {
     std::vector<Access> accesses{};
@@ -112,7 +140,7 @@ auto accesses_of(const Pass& pass, const Slots& slots) -> std::vector<Access> {
     auto accesses = accesses_of(Bound_stage{.textures = pass.textures, .arguments = pass.arguments}, slots);
     accesses.append_range(pass.reached | std::views::transform(read_only));
     accesses.append_range(pass.written | std::views::transform(overwritten));
-    accesses.append_range(pass.counted | std::views::transform([](const Counted_grid& counted) static { return read_only(counted.arguments.buffer); }));
+    accesses.append_range(pass.counted | std::views::transform([](const Range& counted) static { return read_only(counted.buffer); }));
     return accesses;
 }
 
@@ -126,17 +154,12 @@ auto bindings_of(const Draw& draw, std::size_t stage) -> Bound_stage {
 
 auto stages_of(const Draw& draw) { return std::views::indices(draw.stages.size() + 1U); }
 
-auto bound_by(const Drawing& drawing) -> std::vector<Access> {
+auto accesses_of(const Drawing& drawing) -> std::vector<Access> {
     std::vector<Access> accesses{};
     std::ranges::for_each(drawing.draws, [&](const Draw& draw) {
         accesses.append_range(accesses_of(draw.pass, {}));
         std::ranges::for_each(stages_of(draw) | std::views::drop(1), [&](std::size_t stage) { accesses.append_range(accesses_of(bindings_of(draw, stage), {})); });
     });
-    return accesses;
-}
-
-auto accesses_of(const Drawing& drawing) -> std::vector<Access> {
-    auto accesses = bound_by(drawing);
     std::ranges::for_each(std::views::concat(drawing.colors, drawing.depth), [&](const Target& target) { accesses.append_range(filled(target.texture) | std::views::transform(overwritten)); });
     return accesses;
 }
@@ -172,10 +195,7 @@ auto group_memory(const Pass& pass) -> std::vector<Group_memory> {
 
 auto nonempty(const Pass& pass) -> bool { return pass.counted || simd_all(grid_dimensions(pass.grid) > 0U); }
 
-auto extent_of(const Pass& pass) -> simd_ulong3 {
-    const auto stated = grid_dimensions(pass.grid);
-    return pass.counted ? simd_max(stated, simd_ulong3{1U, 1U, 1U}) : stated;
-}
+auto counts_groups(const Pass& pass) -> bool { return pass.unit != scheduling_unit_threads; }
 
 auto dispatch_work(id<MTLComputePipelineState> state, simd_ulong3 group, simd_ulong3 extent, double weight) -> double {
     const auto threads = dispatch_threads(state, group, extent);
@@ -197,21 +217,24 @@ auto divisible_axes(const Pass& pass, const Pipeline& pipeline) -> simd_ulong3 {
     return {axes & 1U, (axes >> 1U) & 1U, (axes >> 2U) & 1U};
 }
 
-auto threadgroup_size(const Pass& pass, const Pipeline& pipeline) -> std::expected<simd_ulong3, Failure> {
+auto launch_of(const Pass& pass, const Pipeline& pipeline, id<MTLComputePipelineState> state) -> std::expected<Launch, Failure> {
     constexpr auto square = 8UZ;
     constexpr auto cube = 4UZ;
-    const id<MTLComputePipelineState> state = pipeline.state();
     const auto most = state.maxTotalThreadsPerThreadgroup;
     const auto lanes = state.threadExecutionWidth;
     const auto stated = grid_dimensions(state.requiredThreadsPerThreadgroup);
     const bool fixed = simd_all(stated > 0U);
     const simd_ulong3 solid{square, std::clamp(most / square, 1UZ, square), std::clamp(most / (square * square), 1UZ, cube)};
     const simd_ulong3 flat{lanes, pass.grid.height > 1U ? std::clamp(most / lanes, 1UZ, square) : 1U, 1U};
-    const auto natural = pass.grid.depth > 1U ? solid : flat;
-    const auto wanted = pass.group.transform(grid_dimensions).value_or(fixed ? stated : natural);
+    const simd_ulong3 one{1U, 1U, 1U};
+    const auto group = pass.group.transform(grid_dimensions);
+    const auto for_threads = [&] { return group.value_or(fixed ? stated : pass.grid.depth > 1U ? solid : flat); };
+    const auto for_groups = [&] { return pass.unit == scheduling_unit_simdgroups ? simd_ulong3{lanes, 1U, 1U} : fixed ? stated : group.value_or(simd_ulong3{most, 1U, 1U}); };
+    const auto wanted = counts_groups(pass) ? for_groups() : for_threads();
     const bool allowed =
         simd_all(wanted > 0U) && simd_all(wanted <= grid_dimensions(state.device.maxThreadsPerThreadgroup)) && wanted.x <= most / wanted.y / wanted.z && (!fixed || simd_equal(wanted, stated));
-    const auto extent = extent_of(pass);
+    const simd_ulong3 counted = grid_dimensions(pass.grid) * (counts_groups(pass) ? wanted : one);
+    const auto extent = pass.counted ? simd_max(counted, one) : counted;
     const auto origin = grid_dimensions(pass.origin);
     const auto biggest = std::numeric_limits<std::uint32_t>::max();
     const bool fits = simd_all(extent <= biggest) && simd_all(origin <= biggest) && simd_all(extent - 1U <= biggest - origin);
@@ -230,7 +253,7 @@ auto threadgroup_size(const Pass& pass, const Pipeline& pipeline) -> std::expect
                      {.holds = allowed && pass.weight >= 0.0 && std::isfinite(dispatch_work(state, wanted, extent, pass.weight)), .reason = "requires a finite nonnegative workload"}})
         .transform_error(
             [&](const Failure& cause) { return Failure{.cause = cause.cause, .message = std::format("'{}' in groups of {} {}", pass.kernel.name, format_dimensions(wanted), cause.message)}; })
-        .transform([&] { return wanted; });
+        .transform([&] { return Launch{.group = wanted, .extent = extent}; });
 }
 
 // --- [TRANSFERS]
@@ -347,7 +370,10 @@ auto extent_of(const Drawing& drawing) -> simd_ulong3 {
 }
 
 auto has_structures(const Draw& draw, std::size_t stage) -> bool {
-    return std::ranges::any_of(bindings_of(draw, stage).arguments, [](const Argument& argument) static { return std::holds_alternative<id<MTLAccelerationStructure>>(argument.value); });
+    return std::ranges::any_of(bindings_of(draw, stage).arguments, [](const Argument& argument) static {
+        return argument.value.visit<bool>(
+            data::outcomes::Overloaded{[](id<MTLAccelerationStructure>) static { return true; }, [](const data::outcomes::One_of<Range, std::vector<std::byte>> auto&) static { return false; }});
+    });
 }
 
 auto groups_of(const Draw& draw, id<MTLRenderPipelineState> state) -> Groups {
@@ -387,8 +413,8 @@ auto open(Latest& model) -> std::expected<void, Failure> {
     return model.encoder != nil ? std::expected<void, Failure>{} : failure(Cause::out_of_memory, "command memory ran out");
 }
 
-auto close(Latest& model) -> void {
-    [model.encoder barrierAfterStages:MTLStageAll beforeQueueStages:MTLStageAll visibilityOptions:every_write];
+auto close(Latest& model, bool holds) -> void {
+    [holds ? model.encoder : nil barrierAfterStages:MTLStageAll beforeQueueStages:MTLStageAll visibilityOptions:every_write];
     const id<MTL4ComputeCommandEncoder> ended = std::exchange(model.encoder, nil);
     [model.commands != nil ? ended : nil endEncoding];
 }
@@ -399,6 +425,11 @@ auto dispatches(const Earlier& model) -> id<MTLComputeCommandEncoder> _Nullable 
 
 auto copies(const Earlier& model) -> id<MTLBlitCommandEncoder> _Nullable {
     return [model.encoder conformsToProtocol:@protocol(MTLBlitCommandEncoder)] ? static_cast<id<MTLBlitCommandEncoder>>(model.encoder) : nil;
+}
+
+auto into_latest(Command_slot& frame, std::invocable<Latest&> auto encode) -> std::expected<void, Failure> {
+    return frame.into.visit<std::expected<void, Failure>>(
+        data::outcomes::Overloaded{std::move(encode), [](Earlier&) static { return failure(Cause::unsupported, "a step that encodes commands itself needs those of Metal 4"); }});
 }
 
 auto close(const Command_slot& frame, Earlier& model) -> void {
@@ -451,7 +482,7 @@ auto leave(Command_slot& frame, Latest& model, std::span<const Storage> accesses
     const auto fences = filled(fence);
     frame.order(accesses);
     std::ranges::for_each(fences, [&](id<MTLFence> held) { [model.encoder updateFence:held afterEncoderStages:MTLStageAll]; });
-    close(model);
+    close(model, true);
     return std::invoke(std::move(operation)).and_then([&] { return open(model); }).transform([&] {
         std::ranges::for_each(fences, [&](id<MTLFence> held) { [model.encoder waitForFence:held beforeEncoderStages:MTLStageAll]; });
     });
@@ -481,34 +512,29 @@ struct Kernel_slots {
 
 struct Draw_slots {
     id<MTLRenderCommandEncoder> encoder;
-    scheduling_stage stage;
-    bool mesh;
+    MTLRenderStages stage{MTLRenderStageFragment};
 
     auto image(std::size_t slot, id<MTLTexture> _Nullable held) const -> void {
-        switch (stage) {
-        case scheduling_stage_main:
-            return [encoder setFragmentTexture:held atIndex:slot];
-        case scheduling_stage_vertex:
-            return mesh ? [encoder setMeshTexture:held atIndex:slot] : [encoder setVertexTexture:held atIndex:slot];
-        case scheduling_stage_object:
-            return [encoder setObjectTexture:held atIndex:slot];
-        }
+        [at(MTLRenderStageFragment) setFragmentTexture:held atIndex:slot];
+        [at(MTLRenderStageVertex) setVertexTexture:held atIndex:slot];
+        [at(MTLRenderStageMesh) setMeshTexture:held atIndex:slot];
+        [at(MTLRenderStageObject) setObjectTexture:held atIndex:slot];
     }
 
     auto memory(std::size_t slot, id<MTLBuffer> _Nullable held, std::size_t offset) const -> void {
-        switch (stage) {
-        case scheduling_stage_main:
-            return [encoder setFragmentBuffer:held offset:offset atIndex:slot];
-        case scheduling_stage_vertex:
-            return mesh ? [encoder setMeshBuffer:held offset:offset atIndex:slot] : [encoder setVertexBuffer:held offset:offset atIndex:slot];
-        case scheduling_stage_object:
-            return [encoder setObjectBuffer:held offset:offset atIndex:slot];
-        }
+        [at(MTLRenderStageFragment) setFragmentBuffer:held offset:offset atIndex:slot];
+        [at(MTLRenderStageVertex) setVertexBuffer:held offset:offset atIndex:slot];
+        [at(MTLRenderStageMesh) setMeshBuffer:held offset:offset atIndex:slot];
+        [at(MTLRenderStageObject) setObjectBuffer:held offset:offset atIndex:slot];
     }
 
     auto structure(std::size_t slot, id<MTLAccelerationStructure> held) const -> void {
-        stage == scheduling_stage_vertex ? [encoder setVertexAccelerationStructure:held atBufferIndex:slot] : [encoder setFragmentAccelerationStructure:held atBufferIndex:slot];
+        [at(MTLRenderStageFragment) setFragmentAccelerationStructure:held atBufferIndex:slot];
+        [at(MTLRenderStageVertex) setVertexAccelerationStructure:held atBufferIndex:slot];
     }
+
+private:
+    auto at(MTLRenderStages wanted) const -> id<MTLRenderCommandEncoder> _Nullable { return stage == wanted ? encoder : nil; }
 };
 
 auto stored(Command_slot& frame, std::span<const std::byte> contents) -> std::expected<Range, Failure> {
@@ -580,11 +606,11 @@ auto moved(Command_slot& frame, const Transfer& transfer, std::span<const Storag
     });
 }
 
-auto dispatched(Command_slot& frame, const Pass& pass, const Pipeline& pipeline, simd_ulong3 group, std::span<const Storage> accesses, simd_ulong3 first, simd_ulong3 part)
+auto dispatched(
+    Command_slot& frame, const Pass& pass, const Pipeline& pipeline, id<MTLComputePipelineState> state, simd_ulong3 group, std::span<const Storage> accesses, simd_ulong3 first, simd_ulong3 part)
     -> std::expected<void, Failure> {
-    const id<MTLComputePipelineState> state = pipeline.state();
     const auto size = metal_size(group);
-    const auto written = [&](auto encoder, const auto& into, std::invocable auto open, std::invocable<const Counted_grid&> auto count) {
+    const auto written = [&](auto encoder, const auto& into, std::invocable auto open, std::invocable<const Range&> auto count) {
         return bind(frame, into, pipeline.slots(scheduling_stage_main), {.textures = pass.textures, .arguments = pass.arguments}, first.x, part.x)
             .and_then([&] { return stored(frame, bytes(simd_uint(first))); })
             .transform([&](const Range& origin) {
@@ -605,9 +631,9 @@ auto dispatched(Command_slot& frame, const Pass& pass, const Pipeline& pipeline,
                 encoder,
                 Table{table},
                 [&] { [encoder setArgumentTable:table]; },
-                [&](const Counted_grid& counted) {
-                    const auto address = counted.arguments.buffer.gpuAddress + counted.arguments.offset;
-                    counted.groups ? [encoder dispatchThreadgroupsWithIndirectBuffer:address threadsPerThreadgroup:size] : [encoder dispatchThreadsWithIndirectBuffer:address];
+                [&](const Range& counted) {
+                    const auto address = counted.buffer.gpuAddress + counted.offset;
+                    counts_groups(pass) ? [encoder dispatchThreadgroupsWithIndirectBuffer:address threadsPerThreadgroup:size] : [encoder dispatchThreadsWithIndirectBuffer:address];
                 });
         },
         [&](Earlier& model) {
@@ -619,9 +645,7 @@ auto dispatched(Command_slot& frame, const Pass& pass, const Pipeline& pipeline,
                     encoder,
                     Kernel_slots{encoder},
                     [&] { reach(pass, use); },
-                    [&](const Counted_grid& counted) {
-                        [encoder dispatchThreadgroupsWithIndirectBuffer:counted.arguments.buffer indirectBufferOffset:counted.arguments.offset threadsPerThreadgroup:size];
-                    });
+                    [&](const Range& counted) { [encoder dispatchThreadgroupsWithIndirectBuffer:counted.buffer indirectBufferOffset:counted.offset threadsPerThreadgroup:size]; });
             });
         }
     });
@@ -637,8 +661,8 @@ auto attach(MTLRenderPassAttachmentDescriptor* into, const Target& target) -> vo
     into.storeAction = MTLStoreActionStore;
 }
 
-template <typename Descriptor>
-auto attached(Descriptor* pass, const Drawing& drawing) -> Descriptor* {
+template <std::convertible_to<id> Descriptor>
+auto attached(Descriptor pass, const Drawing& drawing) -> Descriptor {
     std::ranges::for_each(std::views::enumerate(drawing.colors), [&](const auto& row) {
         const auto& [index, target] = row;
         MTLRenderPassColorAttachmentDescriptor* const color = pass.colorAttachments[static_cast<NSUInteger>(index)];
@@ -658,8 +682,8 @@ auto drawn(Command_slot& frame, const Pipelines& pipelines, const Drawing& drawi
     const auto written = [&](auto encoder, bool own, auto slots, std::invocable<const Draw&> auto open, std::invocable<const Draw&, const Groups&, const Range&> auto count) {
         const simd_ulong3 first = (whole - part) / 2U;
         const auto size = simd_double(whole);
-        const auto clip = own ? std::optional{MTLScissorRect{.x = first.x, .y = first.y, .width = part.x, .height = part.y}} : std::nullopt;
-        std::ranges::for_each(clip, [&](MTLScissorRect sides) { [encoder setScissorRect:sides]; });
+        const MTLScissorRect clip{.x = first.x, .y = first.y, .width = part.x, .height = part.y};
+        std::ranges::for_each(std::views::repeat(clip, own ? 1 : 0), [&](MTLScissorRect sides) { [encoder setScissorRect:sides]; });
         [encoder setViewport:MTLViewport{.originX = 0.0, .originY = 0.0, .width = size.x, .height = size.y, .znear = 0.0, .zfar = 1.0}];
         [encoder setCullMode:MTLCullModeNone];
         [encoder setTriangleFillMode:MTLTriangleFillModeFill];
@@ -673,7 +697,7 @@ auto drawn(Command_slot& frame, const Pipelines& pipelines, const Drawing& drawi
                               : [encoder drawPrimitives:primitive vertexStart:pass.origin.width vertexCount:pass.grid.width instanceCount:pass.grid.height baseInstance:pass.origin.height];
             };
             return data::outcomes::each(stages_of(draw), bound).transform([&] {
-                const auto& raster = pipeline.raster();
+                const auto& raster = *pipeline.raster();
                 const auto groups = groups_of(draw, raster.pipeline);
                 frame.retain(raster.pipeline);
                 frame.drawn.push_back(pipeline);
@@ -681,15 +705,17 @@ auto drawn(Command_slot& frame, const Pipelines& pipelines, const Drawing& drawi
                 [encoder setRenderPipelineState:raster.pipeline];
                 [encoder setDepthStencilState:raster.depth];
                 std::ranges::for_each(group_memory(pass), [&](const Group_memory& memory) { [encoder setObjectThreadgroupMemoryLength:memory.bytes atIndex:memory.slot]; });
-                pass.counted ? std::invoke(count, draw, groups, pass.counted->arguments) : launch(groups);
+                pass.counted ? std::invoke(count, draw, groups, *pass.counted) : launch(groups);
             });
         });
+    };
+    const auto render_stage = [](const Draw& draw, std::size_t stage) static {
+        return std::array{MTLRenderStageFragment, is_mesh(draw) ? MTLRenderStageMesh : MTLRenderStageVertex, MTLRenderStageObject}[stage];
     };
     const auto latest = [&](id<MTL4RenderCommandEncoder> encoder, bool own) {
         const auto slots = [&](const Draw&, std::size_t stage) { return Table{frame.tables[stage]}; };
         const auto open = [&](const Draw& draw) {
-            const std::array stages{MTLRenderStageFragment, is_mesh(draw) ? MTLRenderStageMesh : MTLRenderStageVertex, MTLRenderStageObject};
-            std::ranges::for_each(stages_of(draw), [&](std::size_t stage) { [encoder setArgumentTable:frame.tables[stage] atStages:stages[stage]]; });
+            std::ranges::for_each(stages_of(draw), [&](std::size_t stage) { [encoder setArgumentTable:frame.tables[stage] atStages:render_stage(draw, stage)]; });
         };
         const auto count = [&](const Draw& draw, const Groups& groups, const Range& counted) {
             const auto address = counted.buffer.gpuAddress + counted.offset;
@@ -699,7 +725,7 @@ auto drawn(Command_slot& frame, const Pipelines& pipelines, const Drawing& drawi
         return written(encoder, own, slots, open, count);
     };
     const auto earlier = [&](id<MTLRenderCommandEncoder> encoder, bool own) {
-        const auto slots = [&](const Draw& draw, std::size_t stage) { return Draw_slots{.encoder = encoder, .stage = static_cast<scheduling_stage>(stage), .mesh = is_mesh(draw)}; };
+        const auto slots = [&](const Draw& draw, std::size_t stage) { return Draw_slots{.encoder = encoder, .stage = render_stage(draw, stage)}; };
         const auto open = [&](const Draw& draw) {
             const auto stages = is_mesh(draw) ? MTLRenderStageObject | MTLRenderStageMesh | MTLRenderStageFragment : MTLRenderStageVertex | MTLRenderStageFragment;
             reach(draw.pass, [&](id<MTLAllocation> held, MTLResourceUsage usage) {
@@ -767,7 +793,7 @@ auto timing_of(const Pipelines& pipelines, const Drawing& drawing) -> std::optio
     const auto found = drawing.draws | std::views::transform([&](const Draw& draw) { return pipelines.known(draw.pass.kernel); }) | std::ranges::to<std::vector>();
     const auto together = [&] {
         const auto states = found | std::views::transform([](const std::optional<const Pipeline&>& pipeline) static {
-            return std::uint64_t{std::bit_cast<std::uintptr_t>((__bridge const void*)pipeline->raster().pipeline)};
+            return std::uint64_t{std::bit_cast<std::uintptr_t>((__bridge const void*)pipeline->raster()->pipeline)};
         }) | std::ranges::to<std::set>();
         return found.front()->timing(std::ranges::fold_left(states, Digest{}, [](Digest held, std::uint64_t state) static { return held.add(state); }).value());
     };
@@ -781,11 +807,11 @@ auto awaited() -> Work { return {.timing = std::make_shared<Timing>(), .tried = 
 // --- [LENDING]
 
 template <typename... Kinds>
-constexpr auto takes = [](const Step& step) static { return (std::holds_alternative<Kinds>(step) || ...); };
+constexpr auto takes = [](const Step& step) static { return step.visit<bool>([]<typename Kind>(const Kind&) static { return data::outcomes::One_of<Kind, Kinds...>; }); };
 
 auto earlier_takes(const Step& step) -> bool {
     return step.visit<bool>(data::outcomes::Overloaded{
-        [](const Pass& pass) static { return !pass.counted || pass.counted->groups; },
+        [](const Pass& pass) static { return !pass.counted || counts_groups(pass); },
         [](const Drawing& drawing) static {
             return std::ranges::none_of(
                 drawing.draws, [](const Draw& draw) static { return has_structures(draw, scheduling_stage_object) || (is_mesh(draw) && has_structures(draw, scheduling_stage_vertex)); });
@@ -846,13 +872,6 @@ auto storages(std::span<const Access> accesses, std::size_t step) -> std::vector
     return accesses | std::views::transform([step](const Access& access) { return storage_of(access.resource, access.written, step); }) | std::ranges::to<std::vector>();
 }
 
-auto Drawing::continues(const Drawing& later) const -> bool {
-    constexpr auto same = [](const Target& held, const Target& next) static { return held.texture == next.texture && held.level == next.level && held.plane == next.plane && !next.cleared; };
-    const auto before = accesses_of(*this);
-    const auto meets = [&](const Access& next) { return std::ranges::any_of(before, [&](const Access& held) { return (held.written || next.written) && aliases(held.resource, next.resource); }); };
-    return std::ranges::equal(colors, later.colors, same) && std::ranges::equal(depth, later.depth, same) && std::ranges::none_of(bound_by(later), meets);
-}
-
 // --- [COMMAND_SLOTS] -------------------------------------------------------------------
 
 auto Command_slot::open(id<MTLDevice> device) -> std::expected<std::unique_ptr<Command_slot>, Failure> {
@@ -861,18 +880,23 @@ auto Command_slot::open(id<MTLDevice> device) -> std::expected<std::unique_ptr<C
     slots.maxTextureBindCount = texture_slots;
     slots.initializeBindings = YES;
     NSError* error = nil;
+    const id<MTL4CommandAllocator> allocator = [device newCommandAllocator];
+    const id<MTL4CommandBuffer> commands = [device newCommandBuffer];
     const id<MTLResidencySet> resident = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&error];
     const id<MTLBuffer> constants = [device newBufferWithLength:constant_bytes options:MTLResourceStorageModeShared];
-    const auto opened = [&](std::size_t) { return required<id<MTL4ArgumentTable>>([device newArgumentTableWithDescriptor:slots error:&error], error, "command memory ran out", Cause::out_of_memory); };
-    return (resident != nil && constants != nil ? std::expected<void, Failure>{} : failure(error, "command memory ran out", Cause::out_of_memory))
+    const auto opened = [&](std::size_t) {
+        const id<MTL4ArgumentTable> table = [device newArgumentTableWithDescriptor:slots error:&error];
+        return required<id<MTL4ArgumentTable>>(table, error, "command memory ran out", Cause::out_of_memory);
+    };
+    return (allocator != nil && commands != nil && resident != nil && constants != nil ? std::expected<void, Failure>{} : failure(error, "command memory ran out", Cause::out_of_memory))
         .and_then([&] { return data::outcomes::traverse(std::views::indices(std::tuple_size_v<decltype(tables)>), opened); })
         .transform([&](const std::vector<id<MTL4ArgumentTable>>& made) {
-            return std::make_unique<Command_slot>(Command_slot{.resident = resident, .tables = {made[0], made[1], made[2]}, .constants = constants});
+            return std::make_unique<Command_slot>(Command_slot{.allocator = allocator, .commands = commands, .resident = resident, .tables = {made[0], made[1], made[2]}, .constants = constants});
         });
 }
 
-auto Command_slot::begin(Commands commands) -> std::expected<void, Failure> {
-    into = std::move(commands);
+auto Command_slot::begin(Commands given) -> std::expected<void, Failure> {
+    into = std::move(given);
     constant_offset = 0U;
     retain(constants);
     return into.visit<std::expected<void, Failure>>(data::outcomes::Overloaded{
@@ -889,13 +913,13 @@ auto Command_slot::begin(Commands commands) -> std::expected<void, Failure> {
     });
 }
 
-auto Command_slot::end() -> void {
+auto Command_slot::end(bool holds) -> void {
     into.visit(data::outcomes::Overloaded{
         [&](Latest& model) {
             const id<MTL4CommandBuffer> buffer = model.commands != nil ? model.commands : model.pass != nil ? model.pass.commandBuffer : model.encoder.commandBuffer;
             [model.encoder barrierAfterEncoderStages:MTLStageAll beforeEncoderStages:MTLStageAll visibilityOptions:every_write];
             stamp(*this, model, 1U);
-            close(model);
+            close(model, holds);
             [resident commit];
             [buffer useResidencySet:resident];
         },
@@ -907,7 +931,7 @@ auto Command_slot::end() -> void {
 }
 
 auto Command_slot::retire() -> void {
-    into.visit(data::outcomes::Overloaded{[](Latest& model) static { close(model); }, [&](Earlier& model) { close(*this, model); }});
+    into.visit(data::outcomes::Overloaded{[](Latest& model) static { close(model, false); }, [&](Earlier& model) { close(*this, model); }});
     into = Commands{};
     [resident removeAllAllocations];
     [resident commit];
@@ -924,14 +948,13 @@ auto Command_slot::clear() -> void {
     span.reset();
 }
 
-auto Command_slot::retain(id<MTLAllocation> allocation) -> void {
+auto Command_slot::retain(id<MTLAllocation> allocation) const -> void {
     [resident addAllocation:allocation];
     [resources addObject:allocation];
 }
 
 auto Command_slot::order(std::span<const Storage> accesses) -> void {
-    const auto conflict = history.follow(accesses);
-    const auto needed = conflict == Conflict::aliased ? std::optional{every_write} : conflict == Conflict::shared ? std::optional<MTL4VisibilityOptions>{MTL4VisibilityOptionDevice} : std::nullopt;
+    const auto needed = visibility_after(history.follow(accesses));
     const auto wait = [&](MTL4VisibilityOptions visible) {
         into.visit(data::outcomes::Overloaded{
             [&](Latest& model) { [model.encoder barrierAfterEncoderStages:work_stages beforeEncoderStages:work_stages visibilityOptions:visible]; },
@@ -969,49 +992,57 @@ auto Work::priced() const -> double {
     return known(cost) ? scheduling_cost_estimate(cost, whole) : std::fmax(whole, 1.0) * unmeasured_seconds;
 }
 
-auto demand(std::span<const Work> works) -> Demand {
-    Residents together{};
-    return std::ranges::fold_left(works, Demand{}, [&](const Demand& held, const Work& work) {
-        Residents own{};
-        std::ranges::for_each(storages(work.touched), [&](const Storage& storage) {
-            own.add(storage);
-            together.add(storage);
-        });
+auto time_of(std::span<const Work> works) -> Demand {
+    return std::ranges::fold_left(works, Demand{}, [](const Demand& held, const Work& work) static {
         const auto cost = cost_of(work);
         const auto expected = [&](simd_ulong3 part) { return known(cost) ? scheduling_cost_estimate(cost, work.amount(part)) : 0.0; };
         return Demand{
             .seconds = held.seconds + expected(work.extent),
             .indivisible = std::fmax(held.indivisible, expected(simd_min(work.extent, work.grain))),
-            .unmeasured = held.unmeasured + (work.tried && !known(cost) ? 1U : 0U),
-            .together = together.bytes,
-            .largest = std::max(held.largest, own.bytes)
+            .unmeasured = held.unmeasured + (work.tried && !known(cost) ? 1U : 0U)
         };
     });
+}
+
+auto demand(std::span<const Work> works) -> Demand {
+    Residents together{};
+    auto needed = time_of(works);
+    std::ranges::for_each(works, [&](const Work& work) {
+        const auto accesses = storages(work.touched);
+        std::ranges::for_each(accesses, [&](const Storage& storage) { together.add(storage); });
+        needed.largest = std::max(needed.largest, Residents{}.with(accesses));
+    });
+    needed.together = together.bytes;
+    return needed;
 }
 
 auto Demand::fits(scheduling_pace pace) const -> bool { return unmeasured == 0U && seconds <= std::fmax(static_cast<double>(scheduling_pace_resolve(pace).command), indivisible); }
 
 auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>&, const Pass& pass) -> std::expected<Work, Failure> {
-    const auto compiled = [&](const Pipeline& pipeline) {
-        return threadgroup_size(pass, pipeline).transform([&](simd_ulong3 group) {
-            const id<MTLComputePipelineState> state = pipeline.state();
-            const auto extent = extent_of(pass);
+    const auto priced = [&](const Pipeline& pipeline, id<MTLComputePipelineState> state) {
+        return launch_of(pass, pipeline, state).transform([&](const Launch& launch) {
+            const auto [group, extent] = launch;
             const auto axes = divisible_axes(pass, pipeline);
             const auto along = [&](simd_ulong3 sides) -> simd_ulong3 { return sides * axes + extent * (1U - axes); };
-            const bool chosen = pass.group || pipeline.slots(scheduling_stage_main).scratch || simd_all(grid_dimensions(state.requiredThreadsPerThreadgroup) > 0U);
+            const bool chosen = pass.group || counts_groups(pass) || pipeline.slots(scheduling_stage_main).scratch || simd_all(grid_dimensions(state.requiredThreadsPerThreadgroup) > 0U);
             return Work{
                 .extent = extent,
                 .grain = along(group),
                 .finest = along(chosen ? group : simd_ulong3{state.threadExecutionWidth, 1U, 1U}),
-                .amount = [state, group, weight = pass.weight](simd_ulong3 part) { return dispatch_work(state, group, part, weight); },
+                .amount = [group, state, weight = pass.weight](simd_ulong3 part) { return dispatch_work(state, group, part, weight); },
                 .encode =
-                    [&pass, pipeline, group](Command_slot& frame, std::span<const Storage> accesses, simd_ulong3 first, simd_ulong3 part) {
-                        return dispatched(frame, pass, pipeline, group, accesses, grid_dimensions(pass.origin) + first, part);
+                    [group, pipeline, state, &pass](Command_slot& frame, std::span<const Storage> accesses, simd_ulong3 first, simd_ulong3 part) {
+                        return dispatched(frame, pass, pipeline, state, group, accesses, grid_dimensions(pass.origin) + first, part);
                     },
                 .touched = accesses_of(pass, pipeline.slots(scheduling_stage_main)),
                 .timing = pipeline.timing(pass.workload),
                 .tried = true
             };
+        });
+    };
+    const auto compiled = [&](const Pipeline& pipeline) {
+        return required<id<MTLComputePipelineState>>(pipeline.dispatched(), "a draw is no step by itself, and goes into a drawing", Cause::invalid).and_then([&](id<MTLComputePipelineState> state) {
+            return priced(pipeline, state);
         });
     };
     return nonempty(pass) ? pipelines.known(pass.kernel).transform(compiled).value_or(std::expected<Work, Failure>{awaited()}) : std::expected<Work, Failure>{};
@@ -1037,11 +1068,14 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfer
     const auto lent = [&](const Command& command) -> std::expected<Work, Failure> {
         return Work{
             .amount = [whole = static_cast<double>(command.bytes)](simd_ulong3) { return whole; },
-            .encode = [&command](Command_slot& frame, std::span<const Storage> accesses, simd_ulong3, simd_ulong3) -> std::expected<void, Failure> {
-                frame.order(accesses);
-                frame.encodings.emplace_back(std::bind_front(command.encode, std::get<Latest>(frame.into).encoder))();
-                return {};
-            },
+            .encode =
+                [&command](Command_slot& frame, std::span<const Storage> accesses, simd_ulong3, simd_ulong3) {
+                    return into_latest(frame, [&](Latest& model) -> std::expected<void, Failure> {
+                        frame.order(accesses);
+                        frame.encodings.emplace_back(std::bind_front(command.encode, model.encoder))();
+                        return {};
+                    });
+                },
             .touched = command.touched,
             .timing = command.bytes > 0U ? transfers : nullptr
         };
@@ -1050,10 +1084,11 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfer
         return Work{
             .encode =
                 [&framework](Command_slot& frame, std::span<const Storage> accesses, simd_ulong3, simd_ulong3) {
-                    auto& model = std::get<Latest>(frame.into);
-                    return leave(frame, model, accesses, framework.fence, [&] -> std::expected<void, Failure> {
-                        frame.encodings.emplace_back(std::bind_front(framework.encode, model.commands))();
-                        return {};
+                    return into_latest(frame, [&](Latest& model) {
+                        return leave(frame, model, accesses, framework.fence, [&] -> std::expected<void, Failure> {
+                            frame.encodings.emplace_back(std::bind_front(framework.encode, model.commands))();
+                            return {};
+                        });
                     });
                 },
             .touched = framework.touched
@@ -1099,12 +1134,24 @@ auto lent(id<NSObject> commands, std::span<const Step> steps) -> std::expected<C
     };
 
     const std::array lendings{
-        Lending{takes<Pass, Fill, Copy, Command, Framework, Drawing>, [&] { return Latest{.commands = static_cast<id<MTL4CommandBuffer>>(commands)}; }, @protocol(MTL4CommandBuffer), true},
-        Lending{takes<Pass, Fill, Copy, Command>, [&] { return Latest{.encoder = static_cast<id<MTL4ComputeCommandEncoder>>(commands)}; }, @protocol(MTL4ComputeCommandEncoder), true},
-        Lending{takes<Drawing>, [&] { return Latest{.pass = static_cast<id<MTL4RenderCommandEncoder>>(commands)}; }, @protocol(MTL4RenderCommandEncoder), true},
-        Lending{takes<Pass, Fill, Copy, Drawing>, [&] { return Earlier{.commands = static_cast<id<MTLCommandBuffer>>(commands)}; }, @protocol(MTLCommandBuffer), false},
-        Lending{takes<Pass>, [&] { return Earlier{.encoder = static_cast<id<MTLCommandEncoder>>(commands)}; }, @protocol(MTLComputeCommandEncoder), false},
-        Lending{takes<Drawing>, [&] { return Earlier{.encoder = static_cast<id<MTLCommandEncoder>>(commands)}; }, @protocol(MTLRenderCommandEncoder), false}
+        Lending{
+            .takes = takes<Pass, Fill, Copy, Command, Framework, Drawing>,
+            .enter = [&] { return Latest{.commands = static_cast<id<MTL4CommandBuffer>>(commands)}; },
+            .kind = @protocol(MTL4CommandBuffer),
+            .later = true
+        },
+        Lending{
+            .takes = takes<Pass, Fill, Copy, Command>,
+            .enter = [&] { return Latest{.encoder = static_cast<id<MTL4ComputeCommandEncoder>>(commands)}; },
+            .kind = @protocol(MTL4ComputeCommandEncoder),
+            .later = true
+        },
+        Lending{.takes = takes<Drawing>, .enter = [&] { return Latest{.pass = static_cast<id<MTL4RenderCommandEncoder>>(commands)}; }, .kind = @protocol(MTL4RenderCommandEncoder), .later = true},
+        Lending{
+            .takes = takes<Pass, Fill, Copy, Drawing>, .enter = [&] { return Earlier{.commands = static_cast<id<MTLCommandBuffer>>(commands)}; }, .kind = @protocol(MTLCommandBuffer), .later = false
+        },
+        Lending{.takes = takes<Pass>, .enter = [&] { return Earlier{.encoder = static_cast<id<MTLCommandEncoder>>(commands)}; }, .kind = @protocol(MTLComputeCommandEncoder), .later = false},
+        Lending{.takes = takes<Drawing>, .enter = [&] { return Earlier{.encoder = static_cast<id<MTLCommandEncoder>>(commands)}; }, .kind = @protocol(MTLRenderCommandEncoder), .later = false}
     };
     const auto* const found = std::ranges::find_if(lendings, [&](const Lending& lending) -> bool { return [commands conformsToProtocol:lending.kind]; });
     const bool known = found != lendings.end();
@@ -1129,7 +1176,7 @@ auto fitted(std::span<const Step> steps, const scheduling_attachments& pass, boo
         raster.earlier = earlier ? std::optional{std::array{static_cast<MTLPixelFormat>(pass.depth_format), static_cast<MTLPixelFormat>(pass.stencil_format)}} : std::nullopt;
     };
     return steps | std::views::transform([&](Step step) {
-        std::ranges::for_each(data::outcomes::borrowed(std::get_if<Drawing>(&step)), [&](Drawing& drawing) {
+        std::ranges::for_each(step.drawing(), [&](Drawing& drawing) {
             drawing.colors.clear();
             drawing.depth.reset();
             std::ranges::for_each(drawing.draws, refit);

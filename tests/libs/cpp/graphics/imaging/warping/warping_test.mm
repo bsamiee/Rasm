@@ -32,7 +32,7 @@ namespace imaging {
 
 struct Moved_plane {
     id<MTLTexture> picture;
-    Warp_content content{warp_content_color};
+    warp_content content{warp_content_color};
     float absent{};
     motion_field field{};
 };
@@ -61,16 +61,16 @@ constexpr auto chained = [](const std::vector<std::vector<std::byte>>& maps) sta
     return stepped(std::ranges::fold_left(maps, std::vector<std::byte>{}, [](const std::vector<std::byte>& held, const std::vector<std::byte>& map) static { return joined(held, stepped(map)); }));
 };
 
-constexpr auto map_of = [](Warp_map_code kind) static { return Warp_map{.kind = kind, .share = 1.0F, .across = warp_edge_open, .down = warp_edge_open, .fields = 0U}; };
+constexpr auto map_of = [](warp_map_code kind) static { return Warp_map{.kind = kind, .share = 1.0F, .across = warp_edge_open, .down = warp_edge_open, .fields = 0U}; };
 
-constexpr auto homography = [](std::array<packed_float4, 4> rows, Warp_edge edge = warp_edge_open) static {
+constexpr auto homography = [](std::array<packed_float4, 4> rows, warp_edge edge = warp_edge_open) static {
     auto map = map_of(warp_map_code_homography);
     map.across = edge;
     map.down = edge;
     return bytes_of(Warp_homography{.map = map, .matrix = {.rows = {rows[0], rows[1], rows[2], rows[3]}}});
 };
 
-constexpr auto shifted = [](float right, float down = 0.0F, Warp_edge edge = warp_edge_open) static { return homography({{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {right, down, 0, 1}}}, edge); };
+constexpr auto shifted = [](float right, float down = 0.0F, warp_edge edge = warp_edge_open) static { return homography({{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {right, down, 0, 1}}}, edge); };
 
 constexpr auto sampled = [](metal_wrap_mode_code wrap, std::uint32_t moments = 1U) static {
     return Warp_sampling{

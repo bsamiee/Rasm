@@ -11,7 +11,6 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -47,6 +46,8 @@ struct Library : std::enable_shared_from_this<Library> {
 
     auto device() const -> id<MTLDevice> { return queue->device(); }
 
+    auto room() const -> std::uint64_t { return queue->memory().room(0U); }
+
     auto longest_side() const -> std::uint32_t;
 
     auto accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value = MTLDataTypeFloat, MTLTextureType type = MTLTextureType2D) const -> bool;
@@ -57,7 +58,9 @@ struct Library : std::enable_shared_from_this<Library> {
 
     auto loss_of(std::string_view stage) const -> Material_loss;
 
-    auto remembers(std::string_view stage) const -> bool;
+    auto spanned_by(const Node& node) const -> float;
+
+    auto remembers(const Node& node) const -> bool;
 
 private:
     auto measured_loss(const std::string& stage) const -> Material_loss;
@@ -77,8 +80,7 @@ namespace graphics::materials {
 
 // --- [LIBRARIES]
 
-auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, const std::string& archives, std::uint64_t digest)
-    -> std::expected<std::unique_ptr<material_library>, scheduling::Failure>;
+auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, scheduling::Failure>;
 
 auto on_device(const material_library& library [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Library>, scheduling::Failure>;
 
@@ -91,8 +93,6 @@ auto texel_bytes(MTLPixelFormat format) -> std::size_t;
 auto file_at(const std::string& path) -> NSURL*;
 
 inline constexpr auto borrowed = [](void* _Nullable texture) static->id<MTLTexture> _Nullable { return (__bridge id<MTLTexture>)texture; };
-
-inline auto available(id<MTLDevice> device) -> std::uint64_t { return std::saturating_sub<std::uint64_t>(device.recommendedMaxWorkingSetSize, device.currentAllocatedSize); }
 
 inline auto independent(const std::ranges::random_access_range auto& outputs, const std::ranges::input_range auto&... inputs) -> bool {
     return std::ranges::all_of(std::views::enumerate(outputs), [&](const auto& entry) {
@@ -112,6 +112,7 @@ auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void;
 
 inline constexpr std::string_view weathering_stage = "material_weathering";
 inline constexpr std::string_view film_record = "material_film";
+inline constexpr std::string_view contribution_record = "material_contribution";
 
 inline auto lost_kernel(const std::string& stage) -> std::string { return stage + "_lost"; }
 

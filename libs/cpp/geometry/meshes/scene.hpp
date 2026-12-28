@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/shading/primitives.h"
 #include "scene.h"
 #include "topology.hpp"
@@ -191,29 +192,17 @@ auto boundary(Operation operation) noexcept -> mesh_status try {
 
 template <typename Item>
 auto elements(Item* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::optional<std::span<Item>> {
-#pragma clang unsafe_buffer_usage begin
-    return first != nullptr || count == 0UZ ? std::optional{std::span<Item>{first, count}} : std::nullopt;
-#pragma clang unsafe_buffer_usage end
+    return first != nullptr || count == 0UZ ? std::optional{data::outcomes::borrowed(first, count)} : std::nullopt;
 }
 
-template <typename Item>
-auto wanted(Item* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::span<Item> {
-    return *elements(first, first != nullptr ? count : 0UZ);
+template <typename Packed>
+auto lanes(Packed* _Nullable first [[clang::lifetimebound]]) noexcept -> std::array<float, sizeof(Packed) / sizeof(float)>* _Nullable {
+    return static_cast<std::array<float, sizeof(Packed) / sizeof(float)>*>(static_cast<void*>(first));
 }
 
-template <std::size_t Lanes>
-auto elements(void* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::optional<std::span<std::array<float, Lanes>>> {
-    return elements(static_cast<std::array<float, Lanes>*>(first), count);
-}
-
-template <std::size_t Lanes>
-auto wanted(void* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::span<std::array<float, Lanes>> {
-    return wanted(static_cast<std::array<float, Lanes>*>(first), count);
-}
-
-template <std::size_t Lanes>
-auto wanted(const void* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::span<const std::array<float, Lanes>> {
-    return wanted(static_cast<const std::array<float, Lanes>*>(first), count);
+template <typename Packed>
+auto lanes(const Packed* _Nullable first [[clang::lifetimebound]]) noexcept -> const std::array<float, sizeof(Packed) / sizeof(float)>* _Nullable {
+    return static_cast<const std::array<float, sizeof(Packed) / sizeof(float)>*>(static_cast<const void*>(first));
 }
 
 template <typename Item, std::invocable Make>
@@ -229,7 +218,7 @@ auto listed(std::span<const Item> found, std::span<Item> rows, std::size_t& coun
 }
 
 inline auto Progress::report(double done) const noexcept -> void {
-    std::ranges::for_each(wanted(share, 1UZ), [&](double& held) { std::atomic_ref{held}.store(start + part * done, std::memory_order_relaxed); });
+    std::ranges::for_each(data::outcomes::borrowed(share), [&](double& held) { std::atomic_ref{held}.store(start + part * done, std::memory_order_relaxed); });
 }
 
 inline auto vector_of(packed_float3 value) -> Eigen::Vector3f { return {value.x, value.y, value.z}; }

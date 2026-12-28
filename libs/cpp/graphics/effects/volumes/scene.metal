@@ -1,7 +1,9 @@
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/visibility.h"
 #include "matter.hpp"
 #include "scene.h"
@@ -216,11 +218,13 @@ template <typename Through>
     const float3 cells = float3(volume_extent(output));
     const float3 point = Volume_box::of(volume.place, float3(volume.size)).middle(float3(cell), cells);
     const float3 spacing = float3(volume.size) / cells;
-    const float height = metal::max(metal::dot(point, float3(up)) - volume.base, 0.0F);
+    const float height = metal::max(metal::dot(point, float3(up)) - volume.level, 0.0F);
     const float3 carried = point - float3(volume.drift) - float3(volume.shear) * height;
     const float3 along(volume.along);
     const float3 laid = carried - along * (metal::dot(carried, along) * (1.0F - 1.0F / metal::max(volume.stretch, 1.0F)));
-    output.write(float4(noise_sample(volume.noise, float4(laid, volume.turnover), seeded(volume.seed), metal::max3(spacing.x, spacing.y, spacing.z)).value), cell);
+    const float width = metal::max3(spacing.x, spacing.y, spacing.z);
+    const field_noise noise = volume.noise;
+    output.write(float4(noise.share(Field_site(Surface_location{laid, float3(width, 0.0F, 0.0F), float3(0.0F, width, 0.0F)}, volume.turnover)).value), cell);
 }
 
 // --- [LIGHT_OF_FLAMES]

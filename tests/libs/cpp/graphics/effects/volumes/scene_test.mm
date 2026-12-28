@@ -401,10 +401,8 @@ TEST_CASE("A sheet of smoke keeps its matter in any number of steps, and gathers
         const auto taken = [&](float sheet) {
             auto wisp = filled({.x = -0.5F, .y = -0.5F, .z = -2}, {.x = 1, .y = 1, .z = 1}, {.absorption = {0.02F, 0.02F, 0.02F}, .scattering = {}});
             wisp.variation = 1;
-            wisp.noise.scale_x = 1;
-            wisp.noise.scale_y = 1;
+            wisp.noise.wavelength = {.x = 1, .y = 1, .z = 1};
             wisp.noise.octaves = {.detail = 0, .roughness = 0.5F, .lacunarity = 2, .damping = 0, .advection = 0, .turn = 0};
-            wisp.noise.dimensions = 3;
             wisp.noise.basis = metal_noise_basis_code_perlin;
             wisp.noise_cells = 64;
             wisp.layers = 1;

@@ -8,6 +8,8 @@ from typing import Final
 
 import bpy
 from expression import Ok, option
+import numpy
+from numpy.typing import NDArray
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
@@ -183,7 +185,7 @@ def stretch_gain(anisotropy: Input, /) -> Input:
     return arithmetic("POWER", product(arithmetic("ADD", ratio, arithmetic("DIVIDE", 1.0, ratio)), 0.5), 0.25)
 
 
-def closure_openpbr(kind: type[bpy.types.Node], native: Mapping[str, Input], /, *, members: Mapping[str, Value] = MappingProxyType({})) -> tuple[dict[str, Input], str]:
+def closure_openpbr(kind: type[bpy.types.Node], native: Mapping[str, Input], /, *, members: Mapping[str, Value] = MappingProxyType({})) -> tuple[dict[str, Input], tuple[str, ...]]:
     """States what a closure of Blender scatters or gives off in the terms of OpenPBR.
 
     A stretched highlight follows `geometry_tangent` turned by `tangent_turns`, around the object's own Z
@@ -195,50 +197,63 @@ def closure_openpbr(kind: type[bpy.types.Node], native: Mapping[str, Input], /, 
         members: Settings of the node.
 
     Returns:
-        Terms, those left at OpenPBR's own default missing, and what they leave out of the closure, blank where both shade alike.
+        Terms, those left at OpenPBR's own default missing, and a sentence for each way they shade otherwise than the closure.
     """
-    read = native.get
+    read, unlike = native.get, _unlike(kind, native, members)
     color, facing = read("Color"), {"geometry_normal": read("Normal")}
     matte: dict[str, Input] = {"base_color": color, "specular_weight": 0.0, **facing}
     match kind:
         case bpy.types.ShaderNodeBsdfOpenPBR:
-            return {openpbr_term(name): term for name, term in native.items()}, ""
+            return {openpbr_term(name): term for name, term in native.items()}, unlike
         case bpy.types.ShaderNodeBsdfPrincipled:
             shine = {"specular_weight": product(read("Specular IOR Level", 0.5), 2.0), "specular_ior": read("IOR"), "conductor_weight": 1.0}
-            return {**principled_openpbr(native), **shine, "tangent_turns": read("Anisotropic Rotation", 0.0)}, ""
+            return {**principled_openpbr(native), **shine, "tangent_turns": read("Anisotropic Rotation", 0.0)}, unlike
         case bpy.types.ShaderNodeBsdfDiffuse:
-            return {**matte, "base_diffuse_roughness": read("Roughness")}, ""
+            return {**matte, "base_diffuse_roughness": read("Roughness")}, unlike
         case bpy.types.ShaderNodeBsdfAnisotropic:
-            return {"base_metalness": 1.0, "base_color": color, **_widths(native, crossed=True), **facing}, ""
+            return {"base_metalness": 1.0, "base_color": color, **_widths(native, crossed=True), **facing}, unlike
         case bpy.types.ShaderNodeBsdfMetallic:
-            tint = (
-                {"base_color": read("Base Color"), "specular_color": read("Edge Tint")} if members.get("fresnel_type") == "F82" else {"base_color": _conductor_color(read("IOR"), read("Extinction"))}
-            )
-            return {"base_metalness": 1.0, **tint, **_widths(native), **_filmed(native), **facing}, ""
+            tints = (read("Base Color"), read("Edge Tint")) if members.get("fresnel_type") == "F82" else conductor_colors(read("IOR"), read("Extinction"))
+            return {"base_metalness": 1.0, "base_color": tints[0], "specular_color": tints[1], **_widths(native), **_filmed(native), **facing}, unlike
         case bpy.types.ShaderNodeBsdfGlass:
             body = {"transmission_weight": 1.0, "transmission_color": color, "specular_color": color, "specular_ior": read("IOR")}
-            return {**body, **_widths(native, crossed=True), **_filmed(native), **facing}, ""
+            return {**body, **_widths(native, crossed=True), **_filmed(native), **facing}, unlike
         case bpy.types.ShaderNodeBsdfRefraction:
-            return {"transmission_weight": 1.0, "transmission_color": color, "specular_weight": 0.0, "specular_ior": read("IOR"), "specular_roughness": read("Roughness"), **facing}, ""
+            return {"transmission_weight": 1.0, "transmission_color": color, "specular_weight": 0.0, "specular_ior": read("IOR"), "specular_roughness": read("Roughness"), **facing}, unlike
         case bpy.types.ShaderNodeBsdfTranslucent:
-            return {**matte, "geometry_thin_walled": 1.0, "subsurface_weight": 1.0, "subsurface_color": color}, ""
+            return {**matte, "geometry_thin_walled": 1.0, "subsurface_weight": 1.0, "subsurface_color": color}, unlike
         case bpy.types.ShaderNodeSubsurfaceScattering:
             reach = {"subsurface_radius": read("Scale"), "subsurface_radius_scale": read("Radius"), "subsurface_scatter_anisotropy": read("Anisotropy")}
-            return {**matte, "subsurface_weight": 1.0, "subsurface_color": color, **reach}, ""
+            return {**matte, "subsurface_weight": 1.0, "subsurface_color": color, **reach}, unlike
         case bpy.types.ShaderNodeBsdfSheen:
-            return {**matte, "base_weight": 0.0, "fuzz_weight": 1.0, "fuzz_color": color, "fuzz_roughness": read("Roughness")}, ""
+            return {**matte, "base_weight": 0.0, "fuzz_weight": 1.0, "fuzz_color": color, "fuzz_roughness": read("Roughness")}, unlike
         case bpy.types.ShaderNodeEmission:
-            return {"emission_color": color, "emission_luminance": read("Strength")}, ""
+            return {"emission_color": color, "emission_luminance": read("Strength")}, unlike
         case bpy.types.ShaderNodeHoldout:
-            return {"geometry_opacity": 0.0}, ""
+            return {"geometry_opacity": 0.0}, unlike
         case bpy.types.ShaderNodeBsdfTransparent if color is None or color == (1.0, 1.0, 1.0, 1.0):
-            return {"geometry_opacity": 0.0}, ""
+            return {"geometry_opacity": 0.0}, unlike
         case bpy.types.ShaderNodeBsdfTransparent:
-            return {"transmission_weight": 1.0, "transmission_color": color, "geometry_thin_walled": 1.0, "specular_weight": 0.0, "specular_ior": 1.0, "specular_roughness": 0.0}, ""
+            return {"transmission_weight": 1.0, "transmission_color": color, "geometry_thin_walled": 1.0, "specular_weight": 0.0, "specular_ior": 1.0, "specular_roughness": 0.0}, unlike
         case _ if color is None:
-            return {"geometry_opacity": 0.0}, f"No property describes {rna_definition(kind).name}, so it stands as nothing"
+            return {"geometry_opacity": 0.0}, (f"No property describes {rna_definition(kind).name}, so it stands as nothing",)
         case _:
-            return matte, f"No property describes {rna_definition(kind).name}, so a matte body of its color stands in"
+            return matte, (f"No property describes {rna_definition(kind).name}, so a matte body of its color stands in",)
+
+
+def _unlike(kind: type[bpy.types.Node], native: Mapping[str, Input], members: Mapping[str, Value], /) -> tuple[str, ...]:
+    """Names each way OpenPBR shades otherwise than a closure with these inputs."""
+    principled, below = kind is bpy.types.ShaderNodeBsdfPrincipled, kind is bpy.types.ShaderNodeSubsurfaceScattering
+    coated, clear, fleshy = (principled and native.get(f"{name} Weight", 0.0) != 0.0 for name in ("Coat", "Transmission", "Subsurface"))
+    rows = (
+        (coated, "OpenPBR bends light at the coat, and lets a rough coat spread the highlight below it"),
+        (clear and native.get("Specular IOR Level", 0.5) != 0.5, "OpenPBR changes what passes through a body with what its surface reflects"),
+        (fleshy and members.get("subsurface_method") == "RANDOM_WALK_SKIN", "OpenPBR has no index of refraction for the light that enters skin"),
+        (below and any(name in native and native[name] != stock_default(kind, name) for name in ("IOR", "Roughness")), "OpenPBR lets light into a scattering body evenly"),
+        (members.get("distribution") == "ASHIKHMIN", "OpenPBR has another fiber model than Ashikhmin velvet"),
+        (members.get("distribution") in {"ASHIKHMIN_SHIRLEY", "BECKMANN"}, "OpenPBR spreads a highlight by GGX"),
+    )
+    return tuple(cause for applies, cause in rows if applies)
 
 
 def _widths(native: Mapping[str, Input], /, *, crossed: bool = False) -> dict[str, Input]:
@@ -264,15 +279,29 @@ def _filmed(native: Mapping[str, Input], /) -> dict[str, Input]:
     }
 
 
-def _conductor_color(ior: Input, extinction: Input, /) -> Input:
-    """Color of a metal seen head-on, from its complex index of refraction in each band."""
+def conductor_colors(ior: Input, extinction: Input, /) -> tuple[Input, Input]:
+    """Colors of a metal from its complex index of refraction in each band: seen head-on, and its tint near the edge where both are constants."""
     absorbed = product(extinction, extinction)
     away, toward = (arithmetic("ADD", product(step, step), absorbed) for step in (arithmetic("SUBTRACT", ior, 1.0), arithmetic("ADD", ior, 1.0)))
-    return arithmetic("DIVIDE", away, toward)
+    known = isinstance(ior, tuple) and isinstance(extinction, tuple)
+    return arithmetic("DIVIDE", away, toward), edge_tint(numpy.array(ior[:3], numpy.float64), numpy.array(extinction[:3], numpy.float64)) if known else None
+
+
+def edge_tint(ior: NDArray[numpy.float64], extinction: NDArray[numpy.float64], /) -> tuple[float, ...]:
+    """Tint OpenPBR multiplies the reflectance of a metal by at the angle whose cosine is a seventh, from its complex index in each band."""
+    cosine, sine2, n2, k2 = 1.0 / 7.0, 48.0 / 49.0, ior**2, extinction**2
+    facing = ((ior - 1.0) ** 2 + k2) / ((ior + 1.0) ** 2 + k2)
+    held = n2 - k2 - sine2
+    span = numpy.sqrt(held**2 + 4.0 * n2 * k2)
+    lean = 2.0 * cosine * numpy.sqrt(numpy.maximum(0.5 * (span + held), 0.0))
+    across = (span + cosine**2 - lean) / (span + cosine**2 + lean)
+    along = across * (cosine**2 * span + sine2**2 - lean * sine2) / (cosine**2 * span + sine2**2 + lean * sine2)
+    seen = 0.5 * (across + along) / (facing + (1.0 - facing) * (1.0 - cosine) ** 5)
+    return (*numpy.clip(seen, 0.0, 1.0).tolist(), 1.0)
 
 
 @cache
-def stock_default(kind: Bsdf, name: str, /) -> Value:
+def stock_default(kind: type[bpy.types.Node], name: str, /) -> Value:
     """Reads the default of a native shader input."""
     match NodeInput(node=kind, input=name).declared():
         case Ok(socket):

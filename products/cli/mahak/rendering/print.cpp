@@ -19,8 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "graphics/emulation/groups.h"
 #include "graphics/emulation/image.hpp"
 #include "graphics/emulation/kernel.hpp"
 #include "graphics/emulation/plans.hpp"
@@ -30,8 +30,8 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/random/hash.h"
 
+using data::outcomes::borrowed;
 using data::outcomes::each;
 using data::outcomes::traverse;
 using graphics::emulation::Bindings;
@@ -40,7 +40,6 @@ using graphics::emulation::Image_scalar;
 using graphics::emulation::Raster;
 using graphics::emulation::Raster_shape;
 using graphics::emulation::Supplied;
-using graphics::scheduling::listed;
 
 namespace {
 
@@ -144,8 +143,8 @@ auto printed(const Print_proof& proof, scheduling_request request, Images images
     return planned(proof, request).and_then([&](const std::vector<std::byte>& storage) {
         const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
         const auto asked = [&](const scheduling_resource& resource) { return resource.source == scheduling_source_caller && !std::ranges::contains(images.supplied, resource.role, &Supplied::role); };
-        std::ranges::for_each(
-            listed(plan.resources, plan.resource_count) | std::views::filter(asked), [&](const scheduling_resource& resource) { images.make(resource.role, graphics::emulation::shape_of(resource)); });
+        std::ranges::for_each(borrowed(plan.resources, plan.resource_count) | std::views::filter(asked),
+            [&](const scheduling_resource& resource) { images.make(resource.role, graphics::emulation::shape_of(resource)); });
         return std::invoke(form, plan, images).transform([&] { return std::move(images); });
     });
 }
@@ -158,20 +157,17 @@ auto proof_of(std::size_t at) -> Print_proof {
     const auto& sheet = sheets[at];
     const auto face = std::ranges::find(sheets, at + 1U, &Sheet::back);
     auto proof = *sheet.proof;
+    proof.impression = sheet.impression;
     proof.columns = sheet.pictures.empty() ? 1U : sheet.pictures.front().columns;
     proof.rows = sheet.pictures.empty() ? 1U : sheet.pictures.front().rows;
     proof.process.size = sheet.size;
     proof.process.place = sheet.place;
     proof.process.stock = face != std::ranges::end(sheets) ? face->proof->process.stock : proof.process.stock;
-    std::ranges::for_each(
-        std::array{&proof.process.paper, &proof.process.registration, &proof.process.press, &proof.sheet.paper.seed}, [&](metal_seed_parameters* seed) { seed->draw += sheet.impression; });
     return proof;
 }
 
 auto tables_of(std::size_t at, const std::filesystem::path& folder) -> std::expected<Images, std::string> {
-    constexpr std::array roles{print_role_separations, print_role_thresholds};
-    const auto proof = proof_of(at);
-    const auto wanted = std::span{roles}.first(proof.head.marks.resolution.x > 0.0F ? 1U : 2U);
+    const auto wanted = bits(std::array{print_role_inks, print_role_separations, print_role_thresholds}) | (((std::uint64_t{1U} << (2U * screen_tile_fields)) - 1U) << print_role_rows);
     Images pictures{};
     const auto load = [&](const Picture& picture) -> std::expected<void, std::string> {
         const auto& image = pictures.make(picture.role, {.scalar = Image_scalar::float16, .width = picture.columns, .height = picture.rows});
@@ -179,12 +175,12 @@ auto tables_of(std::size_t at, const std::filesystem::path& folder) -> std::expe
                                                   : std::unexpected{std::format("{} holds less than {} by {} pixels", picture.file, picture.columns, picture.rows)};
     };
     const auto kept = [&](const scheduling_plan& plan, const Images& images) {
-        auto tables = images.supplied | std::views::filter([&](const Supplied& table) { return std::ranges::contains(wanted, table.role); });
+        auto tables = images.supplied | std::views::filter([&](const Supplied& table) { return (wanted >> table.role & 1U) != 0U; });
         const auto file = [&](const Supplied& table) { return folder / std::format("{}-{}.table", at, table.role); };
         const bool ready = std::ranges::all_of(tables, [&](const Supplied& table) { return read(file(table), *table.image); });
         return ready ? std::expected<void, std::string>{} : run(plan, images).transform([&] { std::ranges::for_each(tables, [&](const Supplied& table) { write(file(table), *table.image); }); });
     };
-    return each(sheets[at].pictures, load).and_then([&] { return printed(proof, {.width = 1U, .height = 1U, .wanted = bits(wanted)}, std::move(pictures), kept); });
+    return each(sheets[at].pictures, load).and_then([&] { return printed(proof_of(at), {.width = 1U, .height = 1U, .wanted = wanted}, std::move(pictures), kept); });
 }
 
 auto formed(std::span<const Images> given, std::size_t at, const Window& window, std::uint64_t wanted) -> std::expected<Images, std::string> {
@@ -257,7 +253,7 @@ extern "C" auto surface_form(const surface* held, const surface_window* window, 
         return formed(held->given, top, shown, bits(planes)).and_then([&](const Images& images) -> std::expected<void, std::string> {
             float caliper = proof.process.stock.weight / proof.process.stock.density;
             float hanging = 1.0F - paper.contact;
-            std::vector asked(std::from_range, listed(lanes, count));
+            std::vector asked(std::from_range, borrowed(lanes, count));
             const Bindings bindings{
                 .textures = {&images[planes[0]], &images[planes[1]], &images[planes[2]], &images[planes[3]]},
                 .buffers = {&caliper, &hanging, &count, asked.data(), values},

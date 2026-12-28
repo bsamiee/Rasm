@@ -64,10 +64,6 @@ public enum EffectLibrary: Sendable {
         Pass(function, bindings: Pass.bindings(textures, buffers: buffers), library: .bundle(bundle), constants: constants, grid: grid)
     }
 
-    internal static func seed(_ function: String, arguments: any MTLBuffer, record: Int = 0, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = []) -> Pass {
-        pass(function, textures: textures, buffers: buffers, grid: .indirect(arguments: arguments, offset: record * MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride))
-    }
-
     internal static func filter<Owner>(
         _: Owner.Type, source: any MTLTexture, image: (any MTLTexture)? = nil, destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
         destinationSpace: PixelColorSpace? = nil, _ passes: (_ input: any MTLTexture, _ output: any MTLTexture, inout PassGraph) throws(RenderingError) -> [Pass]
@@ -93,13 +89,7 @@ public enum EffectLibrary: Sendable {
         try encode(imported + passes(linear.input ?? source, linear.output ?? destination, &graph) + presented, into: &graph)
     }
 
-    internal static func encode(_ passes: [Pass], into graph: inout PassGraph, label: String? = nil, retiring seeds: (any MTLBuffer)? = nil) throws(RenderingError) {
-        let owner = try pipelineLibrary(on: graph.commandQueue.device)
-        let retirements = seeds.map { arguments in
-            stride(from: 0, to: arguments.length, by: MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride).map { offset in
-                Pass.fill(arguments, range: offset..<(offset + 3 * MemoryLayout<UInt32>.stride), value: 0)
-            }
-        }
-        try graph.encode(passes + (retirements ?? []), using: owner, label: label)
+    internal static func encode(_ passes: [Pass], into graph: inout PassGraph, label: String? = nil) throws(RenderingError) {
+        try graph.encode(passes, bundle: bundle, label: label)
     }
 }

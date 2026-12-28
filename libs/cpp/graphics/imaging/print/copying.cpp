@@ -9,20 +9,22 @@
 #include <ranges>
 #include <tuple>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 #include "proof.h"
 
 namespace graphics::imaging {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -30,8 +32,6 @@ using scheduling::Resource;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto longest_side = 16384.0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ auto softenable(Plan& plan, Resource picture, const scheduling_resource& content
 // --- [SCANNER_AND_PHONE]
 
 auto pictured(std::uint32_t columns, std::uint32_t rows, const packed_float2& size) -> std::expected<void, scheduling_refusal> {
-    return every(within("columns", columns, 1.0, longest_side), within("rows", rows, 1.0, longest_side)).and_then([&] {
+    return every(within("columns", columns, 1.0, grid_longest_side), within("rows", rows, 1.0, grid_longest_side)).and_then([&] {
         return within("size", std::min(size.x, size.y), least_normal, greatest_finite);
     });
 }
@@ -62,7 +62,7 @@ auto densest(std::uint32_t columns, std::uint32_t rows, const packed_float2& siz
 
 auto planned(const Scanned_picture& scanned, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [scan, keys, columns, rows] = scanned;
-    const auto moved = listed(keys.first, keys.count);
+    const auto moved = borrowed(keys.first, keys.count);
     return pictured(columns, rows, scan.size)
         .and_then([&] {
             return every(within("scan.texel_size", scan.texel_size, least_normal, greatest_finite),
@@ -105,8 +105,8 @@ auto planned(const Imaging_copy_run& run, const scheduling_request& request) -> 
     constexpr double most_copies = 64.0;
     const auto& [machine, copies, columns, rows] = run;
     return every(within("copies", copies, 1.0, most_copies),
-        within("columns", columns, 1.0, longest_side),
-        within("rows", rows, 1.0, longest_side),
+        within("columns", columns, 1.0, grid_longest_side),
+        within("rows", rows, 1.0, grid_longest_side),
         within("machine.texel_size", machine.texel_size, least_normal, greatest_finite),
         within("machine.enlargement", machine.enlargement, least_normal, greatest_finite),
         within("machine.drum_length", machine.drum_length, machine.scars.spacing > 0.0F ? least_normal : 0.0, greatest_finite))

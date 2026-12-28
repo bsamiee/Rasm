@@ -17,6 +17,8 @@ from rasm.addons.gizmos import Drag, Gizmo, GizmoGroup, GizmoShape
 from rasm.addons.operators.gestures import Travel
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.image_editor import image_rect
+from rasm.compositing.color.curves import ramp
+from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.entries import placed_effects, PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
@@ -75,7 +77,7 @@ class Bloom(CompositorRecord, frozen=True, kw_only=True):
 
     scatter: Annotated[Input[Unit], msgspec.Meta(description="Share of the light that spreads, as measured in a frame 1920 pixels wide", extra={"usual": (0.0, 0.25)})] = 0.04
     size: Annotated[Input[Unit], msgspec.Meta(description="Reach of the glow over greater frame side")] = 0.28125
-    tint: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear color multiplying the glow")] = (1.0, 1.0, 1.0, 1.0)
+    tint: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear color multiplying the glow")] = (1.0, 1.0, 1.0, 1.0)
     highlights: BloomHighlights = BloomHighlights()
     lens_dirt: LensDirt = LensDirt()
 
@@ -179,7 +181,7 @@ class Streaks(CompositorRecord, frozen=True, kw_only=True):
     lines: Annotated[Input[int], msgspec.Meta(ge=1, description="Lines through each point, each with two arms", extra={"usual": (1, 4)})] = 1
     length: Annotated[Input[Unit], msgspec.Meta(description="Reach of each arm over greater frame side", extra={"usual": (0.05, 0.8)})] = 0.4
     angle: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn of the first line from horizontal", extra={"unit": "rad"})] = 0.0
-    color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear color multiplying the streaks")] = (0.25, 0.5, 1.0, 1.0)
+    color: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear color multiplying the streaks")] = (0.25, 0.5, 1.0, 1.0)
     highlights: Highlights = Highlights(smoothness=0.25)
 
     @override
@@ -204,7 +206,7 @@ class Ghosts(CompositorRecord, frozen=True, kw_only=True):
     last: Annotated[Input[float], msgspec.Meta(description="Magnification of the last ghost")] = -1.5
     size: Annotated[Input[NonNegative], msgspec.Meta(description="Radius of a ghost at magnification 1, over greater frame side", extra={"usual": (0.002, 0.05)})] = 0.015
     dispersion: Annotated[Input[Unit], msgspec.Meta(description="Difference in magnification between red and blue")] = 0.02
-    coating: Annotated[ColorRamp, msgspec.Meta(description="Color the lens coatings give each ghost, from first to last")] = ColorRamp(
+    coating: Annotated[Input[ColorRamp], bpy.types.NodeSocketClosure, msgspec.Meta(description="Color the lens coatings give each ghost, from first to last")] = ColorRamp(
         stops=(ColorStop(position=0.0, color=(0.55, 0.35, 1.0)), ColorStop(position=0.5, color=(0.3, 1.0, 0.75)), ColorStop(position=1.0, color=(1.0, 0.6, 0.3)))
     )
     iris: Iris = Iris()
@@ -231,7 +233,7 @@ class Ghosts(CompositorRecord, frozen=True, kw_only=True):
                 return uv_mapped(spots, frame.sampled((source + frame.extent * 0.5) / frame.extent))[name] * fade
 
             light = combine_xyz(channel("Red", -0.5), channel("Green", 0.0), channel("Blue", 0.5))
-            return held + where(abs(magnification) > 1e-3, vector_math("MULTIPLY", light, self.coating.node(position)), (0.0, 0.0, 0.0))
+            return held + where(abs(magnification) > 1e-3, vector_math("MULTIPLY", light, ramp(self.coating, position)), (0.0, 0.0, 0.0))
 
         ghosts = repeat_zone(self.count, combine_xyz(), reflected, key=Some("ghosts"))
         return Ok(mix(1.0, inputs.color, vector_math("SCALE", ghosts, self.strength), blend="ADD"))

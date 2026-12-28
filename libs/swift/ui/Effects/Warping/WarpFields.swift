@@ -6,6 +6,7 @@ internal import MemberwiseInit
 internal import Rendering
 public import ShadingLayout
 public import SwiftUI
+internal import Vector
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,7 +36,7 @@ extension Warp {
         public var power: Float = 0
         public var spiral: Float = 0
         public var repetition: Float = 0
-        public var unrolling: Warp_unrolling = .none
+        public var unrolling: warp_unrolling = .none
         public var feather: Angle = .degrees(12)
 
         public var edges: Edges { unrolling == .disc ? Edges(across: .periodic, down: .mirror, feather: feather.degrees / 360) : .mirrored }
@@ -148,7 +149,7 @@ extension Warp {
             Warp_waves(
                 map: .init(), center: center.vector, wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound), amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount,
                 direction: Float(direction.radians), spread: Float(spread.radians), phase: Float(phase - time * rate), decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius),
-                profile: profile, count: min(count, Self.counts.upperBound), seed: metal_seed_parameters(seed: seed, draw: 0, stream: Warp_waves.self))
+                profile: profile, count: min(count, Self.counts.upperBound), seed: metal_seed_parameters(seed: seed, stream: "wave-warp"))
         }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
@@ -174,8 +175,7 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let record = Warp_turbulence(
-                map: .init(), source: noise.layout(cell: cell, rise: rise, evolution: evolution, time: frame.context.time), amount: amount,
-                seed: metal_seed_parameters(seed: seed, draw: 0, stream: Warp_turbulence.self))
+                map: .init(), noise: noise.layout(cell: cell, rise: rise, evolution: evolution, time: frame.context.time, seed: metal_seed_parameters(seed: seed, stream: "turbulence")), amount: amount)
             return [WarpMap(record)]
         }
     }
@@ -212,6 +212,18 @@ extension Warp {
         public static func resting(columns: Int, rows: Int) -> Self {
             let last = SIMD2(Float(max(2, columns) - 1), Float(max(2, rows) - 1))
             return Self(points: (0..<max(2, rows)).flatMap { row in (0..<max(2, columns)).map { column in SIMD2(Float(column), Float(row)) / last } }, columns: max(2, columns))
+        }
+
+        public static func sheet(through curves: [Path], drawnIn size: CGSize, columns: Int = 48) -> Self {
+            let last = max(2, columns) - 1
+            let points = curves.flatMap { curve in
+                let start = VectorSegment.contours(of: curve.cgPath).first?.first?.quadratics(within: 1).first?.p0
+                return (0...last).compactMap { column -> SIMD2<Float>? in
+                    let end = column == 0 ? nil : curve.trimmedPath(from: 0, to: Double(column) / Double(last)).currentPoint
+                    return (end.map { place in SIMD2(Float(place.x), Float(place.y)) } ?? start).map { place in place / size.extent }
+                }
+            }
+            return Self(points: points, columns: last + 1)
         }
 
         private func landed(in frame: EffectFrame) -> WarpMap {

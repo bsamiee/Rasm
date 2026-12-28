@@ -3,6 +3,7 @@ internal import Concurrency
 public import Foundation
 @unsafe @preconcurrency public import Metal
 public import QuartzCore
+public import SchedulingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -121,18 +122,20 @@ public final class Renderer: Sendable {
 
     public func submit(
         _ passes: [Pass], on ring: FrameRing? = nil, bundle: ShaderBundle? = nil, drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil,
-        after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], measurePasses: Bool = false
+        after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], measurePasses: Bool = false, pace: scheduling_pace = scheduling_pace_frame
     ) async throws(RenderingError) -> GPUSubmission {
         try await submit(
             passes, on: ring, bundle: bundle, drawable: drawable, presentation: presentation, label: label, after: producers, waitingFor: waitingFor, signaling: signaling,
-            measurePasses: measurePasses, validate: {})
+            measurePasses: measurePasses, pace: pace, validate: {})
     }
 
     package func submit(
         _ passes: [Pass], on ring: FrameRing? = nil, bundle: ShaderBundle? = nil, drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil,
-        after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], measurePasses: Bool = false, validate: @Sendable () throws(RenderingError) -> Void
+        after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], measurePasses: Bool = false, pace stated: scheduling_pace = scheduling_pace_frame,
+        validate: @Sendable () throws(RenderingError) -> Void
     ) async throws(RenderingError) -> GPUSubmission {
         let ring = ring ?? offscreen
+        let pace = scheduling_pace_resolve(stated)
         try RenderingError.require(ring.device === device, .sameDevice)
         try await GPUSubmission.awaitSuccess(of: producers)
         try validate()
@@ -142,25 +145,32 @@ public final class Renderer: Sendable {
         try await ring.waitForEvents(waitingFor)
         return try await ring.inTurn { () async throws(RenderingError) in
             let (passes, transients) = isCurrent ? early : try await program(passes, on: ring, bundle: bundle)
-            let works = passes.map(\.work)
-            func send(_ command: Range<Int>, _ request: SubmissionRequest, keeping plans: PlanChanges = PlanChanges()) async throws(RenderingError) -> GPUSubmission {
-                let request = paced(request, works: works[command])
+            func send(_ passes: [PreparedPass], _ request: SubmissionRequest, keeping plans: PlanChanges = PlanChanges()) async throws(RenderingError) -> GPUSubmission {
+                let request = measured(request, works: passes.map(\.work))
                 return try await PipelineWaits.retrying { compiling async throws(RenderingError) in
                     try await ring.waitingForMemory { () async throws(RenderingError) in
                         try await ring.submit(request) { graph throws(RenderingError) in
                             try validate()
                             graph.retain(object: transients)
                             graph.plans = plans
-                            try compiling.collecting { () throws(RenderingError) in try Self.encode(Array(passes[command]), into: &graph, label: label, measured: measurePasses) }
+                            try compiling.collecting { () throws(RenderingError) in try Self.encode(passes, into: &graph, label: label, measured: measurePasses) }
                             try validate()
                         }
                     }
                 }
             }
-            var earlier: [GPUCommitMetrics] = []
-            let last = try await pacer.sendUntilLast(of: works[...]) { command throws(RenderingError) in earlier.append(try await send(command, SubmissionRequest(label: label)).completion()) }
-            let request = SubmissionRequest(drawable: drawable, presentation: presentation, label: label, signaling: signaling)
-            return try await send(last, request, keeping: transients.plans).following(earlier)
+            func sendAll(_ passes: [PreparedPass], after earlier: [GPUCommitMetrics]) async throws(RenderingError) -> GPUSubmission {
+                switch pacer.next(of: passes, within: TimeInterval(pace.command)) {
+                case (let command, let rest) where rest.isEmpty:
+                    let request = SubmissionRequest(pace: pace, drawable: drawable, presentation: presentation, label: label, signaling: signaling)
+                    return try await send(command, request, keeping: transients.plans).following(earlier)
+                case (let command, let rest):
+                    try RenderingError.checkCancellation()
+                    let ended = try await send(command, SubmissionRequest(pace: pace, label: label)).completion()
+                    return try await sendAll(rest, after: earlier + [ended])
+                }
+            }
+            return try await sendAll(passes, after: [])
         }
     }
 
@@ -172,10 +182,10 @@ public final class Renderer: Sendable {
         let ready = try prepare(transients.place(passes, in: ring.history), history: ring.history, bundle: bundle)
         let passes = ready.compactMap(\.self)
         let works = passes.map(\.work)
-        return switch passes.count == ready.count && pacer.sendsAtOnce(works) {
+        return switch passes.count == ready.count && pacer.sendsAtOnce(works, within: TimeInterval(scheduling_pace_frame.command)) {
         case false: .mustWait
         case true:
-            try ring.trySubmit(paced(SubmissionRequest(presentation: .manual, label: label), works: works[...]), drawable: { drawable }) { graph throws(RenderingError) in
+            try ring.trySubmit(measured(SubmissionRequest(presentation: .manual, label: label), works: works), drawable: { drawable }) { graph throws(RenderingError) in
                 try validate()
                 graph.retain(object: transients)
                 graph.plans = transients.plans
@@ -185,7 +195,7 @@ public final class Renderer: Sendable {
         }
     }
 
-    private func paced(_ request: SubmissionRequest, works: ArraySlice<CommandCosts.Work>) -> SubmissionRequest {
+    private func measured(_ request: SubmissionRequest, works: [CommandCosts.Work]) -> SubmissionRequest {
         var request = request
         request.ended = { [pacer] metrics in pacer.record(works, in: metrics.gpuTime) }
         return request

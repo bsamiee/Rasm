@@ -21,6 +21,7 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
@@ -32,7 +33,6 @@ using scheduling::plane;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::stated;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -325,8 +325,8 @@ auto transmitted(Plan& plan, const Studio& studio) -> Sent {
 auto room_of(const imaging_video& video, const scheduling_request& request, const scheduling_resource& sent) -> Room {
     constexpr auto samples_per_radius = 8.0F;
     constexpr auto narrowest = 16.0F;
-    constexpr auto widest = 256.0F;
-    constexpr auto tallest = 1024.0F;
+    constexpr auto widest = static_cast<float>(display_reduced_columns);
+    constexpr auto tallest = static_cast<float>(display_reduced_rows);
     const auto& face = video.display.screen.face;
     const auto& wall = video.display.screen.wall;
     const Tiling faces{.columns = std::max(wall.columns, 1U), .rows = std::max(wall.rows, 1U)};
@@ -358,9 +358,9 @@ auto averaged(Plan& plan, Resource picture, const scheduling_resource& image, co
 
 auto spread(Plan& plan, const Room& room, Resource light) -> Resource {
     return std::ranges::fold_left(std::views::indices(2U), light, [&](Resource held, std::uint32_t axis) {
-        const scheduling_constant along{.index = display_constant_halo_axis, .value = axis, .type = scheduling_constant_type_uint};
-        return plan.run(
-            {.function = "imaging_display_halo", .constants = &along, .constant_count = 1U, .weight = 1.0F}, room.reduced, {.resources = {held}, .records = {Record{room.video.display.screen}}});
+        return plan.run({.function = "imaging_display_halo", .weight = 1.0F},
+            room.reduced,
+            {.resources = {held}, .records = {Record{room.video.display.screen}}, .constants = {constant(display_constant_halo_axis, axis)}});
     });
 }
 
@@ -398,7 +398,7 @@ auto scanned_by_beam(Plan& plan, const Room& room, Resource picture) -> void {
     const auto load = beam.swelling > 0.0F || beam.loosening > 0.0F ? plan.run({.function = "imaging_tube_supply",
                                                                                    .grid = {room.pictures.columns, room.pictures.rows, 1U},
                                                                                    .unit = scheduling_unit_groups,
-                                                                                   .group = {display_supply_lanes, 1U, 1U},
+                                                                                   .group = {display_group_lanes, 1U, 1U},
                                                                                    .weight = static_cast<float>(room.reduced.extent[1])},
                                                                           plane(scheduling_format_rgba16_float, room.pictures.columns, room.reduced.extent[1]),
                                                                           {.resources = {reduced}, .records = {record}})
@@ -427,8 +427,13 @@ auto held_by_cells(Plan& plan, const Room& room, Resource picture) -> void {
     const auto state = follows || pulses ? responded() : Kept{.previous = Resource::none, .next = Resource::none};
     const auto light = follows ? state.next : picture;
     const auto [reduced, halo, dose] = lit(plan, room, light);
-    const auto zones =
-        columns > 0U && rows > 0U ? plan.run({.function = "imaging_panel_zones", .weight = 1.0F}, plane(scheduling_format_r16_float, columns, rows), {.resources = {reduced}}) : Resource::none;
+    const auto dimmed = [&] {
+        const auto turns = static_cast<float>(room.reduced.extent[0] * room.reduced.extent[1]) / static_cast<float>(columns * rows * display_group_lanes);
+        return plan.run({.function = "imaging_panel_zones", .grid = {columns, rows, 1U}, .unit = scheduling_unit_groups, .group = {display_group_lanes, 1U, 1U}, .weight = std::max(turns, 1.0F)},
+            plane(scheduling_format_r16_float, columns, rows),
+            {.resources = {reduced}});
+    };
+    const auto zones = columns > 0U && rows > 0U ? dimmed() : Resource::none;
     look(plan, room, "imaging_panel_face", {light, pulses ? state.previous : Resource::none, halo, zones, dose}, 4.0F * static_cast<float>(std::max(room.video.display.screen.layout.count, 1U)));
 }
 

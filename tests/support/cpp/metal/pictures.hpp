@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
 #include "graphics/vector/drawings.h"
 

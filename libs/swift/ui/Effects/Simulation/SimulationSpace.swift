@@ -57,13 +57,17 @@ extension SimulationSpace.Grid {
     }
 
     internal func volumes<Role: Hashable>(
-        _ fields: [(role: Role, field: Field?, format: MTLPixelFormat)], at step: SimulationStep, showing content: FieldPicture?, into graph: inout PassGraph
+        _ fields: [(role: Role, field: Field?, format: MTLPixelFormat)], at step: SimulationStep, showing content: FieldPicture?, of textures: EffectTextures, in frame: EffectFrame,
+        into graph: inout PassGraph
     ) throws(RenderingError) -> [Role: Pass.Plan.Resource?] {
         let followed = fields.compactMap { role, field, format in field.map { field in (role: role, field: field, format: format) } }
         let targets = try followed.map { followed throws(RenderingError) in
             (role: followed.role, target: FieldTarget(followed.field, into: try graph.texture(descriptor(followed.format), label: "Effects.Simulation.Field")))
         }
-        try graph.encode(Pass.fields(targets.map(\.target), over: FieldBox(size), time: step.time, shutter: step.seconds, content: content).passes)
+        let passes = try Pass.fields(targets.map(\.target), over: FieldBox(size), time: step.time, shutter: step.seconds, content: content) { made throws(RenderingError) in
+            try graph.standing(for: made, in: textures, of: frame.at(step.time))
+        }.passes
+        try graph.encode(passes)
         return Dictionary(uniqueKeysWithValues: targets.map { role, target in (role, .texture(target.texture)) })
     }
 

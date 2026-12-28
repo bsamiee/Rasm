@@ -1,4 +1,4 @@
-use core::num::NonZeroU32;
+use core::num::NonZero;
 use core::panic::Location;
 
 use rasm_typst::layout::partition::{Columns, Group};
@@ -8,8 +8,8 @@ use typst::introspection::EmptyIntrospector;
 use typst::layout::{Abs, Axes, Dir, Fragment, Frame, FrameItem, Point, Region, Regions, Rel, Size};
 use typst::model::Destination;
 use typst::syntax::Span;
-use typst::visualize::{Color, Curve, Geometry};
 use typst::text::TextElem;
+use typst::visualize::{Color, Curve, Geometry};
 
 use crate::errors::Failure;
 use crate::fixture::project;
@@ -17,31 +17,27 @@ use crate::fixture::project;
 #[test]
 fn notice_keeps_a_quote_with_its_attribution_before_a_foldout() -> Result<(), Failure> {
     let issue = project("")?;
-    let columns = Columns {
-        count: NonZeroU32::new(2).ok_or(Location::caller())?,
-        minimum: Rel::zero(),
-        gutter: Abs::pt(12.0),
-        gap: Abs::pt(2.0),
-        direction: Dir::RTL,
-        height: Some(Rel::one()),
-    };
+    let columns = Columns { count: const { NonZero::new(2).unwrap() }, minimum: Rel::zero(), gutter: Abs::pt(12.0), gap: Abs::pt(2.0), direction: Dir::RTL, height: Some(Rel::one()) };
     let size = Size::new(Abs::pt(240.0), Abs::pt(80.0));
     let regions = Regions { size: Size::new(size.x, Abs::pt(42.0)), ..Regions::repeat(size, Axes::splat(false)) };
     let entries = ["The estuary", "Tidal flats", "Low water", "Field notes", "Survey office", "High water", "Access", "East bank", "Map", "Legend"];
-    let measured = with_context::<Vec<Group>>(&issue, &EmptyIntrospector, Context::none(), |layout| {
-        entries.iter().map(|&entry| {
-            let width = match entry {
-                "Map" => size.x,
-                _ => Abs::pt(114.0),
-            };
-            let size = Size::new(width, Abs::pt(20.0));
-            let mut record = Frame::soft(size);
-            record.push_frame(Point::new(Abs::pt(4.0), Abs::pt(4.0)), layout.frame(&TextElem::packed(entry), Region::new(size, Axes::splat(false)))?);
-            Ok(match entry {
-                "Map" => Group::Band(Fragment::frame(record)),
-                _ => Group::Column(record),
+    let measured = with_context::<Vec<Group>>(&issue, &EmptyIntrospector, &Context::none(), |layout| {
+        entries
+            .iter()
+            .map(|&entry| {
+                let width = match entry {
+                    "Map" => size.x,
+                    _ => Abs::pt(114.0),
+                };
+                let extent = Size::new(width, Abs::pt(20.0));
+                let mut record = Frame::soft(extent);
+                record.push_frame(Point::new(Abs::pt(4.0), Abs::pt(4.0)), layout.frame(&TextElem::packed(entry), Region::new(extent, Axes::splat(false)))?);
+                Ok(match entry {
+                    "Map" => Group::Band(Fragment::frame(record)),
+                    _ => Group::Column(record),
+                })
             })
-        }).collect()
+            .collect()
     })?;
     let plan = columns.allocate(regions, &measured.output, |cut| match cut.groups.start {
         4 => 5.0,
@@ -79,10 +75,13 @@ fn painted_extents_shift_the_baseline_and_links_and_stop_at_a_crop() -> Result<(
     let rows = plan.allocations.iter().map(|entry| (entry.page, entry.bounds.min.y, entry.bounds.max.y)).collect::<Vec<_>>();
     assert_eq!(rows, [(0, Abs::zero(), Abs::pt(40.0)), (0, Abs::pt(42.0), Abs::pt(82.0)), (0, Abs::pt(84.0), Abs::pt(94.0))]);
     let page = plan.fragment.as_slice().first().ok_or(Location::caller())?;
-    let links = page.items().filter_map(|(origin, item)| match item {
-        FrameItem::Link(link, _) if *link == target => Some(*origin),
-        _ => None,
-    }).collect::<Vec<_>>();
+    let links = page
+        .items()
+        .filter_map(|(origin, item)| match item {
+            FrameItem::Link(link, _) if *link == target => Some(*origin),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     assert_eq!((page.height(), page.baseline(), links), (Abs::pt(94.0), Abs::pt(16.0), vec![Point::zero(), Point::new(Abs::zero(), Abs::pt(42.0))]));
     Ok(())
 }

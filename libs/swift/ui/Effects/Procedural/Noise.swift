@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import MemberwiseInit
+internal import Rendering
 public import ShadingLayout
 public import SwiftUI
 
@@ -30,6 +31,13 @@ public import SwiftUI
         case shard(sharpness: Float = 1, count: UInt32 = 1)
         case white
 
+        fileprivate var unit: Float {
+            switch self {
+            case .magic: 2 * .pi / 5
+            case .perlin, .voronoi, .gabor, .wave, .shard, .white: 1
+            }
+        }
+
         fileprivate var period: Double? {
             switch self {
             case .magic: 2 * .pi
@@ -47,18 +55,20 @@ public import SwiftUI
     public var drift: CGSize = .zero
     public var evolution: CGFloat = 0
 
-    internal func layout(cell: CGSize, rise: CGFloat, evolution extra: CGFloat, time: Double) -> metal_noise_source_parameters {
+    internal func layout(cell: CGSize, rise: CGFloat = 0, evolution extra: CGFloat = 0, time: Double, seed: metal_seed_parameters = .init()) -> field_noise {
         let turned = Double(evolution + extra) * time
-        var source = metal_noise_source_parameters()
-        source.scale_x = max(.leastNormalMagnitude, Float(cell.width))
-        source.scale_y = max(.leastNormalMagnitude, Float(cell.height))
-        source.drift_x = Float(Double(drift.width) * time)
-        source.drift_y = Float(Double(drift.height + rise) * time)
-        source.evolution = Float(basis.period.map { period in turned.truncatingRemainder(dividingBy: period) } ?? turned)
+        let length = SIMD2(max(.leastNormalMagnitude, Float(cell.width)), max(.leastNormalMagnitude, Float(cell.height)))
+        let unit = basis.unit
+        var source = field_noise()
+        source.wavelength = .init(x: unit * length.x, y: dimensions > 1 ? unit * length.y : 0, z: dimensions > 2 ? unit * length.x : 0)
+        source.place.origin = .init(
+            x: Float(Double(drift.width) * time), y: Float(Double(drift.height + rise) * time),
+            z: -length.x * Float(basis.period.map { period in turned.truncatingRemainder(dividingBy: period) } ?? turned))
+        source.seed = seed.hashed
         source.octaves = octaves.layout
         source.distortion = max(0, distortion)
         source.stages = min(stages, metal_noise_limit_stages.rawValue)
-        source.dimensions = min(max(1, dimensions), 4)
+        source.impulses = 8
         switch basis {
         case .perlin(let fractal, let offset, let gain):
             source.basis = .perlin

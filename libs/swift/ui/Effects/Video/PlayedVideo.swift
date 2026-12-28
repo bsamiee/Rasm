@@ -11,7 +11,7 @@ internal import ShadingLayout
     private static let driving: [imaging_video_role] = [.first_drive, .second_drive, .third_drive, .fourth_drive]
 
     public var path: Video_path = .vhs
-    public var display: imaging_display = .television27Inch
+    public var display: imaging_display = .television_27Inch
     public var view: Display_view? = nil
     public var yearsPerPicture: Float = 0
     public var later: (any MTLTexture)? = nil
@@ -42,10 +42,10 @@ internal import ShadingLayout
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
         let shown = try textures.streamed(Self.self, for: light.pixelFormat, like: light, by: frames, in: frame, into: &graph) { step, picture, stream throws(RenderingError) in
-            let time = step.time
+            let time = frame.context.looped(step.time)
             return try with { [changes] video in changes?(&video, time) }.plan(of: light, at: time, step, into: picture, on: stream)
         }
-        try textures.present(shown, as: encoding, in: frame, into: &graph)
+        try textures.present(shown.picture, as: encoding, in: frame, into: &graph)
     }
 
     private func plan(of light: any MTLTexture, at time: Double, _ step: SimulationStep, into picture: any MTLTexture, on stream: Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan {

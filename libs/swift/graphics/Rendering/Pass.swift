@@ -2,6 +2,7 @@ internal import Algorithms
 internal import Encoding
 @unsafe @preconcurrency public import Metal
 public import MetalFX
+internal import SchedulingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -335,6 +336,7 @@ public struct Pass: Sendable {
     let operation: Operation
     var allowsSpareArguments = false
     var weight = 1.0
+    var cut: scheduling_axis_flags = []
 
     public init(_ shader: String, bindings: [Binding: Argument] = [:], library: Library? = nil, constants: FunctionConstants = [:], linkage: FunctionLinkage = FunctionLinkage(), grid: Grid? = nil) {
         operation = .compute(.function(shader, constants, library, linkage), bindings, grid: grid)

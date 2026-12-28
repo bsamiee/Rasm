@@ -46,26 +46,6 @@ typedef struct shader_group_reveal {
     uint32_t vertical;
 } shader_group_reveal;
 
-// --- [GAUGES]
-
-typedef struct shader_radial_gauge {
-    simd_float2 start_cap;
-    simd_float2 end_cap;
-    float progress MEANING("Turns shown, up to 2");
-    float start MEANING("Turns from the right to the start");
-    float radius;
-    float inner_radius MEANING("Radius of the second turn, 0 where none fits");
-    float width;
-    float track_opacity;
-    float glow_radius;
-    float glow_opacity;
-    float glow_falloff;
-    float tick_length;
-    float tick_width;
-    uint32_t ticks;
-    uint32_t colors;
-} shader_radial_gauge;
-
 // --- [FLOW]
 
 typedef struct shader_flow_emission {
@@ -104,7 +84,6 @@ static_assert(sizeof(shader_reveal_line) == 16U && alignof(shader_reveal_line) =
 static_assert(sizeof(shader_reveal_slot) == 12U && alignof(shader_reveal_slot) == 4U);
 static_assert(sizeof(shader_glyph_reveal) == 36U && alignof(shader_glyph_reveal) == 4U);
 static_assert(sizeof(shader_group_reveal) == 20U && alignof(shader_group_reveal) == 4U);
-static_assert(sizeof(shader_radial_gauge) == 72U && alignof(shader_radial_gauge) == 8U);
 static_assert(sizeof(shader_flow_emission) == 24U && alignof(shader_flow_emission) == 8U);
 static_assert(sizeof(shader_flow_particle) == 32U && alignof(shader_flow_particle) == 8U);
 static_assert(sizeof(shader_flow_step) == 8U && alignof(shader_flow_step) == 4U);

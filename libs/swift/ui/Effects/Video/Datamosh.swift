@@ -27,8 +27,8 @@ internal import ShadingLayout
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (picture, encoding) = try textures.working(.srgb, in: frame, into: &graph)
         func plan(of step: SimulationStep, on stream: Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan {
-            let time = step.time
-            return try with { [changes] mosh in changes?(&mosh, time) }.plan(of: picture, at: time, step, on: stream)
+            let time = frame.context.looped(step.time)
+            return try with { [changes] mosh in changes?(&mosh, time) }.plan(of: picture, at: time, step, in: frame.context, on: stream)
         }
         let (stream, last, share) = try textures.session.evolve(
             Self.self, for: picture.pixelFormat, over: [picture.width, picture.height], clock: clock, to: frame.context.time, into: &graph,
@@ -45,14 +45,16 @@ internal import ShadingLayout
         }
     }
 
-    private func plan(of picture: any MTLTexture, at time: Double, _ step: SimulationStep, on stream: Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan {
-        let sinceShot = cuts.map { cut in ((time - cut) * clock.stepsPerSecond + 1e-6).rounded(.down) }.filter { pictures in pictures >= 0 }.min()
+    private func plan(of picture: any MTLTexture, at time: Double, _ step: SimulationStep, in context: EffectContext, on stream: Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan {
+        func pictures(in seconds: Double) -> Double { (seconds * clock.stepsPerSecond + 1e-6).rounded(.down) }
+        let sinceCut = cuts.map { cut in pictures(in: context.looped(step.time - cut)) }.filter { count in count >= 0 }.min()
+        let sinceStart = context.loop.map { loop in pictures(in: step.time < loop ? step.time : loop + time) } ?? Double(step.index)
         let draw = (time * (drawLength > 0 ? 1 / drawLength : clock.stepsPerSecond) + 1e-6).rounded(.down)
         var coded = self.stream
         coded.damage.seed.draw &+= UInt32(truncatingIfNeeded: Int(draw))
         (coded.interval, coded.time) = (Float(1 / clock.stepsPerSecond), Float(time))
-        coded.frame = step.index == 0 ? 0 : UInt32(clamping: Int(sinceShot ?? Double(step.index)))
-        let pictures: [imaging_codec_role: (any MTLTexture)?] = [imaging_codec_role_motion: motion, imaging_codec_role_drag: drag, imaging_codec_role_older: older]
-        return try coded.plan(of: picture, reading: pictures.compactMapValues(\.self), following: controls, on: stream, step: step.index)
+        coded.frame = step.index == 0 ? 0 : UInt32(clamping: Int(sinceCut ?? sinceStart))
+        let supplied: [imaging_codec_role: (any MTLTexture)?] = [imaging_codec_role_motion: motion, imaging_codec_role_drag: drag, imaging_codec_role_older: older]
+        return try coded.plan(of: picture, reading: supplied.compactMapValues(\.self), following: controls, on: stream, step: step.index)
     }
 }

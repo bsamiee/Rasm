@@ -1,4 +1,3 @@
-#import "layers.typ": layers
 #import "routes.typ": route
 
 #let network(
@@ -45,21 +44,22 @@
       (edge: edge, captions: captions, pen: pen, thickness: thickness, head: head,
        spec: (..edge, ..sizes, ..marker, shaft-width: thickness))
     })
-    let native = "shoal" in sys and routing == auto
-    let plan = if positions != auto and containers == (:) and not native and layout == auto {
+    let custom = type(routing) == function
+    let plan = if positions != auto and containers == (:) and custom and layout == auto and sizes.keys().all(id => id in positions) {
       sizes.pairs().map(((id, size)) => (id, frame(positions.at(id).map(it => it.to-absolute()), size))).to-dict()
     } else {
-      let solve = if layout != auto { layout } else if native or containers != (:) {
-        sys.shoal.with(spacing: (edge: 2 * clearance))
-      } else { layers }
+      let solve = if layout != auto { layout } else {
+        sys.shoal.with(spacing: (edge: 2 * clearance), routing: if custom { auto } else { routing })
+      }
       let settings = if containers == (:) { (:) } else { (groups: containers) }
       let fixed = if positions == auto { (:) } else { (positions: positions) }
-      solve(sizes, links.map(link => link.spec), ..settings, ..fixed)
+      let specs = links.map(link => if custom and layout == auto {
+        link.spec.pairs().filter(((key, _)) => key not in ("via", "bounds")).to-dict()
+      } else { link.spec })
+      solve(sizes, specs, ..settings, ..fixed)
     }
     let solved = type(plan.at("edges", default: none)) == array
-    let boxes = if solved { plan.nodes } else {
-      plan.pairs().map(((key, box)) => (key, sizes.at(key) + box)).to-dict()
-    }
+    let boxes = (if solved { plan.nodes } else { plan }).pairs().map(((key, box)) => (key, sizes.at(key) + box)).to-dict()
 
     let right-of(rect) = rect.x + rect.width
     let bottom-of(rect) = rect.y + rect.height
@@ -84,10 +84,10 @@
 
     let routed = links.enumerate().map(((index, link)) => {
       let edge = link.edge
-      let path = if solved and (layout != auto or routing == auto) { plan.edges.at(index) }
+      let path = if solved and (layout != auto or not custom) { plan.edges.at(index) }
       let points = if path != none { path.points } else {
         let options = edge.pairs().filter(((key, _)) => key in ("from-port", "to-port", "via", "bounds")).to-dict()
-        let connect = if routing == auto { route } else { routing }
+        let connect = if custom { routing } else { route }
         connect(boxes, edge.from, edge.to, clearance: clearance, ..options)
       }
       let segments = points.windows(2).filter(((a, b)) => a != b).map(((a, b)) => {

@@ -9,6 +9,7 @@ import bpy
 from expression import Error, Ok, Some
 import msgspec
 
+from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
@@ -70,7 +71,7 @@ class LightSource(msgspec.Struct, frozen=True, kw_only=True):
             case _, None:
                 return Error(Fault.of(Reason.ABSENT, "Source", member="object"))
             case kind, _:
-                return camera_type(*(("PERSP",) if kind is SourceKind.SUN else ("PERSP", "ORTHO"))).check(bpy.context, Some(scene))
+                return camera_type(*(("PERSP",) if kind is SourceKind.SUN else ("PERSP", "ORTHO"))).check(bpy.context, scene)
 
 
 # --- [RAYS]
@@ -80,7 +81,7 @@ class LightRays(CompositorRecord, frozen=True, kw_only=True):
     """Rays fanning out from a light through the gaps between nearer surfaces, as sunlight does through trees."""
 
     length: Annotated[Input[NonNegative], msgspec.Meta(description="Reach of the rays over greater frame side", extra={"usual": (0.2, 0.8)})] = 0.5
-    color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear color and strength of the rays")] = (1.0, 1.0, 1.0, 1.0)
+    color: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear color and strength of the rays")] = (1.0, 1.0, 1.0, 1.0)
     jitter: Annotated[Input[Unit], NodeInput(node=bpy.types.CompositorNodeGlare, input="Jitter")] = 0.0
     source: LightSource = LightSource()
     highlights: Highlights = Highlights()

@@ -100,7 +100,7 @@ def member($records; $enumerations; $scalars; $fields; $held): ($held and ($fiel
             | if .scalar == "float32" and ($notes | unstated) and ($operands | not) then error("states no limits") else . end
         elif $record != null then if $notes == {} and ($operands | not) and ($record.fields | bare and any(.[]; $scalars[.type].scalar == "float32")) then error("holds bare numbers and states no meaning") else ($notes | limits(null)) + {kind: "part", part: $type} end
         else error("holds a \($type), neither a scalar of parameter.h nor a record declared in full") end)
-    + (if $notes.supplied != null then {supplied: true} else {} end) + (if $notes.counts != null then {counts: $notes.counts[0]} else {} end);
+    + (if $notes.supplied != null then {supplied: true} else {} end) + (if $notes.per_surface != null then {per_surface: true} else {} end) + (if $notes.counts != null then {counts: $notes.counts[0]} else {} end);
 
 def paths: split("\n") - [""];
 

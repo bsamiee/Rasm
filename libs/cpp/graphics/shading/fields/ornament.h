@@ -215,6 +215,8 @@ typedef struct SUBJECT(pattern) field_ornament {
 
 static_assert(sizeof(field_ornament) == 288U && alignof(field_ornament) == 8U && __builtin_offsetof(field_ornament, strap) == 168U);
 
+#ifndef __METAL_VERSION__
+
 // --- [CELL]
 
 typedef struct shading_ornament_cell_corner {
@@ -252,6 +254,8 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_reason
     shading_ornament_reason_space MEANING("The lists handed in are too short"),
     shading_ornament_reason_memory
 } shading_ornament_reason;
+
+#endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

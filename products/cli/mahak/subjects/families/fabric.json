@@ -243,7 +243,7 @@
         "width": 0.4,
         "formed": [
             {
-                "base": "waffle",
+                "base": "waffle_towel",
                 "stage": "material_weave",
                 "warp": { "yarn": { "color": [0.42, 0.17, 0.035], "diameter": 0.00125 }, "pitch": 0.00143 },
                 "weft": { "yarn": { "color": [0.42, 0.17, 0.035], "diameter": 0.00125 }, "pitch": 0.00143 },
@@ -276,54 +276,8 @@
             {
                 "base": "waffle",
                 "stage": "material_weave",
-                "warp": { "yarn": { "color": [0.78, 0.35, 0.004], "diameter": 0.00046 }, "pitch": 0.0005 },
-                "weft": { "yarn": { "color": [0.78, 0.35, 0.004], "diameter": 0.00046 }, "pitch": 0.0005 },
-                "ground": {
-                    "base": "squared",
-                    "columns": 10,
-                    "squares": [".........x", "x.........", "xx........", "xxx......x", "xxxx....x.", "xxxxx..x.x", "xxxxx.x.x.", "xxxx.x.x.x", "xxx.x.x.x.", "xx.x.x.x.x"],
-                    "threading": [
-                        { "shaft": 1 },
-                        { "shaft": 2 },
-                        { "shaft": 3 },
-                        { "shaft": 4 },
-                        { "shaft": 5 },
-                        { "shaft": 6 },
-                        { "shaft": 7 },
-                        { "shaft": 8 },
-                        { "shaft": 9 },
-                        { "shaft": 10 },
-                        { "shaft": 9 },
-                        { "shaft": 8 },
-                        { "shaft": 7 },
-                        { "shaft": 6 },
-                        { "shaft": 5 },
-                        { "shaft": 4 },
-                        { "shaft": 3 },
-                        { "shaft": 2 }
-                    ],
-                    "treadling": [
-                        { "treadle": 1 },
-                        { "treadle": 2 },
-                        { "treadle": 3 },
-                        { "treadle": 4 },
-                        { "treadle": 5 },
-                        { "treadle": 6 },
-                        { "treadle": 7 },
-                        { "treadle": 8 },
-                        { "treadle": 9 },
-                        { "treadle": 10 },
-                        { "treadle": 9 },
-                        { "treadle": 8 },
-                        { "treadle": 7 },
-                        { "treadle": 6 },
-                        { "treadle": 5 },
-                        { "treadle": 4 },
-                        { "treadle": 3 },
-                        { "treadle": 2 }
-                    ]
-                },
-                "rise": 0.14
+                "warp": { "yarn": { "color": [0.78, 0.35, 0.004] }, "pitch": 0.000403 },
+                "weft": { "yarn": { "color": [0.78, 0.35, 0.004] }, "pitch": 0.000506 }
             }
         ]
     },
@@ -454,7 +408,7 @@
         "name": "polyhaven-knitted-fleece",
         "reference": "Knitted Fleece_Poly Haven",
         "width": 0.26635669526830075,
-        "formed": [{ "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.13, 0.105, 0.073], "melange": { "blend": { "share": 0.0 } }, "diameter": 0.00075, "looseness": 0.5 }, "loop": { "gauge": [0.0021, 0.0016] }, "hairs": { "strands": { "density": 0.03 }, "fuzz": 0.25 } }]
+        "formed": [{ "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.13, 0.105, 0.073], "melange": { "blend": { "share": 0.0 } }, "diameter": 0.00075, "looseness": 0.5 }, "loop": { "gauge": [0.00195, 0.00176] }, "hairs": { "strands": { "density": 0.03 }, "fuzz": 0.25 } }]
     },
     {
         "name": "polyhaven-polar-fleece",

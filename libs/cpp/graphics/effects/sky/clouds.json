@@ -273,7 +273,7 @@
             "base_height": 4000.0,
             "depth": 1200.0,
             "coverage": 1.0,
-            "noise": { "density": { "noise": { "scale_x": 1.0, "scale_y": 1.0, "octaves": { "detail": 5.0, "roughness": 0.55, "lacunarity": 2.0 }, "dimensions": 3, "basis": "perlin" }, "contrast": 2.2 }, "scale": 9000.0, "softness": 700.0 },
+            "noise": { "density": { "noise": { "wavelength": [1.0, 1.0, 1.0], "basis": "perlin", "octaves": { "detail": 5.0, "roughness": 0.55, "lacunarity": 2.0 } }, "contrast": 2.2 }, "scale": 9000.0, "softness": 700.0 },
             "edge": { "base": "billowing", "turbulence": 900.0, "protrusion": 0.0, "mixing": 0.0, "mixing_depth": 0.0, "interface": 120.0, "stretch": 6.0 },
             "matter": { "base": "layered", "water": 0.0001, "deficit": 1e-5, "freezing": 3000.0, "glaciation": 3500.0 }
         },

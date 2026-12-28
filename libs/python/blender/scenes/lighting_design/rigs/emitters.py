@@ -1,9 +1,9 @@
 """Lamps, sky and cards by the angle each stands at around a target."""
 
-from enum import IntEnum
+from enum import auto, StrEnum
 import math
 import sys
-from typing import Annotated, Literal, Self
+from typing import Annotated, Final, Literal, Self
 
 import msgspec
 import numpy
@@ -12,6 +12,12 @@ from numpy.typing import NDArray
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.records.fields import Bearing, Finite, Inclination, Positive, Unit
 from rasm.records.structs import Case
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_NODES, _WEIGHTS = numpy.polynomial.legendre.leggauss(32)
+_PLACES: Final = (_NODES + 1.0) / 2.0
+_SHARES: Final = _WEIGHTS / 2.0
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -49,15 +55,27 @@ class Area(Case, frozen=True, kw_only=True):
     @property
     def mean(self) -> float:
         """Mean light over the face, the middle of an even one being 1."""
-        nodes, weights = numpy.polynomial.legendre.leggauss(32)
-        places, shares = (nodes + 1.0) / 2.0, weights / 2.0
         if self.shape == "RECTANGLE":
-            return float(shares @ self.quadrant(places[:, None], places) @ shares)
-        turns = places * math.pi / 2.0
-        return 2.0 * float((shares * places) @ self.quadrant(places[:, None] * numpy.cos(turns), places[:, None] * numpy.sin(turns)) @ shares)
+            return float(_SHARES @ self._light(_PLACES[:, None], _PLACES) @ _SHARES)
+        turns = _PLACES * math.pi / 2.0
+        return 2.0 * float((_SHARES * _PLACES) @ self._light(_PLACES[:, None] * numpy.cos(turns), _PLACES[:, None] * numpy.sin(turns)) @ _SHARES)
 
-    def quadrant(self, x: NDArray[numpy.float64], y: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
-        """Returns the light at places from the middle to the rim, 0 to 1 across and up, averaged over the four quarters of the face."""
+    def flux(self, half: float, /) -> float:
+        """Returns the watts that put one watt per square meter on a card a meter away, `half` the panel's half width in meters, through the falloff of Cycles' grid."""
+        area, norm = (math.pi, numpy.hypot) if self.shape == "ELLIPSE" else (4.0, numpy.maximum)
+        corner, limit = math.atan(1.0 / self.aspect), self.spread / 2.0
+        starts, spans = numpy.array((0.0, corner)), numpy.array((corner, math.pi / 2.0 - corner))
+        turns = starts[:, None] + spans[:, None] * _PLACES
+        x, y = numpy.cos(turns), self.aspect * numpy.sin(turns)
+        edges = numpy.minimum(numpy.arctan(half / norm(x, y)), limit)
+        angles = edges[..., None] * _PLACES
+        away = numpy.tan(angles) / half
+        light = self._light(away * x[..., None], away * y[..., None]) * (math.tan(limit) - numpy.tan(angles)) * numpy.sin(angles) * numpy.cos(angles)
+        delivered = 4.0 * float(spans @ (edges * (light @ _SHARES)) @ _SHARES) / (math.tan(limit) - limit)
+        return math.pi * area * half**2 / self.aspect * self.mean / delivered
+
+    def _light(self, x: NDArray[numpy.float64], y: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
+        """Light at places from the middle to the rim, 0 to 1 across and up, averaged over the four quarters of the face."""
         rim = numpy.square(x) + numpy.square(y) - (numpy.square(x * y) / 2.0 if self.shape == "RECTANGLE" else 0.0)
         along = y if self.aspect <= 1.0 else x
         return numpy.asarray(self.edge**rim * math.sqrt(self.fade) * numpy.cosh(along * math.log(self.fade) / 2.0), dtype=numpy.float64)
@@ -94,14 +112,14 @@ class Angle(msgspec.Struct, frozen=True, kw_only=True):
         return msgspec.structs.replace(self, azimuth=math.remainder(self.azimuth + angle, math.tau))
 
 
-class LightRole(IntEnum):
+class LightRole(StrEnum):
     """Job of a lamp in its rig."""
 
-    KEY = 1
-    FILL = 2
-    RIM = 3
-    TOP = 4
-    ACCENT = 5
+    KEY = auto()
+    FILL = auto()
+    RIM = auto()
+    TOP = auto()
+    ACCENT = auto()
 
 
 class Light(Angle, frozen=True, kw_only=True):
@@ -123,22 +141,32 @@ class Light(Angle, frozen=True, kw_only=True):
 
     def flux(self, distance: float, /) -> float:
         """Returns the watts that put one watt per square meter on a card facing the lamp from a distance, one for a sun."""
-        half = self.size / 2.0
+        half = self.width(0.5)
         match self.emitter:
             case Sun():
                 return 1.0
             case Point() | Spot():
-                return distance**2 * 4.0 * math.pi * (1.0 + math.sin(half) ** 2)
+                return distance**2 * 4.0 * math.pi * (1.0 + half**2)
             case Area() as panel:
-                return distance**2 * _panel_flux(panel, math.tan(half))
+                return distance**2 * panel.flux(half)
 
 
 class AmbientLight(msgspec.Struct, frozen=True, kw_only=True):
-    """Even sky, `stops` the exposure it alone gives a card against the rig's."""
+    """Sky, `stops` the exposure it alone gives a level card against the rig's.
+
+    `horizon` is its light at the horizon over that overhead, rising with the sine of the height between them: 1 for an
+    even sky, a third for the standard overcast one of the CIE. Below the horizon it stays as it is there.
+    """
 
     color: Rgb = (1.0, 1.0, 1.0)
     temperature: Positive | None = None
     stops: Finite = 0.0
+    horizon: Positive = 1.0
+
+    @property
+    def mean(self) -> float:
+        """Light it gives a level card over that of an even sky as bright as its zenith."""
+        return (2.0 + self.horizon) / 3.0
 
 
 class Card(Angle, frozen=True, kw_only=True):
@@ -152,27 +180,6 @@ class Card(Angle, frozen=True, kw_only=True):
     def width(self, distance: float, /) -> float:
         """Returns the meters across that span the card's angle from a distance."""
         return 2.0 * distance * math.tan(self.size / 2.0)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _panel_flux(panel: Area, half: float, /) -> float:
-    """Returns the watts of a panel a meter away, `half` its half width in meters, integrating its light and Cycles' grid falloff over its face."""
-    limit = panel.spread / 2.0
-    corner = math.atan(1.0 / panel.aspect)
-    area, norm = (math.pi, numpy.hypot) if panel.shape == "ELLIPSE" else (4.0, numpy.maximum)
-    nodes, weights = numpy.polynomial.legendre.leggauss(32)
-    starts = numpy.array((0.0, corner))
-    spans = (numpy.array((corner, math.pi / 2.0)) - starts) / 2.0
-    turns = spans[:, None] * (nodes + 1.0) + starts[:, None]
-    edges = numpy.minimum(numpy.arctan(half / norm(numpy.cos(turns), panel.aspect * numpy.sin(turns))), limit)
-    angles = edges[..., None] * (nodes + 1.0) / 2.0
-    away = numpy.tan(angles) / half
-    light = panel.quadrant(away * numpy.cos(turns)[..., None], panel.aspect * away * numpy.sin(turns)[..., None]) / panel.mean
-    seen = edges / 2.0 * (light * (math.tan(limit) - numpy.tan(angles)) * numpy.sin(angles) * numpy.cos(angles) @ weights)
-    delivered = 4.0 * float(spans @ seen @ weights) / (math.tan(limit) - limit)
-    return math.pi * area * half**2 / panel.aspect / delivered
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

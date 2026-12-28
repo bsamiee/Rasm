@@ -1,3 +1,4 @@
+internal import Fixtures
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import TestSupport
@@ -59,7 +60,7 @@ extension ComputeEffectSession {
         let session = ComputeEffectSession(ring: ring)
         session.isResident = true
         let start = ring.residency.persistentUsage.allocations
-        let shared = try session.makeTexture(width: 32, height: 32, pixelFormat: .rgba16Float, label: "Tests.Shared")
+        let shared = try device.texture(.rgba16Float, 32, 32)
         let view = try #require(shared.makeTextureView(pixelFormat: shared.pixelFormat))
         try await ring.encodingWithoutCommit { graph throws(RenderingError) in
             try session.instance(1).resources(of: First.self, for: 0, in: graph) { $0.track(shared) }

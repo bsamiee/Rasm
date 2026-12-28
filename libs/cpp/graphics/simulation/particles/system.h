@@ -1,7 +1,6 @@
 #pragma once
 
-#include "graphics/scheduling/commands.h"
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/world.h"

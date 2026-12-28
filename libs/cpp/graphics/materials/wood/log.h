@@ -976,7 +976,7 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
 [[gnu::always_inline]] inline auto material_log::grown(const Surface_state held, const Wood_cut cut) const -> Wood_sample {
     const uint tree = branch(seed, cut.log % (metal::min(trees, 1000000U) + 1U));
     const Surface_location at = cut.location();
-    const auto normal = cut.outward();
+    const auto normal = cut.normal();
     const Stem_point point = sample_stem(*this, cut, tree);
     const Grain_point straight = point.on(cut);
     const uint body = point.limb != 0U ? branch(tree, point.limb) : tree;
@@ -1079,6 +1079,6 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
     return {dried(bark_thickness > 0.0F ? barked(turned) : turned, cut), straight, pore, solid};
 }
 
-inline auto material_log::operator()(const Surface_state held) const -> Surface_state { return grown(held, {held.stock.coordinates(), held.element}).state; }
+inline auto material_log::operator()(const Surface_state held) const -> Surface_state { return grown(held, {held.stock.coordinates(), held.element, held.stock.outward}).state; }
 
 #endif

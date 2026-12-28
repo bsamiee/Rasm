@@ -12,7 +12,7 @@ struct EffectPlayTests {
 
     private static func celebrates(limit: Int) -> EffectPlay {
         EffectPlay(origin: .center, onTap: false, limit: limit, margin: 0) { events in
-            EffectChain.buildArray(events.map { event in EffectChain.buildExpression(CelebrationBurst(startTime: event.start)) })
+            EffectChain.buildArray(events.map { event in EffectChain.buildExpression(ParticleSystem.celebration(at: event.start)) })
         }
     }
 

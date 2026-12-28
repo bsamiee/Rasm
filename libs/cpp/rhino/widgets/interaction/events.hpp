@@ -18,14 +18,13 @@
 #include <span>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/lists.h"
+#include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
+#include "rhino/widgets/hosts/hosts.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/lists/states.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
 
 namespace rhino::widgets {
 
@@ -172,7 +171,7 @@ auto interact(List& list, Clock::time_point now, Change change) -> void {
             const bool retained = current.*part == next.*part && current.*viewport == next.*viewport;
             const bool observed = moved && retained && magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_observe);
             const auto serial = next.*part ? next.*viewport : prior.*viewport;
-            return observed ? std::optional{Event::in(kind, data::outcomes::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(serial)))} : std::nullopt;
+            return observed ? std::optional{Event::in(kind, viewport::viewport_of(serial))} : std::nullopt;
         };
         const auto announce = [&list](const Event& event) { notify(list, event); };
         enter(list, next, now);

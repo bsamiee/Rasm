@@ -217,7 +217,7 @@ private struct GltfAsset {
         let document = [laid, buffers, textures].reduce(root) { held, next in held.merging(next) { one, _ in one } }
         let encoder = JSONEncoder()
         encoder.outputFormatting = isPacked ? [.sortedKeys, .withoutEscapingSlashes] : [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]
-        let text = try RenderingError.bridging(as: { .exportFailed($0) }) { try encoder.encode(JSONValue.object(document)) }
+        let text = try RenderingError.bridging(as: RenderingError.unwritten) { try encoder.encode(JSONValue.object(document)) }
         let beside = order.compactMap { suffix in images[suffix].map { data in (url: folder.appending(component: "\(name)_\(suffix).png"), data: data) } }
         let geometry = buffer.data.isEmpty ? [] : [(url: folder.appending(component: "\(name).bin"), data: buffer.data)]
         return isPacked ? [(url, Self.packed(text, buffer.data))] : [(url, text)] + beside + geometry
@@ -241,7 +241,7 @@ extension metal_wrap_mode_code {
         switch self {
         case .periodic: 10497
         case .mirror: 33648
-        case .clamp, .black: 33071
+        case .clamp, .transparentBlack: 33071
         }
     }
 }

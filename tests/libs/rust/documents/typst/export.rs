@@ -13,9 +13,9 @@ use hayro_syntax::object::{Array, DateTime, Dict, Object};
 use itertools::Itertools as _;
 use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_typst::compilation::compile;
-use rasm_typst::export::{self, File, Output, Plan, timestamp};
 use rasm_typst::export::publication::{Publication, Retirement};
 use rasm_typst::export::raster::Raster;
+use rasm_typst::export::{self, File, Operation, Output, Plan, timestamp};
 use rasm_typst::{Project, TypstError};
 use rayon::iter::{IndexedParallelIterator, ParallelIterator as _};
 use rstest::rstest;
@@ -106,7 +106,8 @@ fn selected_page_ranges_preserve_physical_page_numbers_in_a_mixed_publication() 
         Output::Html { path: html.clone(), document: (&web).into(), options: &html_options },
         Output::Svg { stem: stem.clone(), document: &document, ranges: Some(&svg_only), options: &svg_options },
         Output::Png { stem, document: &document, ranges: Some(&png_only), options: &png_options, raster: Raster::default() },
-    ]).ok()?;
+    ])
+    .ok()?;
     let mut publication = Publication::new(Mutex::<VirtualFs>::default());
     let first = publication.publish(&plan);
     assert!(first.errors.is_empty());
@@ -153,11 +154,11 @@ fn preview_fits_only_the_requested_page_and_preserves_raw_pixels() -> Result<(),
     let options = RenderOptions::default();
     let fit = Axes::new(const { NonZero::new(36).unwrap() }, const { NonZero::new(24).unwrap() });
     let number = const { NonZero::new(2).unwrap() };
-    let raster = Raster { fit: Some(fit), budget: NonZero::new(864), ..Raster::default() };
-    let preview = document.preview(number, &options, raster, None)?.ok_or(Location::caller())?;
-    assert_eq!((preview.pixmap.width(), preview.pixmap.height()), (36, 24));
+    let raster = Raster { fit: Some(fit), budget: Some(const { NonZero::new(864).unwrap() }), ..Raster::default() };
+    let full = document.preview(number, &options, raster, None)?.ok_or(Location::caller())?;
+    assert_eq!((full.pixmap.width(), full.pixmap.height()), (36, 24));
     let direct = typst_render::render(&document.output.pages()[1], &RenderOptions { pixel_per_pt: 0.5.into(), ..options });
-    assert_eq!(preview.pixmap.data(), direct.data());
+    assert_eq!(full.pixmap.data(), direct.data());
 
     let bounds = IntRect::from_xywh(2, 1, 17, 11).ok_or(Location::caller())?;
     let viewport = Some(bounds);
@@ -188,7 +189,7 @@ fn preview_refuses_invalid_density(#[case] density: f64, #[case] fit: Option<Axe
     let document = project("Line")?.compile::<PagedDocument>()?;
     let options = RenderOptions { pixel_per_pt: density.into(), ..RenderOptions::default() };
     let result = document.preview(NonZero::<usize>::MIN, &options, Raster { fit, ..Raster::default() }, None);
-    assert_matches!(result, Err(TypstError::Density { path, pixels_per_point }) if path.get_without_slash() == "main.typ" && pixels_per_point == density);
+    assert_matches!(result, Err(TypstError::Density { path, pixels_per_point }) if path.get_without_slash() == "main.typ" && pixels_per_point.to_bits() == density.to_bits());
     Ok(())
 }
 
@@ -232,19 +233,18 @@ fn raster_budget_refuses_one_pixel_under_total_and_accepts_exact_total() -> Resu
 #[case::row_stride((600_000_000, 10), (1_200_000_000, 20))]
 #[case::signed_tile_coordinates((1, 1_200_000_000), (2, 2_400_000_000))]
 fn raster_rejects_dimensions_outside_the_renderer_range(#[case] points: (u32, u32), #[case] pixels: (u32, u32)) -> Result<(), Failure> {
-    let (width, height) = points;
-    let source = format!("#set page(width: {width}pt, height: {height}pt, margin: 0pt)\n#rect(width: 1pt, height: 1pt)");
+    let (wide, high) = points;
+    let source = format!("#set page(width: {wide}pt, height: {high}pt, margin: 0pt)\n#rect(width: 1pt, height: 1pt)");
     let project = project_at("huge.typ", source, Features::default())?;
     let document = project.compile::<PagedDocument>()?;
-    let errors = Plan::new([Output::Png {
-        stem: project.main.get().vpath().clone(), document: &document.output, ranges: None, options: &RenderOptions::default(), raster: Raster::default(),
-    }]).ok().err();
+    let errors =
+        Plan::new([Output::Png { stem: project.main.get().vpath().clone(), document: &document.output, ranges: None, options: &RenderOptions::default(), raster: Raster::default() }]).ok().err();
     assert_matches!(
         errors,
         Some(errors) if matches!(errors.first(), TypstError::Raster { path, page, width, height }
             if path.get_without_slash() == "huge.typ" && page.get() == 1 && (*width, *height) == pixels)
     );
-    let raster = Raster { budget: NonZero::new(9), ..Raster::default() };
+    let raster = Raster { budget: Some(const { NonZero::new(9).unwrap() }), ..Raster::default() };
     let view = IntRect::from_xywh(-1, -1, 4, 4).ok_or(Location::caller())?;
     let clipped = document.preview(NonZero::<usize>::MIN, &RenderOptions::default(), raster, Some(view))?.ok_or(Location::caller())?;
     assert_eq!(Some(clipped.bounds), IntRect::from_xywh(0, 0, pixels.0.min(3), 3));
@@ -259,7 +259,7 @@ fn raster_fit_stays_inside_exact_integer_bounds_at_native_precision() -> Result<
     let project = project("#set page(width: 1pt, height: 1pt, margin: 0pt)\n#rect(width: 1pt, height: 1pt)")?;
     let document = compile::<PagedDocument>(&project)?.output;
     let fit = const { NonZero::new(16_777_219).unwrap() };
-    let raster = Raster { fit: Some(Axes::splat(fit)), budget: NonZero::new(u64::from(fit.get()).pow(2)), ..Raster::default() };
+    let raster = Raster { fit: Some(Axes::splat(fit)), budget: Some(NonZero::<u64>::from(fit).strict_pow(2)), ..Raster::default() };
     let options = RenderOptions { pixel_per_pt: 20_000_000.0.into(), ..RenderOptions::default() };
     let stem = project.main.get().vpath().clone();
     let plan = Plan::new([Output::Png { stem, document: &document, ranges: None, options: &options, raster }]).ok()?;
@@ -299,10 +299,10 @@ fn bundle_png_budget_counts_only_the_first_page_emitted_by_typst() -> Result<(),
     extras.format = PagedFormat::Png;
     let options = BundleOptions::default();
     assert_matches!(
-        export::bundle(&project, &compiled, &options, NonZero::new(13_823)),
+        export::bundle(&project, &compiled, &options, Some(const { NonZero::new(13_823).unwrap() })),
         Validated::Fail(errors) if matches!(errors.first(), TypstError::Budget { pixels: 13_824, budget, .. } if budget.get() == 13_823)
     );
-    let files = export::bundle(&project, &compiled, &options, NonZero::new(13_824)).ok()?;
+    let files = export::bundle(&project, &compiled, &options, Some(const { NonZero::new(13_824).unwrap() })).ok()?;
     assert_eq!(files.len(), 1);
     let reader = png::Decoder::new(Cursor::new(files[&path].as_slice())).read_info()?;
     assert_eq!(reader.info().size(), (144, 96));
@@ -354,8 +354,8 @@ fn switching_a_bundle_member_from_html_to_pdf_rewrites_its_incoming_link_and_reu
     assert_eq!(updated.retired, [(removed, Retirement::Removed)]);
     let output = publication.sink.lock();
     assert_eq!(*output, revised);
-    let href = format!("href=\"{}#{anchor}\"", installed.get_without_slash());
-    assert!(output[&index].as_str().is_ok_and(|html| html.contains(&href)));
+    let href = format!("href=\"{}#{}\"", installed.get_without_slash(), anchor.as_str());
+    assert!(output[&index].as_str()?.contains(&href));
     let pdf = Pdf::new(Arc::new(output[&installed].clone()))?;
     let destinations = pdf
         .xref()
@@ -386,7 +386,7 @@ fn retry_after_a_partial_write_rebuilds_only_the_missing_page() -> Result<(), Fa
     assert_eq!(entry.path, &preview.path);
     assert_ne!(entry.fingerprint()?, plan.get(&second_page).ok_or(Location::caller())?.fingerprint()?);
     let first = publication.publish(&plan);
-    assert_matches!(first.errors.as_slice(), [TypstError::Write { path, .. }] if path.get_without_slash() == "main.2.svg");
+    assert_matches!(first.errors.as_slice(), [TypstError::Publish { operation: Operation::Write, path, .. }] if path.get_without_slash() == "main.2.svg");
     assert_eq!(first.written, [VirtualPath::new("main.1.svg")?]);
     assert_eq!(publication.sink.read("main.1.svg")?, preview.bytes.as_slice());
     publication.sink.remove_dir("main.2.svg")?;
@@ -426,7 +426,7 @@ fn invalidated_path_is_restored_or_retired_using_its_original_receipt() -> Resul
     publication.invalidate(&first);
     let restored = publication.publish(&plan);
     assert!(restored.errors.is_empty());
-    assert_eq!(restored.written, [first.clone()]);
+    assert_eq!(restored.written, core::slice::from_ref(&first));
     assert_eq!(publication.sink.lock()[&first].as_slice(), typst_svg::svg(&document.pages()[0], &options).as_bytes());
 
     let changed = Bytes::new(b"revised by the caller");
@@ -450,13 +450,13 @@ fn selected_pages_update_published_artifacts_without_retiring_the_remainder() ->
     let all = Plan::new([Output::Svg { stem: stem.clone(), document: &initial, ranges: None, options: &options }]).ok()?;
     assert!(publication.publish(&all).errors.is_empty());
 
-    let second = Some(const { NonZero::new(2).unwrap() });
-    let range = PageRanges::new(vec![second..=second]);
+    let selection = Some(const { NonZero::new(2).unwrap() });
+    let range = PageRanges::new(vec![selection..=selection]);
     let selected = Plan::new([Output::Svg { stem: stem.clone(), document: &edited, ranges: Some(&range), options: &options }]).ok()?;
     let update = publication.update(&selected);
     let [first, second] = ["main.1.svg", "main.2.svg"].try_map(VirtualPath::new)?;
     assert!(update.errors.is_empty() && update.retired.is_empty());
-    assert_eq!(update.written, [second.clone()]);
+    assert_eq!(update.written, core::slice::from_ref(&second));
     let stored = publication.sink.lock();
     assert_eq!(stored[&first].as_slice(), typst_svg::svg(&initial.pages()[0], &options).as_bytes());
     assert_eq!(stored[&second].as_slice(), typst_svg::svg(&edited.pages()[1], &options).as_bytes());
@@ -475,8 +475,8 @@ fn incremental_paged_svg_cache_matches_direct_cold_export_over_page_edits(
     {
         let initial = compile::<PagedDocument>(&world)?.output;
         let plan = Plan::new([Output::Svg { stem: stem.clone(), document: &initial, ranges: None, options: &options }]).ok().map_err(Failure::from)?;
-        prop_assert!(publication.publish(&plan).errors.is_empty());
-    }
+        prop_assert!(publication.publish(&plan).errors.is_empty())
+    };
 
     let source = page_source(&after);
     let main = world.main;
@@ -503,7 +503,7 @@ fn no_selected_pages_removes_prior_pdf_artifact() -> Result<(), Failure> {
     let all = PdfOptions::default();
     let mut publication = Publication::new(Mutex::<VirtualFs>::default());
     let first = publication.publish(&Plan::new([Output::Pdf { path: path.clone(), document: (Some(&project), &document), options: &all }]).ok()?);
-    assert_eq!(first.written, [path.clone()]);
+    assert_eq!(first.written, core::slice::from_ref(&path));
     assert!(first.errors.is_empty());
     let options = PdfOptions { page_ranges: Some(PageRanges::new(Vec::new())), ..PdfOptions::default() };
     let selected = publication.publish(&Plan::new([Output::Pdf { path: path.clone(), document: (Some(&project), &document), options: &options }]).ok()?);
@@ -522,13 +522,13 @@ fn replacement_retires_only_unchanged_outputs_after_recovery() -> Result<(), Fai
     let pdf_options = PdfOptions::default();
     let folder = tempdir()?;
     let dir = Dir::open_ambient_dir(&folder, ambient_authority())?;
-    let mut publication = Publication::new(dir);
+    let mut initial = Publication::new(dir);
     let svg = Plan::new([Output::Svg { stem: project.main.get().vpath().clone(), document: &document, ranges: None, options: &svg_options }]).ok()?;
     let pdf = Plan::new([Output::Pdf { path: VirtualPath::new("main.pdf")?, document: (Some(&project), &document), options: &pdf_options }]).ok()?;
-    assert!(publication.publish(&svg).errors.is_empty());
+    assert!(initial.publish(&svg).errors.is_empty());
 
-    let receipts = publication.receipts().map(|(path, receipt)| (path.clone(), *receipt)).collect::<Vec<_>>();
-    drop(publication);
+    let receipts = initial.receipts().map(|(path, &receipt)| (path.clone(), receipt)).collect::<Vec<_>>();
+    drop(initial);
     let mut publication = Publication::resume(Dir::open_ambient_dir(&folder, ambient_authority())?, receipts);
     let destination = &publication.sink;
     destination.write("main.2.svg", b"changed")?;
@@ -539,24 +539,21 @@ fn replacement_retires_only_unchanged_outputs_after_recovery() -> Result<(), Fai
     destination.rename("other.svg", destination, "main.5.svg")?;
     destination.create_dir("main.pdf")?;
     let failed = publication.publish(&pdf);
-    assert_matches!(failed.errors.as_slice(), [TypstError::Write { path, .. }] if path.get_without_slash() == "main.pdf");
-    assert!(failed.retired.is_empty());
+    assert_matches!(failed.errors.as_slice(), [TypstError::Publish { operation: Operation::Write, path, .. }] if path.get_without_slash() == "main.pdf");
+    assert_matches!(&failed.retired, deref!([]));
     assert!(publication.sink.exists("main.1.svg"));
 
     publication.sink.remove_dir("main.pdf")?;
     let published = publication.publish(&pdf);
     assert!(published.errors.is_empty());
     assert_eq!(published.written, [VirtualPath::new("main.pdf")?]);
-    assert_eq!(
-        published.retired,
-        [
-            (VirtualPath::new("main.1.svg")?, Retirement::Removed),
-            (VirtualPath::new("main.2.svg")?, Retirement::Modified),
-            (VirtualPath::new("main.3.svg")?, Retirement::Missing),
-            (VirtualPath::new("main.4.svg")?, Retirement::Modified),
-            (VirtualPath::new("main.5.svg")?, Retirement::Modified),
-        ]
-    );
+    assert_eq!(published.retired, [
+        (VirtualPath::new("main.1.svg")?, Retirement::Removed),
+        (VirtualPath::new("main.2.svg")?, Retirement::Modified),
+        (VirtualPath::new("main.3.svg")?, Retirement::Missing),
+        (VirtualPath::new("main.4.svg")?, Retirement::Modified),
+        (VirtualPath::new("main.5.svg")?, Retirement::Modified),
+    ]);
     assert_eq!(publication.sink.read("main.2.svg")?, b"changed");
     assert!(publication.sink.is_dir("main.4.svg"));
     assert!(!publication.sink.exists("main.1.svg"));
@@ -573,25 +570,25 @@ fn replacement_retires_only_unchanged_outputs_after_recovery() -> Result<(), Fai
     let replaced = publication.publish(&revised);
     assert!(replaced.errors.is_empty());
     assert_eq!(replaced.retired, [(previous.clone(), Retirement::Removed)]);
-    assert_eq!(replaced.written, [nested.clone(), related.clone()]);
+    assert_eq!(replaced.written, [nested.clone(), related]);
     assert_eq!(publication.sink.read(nested.get_without_slash())?, b"preview");
 
-    let receipts = publication.receipts().map(|(path, receipt)| (path.clone(), *receipt)).collect::<Vec<_>>();
+    let saved = publication.receipts().map(|(path, &receipt)| (path.clone(), receipt)).collect::<Vec<_>>();
     drop(publication);
-    let mut publication = Publication::resume(Dir::open_ambient_dir(&folder, ambient_authority())?, receipts);
+    let mut recovered = Publication::resume(Dir::open_ambient_dir(&folder, ambient_authority())?, saved);
     let outside = previous.join("notes.txt")?;
-    publication.sink.write(outside.get_without_slash(), b"editor notes")?;
-    let blocked = publication.publish(&pdf);
-    assert_matches!(blocked.errors.as_slice(), [TypstError::Remove { path, source }] if path == previous && source.kind() == ErrorKind::DirectoryNotEmpty);
-    assert_eq!(publication.sink.read(outside.get_without_slash())?, b"editor notes");
-    assert!(blocked.written.is_empty());
+    recovered.sink.write(outside.get_without_slash(), b"editor notes")?;
+    let retained = recovered.publish(&pdf);
+    assert_matches!(retained.errors.as_slice(), [TypstError::Publish { operation: Operation::Remove, path, source }] if path == previous && source.kind() == ErrorKind::DirectoryNotEmpty);
+    assert_eq!(recovered.sink.read(outside.get_without_slash())?, b"editor notes");
+    assert_matches!(&retained.written, deref!([]));
 
-    publication.sink.remove_file(outside.get_without_slash())?;
-    let flattened = publication.publish(&pdf);
+    recovered.sink.remove_file(outside.get_without_slash())?;
+    let flattened = recovered.publish(&pdf);
     assert!(flattened.errors.is_empty());
-    assert_eq!(flattened.written, [previous.clone()]);
+    assert_eq!(flattened.written, core::slice::from_ref(previous));
     assert_eq!(flattened.retired, [(previous.clone(), Retirement::Removed)]);
-    assert!(publication.sink.is_file(previous.get_without_slash()));
+    assert!(recovered.sink.is_file(previous.get_without_slash()));
     Ok(())
 }
 
@@ -605,8 +602,8 @@ fn update_creates_nested_folders_and_retains_other_outputs_on_failure() -> Resul
     let files = [(good.clone(), Bytes::new(want)), (bad.clone(), Bytes::new([3_u8]))].into_iter().collect::<VirtualFs>();
     let mut publication = Publication::new(dir);
     let result = publication.update(&Plan::from(&files));
-    assert_matches!(result.errors.as_slice(), [TypstError::Write { path, .. }] if path == &bad);
-    assert_eq!(result.written, [good.clone()]);
+    assert_matches!(result.errors.as_slice(), [TypstError::Publish { operation: Operation::Write, path, .. }] if path == &bad);
+    assert_eq!(result.written, core::slice::from_ref(&good));
     assert_eq!(publication.sink.read(good.get_without_slash())?, want);
     Ok(())
 }

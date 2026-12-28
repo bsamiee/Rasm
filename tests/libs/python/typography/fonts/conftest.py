@@ -1,7 +1,6 @@
-"""An empty corpus, single drawing steps over the harness's probe fonts, and contours measured apart from the library."""
+"""One drawing step over the harness's probe fonts, and contours measured apart from the library."""
 
 from collections.abc import Callable
-import functools
 import math
 
 from fontTools.pens.statisticsPen import StatisticsPen
@@ -9,9 +8,8 @@ import pathops
 import pytest
 
 from rasm.fonts.builds import drawn, Step
-from rasm.fonts.compiled import CompiledFont
-from rasm.fonts.corpora import Corpus
 from rasm.fonts.faces import Face, OrnamentFace
+from rasm.fonts.opentype import OpenTypeFont
 from rasm.fonts.sources.glyphs import Source
 from rasm.fonts.sources.importing import imported
 from rasm.testing.outcomes import settled
@@ -20,20 +18,9 @@ from rasm.testing.outcomes import settled
 
 
 @pytest.fixture(scope="session")
-def corpus() -> Corpus:
-    """Returns a corpus of no text, shaped as Persian, to which cases add their runs."""
-    return Corpus(prose=frozendict(fa=()))
-
-
-@pytest.fixture(scope="session")
-def stepped(corpus: Corpus) -> functools.partial[Source]:
+def stepped() -> Callable[[Face | OrnamentFace, bytes, Step], Source]:
     """Returns the drawing of one step over a freshly imported probe font."""
-    return functools.partial(_stepped, corpus=corpus)
-
-
-def _stepped(face: Face | OrnamentFace, data: bytes, step: Step, /, *, corpus: Corpus) -> Source:
-    original = CompiledFont(data=data)
-    return settled(drawn(settled(imported(original, face)), original, corpus=corpus, steps=(step,)))
+    return lambda face, data, step: settled(imported(OpenTypeFont(data=data), face).bind(lambda source: drawn(source, steps=(step,))))
 
 
 @pytest.fixture(scope="session")

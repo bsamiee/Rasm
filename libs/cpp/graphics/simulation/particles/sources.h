@@ -45,7 +45,7 @@ typedef struct SUBJECT(motion) simulation_particle_birth {
     float radius_spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Halvings and doublings within which two radii of three lie") USUAL(0.0F, 1.5F);
     packed_float3 velocity PARAMETER(parameter_unit_meter_per_second, -INFINITY, INFINITY, "Velocity they all share");
     float scatter PARAMETER(parameter_unit_meter_per_second, 0.0F, INFINITY, "Spread of the velocity along every axis") USUAL(0.0F, 5.0F);
-    packed_float3 direction MEANING("Direction of the speed below. All zeros for straight out of the source");
+    packed_float3 direction PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Direction of the speed below. All zeros for straight out of the source");
     float speed PARAMETER(parameter_unit_meter_per_second, 0.0F, INFINITY, "Median speed along that direction") USUAL(0.0F, 50.0F);
     float speed_spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Halvings and doublings within which two speeds of three lie") USUAL(0.0F, 1.0F);
     float cone PARAMETER(parameter_unit_radian, 0.0F, 3.14159265F, "Angle around the direction they fill evenly, to each side of it. Half a turn for every direction") USUAL(0.0F, 1.0F);
@@ -86,6 +86,12 @@ static_assert(sizeof(simulation_particle_child_source) == 88U);
 static_assert(sizeof(simulation_particle_emission) == 28U && sizeof(simulation_particle_birth) == 64U && sizeof(simulation_particle_shape_source) == 156U);
 
 // --- [PRESETS]
+
+PRESET simulation_particle_emission simulation_particle_emission_steady = {.rate = 200.0F, .length = INFINITY};
+
+PRESET simulation_particle_emission simulation_particle_emission_puff = {.burst = 400U, .length = INFINITY};
+
+PRESET simulation_particle_emission simulation_particle_emission_pulsed = {.rate = 400.0F, .length = INFINITY, .on = 0.2F, .off = 0.8F};
 
 PRESET simulation_particle_birth simulation_particle_birth_spark = {
     .life = 2.0F, .radius = 2.5e-5F, .radius_spread = 0.8F, .speed = 30.0F, .speed_spread = 0.2F, .cone = 0.25F, .temperature = 500.0F, .density = 7870.0F

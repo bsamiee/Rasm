@@ -13,8 +13,8 @@ use read_fonts::ReadError;
 use serde_core::de::value::Error;
 use serde_path_to_error::Segment;
 use typst_library::diag::FileError;
-use typst_syntax::{FileId, VirtualPath};
 use typst_syntax::package::PackageSpec;
+use typst_syntax::{FileId, VirtualPath};
 
 use crate::diagnostics::Diagnostic;
 use crate::{Match, Project, Sources};
@@ -35,11 +35,7 @@ pub enum TypstError {
         Some(face) => write!(formatter, " face {face}"),
         None => Ok(()),
     }))]
-    Font {
-        index: usize,
-        face: Option<u32>,
-        source: Option<ReadError>,
-    },
+    Font { index: usize, face: Option<u32>, source: Option<ReadError> },
     #[error("cannot read {spec} template")]
     Template { spec: PackageSpec, source: FileError },
     #[error("cannot edit {file:?}")]
@@ -80,10 +76,8 @@ pub enum TypstError {
     Budget { path: VirtualPath, pixels: u128, budget: NonZero<u64> },
     #[error("cannot encode {} page {page} as PNG", path.get_without_slash())]
     Encode { path: VirtualPath, page: NonZero<usize>, source: png::EncodingError },
-    #[error("cannot write {}", path.get_without_slash())]
-    Write { path: VirtualPath, source: io::Error },
-    #[error("cannot remove {}", path.get_without_slash())]
-    Remove { path: VirtualPath, source: io::Error },
+    #[error("cannot {operation} {}", path.get_without_slash())]
+    Publish { operation: crate::export::Operation, path: VirtualPath, source: io::Error },
 
     #[cfg(feature = "diagrams")]
     #[error(transparent)]

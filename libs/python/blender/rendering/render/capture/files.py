@@ -1,9 +1,8 @@
 """Saves native render results and transfers canonical EXR captures to consumers."""
 
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import partial
-import os
 from pathlib import Path
 from shutil import copyfile
 
@@ -13,7 +12,6 @@ from expression.extra.result import catch
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.rna.values import Value
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -23,28 +21,6 @@ from rasm.render.files.written import Written
 from rasm.render.formats import OutputFormat
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def exr_format(space: str | None = None, *, layered: bool = False) -> OutputFormat:
-    """Lossless RGBA capture, in native working space or an explicit linear encoding."""
-    return OutputFormat({
-        "media_type": "MULTI_LAYER_IMAGE" if layered else "IMAGE",
-        "file_format": "OPEN_EXR_MULTILAYER" if layered else "OPEN_EXR",
-        "color_mode": "RGBA",
-        "color_depth": "32",
-        "exr_codec": "ZIP",
-        "use_exr_interleave": False,
-        "use_preview": False,
-        "views_format": "MULTIVIEW",
-        "color_management": "FOLLOW_SCENE" if space is None else "OVERRIDE",
-        **({} if space is None else {"linear_colorspace_settings.name": space}),
-    })
-
-
-def file_output(directory: Path, name: str, format_: OutputFormat) -> Mapping[str, Value]:
-    """Scope Blender File Output to a literal directory and base name."""
-    folder, stem = (os.fsdecode(bpy.path.template_escape(value)) for value in (os.fspath(directory), name))
-    return {"directory": folder, "file_name": stem, **format_.members("format")}
 
 
 def save_render(scene: bpy.types.Scene, path: Path) -> Outcome[Path]:
@@ -90,7 +66,7 @@ def save_canonical(settings: bpy.types.ImageFormatSettings, save: Callable[[Path
         ):
             return _copied(file, path)
         case _:
-            with exr_format(layered=True).held(settings) as formatted:
+            with OutputFormat.lossless(layered=True).held(settings) as formatted:
                 return formatted.bind(lambda _: save(path))
 
 

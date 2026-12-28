@@ -9,6 +9,8 @@ Use `tool:debugging` for the method, session answers, native stacks, crash repor
 
 ## [01]-[ENVIRONMENT]
 
+From the checkout, run heavy portable probes with `navgan run --scratch <dir> python probe.py`. Keep inputs beside the script and print results. For a committed probe in a shared checkout, use `navgan run --commit HEAD uv run <script>`.
+
 Sessions use the interpreter uv selects for the project or the launch's `python` path. uv supplies debugpy from a separate environment. Test launches need `pytest` in the selected interpreter.
 
 Launch readings:

@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/parameter.h"
 #ifdef __OBJC__
 #import <Metal/Metal.h>
@@ -49,12 +49,11 @@ typedef struct denoising_request {
     const uint32_t* _Nullable cancelled MEANING("Read between steps. Any thread sets it to other than 0 to leave out the rest, which can leave the output cleaned in part");
     double* _Nullable share MEANING("Set between steps to the share of the work done. With this or cancelled the call returns once the GPU has finished");
     MEANING("Called once, on a thread of the library, when nothing of the request is in use any longer. Requests report in the order they end, each its own outcome, and the callee releases the "
-            "NSError. Null makes the call itself wait and answer")
-    void (*_Nullable finished)(void* _Nullable context, scheduling_status status, void* _Nullable error);
+            "NSError. Null makes the call itself wait and answer") void (*_Nullable finished)(void* _Nullable context, scheduling_status status, void* _Nullable error);
     void* _Nullable context;
-    uint64_t memory MEANING(
-        "Most bytes to take beside the textures, 0 for the choice of the library. Where it is short, guides are copied in half precision and the work takes longer. A refusal states the least under "
-        "SCHEDULING_ERROR_LEAST_KEY, and below a mebibyte the filter works in the least it can");
+    uint64_t memory MEANING("Most bytes to take beside the textures, 0 for the choice of the library. Where it is short, guides are copied in half precision and the work takes longer. A refusal "
+                            "states the least under "
+                            "SCHEDULING_ERROR_LEAST_KEY, and below a mebibyte the filter works in the least it can");
     denoising_kind kind;
     denoising_quality quality;
     denoising_encoding encoding MEANING("How a beauty picture is stored");
@@ -88,17 +87,19 @@ typedef struct denoising_filter denoising_filter;
     OPERATION(filter_execute, \
         scheduling_status, \
         (denoising_filter * filter, const denoising_request* request, void* _Nullable* _Nullable error), \
-        MEANING( \
-            "Puts the request on the queue behind the ones before it, so what the caller commits next sees the finished picture. Any thread may call. The first request of a kind with another size, " \
-            "format, quality or memory waits for the ones before it. An answer other than done leaves nothing in use, names the field at fault under SCHEDULING_ERROR_CONTROL_KEY, and finished is " \
-            "not called")) \
+        MEANING("Puts the request on the queue behind the ones before it, so what the caller commits next sees the finished picture. Any thread may call. The first request of a kind with another " \
+                "size, " \
+                "format, quality or memory waits for the ones before it. An answer other than done leaves nothing in use, names the field at fault under SCHEDULING_ERROR_CONTROL_KEY, and finished " \
+                "is " \
+                "not called")) \
     OPERATION(filter_reach_read, \
         scheduling_status, \
         (denoising_filter * filter, denoising_guides guides MEANING("How requests take their guides, as filtered ones read twice as far"), denoising_reach * reach, void* _Nullable* _Nullable error), \
-        MEANING( \
-            "Answers how to clean a picture in windows, for the network that reads farthest. A window starts on the grid and goes on for the reach past the part kept of it, or to the edge of the " \
-            "picture. With one input_scale for all windows, the kept parts join as if the whole picture were cleaned. The call waits for the requests before it and builds a small network, so one " \
-            "answer serves every picture")) \
+        MEANING("Answers how to clean a picture in windows, for the network that reads farthest. A window starts on the grid and goes on for the reach past the part kept of it, or to the edge of " \
+                "the " \
+                "picture. With one input_scale for all windows, the kept parts join as if the whole picture were cleaned. The call waits for the requests before it and builds a small network, so " \
+                "one " \
+                "answer serves every picture")) \
     OPERATION(filter_destroy, void, (denoising_filter* _Nullable filter), MEANING("Returns at once and frees the filter when its requests have ended. The library has to stay loaded"))
 
 #define DENOISING_DECLARATION(name, result, parameters, ...) [[gnu::nothrow]] __VA_ARGS__ result denoising_##name parameters;

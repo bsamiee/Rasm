@@ -223,7 +223,7 @@ struct Environment {
 
     auto inward(const float3 direction) const -> float3 { return rotated(float4(held.turn), direction); }
 
-    auto outward(const float3 direction) const -> float3 { return rotated(float4(held.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F), direction); }
+    auto outward(const float3 direction) const -> float3 { return inverse_rotated(float4(held.turn), direction); }
 
     // --- [FILTERED]
 
@@ -337,7 +337,8 @@ struct Masks {
 
     struct Crossing {
         float2 place;
-        float texels;
+        float2 width;
+        float texel;
         bool between;
     };
 
@@ -345,16 +346,17 @@ struct Masks {
         const Face plane{float3(mask.center) - point, float3(mask.across), float3(mask.up)};
         const float reach = plane.reach(offset);
         const float2 size = metal::is_null_texture(mask.picture) ? float2(card_texels) : float2(texture_extent(mask.picture));
+        const float share = 0.25F * reach * reach * metal::abs(safe_div(metal::dot(covered, offset), metal::dot(plane.normal(), offset)));
         const float narrowing = metal::length(plane.up) / metal::length(plane.across);
-        const float finest = metal::max(size.x * size.x * narrowing, size.y * size.y / narrowing);
-        const float spread = reach * reach * metal::abs(safe_div(metal::dot(covered, offset), metal::dot(plane.normal(), offset)));
-        return {float2(0.5F, -0.5F) * plane.placed(reach * offset) + 0.5F, 0.25F * spread * finest, reach > 0.0F && (endless || reach < 1.0F)};
+        const float2 width = metal::sqrt(share * float2(narrowing, 1.0F / narrowing));
+        const float2 texels = width * size;
+        return {float2(0.5F, -0.5F) * plane.placed(reach * offset) + 0.5F, width, metal::max(texels.x, texels.y), reach > 0.0F && (endless || reach < 1.0F)};
     }
 
     auto finest(const float3 point, const float3 covered, const float3 offset, const float least) const -> float {
         return fold(Steps<light_most_masks>(count), least, [&](const uint index, const float most) {
             const Crossing crossing = crossed(held[index], point, covered, offset);
-            return crossing.between ? metal::max(most, crossing.texels) : most;
+            return crossing.between ? metal::max(most, crossing.texel * crossing.texel) : most;
         });
     }
 
@@ -368,13 +370,13 @@ struct Masks {
                 constexpr metal::sampler around(metal::filter::linear, metal::mip_filter::linear, metal::address::repeat, metal::max_anisotropy(16));
                 constexpr metal::sampler rimmed(metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge, metal::max_anisotropy(16));
                 const float2 size = float2(texture_extent(mask.picture));
-                const float texel = metal::sqrt(metal::max(crossing.texels, 1.0F));
+                const float texel = metal::max(crossing.texel, 1.0F);
                 const float2 heading = metal::any(travel != 0.0F) ? metal::normalize(travel * size) : float2(1.0F, 0.0F);
                 const metal::gradient2d steps((metal::length(travel * size) + texel) * heading / size, texel * float2(-heading.y, heading.x) / size);
                 return (mask.repeats != 0U ? mask.picture.sample(around, crossing.place, steps) : mask.picture.sample(rimmed, crossing.place, steps)).rgb;
             };
             const auto carded = [&] {
-                const float2 width = metal::max(metal::abs(travel) + metal::sqrt(crossing.texels) / card_texels, FLT_EPSILON);
+                const float2 width = metal::max(metal::abs(travel) + crossing.width, FLT_EPSILON);
                 const float2 covering = metal::saturate((metal::min(crossing.place + 0.5F * width, 1.0F) - metal::max(crossing.place - 0.5F * width, 0.0F)) / width);
                 return float3(1.0F - covering.x * covering.y);
             };
@@ -676,7 +678,7 @@ struct Lamps {
 
     template <typename Response>
     auto received(const float3 point, const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
-        return fold(Steps<Most>(count), Received{float3(0.0F), float3(0.0F)}, [&](const uint lamp, const Received sum) {
+        return fold(Steps<Most>(count), Received{}, [&](const uint lamp, const Received sum) {
             const Light light{held[lamp]};
             const Lit lit = light.received(point, lobe, response);
             const auto shining = [&] {
@@ -749,12 +751,8 @@ struct Occluded_surroundings {
     template <typename Response>
     auto received(const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
         const Foreground seen = front(lobe);
-        const auto passing = responding<Response::fewest>(
-            seen.transmittance * response.color,
-            response.metamerism,
-            [&](const float3 axis, const float slope) { return response.flashing(axis, slope); },
-            [&](const Incidence at) { return seen.transmittance * response(at); });
-        const Received beyond = metal::any(seen.transmittance > 0.0F) ? around.received(seen.lobe, passing, body) : Received{float3(0.0F), float3(0.0F)};
+        const auto passing = seen_through(response, seen.transmittance, [&](const Incidence at) { return seen.transmittance * response(at); });
+        const Received beyond = metal::any(seen.transmittance > 0.0F) ? around.received(seen.lobe, passing, body) : Received{};
         const float3 excited = body.yield > 0.0F ? lamp_emitter{}.fluoresced(body, seen.radiance) + seen.transmittance.b * beyond.glow : float3(0.0F);
         return {response.color * seen.radiance + beyond.radiance, excited};
     }

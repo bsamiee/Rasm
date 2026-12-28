@@ -210,9 +210,14 @@ struct Surfaces {
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+struct Surface_textures {
+    metal::texture2d<float, metal::access::read> positions [[texture(1)]];
+    metal::texture2d<float, metal::access::read> normals [[texture(2)]];
+    metal::texture2d<uint, metal::access::read> identities [[texture(3)]];
+    metal::texture2d<float, metal::access::read> depths [[texture(4)]];
 
-static inline auto depth_delta(const shading_camera_depth coding, const float delta) -> float { return coding.empty == 0.0F ? -delta : delta; }
+    auto surfaces(const shading_camera_view camera) const -> Surfaces { return {positions, normals, identities, depths, camera.depth}; }
+};
 
 }
 #endif

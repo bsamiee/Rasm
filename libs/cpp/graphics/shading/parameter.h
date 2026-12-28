@@ -35,6 +35,7 @@
 #define LANES(...) ANNOTATED("lanes", __VA_ARGS__)
 #define SUBJECT(subject) ANNOTATED("subject", parameter_subject_##subject)
 #define PER_PIECE ANNOTATED("per_piece", 1)
+#define PER_SURFACE ANNOTATED("per_surface", 1)
 #define SHARE(meaning) DESCRIBED(meaning, "share", meaning)
 #define SEED(meaning) DESCRIBED(meaning, "seed", meaning)
 #define ENTRY(list, meaning) DESCRIBED(meaning, "entry", list, meaning)

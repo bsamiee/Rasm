@@ -906,14 +906,6 @@ static inline auto scatter_disc(const Scattered element, const float2 offset, co
     return pixel > 0.0F ? soft_disc_coverage(element.size, offset, softness, float2(pixel)) : float(metal::length(offset) < element.size);
 }
 
-template <typename Read>
-[[gnu::always_inline]] static inline auto scatter_covered(const metal_scatter_parameters scatter, const float softness, const float2 at, const float pixel, const Read read) -> float {
-    const auto reach = [=](const float size, const float, const Scatter_lattice) { return size + M_SQRT1_2_F * pixel; };
-    return scatter_fold(scatter, at, reach, 0.0F, read, 0.0F, [&](const float held, const Scattered element, const float2 offset, const Scatter_lattice) {
-        return held + (1.0F - held) * metal::saturate(scatter_disc(element, offset, softness, pixel) * element.gain * element.share);
-    });
-}
-
 // --- [FIELDS]
 
 template <typename Read>

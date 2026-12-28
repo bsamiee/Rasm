@@ -1,5 +1,6 @@
 """Statements of photographs about themselves: the camera, its lens and exposure, and the scale of the picture."""
 
+from collections.abc import Mapping
 from functools import partial
 import math
 import pathlib
@@ -97,6 +98,19 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
             bracketed=spec.get_int_attribute("Exif:ExposureMode") == 2,
             density=None if resolution is None or unit is None else resolution * unit,
         )
+
+    @property
+    def scanned(self) -> float | None:
+        """Meters the columns span at the density a scanner writes, `None` for a picture a camera exposed or one no finer than a screen, as programs write that density into any file."""
+        return None if self.density is None or self.density <= 96.0 / 0.0254 or self.exposure_time is not None else self.size[0] / self.density
+
+    @property
+    def settings(self) -> Mapping[str, str]:
+        """What it states of its lens, time and exposure as people write them, a value it leaves out being absent."""
+        numbers = (("focal length", "{:g} mm", None if self.focal_length is None else 1000.0 * self.focal_length), ("shutter", "{:g} s", self.exposure_time))
+        amounts = (*numbers, ("aperture", "f/{:g}", self.f_number), ("sensitivity", "ISO {:g}", self.sensitivity))
+        words = {"lens": self.lens, "taken": self.taken, **{name: form.format(amount) for name, form, amount in amounts if amount is not None}}
+        return {name: text for name, text in words.items() if text}
 
     @property
     def width(self) -> float | None:

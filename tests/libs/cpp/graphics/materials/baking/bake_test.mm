@@ -223,7 +223,13 @@ TEST_CASE("a bake stopped between parts or inside one goes on to the texels of a
 }
 
 TEST_CASE("an edited bake holds what a fresh bake of the edited program holds", "[native][gpu][materials]") {
-    const auto programs = std::array{dusted, std::string_view{"specimen_ground/mineral+material_dust/city_sill"}, dusted, std::string_view{"specimen_ground/iron+material_dust/household"}}
+    const auto programs = std::to_array<std::string_view>(
+                              {dusted,
+                                  "specimen_ground/mineral+material_dust/city_sill",
+                                  dusted,
+                                  "specimen_ground/iron+material_dust/household",
+                                  "specimen_ground/iron+material_paint/limewash",
+                                  "specimen_ground/iron+material_paint/distemper"})
                           | std::views::transform(program_of)
                           | std::ranges::to<std::vector>();
     const auto bake = opened(*programs.front(), square(side));

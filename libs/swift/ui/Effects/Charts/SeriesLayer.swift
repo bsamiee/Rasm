@@ -111,7 +111,7 @@ extension ChartPage {
         return ReducedSeries(plan: plan, results: held)
     }
 
-    fileprivate func sheet(of paper: SeriesLayer.Paper) -> vector_page {
+    func sheet(of paper: SeriesLayer.Paper) -> vector_page {
         func zero(of axis: ChartAxis, from start: Double, over length: Double) -> Double {
             let scale = axis.scale
             let (low, high) = axis.transfer == .linear ? (axis.lowest, axis.highest) : (Double(scale.coordinate(of: scale.lowest)), Double(scale.coordinate(of: scale.highest)))

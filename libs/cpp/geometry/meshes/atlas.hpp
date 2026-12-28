@@ -92,22 +92,20 @@ struct Continued {
     mesh_continuation row;
 };
 
-}
-
-struct mesh_atlas {
-    std::shared_ptr<const geometry::meshes::Shape> shape;
-    std::shared_ptr<const geometry::meshes::Charts> charts;
+struct Atlas {
+    std::shared_ptr<const Shape> shape;
+    std::shared_ptr<const Charts> charts;
     mesh_raster raster;
     float pitch;
-    geometry::meshes::Bins drawn;
-    geometry::meshes::Bins borders;
-    geometry::meshes::Deferred<std::vector<geometry::meshes::Crossing>> crossings;
-    geometry::meshes::Deferred<std::vector<std::uint8_t>> overlaid;
-    geometry::meshes::Deferred<std::vector<std::optional<geometry::meshes::Cell_reach>>> reaches;
+    Bins drawn;
+    Bins borders;
+    Deferred<std::vector<Crossing>> crossings;
+    Deferred<std::vector<std::uint8_t>> overlaid;
+    Deferred<std::vector<std::optional<Cell_reach>>> reaches;
 
-    auto columns() const -> std::uint32_t { return (raster.width + geometry::meshes::cell_side - 1U) / geometry::meshes::cell_side; }
+    auto columns() const -> std::uint32_t { return (raster.width + cell_side - 1U) / cell_side; }
 
-    auto rows() const -> std::uint32_t { return (raster.height + geometry::meshes::cell_side - 1U) / geometry::meshes::cell_side; }
+    auto rows() const -> std::uint32_t { return (raster.height + cell_side - 1U) / cell_side; }
 
     auto whole() const -> mesh_window { return {.x = 0U, .y = 0U, .width = raster.width, .height = raster.height}; }
 
@@ -119,7 +117,7 @@ struct mesh_atlas {
         return texel.x() >= 0.0F && texel.x() < static_cast<float>(raster.width) && texel.y() >= 0.0F && texel.y() < static_cast<float>(raster.height);
     }
 
-    auto lies_on(const geometry::meshes::Scene& scene, std::uint32_t body) const -> bool { return body < scene.bodies.size() && scene.bodies[body].shape == shape; }
+    auto lies_on(const Scene& scene, std::uint32_t body) const -> bool { return body < scene.bodies.size() && scene.bodies[body].shape == shape; }
 
     auto shows(std::uint32_t triangle) const -> bool;
     auto texels(std::uint32_t triangle) const -> Eigen::Matrix<float, 2, 3>;
@@ -127,12 +125,16 @@ struct mesh_atlas {
     auto cell(std::size_t index) const -> mesh_window;
     auto cells(const mesh_window& window) const -> std::vector<std::size_t>;
     auto draw(std::size_t index, const mesh_window& window, std::uint32_t body, std::span<mesh_site> sites) const -> void;
-    auto patch(std::size_t index) const -> geometry::meshes::Patch;
-    auto beyond(const mesh_window& window, std::uint32_t reach, std::uint32_t body, std::span<mesh_site> sites) const -> std::vector<geometry::meshes::Continued>;
+    auto patch(std::size_t index) const -> Patch;
+    auto beyond(const mesh_window& window, std::uint32_t reach, std::uint32_t body, std::span<mesh_site> sites) const -> std::vector<Continued>;
     auto continued(const mesh_window& window, std::uint32_t reach) const -> std::vector<mesh_continuation>;
-    auto reached() const [[clang::lifetimebound]] -> const std::vector<std::optional<geometry::meshes::Cell_reach>>&;
-    auto windows(const std::function<bool(std::size_t, const geometry::meshes::Cell_reach&)>& changed) const -> std::vector<mesh_window>;
+    auto reached() const [[clang::lifetimebound]] -> const std::vector<std::optional<Cell_reach>>&;
+    auto windows(const std::function<bool(std::size_t, const Cell_reach&)>& changed) const -> std::vector<mesh_window>;
 };
+
+}
+
+struct mesh_atlas : geometry::meshes::Atlas {};
 
 namespace geometry::meshes {
 
@@ -259,7 +261,7 @@ auto over(const Patch& patch, const mesh_window& window, const Visit& visit) -> 
 }
 
 template <int Lanes, std::invocable<std::size_t, std::uint32_t, const Eigen::Vector3f&> Measure, typename Settle, typename Write>
-auto mapped(const mesh_atlas& atlas, const mesh_window& window, std::span<const Accuracy> layers, const Progress& progress, const Measure& measure, const Settle& settle, const Write& write)
+auto mapped(const Atlas& atlas, const mesh_window& window, std::span<const Accuracy> layers, const Progress& progress, const Measure& measure, const Settle& settle, const Write& write)
     -> mesh_status {
     const auto cells = atlas.cells(window);
     return each(cells.size(), 1UZ, progress, [&](std::size_t index) {

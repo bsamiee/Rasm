@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -144,10 +145,10 @@ class Leader {
 public:
     explicit Leader(const simulation_discharge_scene& scene)
         : asked_{scene.parameters}, ground_{scene.ground, asked_.step}, draws_{asked_.seed} {
-        targets_.assign_range(scheduling::listed(scene.targets, scene.target_count) | std::views::transform([&](packed_float3 target) { return ground_.within(target); }));
+        targets_.assign_range(data::outcomes::borrowed(scene.targets, scene.target_count) | std::views::transform([&](packed_float3 target) { return ground_.within(target); }));
         passage_ = Passage{ground_, targets_};
         wanted_ = std::min<std::size_t>(asked_.strikes, targets_.size());
-        std::ranges::for_each(scheduling::listed(scene.tips, scene.tip_count),
+        std::ranges::for_each(data::outcomes::borrowed(scene.tips, scene.tip_count),
             [&](const simulation_growth_tip& tip) { add({.place = ground_.within(tip.position), .distance = 0.0F, .arrival = tip.time}, unit(ground_.laid(placed(tip.heading)))); });
     }
 

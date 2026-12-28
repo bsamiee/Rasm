@@ -379,7 +379,7 @@ extension TransientPool {
             var pass = Pass(
                 step.function, bindings: try arguments(of: step, at: .main, in: places).merging(origin) { _, origin in origin }, library: library, constants: step.constants, linkage: step.linkage,
                 grid: try step.grid(in: places))
-            (pass.allowsSpareArguments, pass.weight) = (true, step.weight)
+            (pass.allowsSpareArguments, pass.weight, pass.cut) = (true, step.weight, step.cut)
             return pass
         }
     }

@@ -20,10 +20,10 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.conditions import compare, switch
-from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, separate_matrix, transform_point
-from rasm.nodes.expressions.values import boolean_math, Expr, Input
+from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, separate_matrix
+from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.geometry.attributes import named_attribute, POSITION
-from rasm.nodes.geometry.queries import object_info, self_object_transform
+from rasm.nodes.geometry.meshes import self_object_transform
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, combined, Outcome, typed
@@ -263,12 +263,12 @@ def _on_page(
     """Gives the lines of a pen the width they have on the page, whatever their distance from the camera."""
     camera = Expr.of(bpy.types.GeometryNodeInputActiveCamera, socket="Active Camera", socket_type=bpy.types.NodeSocketObject)
     lens = Expr(kind=bpy.types.GeometryNodeCameraInfo, inputs=(("Camera", camera),), socket="Projection Matrix", socket_type=bpy.types.NodeSocketMatrix)
-    stand = object_info(camera)
+    stand = Expr.of(bpy.types.GeometryNodeObjectInfo, camera)
     view = invert_matrix(combine_transform(translation=stand.at("Location", bpy.types.NodeSocketVector), rotation=stand.at("Rotation", bpy.types.NodeSocketRotation)))
-    ahead = -transform_point(transform_point(POSITION, self_object_transform()), view)["Z"]
+    ahead = -(view @ (self_object_transform() @ POSITION))["Z"]
     size = switch(lens.at("Is Orthographic", bpy.types.NodeSocketBool), ahead, 1.0) * 2.0 / (separate_matrix(lens, 1, 1) * page)
     chosen = Expr.of(bpy.types.GeometryNodeInputNamedLayerSelection, pen, socket="Selection", socket_type=bpy.types.NodeSocketBool)
-    broken = boolean_math("AND", chosen, compare("GREATER_THAN", step, 0.0, data_type=bpy.types.NodeSocketFloat))
+    broken = chosen & compare("GREATER_THAN", step, 0.0, data_type=bpy.types.NodeSocketFloat)
     even = (("Curve", strokes), ("Selection", broken), ("Mode", "Length"), ("Length", step * size))
     points = Expr(kind=bpy.types.GeometryNodeResampleCurve, inputs=even, socket="Curve", socket_type=bpy.types.NodeSocketGeometry)
     widened = (("Curve", points), ("Selection", chosen), ("Radius", named_attribute("radius", bpy.types.NodeSocketFloat) * size))

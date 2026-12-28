@@ -45,6 +45,7 @@ struct Row {
     std::uint32_t list{};
     std::uint32_t index{};
     std::size_t start{};
+    std::uint32_t flags{};
 };
 
 struct Lane {
@@ -630,16 +631,21 @@ auto response_members(Response& held, const material_parameter& parameter, std::
 
 auto spelled(const Definition& part, const glz::generic& value) -> std::optional<glz::generic> {
     const auto* const rows = value.get_if<glz::generic::array_t>();
-    const bool drawn =
-        rows != nullptr && !rows->empty() && part.parameters.size() == 1U && part.parameters.front().kind == material_parameter_kind_entry && std::ranges::all_of(*rows, &glz::generic::is_string);
+    const bool alone = rows != nullptr && !rows->empty() && part.parameters.size() == 1U;
+    const bool drawn = alone && part.parameters.front().kind == material_parameter_kind_entry && std::ranges::all_of(*rows, &glz::generic::is_string);
+    const auto entry = [&](glz::generic only) {
+        glz::generic::object_t made{};
+        made[part.parameters.front().name] = std::move(only);
+        return glz::generic(std::move(made));
+    };
     const auto letters = [&](const glz::generic& row) {
         return row.get_string() | std::views::chunk_by([](char, char after) static { return (std::bit_cast<std::uint8_t>(after) & 0xC0U) == 0x80U; }) | std::views::transform([&](const auto& letter) {
-            glz::generic::object_t made{};
-            made[part.parameters.front().name] = glz::generic(letter | std::ranges::to<std::string>());
-            return glz::generic(std::move(made));
+            return entry(glz::generic(letter | std::ranges::to<std::string>()));
         }) | std::ranges::to<glz::generic::array_t>();
     };
-    return drawn ? std::optional{glz::generic(*rows | std::views::transform(letters) | std::views::join | std::ranges::to<glz::generic::array_t>())} : std::nullopt;
+    return drawn ? std::optional{glz::generic(*rows | std::views::transform(letters) | std::views::join | std::ranges::to<glz::generic::array_t>())}
+           : alone && std::ranges::all_of(*rows, &glz::generic::is_number) ? std::optional{glz::generic(*rows | std::views::transform(entry) | std::ranges::to<glz::generic::array_t>())}
+                                                                           : std::nullopt;
 }
 
 auto standing_on(const Catalog& catalog, const Record& record, const Record* _Nullable inherited) -> std::optional<Record> {
@@ -1042,6 +1048,8 @@ struct Writer {
         const auto followed = [&](const Follower& follower) -> std::expected<void, Refusal> {
             const auto spot = parameter.lanes == follower.lanes ? place : indexed(place, follower.first);
             const auto field = joined(spot, "field");
+            const bool once = (parameter.flags & (material_parameter_flags_piece | material_parameter_flags_surface)) != 0U;
+            const bool whole = ((parameter.flags | row.flags) & material_parameter_flags_surface) != 0U || follower.reach == field_reach_surface;
             const auto keep = [&](std::uint32_t number) {
                 return knots(follower.response, parameter, follower.lanes, joined(spot, "knots")).transform([&](const std::vector<field_knot>& rows) {
                     const auto bytes = std::as_bytes(std::span{rows});
@@ -1055,7 +1063,9 @@ struct Writer {
                                     .measure = follower.response.measure},
                             .field = number,
                             .lane = follower.lane,
-                            .reach = (parameter.flags & material_parameter_flags_piece) != 0U ? field_reach_piece : follower.reach,
+                            .reach = !once   ? follower.reach
+                                     : whole ? field_reach_surface
+                                             : field_reach_piece,
                             .offset = static_cast<std::uint32_t>(at.offset - row.start + follower.first * word),
                             .lanes = follower.lanes,
                             .scalar = parameter.scalar,
@@ -1102,7 +1112,9 @@ struct Writer {
                     const auto start = number * part->size;
                     const auto named = !is_list(parameter) ? spot : is_name(one.name) ? joined(spot, one.name) : indexed(spot, number);
                     const Row own_row{.list = static_cast<std::uint32_t>(own.offset) + 1U, .index = static_cast<std::uint32_t>(number), .start = start};
-                    return record(one, named, {.list = target, .offset = list ? start : own.offset + start}, !list ? row : at.list == 0U ? own_row : Row{}, &scope);
+                    auto inside = !list ? row : at.list == 0U ? own_row : Row{};
+                    inside.flags = row.flags | parameter.flags;
+                    return record(one, named, {.list = target, .offset = list ? start : own.offset + start}, inside, &scope);
                 });
             };
             const auto field = [&](const Source& from, const std::string& stated) {
@@ -1134,11 +1146,11 @@ auto look_json(const Catalog& catalog, const Definition& definition, const glz::
     const auto stated = [&](std::string_view group, const std::string& at) {
         return member(row, group).and_then([&](const glz::generic& held) { return member(held, at).transform([](const glz::generic& found) static { return found; }); });
     };
+    const auto number = [](const glz::generic& held) static {
+        const auto* const lanes = held.get_if<glz::generic::array_t>();
+        return lanes != nullptr && lanes->size() == 1U ? lanes->front() : held;
+    };
     const auto leaf = [&](const material_parameter& parameter, const std::string& at) {
-        const auto number = [](const glz::generic& held) static {
-            const auto* const lanes = held.get_if<glz::generic::array_t>();
-            return lanes != nullptr && lanes->size() == 1U ? lanes->front() : held;
-        };
         const auto driven = [&](glz::generic held) {
             const auto field = member(held, "field").transform([&](const glz::generic& driver) {
                 const auto stage = text_in(driver, "stage");
@@ -1149,9 +1161,21 @@ auto look_json(const Catalog& catalog, const Definition& definition, const glz::
             set(held.get_object(), "field", field);
             return parameter.kind == material_parameter_kind_field ? field.value_or(glz::generic{}) : held;
         };
-        return stated("values", at).transform(number).or_else([&] { return stated("follows", at).transform(driven); }).or_else([&] { return stated("responses", at); }).or_else([&] {
-            return stated("pictures", at);
-        });
+        const auto lanes = [&](const glz::generic& followers) {
+            const auto fixed = stated("values", at).value_or(glz::generic(glz::generic::array_t(parameter.lanes, glz::generic(0.0))));
+            const auto following = std::views::indices(parameter.lanes)
+                                   | std::views::transform([&](std::uint32_t lane) { return member(followers, indexed(at, lane)).transform(driven); })
+                                   | std::ranges::to<std::vector>();
+            return std::ranges::any_of(following, [](const auto& lane) static { return lane.has_value(); })
+                       ? std::optional{glz::generic(std::views::zip_transform([](const auto& lane, const glz::generic& held) static { return lane.value_or(held); }, following, fixed.get_array())
+                                                    | std::ranges::to<glz::generic::array_t>())}
+                       : std::nullopt;
+        };
+        const auto each_lane = parameter.lanes > 1U ? member(row, "follows").and_then(lanes) : std::nullopt;
+        return each_lane.or_else([&] { return stated("values", at).transform(number); })
+            .or_else([&] { return stated("follows", at).transform(driven); })
+            .or_else([&] { return stated("responses", at); })
+            .or_else([&] { return stated("pictures", at); });
     };
     const auto one = [&](const material_parameter& parameter, const Definition* _Nullable part, const std::string& at) {
         const auto inner = [&] -> std::optional<glz::generic> {
@@ -1162,8 +1186,16 @@ auto look_json(const Catalog& catalog, const Definition& definition, const glz::
         return part != nullptr ? inner() : leaf(parameter, at);
     };
     const auto counted = [&](const material_parameter& parameter, const Definition* _Nullable part, const std::string& at) {
-        const auto entries =
-            std::views::indices(parameter.count) | std::views::transform([&](std::uint32_t index) { return one(parameter, part, indexed(at, index)); }) | std::ranges::to<std::vector>();
+        const auto together = stated("values", at);
+        const auto lanes = [&](std::uint32_t index) {
+            return together.and_then([&](const glz::generic& all) {
+                auto own = all.get_array() | std::views::drop(index * parameter.lanes) | std::views::take(parameter.lanes) | std::ranges::to<glz::generic::array_t>();
+                return own.empty() ? std::nullopt : std::optional{number(glz::generic(std::move(own)))};
+            });
+        };
+        const auto entries = std::views::indices(parameter.count)
+                             | std::views::transform([&](std::uint32_t index) { return one(parameter, part, indexed(at, index)).or_else([&] { return lanes(index); }); })
+                             | std::ranges::to<std::vector>();
         const auto absent = part != nullptr ? glz::generic(glz::generic::object_t{}) : glz::generic(0.0);
         return std::ranges::any_of(entries, [](const auto& entry) static { return entry.has_value(); })
                    ? std::optional{glz::generic(entries | std::views::transform([&](const auto& entry) { return entry.value_or(absent); }) | std::ranges::to<glz::generic::array_t>())}

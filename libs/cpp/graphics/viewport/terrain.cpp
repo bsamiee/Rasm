@@ -9,6 +9,7 @@
 #include <ranges>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/scheduling/plan.h"
@@ -24,9 +25,9 @@ namespace graphics::viewport {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -93,7 +94,7 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
         constexpr auto most = std::uint32_t{viewport_exposure_most_rays};
         const bool stands = plan.holds(viewport_terrain_role_positions) && !plan.holds(viewport_terrain_role_normals);
         const auto normals = stands ? Resource::none : surface[1];
-        const auto suns = listed(view.suns, view.exposure.suns);
+        const auto suns = borrowed(view.suns, view.exposure.suns);
         const auto whole = suns.empty() ? view.exposure.rays : view.exposure.suns;
         const auto rounds = std::max((whole + most - 1U) / most, 1U);
         const auto shone = [&](Resource before, std::uint32_t round, const std::array<scheduling_resource, 2>& sums) {

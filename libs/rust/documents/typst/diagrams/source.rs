@@ -1,13 +1,16 @@
 use core::any::type_name;
+use core::error::Error;
 use core::iter;
 use core::ops::Range;
+use std::error::Report;
 use std::sync::LazyLock;
 
 use ecow::EcoString;
 use itertools::Itertools as _;
 use merman::RenderError;
 use merman::model::SourceSpan;
-use rustc_hash::{FxHashMap, FxHashSet};
+use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
+use rustc_hash::FxHashMap;
 use typst::World as _;
 use typst::diag::SourceDiagnostic;
 use typst::foundations::{Content, Label, NativeElement as _, NativeType as _, Recipe, Repr, Str, Transformation, elem, ty};
@@ -17,11 +20,10 @@ use typst::syntax::{DiagSpan, FileId, Source, Span, SubRange, SyntaxNode};
 use typst_kit::diagnostics::DiagnosticWorld as _;
 use typst_utils::PicoStr;
 
-use crate::project::sources::UTF8_BOM;
-use crate::{Project, Sources};
-
 use super::BlockId;
 use super::show::language;
+use crate::files::UTF8_BOM;
+use crate::{Project, Sources};
 
 // --- [ORIGIN] --------------------------------------------------------------------------
 
@@ -45,50 +47,59 @@ struct Placement {
 
 impl Origin {
     pub(super) fn marker(self) -> Content {
-        static HIDDEN: LazyLock<Recipe> = LazyLock::new(|| Recipe::new(
-            Some(Placement::ELEM.select()), Transformation::Content(Content::empty()), Span::detached(),
-        ));
         static LABEL: LazyLock<Option<Label>> = LazyLock::new(|| Label::new(PicoStr::intern(type_name::<Placement>())));
         let span = self.span;
         let marker = Placement::new(self).pack().spanned(span);
         match *LABEL {
             Some(label) => marker.labelled(label),
             None => marker,
-        }.styled(HIDDEN.clone())
+        }
+        .styled(Recipe::new(Some(Placement::ELEM.select()), Transformation::Content(Content::empty()), Span::detached()))
     }
 }
 
 pub(super) fn without_bom(text: &str) -> &str { text.strip_prefix(UTF8_BOM).unwrap_or(text) }
 
-pub(super) fn snippets(source: &Source) -> impl Iterator<Item = (Span, Str)> {
-    raws(source).map(|raw| (raw.span(), raw.lines().map(Text::get).join("\n").into()))
-}
-
-fn raws(source: &Source) -> impl Iterator<Item = Raw<'_>> {
+pub(super) fn raws(source: &Source) -> impl Iterator<Item = Raw<'_>> {
     let mut remaining = vec![source.root()];
     iter::from_fn(move || {
         let node = remaining.pop()?;
         remaining.extend(node.children().rev());
         Some(node)
     })
-        .filter_map(SyntaxNode::cast::<Raw<'_>>)
-        .filter(|raw| raw.lang().is_some_and(|lang| lang.get() == language()))
+    .filter_map(SyntaxNode::cast::<Raw<'_>>)
+    .filter(|raw| raw.lang().is_some_and(|lang| lang.get() == language()))
 }
 
 pub(super) fn placements(layout: &dyn Introspector) -> Vec<Origin> {
-    layout.query(&Placement::ELEM.select()).into_iter().filter_map(|content| {
-        content.to_packed::<Placement>().map(|placement| placement.origin.clone())
-    }).collect()
+    layout.query(&Placement::ELEM.select()).into_iter().filter_map(|content| content.to_packed::<Placement>().map(|placement| placement.origin.clone())).collect()
+}
+
+fn readable<T, E>(file: FileId, value: Result<T, E>) -> Option<T>
+where E: Error {
+    value.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), ?file, "cannot locate Mermaid source")).ok()
 }
 
 pub(super) fn identify(world: &Project<Sources>, placed: Vec<Origin>) -> impl Iterator<Item = (BlockId, Origin)> {
-    let parsed = world.files.parsed().collect::<FxHashSet<_>>();
-    let files = world.files.ids().filter(|id| id.vpath().extension() == Some("mmd") && !parsed.contains(id))
-        .filter_map(|file| Some((world.file(file).ok()?.to_str().ok()?, file)))
+    let files = world
+        .files
+        .dependencies()
+        .filter(|(file, dependency)| file.vpath().extension() == Some("mmd") && dependency.source.is_none())
+        .filter_map(|(file, dependency)| {
+            let bytes = readable(file, dependency.bytes.as_ref())?;
+            Some((readable(file, bytes.to_str())?, file))
+        })
         .into_group_map();
-    let mut indices = placed.iter().filter_map(|origin| origin.span.id()).unique().filter(|file| parsed.contains(file))
-        .filter_map(|file| Some((file, raws(&world.source(file).ok()?).enumerate().map(|(index, raw)| (raw.span(), index)).collect::<FxHashMap<_, _>>())))
-        .map(|(file, authored)| (file, (authored.len(), authored))).collect::<FxHashMap<_, _>>();
+    let mut indices = placed
+        .iter()
+        .filter_map(|origin| origin.span.id())
+        .unique()
+        .filter_map(|file| {
+            let source = readable(file, world.files.dependency(file)?.source?.as_ref())?;
+            let authored = raws(source).enumerate().map(|(index, raw)| (raw.span(), index)).collect::<FxHashMap<_, _>>();
+            Some((file, (authored.len(), authored)))
+        })
+        .collect::<FxHashMap<_, _>>();
     let names = placed.into_iter().map(move |mut origin| {
         let authored = origin.span.id().and_then(|file| indices.get(&file)?.1.get(&origin.span).map(|&index| BlockId { file, index }));
         origin.file = origin.file.or_else(|| match (authored, files.get(&origin.text).map(Vec::as_slice)) {
@@ -108,7 +119,7 @@ pub(super) fn identify(world: &Project<Sources>, placed: Vec<Origin>) -> impl It
         };
         (block, origin)
     });
-    names.unique_by(|(block, _)| *block).sorted_by_cached_key(|(block, _)| (world.name(block.file), block.file.into_raw(), block.index)).into_iter()
+    names.unique_by(|(block, _)| *block).sorted_by_cached_key(|(block, _)| (world.name(block.file), block.file.into_raw(), block.index))
 }
 
 pub(super) fn diagnostic(world: &Project<Sources>, origin: &Origin, error: &RenderError) -> SourceDiagnostic {
@@ -117,17 +128,22 @@ pub(super) fn diagnostic(world: &Project<Sources>, origin: &Origin, error: &Rend
         _ => None,
     };
     let lines = details.as_ref().filter(|_| origin.file.is_none()).and_then(|_| {
-        let source = world.source(origin.span.id()?).ok()?;
+        let file = origin.span.id()?;
+        let source = readable(file, world.source(file))?;
         let node = source.find(origin.span)?;
         node.get().cast::<Raw<'_>>()?;
         let base = node.offset();
-        let mut offset = 0;
-        Some(node.children().filter(|child| child.get().cast::<Text<'_>>().is_some()).map(|line| {
-            let range = line.range();
-            let start = offset;
-            offset += range.len() + 1;
-            (start, range.start - base..range.end - base)
-        }).collect::<Vec<_>>())
+        Some(
+            node.children()
+                .filter(|child| child.get().cast::<Text<'_>>().is_some())
+                .scan(0, |offset, line| {
+                    let range = line.range();
+                    let start = *offset;
+                    *offset += range.len() + 1;
+                    Some((start, range.start - base..range.end - base))
+                })
+                .collect::<Vec<_>>(),
+        )
     });
     let bom = origin.text.len() - without_bom(&origin.text).len();
     let location = |bounds: Option<SourceSpan>| {
@@ -151,8 +167,8 @@ pub(super) fn diagnostic(world: &Project<Sources>, origin: &Origin, error: &Rend
 
 fn project_range(lines: &[(usize, Range<usize>)], start: usize, end: usize) -> Option<Range<usize>> {
     let project = |offset: usize| {
-        let (start, range) = lines.iter().rev().find(|(start, _)| offset >= *start)?;
-        Some(range.start + (offset - start).min(range.len()))
+        let (base, range) = lines.iter().rev().find(|(line, _)| offset >= *line)?;
+        Some(range.start + (offset - base).min(range.len()))
     };
     Some(project(start)?..project(end)?)
 }

@@ -14,12 +14,14 @@
 #include <string_view>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/strokes.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/vectors.h"
 #include "marks.h"
@@ -35,9 +37,9 @@ namespace graphics::viewport {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::each_row;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -71,7 +73,7 @@ auto beside(std::vector<Resource> surface, std::initializer_list<Resource> pictu
 auto planned(const viewport_measuring& measuring, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto around = 9.0F;
     const auto& measure = measuring.measure;
-    const auto lamps = listed(measuring.lamps, measure.lamps);
+    const auto lamps = borrowed(measuring.lamps, measure.lamps);
     return flat("measure.camera.camera.lens", measure.camera)
         .and_then([&] { return within("measure.reading", measure.reading, viewport_reading_angle, viewport_reading_light); })
         .and_then([&] { return within("measure.tolerance", measure.tolerance, 0.0, endless); })
@@ -115,7 +117,7 @@ auto planned(const viewport_toning& toning, const scheduling_request& request) -
         .and_then([&] { return within("table.shininess", table.shininess, 1.0, endless); })
         .and_then([&] { return within("table.colors", table.colors, 0.0, toning.colors != nullptr ? 0xFFFFFFF : 0.0); })
         .transform([&] {
-            const auto colors = listed(static_cast<const float*>(static_cast<const void*>(toning.colors)), 4UZ * table.colors);
+            const auto colors = borrowed(static_cast<const float*>(static_cast<const void*>(toning.colors)), 4UZ * table.colors);
             Plan plan{request, viewport_tone_role_picture};
             plan.output({.function = "viewport_toned"},
                 as_role(viewport_tone_role_picture, picture(request)),
@@ -220,7 +222,7 @@ auto steps_of(const viewport_marking& marking) -> double {
     const auto& marks = marking.marks;
     const auto rate = std::log2(double{marks.growth});
     const auto wide = marks.paper == viewport_paper_screen ? 0.0 : views * height_of(marking);
-    const auto bounded = std::ranges::fold_left(listed(marking.rows, marks.count), std::min(std::floor(double{marks.steps}), std::floor(most / rate)), [&](double held, const viewport_mark& mark) {
+    const auto bounded = std::ranges::fold_left(borrowed(marking.rows, marks.count), std::min(std::floor(double{marks.steps}), std::floor(most / rate)), [&](double held, const viewport_mark& mark) {
         const auto period = double{marks.unit} * std::max(double{mark.family.spacing}, repeat_of(mark.family));
         return period < wide ? std::min(held, std::floor(std::log2(wide / period) / rate)) : held;
     });
@@ -230,8 +232,8 @@ auto steps_of(const viewport_marking& marking) -> double {
 auto planned(const viewport_marking& marking, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto least = std::numeric_limits<float>::min();
     const auto& stated = marking.marks;
-    const auto rows = listed(marking.rows, stated.count);
-    const auto sheets = listed(marking.sheets, marking.sheet_count);
+    const auto rows = borrowed(marking.rows, stated.count);
+    const auto sheets = borrowed(marking.sheets, marking.sheet_count);
     const auto fewest = stated.paper == viewport_paper_screen ? 0.0 : stated.paper == viewport_paper_cut ? 2.0 : 1.0;
     return flat("marks.camera.camera.lens", stated.camera)
         .and_then([&] { return within("marks.count", stated.count, 1.0, viewport_most_marks); })

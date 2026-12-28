@@ -69,6 +69,7 @@ def test_an_object_is_read_as_it_renders_with_its_tiles_slots_and_paint(scene: b
     assert dict(held.tiles) == {1001: {0}, 1002: {1}}
     first, second = (settled(held.domain(tile, (8, 8))) for tile in (1001, 1002))
     assert (numpy.unique(first.slots).tolist(), numpy.unique(second.slots).tolist()) == ([1], [2])
+    assert numpy.unique(held.blank(1001).slots).tolist() == [1, 2]
     unit = scene.unit_settings.scale_length
     numpy.testing.assert_allclose(second.positions[0, 0], (*(numpy.array((1.0625, 0.9375, 0.5)) * unit), 1.0), rtol=1e-5)
     assert ("Damage" in first.attributes, "Unpainted" in first.attributes) == (True, False)

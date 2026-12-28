@@ -78,4 +78,4 @@ class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["MaterialLibraryHook"]
+__all__ = ()

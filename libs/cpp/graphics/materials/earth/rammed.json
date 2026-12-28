@@ -70,8 +70,8 @@
         },
         "flat_brick": {
             "base": "trass_lime",
-            "source": "Bricks laid flat in the form, 20 mm before the wall by a search summary of a book on the walls of Martin Rauch, a page nobody opened. Color docs/metal/Surfaces.md, bare red brick. Height and hardness are estimates",
-            "soil": { "body": { "color": [0.21, 0.07, 0.04], "hardness": 0.5 }, "porosity": 0.25, "speckle": 0.05 },
+            "source": "Bricks laid flat in the form, 20 mm before the wall by a search summary of a book on the walls of Martin Rauch, a page nobody opened. Color studies/evidence/masonry/clay.md, the limy clay of Víznar fired at 1100 °C. Height and hardness are estimates",
+            "soil": { "body": { "color": [0.527, 0.328, 0.193], "hardness": 0.5 }, "porosity": 0.25, "speckle": 0.05 },
             "stones": { "aggregate": { "packing": { "volume": 0.0 } } },
             "line": 0.045,
             "proud": 0.02
@@ -116,12 +116,13 @@
         },
         "brick_checked": {
             "base": "lime_checked",
-            "source": "The house of Martin Rauch in Schlins has courses of fired clay between its lifts, by a search summary. How many lifts lie between them is an estimate",
+            "source": "The house of Martin Rauch in Schlins has courses of buff fired clay between its lifts, two or three to a gap. Lifts lie within the 100 to 150 mm of studies/evidence/masonry/cement.md. A gap that opens toward the top of a wall lists the earth again with other courses between two checks",
             "synonyms": ["erosion checks"],
             "mixes": [
-                { "name": "earth", "courses": 5 },
+                { "name": "earth", "courses": 3 },
                 { "name": "check", "base": "flat_brick", "courses": 1 }
-            ]
+            ],
+            "lifts": { "height": 0.12 }
         },
         "pigmented_courses": {
             "base": "ochre",

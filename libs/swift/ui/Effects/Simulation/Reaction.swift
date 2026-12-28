@@ -12,7 +12,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Reaction: RenderedEffect {
+@MemberwiseInit(.public) public struct Reaction: RenderedEffect, FieldSource {
     public enum Reading: Hashable, Sendable {
         case amount
         case second
@@ -53,6 +53,13 @@ public import SwiftUI
         identical(left.parameters, right.parameters) && (left.spots, left.raised, left.quieted, left.starts) == (right.spots, right.raised, right.quieted, right.starts)
             && (left.rates, left.pace, left.grain, left.walls) == (right.rates, right.pace, right.grain, right.walls)
             && (left.space, left.opacity, left.primaryColor, left.secondaryColor, left.clock, left.id) == (right.space, right.opacity, right.primaryColor, right.secondaryColor, right.clock, right.id)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        withUnsafeBytes(of: parameters) { bytes in unsafe hasher.combine(bytes: bytes) }
+        hasher.combine(id)
+        hasher.combine(raised)
+        hasher.combine(space)
     }
 
     // --- [READING]
@@ -139,7 +146,8 @@ public import SwiftUI
                     (simulation_reaction_role_raised, isLaid ? begun.beside(quieted) : nil, .rg16Float), (simulation_reaction_role_rates, rates, .rg16Float),
                     (simulation_reaction_role_pace, pace, .r8Unorm), (simulation_reaction_role_grain, grain, .rg16Float), (simulation_reaction_role_openness, walls?.inverted, .rgba8Unorm)
                 ]
-                try graph.encode(plan(of: step, on: stream, over: grid, reading: grid.volumes(followed, at: step, showing: content, into: &graph)))
+                let supplied = try grid.volumes(followed, at: step, showing: content, of: textures, in: frame, into: &graph)
+                try graph.encode(plan(of: step, on: stream, over: grid, reading: supplied))
             })
         let states = stream.states(of: simulation_reaction_role_state, at: last.index)
         switch (states.before?.texture, states.current?.texture) {
@@ -155,7 +163,7 @@ public import SwiftUI
         var spots = spots
         (spots.spacing, spots.attraction) = (spots.spacing * meters, spots.attraction * meters)
         spots.size = spots.size.scaled(by: meters)
-        return spots.covered(at: field_placement(basis: .site, origin: .init(x: 0.5 * grid.size.x, y: 0.5 * grid.size.y, z: 0), turn: .init()), softness: 0.25, stream: Scatter.self)
+        return spots.covered(at: field_placement(basis: .site, origin: .init(x: 0.5 * grid.size.x, y: 0.5 * grid.size.y, z: 0), turn: .init()), softness: 0.25, stream: "reaction")
     }
 
     private func record(of step: SimulationStep, over grid: SimulationSpace.Grid) -> simulation_reaction_step {

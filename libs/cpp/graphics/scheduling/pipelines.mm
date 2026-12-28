@@ -1,5 +1,6 @@
 #include "pipelines.hpp"
 
+#include <dispatch/dispatch.h>
 #include <os/log.h>
 #include <uuid/uuid.h>
 
@@ -251,7 +252,7 @@ Pipeline::Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<
           [](id<MTLComputePipelineState> dispatched) static { return std::array{slots_of(dispatched.reflection.bindings), Slots{}, Slots{}}; },
           [](const Raster_state& drawn) static {
               MTLRenderPipelineReflection* const stages = drawn.reflection;
-              return std::array{slots_of(stages.fragmentBindings), slots_of([stages.vertexBindings arrayByAddingObjectsFromArray:stages.meshBindings]), slots_of(stages.objectBindings)};
+              return std::array{slots_of(stages.fragmentBindings), slots_of(stages.vertexBindings.count != 0U ? stages.vertexBindings : stages.meshBindings), slots_of(stages.objectBindings)};
           }
       })} {}
 
@@ -331,9 +332,15 @@ auto Pipelines::save() -> void {
     std::ranges::for_each(refusal, [](const Failure& cause) static { os_log_error(OS_LOG_DEFAULT, "%{public}s", cause.message.c_str()); });
 }
 
-auto Pipelines::device() const -> id<MTLDevice> { return compiler_.device; }
-
 // --- [LIBRARIES]
+
+auto library_of(id<MTLDevice> device, const scheduling_shaders& shaders) -> std::expected<id<MTLLibrary>, Failure> {
+    NSError* error = nil;
+    const auto* const path = shaders.path;
+    const auto held = [&] { return dispatch_data_create(static_cast<const void*>(shaders.bytes), shaders.size, nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT); };
+    const id<MTLLibrary> made = path != nullptr ? [device newLibraryWithURL:file_url(path) error:&error] : [device newLibraryWithData:held() error:&error];
+    return required<id<MTLLibrary>>(made, error, path != nullptr ? path : "a shader library held in memory", Cause::missing);
+}
 
 auto Pipelines::add(id<MTLLibrary> library) -> std::expected<void, Failure> {
     const std::unique_lock held{lock_};
@@ -472,25 +479,17 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
         return first;
     };
     const auto start = [&](const Kernel& kernel) {
-        const std::shared_ptr<Compilation> results{compilation};
-        const Kernel named{kernel};
-        const auto began = std::chrono::steady_clock::now();
+        const auto settle = [compilation, kernel, now = now_, began = now_()](std::expected<Pipeline_state, Failure> made) { compilation->settle(kernel, std::move(made), now() - began); };
         const auto subject = std::format("pipeline '{}'", kernel.name);
-        const auto settled = ^(id<MTLRenderPipelineState> _Nullable made, MTLRenderPipelineReflection* _Nullable reflection, NSError* _Nullable error) {
-            results->settle(named,
-                required<id<MTLRenderPipelineState>>(made, error, subject).and_then([&](id<MTLRenderPipelineState> state) { return completed(state, reflection, named); }),
-                std::chrono::steady_clock::now() - began);
+        const auto settled = [settle, kernel, subject](id<MTLRenderPipelineState> _Nullable made, MTLRenderPipelineReflection* _Nullable reflection, NSError* _Nullable error) {
+            settle(required<id<MTLRenderPipelineState>>(made, error, subject).and_then([&](id<MTLRenderPipelineState> state) { return completed(state, reflection, kernel); }));
         };
         const auto build = [&](MTL4PipelineDescriptor* descriptor) {
             const auto stored = archived(kernel, descriptor);
-            const auto dispatched = ^(id<MTLComputePipelineState> _Nullable made, NSError* _Nullable error) {
-                results->settle(named,
-                    required<id<MTLComputePipelineState>>(made, error, subject).transform([](id<MTLComputePipelineState> state) static { return Pipeline_state{state}; }),
-                    std::chrono::steady_clock::now() - began);
+            const auto dispatched = [settle, subject](id<MTLComputePipelineState> _Nullable made, NSError* _Nullable error) {
+                settle(required<id<MTLComputePipelineState>>(made, error, subject).transform([](id<MTLComputePipelineState> state) static { return Pipeline_state{state}; }));
             };
-            const auto drawn = ^(id<MTLRenderPipelineState> _Nullable made, NSError* _Nullable error) {
-                settled(made, made.reflection, error);
-            };
+            const auto drawn = [settled](id<MTLRenderPipelineState> _Nullable made, NSError* _Nullable error) { settled(made, made.reflection, error); };
             const auto compile = [&] {
                 kernel.raster ? void([compiler_ newRenderPipelineStateWithDescriptor:descriptor compilerTaskOptions:nil completionHandler:drawn])
                               : void([compiler_ newComputePipelineStateWithDescriptor:static_cast<MTL4ComputePipelineDescriptor*>(descriptor) compilerTaskOptions:nil completionHandler:dispatched]);
@@ -498,7 +497,7 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
             stored ? compilation->settle(kernel, *stored) : compile();
         };
         const auto build_earlier = [&](MTLRenderPipelineDescriptor* descriptor) {
-            [device() newRenderPipelineStateWithDescriptor:descriptor options:MTLPipelineOptionBindingInfo completionHandler:settled];
+            [compiler_.device newRenderPipelineStateWithDescriptor:descriptor options:MTLPipelineOptionBindingInfo completionHandler:settled];
         };
         const bool earlier = kernel.raster && kernel.raster->earlier;
         const auto described = earlier ? describe_earlier(kernel, *kernel.raster).transform(build_earlier) : describe_pipeline(kernel).transform(build);

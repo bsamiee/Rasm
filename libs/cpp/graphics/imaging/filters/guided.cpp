@@ -1,6 +1,5 @@
 #include "guided.h"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -9,6 +8,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 
 namespace graphics::imaging {
 
@@ -16,6 +16,7 @@ namespace {
 
 using scheduling::any_size;
 using scheduling::as_role;
+using scheduling::constant;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
@@ -37,8 +38,8 @@ struct Averaging {
 auto planned(const imaging_guided_filter& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto variance = settings.tolerance * settings.tolerance;
     return every(within("tolerance", double{variance}, least_normal, greatest_finite),
-        within("radius", settings.radius, 1.0, 16384.0),
-        within("reduction", settings.reduction, 0.0, 16384.0),
+        within("radius", settings.radius, 1.0, grid_longest_side),
+        within("reduction", settings.reduction, 0.0, grid_longest_side),
         within("guide.color", double{settings.guide.color}, 0.0, greatest_finite),
         within("guide.black", double{settings.guide.black}, 0.0, greatest_finite))
         .transform([&] {
@@ -56,16 +57,16 @@ auto planned(const imaging_guided_filter& settings, const scheduling_request& re
                 return content;
             };
             const auto pass = [&](const char* function, const scheduling_resource& output, std::vector<Resource> reads, Averaging averaging = {}) {
-                const auto stated = [](imaging_guided_constant index, bool value) static {
-                    return scheduling_constant{.index = index, .value = value ? 1U : 0U, .type = scheduling_constant_type_bool};
-                };
-                const std::array constants{
-                    stated(imaging_guided_constant_scalar, scalar),
-                    stated(imaging_guided_constant_colored, colored),
-                    stated(imaging_guided_constant_column, averaging.down),
-                    stated(imaging_guided_constant_fitted, averaging.fitted)
-                };
-                return plan.run({.function = function, .constants = constants.data(), .constant_count = constants.size()}, output, {.resources = std::move(reads), .records = {record}});
+                return plan.run({.function = function},
+                    output,
+                    {.resources = std::move(reads),
+                        .records = {record},
+                        .constants = {
+                            constant(imaging_guided_constant_scalar, scalar),
+                            constant(imaging_guided_constant_colored, colored),
+                            constant(imaging_guided_constant_column, averaging.down),
+                            constant(imaging_guided_constant_fitted, averaging.fitted)
+                        }});
             };
             const auto moments = averages(scalar ? (colored ? 4U : 2U) : (colored ? 7U : 3U));
             const auto lines = averages(scalar ? 1U : (colored ? 4U : 2U));

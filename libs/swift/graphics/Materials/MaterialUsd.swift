@@ -124,7 +124,7 @@ extension metal_wrap_mode_code {
         case .periodic: "repeat"
         case .mirror: "mirror"
         case .clamp: "clamp"
-        case .black: "black"
+        case .transparentBlack: "black"
         }
     }
 }

@@ -26,12 +26,14 @@ namespace {
 using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::buffer;
+using scheduling::constant;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::Kept;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::storage;
 using scheduling::unlimited;
 using scheduling::within;
 
@@ -126,11 +128,10 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
                 const bool written = picture == output || (picture == reactive && picture != Resource::none);
                 arguments.push_back(plan.bound(arguments, picture, written ? scheduling_access_written : scheduling_access_read));
             });
-            arguments.insert(arguments.end(), stated ? 1UZ : 0UZ, {.kind = scheduling_argument_kind_buffer, .slot = 1U, .resource = std::to_underlying(objects), .access = scheduling_access_read});
-            const std::array constants{scheduling_constant{.index = frame_motion_constant_objects, .value = stated ? 1U : 0U, .type = scheduling_constant_type_bool}};
-            plan.add({.function = "frame_motion", .constants = constants.data(), .constant_count = constants.size(), .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
+            arguments.insert(arguments.end(), stated ? 1UZ : 0UZ, storage(1U, objects));
+            plan.add({.function = "frame_motion", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
                 std::move(arguments),
-                {.records = {Record{history.view}}});
+                {.records = {Record{history.view}}, .constants = {constant(frame_motion_constant_objects, stated)}});
             return Moved{.picture = output};
         };
         const bool compares = !parts && albedos.diffuse != Resource::none && albedos.specular != Resource::none;

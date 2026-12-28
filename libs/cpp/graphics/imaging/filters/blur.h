@@ -490,8 +490,8 @@ template <typename Flow>
     line.knots[line_knots] = start;
     const auto walked = [&](const float side, const float length) {
         each(Steps<line_knots>(straight ? 0.0F : metal::ceil(length / line.spacing)), [&](const uint index) {
-            const int heading = side < 0.0F ? -1 : 1;
-            const int from = int(line_knots) + heading * int(index);
+            const uint heading = side < 0.0F ? ~0U : 1U;
+            const uint from = line_knots + heading * index;
             const float2 held = line.knots[from];
             const float step = side * line.spacing;
             line.knots[from + heading] = held - step * flow(held - 0.5F * step * flow(held));

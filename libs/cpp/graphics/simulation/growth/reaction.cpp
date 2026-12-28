@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <expected>
 #include <ranges>
-#include <utility>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -18,14 +17,17 @@ namespace graphics::simulation {
 
 namespace {
 
+using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
+using scheduling::memory;
 using scheduling::Plan;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::texture;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -122,8 +124,7 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
             }};
         };
         const auto volume = [&](scheduling_format format) { return scheduling_resource{.kind = scheduling_resource_kind_volume, .format = format, .extent = {frame.cells[0], frame.cells[1], 1U}}; };
-        const std::array constants{scheduling_constant{.index = simulation_reaction_constant_model, .value = asked.model, .type = scheduling_constant_type_uint}};
-        const auto pass = [&](const char* function) { return scheduling_pass{.function = function, .constants = constants.data(), .constant_count = constants.size()}; };
+        const std::vector model{constant(simulation_reaction_constant_model, asked.model)};
 
         Plan plan{request, simulation_reaction_role_state};
         const auto supplied = [&](simulation_reaction_role role) { return plan.supplied(role, volume(scheduling_format_any)); };
@@ -142,38 +143,36 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
         const std::array drafts{plan.scratch(amounts), plan.scratch(amounts)};
         const auto after = [&](std::uint32_t leg) { return leg == legs ? state.next : drafts[leg % drafts.size()]; };
         const auto first = lays ? after(0U) : state.previous;
-        const Reads starting{.resources = {state.previous, raised, openness}, .records = {leg_of(0U)}};
+        const Reads starting{.resources = {state.previous, raised, openness}, .records = {leg_of(0U)}, .constants = model};
         std::ranges::for_each(std::views::indices(lays || legs == 0U ? 1 : 0), [&](int) {
-            auto raise = pass("simulation_reaction_raise");
-            std::ranges::copy(std::array{frame.cells[0], frame.cells[1], 1U}, std::ranges::begin(raise.grid));
-            raise.cut = scheduling_axis_flags_all;
+            const scheduling_pass raise{.function = "simulation_reaction_raise", .grid = {frame.cells[0], frame.cells[1], 1U}, .cut = scheduling_axis_flags_all};
             plan.update(raise, lays ? first : state.next, starting, scheduling_access_written);
         });
 
         // --- [STEPS]
 
-        const auto prepared = plan.run(pass("simulation_reaction_ground"),
+        const auto prepared = plan.run({.function = "simulation_reaction_ground"},
             std::array{volume(scheduling_format_rgba16_float), volume(scheduling_format_rgba16_float)},
-            {.resources = {supplied(simulation_reaction_role_rates), supplied(simulation_reaction_role_pace), supplied(simulation_reaction_role_grain), openness}, .records = {leg_of(0U)}});
+            {.resources = {supplied(simulation_reaction_role_rates), supplied(simulation_reaction_role_pace), supplied(simulation_reaction_role_grain), openness},
+                .records = {leg_of(0U)},
+                .constants = model});
         std::ranges::for_each(std::views::indices(legs), [&](std::uint32_t leg) {
             constexpr auto padded = std::uint64_t{simulation_reaction_padded} * simulation_reaction_padded;
-            const auto bound = [](std::uint32_t slot, Resource resource, scheduling_access access) static {
-                return scheduling_argument{.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(resource), .access = access};
-            };
-            const auto memory = [](std::uint32_t slot, std::uint64_t size) static { return scheduling_argument{.kind = scheduling_argument_kind_memory, .slot = slot, .size = size}; };
             const auto groups = [](std::uint32_t cells) static { return (cells + simulation_reaction_tile - 1U) / simulation_reaction_tile; };
-            auto advance = pass("simulation_reaction_advance");
-            std::ranges::copy(std::array{groups(frame.cells[0]), groups(frame.cells[1]), 1U}, std::ranges::begin(advance.grid));
-            std::ranges::copy(std::array{+simulation_reaction_padded, +simulation_reaction_padded, 1}, std::ranges::begin(advance.group));
-            advance.unit = scheduling_unit_groups;
+            const scheduling_pass advance{
+                .function = "simulation_reaction_advance",
+                .grid = {groups(frame.cells[0]), groups(frame.cells[1]), 1U},
+                .unit = scheduling_unit_groups,
+                .group = {simulation_reaction_padded, simulation_reaction_padded, 1U}
+            };
             plan.add(advance,
-                {bound(0U, after(leg + 1U), scheduling_access_written),
-                    bound(1U, leg == 0U ? first : after(leg), scheduling_access_read),
-                    bound(2U, prepared[0], scheduling_access_read),
-                    bound(3U, prepared[1], scheduling_access_read),
+                {texture(0U, after(leg + 1U), scheduling_access_written),
+                    texture(1U, leg == 0U ? first : after(leg)),
+                    texture(2U, prepared[0]),
+                    texture(3U, prepared[1]),
                     memory(0U, padded * sizeof(packed_float4)),
                     memory(1U, 2U * padded * sizeof(packed_float2))},
-                {.records = {leg_of(leg)}});
+                {.records = {leg_of(leg)}, .constants = model});
         });
         return plan;
     });

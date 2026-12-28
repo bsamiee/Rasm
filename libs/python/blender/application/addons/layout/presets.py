@@ -108,7 +108,7 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
 
         def current(_addon: Addon, context: bpy.types.Context) -> Outcome[Snapshot]:
             chosen = accumulated(Descriptor.resolve(owner, path, bpy.types.Property) for path in paths)
-            return combined(context_member(context, owner), chosen).bind(lambda held, selected: Snapshot.capture(held, Some(selected)))
+            return combined(context_member(context, owner), chosen).bind(lambda held, selected: Snapshot.capture(held, selected))
 
         def matching(_addon: Addon, context: bpy.types.Context, stored: tuple[Snapshot, ...]) -> Outcome[tuple[bool, ...]]:
             return context_member(context, owner).bind(lambda held: accumulated(value.matches(held) for value in stored))
@@ -368,7 +368,7 @@ def _noted(template: str, path: Path, /) -> Finished:
     return Finished(reports=(("INFO", bpy.app.translations.pgettext_rpt(template).format(file_label(path.stem))),))
 
 
-def _kind(preset: Preset[msgspec.Struct], /) -> object:
+def _kind[T: msgspec.Struct](preset: Preset[T], /) -> object:
     """Record type of the presets, or the function reading them."""
     return preset.decoder.type if isinstance(preset.decoder, msgspec.json.Decoder) else getattr(preset.decoder, "__code__", preset.decoder)
 

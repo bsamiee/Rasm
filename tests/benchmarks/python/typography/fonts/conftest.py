@@ -3,10 +3,10 @@
 import pytest
 
 from rasm.fonts.builds import Build, built
-from rasm.fonts.compiled import CompiledFont, GlyphRun
 from rasm.fonts.corpora import Corpus
 from rasm.fonts.faces import Face
-from rasm.fonts.scripts.languages import Coverage
+from rasm.fonts.opentype import GlyphRun, OpenTypeFont
+from rasm.fonts.scripts.languages import Coverage, Script
 from rasm.testing.fonts import probe_font
 from rasm.testing.outcomes import settled
 
@@ -18,15 +18,9 @@ _WORDS = ("کتاب", "باران", "معلم", "تابلو", "جهان", "سل�
 
 
 @pytest.fixture(scope="session")
-def face() -> Face:
-    """Returns the Persian Naskh record whose script requires the probe letters."""
-    return Face(family="BenchProbe", style="Regular")
-
-
-@pytest.fixture(scope="session")
-def naskh(pytestconfig: pytest.Config) -> CompiledFont:
+def naskh(pytestconfig: pytest.Config) -> OpenTypeFont:
     """Bawwab Regular, the real Text Naskh original for shaping and geometry."""
-    return CompiledFont(data=(pytestconfig.rootpath / "assets/fonts/perso-arabic/naskh/Bawwab/Bawwab-Regular.ttf").read_bytes())
+    return OpenTypeFont(data=(pytestconfig.rootpath / "assets/fonts/perso-arabic/naskh/Bawwab/Bawwab-Regular.ttf").read_bytes())
 
 
 @pytest.fixture(scope="session")
@@ -36,15 +30,15 @@ def naskh_texts() -> tuple[tuple[str, str], ...]:
 
 
 @pytest.fixture(scope="session")
-def naskh_runs(naskh: CompiledFont, naskh_texts: tuple[tuple[str, str], ...]) -> tuple[GlyphRun, ...]:
+def naskh_runs(naskh: OpenTypeFont, naskh_texts: tuple[tuple[str, str], ...]) -> tuple[GlyphRun, ...]:
     """Shape the corpus before outline workloads start."""
     return tuple(naskh.shaped(text, language=language) for text, language in naskh_texts)
 
 
 @pytest.fixture(scope="session")
-def probe(face: Face) -> tuple[bytes, Corpus]:
-    """Returns the probe font of the script's required letters and every other the probe draws, and the Persian corpus spelled in those letters alone."""
-    script = face.script
+def probe() -> tuple[OpenTypeFont, Face]:
+    """Returns the probe font of the script's required letters and every other the probe draws, and a text Naskh face measured on Persian texts spelled in those letters alone."""
+    script = Script()
     data, codes = probe_font(22, required=(script.stem, script.head, script.teeth, script.dotted))
     prose = (
         "این کتاب را برای دوستم فرستادم",
@@ -60,7 +54,7 @@ def probe(face: Face) -> tuple[bytes, Corpus]:
         "فردا با پدر به سفر می\N{ZERO WIDTH NON-JOINER}رویم",
     )
     marked = ("کِتَابِ مَن", "مُعَلِّمِ پِدَر", "قَلَمِ سَلَام", "بَارَانِ بَهَار", "نُورِ جَهَان", "عُمرِ گُل")
-    corpus = Corpus(
+    texts = Corpus(
         prose=frozendict(fa=prose),
         marked=marked,
         words=_WORDS,
@@ -72,11 +66,10 @@ def probe(face: Face) -> tuple[bytes, Corpus]:
         vowels=("\N{ARABIC FATHA}", "\N{ARABIC DAMMA}", "\N{ARABIC KASRA}"),
         mark_stacks=("\N{ARABIC SHADDA}\N{ARABIC FATHA}", "\N{ARABIC SHADDA}\N{ARABIC KASRA}"),
     )
-    return data, corpus
+    return OpenTypeFont(data=data), Face(family="BenchProbe", style="Regular", coverage=Coverage(texts=texts))
 
 
 @pytest.fixture(scope="session")
-def build(face: Face, probe: tuple[bytes, Corpus]) -> Build:
+def build(probe: tuple[OpenTypeFont, Face]) -> Build:
     """Probe face built through every step."""
-    data, corpus = probe
-    return settled(built(CompiledFont(data=data), face, corpus=corpus))
+    return settled(built(*probe))

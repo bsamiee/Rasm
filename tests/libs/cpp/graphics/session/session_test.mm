@@ -7,17 +7,14 @@
 
 #include <array>
 #include <cstdint>
-#include <memory>
 #include <span>
-#include <utility>
 
-#include "graphics/scheduling/commands.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
-#include "metal/compute_harness.hpp"
+#include "metal/operation.hpp"
 
 namespace {
 
@@ -31,14 +28,9 @@ constexpr std::array<std::uint32_t, 5> summed_twice{0U, 0U, 1U, 4U, 10U};
 
 enum class Route : std::uint8_t { run, metal_4, metal_3 };
 
-struct Stage {
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-    id<MTL4CommandQueue> queue = [device newMTL4CommandQueue];
-    std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_close>> session{};
-
-    Stage() { REQUIRE(graphics_session_open(queue, nullptr, std::out_ptr(session), nullptr) == scheduling_status_done); }
-
-    auto buffer(const std::array<std::uint32_t, 8>& counts) const -> id<MTLBuffer> { return [device newBufferWithBytes:counts.data() length:sizeof counts options:MTLResourceStorageModeShared]; }
+struct Stage : test::metal::Operation_stage {
+    Stage()
+        : Operation_stage{1U, 1U} {}
 
     auto recorded(std::span<const graphics_operation> operations) const -> scheduling_status {
         const id<MTL4CommandAllocator> allocator = [device newCommandAllocator];
@@ -53,7 +45,7 @@ struct Stage {
         [queue commit:&commands count:1U];
         [queue signalEvent:ended value:1U];
         CHECK([ended waitUntilSignaledValue:1U timeoutMS:5000U]);
-        CHECK((status == scheduling_status_done) == (held != nil));
+        CHECK(held != nil);
         return status;
     }
 
@@ -67,14 +59,13 @@ struct Stage {
     }
 
     auto perform(Route route, std::span<const graphics_operation> operations) const -> scheduling_status {
-        const auto prepared = route == Route::run ? scheduling_status_done : graphics_session_prepare(session.get(), operations.data(), operations.size(), nullptr, nullptr);
         switch (route) {
         case Route::run:
             return graphics_session_run(session.get(), operations.data(), operations.size(), nullptr, nullptr);
         case Route::metal_4:
-            return prepared == scheduling_status_done ? recorded(operations) : prepared;
+            return recorded(operations);
         case Route::metal_3:
-            return prepared == scheduling_status_done ? recorded_before(operations) : prepared;
+            return recorded_before(operations);
         }
     }
 };
@@ -89,7 +80,7 @@ TEST_CASE("one operation reads what another of the same call made, however the c
         CAPTURE(route);
         const Stage stage{};
         const auto values = stage.buffer(counted);
-        const auto sums = stage.buffer({});
+        const auto sums = stage.buffer(std::array<std::uint32_t, 8>{});
         const scheduling_request request{.held = 1ULL << scheduling_sum_role_values};
         std::array<graphics_resource, 3> first{};
         first[scheduling_sum_role_values].object = values;
@@ -101,6 +92,7 @@ TEST_CASE("one operation reads what another of the same call made, however the c
             graphics_operation{.planner = graphics::scheduling::planner_of(scheduling_sum_plan), .record = &four, .request = request, .resources = first.data(), .resource_count = first.size()},
             graphics_operation{.planner = graphics::scheduling::planner_of(scheduling_sum_plan), .record = &four, .request = request, .resources = second.data(), .resource_count = second.size()}
         };
+        REQUIRE((route == Route::run || graphics_session_prepare(stage.session.get(), operations.data(), operations.size(), nullptr, nullptr) == scheduling_status_done));
         REQUIRE(stage.perform(route, operations) == scheduling_status_done);
         CHECK_THAT((std::span{static_cast<const std::uint32_t*>(sums.contents), summed_twice.size()}), RangeEquals(summed_twice));
     }

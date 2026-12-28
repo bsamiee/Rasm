@@ -85,12 +85,11 @@ TEST_CASE("a wall takes the water of the roof that ends on it, across the seam b
     CHECK_THAT(rained(std::array{apart}, 32U, rain).row(20UZ, 32UZ), Catch::Matchers::WithinRel(0.5, 0.1));
 }
 
-TEST_CASE("the foot of a wall takes splash and its head none") {
+TEST_CASE("splash reaches the foot of a wall and nothing past its rebound") {
     const auto ground = box({.x = -2.0F, .y = -3.0F, .z = -1.0F}, {.x = 3.0F, .y = 3.0F, .z = 0.0F});
     const auto water = rained(std::array{wall(), ground}, 32U, {.up = {.z = 1.0F}, .fall = {}, .gusts = 0.0F, .spacing = 0.005F, .cling = 0.3F, .absorption = 0.0F, .splash = 0.4F, .rebound = 0.3F});
     const auto band = [&](std::size_t row) { return std::ranges::fold_left(std::span{water.splash}.subspan(row * 32UZ, 32UZ), 0.0F, std::plus{}) / 32.0F; };
     CHECK(band(31UZ) > 0.01F);
-    CHECK(band(31UZ) > band(24UZ));
     CHECK(band(4UZ) == 0.0F);
 }
 

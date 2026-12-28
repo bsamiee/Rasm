@@ -1,7 +1,6 @@
 """Renders and files browsed in the Image Editor, one compared with another, and a picture shown as it was before its effects."""
 
-from collections.abc import Callable, Hashable, Mapping
-from contextlib import nullcontext
+from collections.abc import Callable, Mapping
 from enum import auto, Enum
 from functools import cached_property, partial
 from itertools import chain
@@ -18,24 +17,23 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.drawing.overlays import HandlerTrigger, Overlay, RedrawTrigger
-from rasm.addons.drawing.textures import TextureCache
+from rasm.addons.drawing.overlays import Overlay
 from rasm.addons.icons import Icon, PREVIEWS
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Label, Layout, separator
 from rasm.addons.layout.properties import DataPath, icon_view, Property
-from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.gestures import Travel
 from rasm.addons.operators.modal import Modal
 from rasm.addons.operators.operator import Call, Operator
-from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.operators.results import Finished, OperatorResult, Report
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import AreaRef, EditorArea
 from rasm.addons.screens.image_editor import draw_masks, image_editors, shown_image
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.definitions import property_definitions, PropertyCallbacks
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.addons.theme import Color, display_color, Metrics
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
@@ -46,16 +44,18 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color import display_view, image_editor_view, NO_LOOK
-from rasm.rasters.analysis.comparison import Comparison, Metric, Severity, Threshold
+from rasm.image_data.color import display_view, NO_LOOK
+from rasm.rasters.analysis.comparison import Comparison, Metric, perceptual_difference, Severity, Threshold
 from rasm.rasters.color.viewing import DisplayView
+from rasm.rasters.files.buffers import rgba
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import combined, Fault, Faults, Outcome, Reason
 from rasm.records.files import make_folder
-from rasm.records.trees import Deleted, Edit, Inserted, Moved
-from rasm.render.capture.frames import CompletedRender
-from rasm.review.comparison import ImageComparison
-from rasm.review.history import HISTORY, scene_linear
+from rasm.records.iterables import grouped
+from rasm.render.previews.feeds import PictureFeed
+from rasm.review.comparison import ComparisonLayout, ImageComparison
+from rasm.review.frames import Frames, FrameSource, Place, Plane
+from rasm.review.history import HISTORY
 from rasm.review.stored_renders import StoredRender
 
 if TYPE_CHECKING:
@@ -63,8 +63,6 @@ if TYPE_CHECKING:
 
 
 # --- [VALUES] ---------------------------------------------------------------------------
-
-BEFORE_TEXTURES: Final = Resource[TextureCache[None]](made=lambda _addon: nullcontext(TextureCache()), renewed=lambda _held: TextureCache())
 
 IMAGE_SPACE: Final = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("IMAGE_EDITOR",))
 NEUTRAL_VIEW: Final = MappingProxyType[str, Value]({
@@ -106,33 +104,26 @@ class Noting(bpy.types.PropertyGroup):
     note: Annotated[str, bpy.props.StringProperty(name="Note", description="Stored render note")]
 
 
-class ReferenceFrame(msgspec.Struct, frozen=True, kw_only=True):
-    """Resolved comparison sources, their display formation, and live captions."""
+class Earlier(msgspec.Struct, frozen=True, kw_only=True):
+    """Picture a before frame shows and the view that shows it, `raw` for the shown one ahead of its effects."""
 
-    shown: CompletedRender
-    reference: CompletedRender
-    raw: bool
-    projection: DisplayView
-    formation: DisplayView
-    captions: tuple[str, str]
-
-    @property
-    def revision(self) -> Hashable:
-        """Identifies the immutable source generations and effective before display."""
-        return self.shown, self.reference, self.raw, self.formation
-
-    def formed(self, shown: ImageFile) -> Outcome[NDArray[numpy.float32]]:
-        """Forms the reference for the exact view selected from the shown EXR."""
-        eye = option.of_optional(shown.header.get_string_attribute("view")).filter(bool)
-        source = scene_linear(self.reference, raw=True, view=eye) if self.raw else self.reference.read(view=eye)
-        return source.bind(lambda file: self.formation.form(self.reference.config, file.rgba(), file.colorspace))
+    source: FrameSource
+    view: DisplayView
+    raw: bool = False
 
 
 class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Render history browsing and before frame selection per window manager."""
+    """Browses stored renders and compares the picture an Image Editor shows with an earlier one, for each window manager.
+
+    `view` shows a picture ahead of its effects. `limit` is how many bytes of before frames stay once no editor shows them.
+    The tint of what changed is measured with the longer side at `tint` pixels, while Measure Difference takes every pixel.
+    """
 
     icon: Icon
+    frames: Frames
     view: Callable[[Addon, bpy.types.Scene], Outcome[DisplayView]] = lambda _addon, scene: Ok(display_view(scene))
+    limit: int = 1 << 30
+    tint: int = 2048
     gates: tuple[Threshold, ...] = (
         Threshold(metric=Metric.PSNR, advisory=35.0, refuse=30.0),
         Threshold(metric=Metric.NRMSE, advisory=0.05, refuse=0.10),
@@ -210,115 +201,109 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns when the chosen render was made and its note, or why there is none."""
         return self.chosen(addon, context).map(lambda render: tuple(filter(None, (render.made, render.note)))).default_with(lambda faults: tuple(fault.message for fault in faults))
 
-    # --- [FRAMES]
+    # --- [COMPARING]
 
-    @staticmethod
-    def read(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Image, ImageFile, CompletedRender]]:
-        """Reads the shown stored render and its scene-linear pixels."""
-        return HISTORY[addon].selected(context).bind(lambda held: scene_linear(held[1]).map(lambda file: (held[0], file, held[1])))
+    def earlier(self, addon: Addon, context: bpy.types.Context, source: FrameSource) -> Outcome[Earlier]:
+        """Finds the before frame of the picture an editor shows."""
 
-    def reference(self, addon: Addon, context: bpy.types.Context, baseline: Baseline, image: bpy.types.Image, shown: CompletedRender) -> Outcome[ReferenceFrame]:
-        """Resolves the before source and both display views without decoding pixels."""
-        config = shown.config
-        projection = image_editor_view(context, image, config)
-        caption = self.caption(addon, context)
+        def chosen(browser: Browsing) -> Outcome[Earlier]:
+            match Baseline[browser.baseline]:
+                case Baseline.VIEW_LAYER:
+                    return context_member(context, bpy.types.Scene).bind(partial(self.view, addon)).map(lambda view: Earlier(source=source, view=view, raw=True))
+                case Baseline.PREVIOUS_RENDER | Baseline.STORED_RENDER:
+                    return combined(self.chosen(addon, context), self.frames.view(context)).map(lambda render, view: Earlier(source=msgspec.structs.replace(source, picture=render.key), view=view))
 
-        def selected(render: StoredRender) -> Outcome[tuple[CompletedRender, str]]:
-            return HISTORY[addon].completed(render, config).map(lambda frame: (frame, render.title))
+        return self.browsed(addon, context).bind(chosen)
 
-        def stored(source: tuple[CompletedRender, str], title: str, display: DisplayView) -> ReferenceFrame:
-            frame, name = source
-            return ReferenceFrame(shown=shown, reference=frame, raw=False, projection=display, formation=display, captions=(name, title))
+    def _formed(self, addon: Addon, earlier: Earlier) -> Outcome[ImageFile]:
+        return self.frames.read(addon, earlier.source).bind(lambda frame: frame.without_effects(earlier.view) if earlier.raw else frame.shown(earlier.view))
 
-        def raw(formation: DisplayView, title: str, display: DisplayView) -> ReferenceFrame:
-            return ReferenceFrame(shown=shown, reference=shown, raw=True, projection=display, formation=formation, captions=("Before effects", title))
+    @cached_property
+    def pictures(self) -> PictureFeed[Place, Earlier, Plane]:
+        """Before frames in display colors, where a screen compares."""
 
-        match baseline:
-            case Baseline.PREVIOUS_RENDER | Baseline.STORED_RENDER:
-                return combined(self.chosen(addon, context).bind(selected), caption, projection).map(stored)
-            case Baseline.VIEW_LAYER:
-                return combined(context_member(context, bpy.types.Scene).bind(partial(self.view, addon)), caption, projection).map(raw)
+        def asked(addon: Addon, editor: bpy.types.Context, source: FrameSource) -> Outcome[Option[Earlier]]:
+            compares = context_member(editor, bpy.types.Screen).bind(partial(self.compare.settings.read, addon)).map(lambda held: held.mode != ComparisonLayout.OFF.name)
+            return compares.bind(lambda on: self.earlier(addon, editor, source).map(Some).or_else_with(_unless_absent) if on else Ok(NOTHING))
 
-    def side(
-        self, addon: Addon, context: bpy.types.Context, baseline: Baseline, shown: tuple[bpy.types.Image, ImageFile, CompletedRender]
-    ) -> Outcome[tuple[NDArray[numpy.float32], str, str, DisplayView]]:
-        """Returns the formed baseline with captions and the shown buffer's color view."""
-        image, file, completed = shown
+        def made(addon: Addon, _place: Place, earlier: Earlier) -> Outcome[Plane]:
+            return self._formed(addon, earlier).map(lambda file: Plane(rgba(file.pixels)))
 
-        def prepared(reference: ReferenceFrame) -> Outcome[tuple[NDArray[numpy.float32], str, str, DisplayView]]:
-            return reference.formed(file).map(lambda plane: (plane, *reference.captions, reference.projection))
+        return PictureFeed(
+            wanted=lambda addon, context: self.frames.each(addon, context, partial(asked, addon)),
+            make=made,
+            limit=self.limit,
+            size=lambda plane: plane.rows.nbytes,
+            follows=(self.frames.pictures.changed, lambda addon: HISTORY[addon].changed),
+        )
 
-        return self.reference(addon, context, baseline, image, completed).bind(prepared)
+    @cached_property
+    def changes(self) -> PictureFeed[Place, tuple[Earlier, FrameSource, DisplayView], Plane]:
+        """How visible the change from the before frame is in each pixel, where the browser tints it."""
+
+        def asked(addon: Addon, editor: bpy.types.Context, source: FrameSource) -> Outcome[Option[tuple[Earlier, FrameSource, DisplayView]]]:
+            def pair() -> Outcome[Option[tuple[Earlier, FrameSource, DisplayView]]]:
+                return combined(self.earlier(addon, editor, source), self.frames.view(editor)).map(lambda earlier, view: Some((earlier, source, view))).or_else_with(_unless_absent)
+
+            return self.browsed(addon, editor).bind(lambda browser: pair() if browser.difference else Ok(NOTHING))
+
+        def made(addon: Addon, _place: Place, request: tuple[Earlier, FrameSource, DisplayView]) -> Outcome[Plane]:
+            return self._compared(addon, *request, lambda file: file.fitted((self.tint, self.tint)), perceptual_difference).map(lambda seen: Plane(seen[..., 0]))
+
+        return PictureFeed(
+            wanted=lambda addon, context: self.frames.each(addon, context, partial(asked, addon)), make=made, follows=(self.frames.pictures.changed, lambda addon: HISTORY[addon].changed)
+        )
+
+    def _compared[T](
+        self,
+        addon: Addon,
+        earlier: Earlier,
+        source: FrameSource,
+        view: DisplayView,
+        sized: Callable[[ImageFile], Outcome[ImageFile]],
+        measure: Callable[[NDArray[numpy.float32], NDArray[numpy.float32], PyOpenColorIO.Config, str], Outcome[T]],
+        /,
+    ) -> Outcome[T]:
+        """Measures a picture against its before frame in the colors of the display that shows both."""
+        config = PyOpenColorIO.GetCurrentConfig()
+        display = view.display_colorspace(config).or_else_with(lambda: view.colorspace(config).filter(lambda space: not space.isData()))
+        space = display.to_result_with(partial(Fault.of, Reason.ABSENT, config.getName() or config, member=f"{view.display}/{view.view}")).map(PyOpenColorIO.ColorSpace.getName)
+        before, after = self._formed(addon, earlier).bind(sized), self.frames.read(addon, source).bind(lambda frame: frame.shown(view)).bind(sized)
+        return combined(before, after, space).bind(lambda first, second, name: measure(rgba(first.pixels), rgba(second.pixels), config, name))
 
     def before(self, addon: Addon) -> Outcome[Option[tuple[gpu.types.GPUTexture, tuple[str, str]]]]:
-        """Reuses the before texture until its source or effective viewing transform changes."""
-        context, textures = bpy.context, BEFORE_TEXTURES[addon]
+        """Returns the before frame of the drawing editor's picture once it is ready, with its own name and that of the shown picture."""
+        place = self.frames.place(addon, bpy.context)
 
-        def picture(reference: ReferenceFrame) -> Outcome[Option[tuple[gpu.types.GPUTexture, tuple[str, str]]]]:
-            revision = reference.revision
+        def named(earlier: Earlier) -> str:
+            stored = (render.title for render in HISTORY[addon].stored.renders if render.key == earlier.source.picture)
+            return "Before effects" if earlier.raw else next(stored, "Removed render")
 
-            def prepare() -> Outcome[tuple[gpu.types.GPUTexture, None]]:
-                return scene_linear(reference.shown).bind(reference.formed).bind(lambda pixels: textures.stored(revision, pixels, 4, frozenset(), metadata=None))
-
-            return textures.shown(revision).map(Ok).default_with(prepare).map(lambda held: Some((held[0], reference.captions)))
-
-        def source(browser: Browsing, shown: tuple[bpy.types.Image, CompletedRender]) -> Outcome[ReferenceFrame]:
-            return self.reference(addon, context, Baseline[browser.baseline], *shown)
-
-        return combined(self.browsed(addon, context), HISTORY[addon].displayed(context)).bind(source).bind(picture).or_else_with(_unless_absent)
-
-    def compared(self, addon: Addon, context: bpy.types.Context) -> Outcome[Comparison]:
-        """Compares the browser's before frame with the shown buffer through the selected OCIO viewing pipeline."""
-        return combined(self.browsed(addon, context), self.read(addon, context)).bind(lambda browsed, frame: self.measured(addon, context, Baseline[browsed.baseline], frame))
-
-    def measured(self, addon: Addon, context: bpy.types.Context, baseline: Baseline, shown: tuple[bpy.types.Image, ImageFile, CompletedRender]) -> Outcome[Comparison]:
-        """Compares the shown frame with its baseline in the editor's display encoding."""
-        config = PyOpenColorIO.GetCurrentConfig()
-
-        def compared(side: tuple[NDArray[numpy.float32], str, str, DisplayView]) -> Outcome[Comparison]:
-            before, _, _, view = side
-            output = view.display_colorspace(config).or_else_with(lambda: view.colorspace(config).filter(lambda space: not space.isData()))
-            colorspace = output.to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"{view.display}/{view.view}"))
-            return combined(view.form(config, shown[1].rgba(), shown[1].colorspace), colorspace).bind(
-                lambda form, colorspace: Comparison.of(before, form, config, colorspace.getName(), data_range=1.0)
-            )
-
-        return self.side(addon, context, baseline, shown).bind(compared)
+        match place.bind(partial(self.pictures.asked, addon)), place.bind(partial(self.pictures.shown, addon)):
+            case Some(earlier), Some(Ok(plane)):
+                return combined(plane.texture, self.caption(addon, bpy.context)).map(lambda texture, shown: Some((texture, (named(earlier), shown))))
+            case _:
+                return Ok(NOTHING)
 
     def difference(self, addon: Addon, metrics: Metrics) -> Outcome[Option[tuple[tuple[gpu.types.GPUTexture, Color], ...]]]:
-        """Returns the perceptual difference tint in the theme's error text color while difference shows, measured once per pair of renders and view."""
+        """Returns the tint of what changed in the theme's error text color, once it is measured."""
         tint = display_color(metrics.preferences.themes[0].info.info_error_text)
-        context, textures = bpy.context, BEFORE_TEXTURES[addon]
-
-        def masked(baseline: Baseline, image: bpy.types.Image, frame: CompletedRender) -> Outcome[tuple[gpu.types.GPUTexture, None]]:
-            def measured(key: Hashable) -> Outcome[tuple[gpu.types.GPUTexture, None]]:
-                return (
-                    scene_linear(frame)
-                    .bind(lambda file: self.measured(addon, context, baseline, (image, file, frame)))
-                    .map(lambda comparison: comparison.perceptual[..., 0])
-                    .bind(lambda plane: textures.stored(key, plane, 4, frozenset(), metadata=None))
-                )
-
-            return (
-                self
-                .reference(addon, context, baseline, image, frame)
-                .map(lambda reference: (Comparison, reference.revision, reference.projection))
-                .bind(lambda key: textures.shown(key).map(Ok).default_with(lambda: measured(key)))
-            )
-
-        def shown(browser: Browsing) -> Outcome[Option[tuple[tuple[gpu.types.GPUTexture, Color], ...]]]:
-            return HISTORY[addon].displayed(context).bind(lambda pair: masked(Baseline[browser.baseline], *pair)).map(lambda held: Some(((held[0], tint),))) if browser.difference else Ok(NOTHING)
-
-        return self.browsed(addon, context).bind(shown).or_else_with(_unless_absent)
+        match self.frames.place(addon, bpy.context).bind(partial(self.changes.shown, addon)):
+            case Some(Ok(plane)):
+                return plane.texture.map(lambda texture: Some(((texture, tint),)))
+            case _:
+                return Ok(NOTHING)
 
     @cached_property
     def compare(self) -> ImageComparison:
-        """Before frame over the shown image, redrawn on browser change and each stored render."""
-        return ImageComparison(key=f"{self.browsing.key}_compare", icon=self.icon, read=lambda addon, _metrics: self.before(addon), kinds=("IMAGE", "RENDER_RESULT"), triggers=self.triggers)
-
-    def triggers(self, addon: Addon) -> tuple[RedrawTrigger, ...]:
-        """Returns a refresh per browser field and the stored render signal."""
-        return (*((self.browsing, name) for name in property_definitions(Browsing)), HISTORY[addon].changed, HandlerTrigger(ids=(bpy.types.Scene, bpy.types.Image)))
+        """Before frame over the shown picture."""
+        return ImageComparison(
+            key=f"{self.browsing.key}_compare",
+            icon=self.icon,
+            read=lambda addon, _metrics: self.before(addon),
+            kinds=("IMAGE", "RENDER_RESULT"),
+            triggers=lambda addon: (self.pictures.changed(addon), HISTORY[addon].changed),
+        )
 
     # --- [COMMANDS]
 
@@ -341,17 +326,10 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def compare_settings(self, call: Call) -> Outcome[OperatorResult]:
         """Report settings changed since stored render."""
 
-        def noted(edit: Edit[Value, str, str]) -> str:
-            match edit:
-                case Inserted(key=key):
-                    return f"{key} added"
-                case Deleted(key=key):
-                    return f"{key} removed"
-                case Moved(key=key):
-                    return f"{key} moved"
-                case changed:
-                    paths = frozenset(changed.before).union(changed.after)
-                    return f"{changed.key} changed {', '.join(sorted(paths))}"
+        def noted(stored: Snapshot, live: Snapshot) -> tuple[Report, ...]:
+            paths = (path for path in dict.fromkeys((*stored.values, *live.values)) if stored.values.get(path) != live.values.get(path))
+            changed = grouped((path.rpartition(".")[::2]) for path in paths)
+            return tuple(("INFO", f"{owner or 'Scene'} changed {', '.join(names)}") for owner, names in changed.items()) or (("INFO", "Settings match stored render"),)
 
         return (
             self
@@ -363,7 +341,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     ).outcome
                 )
             )
-            .map(lambda snapshots: Finished(reports=tuple(("INFO", noted(edit)) for edit in snapshots[0].tree.diff(snapshots[1].tree)) or (("INFO", "Settings match stored render"),)))
+            .map(lambda snapshots: Finished(reports=noted(*snapshots)))
         )
 
     def open_render(self, call: Call) -> Outcome[OperatorResult]:
@@ -371,12 +349,19 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.chosen(call.addon, call.context).bind(partial(HISTORY[call.addon].show, call.context)).map(lambda image: Finished(reports=(("INFO", f"Showing {image.name}"),)))
 
     def measure_difference(self, call: Call) -> Outcome[OperatorResult]:
-        """Grade stored render against shown frame."""
-        return self.compared(call.addon, call.context).map(
-            lambda comparison: Finished(
-                reports=(*(("INFO", f"{metric.name} {value:.4g}") for metric, value in comparison.measures.items()), ("INFO", f"{Severity.__name__} {comparison.severity(self.gates).name.lower()}"))
-            )
-        )
+        """Grade every pixel of the shown picture against its before frame."""
+        addon, context = call.addon, call.context
+
+        def graded(comparison: Comparison) -> Finished:
+            measures = (("INFO", f"{metric.name} {value:.4g}") for metric, value in comparison.measures.items())
+            return Finished(reports=(*measures, ("INFO", f"{Severity.__name__} {comparison.severity(self.gates).name.lower()}")))
+
+        def compared(source: FrameSource) -> Outcome[Comparison]:
+            pair = combined(self.earlier(addon, context, source), self.frames.view(context))
+            return pair.bind(lambda earlier, view: self._compared(addon, earlier, source, view, Ok, partial(Comparison.of, data_range=1.0)))
+
+        shown = self.frames.source(addon, context).bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, context.space_data, member="a render or image file")))
+        return shown.bind(lambda held: compared(held[1])).map(graded)
 
     def find_render(self, call: Call[Finding]) -> Outcome[OperatorResult]:
         """Find a stored render by note, scene, camera, frame, engine, size, date or file, and compare with it."""
@@ -458,16 +443,23 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
-        """Render history the browser reads."""
-        return (HISTORY, BEFORE_TEXTURES)
+        """The render history, the frames, and the pictures made from them."""
+        return (HISTORY, self.frames, self.browsing, self.pictures, self.changes)
 
     def declarations(self, addon: Addon) -> Declarations:
-        """Returns the browser, the commands, the compare, and the difference mask."""
+        """Returns the commands, the compare, and the tint of what changed."""
+
+        def refreshed() -> Outcome[None]:
+            self.pictures.refresh(addon)
+            self.changes.refresh(addon)
+            return Ok(None)
+
         return (
-            self.browsing,
             *chain.from_iterable(self.commands),
             self.compare,
-            Overlay(area=image_editors(self.compare.shown), read=partial(self.difference, addon), draw=draw_masks, draw_type="POST_VIEW", triggers=self.triggers(addon)),
+            Subscription(self.compare.settings, ("mode",), refreshed),
+            Subscription(self.browsing, None, refreshed),
+            Overlay(area=image_editors(self.compare.shown), read=partial(self.difference, addon), draw=draw_masks, draw_type="POST_VIEW", triggers=(self.changes.changed(addon),)),
         )
 
 
@@ -518,7 +510,7 @@ def begin_original(context: bpy.types.Context, travel: Travel) -> Outcome[Origin
             return write(scene, NEUTRAL_VIEW).map(lambda _: redraw(restore)).map_error(lambda faults: (faults[0], *faults[1:], *restore().swap().default_value(())))
 
         def capture(scene: bpy.types.Scene) -> Outcome[Original]:
-            return Snapshot.capture(scene, Some(VIEW_DESCRIPTORS), inactive=True).bind(partial(neutralized, scene))
+            return Snapshot.capture(scene, VIEW_DESCRIPTORS, inactive=True).bind(partial(neutralized, scene))
 
         return context_member(context, bpy.types.Scene).bind(capture)
 
@@ -544,4 +536,4 @@ def hold_original(_call: Call) -> Outcome[OperatorResult]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["IMAGE_SPACE", "Baseline", "Browsing", "HistoryBrowser", "Noting", "ReferenceFrame", "hold_original"]
+__all__ = ["IMAGE_SPACE", "Baseline", "Browsing", "HistoryBrowser", "Noting", "hold_original"]

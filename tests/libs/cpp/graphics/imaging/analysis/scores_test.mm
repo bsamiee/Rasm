@@ -81,7 +81,7 @@ TEST_CASE("Scores follow the rank of each value, and equal values share the mean
             CAPTURE(at);
             const auto below = 0.5 * std::erfc(-double{scores[at][0]} / std::numbers::sqrt2);
             CHECK_THAT(below, Catch::Matchers::WithinAbs((rank_at(at) + 0.5) / texels, 2e-3));
-            CHECK_THAT(scores[at][2], Catch::Matchers::WithinAbs(0.0, 1e-3));
+            CHECK_THAT(double{scores[at][2]}, Catch::Matchers::WithinAbs(0.0, 1e-3));
         });
         std::ranges::for_each(std::views::indices(4UZ), [&](std::size_t lane) {
             CAPTURE(lane);

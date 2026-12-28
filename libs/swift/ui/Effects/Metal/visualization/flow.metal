@@ -2,10 +2,10 @@
 
 #include "graphics/effects/effect.h"
 #include "graphics/effects/visualization.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/random/sequences.h"
 #include "simulation/particle_flow.h"
-#include "visualization.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -103,9 +103,9 @@ struct Trail_vertex {
         const float remaining = metal::saturate(1.0F - next.age / next.lifetime);
         const float opacity = style.age_falloff > 0.0F ? metal::powr(remaining, style.age_falloff) : 1.0F;
         const float2 at = segment_corner(from, to, radius + metal::max(style.feather, 1.0F), quad_corner(corner));
-        return Trail_vertex{clip_position(at, style.viewport), float4(tint.rgb * next.gain, tint.a * opacity), from, to, radius};
+        return Trail_vertex{float4(shading::clip_to_ndc(at, style.viewport), 0.0F, 1.0F), float4(tint.rgb * next.gain, tint.a * opacity), from, to, radius};
     };
-    return next.gain > 0.0F && prior.generation == next.generation ? trailed() : Trail_vertex{outside_clip, float4(0.0F), float2(0.0F), float2(0.0F), 0.0F};
+    return next.gain > 0.0F && prior.generation == next.generation ? trailed() : Trail_vertex{float4(2.0F, 2.0F, 0.0F, 1.0F), float4(0.0F), float2(0.0F), float2(0.0F), 0.0F};
 }
 
 [[fragment]] auto flow_trails_fragment(const Trail_vertex input [[stage_in]], constant shader_trail_style& style [[buffer(0)]], constant float& deposits [[buffer(1)]]) -> float4 {

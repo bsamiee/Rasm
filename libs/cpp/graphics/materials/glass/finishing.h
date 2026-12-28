@@ -121,7 +121,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(joints) material_came {
     float swell PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Rise of that solder above the crown") USUAL(0.0F, 0.0015F);
     float smear PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Breadth of the cement that shows beside the leaf") USUAL(0.0F, 0.002F);
     float fillet PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height that cement stands on the glass") USUAL(0.0F, 0.0005F);
-    material_roughness sag MEANING("Bulge the panel took as its lead crept between the bars that hold it. The lead follows it and each piece leans with it whole");
+    material_roughness sag MEANING("Bulge the panel took as its lead crept between the bars that hold it. The lead follows it and each piece leans with it whole") PER_SURFACE;
     float mended PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cracked pieces mended with a strap of the same leaf along the break") USUAL(0.0F, 0.5F);
     uint32_t seed SEED("Draw of the bulge and the mending");
     STAGE
@@ -218,7 +218,8 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_framing {
         const auto painted = [&] {
             const auto aged = spoiled.stated() ? phase_mixed(matter(body), matter(spoiled), bitten) : matter(body);
             const auto sulfide = with<&material_tarnish::thickness>(tarnish, tarnish.thickness * metal::mix(veil, 1.0F, bitten));
-            const auto sound = body.metalness > 0.0F ? sulfide.over(held.with<&Surface_state::surface>(aged), 0.0F).surface : aged;
+            const auto reached = with<&Surface_surroundings::worn>(held.surroundings, held.surroundings.worn * (1.0F - depth));
+            const auto sound = body.metalness > 0.0F ? sulfide.over(held.with<&Surface_state::surface, &Surface_state::surroundings>(aged, reached), 0.0F).surface : aged;
             return behind_glass(held, depth, phase_mixed(sound, matter(backing), gone), area * share, gone > 0.5F ? material_glass_constituent_backing : material_glass_constituent_coating)
                 .with<&Surface_state::oxide>(metal::max(held.oxide, bitten * area.value))
                 .raised(area * (1.0F - lost.share) * (thickness * micrometer * (1.0F - depth)));

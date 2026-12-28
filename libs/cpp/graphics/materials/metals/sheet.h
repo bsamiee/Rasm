@@ -184,7 +184,7 @@ inline auto material_profile::rib(const Dual<2> across) const -> Section_sample 
         };
         const auto edge = [&](const int side) { return float3(ribs.path.tile[side] * float2(1.0F, formed.whole / ribs.step.y), 0.0F); };
         const Surface_location stock = Surface_location::of(
-            Dual_vector<3, 2>{{{ribs.path.along, across.mapped(corner.y + formed.girth, formed.stretch), held.stock.along(float3(0.0F, 0.0F, 1.0F))}}}, metal::float2x3(edge(0), edge(1)));
+            Dual_vector<3, 2>{{{ribs.path.along, across.mapped(corner.y + formed.girth, formed.stretch), held.stock.along(float3(0.0F, 0.0F, 1.0F))}}}, held.stock.outward, {{edge(0), edge(1)}});
         const bool lapped = laid && held.gap_depth == 0.0F;
         return held.raised(formed.height + (canning * buckle * formed.flat > 0.0F ? buckled() : Dual<2>()))
             .with<&Surface_state::stock, &Surface_state::period, &Surface_state::contact>(
@@ -292,7 +292,7 @@ inline auto material_mesh::spacings() const -> metal::array<Pattern_steps, 1> { 
         const float cut = coil * unit_draws(seen.key).x;
         const Strand_guide run = seen.run;
         const bool met = seen.key != 0U;
-        const auto wound = [&] { return Surface_location::of(Dual_vector<3, 2>{{{run.along + cut, run.across, Dual<2>(held.stock.point.z)}}}); };
+        const auto wound = [&] { return Surface_location::of(Dual_vector<3, 2>{{{run.along + cut, run.across, Dual<2>(held.stock.point.z)}}}, held.stock.outward); };
         const auto surface = with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * seen.area.value);
         return held.raised(seen.height)
             .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::stock, &Surface_state::element, &Surface_state::part, &Surface_state::contact, &Surface_state::local_visibility>(

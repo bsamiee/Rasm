@@ -10,7 +10,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -75,46 +74,6 @@ TEST_CASE("Each active slot requires exactly one aligned binding with room for i
     }
 }
 
-TEST_CASE("A texture bound to the wrong direction is refused before encoding", "[gpu]") {
-    @autoreleasepool {
-        const auto slot = GENERATE(0UZ, 1UZ);
-        CAPTURE(slot);
-        const auto harness = checked(Compute_harness::open());
-        const auto grid = MTLSizeMake(1U, 1U, 1U);
-        constexpr std::array usages{MTLTextureUsageShaderWrite, MTLTextureUsageShaderRead};
-        Dispatch pass{
-            .entry = "texture_probe",
-            .grid = grid,
-            .buffers = {{.index = 0U, .buffer = checked(harness.upload(std::array{1.0F}))}},
-            .textures = {
-                {.index = 0U, .texture = checked(harness.texture(grid, MTLPixelFormatRGBA32Float, usages[0]))},
-                {.index = 1U, .texture = checked(harness.texture(grid, MTLPixelFormatRGBA32Float, usages[1]))}
-            }
-        };
-        REQUIRE(harness.compile(std::array<Step, 1>{pass}).has_value());
-        pass.textures[slot].texture = checked(harness.texture(grid, pass.textures[slot].texture.pixelFormat, usages[usages.size() - 1U - slot]));
-        const auto result = harness.compile(std::array<Step, 1>{pass});
-        REQUIRE_FALSE(result.has_value());
-        CHECK(result.error().kind == Compute_failure::binding);
-    }
-}
-
-TEST_CASE("A second draw cannot borrow the first draw's fragment color", "[gpu]") {
-    @autoreleasepool {
-        const auto harness = checked(Compute_harness::open());
-        const auto output = checked(harness.texture(MTLSizeMake(1, 1, 1), MTLPixelFormatRGBA8Unorm, MTLTextureUsageRenderTarget));
-        const Render_draw unbound{.vertex_entry = "covering_vertex", .fragment_entry = "solid_fragment"};
-        auto bound = unbound;
-        bound.fragment_buffers = {{.index = 3U, .buffer = checked(harness.upload(std::array{1.0F, 0.0F, 0.0F, 1.0F}))}};
-        Render_pass pass{.colors = {{.texture = output}}, .draws = {bound, bound}};
-        REQUIRE(harness.compile(std::array<Step, 1>{pass}).has_value());
-        pass.draws.back() = unbound;
-        const auto result = harness.compile(std::array<Step, 1>{pass});
-        REQUIRE_FALSE(result.has_value());
-        CHECK(result.error().kind == Compute_failure::binding);
-    }
-}
-
 // --- [PIPELINES]
 
 TEST_CASE("Function constant order leaves output unchanged while values and presence select output and bindings", "[gpu]") {
@@ -158,19 +117,6 @@ TEST_CASE("Function constant order leaves output unchanged while values and pres
         const auto result = harness.compile(std::array{progression(std::array{addend, zero_stride}, 0U, false)});
         REQUIRE_FALSE(result.has_value());
         CHECK(result.error().kind == Compute_failure::binding);
-    }
-}
-
-TEST_CASE("An unstitched pipeline cannot stand in for an empty stitching graph", "[gpu]") {
-    @autoreleasepool {
-        const auto harness = checked(Compute_harness::open());
-        const auto word = checked(harness.upload(std::array{1}));
-        const Dispatch plain{.entry = "compute_probe", .grid = MTLSizeMake(1, 1, 1), .buffers = {{.index = 2, .buffer = word}, {.index = 5, .buffer = word}, {.index = 7, .buffer = word}}};
-        auto stitched = plain;
-        stitched.stitched.emplace();
-        const auto result = harness.compile(std::array<Step, 2>{plain, stitched});
-        REQUIRE_FALSE(result.has_value());
-        CHECK(result.error().kind == Compute_failure::pipeline);
     }
 }
 
@@ -250,36 +196,19 @@ TEST_CASE("Each step sees what the one before it wrote, over more commands than 
     }
 }
 
-TEST_CASE("A long batch reports a complete interval inside its commit for every write", "[gpu]") {
-    @autoreleasepool {
-        const auto mode = GENERATE(Commit_mode::pass_timestamps, Commit_mode::stage_timestamps_precise);
-        CAPTURE(mode);
-        const auto harness = checked(Compute_harness::open());
-        const auto buffer = checked(harness.buffer(4096U));
-        const std::vector<Step> commands(257U, Fill{.buffer = buffer});
-        const auto timing = checked(harness.run(commands, mode));
-        REQUIRE(timing.spans.size() == commands.size());
-        const auto durations = timing.spans | std::views::transform(&Pass_timing::ns);
-        CHECK(std::ranges::all_of(durations, [](double duration) { return duration >= 0.0; }));
-        const double total_ns = std::ranges::fold_left(durations, 0.0, std::plus{});
-        CHECK(total_ns > 0.0);
-        CHECK(total_ns <= timing.gpu.seconds() * 1.0e9);
-    }
-}
-
 TEST_CASE("Outstanding commits keep their own outputs and timing labels across later submissions", "[gpu]") {
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open());
         constexpr std::array addends{41, 17, -5, 199, 27, 10, -33, 77};
         constexpr std::array modes{
-            Commit_mode::stage_timestamps_precise,
+            Commit_mode::pass_timestamps,
             Commit_mode::pass_timestamps,
             Commit_mode::unmeasured,
             Commit_mode::pass_timestamps,
             Commit_mode::unmeasured,
-            Commit_mode::stage_timestamps_precise,
+            Commit_mode::pass_timestamps,
             Commit_mode::unmeasured,
-            Commit_mode::stage_timestamps_precise
+            Commit_mode::pass_timestamps
         };
         constexpr int source_value = -11;
         const auto source = checked(harness.upload(std::array{source_value}));

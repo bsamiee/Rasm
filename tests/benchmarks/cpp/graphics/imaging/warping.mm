@@ -56,7 +56,7 @@ enum class Chain : std::uint8_t { homography, reduction, turbulence, panorama };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-constexpr auto map_of(Warp_map_code kind) noexcept -> Warp_map { return {.kind = kind, .share = 1.0F}; }
+constexpr auto map_of(warp_map_code kind) noexcept -> Warp_map { return {.kind = kind, .share = 1.0F}; }
 
 auto placed(float scale, float right, float down) -> std::vector<std::byte> {
     return record_bytes(
@@ -70,7 +70,7 @@ auto maps_of(Chain chain, Extent extent, float phase) -> std::vector<std::byte> 
     case Chain::reduction:
         return placed(5.0F, 4.0F * phase, 3.0F * phase);
     case Chain::turbulence:
-        return record_bytes(Warp_turbulence{.map = map_of(warp_map_code_turbulence), .source = default_noise(), .amount = {0.05F * phase, 0.05F * phase}, .seed = default_seed(0U)});
+        return record_bytes(Warp_turbulence{.map = map_of(warp_map_code_turbulence), .noise = default_noise(), .amount = {0.05F * phase, 0.05F * phase}});
     case Chain::panorama: {
         const float half_angle = (phase - 1.0F) * std::numbers::pi_v<float> / 36.0F;
         return concat_records(std::array{
@@ -111,7 +111,7 @@ auto warp_workload(const Compute_harness& harness, const benchmark::State& state
     const auto shown = [&](std::uint32_t moment) { return record_bytes(maps_of(chain, extent, 1.0F + (0.25F * static_cast<float>(moment)))); };
     const auto exposure = concat_records(std::views::indices(moments) | std::views::transform(shown) | std::ranges::to<std::vector>());
     const auto bytes = record_bytes(sampling, exposure);
-    const auto packed = std::ranges::fold_right(contents | std::views::take(planes), 0U, [](Warp_content content, std::uint32_t held) static { return (held << 4U) | content; });
+    const auto packed = std::ranges::fold_right(contents | std::views::take(planes), 0U, [](warp_content content, std::uint32_t held) static { return (held << 4U) | content; });
     const auto output = [&](std::uint32_t) { return plane_of(harness, extent, MTLPixelFormatRGBA32Float); };
     return harness.upload(std::span{bytes}.subspan(sizeof(metal_step_header))).and_then([&](id<MTLBuffer> record) {
         return data::outcomes::traverse(std::views::indices(planes), output).and_then([&](const std::vector<id<MTLTexture>>& outputs) {

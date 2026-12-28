@@ -63,7 +63,7 @@ typedef struct Lens_glass {
 } Lens_glass;
 
 typedef struct Lens {
-    shading_camera_lens projection MEANING("Sensor window, field of view and distortion. A center away from 0 is a shift of the lens");
+    shading_camera_lens projection SUPPLIED("Sensor window, field of view and distortion. A center away from 0 is a shift of the lens");
     Lens_focus focus;
     Lens_pupil pupil;
     Lens_glass glass MEANING("What the glass takes from the light on its way through the opening, which highlights, ghosts and stars all show");
@@ -340,16 +340,6 @@ template <typename Glass>
 }
 
 [[gnu::always_inline]] static inline auto lens_opening(const Lens_pupil pupil, const float2 field) { return lens_opening(pupil, field, Clear_glass{}); }
-
-// --- [DISPERSION]
-
-template <uint Most = metal_spectral_most_wavelengths, typename Tap>
-static inline auto dispersed_along(
-    const Tap tap, const float2 position, const float2 reach, const float pixel, const float most = float(visible_light.count), const metal_working_gamut gamut = rec709_gamut) -> float4 {
-    const float taps = metal::clamp(metal::ceil(2.0F * metal::length(reach) / metal::max(pixel, FLT_MIN)), 1.0F, metal::max(most, 1.0F));
-    const float middle = 0.5F * (visible_light.shortest + visible_light.longest);
-    return dispersed<Most>(uint(taps), [&](const float length) { return tap(position + reach * ((length - middle) / (visible_light.longest - middle))); }, gamut);
-}
 
 // --- [ILLUMINATION]
 

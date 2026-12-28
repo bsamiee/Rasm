@@ -11,15 +11,18 @@
 #include <span>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 
 namespace {
 
+using data::outcomes::borrowed;
 using graphics::scheduling::as_role;
+using graphics::scheduling::constant;
 using graphics::scheduling::every;
-using graphics::scheduling::listed;
 using graphics::scheduling::Plan;
 using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
@@ -43,7 +46,7 @@ struct Moved {
 
 // --- [STROKES]
 
-auto strokes_of(const Warp_brushing& brushing) -> std::span<const Warp_stroke> { return listed(brushing.strokes, brushing.work.count); }
+auto strokes_of(const Warp_brushing& brushing) -> std::span<const Warp_stroke> { return borrowed(brushing.strokes, brushing.work.count); }
 
 auto freezes(const Warp_stroke& stroke) -> bool { return stroke.frozen != 0.0F; }
 
@@ -60,8 +63,8 @@ auto size_of(const Warp_brushwork& work, packed_float2 otherwise) -> packed_floa
 
 auto accepted(const Warp_brushing& brushing) -> std::expected<void, scheduling_refusal> {
     return every(within("work.count", brushing.work.count, 0, brushing.strokes != nullptr ? int{warp_most_strokes} : 0),
-        within("work.width", brushing.work.width, 0, 16384),
-        within("work.height", brushing.work.height, brushing.work.width > 0U ? 1 : 0, 16384));
+        within("work.width", brushing.work.width, 0, grid_longest_side),
+        within("work.height", brushing.work.height, brushing.work.width > 0U ? 1 : 0, grid_longest_side));
 }
 
 auto brushed(const Warp_brushing& brushing, const scheduling_request& request) -> Plan {
@@ -70,11 +73,12 @@ auto brushed(const Warp_brushing& brushing, const scheduling_request& request) -
     const auto way = plan.picture(scheduling_format_rg32_float);
     const auto still = plan.picture(scheduling_format_r16_float);
     const auto laid = [&](std::span<const Warp_stroke> strokes, float kept, bool freezing, const scheduling_resource& output, const Laid& before) {
-        const scheduling_constant variant{.index = warp_constant_freezing, .value = freezing ? 1U : 0U, .type = scheduling_constant_type_bool};
         const Warp_brushwork work{.width = brushing.work.width, .height = brushing.work.height, .count = static_cast<std::uint32_t>(strokes.size()), .kept = kept};
-        return plan.run({.function = "imaging_warp_strokes", .constants = &variant, .constant_count = 1U, .group = {8U, 8U, 1U}, .weight = static_cast<float>(std::max(strokes.size(), 1UZ))},
+        return plan.run({.function = "imaging_warp_strokes", .group = {8U, 8U, 1U}, .weight = static_cast<float>(std::max(strokes.size(), 1UZ))},
             output,
-            {.resources = {freezing ? Resource::none : before.offsets, before.frozen}, .records = {Record{work}, strokes.empty() ? Record{Warp_stroke{}} : Record{strokes}}});
+            {.resources = {freezing ? Resource::none : before.offsets, before.frozen},
+                .records = {Record{work}, strokes.empty() ? Record{Warp_stroke{}} : Record{strokes}},
+                .constants = {constant(warp_constant_freezing, freezing)}});
     };
     const auto strokes = strokes_of(brushing);
     const auto together = [](const Warp_stroke& before, const Warp_stroke& after) static { return !(freezes(before) && moves(after)); };

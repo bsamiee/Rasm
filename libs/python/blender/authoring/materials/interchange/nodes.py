@@ -1,7 +1,7 @@
 """Blender value nodes and the MaterialX nodes that compute the same values, one statement for both directions."""
 
 from collections.abc import Callable, Mapping
-from functools import cache, reduce
+from functools import cache, partial, reduce
 from itertools import chain, pairwise, repeat
 from math import e, pi
 from types import MappingProxyType
@@ -61,35 +61,15 @@ class Operation(Struct, frozen=True, kw_only=True):
         return expr.kind is self.kind and self.socket in {None, expr.socket} and stated and tail == self.constants
 
 
-class Port(Struct, frozen=True):
-    """Settings and inputs a composite node is written out from.
-
-    Attributes:
-        settings: Members of the node.
-        inputs: Terms by socket identifier.
-        content: Ramp or curves the node holds.
-        socket: Output being read.
-    """
-
-    settings: Mapping[str, Value]
-    inputs: Mapping[str, Input]
-    content: ColorRamp | CurvePoints | None
-    socket: str
-
-    def __getitem__(self, name: str, /) -> Input:
-        """Reads an input by its socket identifier."""
-        return self.inputs[name]
-
-
 class Composite(Struct, frozen=True):
     """A Blender node MaterialX states as several, written out in simpler Blender nodes.
 
     Attributes:
-        body: Writes the node out, or answers nothing for a mode MaterialX cannot state.
+        body: Writes the node out from its inputs by socket and the node itself, or answers nothing for a mode MaterialX cannot state.
         settled: Inputs that decide the shape of the body, so a linked one leaves the node without an equivalent.
     """
 
-    body: Callable[[Port], Input]
+    body: Callable[[Mapping[str, Input], Expr], Input]
     settled: frozenset[str] = frozenset()
 
 
@@ -117,6 +97,11 @@ def _truncated(value: Input, /) -> Input:
 
 def _bounded(value: Input, low: Input, high: Input, /) -> Input:
     return arithmetic("MINIMUM", arithmetic("MAXIMUM", value, low), high)
+
+
+def _eased(share: Input, /) -> Input:
+    """Bends a share of the unit interval into an S."""
+    return share * share * (3.0 - share * 2.0) if isinstance(share, Expr) else float(share) ** 2 * (3.0 - 2.0 * float(share))
 
 
 def _smooth_minimum(a: Input, b: Input, distance: Input, /) -> Input:
@@ -157,105 +142,94 @@ _ARITHMETIC: Final[Mapping[str, Callable[..., Input]]] = MappingProxyType({
 })
 
 
-def _calculated(port: Port, /) -> Input:
+def _calculated(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out Math and Vector Math modes, a clamped one over the same mode unclamped."""
-    operation, terms = str(port.settings["operation"]), tuple(port.inputs.values())
-    if port.settings.get("use_clamp"):
+    operation, terms = str(expr.members["operation"]), tuple(given.values())
+    if expr.members.get("use_clamp"):
         return Expr.of(bpy.types.ShaderNodeClamp, math(operation, *terms), 0.0, 1.0, members={"clamp_type": "MINMAX"})
     return write(*terms) if (write := _ARITHMETIC.get(operation)) is not None else None
 
 
-def _ranged(port: Port, /) -> Input:
+def _ranged(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out Map Range over numbers or vectors."""
-    value, low, high, start, end, *steps = port.inputs.values()
+    value, low, high, start, end, *steps = given.values()
     share = arithmetic("DIVIDE", arithmetic("SUBTRACT", value, low), arithmetic("SUBTRACT", high, low))
-    match port.settings["interpolation_type"], steps:
+    match expr.members["interpolation_type"], steps:
         case "LINEAR", _:
             shaped = share
         case "STEPPED", (count, *_):
             shaped = arithmetic("DIVIDE", arithmetic("FLOOR", arithmetic("MULTIPLY", share, arithmetic("ADD", count, 1.0))), count)
         case "SMOOTHSTEP", _:
-            held = _bounded(share, 0.0, 1.0)
-            shaped = held * held * (3.0 - held * 2.0)
+            shaped = _eased(_bounded(share, 0.0, 1.0))
         case "SMOOTHERSTEP", _:
             held = _bounded(share, 0.0, 1.0)
             shaped = held * held * held * (held * (held * 6.0 - 15.0) + 10.0)
         case _:
             return None
     result = arithmetic("ADD", start, arithmetic("MULTIPLY", shaped, arithmetic("SUBTRACT", end, start)))
-    clamps = port.settings["clamp"] and port.settings["interpolation_type"] in {"LINEAR", "STEPPED"}
+    clamps = expr.members["clamp"] and expr.members["interpolation_type"] in {"LINEAR", "STEPPED"}
     return _bounded(result, arithmetic("MINIMUM", start, end), arithmetic("MAXIMUM", start, end)) if clamps else result
 
 
-def _blended(port: Port, /) -> Input:
-    """Writes out Mix with its clamps and the blend modes that treat each channel alike."""
-    factor, a, b = port.inputs.values()
-    share = _bounded(factor, 0.0, 1.0) if port.settings["clamp_factor"] else factor
-    shape = {"FLOAT": bpy.types.NodeSocketFloat, "VECTOR": bpy.types.NodeSocketVector, "RGBA": bpy.types.NodeSocketColor}.get(str(port.settings["data_type"]))
-    if shape is None:
+_BLENDS: Final[Mapping[str, Callable[..., Input]]] = MappingProxyType({
+    "MIX": lambda _, b: b,
+    **{name: partial(vector_math, name) for name in ("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE")},
+    "DARKEN": partial(vector_math, "MINIMUM"),
+    "LIGHTEN": partial(vector_math, "MAXIMUM"),
+    "DIFFERENCE": lambda a, b: abs(a - b),
+    "SCREEN": lambda a, b: 1.0 - (1.0 - a) * (1.0 - b),
+    "EXCLUSION": lambda a, b: a + b - a * b * 2.0,
+    "SOFT_LIGHT": lambda a, b: (1.0 - a) * b * a + a * (1.0 - (1.0 - b) * (1.0 - a)),
+    "LINEAR_LIGHT": lambda a, b: a + b * 2.0 - 1.0,
+})
+"""What each blend mode that treats every channel alike reaches at full strength."""
+
+
+def _blended(given: Mapping[str, Input], expr: Expr, /) -> Input:
+    """Writes out Mix with its clamps and blend modes."""
+    factor, a, b = given.values()
+    share = _bounded(factor, 0.0, 1.0) if expr.members["clamp_factor"] else factor
+    shape = {"FLOAT": bpy.types.NodeSocketFloat, "VECTOR": bpy.types.NodeSocketVector, "RGBA": bpy.types.NodeSocketColor}.get(str(expr.members["data_type"]))
+    colored = shape is bpy.types.NodeSocketColor
+    mode = str(expr.members["blend_type"]) if colored else "MIX"
+    if shape is None or mode not in _BLENDS:
         return None
-
-    def across(term: Input, /) -> Expr:
-        return vector_math("ADD", term, (0.0, 0.0, 0.0))
-
-    def toward(reached: Input, /) -> Expr:
-        return _blend(share, a, reached, shape)
-
-    left, right = (across(a), across(b)) if shape is bpy.types.NodeSocketColor else (a, b)
-    match str(port.settings["blend_type"]) if shape is bpy.types.NodeSocketColor else "MIX":
-        case "MIX":
-            result = toward(b)
-        case "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE" as name:
-            result = toward(vector_math(name, left, right))
-        case "DARKEN":
-            result = toward(vector_math("MINIMUM", left, right))
-        case "LIGHTEN":
-            result = toward(vector_math("MAXIMUM", left, right))
-        case "DIFFERENCE":
-            result = toward(abs(left - right))
-        case "SCREEN":
-            result = toward(1.0 - (1.0 - left) * (1.0 - right))
-        case "EXCLUSION":
-            result = vector_math("MAXIMUM", toward(left + right - left * right * 2.0), (0.0, 0.0, 0.0))
-        case "SOFT_LIGHT":
-            result = toward((1.0 - left) * right * left + left * (1.0 - (1.0 - right) * (1.0 - left)))
-        case "LINEAR_LIGHT":
-            result = left + vector_math("SCALE", right * 2.0 - 1.0, share)
-        case _:
-            return None
-    return vector_math("MINIMUM", vector_math("MAXIMUM", result, (0.0, 0.0, 0.0)), (1.0, 1.0, 1.0)) if port.settings["clamp_result"] and shape is bpy.types.NodeSocketColor else result
+    left, right = (vector_math("ADD", term, (0.0, 0.0, 0.0)) for term in (a, b)) if mode != "MIX" else (a, b)
+    result = _blend(share, a, _BLENDS[mode](left, right), shape)
+    held = vector_math("MAXIMUM", result, (0.0, 0.0, 0.0)) if mode == "EXCLUSION" or (colored and expr.members["clamp_result"]) else result
+    return vector_math("MINIMUM", held, (1.0, 1.0, 1.0)) if colored and expr.members["clamp_result"] else held
 
 
 # --- [COLOR]
 
 
-def _shifted(port: Port, /) -> Input:
+def _shifted(given: Mapping[str, Input], _expr: Expr, /) -> Input:
     """Writes out Hue/Saturation/Value over the channels of an HSV color."""
-    hue, saturation, value, factor, color = (port[name] for name in ("Hue", "Saturation", "Value", "Fac", "Color"))
+    hue, saturation, value, factor, color = (given[name] for name in ("Hue", "Saturation", "Value", "Fac", "Color"))
     source = Expr.of(bpy.types.ShaderNodeSeparateColor, color, members={"mode": "HSV"})
     channels = (math("FRACT", source.at("Red") + math("ADD", hue, 0.5)), _bounded(source.at("Green") * saturation, 0.0, 1.0), source.at("Blue") * value)
     shifted = Expr.of(bpy.types.ShaderNodeCombineColor, *channels, members={"mode": "HSV"}, socket_type=bpy.types.NodeSocketColor)
     return _blend(factor, color, shifted, bpy.types.NodeSocketColor)
 
 
-def _brightened(port: Port, /) -> Input:
-    contrast = port["Contrast"]
-    gain, offset = math("ADD", contrast, 1.0), math("SUBTRACT", port["Bright"], math("MULTIPLY", contrast, 0.5))
-    return vector_math("MAXIMUM", vector_math("ADD", vector_math("SCALE", port["Color"], gain), offset), (0.0, 0.0, 0.0))
+def _brightened(given: Mapping[str, Input], _expr: Expr, /) -> Input:
+    contrast = given["Contrast"]
+    gain, offset = math("ADD", contrast, 1.0), math("SUBTRACT", given["Bright"], math("MULTIPLY", contrast, 0.5))
+    return vector_math("MAXIMUM", vector_math("ADD", vector_math("SCALE", given["Color"], gain), offset), (0.0, 0.0, 0.0))
 
 
-def _inverted(port: Port, /) -> Input:
-    color = port["Color"]
-    return _blend(port["Fac"], color, vector_math("SUBTRACT", (1.0, 1.0, 1.0), color), bpy.types.NodeSocketColor)
+def _inverted(given: Mapping[str, Input], _expr: Expr, /) -> Input:
+    color = given["Color"]
+    return _blend(given["Fac"], color, vector_math("SUBTRACT", (1.0, 1.0, 1.0), color), bpy.types.NodeSocketColor)
 
 
-def _ramped(port: Port, /) -> Input:
+def _ramped(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out a color ramp between its stops, for the interpolations a few nodes state exactly."""
-    if not isinstance(ramp := port.content, ColorRamp) or ramp.color_mode != "RGB" or ramp.interpolation not in {"LINEAR", "EASE", "CONSTANT"}:
+    if not isinstance(ramp := expr.content.to_optional(), ColorRamp) or ramp.color_mode != "RGB" or ramp.interpolation not in {"LINEAR", "EASE", "CONSTANT"}:
         return None
     first, *rest = sorted(ramp.stops, key=lambda stop: stop.position)
-    alpha = port.socket == "Alpha"
-    factor = port["Fac"]
+    alpha = expr.socket == "Alpha"
+    factor = given["Fac"]
 
     def reached(held: Input, pair: tuple[object, object], /) -> Input:
         before, after = pair
@@ -265,8 +239,7 @@ def _ramped(port: Port, /) -> Input:
             if ramp.interpolation == "CONSTANT"
             else _bounded(arithmetic("SUBTRACT", factor, before.position) / max(after.position - before.position, 1e-6), 0.0, 1.0)
         )
-        eased = share * share * (3.0 - share * 2.0) if ramp.interpolation == "EASE" else share
-        return _blend(eased, held, value, bpy.types.NodeSocketFloat if alpha else bpy.types.NodeSocketColor)
+        return _blend(_eased(share) if ramp.interpolation == "EASE" else share, held, value, bpy.types.NodeSocketFloat if alpha else bpy.types.NodeSocketColor)
 
     return reduce(reached, pairwise((first, *rest)), first.alpha if alpha else (*first.color, 1.0))
 
@@ -285,13 +258,13 @@ def _curved(points: tuple[tuple[float, float], ...], value: Input, /, *, extende
     return reduce(climbed, enumerate(slopes), base) if slopes and origin is not None else base
 
 
-def _drawn(port: Port, /) -> Input:
+def _drawn(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out curve nodes whose segments are straight."""
-    curves = port.content
+    curves = expr.content.to_optional()
     if not isinstance(curves, CurvePoints) or curves.tone == "FILMLIKE" or {handle for row in curves.handle for handle in row} != {"VECTOR"}:
         return None
     extended = curves.extend == "EXTRAPOLATED"
-    factor, color = tuple(port.inputs.values())
+    factor, color = tuple(given.values())
     if len(curves.maps) == 1:
         return _blend(factor, color, _curved(curves.maps[0], color, extended=extended), bpy.types.NodeSocketFloat)
     source = vector_math("ADD", color, (0.0, 0.0, 0.0))
@@ -313,49 +286,49 @@ def turned(value: Input, angles: Input, /, *, inverse: bool = False) -> Input:
     return reduce(lambda held, turn: held if turn[0] == 0.0 else vector_rotate(held, *turn), signed, value)
 
 
-def _mapped(port: Port, /) -> Input:
+def _mapped(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out the four kinds of Mapping."""
-    point, rotation, scale = (port[name] for name in ("Vector", "Rotation", "Scale"))
-    match port.settings["vector_type"]:
+    point, rotation, scale = (given[name] for name in ("Vector", "Rotation", "Scale"))
+    match expr.members["vector_type"]:
         case "POINT":
-            return vector_math("ADD", turned(vector_math("MULTIPLY", point, scale), rotation), port["Location"])
+            return vector_math("ADD", turned(vector_math("MULTIPLY", point, scale), rotation), given["Location"])
         case "TEXTURE":
-            return vector_math("DIVIDE", turned(vector_math("SUBTRACT", point, port["Location"]), rotation, inverse=True), scale)
+            return vector_math("DIVIDE", turned(vector_math("SUBTRACT", point, given["Location"]), rotation, inverse=True), scale)
         case "VECTOR":
             return turned(vector_math("MULTIPLY", point, scale), rotation)
         case _:
             return vector_math("NORMALIZE", turned(vector_math("DIVIDE", point, scale), rotation))
 
 
-def _rotated(port: Port, /) -> Input:
+def _rotated(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out Vector Rotate about a center, by an angle on an axis or by Euler angles."""
-    center, inverse = port["Center"], bool(port.settings["invert"])
-    offset = vector_math("SUBTRACT", port["Vector"], center)
-    match port.settings["rotation_type"]:
+    center, inverse = given["Center"], bool(expr.members["invert"])
+    offset = vector_math("SUBTRACT", given["Vector"], center)
+    match expr.members["rotation_type"]:
         case "EULER_XYZ":
-            spun = turned(offset, port["Rotation"], inverse=inverse)
+            spun = turned(offset, given["Rotation"], inverse=inverse)
         case mode:
-            axis = port["Axis"] if mode == "AXIS_ANGLE" else tuple(float(mode[0] == name) for name in "XYZ")
-            angle = port["Angle"]
+            axis = given["Axis"] if mode == "AXIS_ANGLE" else tuple(float(mode[0] == name) for name in "XYZ")
+            angle = given["Angle"]
             spun = vector_rotate(offset, arithmetic("MULTIPLY", angle, -1.0) if inverse else angle, axis)
     return vector_math("ADD", spun, center)
 
 
-def _tilted(port: Port, /) -> Input:
+def _tilted(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out Normal Map strength and a DirectX green channel as a plain OpenGL normal."""
-    if port.settings["space"] != "TANGENT":
+    if expr.members["space"] != "TANGENT":
         return None
     signed = vector_math(
-        "SUBTRACT", vector_math("MULTIPLY", port["Color"], (2.0, -2.0 if port.settings["convention"] == "DIRECTX" else 2.0, 2.0)), (1.0, -1.0 if port.settings["convention"] == "DIRECTX" else 1.0, 1.0)
+        "SUBTRACT", vector_math("MULTIPLY", given["Color"], (2.0, -2.0 if expr.members["convention"] == "DIRECTX" else 2.0, 2.0)), (1.0, -1.0 if expr.members["convention"] == "DIRECTX" else 1.0, 1.0)
     )
-    strength = port["Strength"]
+    strength = given["Strength"]
     flat = _bounded(strength, 0.0, 1.0)
     lanes = (signed["X"] * strength, signed["Y"] * strength, 1.0 + (signed["Z"] - 1.0) * flat)
     return Expr.of(
         bpy.types.ShaderNodeNormalMap,
         1.0,
         vector_math("ADD", vector_math("SCALE", combine_xyz(*lanes), 0.5), (0.5, 0.5, 0.5)),
-        members={**port.settings, "convention": "OPENGL"},
+        members={**expr.members, "convention": "OPENGL"},
         socket_type=bpy.types.NodeSocketVector,
     )
 
@@ -420,21 +393,21 @@ def _noise(point: Input, detail: float, roughness: Input, lacunarity: Input, /, 
     return summed(octaves) if part == 0.0 else _blend(part, summed(octaves), summed(octaves + 1), bpy.types.NodeSocketFloat)
 
 
-def _clouded(port: Port, /) -> Input:
+def _clouded(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out fractal noise in two or three dimensions with its distortion and colors."""
-    dimensions, detail = str(port.settings["noise_dimensions"]), port["Detail"]
-    if dimensions not in {"2D", "3D"} or port.settings["noise_type"] != "FBM" or not isinstance(detail, float):
+    dimensions, detail = str(expr.members["noise_dimensions"]), given["Detail"]
+    if dimensions not in {"2D", "3D"} or expr.members["noise_type"] != "FBM" or not isinstance(detail, float):
         return None
-    axes, distortion = int(dimensions[0]), port["Distortion"]
-    point = vector_math("SCALE", port["Vector"], port["Scale"])
+    axes, distortion = int(dimensions[0]), given["Distortion"]
+    point = vector_math("SCALE", given["Vector"], given["Scale"])
     if distortion != 0.0:
         moved = (arithmetic("MULTIPLY", fractal(vector_math("ADD", point, _offset(float(seed), axes)), 1, 0.5, 2.0, dimensions=dimensions), distortion) for seed in range(axes))
         point = vector_math("ADD", point, combine_xyz(*moved))
 
     def read(at: Input, /) -> Expr:
-        return _noise(at, detail, port["Roughness"], port["Lacunarity"], dimensions=dimensions, normalize=bool(port.settings["normalize"]))
+        return _noise(at, detail, given["Roughness"], given["Lacunarity"], dimensions=dimensions, normalize=bool(expr.members["normalize"]))
 
-    if port.socket == "Fac":
+    if expr.socket == "Fac":
         return read(point)
     return combine_xyz(read(point), *(read(vector_math("ADD", point, _offset(float(axes + index), axes))) for index in range(2)))
 
@@ -443,24 +416,24 @@ def _steadied(point: Input, /) -> Expr:
     return vector_math("SCALE", vector_math("ADD", point, (1e-6, 1e-6, 1e-6)), 0.999999)
 
 
-def _waved(port: Port, /) -> Input:
+def _waved(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out bands and rings with their profile and noise."""
-    detail = port["Detail"]
+    detail = given["Detail"]
     if not isinstance(detail, float):
         return None
-    point = _steadied(vector_math("SCALE", port["Vector"], port["Scale"]))
-    match port.settings["wave_type"], port.settings["bands_direction"], port.settings["rings_direction"]:
+    point = _steadied(vector_math("SCALE", given["Vector"], given["Scale"]))
+    match expr.members["wave_type"], expr.members["bands_direction"], expr.members["rings_direction"]:
         case "BANDS", "DIAGONAL", _:
             phase = (point["X"] + point["Y"] + point["Z"]) * 10.0
         case "BANDS", ("X" | "Y" | "Z") as axis, _:
             phase = point[axis] * 20.0
         case _, _, direction:
             phase = vector_math("LENGTH", vector_math("MULTIPLY", point, tuple(float(name != direction) for name in "XYZ"))) * 20.0
-    phase += port["Phase Offset"]
-    if port["Distortion"] != 0.0:
-        phase += (_noise(vector_math("SCALE", point, port["Detail Scale"]), detail, port["Detail Roughness"], 2.0, dimensions="3D", normalize=True) * 2.0 - 1.0) * port["Distortion"]
+    phase += given["Phase Offset"]
+    if given["Distortion"] != 0.0:
+        phase += (_noise(vector_math("SCALE", point, given["Detail Scale"]), detail, given["Detail Roughness"], 2.0, dimensions="3D", normalize=True) * 2.0 - 1.0) * given["Distortion"]
     turns = phase / (2.0 * pi)
-    match port.settings["wave_profile"]:
+    match expr.members["wave_profile"]:
         case "SIN":
             return math("SINE", phase - pi / 2.0) * 0.5 + 0.5
         case "SAW":
@@ -469,15 +442,15 @@ def _waved(port: Port, /) -> Input:
             return abs(turns - math("FLOOR", turns + 0.5)) * 2.0
 
 
-def _swirled(port: Port, /) -> Input:
+def _swirled(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out Magic Texture, one trigonometric step for each level of its depth."""
     point = (
-        vector_math("FLOORED_MODULO", vector_math("SCALE", port["Vector"], port["Scale"]), (2.0 * pi,) * 3)
+        vector_math("FLOORED_MODULO", vector_math("SCALE", given["Vector"], given["Scale"]), (2.0 * pi,) * 3)
         if is_vector_operation("FLOORED_MODULO")
-        else vector_math("SCALE", port["Vector"], port["Scale"])
+        else vector_math("SCALE", given["Vector"], given["Scale"])
     )
     x, y, z = (point[axis] for axis in ("X", "Y", "Z"))
-    gain, depth = port["Distortion"], int(port.settings["turbulence_depth"])
+    gain, depth = given["Distortion"], int(expr.members["turbulence_depth"])
     a, b, c = math("SINE", (x + y + z) * 5.0), math("COSINE", (y - x - z) * 5.0), -math("COSINE", (z - x - y) * 5.0)
     if depth > 0:
         a, b, c = a * gain, b * gain, c * gain
@@ -497,22 +470,21 @@ def _swirled(port: Port, /) -> Input:
     for index, step in steps[: max(depth - 1, 0)]:
         lanes[index] = step(*lanes) * gain
     color = vector_math("SUBTRACT", (0.5, 0.5, 0.5), vector_math("SCALE", combine_xyz(*lanes), arithmetic("DIVIDE", 0.5, gain)) if gain != 0.0 else combine_xyz(*lanes))
-    return vector_math("DOT_PRODUCT", color, (1.0 / 3.0,) * 3) if port.socket == "Fac" else color
+    return vector_math("DOT_PRODUCT", color, (1.0 / 3.0,) * 3) if expr.socket == "Fac" else color
 
 
-def _graded(port: Port, /) -> Input:
+def _graded(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out Gradient Texture."""
-    point = vector_math("ADD", port["Vector"], (0.0, 0.0, 0.0))
+    point = vector_math("ADD", given["Vector"], (0.0, 0.0, 0.0))
     x, y = point["X"], point["Y"]
     away = math("MAXIMUM", 0.999999 - vector_math("LENGTH", point), 0.0)
-    match port.settings["gradient_type"]:
+    match expr.members["gradient_type"]:
         case "LINEAR":
             share = x
         case "QUADRATIC":
             share = math("MAXIMUM", x, 0.0) * math("MAXIMUM", x, 0.0)
         case "EASING":
-            held = _bounded(x, 0.0, 1.0)
-            share = held * held * (3.0 - held * 2.0)
+            share = _eased(_bounded(x, 0.0, 1.0))
         case "DIAGONAL":
             share = (x + y) * 0.5
         case "RADIAL":
@@ -524,11 +496,11 @@ def _graded(port: Port, /) -> Input:
     return _bounded(share, 0.0, 1.0)
 
 
-def _checked(port: Port, /) -> Input:
+def _checked(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out Checker Texture from the parity of its cells."""
-    cell = vector_math("FLOOR", _steadied(vector_math("SCALE", port["Vector"], port["Scale"])))
+    cell = vector_math("FLOOR", _steadied(vector_math("SCALE", given["Vector"], given["Scale"])))
     odd = math("FLOORED_MODULO", cell["X"] + cell["Y"] + cell["Z"], 2.0)
-    return odd if port.socket == "Fac" else _blend(odd, port["Color2"], port["Color1"], bpy.types.NodeSocketColor)
+    return odd if expr.socket == "Fac" else _blend(odd, given["Color2"], given["Color1"], bpy.types.NodeSocketColor)
 
 
 # --- [VIEW]
@@ -550,25 +522,25 @@ def _reflected(cosine: Expr, index: Input, /) -> Input:
     return across * across * 0.5 * (along * along + 1.0)
 
 
-def _weighed(port: Port, /) -> Input:
+def _weighed(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out Layer Weight."""
-    blend = port["Blend"]
+    blend = given["Blend"]
     if not isinstance(blend, float):
         return None
-    cosine, held = _facing(port["Normal"]), min(max(blend, 0.0), 1.0 - 1e-5)
-    if port.socket == "Fresnel":
+    cosine, held = _facing(given["Normal"]), min(max(blend, 0.0), 1.0 - 1e-5)
+    if expr.socket == "Fresnel":
         return _reflected(cosine, 1.0 / max(1.0 - blend, 1e-5))
     return 1.0 - (cosine if blend == 0.5 else math("POWER", cosine, 2.0 * held if held < 0.5 else 0.5 / (1.0 - held)))
 
 
-def _circled(port: Port, /) -> Input:
+def _circled(_given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes the direction around an axis of the object, along its surface."""
     generated = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector)
     normal = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Normal", socket_type=bpy.types.NodeSocketVector)
-    if port.settings["direction_type"] != "RADIAL":
+    if expr.members["direction_type"] != "RADIAL":
         return None
     x, y, z = (generated[lane] - 0.5 for lane in ("X", "Y", "Z"))
-    around = {"X": combine_xyz(0.0, -z, y), "Y": combine_xyz(-z, 0.0, x), "Z": combine_xyz(-y, x, 0.0)}[str(port.settings["axis"])]
+    around = {"X": combine_xyz(0.0, -z, y), "Y": combine_xyz(-z, 0.0, x), "Z": combine_xyz(-y, x, 0.0)}[str(expr.members["axis"])]
     turned = Expr.of(bpy.types.ShaderNodeVectorTransform, around, members={"vector_type": "NORMAL", "convert_from": "OBJECT", "convert_to": "WORLD"}, socket_type=bpy.types.NodeSocketVector)
     return vector_math("CROSS_PRODUCT", normal, vector_math("NORMALIZE", vector_math("CROSS_PRODUCT", turned, normal)))
 
@@ -624,6 +596,11 @@ OPERATIONS: Final[tuple[Operation, ...]] = (
     Operation(category="mix", kind=bpy.types.ShaderNodeMix, returns="vector3", members={**_PLAIN, "data_type": "VECTOR", "factor_mode": "NON_UNIFORM"}, reads=("vector3",), order=("mix", "bg", "fg")),
     Operation(category="mix", kind=bpy.types.ShaderNodeMix, returns="vector3", members={**_PLAIN, "data_type": "VECTOR"}, reads=("float", "vector3"), order=("mix", "bg", "fg")),
     Operation(category="mix", kind=bpy.types.ShaderNodeMix, returns="color3", members={**_PLAIN, "data_type": "RGBA"}, reads=("float", "color3"), order=("mix", "bg", "fg")),
+    *(Operation(category="extract", kind=bpy.types.ShaderNodeSeparateXYZ, returns="float", reads=("vector3",), fixed={"index": index}, socket=lane) for index, lane in enumerate("XYZ")),
+    *(
+        Operation(category="extract", kind=bpy.types.ShaderNodeSeparateColor, returns="float", members={"mode": "RGB"}, reads=("color3",), fixed={"index": index}, socket=lane)
+        for index, lane in enumerate(("Red", "Green", "Blue"))
+    ),
     Operation(category="combine3", kind=bpy.types.ShaderNodeCombineXYZ, returns="vector3"),
     Operation(category="combine3", kind=bpy.types.ShaderNodeCombineColor, returns="color3", members={"mode": "RGB"}),
     Operation(category="power", kind=bpy.types.ShaderNodeGamma, returns="color3", reads=("color3", "float")),
@@ -650,7 +627,7 @@ OPERATIONS: Final[tuple[Operation, ...]] = (
 COMPOSITES: Final[Mapping[type[bpy.types.Node], Composite]] = MappingProxyType({
     bpy.types.ShaderNodeMath: Composite(_calculated),
     bpy.types.ShaderNodeVectorMath: Composite(_calculated),
-    bpy.types.ShaderNodeClamp: Composite(lambda port: _bounded(port["Value"], math("MINIMUM", port["Min"], port["Max"]), math("MAXIMUM", port["Min"], port["Max"]))),
+    bpy.types.ShaderNodeClamp: Composite(lambda given, _: _bounded(given["Value"], math("MINIMUM", given["Min"], given["Max"]), math("MAXIMUM", given["Min"], given["Max"]))),
     bpy.types.ShaderNodeMapRange: Composite(_ranged),
     bpy.types.ShaderNodeMix: Composite(_blended),
     bpy.types.ShaderNodeHueSaturation: Composite(_shifted),
@@ -669,7 +646,7 @@ COMPOSITES: Final[Mapping[type[bpy.types.Node], Composite]] = MappingProxyType({
     bpy.types.ShaderNodeTexMagic: Composite(_swirled, frozenset(("Distortion",))),
     bpy.types.ShaderNodeTexGradient: Composite(_graded),
     bpy.types.ShaderNodeTexChecker: Composite(_checked),
-    bpy.types.ShaderNodeFresnel: Composite(lambda port: _reflected(_facing(port["Normal"]), arithmetic("MAXIMUM", port["IOR"], 1e-5))),
+    bpy.types.ShaderNodeFresnel: Composite(lambda given, _: _reflected(_facing(given["Normal"]), arithmetic("MAXIMUM", given["IOR"], 1e-5))),
     bpy.types.ShaderNodeLayerWeight: Composite(_weighed, frozenset(("Blend",))),
 })
 

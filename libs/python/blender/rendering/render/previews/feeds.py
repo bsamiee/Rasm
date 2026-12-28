@@ -1,7 +1,7 @@
 """Pictures and readings made between draws and kept for the editors that show them."""
 
-from collections.abc import Callable, Hashable, Mapping
-from contextlib import nullcontext
+from collections.abc import Callable, Generator, Hashable, Mapping
+from contextlib import contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass, field
 from functools import cached_property, partial
 from itertools import accumulate
@@ -42,6 +42,7 @@ class PictureFeed[K: Hashable, R: Hashable, V](msgspec.Struct, frozen=True, kw_o
     nothing for a picture just chosen in place of the last one. A request holds everything its result depends on. Content that no hash covers holds an `object()`, which asks again at each read.
     `make` runs once for a request, whichever places share it. A failure is kept as its result, so it is neither tried again nor drawn as if it were still being made.
     Results nobody shows any more stay while their sizes add up to `limit` at most, those shown last first. `size` counts each as one, and can count its bytes.
+    `follows` are the signals of feeds this one is made from, `changed` of each. It reads `wanted` again when one fires.
     """
 
     wanted: Callable[[Addon, bpy.types.Context], Outcome[Mapping[K, R]]]
@@ -50,6 +51,7 @@ class PictureFeed[K: Hashable, R: Hashable, V](msgspec.Struct, frozen=True, kw_o
     size: Callable[[V], int] = lambda _result: 1
     rank: PreviewPriority = PreviewPriority.SHOWN
     playback: bool = False
+    follows: tuple[Callable[[Addon], RedrawSignal], ...] = ()
 
     @cached_property
     def _results(self) -> Resource[_Results[K, R, V]]:
@@ -59,8 +61,15 @@ class PictureFeed[K: Hashable, R: Hashable, V](msgspec.Struct, frozen=True, kw_o
 
     def shown(self, addon: Addon, place: K, /) -> Option[Outcome[V]]:
         """Returns the result for a place, Nothing while it is being made or nobody asked for it."""
-        results = self._results[addon]
-        return option.of_optional(results.requests.get(place)).bind(lambda request: option.of_optional(results.finished.get(request)))
+        return self.asked(addon, place).bind(partial(self.result, addon))
+
+    def asked(self, addon: Addon, place: K, /) -> Option[R]:
+        """Returns what a place asked for at the last read."""
+        return option.of_optional(self._results[addon].requests.get(place))
+
+    def result(self, addon: Addon, request: R, /) -> Option[Outcome[V]]:
+        """Returns the result of a request, Nothing while it is being made or once it was dropped."""
+        return option.of_optional(self._results[addon].finished.get(request))
 
     def changed(self, addon: Addon, /) -> RedrawSignal:
         """Returns the signal that fires when a request changes or its result is ready."""
@@ -111,9 +120,17 @@ class PictureFeed[K: Hashable, R: Hashable, V](msgspec.Struct, frozen=True, kw_o
         """Registers the results and the queue that makes them."""
         return (self._results, PreviewQueue())
 
-    def declarations(self, _addon: Addon, /) -> Declarations:
-        """Returns the producer the queue reads."""
-        return (PreviewFeed(feed=self._missing),)
+    @contextmanager
+    def declarations(self, addon: Addon, /) -> Generator[Declarations]:
+        """Yields the producer the queue reads, which follows the feeds it is made from."""
+
+        def again() -> Outcome[None]:
+            self.refresh(addon)
+            return Ok(None)
+
+        with ExitStack() as scope:
+            seq.iter(lambda signal: scope.enter_context(signal(addon).followed(again)))(self.follows)
+            yield (PreviewFeed(feed=self._missing),)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -14,7 +14,6 @@ from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import emission_plane
 from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.datablocks.operators import call_operator
-from rasm.render.queues.commands import QueueRun
 from rasm.render.queues.plans import RenderScope
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.workers.commands import HostCommands
@@ -51,7 +50,7 @@ def prepare_effect(extension: Extension, addon: Addon, ocio_config: PyOpenColorI
 @pytest.fixture
 def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterator[Callable[[Path, RenderScope, RunSettings], tuple[RenderQueue, Run, HostCommands]]]:
     """Owns the preference mutations and preparation subprocess for one case."""
-    row: QueueRun = extension.module("render.queue").batch
+    row = extension.module("render.queue").batch
     dispatcher = settled(row.bound(addon))
     run_type: type[Run] = extension.vendored(Run)
     preferences = bpy.context.preferences

@@ -13,12 +13,11 @@ import OpenImageIO
 import PyOpenColorIO
 import scipy
 
-from rasm.addons.addon import Addon
 from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.emission import Coloring, Incandescence, OptionalEmission, Spectrum, spectrum, SpectrumKind
 from rasm.compositing.operations.motion import Clock, origin, rate, Shutter
 from rasm.compositing.operations.procedural import drawn, Perlin, TextureBasis, Voronoi
-from rasm.compositing.preparation.planes import PLANES, sampled_plane
+from rasm.compositing.preparation.planes import sampled_plane
 from rasm.image_data.color import working_space
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.expressions.values import Input
@@ -161,7 +160,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
 
     def applied(
         self,
-        addon: Addon,
+        namespace: str,
         plane: OpenImageIO.ImageBuf,
         bounds: Rectangle,
         *,
@@ -175,7 +174,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         """Integrates particle supports along their shutter paths into the associated plane, nearer particles occluding farther ones.
 
         Args:
-            addon: Extension owning the scratch trees evaluating wind, twinkle, and ramps.
+            namespace: Owner of the scratch trees that evaluate wind, twinkle and ramps.
             plane: Associated RGBA, rows top first.
             bounds: Data window in original camera units.
             frame: Scene frame the clocks hold.
@@ -202,13 +201,13 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
                 estimate = Estimate.of(numpy.add(observations, scatter, out=observations), precision)
                 return located(estimate.value.astype(numpy.float32), plane).map(lambda image: estimate.holding(value=image))
 
-            return self._scattered(addon, bounds, (source.shape[0], source.shape[1]), timing, precision, linear_rgb, working).bind(rendered)
+            return self._scattered(namespace, bounds, (source.shape[0], source.shape[1]), timing, precision, linear_rgb, working).bind(rendered)
 
         return pixels(plane).bind(composited)
 
     def _scattered(
         self,
-        addon: Addon,
+        namespace: str,
         bounds: Rectangle,
         shape: tuple[int, int],
         timing: tuple[float, float, tuple[float, float], float],
@@ -219,7 +218,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         config: PyOpenColorIO.Config | None
         match linear_rgb:
             case PyOpenColorIO.Config():
-                config, evaluate = linear_rgb, partial(spectrum, addon, config=linear_rgb, working=working)
+                config, evaluate = linear_rgb, partial(spectrum, namespace, config=linear_rgb, working=working)
             case _:
                 config, evaluate = None, linear_rgb
         address = partial(content_hash, Particles, self, bounds, shape, timing, precision, providers=(numpy, scipy, PyOpenColorIO))
@@ -235,19 +234,19 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
 
             def baked(parts: tuple[NDArray[numpy.float64], ...]) -> Outcome[NDArray[numpy.float64]]:
                 coating, light, thermal = parts
-                integrate = partial(self._integrated, addon, bounds, shape, timing, precision, reach, keys, scales, centers, radii, gains, coating, light, thermal)
-                return sampled_plane(addon, partial(address, arrays=parts), integrate) if config is None else integrate()
+                integrate = partial(self._integrated, namespace, bounds, shape, timing, precision, reach, keys, scales, centers, radii, gains, coating, light, thermal)
+                return sampled_plane(partial(address, arrays=parts), integrate) if config is None else integrate()
 
             return colors.bind(baked)
 
         def build() -> Outcome[NDArray[numpy.float64]]:
             return self.reach.bind(evaluated)
 
-        return sampled_plane(addon, lambda: address(config.getCacheID(), working), build) if config is not None else build()
+        return sampled_plane(lambda: address(config.getCacheID(), working), build) if config is not None else build()
 
     def _integrated(
         self,
-        addon: Addon,
+        namespace: str,
         bounds: Rectangle,
         shape: tuple[int, int],
         timing: tuple[float, float, tuple[float, float], float],
@@ -289,7 +288,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             if not wind or not len(indices):
                 return Ok(positions)
             return (
-                evaluate_fields(addon.manifest.id, {"position": numpy.column_stack((positions / depths, numpy.zeros(len(positions)))), "w": self.evolution * times / rate}, *wind)
+                evaluate_fields(namespace, {"position": numpy.column_stack((positions / depths, numpy.zeros(len(positions)))), "w": self.evolution * times / rate}, *wind)
                 .map(lambda fields: numpy.stack(fields, axis=-1, dtype=numpy.float64))
                 .filter_with(lambda fields: bool(numpy.isfinite(fields).all()), partial(Fault.of, Reason.OUTSIDE, item_key(type(self), Particles.wind), member="finite density"))
                 .map(lambda fields: positions + self.turbulence * depths * (2.0 * fields - 1.0))
@@ -300,7 +299,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             return numpy.where(channels > 0.0, self.iris.profile(x, y, self.population.softness, ARRAYS), 0.0)
 
         def flicker(indices: NDArray[numpy.int32 | numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
-            return evaluate_fields(addon.manifest.id, {"position": keys[indices].astype(numpy.float64), "w": scintillation_time + self.scintillation.elapsed(1.0, rate) * (times - held)}, noise).map(
+            return evaluate_fields(namespace, {"position": keys[indices].astype(numpy.float64), "w": scintillation_time + self.scintillation.elapsed(1.0, rate) * (times - held)}, noise).map(
                 lambda fields: 1.0 - self.twinkle * fields[0].astype(numpy.float64)
             )
 
@@ -324,7 +323,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         """Draws the particles over the picture, at the scene's own frame, frame rate and shutter."""
         shutter, scene = Shutter.of(stage.scene), stage.scene
         return self.applied(
-            stage.addon,
+            stage.namespace,
             stage.image,
             stage.rasters[0].bounds,
             frame=scene.frame_current_final,
@@ -353,7 +352,6 @@ particles: Final = CompositorEffect(
     scale=EffectScale.FINE,
     main=(Particles.population, Population.density),
     synonyms=("rain", "snow", "sparks", "dust", "stars", "bokeh", "embers", "scatter", "confetti", "weather", "ash", "fireflies"),
-    registers=(PLANES,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

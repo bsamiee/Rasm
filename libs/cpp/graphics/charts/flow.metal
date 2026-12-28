@@ -4,8 +4,18 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+#include "graphics/vector/paints.h"
+#include "graphics/vector/paths.h"
+#include "graphics/vector/ribbons.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Drift {
+    float2 texel;
+    float2 page;
+    float along;
+    float length;
+};
 
 struct Streak {
     float2 at;
@@ -106,4 +116,64 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const float2 heading = charts::drawn_direction(mean.xy, flow);
     const bool held = mean.w > 0.0F && metal::any(heading != 0.0F);
     arrows[place.y * flow.columns + place.x] = {packed_float2((texel - float2(flow.corner)) / step), held ? metal::precise::atan2(heading.x, -heading.y) : NAN, flow.reference * mean.z / mean.w};
+}
+
+[[kernel]] void chart_flow_trails(device vector_joint* const joints [[buffer(0)]],
+    device float* const distances [[buffer(1)]],
+    device vector_ribbon_path* const paths [[buffer(2)]],
+    device vector_ribbon* const ribbons [[buffer(3)]],
+    device vector_paint* const paints [[buffer(4)]],
+    const metal::texture2d<float> field [[texture(0)]],
+    const constant chart_flow& settings [[buffer(5)]],
+    const constant chart_trails& trails [[buffer(6)]],
+    const device field_knot* const knots [[buffer(7)]],
+    const uint2 place [[thread_position_in_grid]]) {
+    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    constexpr uint leading = 32U;
+    constexpr float appearing = 0.15F;
+    const chart_flow flow = settings;
+    const float2 size = float2(texture_extent(field));
+    const float2 step(flow.step);
+    const float2 pitch(chart_flow_pitch(flow.spacing, step.x), chart_flow_pitch(flow.spacing, step.y));
+    const float2 cell = metal::floor(float2(flow.corner) / pitch) + metal::sign(step) * float2(place);
+    const uint own = pcg(uint3(as_type<uint2>(int2(cell)), flow.seed)).x;
+    const float4 lasting = unit_draws(own);
+    const float life = metal::mix(trails.life[0], trails.life[1], lasting.x);
+    const float turns = trails.time / life + lasting.y;
+    const float age = life * metal::fract(turns);
+    const float4 started = unit_draws(pcg(uint3(own, as_type<uint>(int(metal::floor(turns))), flow.seed)).x);
+    const auto flown = [&](const float2 texel) {
+        const float4 held = field.sample(smooth, texel / size);
+        const bool covered = held.w > 0.0F && metal::all(texel >= 0.0F && texel <= size);
+        return covered ? float3(charts::drawn_direction(held.xy, flow), flow.reference * held.z / held.w) : float3(0.0F);
+    };
+    const auto moved = [&](const float2 texel, const float seconds) {
+        const auto way = [&](const float2 at) {
+            const float3 vector = flown(at);
+            return vector.xy * (vector.z * trails.pace * seconds) * step;
+        };
+        return texel + way(texel + 0.5F * way(texel));
+    };
+    const float shown = metal::min(age, trails.tail);
+    const float2 seed = (cell + started.xy) * pitch;
+    const float2 tail = fold(Steps<leading>(leading), seed, [&](const uint, const float2 held) { return moved(held, (age - shown) / float(leading)); });
+    const float strength = metal::saturate(metal::min(age, life - age) / (appearing * life));
+    const uint trail = place.y * flow.columns + place.x;
+    const uint stations = metal::clamp(trails.stations, 2U, uint(chart_trail_most_stations));
+    const auto paged = [&](const float2 texel) { return (texel - float2(flow.corner)) / step; };
+    const Drift head = fold(Steps<chart_trail_most_stations>(stations), Drift{tail, paged(tail), 0.0F, 0.0F}, [&](const uint station, const Drift held) {
+        const float share = float(station) / float(stations - 1U);
+        const float2 texel = station == 0U ? held.texel : moved(held.texel, shown / float(stations - 1U));
+        const float2 page = paged(texel);
+        const float along = held.along + metal::distance(page, held.page);
+        const float length = flown(texel).z;
+        joints[trail * stations + station] = {packed_float3(page, 0.0F), strength * metal::sqrt(share), packed_float4(texel, length, (1.0F - share) * shown)};
+        distances[trail * stations + station] = along;
+        return Drift{texel, page, along, length};
+    });
+    const Value_colors colors = Value_colors::of(trails.scale, metal_table_texture{}, trails.colors, knots);
+    const float4 color = colors.at(head.length);
+    paints[trail].tint = float4(display_encoded(color.rgb, trails.encoding), flown(seed).z > 0.0F ? color.a : 0.0F);
+    paths[trail] = {trail * stations, stations, 0U};
+    ribbons[trail] = {trail, {0U, 0.0F, packed_float4(0.0F)}, {stations - 2U, 1.0F, packed_float4(0.0F)}, 0U, uint(vector_none), trail, uint(vector_none), trail + 1U, packed_float2(0.0F)};
 }

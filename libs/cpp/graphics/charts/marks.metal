@@ -79,9 +79,9 @@ struct Placed_mark {
         };
         const float2 now = placed(false);
         const float2 before = settings.progress < 1.0F ? placed(true) : now;
-        const auto passing = Passing::between(present(before), present(now), settings.progress);
-        const float2 shares = passing([&](const bool earlier) { return earlier ? before : now; });
-        const float2 center(chart_frame_point(frame, shares.x, shares.y));
+        const auto between = Passing::between(present(before), present(now), settings.progress);
+        const float2 shares = between([&](const bool earlier) { return earlier ? before : now; });
+        const float2 place(chart_frame_point(frame, shares.x, shares.y));
         const auto thinned = [&] {
             const Lattice lattice(settings.lattice);
             const uint cell = lattice.index(lattice.place(frame, shares));
@@ -89,14 +89,14 @@ struct Placed_mark {
             return (1.0F - chart_handover_share(settings.crowding, rows)) / (1.0F + settings.crowding.thinning * metal::max(rows - 1.0F, 0.0F));
         };
         const auto drawn = [&] {
-            const float radius = answered<&chart_mark_columns::radius>(settings, passing, row).x;
-            const uint shape = uint(metal::max(column_value(columns(passing.progress <= 0.0F).shape, row), 0.0F)) % settings.shapes;
-            const float2 extent = radius * shape_extent(shapes[shape]);
-            const float reach = metal::max(extent.x, extent.y) * (shapes[shape].arm > 0.0F ? M_SQRT2_F : 1.0F) + 0.5F * settings.outline_width;
-            const float strength = passing.shown * metal::saturate(answered<&chart_mark_columns::opacity>(settings, passing, row).x);
-            return Placed_mark{passing, center, radius, radius > 0.0F && strength > 0.0F ? strength * (crowds ? thinned() : 1.0F) : 0.0F, reach, shape};
+            const float size = answered<&chart_mark_columns::radius>(settings, between, row).x;
+            const uint figure = uint(metal::max(column_value(columns(between.progress <= 0.0F).shape, row), 0.0F)) % settings.shapes;
+            const float2 extent = size * shape_extent(shapes[figure]);
+            const float farthest = metal::max(extent.x, extent.y) * (shapes[figure].arm > 0.0F ? M_SQRT2_F : 1.0F) + 0.5F * settings.outline_width;
+            const float ink = between.shown * metal::saturate(answered<&chart_mark_columns::opacity>(settings, between, row).x);
+            return Placed_mark{between, place, size, size > 0.0F && ink > 0.0F ? ink * (crowds ? thinned() : 1.0F) : 0.0F, farthest, figure};
         };
-        return passing.shown > 0.0F ? drawn() : Placed_mark{passing, center, 0.0F, 0.0F, 0.0F, 0U};
+        return between.shown > 0.0F ? drawn() : Placed_mark{between, place, 0.0F, 0.0F, 0.0F, 0U};
     }
 
     auto seen(const Page page) const thread -> bool {
@@ -186,7 +186,7 @@ template <typename Contour>
     const auto drawn = [&] {
         const charts::Interval bar = charts::Interval::of(frame, {packed_float2(interval.xy), packed_float2(interval.zw)}, settings.edge);
         const float opacity = passing.shown * metal::saturate(charts::answered<&chart_bar_columns::opacity>(settings, passing, row).x);
-        const float2 at = bar.bounds(quad_corner(corner), 0.5F * settings.outline_width + page.pixel(bar.page(float2(bar.middle, 0.0F))));
+        const float2 at = bar.bounds(quad_corner(corner), metal::max(0.5F * settings.outline_width, settings.glow.radius) + page.pixel(bar.page(float2(bar.middle, 0.0F))));
         const float4 fill = settings.follow < chart_follow_across ? passing(colored) : float4(0.0F);
         return Bar_vertex{opacity > 0.0F ? page.at(at) : charts::nowhere, interval, fill, at, opacity, row};
     };
@@ -220,5 +220,12 @@ template <typename Contour>
     const float light = settings.cushions != nullptr ? lit() : 1.0F;
     const float4 fill = page.ink(float4(straight.rgb * light, straight.a)) * input.opacity;
     const auto contour = [&] { return bar.contour(local); };
-    return charts::outlined(bar.coverage(local, step), contour, step, fill, page.ink(settings.outline) * input.opacity, settings.outline_width, input.row, identified ? held : 0U);
+    const chart_glow glow = settings.glow;
+    const auto shed = [&] {
+        const float away = metal::saturate(metal::max(contour().distance, 0.0F) / glow.radius);
+        return glow.strength * metal::exp2(-glow.falloff * away) * (1.0F - metal::smoothstep(0.75F, 1.0F, away));
+    };
+    const float around = glow.radius > 0.0F ? shed() : 0.0F;
+    const auto drawn = charts::outlined(bar.coverage(local, step), contour, step, fill, page.ink(settings.outline) * input.opacity, settings.outline_width, input.row, identified ? held : 0U);
+    return with<&Drawn::color>(drawn, drawn.color + (1.0F - drawn.color.a) * around * fill);
 }

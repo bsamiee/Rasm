@@ -27,8 +27,8 @@ internal static class WarpMaps {
 
     internal static Fin<Picture> Moved(Picture input, Warp warp, Option<PlaneRole> role = default, Option<PixelExtent> extent = default)
         => Chained(warp, input).Map(record => {
-            Warp_content content = role.Map(plane => plane.IsColor ? Warp_content.color : s_mixed.Contains(plane) ? Warp_content.averaged : Warp_content.exact)
-                .IfNone(() => input.Content is PixelContent.Values ? Warp_content.averaged : Warp_content.color);
+            warp_content content = role.Map(plane => plane.IsColor ? warp_content.color : s_mixed.Contains(plane) ? warp_content.averaged : warp_content.exact)
+                .IfNone(() => input.Content is PixelContent.Values ? warp_content.averaged : warp_content.color);
             float absent = role == Some(PlaneRole.Depth) ? float.PositiveInfinity : 0f;
             return new KernelRun(KernelRecord.Kernel(ShaderFunction.ImagingWarp) with {
                 Record = record,
@@ -89,55 +89,55 @@ internal static class WarpMaps {
 
         Fin<BoundRecord<KernelResource>> Stated()
             => map switch {
-                WarpMap.Homography plane => Record(new Warp_homography { map = Of(Warp_map_code.homography), matrix = plane.Matrix }),
-                WarpMap.Faces { Planes: var planes } => Listed(Warp_map_code.faces, planes.Map(static plane => new Warp_face { onto = plane.Onto, shown = plane.Taken })),
-                WarpMap.Lens lens => Record(new Warp_lens { map = Of(Warp_map_code.lens), output = lens.Output.Parameters(), input = lens.Input.Parameters(), turn = lens.Turn }),
-                WarpMap.Places places => Read(places.Plane, Warp_reading.places, places.Upward ? Matrix4x4.CreateScale(1f, -1f, 1f) with { M42 = 1f } : Matrix4x4.Identity),
-                WarpMap.Offsets offsets => Read(offsets.Plane, Warp_reading.offsets, offsets.Gain),
-                WarpMap.Slopes slopes => Read(slopes.Height, Warp_reading.slopes, new Matrix4x4(slopes.Gain) with { M33 = 0f }, slopes.Carried),
+                WarpMap.Homography plane => Record(new Warp_homography { map = Of(warp_map_code.homography), matrix = plane.Matrix }),
+                WarpMap.Faces { Planes: var planes } => Listed(warp_map_code.faces, planes.Map(static plane => new Warp_face { onto = plane.Onto, shown = plane.Taken })),
+                WarpMap.Lens lens => Record(new Warp_lens { map = Of(warp_map_code.lens), output = lens.Output.Parameters(), input = lens.Input.Parameters(), turn = lens.Turn }),
+                WarpMap.Places places => Read(places.Plane, warp_reading.places, places.Upward ? Matrix4x4.CreateScale(1f, -1f, 1f) with { M42 = 1f } : Matrix4x4.Identity),
+                WarpMap.Offsets offsets => Read(offsets.Plane, warp_reading.offsets, offsets.Gain),
+                WarpMap.Slopes slopes => Read(slopes.Height, warp_reading.slopes, new Matrix4x4(slopes.Gain) with { M33 = 0f }, slopes.Carried),
                 WarpMap.Drawn { Shape: var shape, Seed: var seed, Time: var time } => shape switch {
                     RadialWarp radial => Record(new Warp_polar {
-                        map = Of(Warp_map_code.polar), center = radial.Center, held = radial.Held, radius = radial.Radius, turn = (float)radial.Turn.Radians, falloff = radial.Falloff,
+                        map = Of(warp_map_code.polar), center = radial.Center, held = radial.Held, radius = radial.Radius, turn = (float)radial.Turn.Radians, falloff = radial.Falloff,
                         arms = radial.Arms, arm_angle = (float)radial.ArmAngle.Radians, swell = radial.Swell, mirrors = (uint)radial.Mirrors,
                         mirror_angle = (float)radial.MirrorAngle.Radians, zoom = radial.Zoom, unrolling = radial.Unrolling switch {
-                            PolarUnrolling.None => Warp_unrolling.none,
-                            PolarUnrolling.Disc => Warp_unrolling.disc,
-                            PolarUnrolling.Strip => Warp_unrolling.strip,
+                            PolarUnrolling.None => warp_unrolling.none,
+                            PolarUnrolling.Disc => warp_unrolling.disc,
+                            PolarUnrolling.Strip => warp_unrolling.strip,
                         },
                     }),
                     WaveWarp waves => Record(new Warp_waves {
-                        map = Of(Warp_map_code.waves), center = waves.Center, wavelength = new Vector2(waves.MinWavelength, waves.MaxWavelength),
+                        map = Of(warp_map_code.waves), center = waves.Center, wavelength = new Vector2(waves.MinWavelength, waves.MaxWavelength),
                         amplitude = new Vector2(waves.MinAmplitude, waves.MaxAmplitude), amount = waves.Amount, direction = (float)waves.Direction.Radians,
                         spread = (float)waves.Spread.Radians, phase = (float)waves.Phase.Revolutions, decay = waves.Decay,
                         turn = waves.Ring.Map(static turn => (float)turn.Radians).IfNone(0f), radius = waves.Ring.Map(_ => (float)waves.Radius).IfNone(0f),
                         profile = waves.Profile.Code, count = (uint)waves.Count, seed = seed.Parameters(),
                     }),
                     Turbulence noise => noise.Noise.Parameters(time)
-                        .Bind(source => Record(new Warp_turbulence { map = Of(Warp_map_code.turbulence), source = source, amount = noise.Amount, seed = seed.Parameters() })),
-                    EdgeCurl edges => Record(new Warp_edges { map = Of(Warp_map_code.edges), band = edges.Band, curl = edges.Curl, pinch = edges.Pinch }),
+                        .Bind(source => Record(new Warp_turbulence { map = Of(warp_map_code.turbulence), source = source, amount = noise.Amount, seed = seed.Parameters() })),
+                    EdgeCurl edges => Record(new Warp_edges { map = Of(warp_map_code.edges), band = edges.Band, curl = edges.Curl, pinch = edges.Pinch }),
                     Liquify { Strokes: var strokes } => strokes.Count <= StrokesInChain
-                        ? Listed(Warp_map_code.strokes, strokes.Map(Stroke))
-                        : Read(Brushwork(strokes, input), Warp_reading.offsets, Matrix4x4.Identity),
+                        ? Listed(warp_map_code.strokes, strokes.Map(Stroke))
+                        : Read(Brushwork(strokes, input), warp_reading.offsets, Matrix4x4.Identity),
                 },
             };
 
-        Warp_map Of(Warp_map_code kind)
+        Warp_map Of(warp_map_code kind)
             => new() {
                 kind = kind, share = map.Share.Value,
-                across = map.Border.Map(static border => Edge(border.Across)).IfNone(Warp_edge.open), down = map.Border.Map(static border => Edge(border.Down)).IfNone(Warp_edge.open),
+                across = map.Border.Map(static border => Edge(border.Across)).IfNone(warp_edge.open), down = map.Border.Map(static border => Edge(border.Down)).IfNone(warp_edge.open),
             };
 
-        static Warp_edge Edge(WrapMode mode) => mode.Map(black: Warp_edge.black, clamp: Warp_edge.clamp, periodic: Warp_edge.periodic, mirror: Warp_edge.mirror);
+        static warp_edge Edge(WrapMode mode) => mode.Map(black: warp_edge.black, clamp: warp_edge.clamp, periodic: warp_edge.periodic, mirror: warp_edge.mirror);
 
         static Fin<BoundRecord<KernelResource>> Record<T>(T record) where T : unmanaged => BoundRecord.Of<T, KernelResource>(record);
 
-        Fin<BoundRecord<KernelResource>> Listed<T>(Warp_map_code kind, Seq<T> rows) where T : unmanaged
+        Fin<BoundRecord<KernelResource>> Listed<T>(warp_map_code kind, Seq<T> rows) where T : unmanaged
             => Fault.Unless(rows.Count <= InternalMetalTypes.warp_most_rows, ImagingReason.Miscounted, (kind, rows.Count))
                 .Map(_ => BoundRecord.Of<Warp_rows, KernelResource>(new Warp_rows { map = Of(kind), count = (uint)rows.Count }).Joined<T>([.. rows]));
 
-        Fin<BoundRecord<KernelResource>> Read(Picture plane, Warp_reading reading, Matrix4x4 gain, float carried = 0f)
+        Fin<BoundRecord<KernelResource>> Read(Picture plane, warp_reading reading, Matrix4x4 gain, float carried = 0f)
             => BoundRecord.Of<Warp_picture, KernelResource>(bind => new Warp_picture {
-                map = Of(Warp_map_code.picture), reading = reading, plane = bind(plane), gain = gain, sampling = Sampling.Linear.Code, reach = Sampling.Linear.Reach, carried = carried,
+                map = Of(warp_map_code.picture), reading = reading, plane = bind(plane), gain = gain, sampling = Sampling.Linear.Code, reach = Sampling.Linear.Reach, carried = carried,
             });
     }
 
