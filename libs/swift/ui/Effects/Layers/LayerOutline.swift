@@ -145,8 +145,8 @@ extension CGRect {
     fileprivate func insetBy(points: Double) -> Self { points < min(width, height) / 2 ? insetBy(dx: points, dy: points) : .null }
 
     fileprivate func panes(columns: Int, rows: Int, bar: Float, wall: Float) -> [effect_layer_region] {
-        let (across, down) = (UInt32(clamping: max(columns, 1)), UInt32(clamping: max(rows, 1)))
+        let (across, down) = (UInt8(clamping: columns), UInt8(clamping: rows))
         let opening = SIMD4(Float(minX), Float(minY), Float(width), Float(height))
-        return isNull || isEmpty ? [] : (0..<effect_layer_window_bars(across, down)).map { index in effect_layer_window_bar(opening, across, down, bar, wall, index) }
+        return isNull || isEmpty ? [] : (0..<UInt16(effect_layer_window_bars(across, down))).map { index in effect_layer_window_bar(opening, across, down, bar, wall, index) }
     }
 }

@@ -197,17 +197,14 @@ static inline float effect_scrim_encoded(const float light) { return light <= 0.
 
 static inline float effect_scrim_decoded(const float level) { return level <= 0.04045F ? level / 12.92F : __builtin_powf((level + 0.055F) / 1.055F, 2.4F); }
 
-MEANING("Luminance to hold the content under for light text that is partly clear, from the last such luminance found")
-
-static inline float effect_scrim_under(const float ink, const float opacity, const float ratio, const float behind) {
+MEANING("Luminance to hold the content under for light text that is partly clear, from the last such luminance found") static inline float effect_scrim_under(
+    const float ink, const float opacity, const float ratio, const float behind) {
     const float flare = 0.05F;
     const float blended = effect_scrim_decoded(opacity * effect_scrim_encoded(ink) + (1.0F - opacity) * effect_scrim_encoded(behind));
     return __builtin_fmaxf((blended + flare) / ratio - flare, 0.001F);
 }
 
-MEANING("Black or white, whichever stands farther from text of this color")
-
-static inline packed_float3 effect_scrim_pole(const simd_float4 text) {
+MEANING("Black or white, whichever stands farther from text of this color") static inline packed_float3 effect_scrim_pole(const simd_float4 text) {
     const float flare = 0.05F;
     const packed_float3 color = {text.x, text.y, text.z};
     const float lit = effect_scrim_luminance(color) + flare;
@@ -216,11 +213,10 @@ static inline packed_float3 effect_scrim_pole(const simd_float4 text) {
     return found;
 }
 
-MEANING(
-    "The scrim with the luminance it has to hold for text of this color to keep a WCAG 2 contrast ratio over it. A clear part of the text counts with what lies behind it, blended as a display does. "
-    "Its own color is deepened or paled, hue kept, as far as that ratio asks")
-
-static inline effect_scrim effect_scrim_legible(const effect_scrim style, const simd_float4 text, const float ratio) {
+MEANING("The scrim with the luminance it has to hold for text of this color to keep a WCAG 2 contrast ratio over it. A clear part of the text counts with what lies behind it, blended as a display "
+        "does. "
+        "Its own color is deepened or paled, hue kept, as far as that ratio asks") static inline effect_scrim
+effect_scrim_legible(const effect_scrim style, const simd_float4 text, const float ratio) {
     const float flare = 0.05F;
     const float palest_bound = 0.999F;
     const float wanted = __builtin_fmaxf(ratio, 1.0F);
@@ -477,7 +473,10 @@ struct Mark_pictures {
 
 // --- [ATTENTION]
 
-static inline auto light_falling(const float share, const float power) -> float { return coverage_falloff(1.0F - metal::smoothstep(0.0F, 1.0F, share), power); }
+static inline auto light_falling(const float share, const float power) -> float {
+    const float left = 1.0F - metal::smoothstep(0.0F, 1.0F, share);
+    return left > 0.0F ? metal::powr(left, power) : 0.0F;
+}
 
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_spotlight& record, const Layer_site<Layer> at) -> float4 {

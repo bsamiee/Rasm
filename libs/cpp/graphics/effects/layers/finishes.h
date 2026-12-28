@@ -157,8 +157,9 @@ static inline auto groove_turns(const thread effect_foil_relief& relief, const f
         const float2 scaled = turned * float2(relief.tiles);
         const float2 skewed(scaled.x + scaled.y, scaled.x - scaled.y);
         const float2 cell = metal::floor(skewed);
-        const float covered = box_coverage(skewed, float4(cell, float2(1.0F)), float2(pixel * (relief.tiles.x + relief.tiles.y)));
-        return covered * (unit_draws(int4(int2(cell), 0, 0), seed).x - 0.5F);
+        const float sharpness = 1.0F / metal::max(pixel * (relief.tiles.x + relief.tiles.y), FLT_MIN);
+        const float2 covered = metal::clamp(0.5F + (0.5F - metal::abs(skewed - cell - 0.5F)) * sharpness, 0.0F, metal::saturate(sharpness));
+        return covered.x * covered.y * (unit_draws(int4(int2(cell), 0, 0), seed).x - 0.5F);
     };
     const float woven = (relief.waves != 0.0F ? relief.waves * waved() : 0.0F) + (relief.crossed != 0.0F ? relief.crossed * wavy(turned.y * relief.cross_lines, relief.cross_lines) : 0.0F);
     return woven + (relief.tiled != 0.0F ? relief.tiled * tiled() : 0.0F) + (relief.clouds != 0.0F ? relief.clouds * perlin_noise(place, seed) : 0.0F)
