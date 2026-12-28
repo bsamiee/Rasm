@@ -66,9 +66,9 @@ public sealed record ColorMatch(
         Seq<MatchedPart> parts = Matched;
         return parts.ForAll(static part => part.Inactive) ? Option<EffectResult>.None
             : from measured in Measured.Traverse(context.Image).As()
-              from kept in Kept.Traverse(coverage => coverage.Plane(input, context)).As()
+              from kept in Kept.Traverse(coverage => coverage.Share(input, context)).As()
               from regions in parts.Traverse(part => Region(part, measured)).As()
-              select Some<EffectResult>(context.Generated(new Matching.Apply(source, this, regions, kept.Flatten())).Converted(linear, context.Encoding));
+              select Some<EffectResult>(context.Generated(new Matching.Apply(source, this, regions, kept)).Converted(linear, context.Encoding));
 
         Fin<(MatchedPart Part, Picture.Generated Changes, Option<Picture> Matte)> Region(MatchedPart part, Option<PixelFrame> measured)
             => from frames in part.Pictures.Traverse(context.Image).As()

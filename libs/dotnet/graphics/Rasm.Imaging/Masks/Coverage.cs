@@ -114,13 +114,16 @@ public closed record CoverageSource {
         [Description("Compares a frame of a shot with the ones before and after it, moved onto it, so fine things of the scene stay. A still is compared with itself alone")]
         public bool Frames { get; init; }
 
-        internal DefectSearch Search(EffectContext context) {
+        [Description("Places to protect during the search, such as stars, freckles or the print of a fabric")]
+        public Option<Coverage> Kept { get; init; }
+
+        internal DefectSearch Search(EffectContext context, Option<Picture> kept = default) {
             float radius = float.Max(1f, float.Round((float)Radius.Pixels(context.Canvas), MidpointRounding.ToEven));
-            return new(Threshold, context.Working) { Spots = radius, Isolation = Isolation, Dark = Dark, Bright = Bright, Reach = 5f * radius, Growth = float.Max(1f, radius / 2f) };
+            return new(Threshold, context.Working) { Spots = radius, Isolation = Isolation, Dark = Dark, Bright = Bright, Reach = 5f * radius, Growth = float.Max(1f, radius / 2f), Kept = kept };
         }
 
-        internal Fin<Picture> Marked(Picture light, EffectContext context) {
-            DefectSearch search = Search(context);
+        internal Fin<Picture> Marked(Picture input, EffectContext context) => Kept.Traverse(place => place.Share(input, context)).As().Bind(kept => {
+            (Picture light, DefectSearch search) = (context.Decoded(input), Search(context, kept));
             Picture still = new Picture.Filtered(light, search);
             Picture without = new Picture.Filtered(light, new RepairFilter(still) { Widest = Across(context).Map(static pixels => (float)pixels) });
             return (Frames ? context.Beside : Seq<(IEffect State, Picture Light, EffectContext Context)>())
@@ -129,7 +132,7 @@ public closed record CoverageSource {
                     [var first, ..] frames => new Picture.Filtered(light, search with { Frames = Some((first, frames[^1])) }),
                 })
                 .Map(static marks => new Picture.Positional(marks, new PositionalOperation.Channels(marks, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha)).Opaque);
-        }
+        });
     }
 
     // --- [SCENE]
@@ -195,7 +198,7 @@ public closed record CoverageSource {
             Scattered { Elements: var elements, Clock: var clock } => elements.Timed(clock),
             Image { Path: var path } => new() { Images = path.ToSeq() },
             Distance or Elevation => new() { Guides = [PlaneRole.Depth] },
-            Dust { Frames: var frames } => frames ? new() { Shot = true, Time = true } : EffectNeeds.None,
+            Dust { Frames: var frames, Kept: var kept } => new EffectNeeds { Shot = frames, Time = frames } + kept.Map(static place => place.Needs).IfNone(EffectNeeds.None),
             Sky => new() { OptionalGuides = [PlaneRole.Depth] },
             Facing => new() { Guides = [PlaneRole.Normal] },
             Objects { Ids: var ids } => new() { Guides = [PlaneRole.ObjectId], Owners = ids },
@@ -209,7 +212,11 @@ public closed record CoverageSource {
         => this switch {
             Ramp or Shape or Soil or Image or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject or Regions => new EffectReach(0),
             Clouds => new EffectReach(4, 4),
-            Dust { Frames: false } dust => context.Reads.Bind(reads => reads(dust.Search(context)).ToOption()),
+            Dust { Frames: false } dust =>
+                from reads in context.Reads
+                from place in dust.Kept.Traverse(kept => kept.Reach(context)).As()
+                from found in reads(dust.Search(context, place.Map(static _ => (Picture)new Picture.Frame()))).ToOption()
+                select found + place.IfNone(new EffectReach(0)),
             Sky => context.Guide(PlaneRole.Depth).Map(static _ => new EffectReach(0)),
             Scattered { Elements.Alone: true } => new EffectReach(0),
             Dust or Scattered or Peaks => None,
@@ -259,7 +266,7 @@ public closed record CoverageSource {
                 Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
                 Some(context.Generated(new PeakKey(context.Decoded(input), (float)size.Pixels(context.Canvas), stops, within, context.Working))),
-            Dust dust => dust.Marked(context.Decoded(input), context).Map(static marks => Some(marks)),
+            Dust dust => dust.Marked(input, context).Map(static marks => Some(marks)),
             Sky { Beyond: var beyond } => context.Guide(PlaneRole.Depth)
                 .Match<Fin<Picture>>(
                     Some: depth => Keyed(depth, MaskKey.Rising(PixelMeasure.Red, (float)beyond.Meters / 2f, (float)beyond.Meters)),
@@ -418,6 +425,9 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
            select combined;
 
     public Fin<Option<Picture>> Plane(Picture input, EffectContext context) => Masks(input, context).Bind(masks => Plane(masks, context.Extent));
+
+    internal Fin<Picture> Share(Picture input, EffectContext context)
+        => Plane(input, context).Bind(static plane => plane.Match(Some: static held => Fin.Succ(held), None: static () => Picture.Table([Vector4.One])));
 
     internal static Fin<Option<Picture>> Plane(Seq<Mask> masks, PixelExtent extent)
         => masks switch {
