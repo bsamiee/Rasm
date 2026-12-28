@@ -277,7 +277,7 @@ struct Stages::Tile_run {
         auto placing = stages.supplied(stages.at_points(Recorder::pass({.name = "material_placed"},
             tile,
             {borrowed(bounds.positions), borrowed(bounds.charts), maps.distances, maps.units},
-            {{3U, maps.stock}, {4U, state(step.after)}, {5U, maps.rows}, {6U, maps.outlines}},
+            {{3U, maps.stock}, {4U, state(step.after)}, {5U, maps.rows}, {6U, maps.outlines}, {8U, maps.regions}},
             settings)));
         bind(placing, 7U, range(places(), step.place, stages.place_size_));
         recorder.enqueue(placing);
