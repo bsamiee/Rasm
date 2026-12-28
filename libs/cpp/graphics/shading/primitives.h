@@ -4,8 +4,9 @@
 #include <metal_stdlib>
 #else
 #include <stdint.h> // IWYU pragma: export
-#include "vectors.h" // IWYU pragma: export
 #endif
+
+#include "vectors.h" // IWYU pragma: export
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -28,12 +29,6 @@ typedef metal::texture2d<float, metal::access::read> metal_table_texture;
 typedef metal::texture3d<float, metal::access::sample> metal_table_texture_3d;
 #define DEVICE_POINTER(type) const device type*
 #else
-typedef struct packed_float3 {
-    float x;
-    float y;
-    float z;
-} packed_float3;
-
 typedef struct metal_table_texture {
     uint64_t handle;
 } metal_table_texture;
@@ -45,30 +40,8 @@ typedef struct metal_table_texture_3d {
 #define DEVICE_POINTER(type) uint64_t
 #endif
 
-typedef packed_float4 metal_packed_quaternion;
-
-typedef struct metal_packed_float3x2 {
-    packed_float2 rows[3];
-} metal_packed_float3x2;
-
-typedef struct metal_packed_float3x3 {
-    packed_float3 c0;
-    packed_float3 c1;
-    packed_float3 c2;
-} metal_packed_float3x3;
-
-typedef struct metal_packed_float4x4 {
-    packed_float4 rows[4];
-} metal_packed_float4x4;
-
-static_assert(sizeof(packed_float2) == 8U && alignof(packed_float2) == 4U);
-static_assert(sizeof(packed_float3) == 12U && alignof(packed_float3) == 4U);
-static_assert(sizeof(packed_float4) == 16U && alignof(packed_float4) == 4U);
 static_assert(sizeof(metal_table_texture) == 8U && alignof(metal_table_texture) == 8U);
 static_assert(sizeof(metal_table_texture_3d) == 8U && alignof(metal_table_texture_3d) == 8U);
-static_assert(sizeof(metal_packed_float3x2) == 24U && alignof(metal_packed_float3x2) == 4U);
-static_assert(sizeof(metal_packed_float3x3) == 36U && alignof(metal_packed_float3x3) == 4U);
-static_assert(sizeof(metal_packed_float4x4) == 64U && alignof(metal_packed_float4x4) == 4U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }

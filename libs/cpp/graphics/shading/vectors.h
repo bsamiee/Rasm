@@ -1,6 +1,8 @@
 #pragma once
 
-#ifndef __METAL_VERSION__
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+#else
 #if __STDC_HOSTED__ && __has_include(<simd/base.h>)
 #ifdef __cplusplus
 extern "C++" {
@@ -302,4 +304,35 @@ VECTOR_FUNCTION simd_float3 simd_act(simd_quatf turn, simd_float3 held) {
 #undef VECTOR_FUNCTION
 
 #endif
+
+typedef struct packed_float3 {
+    float x;
+    float y;
+    float z;
+} packed_float3;
 #endif
+
+// --- [PACKED]
+
+typedef packed_float4 metal_packed_quaternion;
+
+typedef struct metal_packed_float3x2 {
+    packed_float2 rows[3];
+} metal_packed_float3x2;
+
+typedef struct metal_packed_float3x3 {
+    packed_float3 c0;
+    packed_float3 c1;
+    packed_float3 c2;
+} metal_packed_float3x3;
+
+typedef struct metal_packed_float4x4 {
+    packed_float4 rows[4];
+} metal_packed_float4x4;
+
+static_assert(sizeof(packed_float2) == 8U && alignof(packed_float2) == 4U);
+static_assert(sizeof(packed_float3) == 12U && alignof(packed_float3) == 4U);
+static_assert(sizeof(packed_float4) == 16U && alignof(packed_float4) == 4U);
+static_assert(sizeof(metal_packed_float3x2) == 24U && alignof(metal_packed_float3x2) == 4U);
+static_assert(sizeof(metal_packed_float3x3) == 36U && alignof(metal_packed_float3x3) == 4U);
+static_assert(sizeof(metal_packed_float4x4) == 64U && alignof(metal_packed_float4x4) == 4U);
