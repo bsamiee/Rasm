@@ -887,7 +887,9 @@ def _stated(stage: Stage | None, document: Mapping[str, object], /) -> Iterator[
     """Yields what a document states of a stage by path: names and presets of records, answers, values, and what each control follows."""
     if stage is not None:
         step = Step(place="", stage=stage, document=document)
-        yield from ((f"{path}.{key}", text) for path, entry in step.entries.items() if path for key, text in (("name", entry.name), ("base", entry.base), ("source", entry.source)) if text not in {None, ""})
+        yield from (
+            (f"{path}.{key}", text) for path, entry in step.entries.items() if path for key, text in (("name", entry.name), ("base", entry.base), ("source", entry.source)) if text not in {None, ""}
+        )
         yield from _responses(stage, document).items()
         yield from step.values.items()
         yield from followers(document)

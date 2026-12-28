@@ -167,8 +167,9 @@ def export_material_textures(call: Call[SetChoices]) -> Generator[float, None, O
             return (yield from continued(MaterialFile.read(path), lambda file: profile.write(file, folder, stem)))
 
         def formed(raster: Raster, /) -> Generator[float, None, Outcome[Delivery]]:
+            channels = profile.sources(raster.listing)
             with TemporaryDirectory(dir=folder, prefix=".", ignore_cleanup_errors=True) as scratch:
-                whole = MaterialMaps.stream(Path(scratch) / f"{stem}{_EXR}", raster.shape, lambda window: raster.reading(window=window), repeats=raster.repeats)
+                whole = MaterialMaps.stream(Path(scratch) / f"{stem}{_EXR}", raster.shape, lambda window: raster.reading(channels, window=window), repeats=raster.repeats)
                 return (yield from chained(whole, packed, share=0.8))
 
         delivery = yield from continued(design.tile(library, unit, texels=texels), formed)
@@ -212,7 +213,7 @@ def import_material_atlas(call: Call[ReceivingMap]) -> Generator[float, None, Ou
     tiled = {int(found["tile"]): (path, found["stem"]) for path in paths if (found := _TILED.fullmatch(path.stem)) is not None}
     name = next(stem for _, stem in tiled.values()) if len(tiled) == len(paths) else paths[0].stem
     tiles = keyed((tile, MaterialFile.read(path)) for tile, (path, _) in tiled.items())
-    files: Outcome[MaterialMaps | dict[int, MaterialFile]] = tiles if len(tiled) == len(paths) else MaterialMaps.read(paths[0])
+    files: Outcome[MaterialMaps | dict[int, MaterialFile]] = tiles if len(tiled) == len(paths) else MaterialFile.read(paths[0]).bind(MaterialFile.maps)
 
     def installed(held: tuple[bpy.types.Object, MaterialMaps | dict[int, MaterialFile]], /) -> Generator[float, None, Outcome[OperatorResult]]:
         item, maps = held
