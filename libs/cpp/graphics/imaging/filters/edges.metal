@@ -177,6 +177,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     const float2 share = (float2(uint2(lines.origin.x, lines.origin.y)) + center) / float2(uint2(lines.whole.x, lines.whole.y));
     const float3 form = tensor.sample(linear_clamp, share * float2(texture_extent(tensor))).xyz;
     const float2 along = Orientation::of(form).along;
+    const imaging_light_weights light = lines.light;
     const float reach = imaging_line_surround_reach * lines.width;
     const float spacing = metal::max(metal::min(0.5F * lines.width, 1.0F), reach / float(imaging_line_profile_taps));
     const float2 stated = lines.width * lines.width * float2(imaging_line_deviation * imaging_line_deviation, imaging_line_surround_deviation * imaging_line_surround_deviation);
@@ -184,7 +185,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     const auto weighted = [&](const float distance) {
         const float4 texel = source.sample(linear_clamp, center + distance * float2(-along.y, along.x));
         const float2 weights = metal::exp(-0.5F * distance * distance / variance);
-        return float4(weights * metal::clamp(lines.light(texel.rgb), 0.0F, texel.a), weights * texel.a);
+        return float4(weights * metal::clamp(light(texel.rgb), 0.0F, texel.a), weights * texel.a);
     };
     const float4 sum = fold(Steps<imaging_line_profile_taps>(metal::ceil(reach / spacing)), weighted(0.0F), [&](const uint tap, const float4 held) {
         const float distance = float(tap + 1U) * spacing;
