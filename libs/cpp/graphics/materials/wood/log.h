@@ -9,7 +9,7 @@
 #include "graphics/materials/structure/relief.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/discs.h"
+#include "graphics/shading/fields/coverage.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -21,6 +21,7 @@ constexpr constant float wall_density = 1.54F;
 constexpr constant float cellulose_index = 1.53F;
 constexpr constant float vessel_element = 0.0005F;
 constexpr constant float end_shade = 0.48F;
+constexpr constant float2 wood_hardness(0.08F, 0.35F);
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -387,12 +388,21 @@ struct Growth_ring_sample {
 struct Wood_sample {
     Surface_state state;
     Grain_point grain;
-    Dual<2> density;
     Lumen_sample pore;
-    float solid;
+    Dual<2> solid;
     Band_spectrum beneath = 0.0F;
 
-    auto softness() const -> Dual<2> { return Dual<2>(1.0F) - density; }
+    static auto met(const Surface_state held) -> Wood_sample {
+        const auto point = Wood_cut::coordinates(held.stock);
+        const Dual<2> solid = saturate((held.hardness - wood_hardness.x) * (1.0F / wood_hardness.y));
+        const Dual<2> open = solid.value > 0.0F ? saturate(1.0F - (1.0F - held.pores) / solid) : Dual<2>(held.pores);
+        return {held, {length(point[1], point[2]), point[0], point[1], point[2]}, {open, held.pore_depth}, solid, Pigment::from(held.surface.base.rgb).absorption};
+    }
+
+    auto softness() const -> Dual<2> {
+        constexpr float hollowest = 0.8F;
+        return min(squared((1.0F - solid) * (1.0F / hollowest)), 1.0F);
+    }
 
     auto resurfaced(const Surface_state next) const -> Wood_sample { return with<&Wood_sample::state>(*this, next); }
 };
@@ -893,15 +903,14 @@ inline auto material_log::grown(const Surface_state held, const Wood_cut cut) co
     const float2 board = float2(fibers.variety, fibers.soaking) * triangular_quantile(unit_draws(int4(as_type<int>(cut.log), 1, 0, 0), tree).xy);
     const float usual = metal::mix(wood.earlywood_density, wood.latewood_density, wood.latewood);
     const Dual<2> gravity = mix(wood.earlywood_density, wood.closing_density(year.grade.z), year.late);
-    const Dual<2> solid = mix(mix(gravity, usual, radiating), wood.latewood_density, max(point.knot, radiating)) * (1.0F / wall_density);
+    const Dual<2> solid = saturate(mix(mix(gravity * (1.0F + strand.bundle * fibers.contrast), usual, radiating), wood.latewood_density, max(point.knot, radiating)) * (1.0F / wall_density));
     const float late = year.late.value;
     const float leaning = wood.affinity < 0.0F ? (1.0F - late) / metal::max(1.0F - year.share.value, FLT_EPSILON) : late / metal::max(year.share.value, FLT_EPSILON);
     const float taken = metal::saturate(ripe * wood.extractive_share * year.grade.y * metal::exp(board.y) * metal::mix(1.0F, leaning, metal::abs(wood.affinity))) * (1.0F - point.resin);
     const float3 clear = metal::mix(wood.tissue(ripe), kubelka_munk_ratio(float3(stem.branches.color)), point.resin) * (1.0F + point.bark);
     const float shade = metal::exp(board.x + cloud + fibers.contrast * strand.bundle.value) * (1.0F + wood.ray_tone * radiating.value)
                         / (1.0F + wood.ray_tone * metal::saturate(wood.broad_rays.share() + wood.fine_rays.share()));
-    const float3 grown_color =
-        metal::mix(wood.reflectance(clear * shade, metal::mix(gravity.value, usual, radiating.value)), reflectance_scaled(float3(wood.extractive), float3(shade)), taken);
+    const float3 grown_color = metal::mix(wood.reflectance(clear * shade, metal::mix(gravity.value, usual, radiating.value)), reflectance_scaled(float3(wood.extractive), float3(shade)), taken);
     const auto stained = [&] {
         const material_log_stain spot = defects.stain;
         const Log_stain_sample spread = spot.reached(straight.location(), branch(tree, 18U));
@@ -926,15 +935,13 @@ inline auto material_log::grown(const Surface_state held, const Wood_cut cut) co
     const auto lumen = with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::roughness>(
         face, float4(safe_div(floors, float3(porous.value + eaten.value + parted.value), cell_floor), 1.0F), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
     const auto finished = phase_mixed(roughened(face, fibers.spread(at, axis, 1.0F - solid.value), at), lumen, pore.share.value);
-    const Dual<2> density = mix(year.late + strand.bundle * fibers.contrast, 1.0F, point.knot);
     return {
-        held.with<&Surface_state::stock, &Surface_state::element, &Surface_state::surface, &Surface_state::constituent, &Surface_state::pores>(
-                at, cut.log, finished, uint(point.knot.value > 0.5F ? material_wood_knot : material_wood_grain), mix(1.0F - solid, 1.0F, pore.share))
+        held.with<&Surface_state::stock, &Surface_state::element, &Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::hardness>(
+                at, cut.log, finished, uint(point.knot.value > 0.5F ? material_wood_knot : material_wood_grain), mix(1.0F - solid, 1.0F, pore.share), hollow, wood_hardness.x + solid * wood_hardness.y)
             .raised((year.late - year.share) * fibers.swelling - hollow),
         straight,
-        density,
         pore,
-        solid.value,
+        solid,
         Pigment::from(finished.base.rgb).absorption
     };
 }

@@ -48,7 +48,7 @@ typedef struct ROLE(substance, 0.1F) material_leather {
 
 #include "graphics/materials/textiles/yarn.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/properties.h"

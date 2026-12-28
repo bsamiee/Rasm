@@ -1,5 +1,5 @@
 internal import Color
-public import CoreGraphics
+internal import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import ImagingLayout
@@ -11,7 +11,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ColorEffect: DrawnEffect { func drawing(in size: CGSize, context: EffectContext) -> ColorDrawing }
+public protocol ColorEffect: DrawnEffect { func drawing(in frame: EffectFrame) -> ColorDrawing }
 
 public struct ColorDrawing: Sendable {
     internal struct Function: EffectFunction, Equatable {
@@ -19,14 +19,13 @@ public struct ColorDrawing: Sendable {
             Affine_parameters.self, Cdl_parameters.self, Primary_parameters.self, Hue_range_parameters.self, Range_parameters.self, Log_parameters.self, Exponent_parameters.self,
             Transfer_gamma_parameters.self, Transfer_pq_parameters.self, Transfer_hlg_parameters.self, Transfer_parameters.self, Transfer_log_parameters.self, Gamut_compression_parameters.self,
             Hue_weight_parameters.self, Wheels_parameters.self, Tone_curve_sigmoid_parameters.self, Tone_curve_segmented_parameters.self, Tone_curve_logarithmic_parameters.self,
-            Tone_curve_rational_parameters.self, Tone_curve_parameters.self, Eetf_parameters.self, Night_sight.self, Channels_parameters.self,
-            Color_fill.self, Chroma_key.self, Threshold_matte.self
+            Tone_curve_rational_parameters.self, Tone_curve_parameters.self, Eetf_parameters.self, Night_sight.self, Channels_parameters.self, Color_fill.self, Chroma_key.self, Threshold_matte.self
         ]
 
         static let allCases =
             (grades.map { $0.function } + [
-                "cube", "primary_gamut_compression", "rgb_curve", "ramp", Film_parameters.function, "range_\(Eetf_parameters.function)",
-                "range_\(Tone_curve_parameters.function)", "range_\(Tone_curve_rational_parameters.function)", Lens_vignette.function, ImagingLayout.Cloud_picture.function
+                "cube", "primary_gamut_compression", "rgb_curve", "ramp", Film_parameters.function, "range_\(Eetf_parameters.function)", "range_\(Tone_curve_parameters.function)",
+                "range_\(Tone_curve_rational_parameters.function)", Lens_vignette.function, ImagingLayout.Cloud_picture.function
             ]).map(Self.init(name:))
 
         let name: String
@@ -87,13 +86,12 @@ public struct ColorDrawing: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ColorEffect {
-    public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw { drawing(in: size, context: context).inline }
+    public func draw(in frame: EffectFrame) -> EffectDraw { drawing(in: frame).inline }
 
-    public func encode(
-        source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        let stated: ColorDrawing = isEnabled(context: context, budget: budget) ? drawing(in: context.size(of: destination), context: context) : ColorDrawing.unchanged
-        try stated.encode(source: source, destination: destination, context: context, session: session, into: &graph)
+    public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let source = try textures.content()
+        let stated: ColorDrawing = isEnabled(context: frame.context, budget: frame.budget) ? drawing(in: frame) : ColorDrawing.unchanged
+        try stated.encode(source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
     }
 }
 

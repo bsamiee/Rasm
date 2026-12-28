@@ -137,8 +137,8 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
             arguments: [.data(Data(elements: [shader_group_reveal(phase: phase, blur: radius, grain: grain, softness: softness, vertical: vertical ? 1 : 0)]))])
     }
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        let (distance, radius, grain, softness) = (budget.prefersTransitionCrossfade ? Profile.fade : profile).controls(pixel: Float(context.pixelLength))
+    public func inlinePass(in frame: EffectFrame) -> InlinePass {
+        let (distance, radius, grain, softness) = (frame.budget.prefersTransitionCrossfade ? Profile.fade : profile).controls(pixel: Float(frame.context.pixelLength))
         let reach = CGFloat(abs(distance) + radius)
         let offsets = lines.lazy.reductions(0) { first, line in first + line.glyphs.count }
         let rows = zip(lines, offsets.adjacentPairs()).map { line, offset in shader_reveal_line(start: line.span.lowerBound, end: line.span.upperBound, first: UInt32(offset.0), last: UInt32(offset.1))
@@ -194,19 +194,19 @@ public struct RadialGaugeEffect: DrawnEffect {
 
     public var authoredColors: Set<Color> { Set(ramp + [track, tickColor]) }
 
-    public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+    public func draw(in frame: EffectFrame) -> EffectDraw {
         let progress = min(max(range.share(of: value), 0), 2)
         let period = 2 * Double.pi
         let begin = start.radians.truncatingRemainder(dividingBy: period)
         let end = begin + Double(progress) * period
-        let pixel = Float(context.pixelLength)
+        let pixel = Float(frame.context.pixelLength)
         let resolvedTickWidth = tickWidth ?? pixel
         let (ticks, reach): (UInt32, Float) =
             switch (tickCount, tickLength, resolvedTickWidth) {
             case (0, _, _), (_, 0, _), (_, _, 0): (0, 0)
             default: (UInt32(tickCount), tickLength)
             }
-        let available = max(0, Float(min(size.width, size.height)) * 0.5 - reach - max(pixel, glowRadius))
+        let available = max(0, Float(min(frame.bounds.size.width, frame.bounds.size.height)) * 0.5 - reach - max(pixel, glowRadius))
         let (limit, opacity) = progress > 1 ? (widthLimit.y, overflowTrackOpacity) : (widthLimit.x, 1)
         let stroke = min(width, 2 * available * limit)
         let outer = available - stroke * 0.5
@@ -215,7 +215,7 @@ public struct RadialGaugeEffect: DrawnEffect {
             start_cap: Angle.radians(begin).direction, end_cap: Angle.radians(end).direction, progress: progress, start: Float(begin / period), radius: outer, inner_radius: inner, width: stroke,
             track_opacity: opacity, glow_radius: glowRadius, glow_opacity: glowOpacity, glow_falloff: glowFalloff, tick_length: reach, tick_width: resolvedTickWidth, ticks: ticks,
             colors: UInt32(clamping: ramp.count))
-        return EffectDraw(InlineFunction.gauge, geometry, colors: ([track, tickColor] + ramp).map(context.resolveRGBA))
+        return EffectDraw(InlineFunction.gauge, geometry, colors: ([track, tickColor] + ramp).map(frame.context.resolveRGBA))
     }
 }
 
@@ -232,11 +232,11 @@ public struct ImageComparisonEffect: InlineSurfaceEffect {
         self.ramp = ramp.isEmpty ? [.clear] : ramp
     }
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
+    public func inlinePass(in frame: EffectFrame) -> InlinePass {
         let map = metal_packed_float3x2(rows: (SIMD2(Float(alignment.a), Float(alignment.b)), SIMD2(Float(alignment.c), Float(alignment.d)), SIMD2(Float(alignment.tx), Float(alignment.ty))))
         var record = mode.record(alignment: map, colors: UInt32(ramp.count))
-        record.reach = min(record.reach, UInt32(budget.maxBlurTaps), UInt32(shader_comparison_most_reach))
-        let reach = CGFloat(record.reach) * context.pixelLength
+        record.reach = min(record.reach, UInt32(frame.budget.maxBlurTaps), UInt32(shader_comparison_most_reach))
+        let reach = CGFloat(record.reach) * frame.context.pixelLength
         let shader = Shader(
             function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "image_compare_layer"),
             arguments: [.boundingRect, .data(Data(elements: [record])), .colorArray(EffectDraw.destinationColorProbes + ramp), .image(candidate)])

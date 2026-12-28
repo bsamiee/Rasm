@@ -5,7 +5,7 @@
 #include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/filter.h"
-#include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
@@ -185,9 +185,9 @@ template <typename Record, Blur_pass Pass = Blur_pass::filtered>
     output.write(mask > 0.0F ? load_record<Record>(record, frame.size, copied, drawn) : copied(), gid);
 }
 
-INSTANTIATE_KERNEL("blur_surface_copy", blur_surface, uint);
-INSTANTIATE_KERNEL("blur_surface_field", blur_surface, shader_field_blur);
-INSTANTIATE_KERNEL("blur_surface_backdrop", blur_surface, shader_backdrop_blur);
-INSTANTIATE_KERNEL("blur_surface_directional", blur_surface, shader_directional_blur);
-INSTANTIATE_KERNEL("blur_surface_downsample", blur_surface, shader_blur_stage, Blur_pass::downsample);
-INSTANTIATE_KERNEL("blur_surface_upsample", blur_surface, shader_blur_stage, Blur_pass::upsample);
+INSTANTIATE("blur_surface_copy", kernel, blur_surface, uint);
+INSTANTIATE("blur_surface_field", kernel, blur_surface, shader_field_blur);
+INSTANTIATE("blur_surface_backdrop", kernel, blur_surface, shader_backdrop_blur);
+INSTANTIATE("blur_surface_directional", kernel, blur_surface, shader_directional_blur);
+INSTANTIATE("blur_surface_downsample", kernel, blur_surface, shader_blur_stage, Blur_pass::downsample);
+INSTANTIATE("blur_surface_upsample", kernel, blur_surface, shader_blur_stage, Blur_pass::upsample);

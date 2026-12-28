@@ -22,7 +22,7 @@ typedef struct ROLE(finish, 1.0F) material_shrinkage {
 #ifdef __METAL_VERSION__
 
 #include "constituents.h"
-#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"

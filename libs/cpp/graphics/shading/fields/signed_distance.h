@@ -2,9 +2,9 @@
 
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "gradient_noise.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
+#include "noise.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-public import CoreGraphics
+internal import CoreGraphics
 internal import MemberwiseInit
 public import SwiftUI
 
@@ -15,8 +15,8 @@ public import SwiftUI
     public var origin: Float = 0
     public var indexWidthScale: Float = 1.8
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
-        let pixel = context.pixelLength
+    public func inlinePass(in frame: EffectFrame) -> InlinePass {
+        let pixel = frame.context.pixelLength
         let width = max(lineWidth, 0)
         let function = ShaderFunction(library: EffectLibrary.shaderLibrary, name: "viewport_isolines")
         let shader = Shader(

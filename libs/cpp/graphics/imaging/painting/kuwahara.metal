@@ -2,7 +2,7 @@
 
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"

@@ -7,7 +7,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"

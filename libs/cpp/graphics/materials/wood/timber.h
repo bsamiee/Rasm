@@ -57,9 +57,7 @@ inline auto material_timber::operator()(const Surface_state held) const -> Surfa
     const Dual<2> eased = laid_out && laid.state.edge.value < 0.0F ? rimmed(laid.state).height - held.height : Dual<2>(0.0F);
     const Surface_state board = laid.state.with<&Surface_state::stock, &Surface_state::element>(held.stock, held.element);
     const Surface_location across{face.point.yxz, face.dx.yxz, face.dy.yxz};
-    const float depth = charring.crown > 0.0F ? -metal::log(least_share) * charring.reach : 0.0F;
-    const bool cracked = charring.degree * charring.cracks.aperture > 0.0F;
-    const Fractured crack = cracked ? fractures(material_fractures{.network = charring.cracks, .motion = charring.motion}, across, 1.0F, depth) : Fractured{.edge = INFINITY, .stock = across};
+    const Fractured crack = charring.cracked(across);
     const auto shift = (Wood_cut::coordinates(crack.stock, crack.bend) - Wood_cut::coordinates(across)) * charring.degree;
     const Wood_sample planed = tooling(board, face, key, sawing, wood, eased, {{{shift[1], shift[0], shift[2]}}}, number);
     const Wood_sample burnt = charring.degree > 0.0F ? charred(charring, planed, crack) : planed;

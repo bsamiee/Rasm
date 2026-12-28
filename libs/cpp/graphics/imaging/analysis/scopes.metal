@@ -1,5 +1,4 @@
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
@@ -69,5 +68,5 @@ template <typename Channel>
     output.write(metal::vec<Channel, 4>(uint4(bins[slots.x], bins[slots.y], bins[slots.z], bins[slots.w])), position);
 }
 
-INSTANTIATE_KERNEL("histogram_counts", histogram_counts, float);
-INSTANTIATE_KERNEL("histogram_integer_counts", histogram_counts, uint);
+INSTANTIATE("histogram_counts", kernel, histogram_counts, float);
+INSTANTIATE("histogram_integer_counts", kernel, histogram_counts, uint);

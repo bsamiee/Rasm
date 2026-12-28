@@ -101,7 +101,7 @@ typedef struct material_lay {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
 
 struct Tool_path {
     Strand_guide guide;

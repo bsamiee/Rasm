@@ -3,7 +3,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gradient_noise.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

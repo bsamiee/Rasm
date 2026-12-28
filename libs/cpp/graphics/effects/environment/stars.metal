@@ -1,10 +1,8 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/particles/populations.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/stars.h"
 #include "graphics/shading/textures.h"
@@ -47,8 +45,8 @@
     output.write(float4(spread.read(position).rgb, position.y == 0U && int(position.x) < side / 2 ? brightest() : 0.0F), position);
 }
 
-INSTANTIATE_STAGE("star_cull", object, element_cull, Star_drawing);
-INSTANTIATE_STAGE("star_quads", mesh, element_quads, Star_drawing);
+INSTANTIATE("star_cull", object, element_cull, Star_drawing);
+INSTANTIATE("star_quads", mesh, element_quads, Star_drawing);
 
 [[fragment]] auto star_fragment(const Drawn_element drawn [[stage_in]],
     metal::texture2d<float, metal::access::read> colors [[texture(0)]],

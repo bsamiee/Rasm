@@ -31,7 +31,7 @@ typedef struct ROLE(substance, 0.3F) material_molten {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"

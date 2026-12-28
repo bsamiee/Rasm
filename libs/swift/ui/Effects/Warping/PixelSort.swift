@@ -31,11 +31,11 @@ extension WarpEffect {
             return jitter.isFinite && (spanLength.map { $0.isFinite && $0 > 0 } ?? true) ? record : nil
         }
 
-        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+        public func draw(in frame: EffectFrame) -> EffectDraw {
             let along: SIMD2<Float> = axis == .vertical ? SIMD2(0, 1) : SIMD2(1, 0)
-            return record(pixel: context.pixelLength).map { record in
-                let pixel = Float(context.pixelLength)
-                let extent = axis == .vertical ? Float(size.height) : Float(size.width)
+            return record(pixel: frame.context.pixelLength).map { record in
+                let pixel = Float(frame.context.pixelLength)
+                let extent = axis == .vertical ? Float(frame.bounds.size.height) : Float(frame.bounds.size.width)
                 let span = Float(record.span)
                 let run = min((extent / pixel).rounded(.up), record.span == 0 ? .infinity : span + 2 * (0.5 * span * record.jitter).rounded(.up))
                 let failure: InlinePass.Requirement? = run > Float(shader_pixel_sort_view_run) ? .samplingExtent : nil
@@ -43,42 +43,39 @@ extension WarpEffect {
             } ?? .unchanged
         }
 
-        public func encode(
-            source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) { try encode(source: source, destination: destination, limit: nil, coverage: nil, context: context, budget: budget, session: session, into: &graph) }
+        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            try encode(textures, limit: nil, coverage: nil, in: frame, into: &graph)
+        }
 
         public func encode(
-            source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, limitedBy limit: EffectLimit, coverage: Coverage.Raster?, context: EffectContext, budget: EffectBudget,
-            session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) { try encode(source: source, destination: destination, limit: limit, coverage: coverage, context: context, budget: budget, session: session, into: &graph) }
+            _ textures: EffectTextures, image _: (any MTLTexture)?, limitedBy limit: EffectLimit, coverage: Coverage.Raster?, in frame: EffectFrame, into graph: inout PassGraph
+        ) throws(RenderingError) { try encode(textures, limit: limit, coverage: coverage, in: frame, into: &graph) }
 
-        private func encode(
-            source: any MTLTexture, destination: any MTLTexture, limit: EffectLimit?, coverage: Coverage.Raster?, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
-            into graph: inout PassGraph
-        ) throws(RenderingError) {
-            let output = context.destination.stored(in: destination.pixelFormat)
-            switch (isEnabled(context: context, budget: budget), record(pixel: context.pixelLength)) {
-            case (false, _), (true, nil): try graph.transferEffect(source, into: destination, context: context)
+        private func encode(_ textures: EffectTextures, limit: EffectLimit?, coverage: Coverage.Raster?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
+            let output = frame.context.destination.stored(in: textures.destination.pixelFormat)
+            switch (isEnabled(context: frame.context, budget: frame.budget), record(pixel: frame.context.pixelLength)) {
+            case (false, _), (true, nil): try graph.transferEffect(source, into: textures.destination, context: frame.context)
             case (true, let record?):
-                try destination.requireExtent(of: [source])
-                let mask = try limit.map { limit throws(RenderingError) in try limit.prepare(coverage, over: destination, context: context, session: session, into: &graph) }
+                try textures.destination.requireExtent(of: [source])
+                let mask = try limit.map { limit throws(RenderingError) in try limit.prepare(coverage, over: textures.destination, context: frame.context, session: textures.session, into: &graph) }
                 let (length, count) = axis == .vertical ? (source.height, source.width) : (source.width, source.height)
-                let (places, keys, sorted) = try session.resources(of: Self.self, for: (count, length), in: graph) { allocator throws(RenderingError) in
+                let (places, keys, sorted) = try textures.session.resources(of: Self.self, for: (count, length), in: graph) { allocator throws(RenderingError) in
                     (
                         try allocator.texture(width: length, height: count, pixelFormat: .r32Float, label: "Warp.SortPlaces"),
                         try allocator.texture(width: length, height: count, pixelFormat: .rgba32Float, label: "Warp.SortKeys"),
                         try allocator.texture(width: length, height: count, pixelFormat: .r32Float, label: "Warp.SortedPlaces")
                     )
                 }
-                let frame = shader_effect_frame(context, in: source.pixelFormat, size: 0)
-                let measure = EffectLibrary.pass("pixel_sort_keys", textures: [places, keys, source], buffers: [.value(frame.encoding), .value(record)])
-                let overlaps = [source, mask?.texture].compactMap(\.self).contains { StorageIdentity.overlaps($0, destination) }
-                let target = try overlaps ? graph.effectTexture(like: destination, label: "Warp.SortDestination") : destination
+                let placed = shader_effect_frame(frame.context, in: source.pixelFormat, size: 0)
+                let measure = EffectLibrary.pass("pixel_sort_keys", textures: [places, keys, source], buffers: [.value(placed.encoding), .value(record)])
+                let overlaps = [source, mask?.texture].compactMap(\.self).contains { StorageIdentity.overlaps($0, textures.destination) }
+                let target = try overlaps ? graph.effectTexture(like: textures.destination, label: "Warp.SortDestination") : textures.destination
                 let gather = EffectLibrary.pass(
                     "pixel_sort_gather", textures: [target, source, sorted, mask?.texture],
-                    buffers: [.value(record), .value(frame), .value(output.displayEncoding), .value(mask?.record ?? EffectLimit(least: 1).record(at: context.time))])
+                    buffers: [.value(record), .value(placed), .value(output.displayEncoding), .value(mask?.record ?? EffectLimit(least: 1).record(at: frame.context.time))])
                 try EffectLibrary.encode([measure] + ImageSorting.rows(of: places, by: keys, into: sorted) + [gather], into: &graph, label: "Effects.pixel_sort")
-                try graph.encode(target === destination ? [] : ImagePresentation.copy(target, into: destination))
+                try graph.encode(target === textures.destination ? [] : ImagePresentation.copy(target, into: textures.destination))
             }
         }
     }

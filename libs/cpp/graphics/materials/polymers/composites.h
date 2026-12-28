@@ -16,7 +16,6 @@
 #include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"

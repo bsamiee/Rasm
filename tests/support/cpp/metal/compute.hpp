@@ -197,6 +197,7 @@ struct Render_draw {
     std::vector<Texture_binding> vertex_textures{};
     std::vector<id<MTLAllocation>> indirect_resources{};
     id<MTLDepthStencilState> _Nullable depth_stencil_state{};
+    std::vector<Function_constant> constants{};
 };
 
 struct Render_pass {

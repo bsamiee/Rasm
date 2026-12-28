@@ -1,25 +1,23 @@
 #include "gradients.h"
 
+#include "data/outcomes/traversal.hpp"
 #include "poisson.hpp"
 
 namespace {
 
-using graphics::scheduling::buffer;
+using data::outcomes::each;
 using graphics::scheduling::bytes;
-using graphics::scheduling::each;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
-using graphics::scheduling::Shape;
+using graphics::scheduling::Storing;
 using graphics::scheduling::target_of;
-using graphics::scheduling::texture;
 using graphics::simulation::borrowed;
 using graphics::simulation::flatten_passes;
 using graphics::simulation::hierarchy;
 using graphics::simulation::Level;
 using graphics::simulation::Multigrid;
 using graphics::simulation::reported;
-using graphics::simulation::textures;
 using graphics::simulation::valid;
 using graphics::simulation::within;
 
@@ -34,7 +32,6 @@ constexpr auto padded(std::size_t length) -> std::size_t {
 
 auto solved(const simulation_library& library, const simulation_potential& potential, id<MTLTexture> result) -> std::expected<void, Failure> {
     const auto& problem = potential.problem;
-    const auto device = library.device();
     const MTLSize finest{.width = padded(result.width), .height = padded(result.height), .depth = 1U};
     const auto side = problem.edge == simulation_side_periodic ? simulation_side_periodic : simulation_side_closed;
     const simulation_domain domain{
@@ -42,27 +39,24 @@ auto solved(const simulation_library& library, const simulation_potential& poten
         .lower = {side, side, simulation_side_closed},
         .upper = {side, side, simulation_side_closed}
     };
-    std::vector<Level> levels{};
-    std::array<id<MTLTexture> _Nullable, 4> channels{};
-    const auto level = [&](MTLSize extent) {
-        const Shape whole{.format = MTLPixelFormatR32Float, .extent = extent};
-        return textures(device, std::array{whole, whole, whole, Shape{.format = MTLPixelFormatRGBA16Float, .extent = extent}}).transform([&](const auto& made) {
-            levels.push_back({.cells = extent, .pressure = made[0], .source = made[1], .faces = made[3], .drains = made[2]});
-        });
-    };
-    const auto indices = std::views::indices(static_cast<std::size_t>(problem.channels));
-    const auto other = [&](id<MTLTexture> _Nullable __strong& held) {
-        return texture(device, Shape{.format = MTLPixelFormatR32Float, .extent = finest}).transform([&](id<MTLTexture> made) { held = made; });
-    };
-    id<MTLTexture> _Nullable way{};
-    id<MTLTexture> _Nullable curved{};
     const auto mask = borrowed<>(potential.mask);
     const bool steered = mask != nil;
+    const auto indices = std::views::indices(static_cast<std::size_t>(problem.channels));
+    Storing storing{.device = library.device()};
+    const auto plane = [&](MTLSize extent, MTLPixelFormat format = MTLPixelFormatR32Float) { return storing.image({.format = format, .extent = extent}); };
+    std::vector<Level> levels{};
+    std::ranges::for_each(hierarchy(finest),
+        [&](MTLSize extent) { levels.push_back({.cells = extent, .pressure = plane(extent), .source = plane(extent), .faces = plane(extent, MTLPixelFormatRGBA16Float), .drains = plane(extent)}); });
+    std::array<id<MTLTexture> _Nullable, 4> channels{};
+    std::ranges::for_each(indices, [&](std::size_t at) { channels[at] = plane(finest); });
+    const id<MTLTexture> _Nullable way = steered ? plane(finest) : nil;
+    const id<MTLTexture> _Nullable curved = steered ? plane(finest) : nil;
+    const auto sums = storing.room<float>(pressure_sums);
     const auto stated = [&](std::size_t at) {
         return bytes(
             potential_step{.problem = problem, .width = static_cast<std::uint32_t>(result.width), .height = static_cast<std::uint32_t>(result.height), .channel = static_cast<std::uint32_t>(at)});
     };
-    const auto solve = [&](id<MTLBuffer> sums) {
+    const auto solve = [&] {
         auto schedule = library.schedule();
         const auto channel = [&](std::size_t at) {
             auto& finer = levels.front();
@@ -104,11 +98,7 @@ auto solved(const simulation_library& library, const simulation_potential& poten
         };
         return schedule.finish([&] { return each(indices, channel).and_then([&] { return schedule.run(compose); }); });
     };
-    return each(hierarchy(finest), level)
-        .and_then([&] { return each(indices, [&](std::size_t at) { return other(channels[at]); }); })
-        .and_then([&] { return steered ? other(way).and_then([&] { return other(curved); }) : std::expected<void, Failure>{}; })
-        .and_then([&] { return buffer(device, pressure_sums * sizeof(float)); })
-        .and_then(solve);
+    return std::move(storing.outcome).and_then(solve);
 }
 
 }

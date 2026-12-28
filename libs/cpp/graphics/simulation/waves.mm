@@ -1,27 +1,27 @@
 #include "waves.h"
 
+#include "data/outcomes/traversal.hpp"
 #include "domain.hpp"
 
+using data::outcomes::each;
 using graphics::scheduling::bytes;
-using graphics::scheduling::each;
-using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
+using graphics::scheduling::Storing;
 using graphics::scheduling::target_of;
 using graphics::scheduling::viewed;
+using graphics::simulation::allocatable;
 using graphics::simulation::along;
 using graphics::simulation::borrowed;
 using graphics::simulation::bounded;
 using graphics::simulation::cleared;
 using graphics::simulation::dimensions;
 using graphics::simulation::extent;
-using graphics::simulation::furnished;
 using graphics::simulation::reported;
 using graphics::simulation::resolved;
 using graphics::simulation::Shapes;
 using graphics::simulation::shapes;
 using graphics::simulation::valid;
 using graphics::simulation::volume;
-using graphics::simulation::volumes;
 using graphics::simulation::walled;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,15 +41,18 @@ struct simulation_waves {
 
 auto simulation_waves_create(simulation_library* library, const simulation_domain* domain, float cell, simulation_waves** waves, const simulation_error** error) noexcept -> simulation_status {
     return reported(target_of(error), [&] {
-        return valid({bounded(*domain), {.holds = cell > 0.0F, .reason = "a cell is above zero"}}).and_then([&] {
-            const auto cells = resolved(*domain, cell);
-            const auto state = volume(MTLPixelFormatRG32Float, cells);
-            const auto carried = volume(MTLPixelFormatRGBA16Float, cells);
-            return volumes(library->device(), std::array{state, state, carried, carried}).transform([&](const auto& made) {
-                *waves = std::make_unique<simulation_waves>(
-                    simulation_waves{.library = *library, .domain = *domain, .state = made[0], .drafts = {made[1], nil}, .surface = made[2], .surface_draft = made[3]})
-                             .release();
+        return valid({bounded(*domain), {.holds = cell > 0.0F, .reason = "a cell is above zero"}}).and_then([&] { return allocatable(resolved(*domain, cell)); }).and_then([&](MTLSize cells) {
+            Storing storing{.device = library->device()};
+            const auto made = [&](MTLPixelFormat format) { return storing.image(volume(format, cells)); };
+            auto created = std::make_unique<simulation_waves>(simulation_waves{
+                .library = *library,
+                .domain = *domain,
+                .state = made(MTLPixelFormatRG32Float),
+                .drafts = {made(MTLPixelFormatRG32Float), nil},
+                .surface = made(MTLPixelFormatRGBA16Float),
+                .surface_draft = made(MTLPixelFormatRGBA16Float)
             });
+            return std::move(storing.outcome).transform([&] { *waves = created.release(); });
         });
     });
 }
@@ -84,8 +87,7 @@ auto simulation_waves_advance(simulation_waves* waves,
             const auto after = [&](std::size_t taken) { return taken == 0U ? state : drafts[(taken - 1U) % drafts.size()]; };
             return schedule
                 .finish([&] {
-                    return (blank ? schedule.run(cleared(state)) : std::expected<void, Failure>{})
-                        .and_then([&] { return standing.count > 0U ? schedule.run(walled(domain, standing, faces, nil)) : std::expected<void, Failure>{}; })
+                    return schedule.run(std::array{cleared(blank ? state : nil), walled(domain, standing, open, nil)})
                         .and_then([&] {
                             return each(
                                 std::views::indices(steps), [&](std::size_t taken) { return run("wave_equation", {after(taken + 1U), after(taken), open, borrowed<>(forcing), borrowed<>(depth)}); });
@@ -102,9 +104,10 @@ auto simulation_waves_advance(simulation_waves* waves,
         return valid({{.holds = divisible, .reason = std::format("waves run forward in time, in at most {} steps of {} cells an interval", most_steps, stable)}})
             .and_then([&] { return shapes(viewed(obstacles, obstacle_count)); })
             .and_then([&](const Shapes& standing) {
-                return furnished(library.device(), drafts[1], crossed > 1.0, volume(state.pixelFormat, cells))
-                    .and_then([&] { return furnished(library.device(), faces, standing.count > 0U, volume(surface.pixelFormat, cells)); })
-                    .and_then([&] { return advanced(standing); });
+                Storing storing{.device = library.device()};
+                drafts[1] = drafts[1] == nil && crossed > 1.0 ? storing.image(volume(state.pixelFormat, cells)) : drafts[1];
+                faces = faces == nil && standing.count > 0U ? storing.image(volume(surface.pixelFormat, cells)) : faces;
+                return std::move(storing.outcome).and_then([&] { return advanced(standing); });
             });
     });
 }

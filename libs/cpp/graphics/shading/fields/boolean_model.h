@@ -3,11 +3,11 @@
 #ifdef __METAL_VERSION__
 #include "discs.h"
 #include "gathering.h"
-#include "gradient_noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/surfaces/location.h"
+#include "noise.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

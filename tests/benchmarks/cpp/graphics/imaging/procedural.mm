@@ -26,7 +26,8 @@
 extern "C" {
 #include "graphics/imaging/analysis/sorting.h"
 #include "graphics/imaging/procedural/atmosphere.h"
-#include "graphics/imaging/procedural/cells.h"
+#include "graphics/imaging/painting/glyphs.h"
+#include "graphics/imaging/painting/mosaics.h"
 #include "graphics/imaging/procedural/clouds.h"
 #include "graphics/imaging/procedural/particles.h"
 #include "graphics/imaging/procedural/patterns.h"

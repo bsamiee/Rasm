@@ -153,7 +153,6 @@ typedef struct ROLE(substance, 1.0F) material_banded_stone {
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"

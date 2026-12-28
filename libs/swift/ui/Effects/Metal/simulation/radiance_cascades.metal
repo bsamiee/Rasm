@@ -4,6 +4,7 @@
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/iteration.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -5,9 +5,9 @@
 #include "strokes.h"
 #ifdef __METAL_VERSION__
 #include "discs.h"
-#include "gradient_noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "lines.h"
+#include "noise.h"
 #include "signed_distance.h"
 #endif
 

@@ -80,18 +80,6 @@ typedef struct shader_draft_lines {
     float fade_depth;
 } shader_draft_lines;
 
-typedef struct shader_section_cut {
-    metal_depth_view camera;
-    viewport_plane plane;
-    simd_float4 color;
-    simd_float4 ink;
-    float bias MEANING("Distance a surface may lie in front of the cut and still be filled");
-    float spacing MEANING("Distance between hatch lines, 0 for none");
-    float angle;
-    float hatch_width;
-    uint32_t border MEANING("Pixels of outline around the cut");
-} shader_section_cut;
-
 typedef struct shader_xray {
     metal_depth_view camera;
     float density;
@@ -239,7 +227,6 @@ static_assert(sizeof(shader_splat) == 52U && alignof(shader_splat) == 4U);
 static_assert(sizeof(shader_splat_projection) == 48U && alignof(shader_splat_projection) == 16U);
 static_assert(sizeof(shader_draft_stroke) == 64U && alignof(shader_draft_stroke) == 16U);
 static_assert(sizeof(shader_draft_lines) == 352U && alignof(shader_draft_lines) == 16U);
-static_assert(sizeof(shader_section_cut) == 288U && alignof(shader_section_cut) == 16U);
 static_assert(sizeof(shader_xray) == 200U && alignof(shader_xray) == 4U);
 static_assert(sizeof(shader_glass_layers) == 208U && alignof(shader_glass_layers) == 16U);
 static_assert(sizeof(shader_splat_view) == 224U && alignof(shader_splat_view) == 16U);

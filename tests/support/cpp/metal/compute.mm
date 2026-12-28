@@ -74,6 +74,7 @@ struct Render_program {
 
     std::string vertex;
     std::string fragment;
+    std::vector<Function_constant> constants;
     std::vector<Attachment> targets;
 
     auto operator<=>(const Render_program&) const = default;
@@ -479,7 +480,9 @@ auto program_of(const Render_draw& draw, std::span<const MTLPixelFormat> color_f
     auto targets = std::views::indices(color_formats.size()) | std::views::transform([&](std::size_t index) {
         return Render_program::Attachment{.format = color_formats[index], .color = index < draw.targets.size() ? draw.targets[index] : Color_target{}};
     });
-    return Render_program{.vertex = draw.vertex_entry, .fragment = draw.fragment_entry, .targets = targets | std::ranges::to<std::vector>()};
+    Render_program program{.vertex = draw.vertex_entry, .fragment = draw.fragment_entry, .constants = draw.constants, .targets = targets | std::ranges::to<std::vector>()};
+    std::ranges::stable_sort(program.constants, {}, &Function_constant::index);
+    return program;
 }
 
 auto stitching_graph(const Stitched_graph& stitched) -> MTLFunctionStitchingGraph* _Nonnull {
@@ -545,8 +548,8 @@ auto make_descriptor(id<MTLLibrary> _Nonnull library, const Compute_program& pro
 }
 
 auto make_descriptor(id<MTLLibrary> _Nonnull library, const Render_program& program) -> std::expected<MTL4RenderPipelineDescriptor*, Compute_error> {
-    return library_function(library, program.vertex).and_then([&](MTL4FunctionDescriptor* _Nonnull vertex) {
-        return library_function(library, program.fragment).transform([&](MTL4FunctionDescriptor* _Nonnull fragment) {
+    return library_function(library, program.vertex, program.constants).and_then([&](MTL4FunctionDescriptor* _Nonnull vertex) {
+        return library_function(library, program.fragment, program.constants).transform([&](MTL4FunctionDescriptor* _Nonnull fragment) {
             MTL4RenderPipelineDescriptor* const descriptor = [MTL4RenderPipelineDescriptor new];
             descriptor.options = reflected();
             descriptor.vertexFunctionDescriptor = vertex;

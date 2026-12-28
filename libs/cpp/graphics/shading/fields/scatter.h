@@ -7,10 +7,10 @@
 #include "graphics/shading/varying.h"
 #ifdef __METAL_VERSION__
 #include "discs.h"
-#include "gradient_noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
+#include "noise.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

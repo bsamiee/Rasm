@@ -5,7 +5,6 @@
 #include "grading.h"
 #include "graphics/imaging/print/spot_colors.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -29,7 +28,7 @@ template <auto& Applied>
     [[stitchable]] auto name(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 { \
         return run<name##_applied>(color, shading::sample_position(position), step); \
     }
-#define INSTANTIATE_TONE_CURVE(name, parameters) INSTANTIATE_STITCHABLE(#name, color_step, tone_curve_applied<name##_shown, name##_restored, parameters>)
+#define INSTANTIATE_TONE_CURVE(name, parameters) INSTANTIATE(#name, stitchable, color_step, tone_curve_applied<name##_shown, name##_restored, parameters>)
 
 STEP(cube)
 STEP(channel_curve)

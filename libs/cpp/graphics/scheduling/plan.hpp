@@ -172,6 +172,7 @@ public:
         steps_.push_back(
             {.pass = pass,
                 .linked = {std::from_range, listed(pass.linked, pass.linked_count)},
+                .chain = pass.chain != nullptr ? std::optional{Chained{*pass.chain}} : std::nullopt,
                 .constants = {std::from_range, listed(pass.constants, pass.constant_count)},
                 .arguments = std::move(arguments),
                 .records = reads.records | std::views::filter(is_stated) | std::ranges::to<std::vector>(),
@@ -204,9 +205,18 @@ private:
             : draw{stated}, targets{std::from_range, listed(stated.targets, stated.target_count)}, depth{std::from_range, listed(stated.depth, 1UZ)} {}
     };
 
+    struct Chained {
+        scheduling_chain chain;
+        std::vector<const char*> steps;
+
+        explicit Chained(const scheduling_chain& stated)
+            : chain{stated}, steps{std::from_range, listed(stated.steps, stated.step_count)} {}
+    };
+
     struct Step {
         scheduling_pass pass;
         std::vector<const char*> linked;
+        std::optional<Chained> chain;
         std::vector<scheduling_constant> constants;
         std::vector<scheduling_argument> arguments;
         std::vector<Record> records;
@@ -360,7 +370,13 @@ private:
             draw.depth = targets(drawn.depth);
             return arena.store(std::array{draw});
         };
+        const auto chained = [&](const Chained& stitched) {
+            auto chain = stitched.chain;
+            chain.steps = arena.store(stitched.steps);
+            return arena.store(std::array{chain});
+        };
         pass.linked = arena.store(step.linked);
+        pass.chain = step.chain ? chained(*step.chain) : nullptr;
         pass.constants = arena.store(step.constants);
         pass.arguments = arena.store(arguments);
         pass.argument_count = arguments.size();
@@ -398,6 +414,11 @@ private:
             held.add(std::string_view{pass.function}).add(pass.counted_offset).add(std::as_bytes(std::span{numbers}));
             held.add(std::as_bytes(std::span{step.constants})).add(std::as_bytes(std::span{step.arguments}));
             std::ranges::for_each(step.linked, [&](const char* function) { held.add(std::string_view{function}); });
+            std::ranges::for_each(step.chain ? std::vector{*step.chain} : std::vector<Chained>{}, [&](const Chained& stitched) {
+                held.add(std::string_view{stitched.chain.name}).add(std::string_view{stitched.chain.advance != nullptr ? stitched.chain.advance : ""}).add(std::uint64_t{stitched.chain.inputs});
+                held.add(std::uint64_t{stitched.steps.size()});
+                std::ranges::for_each(stitched.steps, [&](const char* function) { held.add(std::string_view{function}); });
+            });
             std::ranges::for_each(with_records ? step.records : std::vector<Record>{}, [&](const Record& record) { held.add(std::span{std::as_const(record.bytes)}); });
             std::ranges::for_each(step.draw ? std::vector{*step.draw} : std::vector<Drawn>{}, [&](const Drawn& drawn) {
                 held.add(std::string_view{drawn.draw.vertex}).add(std::string_view{drawn.draw.object != nullptr ? drawn.draw.object : ""});
@@ -438,8 +459,9 @@ constexpr auto halved(scheduling_resource content) -> scheduling_resource {
 
 // --- [REFUSALS]
 
-inline auto within(const char* control, double value, double least, double most) -> std::expected<void, scheduling_refusal> {
-    return value >= least && value <= most ? std::expected<void, scheduling_refusal>{} : std::unexpected{scheduling_refusal{.control = control, .value = value, .least = least, .most = most}};
+inline auto within(const char* control, double value, double least, double most, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
+    return value >= least && value <= most ? std::expected<void, scheduling_refusal>{}
+                                           : std::unexpected{scheduling_refusal{.control = control, .value = value, .least = least, .most = most, .row = row}};
 }
 
 template <std::invocable Operation>

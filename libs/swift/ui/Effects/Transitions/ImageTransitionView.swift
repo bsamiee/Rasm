@@ -22,10 +22,9 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
 
         public func progress(at timestamp: TimeInterval) -> Double { min(1, startProgress + max(0, timestamp - startedAt) / interval) }
 
-        fileprivate func layer(at progress: Double, in size: CGSize, to destination: Image?, separation: CGFloat, context: EffectContext, budget: EffectBudget) -> InlinePass {
+        fileprivate func layer(at progress: Double, in frame: EffectFrame, to destination: Image?, separation: CGFloat) -> InlinePass {
             let phase = reversed ? 1 - progress : progress
-            return transition.layer(
-                at: CGFloat(phase), in: size, to: destination, separation: reversed ? -separation : separation, context: context.withTime(phase * interval), budget: budget)
+            return transition.layer(at: CGFloat(phase), in: frame.with(context: frame.context.withTime(phase * interval)), to: destination, separation: reversed ? -separation : separation)
         }
     }
 
@@ -56,9 +55,7 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
             presentedSource = source
             active = nil
         case nil where key == presentedKey: presentedSource = source
-        case nil:
-            active = Active(
-                fromKey: presentedKey, fromSource: presentedSource, toKey: key, toSource: source, transition: transition, startedAt: timestamp, interval: duration, startProgress: 0)
+        case nil: active = Active(fromKey: presentedKey, fromSource: presentedSource, toKey: key, toSource: source, transition: transition, startedAt: timestamp, interval: duration, startProgress: 0)
         case let flight? where key == flight.toKey: active?.toSource = source
         case let flight? where key == flight.fromKey:
             presentedKey = flight.toKey
@@ -120,9 +117,9 @@ public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Co
 
     public var body: some View {
         let destination = state.active.flatMap { flight in destinationImage?(flight.reversed ? flight.fromSource : flight.toSource) }
-        ImageCrossing(state: state, destination: destination, content: content) { state.settle(at: CACurrentMediaTime()) }
-            .environment(\.surfaceEffectColors, (state.active?.transition ?? transition).authoredColors)
-            .onChange(of: input, initial: true) { present() }.onChange(of: policy.motion.permitsCrossfade) { present() }
+        ImageCrossing(state: state, destination: destination, content: content) { state.settle(at: CACurrentMediaTime()) }.environment(
+            \.surfaceEffectColors, (state.active?.transition ?? transition).authoredColors
+        ).onChange(of: input, initial: true) { present() }.onChange(of: policy.motion.permitsCrossfade) { present() }
     }
 
     private func present() {
@@ -160,7 +157,7 @@ private struct ImageCrossing<Key: Hashable & Sendable, Source: Sendable, Page: V
             let step = spatial != nil && !pictured ? (size.height / context.pixelLength).rounded(.up) * context.pixelLength : 0
             TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !runs)) { _ in
                 let progress = flight?.progress(at: CACurrentMediaTime()) ?? 0
-                let pass = spatial?.layer(at: progress, in: size, to: destination, separation: step, context: context, budget: budget)
+                let pass = spatial?.layer(at: progress, in: EffectFrame(size: size, context: context, budget: budget), to: destination, separation: step)
                 let opacity: (from: Double, to: Double) =
                     switch (spatial, destination) {
                     case (nil, _): (1 - progress, progress)
@@ -171,13 +168,13 @@ private struct ImageCrossing<Key: Hashable & Sendable, Source: Sendable, Page: V
                     ForEach(pages, id: \.key) { item in
                         let current = item.key == visible
                         let source = item.key == first.key
-                        Color.clear.frame(width: size.width, height: size.height).overlay { item.page }.clipped().compositingGroup()
-                            .opacity(source ? opacity.from : opacity.to).offset(y: current ? 0 : step).blendMode(pass == nil && !source ? .plusLighter : .normal)
-                            .allowsHitTesting(current).accessibilityHidden(!current).transition(.identity)
+                        Color.clear.frame(width: size.width, height: size.height).overlay { item.page }.clipped().compositingGroup().opacity(source ? opacity.from : opacity.to).offset(
+                            y: current ? 0 : step
+                        ).blendMode(pass == nil && !source ? .plusLighter : .normal).allowsHitTesting(current).accessibilityHidden(!current).transition(.identity)
                     }
-                }.frame(height: size.height + step, alignment: .top).compositingGroup().visualEffect { view, _ in
-                    view.applying(pass ?? .disabled, isEnabled: pass != nil)
-                }.frame(height: size.height, alignment: .top).onChange(of: progress >= 1, initial: true) { settle() }
+                }.frame(height: size.height + step, alignment: .top).compositingGroup().visualEffect { view, _ in view.applying(pass ?? .disabled, isEnabled: pass != nil) }.frame(
+                    height: size.height, alignment: .top
+                ).onChange(of: progress >= 1, initial: true) { settle() }
             }
         }.clipped()
     }
@@ -209,7 +206,7 @@ private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
             case (false, _, _): 1 - absence
             }
         return content.compositingGroup().opacity(opacity).visualEffect { [transition, context] view, proxy in
-            let pass = enabled ? transition.layer(at: CGFloat(progress), in: proxy.size, share: share, context: context, budget: budget) : .disabled
+            let pass = enabled ? transition.layer(at: CGFloat(progress), in: EffectFrame(size: proxy.size, context: context, budget: budget), share: share) : .disabled
             return view.applying(pass, isEnabled: enabled)
         }
     }
