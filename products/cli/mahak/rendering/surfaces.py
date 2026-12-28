@@ -275,14 +275,15 @@ def coded(light: Plane, /) -> NDArray[numpy.uint8]:
 
 
 def voids(maps: MaterialMaps, limits: tuple[Mapping[str, Plane], ...], /) -> Iterator[str]:
-    """Names what makes a surface void: values past the limits of their listing, black all over, or one flat color without relief."""
-    reflectance, ranges = float(maps["color"][..., :3].mean()), {name: (numpy.min([held[name][0] for held in limits], 0), numpy.max([held[name][1] for held in limits], 0)) for name in limits[0]}
+    """Names impossible readings and a surface that neither returns nor passes nor gives off any light."""
+    ranges = {name: (numpy.min([held[name][0] for held in limits], 0), numpy.max([held[name][1] for held in limits], 0)) for name in limits[0]}
     for name, (lows, highs) in ranges.items():
         held, low, high = maps.listing.channels[name], float(lows.min()), float(highs.max())
         least, most = -math.inf if held.least is None else held.least, math.inf if held.most is None else held.most
-        if not least - 1e-5 <= low <= high <= most + 1e-5:
+        if not (math.isfinite(low) and math.isfinite(high) and least - 1e-5 <= low <= high <= most + 1e-5):
             yield f"{name} runs from {low:.4g} to {high:.4g}, outside {least:g} to {most:g}"
-    if reflectance < 0.004 and not any(ranges[name][1][3] > 0.0 for name in ("transmission_color", "subsurface_color")):
-        yield f"black, with a mean reflectance of {reflectance:.4f}"
-    if all(numpy.array_equal(*ranges[name]) for name in ranges.keys() & {"base_color", "conductor", "height", "coat_height"}):
-        yield "flat, one color without relief"
+    least_color, most_color = ranges["color"]
+    lobes = {"transmission_color", "subsurface_color", "specular_color", "coat_color", "fuzz_color", "emission_color"}
+    shines = any(peak[3] > 0.0 and peak[:3].any() for name, (_, peak) in ranges.items() if name in lobes)
+    if least_color[3] == 1.0 and not most_color[:3].any() and not shines:
+        yield "returns, passes and emits no light"
