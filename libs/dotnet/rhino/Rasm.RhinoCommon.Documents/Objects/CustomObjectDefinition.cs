@@ -45,7 +45,7 @@ public sealed class CustomObjectDefinition<T>(
     private sealed record CopyTransform(uint Serial, Guid Id, FrozenDictionary<Guid, Guid> Owners);
 
     private sealed record CopyTurn(Option<CopyTransform> Transform, Set<uint> Copies, Set<uint> Deleted) {
-        public bool IsIdle => Copies.IsEmpty && Deleted.IsEmpty;
+        internal bool IsIdle => Copies.IsEmpty && Deleted.IsEmpty;
     }
 
     private sealed record Lineage(Guid Family, Transform Movement, Option<Guid[]> Copies);
@@ -65,8 +65,6 @@ public sealed class CustomObjectDefinition<T>(
     private readonly ConditionalWeakTable<RhinoObject, CachedState> _cache = [];
     private readonly object _copies = new();
     private readonly Atom<(uint Document, Seq<Guid> Roots)> _copiedGroups = Atom((0u, Seq<Guid>()));
-
-    private LocalText.Speech Words => field ??= LocalText.For(Shell.Method.Module.Assembly);
 
     public DictionaryCodec<T> Codec { get; } = codec;
 
@@ -91,6 +89,8 @@ public sealed class CustomObjectDefinition<T>(
     public Option<Func<RhinoObject, RhinoDoc, IO<Unit>>> Deleted { get; init; }
 
     public Option<Func<RhinoObject, IO<Unit>>> SelectionChanged { get; init; }
+
+    private LocalText.Speech Words => field ??= LocalText.For(Shell.Method.Module.Assembly);
 
     // --- [READS]
 
@@ -337,12 +337,15 @@ public sealed class CustomObjectDefinition<T>(
 
     // --- [DOCUMENTS]
 
+    private IO<TResult> Commit<TResult>(RhinoDoc doc, IO<TResult> edit)
+        => IO.lift(() => Named(plural: false)).OnMainThread.Bind(name => Commits.Commit(doc, name, edit, new Redraw.Silent()));
+
     public IO<Guid> Add(RhinoDoc doc, T state, Option<ObjectAttributes> attributes = default, Option<HistoryRecord> history = default)
-        => Commits.Commit(doc, Named(plural: false),
+        => Commit(doc,
             (from made in Scopes.Captured(Constructed(doc, state), static rows => rows.Map(static row => row.Made))
              from owner in Place(doc, made[0], attributes, history)
              from parts in Grouped(doc, owner, made.Tail)
-             select owner).Bracket(), new Redraw.Silent());
+             select owner).Bracket());
 
     private IO<Guid> Place(RhinoDoc doc, (ObjectPart Part, RhinoObject Made) row, Option<ObjectAttributes> attributes, Option<HistoryRecord> history = default) {
         HistoryRecord? record = history.ValueUnsafe();
@@ -383,11 +386,11 @@ public sealed class CustomObjectDefinition<T>(
             select intact;
 
     public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change)
-        => Commits.Commit(doc, Named(plural: false),
+        => Commit(doc,
             (from held in IO.lift(() => State(owner))
              from write in Staged(doc, owner, held, change)
              from written in write.IfNone(unitIO)
-             select written).Bracket(), new Redraw.Silent());
+             select written).Bracket());
 
     private IO<Option<IO<Unit>>> Staged(RhinoDoc doc, RhinoObject owner, T prior, Func<T, Fin<T>> change)
         => IO.lift(() => change(prior)).Bind(next => EqualityComparer<T>.Default.Equals(prior, next)
