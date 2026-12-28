@@ -36,7 +36,7 @@ internal import Synchronization
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let grout = EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(grout), to: frame.context.working(for: source))
-        let work = imaging_mosaic(piece: SIMD2(repeating: frame.share(of: .points(Double(frame.cell(block))))), setting: setting(grout: grout, in: frame))
+        let work = imaging_mosaic(size: frame.share(of: .points(Double(frame.cell(block)))), setting: setting(grout: grout, in: frame))
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, into: output))]
         }
@@ -87,7 +87,7 @@ internal import Synchronization
         let inks = colors(in: frame.context).map { color in EffectContext.convertLinearDisplayP3(color, to: working) }
         let page = imaging_glyph_page(
             text: inks[0], paper: inks[1], luminance: .init(working.gamut.luminanceWeights), coloring: foregroundTint == nil ? .glyph_coloring_code_input : .glyph_coloring_code_text,
-            cell: SIMD2(repeating: frame.share(of: .points(Double(frame.cell(cell))))), areas: 1, shaping: 0, evenness: 1, follow: follow)
+            size: frame.share(of: .points(Double(frame.cell(cell)))), areas: 1, shaping: 0, evenness: 1, follow: follow)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(page.plan(of: input, setting: glyphs.width / glyphs.height, from: glyphs, side: glyphs.height, into: output))]
         }
