@@ -1176,11 +1176,12 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     };
     const Dual<2> beyond = max(bare.value > 0.0F && filling.fade > 0.0F && found.edge.value < filling.fade ? fading() : 0.0F, shown);
     const auto laminated = [&] {
-        const auto along = found.stock.coordinates() * thinning;
-        const auto at = Dual_vector<3, 2>{{{found.edge, along[0], along[1]}}} * (1.0F / filling.band);
-        const Dual<2> pixel = blur / filling.band;
-        const Wander bands = wander<5U>(at.value(), grouping, brownian, 1.0F, pixel.value, branch(set.network.seed ^ found.name, laminae));
-        return Dual_vector<3, 2>::made([&](const int lane) { return composed<3>(bands.relief(lane + 1), at) + pixel.mapped(0.0F, bands.blur_rate[lane + 1]); });
+        constexpr float contrast = 0.56F;
+        const float drawn_out = thinning / filling.band;
+        const auto along = found.stock.coordinates() * drawn_out;
+        const auto side = [&](const int axis) { return float3(0.0F, found.stock.sides[axis].xy * drawn_out); };
+        const auto at = Surface_location::of(Dual_vector<3, 2>{{{found.edge * (1.0F / filling.band), along[0], along[1]}}}, metal::float2x3(side(0), side(1)));
+        return Dual_vector<3, 2>::made([&](const int lane) { return rough<5U>(at, grouping, brownian, branch(branch(set.network.seed ^ found.name, laminae), uint(lane))) * contrast; });
     };
     const bool banded = filling.band > 0.0F && (filling.banding > 0.0F || filling.feathering > 0.0F || filling.core_share > 0.0F);
     const auto layered = banded && (near || beyond.value > least_share) ? laminated() : Dual_vector<3, 2>{};
