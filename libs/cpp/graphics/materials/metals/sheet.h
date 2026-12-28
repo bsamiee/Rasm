@@ -414,7 +414,7 @@ inline auto material_stamping::operator()(const Surface_state held) const -> Sur
             return outside.value < before.outside.value ? Stamped{outside, branch(words.x, uint(bar))} : before;
         });
         const Section_sample rim = section(nearest.outside, gauge);
-        const float visible = noise_visibility(2.0F * held.stock.footprint() / metal::min(step.x, step.y));
+        const float visible = frequency_clamp(2.0F * held.stock.footprint() / metal::min(step.x, step.y));
         const Dual<2> pressed = rim.height * visible;
 
         const auto trodden = [&] { return (gauge - saturate(undulating(run.guide, traffic, 1.0F, branch(seed, 1U)) * (0.5F / noise_deviation) + 0.5F) * worn) * visible; };
@@ -448,7 +448,7 @@ inline auto material_mesh::operator()(const Surface_state held) const -> Surface
     };
 
     const auto spaced = [&](const uint system) { return directions[system].gauge > 0.0F ? directions[system].pitch : INFINITY; };
-    const float visible = noise_visibility(2.0F * held.stock.footprint() / metal::min(spaced(0U), spaced(1U)));
+    const float visible = frequency_clamp(2.0F * held.stock.footprint() / metal::min(spaced(0U), spaced(1U)));
     const auto strand = [&](const uint index) {
         const uint system = index / neighbors;
         const material_mesh_direction way = directions[system];

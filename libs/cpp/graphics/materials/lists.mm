@@ -17,7 +17,7 @@ auto linked(id<MTLDevice> device, std::span<const std::span<const std::byte>> bl
     constexpr auto alignment = 16UZ;
     std::vector<std::size_t> places(blocks.size() + 1U);
     std::transform_inclusive_scan(
-        blocks.begin(), blocks.end(), places.begin() + 1, std::plus{}, [](std::span<const std::byte> block) static { return (block.size() + alignment - 1U) / alignment * alignment; });
+        blocks.begin(), blocks.end(), places.begin() + 1, std::plus{}, [](std::span<const std::byte> block) static { return scheduling::aligned(block.size(), alignment); }, 0UZ);
     return scheduling::buffer(device, places.back(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
 #pragma clang unsafe_buffer_usage begin
         const std::span contents{static_cast<std::byte*>(made.contents), places.back()};

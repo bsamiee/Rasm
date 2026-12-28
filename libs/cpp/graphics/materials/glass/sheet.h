@@ -158,7 +158,7 @@ inline auto material_glass_roller::operator()(const Surface_location at) const -
             const float radius = fillet / pitch.x;
             const Dual<2> inset = 0.5F - abs(across - metal::rint(across.value));
             const Dual<2> crest = joined(inset, radius) * (4.0F * (metal::length(float2(0.5F, radius)) + radius));
-            const float seen = noise_visibility(metal::length(across.slope));
+            const float seen = frequency_clamp(metal::length(across.slope));
             return (crest * (2.0F - crest) * seen + 2.0F / 3.0F * (1.0F - seen)) * depth + hidden(across, 16.0F / 3.0F * depth * depth, seen);
         };
         const auto hammered = [&] {
@@ -232,7 +232,7 @@ inline auto material_glass_coating::operator()(const Surface_state held) const -
             return min(nearest, length(beside - pitch.x * metal::rint(beside.value / pitch.x), down - pitch.y * (row + 0.5F)));
         });
         const Dual<2> mean = saturate(squared(breadth) * (M_PI_4_F / (pitch.x * pitch.y)));
-        return breadth.value > 0.0F ? mix(mean, coverage(center - breadth * 0.5F), noise_visibility(held.site.footprint() / metal::min(pitch.x, pitch.y))) : Dual<2>();
+        return breadth.value > 0.0F ? mix(mean, coverage(center - breadth * 0.5F), frequency_clamp(held.site.footprint() / metal::min(pitch.x, pitch.y))) : Dual<2>();
     };
     const auto laid = [&] {
         const Dual<2> printed = pitch.x > 0.0F && pitch.y > 0.0F ? dotted() : Dual<2>(1.0F);

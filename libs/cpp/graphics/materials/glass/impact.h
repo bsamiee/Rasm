@@ -79,7 +79,7 @@ inline auto material_impact::struck_at(const Surface_state held, const Surface_l
     const float3 white(1.0F);
     const auto line = [&](const Dual<2> away, const float gap) {
         const Dual<2> mean = metal::min(safe_div(opening, gap), 1.0F);
-        return opening > 0.0F && metal::isfinite(away.value) ? mix(mean, band_coverage(away, 0.5F * opening), gap > 0.0F ? noise_visibility(pixel / gap) : 0.0F) : Dual<2>();
+        return opening > 0.0F && metal::isfinite(away.value) ? mix(mean, band_coverage(away, 0.5F * opening), gap > 0.0F ? frequency_clamp(pixel / gap) : 0.0F) : Dual<2>();
     };
     const auto united = [](const Dual<2> a, const Dual<2> b) { return a + b - a * b; };
     const auto broken_face = [&](const Embedded_body over, const float inside, const float angle, const float along, const float top, const uint name) {
@@ -133,7 +133,7 @@ inline auto material_impact::struck_at(const Surface_state held, const Surface_l
             const float2 slope = tilt * normal_quantile(draw.xy);
             const auto faces = [&](const Embedded_body over) { return broken_face(over, wall.value, lean * normal_quantile(draw.z), at.point.x + at.point.y, top, die.identity()); };
             const Dual<2> rise(-size * metal::dot(die.first.from, slope), at.differential(float3(slope, 0.0F)));
-            return laid(united(bounded, line(wall, 0.5F * size)), rise * noise_visibility(pixel / size), die.identity(), faces);
+            return laid(united(bounded, line(wall, 0.5F * size)), rise * frequency_clamp(pixel / size), die.identity(), faces);
         };
         return fragments > 0.0F && star.level.value > bound ? dice() : blow.radials > 0U ? shards() : before;
     };

@@ -75,7 +75,7 @@ inline auto material_perforation::operator()(const Surface_state held) const -> 
         const material_pelt sheet{.heading = turn};
         const Row_element hole = rows.nearest(sheet.mapped(held.site, 0U), 0.0F, 0U);
         const Dual<2> outside = length(hole.along, hole.across) - radius;
-        const float seen = noise_visibility(0.5F * held.site.footprint() / radius);
+        const float seen = frequency_clamp(0.5F * held.site.footprint() / radius);
         const float crowd = rows.parts(1.0F) * M_PI_F * radius / (rows.pitch.x * rows.pitch.y);
         const Dual<2> open = mix(Dual<2>(metal::min(crowd * radius, 1.0F)), coverage(outside), seen);
         const Dual<2> bent = lip > 0.0F ? exp(max(outside, 0.0F) * (-1.0F / lip)) * (-lip * seen) + held.site.hidden(crowd * lip, seen) : Dual<2>();

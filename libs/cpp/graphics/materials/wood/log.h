@@ -649,7 +649,7 @@ static inline auto vessels_cut(const Vessel_population set, const Grain_point at
 template <typename Present>
 static inline auto vessels_seen(const Vessel_population set, const Grain_point at, const Dual_vector<2, 2> facing, const float run, const uint field, const Dual<2> occupied, const Present present)
     -> Lumen_sample {
-    const Dual<2> seen = noise_visibility(at.pixel() / set.pitch());
+    const Dual<2> seen = frequency_clamp(at.pixel() / set.pitch());
     const Lumen_sample mean = set.mean(occupied, length(facing));
     return seen.value > 0.0F ? vessels_cut(set, at, facing, run, field, present) * seen + mean * (1.0F - seen) : mean;
 }
@@ -679,7 +679,7 @@ static inline auto rays_cut(const material_rays set, const Grain_point at, const
         const Dual<2> radius = length(at.across, at.through);
         const Dual<2> width = max(length(gradient(around.without_unresolved_variance())) * math_tau * radius, FLT_EPSILON * pitch);
         const Dual<2> crowded = max(width / pitch, length(gradient(at.along.without_unresolved_variance())) / set.height);
-        const Dual<2> seen = noise_visibility(0.5F * crowded);
+        const Dual<2> seen = frequency_clamp(0.5F * crowded);
         const Lumen_sample mean{set.share(), 0.0F};
         const Dual<2> doublings = M_LOG2E_F * log(max(radius.without_unresolved_variance() / pitch, 1.0F));
         constexpr float2 shift(0.0F, 0.5F);

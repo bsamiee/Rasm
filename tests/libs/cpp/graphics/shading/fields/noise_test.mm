@@ -228,7 +228,8 @@ TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form
         {{metal_fractal_code_multifractal, 0.25F, [](double level, double lift) static { return 1 + level + lift; }},
             {metal_fractal_code_hetero_terrain, 0.5F, [](double level, double lift) static { return level + lift; }},
             {metal_fractal_code_hybrid_multifractal, 1.5F, [](double level, double lift) static { return level + lift; }},
-            {metal_fractal_code_ridged_multifractal, 1.0F, [](double level, double lift) static { return (lift - std::abs(level)) * (lift - std::abs(level)); }}}));
+            {metal_fractal_code_ridged_multifractal, 1.0F, [](double level, double lift) static { return (lift - std::abs(level)) * (lift - std::abs(level)); }},
+            {metal_fractal_code_turbulence, 0.0F, [](double level, double) static { return std::abs(level); }}}));
     CAPTURE(kind, offset);
     const auto sampled = [this](metal_perlin_parameters law) {
         const auto inputs = shading::crossed(

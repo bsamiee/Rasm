@@ -55,8 +55,10 @@ typedef struct effect_layer_body {
     effect_layer_face back MEANING("Figures of the back, raised away from the viewer");
     packed_float2 glints MEANING("Facets on a square point that can flash alone, and the perceptual roughness of each");
     effect_layer_content content MEANING("What the picture of the layer is: light from beneath, the color of the body, or light it gives off");
-    uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record, before the lamps");
-    uint32_t reserved[3];
+    uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
+    uint32_t styles PARAMETER(parameter_unit_one, 0U, effect_layer_most_styles, "effect_layer_style rows after the regions, drawn in order from the bottom up");
+    uint32_t lines MEANING("effect_layer_line rows after the styles, before the lamps. The knots of the styles follow the lamps");
+    uint32_t reserved;
 } effect_layer_body;
 
 static_assert(sizeof(effect_layer_light) == 80U && alignof(effect_layer_light) == 4U);
@@ -276,8 +278,8 @@ template <typename Layer>
     const float2 origin = site.bounds.xy;
     const float2 point = site.position - origin;
     const float4 under = site.linear(at.center());
-    const device effect_layer_region* const regions = site.items<effect_layer_region>();
-    const device metal_light* const lamps = reinterpret_cast<const device metal_light*>(regions + body.regions);
+    const Layer_rows rows = Layer_rows::after(site.payload, body.regions, body.styles, body.lines, body.light.lamps);
+    const Layer_stack bare{under, float4(0.0F), 0.0F};
     const auto tap = at.clamped_linear();
     const auto sharp = [&](const float2 place) { return tap(origin + place); };
     const auto content = [&](const float2 place, const metal::float2x2 spread, const float lanes) __attribute__((always_inline)) {
@@ -292,23 +294,31 @@ template <typename Layer>
         };
         return source == effect_layer_relief_source_picture ? float(site.image.sample(linear, place / site.extent()).r) : shown();
     };
-    const auto lit = [&]() __attribute__((always_inline)) -> Lit_layer {
+    const auto lit = [&]() __attribute__((always_inline)) -> Layer_stack {
         const effect_layer_backing backing = body.backing;
-        const Layer_edge edge = edge_of(body.outline, site, regions, body.regions);
+        const Layer_edge edge = edge_of(body.outline, site, rows.regions, body.regions);
         const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, site.extent(), layer_place(point, site.pixel), read);
         const float share = backing.opacity * (body.outline.source == effect_layer_outline_source_alpha ? under.a : raised.coverage);
-        const auto covered = [&]() __attribute__((always_inline)) -> Lit_layer {
+        const auto covered = [&]() __attribute__((always_inline)) -> Layer_stack {
             const float plain = backing.legibility > 0.0F ? 1.0F - backing.legibility * lettered(backing, point, site.pixel, sharp) : 1.0F;
             const Layer_form form{raised.contour, flattened(raised.front, plain), flattened(raised.back, plain), raised.coverage};
             const auto eased = with<&effect_layer_backing::distance, &effect_layer_backing::roughness>(backing, plain * backing.distance, metal::sqrt(plain) * backing.roughness);
             const float4 own = unpremultiply(under);
-            const Lit_layer seen = lit_body(body, eased, lamps, form, point, site.pixel, own.rgb, content);
+            const Lit_layer seen = lit_body(body, eased, rows.lamps, form, point, site.pixel, own.rgb, content);
             const float held = body.content == effect_layer_content_beneath ? share : share * own.a;
-            return {metal::mix(under, seen.matter, held), held * seen.light};
+            return {under, held * seen.matter, held, held * seen.light};
         };
-        return share > 0.0F ? covered() : Lit_layer{under, float3(0.0F)};
+        return share > 0.0F ? covered() : bare;
     };
-    return body.backing.opacity > 0.0F ? lit() : Lit_layer{under, float3(0.0F)};
+    const Layer_stack start = body.backing.opacity > 0.0F ? lit() : bare;
+    const auto adorned = [&]() __attribute__((always_inline)) {
+        const float2 corner = float2(body.light.origin) + point;
+        const float2 inverse = 1.0F / metal::max(float2(body.outline.stretch), FLT_EPSILON);
+        const Styled_shape shape{at, body.outline.source, rows.regions, body.regions, body.outline.flow, float2(body.outline.center) * site.extent(), inverse};
+        const float inside = shape.drawn_by_opacity() ? under.a : shape.covered(float2(0.0F), 0.0F, 0.0F);
+        return styled(rows, body.styles, shape, Style_lamps{rows.lamps, body.light.lamps, float3(corner.x, -corner.y, 0.0F)}, inside, start).finished();
+    };
+    return body.styles > 0U ? adorned() : start.finished();
 }
 
 #endif

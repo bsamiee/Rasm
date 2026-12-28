@@ -35,6 +35,6 @@
     const uint2 position = grid_position();
     const auto frame = transform(parameters.frame);
     const float4 point(frame * float3(shading::sample_position(position), 1.0F), 0.0F, parameters.fourth_coordinate);
-    const float level = noise_sample(parameters.source, point, seeded(parameters.seed), metal::float2x2(frame[0], frame[1])).value;
+    const float level = noise_sample<float>(parameters.source, point, seeded(parameters.seed), metal::float2x2(frame[0], frame[1]));
     output.write(float4(float3(level), 1.0F), position);
 }

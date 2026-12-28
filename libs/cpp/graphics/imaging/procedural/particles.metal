@@ -5,6 +5,7 @@
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
@@ -228,7 +229,7 @@ inline auto mote_twinkles(constant Particle_layer& particles, const Mote mote) -
     const float2 spark = 1024.0F * unit_draws(as_type<int4>(mote.draw), glint).xy;
     const auto level = [&](const uint step) {
         const float delay = -particles.shutter * float(step) / last;
-        return noise_sample(particles.glint, float4(spark, 0.0F, particles.twinkle_rate * (particles.elements.time + delay)), glint).value;
+        return noise_sample<float>(particles.glint, float4(spark, 0.0F, particles.twinkle_rate * (particles.elements.time + delay)), glint);
     };
     const bool twinkling = particles.twinkle != 0.0F && particles.radiance > 0.0F;
     const float still = twinkling ? level(0U) : 0.0F;
@@ -385,12 +386,11 @@ inline auto mote_over(const float4 held, const float3 coat, const float4 light) 
     const uint count = motes.get_width();
     const auto site = [&](const uint index) { return index < count ? motes.read(uint2(index, row)) : float4(-INFINITY); };
     const auto plane = [&](const uint column, const uint index) { return field.read(uint2(column, row + index * bands)); };
-    const uint lanes = metal::simd_sum(1U);
-    const uint lane = metal::simd_prefix_exclusive_sum(1U);
+    const Worker worker = Worker::active();
     const float left = float(metal::simd_min(position.x));
     const float right = float(metal::simd_max(position.x) + 1U);
-    const bool aligned = lanes >= particle_least_lanes && metal::simd_min(row) == metal::simd_max(row);
-    const uint stride = aligned ? lanes : 1U;
+    const bool aligned = worker.lanes >= particle_least_lanes && metal::simd_min(row) == metal::simd_max(row);
+    const uint stride = aligned ? worker.lanes : 1U;
     metal::array<ushort, particle_most_overlaps> overlaps;
     const auto crossed = [&](const float4 texel) {
         const auto within = [&] {
@@ -401,7 +401,7 @@ inline auto mote_over(const float4 held, const float3 coat, const float4 light) 
     };
     const auto loaded = [&](const Mote_scan held) {
         const uint base = held.block * stride;
-        const float4 entry = site(aligned ? base + lane : base);
+        const float4 entry = site(aligned ? base + worker.lane : base);
         const bool present = metal::isfinite(entry.x);
         const auto mask =
             aligned ? metal::extract_bits(static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(present && entry.y < right && entry.z > left)), 0U, width) : metal::simd_vote::vote_t(present);

@@ -80,12 +80,12 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
                 const Dual<2> span = min(min(width, radius), (width + radius - abs(offset)) * 0.5F);
                 const Dual<2> share = radius.value > 0.0F ? span / radius : Dual<2>(1.0F);
                 const Dual<2> section = 1.0F - (squared(middle) + squared(span) * (1.0F / 3.0F)) / squared(width);
-                return max(section, 0.0F) * share * noise_visibility(pixel / spacing);
+                return max(section, 0.0F) * share * frequency_clamp(pixel / spacing);
             };
             return width.value > 0.0F && metal::abs(offset.value) < width.value + radius.value ? integrated() : Dual<2>();
         };
         const auto unresolved = [&](const Dual<2> offset, const float spacing, const float gap, const float level) {
-            return hidden(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), noise_visibility(pixel / spacing));
+            return hidden(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), frequency_clamp(pixel / spacing));
         };
         const Branch trunk{along, across, ridged(across, pitch, 1.0F - taper), unresolved(across, pitch, pitch, 1.0F), extent, pitch, pcg(uint3(front.parent, as_type<uint>(int(stem)), 0U)).x};
         const Branch grown = fold(Steps<material_frost_orders - 1>(metal::max(orders, 1U) - 1U), trunk, [&](const uint step, const Branch parent) {
@@ -105,7 +105,7 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
             return Branch{out, offset, max(parent.ridge, ridge), parent.hidden + unresolved(offset, spacing, parent.pitch, lesser.y), longest, ratio * parent.pitch, words.x};
         });
         const float dusted = metal::saturate(rime * uneven(held.site.point, 0.25F * pitch, brownian, brownian, pixel, branch(growth.seed, 9U)));
-        const float feathered = metal::mix(0.5F * breadth, metal::smoothstep(0.0F, 0.5F, grown.ridge.value), noise_visibility(pixel / pitch));
+        const float feathered = metal::mix(0.5F * breadth, metal::smoothstep(0.0F, 0.5F, grown.ridge.value), frequency_clamp(pixel / pitch));
         const Dual<2> thin = 1.0F - taper * thinning;
         const float stopped = turned * thin.value;
         const material_medium host = material_medium::of(held.surface);

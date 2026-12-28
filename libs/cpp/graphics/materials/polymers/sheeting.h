@@ -122,7 +122,7 @@ inline auto material_scrim::operator()(const Surface_location at) const -> Dual<
         const Dual<2> upright = ribbon(across, pitch.x) * (1.0F - crossing * over);
         const Dual<2> level = ribbon(along, pitch.y) * (1.0F - crossing * (1.0F - over));
         const float narrow = metal::min(pitch.x, pitch.y);
-        const float seen = noise_visibility(at.footprint() / narrow);
+        const float seen = frequency_clamp(at.footprint() / narrow);
         return max(upright, level) * (relief * seen) + at.hidden(4.0F * relief * relief / (width * narrow * narrow), seen);
     };
     return relief > 0.0F && metal::min(pitch.x, pitch.y) > 0.0F ? woven() : Dual<2>(0.0F);
@@ -193,7 +193,7 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const float mass = left.value * wound.layers.value + metal::max(threads.value, 0.0F);
 
         const float mean = metal::clamp(air, FLT_EPSILON, 1.0F - FLT_EPSILON);
-        const float resolved = noise_visibility(at.footprint() / pocket);
+        const float resolved = frequency_clamp(at.footprint() / pocket);
         const Dual<2> trapped = air > 0.0F ? ruggedness(at, float3(pocket), raggedness, branch(seed, 2U)) + normal_quantile(mean) : Dual<2>(-1.0F);
         const Dual<2> lifted = air > 0.0F ? mix(Dual<2>(air), coverage(-trapped), resolved) : Dual<2>(0.0F);
         const Dual<2> pillow = lift * air > 0.0F ? (1.0F - exp(max(trapped, 0.0F) * -2.0F)) * (lift * resolved) : Dual<2>();

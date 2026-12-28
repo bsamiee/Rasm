@@ -361,7 +361,7 @@ inline auto gram_determinant(const long3 moments) -> float {
     whole ? shaped() : void();
 }
 
-[[kernel]] void region_texels(
+[[kernel]] void imaging_region_texels(
     metal::texture2d<uint, metal::access::write> output [[texture(0)]], metal::texture2d<uint, metal::access::read> labels [[texture(2)]], const device Region_piece* pieces [[buffer(3)]]) {
     const uint2 pixel = grid_position();
     const uint number = piece_number(labels, labels.read(pixel).x);

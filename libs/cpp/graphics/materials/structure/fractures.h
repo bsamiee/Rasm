@@ -161,7 +161,7 @@ typedef struct ROLE(finish, 1.0F) material_fractures {
 struct Fracture_ground {
     Surface_location stock;
     Surface_pieces pieces{};
-    float worn MEANING("Meters later events take off the face the cracks opened in") = 0.0F;
+    float worn MEANING("Meters later events take off at this place") = 0.0F;
 
     Fracture_ground(const Surface_location at)
         : stock(at) {}
@@ -287,6 +287,7 @@ struct Fractured {
     Dual<2> gap;
     Dual<2> side;
     float deep MEANING("Meters the crack in view reaches below the face") = INFINITY;
+    float worn MEANING("Meters later events take off at this place") = 0.0F;
     Dual<2> unseen;
     float3 center = 0.0F;
     metal::float3x3 rotation = metal::float3x3(1.0F);
@@ -348,6 +349,8 @@ struct Fractured {
 struct Fracture_slot {
     Dual<2> depth MEANING("Meters from the face down to what is seen in the crack");
     float light MEANING("Share of the light at the drawn depth that reaches the true one") = 1.0F;
+    float seat MEANING("Width of the crack where its filling is seen, over that of its mouth") = 1.0F;
+    float fine MEANING("The same for cracks finer than a pixel") = 1.0F;
 };
 
 struct Filled {
@@ -515,20 +518,17 @@ template <typename Resolved>
     const material_fractures& cracks, const Fracture_frame& frame, const Fracture_approach near, const Resolved resolved, const float radius, const Fractured& held) -> Fractured {
     const auto& set = cracks.network;
     const float distance = near.wall.distance;
-    const float whole = set.depth(near.extent);
-    const float deep = whole - frame.worn;
-    const float kept = deep > 0.0F ? metal::powr(deep < INFINITY ? deep / whole : 1.0F, set.closing) : 0.0F;
-    const Dual<2> open = kept > 0.0F ? near.open : Dual<2>();
-    const Fractured sound{.edge = INFINITY, .stock = held.stock, .bend = held.bend, .gathering = frame.gathering, .gap = frame.gap};
+    const Dual<2> open = near.open;
+    const Fractured sound{.edge = INFINITY, .stock = held.stock, .bend = held.bend, .gathering = frame.gathering, .gap = frame.gap, .worn = frame.worn};
     const float3 facing = near.wall.pole * frame.axes;
     const float lean = metal::mix(1.0F, facing.x * facing.x, set.bias);
     const float generation = metal::powr(near.extent, set.scaling);
-    const float mean = 0.5F * kept * frame.aperture.value * generation * open.value * lean * metal::powr(metal::max(near.closing * near.left(), FLT_MIN), set.taper);
+    const float mean = 0.5F * frame.aperture.value * generation * open.value * lean * metal::powr(metal::max(near.closing * near.left(), FLT_MIN), set.taper);
     const auto split = [&](const Dual<2>& factor) {
         const Fracture found = resolved();
         const Dual<2> left = near.left(frame.stock);
         const Dual<2> apart = frame.measured(found);
-        const Dual<2> widest = min(0.5F * kept * lean * found.opening * open * powr(max(left, FLT_MIN), set.taper) * factor, found.limit);
+        const Dual<2> widest = min(0.5F * lean * found.opening * open * powr(max(left, FLT_MIN), set.taper) * factor, found.limit);
         const float bead_radius = 0.5F * cracks.filling.bead_width();
         const Dual<2> opening = widest.value > bead_radius ? widest - frame.gap * bead_radius : widest * (1.0F - frame.gap);
         const Dual<2> presence = open * left * found.end;
@@ -541,7 +541,7 @@ template <typename Resolved>
         const auto change = metal::transpose(frame.rate) * slopes + frame.curvature(gradient);
         const auto turning = (metal::float3x3(1.0F) - Dual<3>::outer(normal, normal)) * change * near.scale;
         return with<&Fractured::edge, &Fractured::opening, &Fractured::presence, &Fractured::altered, &Fractured::normal, &Fractured::turning, &Fractured::name, &Fractured::side, &Fractured::deep>(
-            sound, edge, opening, presence, altered, normal, turning, found.name, found.side, deep);
+            sound, edge, opening, presence, altered, normal, turning, found.name, found.side, set.depth(near.extent));
     };
     const auto moved = [&](const Fractured& face, const float wide) {
         const float inverse = 1.0F / near.breadth;
@@ -895,7 +895,7 @@ template <typename State, typename Step>
     const float breadth = metal::sqrt(set.across * set.along * metal::sqrt(144.0F * variances.x * variances.y));
     const auto rested = [&] {
         const float4 draw = normal_quantile(unit_draws(pcg(uint4(piece.identity, frame.seed, settles, 0U))));
-        const float grown = metal::sqrt(safe_div(metal::sqrt(set.across * set.along), breadth, 1.0F)) * noise_visibility(safe_div(frame.blur, breadth));
+        const float grown = metal::sqrt(safe_div(metal::sqrt(set.across * set.along), breadth, 1.0F)) * frequency_clamp(safe_div(frame.blur, breadth));
         const float3 lean = frame.axes * float3(draw.yz, 0.0F) * (M_SQRT1_2_F * cracks.motion.tilt * grown);
         return Dual<2>(draw.x * cracks.motion.rise * grown + metal::dot(frame.stock.point - center, lean), frame.stock.differential(lean));
     };
@@ -926,7 +926,7 @@ template <typename State, typename Step>
 
 [[gnu::always_inline]] static inline auto fractures(const material_fractures& set, const Fracture_ground ground, const Dual<2> scale = 1.0F, const float depth = 0.0F) -> Fractured {
     const Fracture_frame frame = framed(set, ground, depth, 0.0F, scale);
-    const Fractured whole{.edge = INFINITY, .stock = ground.stock, .gathering = frame.gathering, .gap = frame.gap};
+    const Fractured whole{.edge = INFINITY, .stock = ground.stock, .gathering = frame.gathering, .gap = frame.gap, .worn = ground.worn};
     const auto split = fractures(set.network, frame, whole, [&](const Fracture_approach near, const auto resolved, const float radius, const Fractured& current) {
         return current.joined(opened(set, frame, near, resolved, radius, current), radius);
     });
@@ -938,7 +938,8 @@ template <typename State, typename Step>
 static inline auto slotted(const material_fractures& set, const Fractured& found, const Dual<2>& blur, const Dual<2>& scale) -> Fracture_slot {
     constexpr float drawn = 2.0F;
     const material_fracture_network& network = set.network;
-    const auto emptied = [&](const float deep) { return deep * (1.0F - metal::powr(1.0F - set.filling.open, 1.0F / (1.0F + network.closing))); };
+    const auto emptied = [&](const float deep) { return set.filling.open > 0.0F ? deep * (1.0F - metal::powr(1.0F - set.filling.open, 1.0F / (1.0F + network.closing))) : 0.0F; };
+    const auto seated = [&](const float exposed, const float deep) { return deep < INFINITY ? metal::powr(metal::saturate(1.0F - exposed / deep), network.closing) : 1.0F; };
     const auto lit = [](const float width, const float deep) {
         const float floor = metal::min(deep, drawn * width);
         return deep < INFINITY ? metal::sqrt(safe_div(width * width + 4.0F * floor * floor, width * width + 4.0F * deep * deep, 1.0F)) : 0.0F;
@@ -955,13 +956,17 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         };
         const float plain = metal::smoothstep(1.0F, 2.0F, safe_div(run * found.opening.value, blur.value));
         const Dual<2> level = mix(cover * floor, plain > 0.0F && found.edge.value < 0.0F ? walled() : Dual<2>(), plain);
-        return Fracture_slot{found.presence * level, 1.0F - found.presence.value * cover.value * (1.0F - lit(width, top))};
+        const float exposed = found.worn > 0.0F ? metal::max(level.value + found.worn, top) : top;
+        return Fracture_slot{found.presence * level, 1.0F - found.presence.value * cover.value * (1.0F - lit(width, top)), seated(exposed, found.deep)};
     };
     const auto unresolved = [&](const Fracture_slot seen) {
         const float extent = network.finest / metal::sqrt(network.across * network.along);
         const float width = network.aperture * scale.value * metal::powr(extent, network.scaling);
-        const float top = emptied(network.depth(extent));
-        return Fracture_slot{mix(seen.depth, metal::min(top, drawn * width), found.unseen), seen.light * (1.0F - found.unseen.value * (1.0F - lit(width, top)))};
+        const float deep = network.depth(extent);
+        const float top = emptied(deep);
+        return Fracture_slot{
+            mix(seen.depth, metal::min(top, drawn * width), found.unseen), seen.light * (1.0F - found.unseen.value * (1.0F - lit(width, top))), seen.seat, seated(metal::max(top, found.worn), deep)
+        };
     };
     const Fracture_slot seen = found.presence.value * found.opening.value > 0.0F ? cut() : Fracture_slot{};
     return found.unseen.value > 0.0F ? unresolved(seen) : seen;
@@ -1005,18 +1010,19 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     const bool banded = filling.band > 0.0F && (filling.banding > 0.0F || filling.feathering > 0.0F || filling.core_share > 0.0F);
     const auto layered = banded && (near || beyond.value > least_share) ? laminated() : Dual_vector<3, 2>{};
     const Fractured torn = with<&Fractured::edge>(found, found.edge + split * min(max(layered[0], -1.0F), 1.0F));
+    const Fracture_slot slot = filling.open > 0.0F || found.worn * set.network.closing > 0.0F ? slotted(set, found, blur, scale) : Fracture_slot{};
+    const Dual<2> seat = slot.seat * found.opening;
     const Dual<2> depth = found.opening.value > FLT_MIN ? saturate(-torn.edge / found.opening) : 0.0F;
     const Dual<2> granular = safe_div(filling.bead, max(filling.bead, found.opening));
     const Dual<2> core = filling.core_share > 0.0F ? saturate(filling.core_share + depth - 1.0F + layered[1] + granular * (filling.beading - 2.0F * found.gap)) : 0.0F;
-    const auto seam = [&] { return max(torn.within(found.opening + residue) - torn.within(max(found.opening - residue, 0.0F)), 0.0F); };
-    const Dual<2> drawn_share = max(near ? torn.within((1.0F - 0.5F * batter) * found.opening, batter * found.opening) : 0.0F, beyond);
-    const Dual<2> share = mix(drawn_share, 1.0F, found.unseen);
+    const auto seam = [&] { return max(torn.within(seat + residue) - torn.within(max(seat - residue, 0.0F)), 0.0F); };
+    const Dual<2> drawn_share = max(near ? torn.within((1.0F - 0.5F * batter) * seat, batter * seat) : 0.0F, beyond);
+    const Dual<2> share = mix(drawn_share, slot.fine, found.unseen);
     const Dual<2> margin = near && residue.value > 0.0F && residual.stated() ? seam() : 0.0F;
     const Dual<2> lift = found.lift(set.motion, scale);
     const Dual<2> band = saturate(filling.banding * layered[2]);
     const material_constituent body = share.value > 0.0F ? mixed<Mixing::intimate>(mixed<Mixing::intimate>(mineral, residual, band.value), interior, core.value) : mineral;
     const Dual<2> relief = mix(mix(mineral.relief, residual.relief, band), interior.relief, core);
-    const Fracture_slot slot = filling.open > 0.0F ? slotted(set, found, blur, scale) : Fracture_slot{};
     const Dual<2> rise = share * relief + margin * residual.relief + lift + (1.0F - share) * (found.settled * scale) - slot.depth;
     return {
         body,

@@ -307,8 +307,7 @@ template <typename Space>
     const Grid grid = Grid::of(solve.domain, layered(source));
     const uint3 size = uint3(grid.cells);
     const uint count = metal::min(size.x * size.y * size.z, uint(pressure_bottom_cells));
-    const auto cells = collected(
-        [&](const uint turn) { return Bottom_cell::of(grid, metal::min(lane + turn * pressure_bottom_lanes, count - 1U), source, faces, drains); }, metal::make_integer_sequence<uint, turns>{});
+    const auto cells = collected<turns>([&](const uint turn) { return Bottom_cell::of(grid, metal::min(lane + turn * pressure_bottom_lanes, count - 1U), source, faces, drains); });
     const auto each_own = [&](const auto body) { each_share<turns>(count, worker, [&](const uint index) { body(index, cells[index / pressure_bottom_lanes]); }); };
     each_own([&](const uint index, const Bottom_cell) { values[index] = 0.0F; });
     const float3 own = fold_share<turns>(count, worker, float3(0.0F), [&](const uint index, const float3 summed) {
@@ -316,7 +315,7 @@ template <typename Space>
         const float wet = float(cell.share > 0.0F);
         return summed + float3(wet * cell.source, wet, cell.drain);
     });
-    const float3 total = group_reduced(own, float3(0.0F), subtotals, whole, {part, parts}, [](const float3 share) { return metal::simd_sum(share); }, metal::plus<float3>{});
+    const float3 total = group_sum(own, subtotals, whole, {part, parts});
     const float surplus = metal::any(grid.open_below | grid.open_above) || total.z > 0.0F ? 0.0F : safe_div(total.x, total.y);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<2U * pressure_most_sweeps>(2U * solve.sweeps), [&](const uint pass) {

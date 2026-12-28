@@ -361,11 +361,11 @@ struct Particle_grade {
         const Dual<2> radius = (half_length(opening) + margin) / pitch;
         const Dual<2> travel = radius + (depth + film) / pitch;
         const Dual<2> width = 2.0F * radius;
-        const Dual<2> domain = noise_visibility((width + travel) / float(particle_span - 1U));
+        const Dual<2> domain = frequency_clamp((width + travel) / float(particle_span - 1U));
         const Dual<2> rows = squared(width + 2.0F + M_SQRT1_2_F * travel);
         const Dual<2> sparse = saturate((float(particle_visits) / rows - 2.0F) / float(particle_span));
         const Dual<2> side = width + 7.0F / 3.0F + metal::rsqrt(3.0F) * travel;
-        const Dual<2> dense = noise_visibility(squared(side) * side / float(particle_visits));
+        const Dual<2> dense = frequency_clamp(squared(side) * side / float(particle_visits));
         return domain * mix(sparse, 1.0F, dense);
     }
 
@@ -752,7 +752,7 @@ inline auto material_packing::operator()(const Surface_location cast_face, const
     const float4 lower = grading.lower();
     const float4 shares = volume * grading.shares();
     const auto grade = particle_grades(*this, shares);
-    const auto contrast = [&](const uint index) { return lower[index] > 0.0F ? noise_visibility(pixel / lower[index]) : Dual<2>(); };
+    const auto contrast = [&](const uint index) { return lower[index] > 0.0F ? frequency_clamp(pixel / lower[index]) : Dual<2>(); };
     const auto resolution = [&](const Particle_grade& grains) { return grains.resolved(washed, borders[grains.index] + pixel); };
     const auto attenuation = Dual_vector<material_packing_grades, 2>::made([&](const int lane) { return contrast(uint(lane)); });
     const float4 clarity = attenuation.value();

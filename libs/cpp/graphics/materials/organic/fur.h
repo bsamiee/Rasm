@@ -290,7 +290,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
 
     const auto wooled = [&] {
         const Strand_sample found = wool.drawn<material_strand_tooled>(straight_guide(at, lie.direction), undercoat.fiber);
-        const float seen = found.order > 0.0F ? noise_visibility(pixel / wool.width) : 0.0F;
+        const float seen = found.order > 0.0F ? frequency_clamp(pixel / wool.width) : 0.0F;
         const float place = 0.5F + 0.5F * found.place.x;
         const float3 body = undercoat.dyed(undercoat.sections, [&](const float end) { return metal::mix(1.0F - end, undercoat.reached(place, end), seen); });
         const float light = 1.0F - undercoat.hollow * (1.0F - found.coverage() * metal::mix(0.5F, found.order, seen));
@@ -308,7 +308,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
         const float extent = coat.extent();
         const float least = 1.0F - coat.variety;
         const float squares = (1.0F + least + least * least) / 3.0F;
-        const float resolution = noise_visibility(pixel / coat.width);
+        const float resolution = frequency_clamp(pixel / coat.width);
         const float reach = metal::length(float2(1.0F, (1.0F + coat.curl) * coat.width / extent));
         const float share = coat.layers * M_PI_4_F * extent / (coat.width * coat.fullness());
         const float crowd = share / (Boolean_model::disc * squares);
@@ -347,7 +347,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
                 const float beside = metal::clamp(place.beside.value, -1.0F, 1.0F);
                 const float run = metal::saturate(place.run.value);
                 const Dual<2> row = place.beside * (open / (guard.fiber.diameter * guard.fiber.tuft));
-                const float seen = noise_visibility(metal::length(row.slope));
+                const float seen = frequency_clamp(metal::length(row.slope));
                 const uint hair = pcg(uint3(lock.name, as_type<uint>(int(metal::floor(row.value))), 0U)).x;
                 const float2 draw = unit_draws(pcg(uint3(hair, 1U, 0U))).xy;
                 const float end = 1.0F - 0.5F * coat.raggedness * (draw.x * draw.x + beside * beside);

@@ -73,13 +73,18 @@ struct Crossing {
     float2 at;
     float2 way;
 
-    auto disc(const float2 beside, const float radius) const -> float {
+    auto within(const float2 beside, const float radius) const -> float2 {
         const float2 from = at + beside;
         const float squared = metal::length_squared(way);
         const float along = metal::dot(from, way);
         const float missed = along * along - squared * (metal::length_squared(from) - radius * radius);
         const float root = metal::sqrt(metal::max(missed, 0.0F));
-        return missed > 0.0F ? metal::saturate((root - along) / squared) - metal::saturate((-root - along) / squared) : 0.0F;
+        return missed > 0.0F ? metal::saturate(float2(-root - along, root - along) / squared) : float2(0.0F);
+    }
+
+    auto disc(const float2 beside, const float radius) const -> float {
+        const float2 passed = within(beside, radius);
+        return passed.y - passed.x;
     }
 
     auto sheet(const float2 beside, const float half_side) const -> float {
@@ -97,9 +102,8 @@ struct Crossing {
         const float length = metal::length(way);
         const float2 heading = way / length;
         const float beside = deviations * wedge(heading, at);
-        const float first = deviations * metal::dot(at, heading);
         const float width = deviations * length;
-        const float2 tails = normal_survival(float2(first, first + width));
+        const float2 tails = normal_survival(deviations * metal::dot(at, heading) + width * within(float2(0.0F), 1.0F));
         return metal::exp(-0.5F * beside * beside) * (math_root_tau / width) * (tails.x - tails.y);
     }
 

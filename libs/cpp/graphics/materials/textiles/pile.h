@@ -154,7 +154,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     const float2 projected_pixel = metal::sqrt(held.stock.dx.xy * held.stock.dx.xy + held.stock.dy.xy * held.stock.dy.xy);
     const Lattice_repeat ridges = wales.width > 0.0F ? Lattice_repeat::fitted(held.period, float2(wales.width, yarn.reach)) : Lattice_repeat{};
     const float spacing = ridges.pitch.x;
-    const float shared = spacing > 0.0F ? shares.x * noise_visibility(projected_pixel.x / spacing) * noise_visibility(projected_pixel.y / yarn.reach) : 0.0F;
+    const float shared = spacing > 0.0F ? shares.x * frequency_clamp(projected_pixel.x / spacing) * frequency_clamp(projected_pixel.y / yarn.reach) : 0.0F;
     const float separate = spacing > 0.0F ? shares.y : 1.0F;
     const material_wales fitted = with<&material_wales::width>(wales, spacing);
     const auto wale_at = [&](const float2 point) -> Pile_wale {

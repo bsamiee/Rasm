@@ -19,7 +19,26 @@ struct Worker {
     static auto active() -> Worker { return {metal::simd_prefix_exclusive_sum(1U), metal::simd_sum(1U)}; }
 };
 
+template <typename T>
+struct Ranked {
+    T before;
+    T total;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RANKS]
+
+template <typename T>
+static inline auto simd_ranked(const T value) -> Ranked<T> {
+    return {metal::simd_prefix_exclusive_sum(value), metal::simd_sum(value)};
+}
+
+static inline auto reserved(device metal::atomic_uint& used, const uint wanted) -> uint {
+    const auto [before, total] = simd_ranked(wanted);
+    const bool claims = metal::simd_is_first() && total > 0U;
+    return metal::simd_broadcast_first(claims ? metal::atomic_fetch_add_explicit(&used, total, metal::memory_order_relaxed) : 0U) + before;
+}
 
 // --- [PARTITIONS]
 
@@ -53,6 +72,21 @@ template <typename T, typename Reduce, typename Combine>
     return wave.lanes == 1U ? subtotal : across();
 }
 
+template <typename T>
+static inline auto simd_total(const T value) -> T {
+    return metal::simd_sum(value);
+}
+
+template <int Columns, int Rows>
+static inline auto simd_total(const metal::matrix<float, Columns, Rows> value) -> metal::matrix<float, Columns, Rows> {
+    return [&]<int... Column>(metal::integer_sequence<int, Column...>) { return metal::matrix<float, Columns, Rows>(metal::simd_sum(value[Column])...); }(metal::make_integer_sequence<int, Columns>{});
+}
+
+template <typename T>
+[[gnu::always_inline]] static inline auto group_sum(const T value, threadgroup T* const subtotals, threadgroup T& total, const Worker wave) -> T {
+    return group_reduced(value, T(0.0F), subtotals, total, wave, [](const T share) { return simd_total(share); }, [](const T held, const T share) { return held + share; });
+}
+
 template <uint Most, typename Read, typename Write>
 [[gnu::always_inline]] static inline auto simd_scan(const uint count, const Read read, const Write write) {
     const auto [lane, width] = Worker::active();
@@ -68,22 +102,24 @@ template <uint Most, typename Read, typename Write>
 
 // --- [HISTOGRAMS]
 
-template <uint Bins>
-[[gnu::always_inline]] static inline auto clear_tallies(threadgroup metal::atomic_uint (&counts)[Bins], const uint count, const Worker worker) -> void {
+template <uint Bins, typename Observe>
+[[gnu::always_inline]] static inline auto tallied(threadgroup metal::atomic_uint (&counts)[Bins], const uint count, const Worker worker, const Observe observe) {
     each_share<Bins>(count, worker, [&](const uint bin) { metal::atomic_store_explicit(&counts[bin], 0U, metal::memory_order_relaxed); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const auto observed = observe(&counts[0]);
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    return observed;
 }
 
 template <uint Bins, typename Observe>
 [[gnu::always_inline]] static inline auto add_tallies(
-    device metal::atomic_uint* const totals, threadgroup metal::atomic_uint (&counts)[Bins], const uint count, const Worker worker, const Observe observe) -> void {
-    clear_tallies(counts, count, worker);
-    observe(&counts[0]);
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    device metal::atomic_uint* const totals, threadgroup metal::atomic_uint (&counts)[Bins], const uint count, const Worker worker, const Observe observe) {
+    const auto observed = tallied(counts, count, worker, observe);
     each_share<Bins>(count, worker, [&](const uint bin) {
         const uint tally = metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed);
         return tally != 0U ? metal::atomic_fetch_add_explicit(&totals[bin], tally, metal::memory_order_relaxed) : 0U;
     });
+    return observed;
 }
 
 template <typename Histogram>
@@ -96,9 +132,7 @@ template <typename Histogram>
 template <uint Bins, typename Count, typename Observe>
 [[gnu::always_inline]] static inline auto cumulative_histogram(
     threadgroup metal::atomic_uint (&counts)[Bins], threadgroup Count (&cumulative)[Bins], const Worker worker, const uint wave, const Observe observe) {
-    clear_tallies(counts, Bins, worker);
-    const auto recorded = observe([&](const uint bin, const uint votes) { return histogram_vote(&counts[0], bin, votes); });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const auto recorded = tallied(counts, Bins, worker, [&](const auto bins) { return observe([&](const uint bin, const uint votes) { return histogram_vote(bins, bin, votes); }); });
     each(Steps<1U>(uint(wave == 0U)), [&](const uint) {
         return simd_scan<Bins>(
             Bins,

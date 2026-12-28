@@ -60,7 +60,7 @@ static inline auto border_level(
     const metal::float4x3 places(turn / math_tau, track.place, sweep, float3(stroke.distance, stroke.slope) / thickness);
     const auto bent = [&] {
         const float rate = look.grain / side;
-        const float4 noise = gradient_noise_slope(local * rate + bearing(math_tau * phase), 0U);
+        const float4 noise = gradient_noise<float4>(local * rate + bearing(math_tau * phase), 0U);
         return look.bend * float3(noise.w, noise.xy * rate);
     };
     const float3 wave = places * float4(look.waves.x, look.period > 0.0F ? count : look.waves.y, look.waves.zw) + (look.bend != 0.0F ? bent() : float3(0.0F));

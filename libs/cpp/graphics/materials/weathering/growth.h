@@ -169,7 +169,7 @@ static inline auto grow_crust(const material_crust crust, const material_fronts 
     const Front_extent mound = sample_front_extent(site, 0.5F * site.size);
     const Dual<2> inside = domed(mound.inward);
     const Dual<2> dome = saturating_growth(mound.extent * crust.relief, under.depth * crust.gathering) * inside;
-    const Dual<2> crumb = crust.crystal > 0.0F ? unit_fields(held.site, crust.crystal, growth_hurst, branch(fronts.seed, 4U))[0] * noise_visibility(held.site.footprint() / crust.crystal) : Dual<2>();
+    const Dual<2> crumb = crust.crystal > 0.0F ? unit_fields(held.site, crust.crystal, growth_hurst, branch(fronts.seed, 4U))[0] * frequency_clamp(held.site.footprint() / crust.crystal) : Dual<2>();
     const Unit_fields places = crust.patch > 0.0F ? unit_fields<8U>(held.site, crust.patch, 0.0F, branch(fronts.seed, 6U)) : Unit_fields{};
     const Dual<2> richness = places[0] * (crust.variation * M_SQRT1_2_F);
     const float skin = crust.renewal > 0.0F ? saturating_growth(under.age, crust.renewal).value : under.age;
@@ -214,7 +214,7 @@ inline auto material_lobes::operator()(const Front front, const uint seed) const
         const Dual<2> apart = saturate(1.0F - max(front.depth, 0.0F) * (1.0F / reach));
         const Dual<2> inward = nearest + (1.0F - apart) * half_width - apart * (gap * half_width);
         const Dual<2> edge = half_width - length(max(half_width - inward, 0.0F), max(half_width - depth, 0.0F));
-        const float seen = noise_visibility(metal::length(away.slope) / width);
+        const float seen = frequency_clamp(metal::length(away.slope) / width);
         const Dual<2> mean = 1.0F - apart * gap;
         return {front.covered * mix(mean, coverage(-edge), seen), mix(Dual<2>(1.0F), domed(edge * (1.0F / half_width)), seen), mix(plain.inside, min(edge, front.seam), seen)};
     };
@@ -278,7 +278,7 @@ inline auto material_growth::over(const Surface_state held, const Dual<2> height
         const Dual<2> left = lifetime > 0.0F ? exp(-max(since * (1.0F / lifetime) - 1.0F, 0.0F)) : Dual<2>(1.0F);
         const auto ringed = [&] {
             const Dual<2> rings = since.without_unresolved_variance() * (1.0F / season);
-            return 1.0F - (1.0F - cospi(rings * 2.0F) * noise_visibility(metal::length(rings.slope))) * (0.5F * banding);
+            return 1.0F - (1.0F - cospi(rings * 2.0F) * frequency_clamp(metal::length(rings.slope))) * (0.5F * banding);
         };
         const Dual<2> zoned = season * banding > 0.0F ? ringed() : Dual<2>(1.0F);
         const Deposit even{progress * left * zoned * body.section * (1.0F + edge * edge * rim) * thickness, since.value, {}, 0.0F};

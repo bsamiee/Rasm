@@ -305,7 +305,7 @@ inline auto material_erosion::operator()(const Surface_state held) const -> Surf
 inline auto material_etching::operator()(const Surface_state held) const -> Surface_state {
     const auto bitten = [&] {
         const float pixel = held.stock.footprint();
-        const float seen = noise_visibility(pixel / pitch);
+        const float seen = frequency_clamp(pixel / pitch);
         const Dual<2> level = ruggedness(held.stock, float3(pitch), raggedness, seed) + normal_quantile(metal::clamp(share, FLT_EPSILON, 1.0F - FLT_EPSILON));
         const Dual<2> reached = coverage(-level, length(gradient(level.without_unresolved_variance())) * safe_div(undercut * depth, pixel));
         const float walls = 4.0F * share * (1.0F - share) * depth / (undercut * pitch);
@@ -375,7 +375,7 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
     });
     const auto stalled = [&] {
         const Dual<2> front = fronts.first.time / surge + (straying > 0.0F ? undulation(at, float3(straying * surge), branch(seed, 1U)) : Dual<2>());
-        const Dual<2> seen = noise_visibility(length(gradient(front.without_unresolved_variance())));
+        const Dual<2> seen = frequency_clamp(length(gradient(front.without_unresolved_variance())));
         const float strength = unit_draws(pcg(uint3(as_type<uint>(int(metal::rint(front.value))), seed, 2U))).x;
         const Dual<2> stall = (cospi(front * 2.0F) + 1.0F) * (0.5F * strength);
         const Dual<2> relief = mix(Dual<2>(0.25F), stall, seen) + hidden(front, M_PI_F * M_PI_F / 6.0F, seen.value);
@@ -435,7 +435,7 @@ inline auto material_printing::operator()(const Surface_state held) const -> Sur
     const auto printed = [&] {
         const Strand_guide path = straight_guide(held.site, turn);
         const float pixel = held.site.footprint();
-        const float seen = noise_visibility(pixel / layer);
+        const float seen = frequency_clamp(pixel / layer);
         const auto offset = [&](const float line) {
             constexpr float unrelated = 8.0F;
             const Surface_location track{float3(path.along.value, unrelated * line * reach, 0.0F), float3(path.along.slope.x, 0.0F, 0.0F), float3(path.along.slope.y, 0.0F, 0.0F)};

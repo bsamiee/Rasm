@@ -354,7 +354,7 @@ template <uint32_t Candidates, typename Sample, bool Round, typename Finish>
         const float shortest = longest * metal::fast::exp2(-2.0F * length_spread);
         const float farthest = reached_by(closed ? fan : orientation_spread * metal::rsqrt(float(directions)));
         const float support = metal::max(longest, (density_spread > 0.0F ? bundle_span : 2.0F) * farthest);
-        const Dual<2> visible = noise_visibility(footprint[1] / support);
+        const Dual<2> visible = frequency_clamp(footprint[1] / support);
         const float pitch = width * mean_width * (1.0F - 0.5F * taper) / density;
         const float resolution = metal::min(support, metal::max(widest, pitch));
         const float requested = float(families) / crowded;

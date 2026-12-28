@@ -4,7 +4,7 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/reservation.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "paints.h"
 #include "paths.h"
 #include "tiles.h"
@@ -143,9 +143,9 @@ auto transposed(const uint bits, const uint lane) -> uint {
     const uint3 tally = metal::simd_sum(fold(steps, uint3(0U), [&](const uint batch, const uint3 held) { return held + crossed(batch); }));
     fold(steps, tally.x, [&](const uint batch, const uint slot) {
         const uint kept = crossed(batch).z;
-        const uint at = slot + metal::simd_prefix_exclusive_sum(kept);
-        kept != 0U ? void(row_shapes[at] = batch * simd_lanes + lane) : void();
-        return slot + metal::simd_sum(kept);
+        const auto [before, total] = simd_ranked(kept);
+        kept != 0U ? void(row_shapes[slot + before] = batch * simd_lanes + lane) : void();
+        return slot + total;
     });
     lane == 0U ? void(rows[row] = {tally.x, tally.z, tally.y}) : void();
 }

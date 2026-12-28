@@ -332,7 +332,7 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
 
 [[kernel]] void noise_probe(device float* output [[buffer(0)]], const device shading_noise_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const auto item = inputs[index];
-    output[index] = noise_sample(item.source, float4(item.point), item.field, item.footprint).value;
+    output[index] = noise_sample<float>(item.source, float4(item.point), item.field, item.footprint);
 }
 
 // --- [MEDIA]

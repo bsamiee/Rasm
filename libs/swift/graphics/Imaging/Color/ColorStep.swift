@@ -397,11 +397,6 @@ extension Bright_pass_parameters: ColorRecord {
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }
 
-extension Photon_noise_parameters: ColorRecord {
-    public static let function = "photon_noise"
-    public static let alpha = ImageColorProgram.Alpha.premultiplied
-}
-
 extension Picture_grain: ColorRecord {
     public static let function = "picture_grain"
     public static let alpha = ImageColorProgram.Alpha.premultiplied

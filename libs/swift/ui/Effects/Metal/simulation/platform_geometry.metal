@@ -6,6 +6,7 @@
 #include "graphics/effects/ground_cover.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 
@@ -92,10 +93,9 @@ struct Cover_batch {
         return within(rows[3] + rows[0], rows[3] - rows[0], rows[3] + rows[1], rows[3] - rows[1], rows[2], rows[3] - rows[2]);
     };
     const uint kept = uint(gathers > patch_gathers || seen());
-    const uint rank = metal::simd_prefix_exclusive_sum(kept);
-    const uint count = metal::simd_sum(kept);
-    each(Steps<1U>(kept), [&](const uint) { batch.patches[rank] = patch; });
-    each(Steps<1U>(uint(metal::simd_is_first())), [&](const uint) { grid.set_threadgroups_per_grid(uint3(count, 1U, 1U)); });
+    const Ranked<uint> patches = simd_ranked(kept);
+    each(Steps<1U>(kept), [&](const uint) { batch.patches[patches.before] = patch; });
+    each(Steps<1U>(uint(metal::simd_is_first())), [&](const uint) { grid.set_threadgroups_per_grid(uint3(patches.total, 1U, 1U)); });
 }
 
 [[mesh, max_total_threads_per_threadgroup(shader_ground_cover_capacity)]] void ground_cover(
@@ -135,9 +135,8 @@ struct Cover_batch {
     const float3 root(plane.x, rooted ? elevation(uv) : 0.0F, plane.y);
     const float lod = distant(metal::distance(root, float3(cover.eye)));
     const uint kept = uint(rooted && standing(lod));
-    const uint rank = metal::simd_prefix_exclusive_sum(kept);
-    const uint count = metal::simd_sum(kept);
-    each(Steps<1U>(uint(metal::simd_is_first())), [&](const uint) { shape.set_primitive_count(blade_triangles * count); });
+    const Ranked<uint> blades = simd_ranked(kept);
+    each(Steps<1U>(uint(metal::simd_is_first())), [&](const uint) { shape.set_primitive_count(blade_triangles * blades.total); });
     each(Steps<1U>(kept), [&](const uint) {
         const float height = metal::mix(plant.height.x, plant.height.y, draw.z);
         constexpr float3 up(0.0F, 1.0F, 0.0F);
@@ -160,7 +159,7 @@ struct Cover_batch {
         const float4 breadth = cover.clip * float4(across * (plant.half_width * metal::mix(1.0F, cover.distant_width, lod)), 0.0F);
         const float tint = metal::mix(1.0F - plant.tint_spread, 1.0F + plant.tint_spread, draw.x);
         const float3 width(1.0F, cover.taper);
-        const uint start = blade_vertices * rank;
+        const uint start = blade_vertices * blades.before;
         each(Steps<blade_vertices>(), [&](const uint point) {
             const uint section = point / 2U;
             const float t = blade_spine[section];
@@ -168,7 +167,7 @@ struct Cover_batch {
             const float span = section < blade_pairs ? width[section] * (2.0F * float(point & 1U) - 1.0F) : 0.0F;
             shape.set_vertex(start + point, Cover_vertex{base + cover.clip * float4(offset, 0.0F) + span * breadth, plant.ink[int(section)] * tint});
         });
-        each(Steps<3U * blade_triangles>(), [&](const uint corner) { shape.set_index(3U * blade_triangles * rank + corner, metal::uchar(start + corner / 3U + corner % 3U)); });
+        each(Steps<3U * blade_triangles>(), [&](const uint corner) { shape.set_index(3U * blade_triangles * blades.before + corner, metal::uchar(start + corner / 3U + corner % 3U)); });
     });
 }
 

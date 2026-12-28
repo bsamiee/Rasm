@@ -318,7 +318,7 @@ inline auto material_perforations::opening(const Laid_unit laid) const -> Dual<2
         const auto side = [&](const float2 axis) { return abs(plane_axis(local, axis)) - (0.5F * metal::dot(dimensions, axis) - radius); };
         const Dual<2> edge = corner_distance(side(float2(1.0F, 0.0F)), side(float2(0.0F, 1.0F))) - radius;
         const float2 span = laid.within.span().xy / repeat;
-        const float seen = noise_visibility(metal::max(span.x, span.y));
+        const float seen = frequency_clamp(metal::max(span.x, span.y));
         const auto mean = [&] {
             const float area = dimensions.x * dimensions.y - (4.0F - M_PI_F) * radius * radius;
             const float2 half_array = (limit + 0.5F) * repeat;

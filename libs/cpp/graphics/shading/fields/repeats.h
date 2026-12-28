@@ -23,8 +23,8 @@ typedef struct Pattern_reach {
 } Pattern_reach;
 
 typedef enum __attribute__((flag_enum)) pattern_side_flags : uint32_t {
-    pattern_side_flags_across = 1U << 0U MEANING("Left meets right"),
-    pattern_side_flags_down = 1U << 1U MEANING("Top meets bottom")
+    pattern_side_flags_across MEANING("Left meets right") = 1U << 0U,
+    pattern_side_flags_down MEANING("Top meets bottom") = 1U << 1U
 } pattern_side_flags;
 
 typedef struct Pattern_fit {

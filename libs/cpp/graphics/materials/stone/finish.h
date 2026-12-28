@@ -183,7 +183,7 @@ static inline auto scored(const material_saw saw, const Surface_location at, con
     const Dual<2> place = guide.across * (1.0F / saw.pitch);
     const float pass = metal::floor(place.value);
     const Dual<2> inside = place - (pass + 0.5F);
-    const Dual<2> seen = noise_visibility(length(gradient(place.without_unresolved_variance())));
+    const Dual<2> seen = frequency_clamp(length(gradient(place.without_unresolved_variance())));
     return (squared(inside) * 4.0F - 1.0F) * (saw.depth * seen * unit_draws(int2(int(pass), 0), seed).x) + hidden(place, mean_square_slope * saw.depth * saw.depth, seen.value);
 }
 

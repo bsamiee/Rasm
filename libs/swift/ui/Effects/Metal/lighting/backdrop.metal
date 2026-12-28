@@ -153,7 +153,7 @@ struct Silk {
         const float2 plane = frame * ((at.uv() - 0.5F) * float2(aspect_of(at), 1.0F));
         const float2 loop = bearing(math_tau * record.phase);
         const auto bent = [&](const float rate, const float drift, const uint seed) {
-            const float4 noise = gradient_noise_slope(float3(plane * rate, 0.0F) + drift * float3(loop, 0.0F), seed);
+            const float4 noise = gradient_noise<float4>(float3(plane * rate, 0.0F) + drift * float3(loop, 0.0F), seed);
             return float3(rate * noise.xy, noise.w);
         };
         const float3 wide = bent(record.wide_bends, record.wide_drift, record.seed);
@@ -185,7 +185,7 @@ struct Threads {
     auto operator()(const Site at) const -> float4 {
         const float2 uv = at.uv();
         const auto wave = [&](const float bends, const float drift, const uint seed) {
-            const float4 noise = gradient_noise_slope(float3(uv.x * bends, drift * bearing(math_tau * record.phase)), seed);
+            const float4 noise = gradient_noise<float4>(float3(uv.x * bends, drift * bearing(math_tau * record.phase)), seed);
             return float2(noise.w, bends * noise.x);
         };
         const float2 first = wave(record.first_bends, record.first_drift, record.seed);

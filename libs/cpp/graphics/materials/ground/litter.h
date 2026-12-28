@@ -158,8 +158,8 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
     };
 
     const auto gathered = [&](const float2 place) {
-        const float4 broad = gradient_noise_slope(float3(place / clump, 0.0F), branch(seed, 2U));
-        const float4 narrow = gradient_noise_slope(float3(3.0F * place / clump, 1.0F), branch(seed, 3U));
+        const float4 broad = gradient_noise<float4>(float3(place / clump, 0.0F), branch(seed, 2U));
+        const float4 narrow = gradient_noise<float4>(float3(3.0F * place / clump, 1.0F), branch(seed, 3U));
         return Dual<2>(broad.w + 0.5F * narrow.w, (broad.xy + 1.5F * narrow.xy) * screen / clump) * (clumping / noise_deviation);
     };
 
@@ -215,7 +215,7 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
         const uint levels = metal::max(1U, metal::min(Steps<Boolean_model::most_levels>(metal::ceil(crowd / mean_area)).count, visits / (2U * cells + 2U)));
         const uint members = metal::min(boolean_members, (visits / levels - 2U) / cells);
         const float resolved = metal::min(crowd, float(members * levels) * Boolean_model::disc * mean_area);
-        const float seen = noise_visibility(pixel / (length * width));
+        const float seen = frequency_clamp(pixel / (length * width));
         const auto laid = [&](const Litter_piece top) {
             const auto channels = unrolled<0, material_litter_kinds>(metal::float2x4(0.0F), [&](const int index, const metal::float2x4 sum) {
                 const auto body = kinds[index].body;

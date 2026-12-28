@@ -33,13 +33,13 @@
 
 extern "C" {
 #include "graphics/imaging/color/grading.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/distortion.h"
-#include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/camera.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/varying.h"
 }
@@ -237,6 +237,8 @@ auto register_workload(const std::expected<std::shared_ptr<Bench_context>, std::
 }
 
 auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
+
+auto register_camera(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 

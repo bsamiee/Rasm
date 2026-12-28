@@ -231,7 +231,7 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
         const float run = path.projected_run(yarn.fiber);
         const float2 tuft = yarn.fiber.diameter * float2(yarn.fiber.tuft, run);
         const Dual<2> gap = (radius * ply.outline - reached) / fringe;
-        const Dual<2> parted = yarn.fiber.clumping * noise_visibility(pixel / tuft.x) * float(yarn.looseness > 0.0F) * ply.coherence * smoothstep(-1.0F, -0.5F, gap);
+        const Dual<2> parted = yarn.fiber.clumping * frequency_clamp(pixel / tuft.x) * float(yarn.looseness > 0.0F) * ply.coherence * smoothstep(-1.0F, -0.5F, gap);
         const auto strayed = [&] {
             const auto at = placed(float2(0.0F), footprint).moved({{{fibers.across / tuft.x, fibers.along / tuft.y}}});
             return (parted * metal::rsqrt(20.0F) / noise_deviation) * gradient_noise(key)(at).without_unresolved_variance();
@@ -395,7 +395,7 @@ static inline auto shade_yarn_section(const material_yarn yarn, const Yarn_secti
     const material_fiber fiber = with<&material_fiber::run>(yarn.fiber, section.projected_run);
     const Fiber_path fibers = section.fibers;
     const Dual<2> squeezed = strand_width(fibers.across, footprint) / fiber.diameter;
-    const Dual<2> finest = noise_visibility(squeezed);
+    const Dual<2> finest = frequency_clamp(squeezed);
     const Fiber_bundle fine = finest.value > 0.0F ? sample_resolved_fibers(fiber, fibers, squeezed) : Fiber_bundle{};
     const Fiber_course bundles = sample_fiber_course(fiber, fibers, 2.0F * section.radius, fiber.tuft, squeezed, footprint, section.end_face);
     const float clumping = fiber.clumping * fibers.coherence.value;

@@ -158,7 +158,7 @@ struct Lift {
 
     auto fraction() const -> Dual<2> { return saturate(above / (above + below)); }
 
-    auto visibility(const Surface_location at) const -> Dual<2> { return noise_visibility(safe_div(at.footprint(), above + below)); }
+    auto visibility(const Surface_location at) const -> Dual<2> { return frequency_clamp(safe_div(at.footprint(), above + below)); }
 };
 
 struct Tie_site {

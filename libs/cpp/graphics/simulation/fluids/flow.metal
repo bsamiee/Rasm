@@ -21,7 +21,7 @@ struct Step {
 
     auto stirring(const float3 point) const -> float3 {
         const fluid_parameters fluid = record.fluid;
-        const auto slope = [&](const uint axis) { return gradient_noise_slope(float4(point / fluid.eddy, record.time / fluid.eddy_life), branch(fluid.seed, axis)).xyz; };
+        const auto slope = [&](const uint axis) { return gradient_noise<float4>(float4(point / fluid.eddy, record.time / fluid.eddy_life), branch(fluid.seed, axis)).xyz; };
         const auto curl = [&] {
             const float3 x = slope(0U);
             const float3 y = slope(1U);

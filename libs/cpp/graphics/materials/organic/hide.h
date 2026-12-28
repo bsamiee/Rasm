@@ -474,7 +474,7 @@ inline auto material_scales::grown(const Pelt_coordinates coordinates, const uin
     const Dual<2> pixel = coordinates.pixel;
     const Row_element member = rows.nearest(coordinates, corner, seed);
     const float narrow = metal::min(member.half_extent.x, member.half_extent.y);
-    const Dual<2> seen = noise_visibility(pixel / narrow);
+    const Dual<2> seen = frequency_clamp(pixel / narrow);
     const float half_width = 0.5F * valley;
     const Dual<2> distance = max(member.edge, 0.0F);
     const Dual<2> inside = smoothstep(0.0F, 0.5F, safe_div(distance, pixel, float(distance.value > 0.0F)));
@@ -484,7 +484,7 @@ inline auto material_scales::grown(const Pelt_coordinates coordinates, const uin
     const float2 leaned = tilt * normal_quantile(member.draw.xy);
     const float2 plate = metal::saturate(1.0F - skin / member.half_extent);
     const Dual<2> bare = skin > 0.0F ? mix(1.0F - plate.x * plate.y, coverage(member.edge - skin), seen) : Dual<2>();
-    const float lost = safe_div(depth * depth, half_width * narrow) * (1.0F - noise_visibility(safe_div(pixel.value, valley, 1.0F))) * pixel.value * pixel.value;
+    const float lost = safe_div(depth * depth, half_width * narrow) * (1.0F - frequency_clamp(safe_div(pixel.value, valley, 1.0F))) * pixel.value * pixel.value;
     return {member, (face * (member.along * leaned.x + member.across * leaned.y) - fold * depth) * seen + unresolved(lost), face, max(fold, bare), seen, bare};
 }
 
@@ -558,9 +558,9 @@ static inline auto sample_creases(const material_creases& set, const Surface_loc
     });
     const float youngest = lines.aperture * metal::powr(metal::exp2(-0.5F * float(lines.divisions)), lines.scaling);
     const float lost = field.reached.value * lines.share * set.steepness * set.steepness * metal::min(safe_div(youngest, field.finest), 1.0F)
-                       * (1.0F - noise_visibility(safe_div(pixel.value, youngest, 1.0F))) * pixel.value * pixel.value;
+                       * (1.0F - frequency_clamp(safe_div(pixel.value, youngest, 1.0F))) * pixel.value * pixel.value;
     return {
-        whole.depth * metal::copysign(1.0F, set.steepness) + unresolved(lost), whole.boundary.edge, whole.openness, noise_visibility(safe_div(pixel.value, field.finest, 1.0F)), grown.piece.identity
+        whole.depth * metal::copysign(1.0F, set.steepness) + unresolved(lost), whole.boundary.edge, whole.openness, frequency_clamp(safe_div(pixel.value, field.finest, 1.0F)), grown.piece.identity
     };
 }
 
@@ -594,7 +594,7 @@ static inline auto sample_follicles(const material_follicles set, const Pelt_coo
     const Dual<2> living = set.bald >= 1.0F ? Dual<2>() : set.bald > 0.0F ? thinned() : 1.0F;
     const float2 radii(set.radius, set.nodule);
     const float2 stretch = 1.0F + float2(set.slant, set.oval);
-    const auto visibility = [&](const Dual<2> extent) { return extent.value > 0.5F * skin.pixel.value ? noise_visibility(0.5F * skin.pixel / extent) : Dual<2>(); };
+    const auto visibility = [&](const Dual<2> extent) { return extent.value > 0.5F * skin.pixel.value ? frequency_clamp(0.5F * skin.pixel / extent) : Dual<2>(); };
     const Dual<2> pores = visibility(living * (radii.x * stretch.x));
     const Dual<2> nodules = visibility(living * (radii.y * stretch.y));
     const float pitch = set.groups.pitch.x / set.groups.parts(skin.width.value);

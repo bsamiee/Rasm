@@ -294,14 +294,14 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
         const auto shaken = [&] {
             const float waves = math_tau / cut.chatter_wavelength;
             const Dual<2> phase = guide.along * (guide.closed ? math_tau * metal::round(waves * metal::abs(guide.across.value)) : waves) + math_tau * cut.chatter_shift * line;
-            const Dual<2> visible = noise_visibility(sqrt(phase.without_unresolved_variance().slope_energy()) / math_tau);
+            const Dual<2> visible = frequency_clamp(sqrt(phase.without_unresolved_variance().slope_energy()) / math_tau);
             const float sine = metal::sin(phase.value);
             return visible.value > 0.0F ? phase.mapped(sine, metal::cos(phase.value), -sine) * (0.5F * cut.chatter * visible) : Dual<2>();
         };
         return cut.chatter > 0.0F ? profile + shaken() : profile;
     };
     const Dual<2> metres = sqrt(path.guide.across.without_unresolved_variance().slope_energy());
-    const Dual<2> visible = noise_visibility(2.0F * metres / cut.feed);
+    const Dual<2> visible = frequency_clamp(2.0F * metres / cut.feed);
     const auto machined = [&] {
         const uint directions = sets + uint(cut.heel > 0.0F);
         return fold(Steps<18>(3U * runs * directions), Cuts{}, [&](const uint index, const Cuts held) {
@@ -349,7 +349,7 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
     const auto pressed = [&] {
         constexpr float triangular_variance = 1.0F / 6.0F;
         constexpr float overlap = 9.0F / 35.0F;
-        const Dual<2> visible = noise_visibility(sqrt(place.without_unresolved_variance().slope_energy()));
+        const Dual<2> visible = frequency_clamp(sqrt(place.without_unresolved_variance().slope_energy()));
         const auto stripped = [&] {
             const Dual<2> blend = coverage(join - place, pattern.lap);
             const auto strip = [&](const float index) { return Dual<2>(triangular_quantile(unit_draws(pcg(uint3(as_type<uint>(int(index)), path.key, 3U))).x)); };
@@ -368,7 +368,7 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
         const float ease = metal::max(pattern.lap * pattern.pass, grit.width);
         const float start = unit_draws(pcg(uint3(as_type<uint>(int(metal::floor(place.value))), path.key, 5U))).x;
         const Dual<2> run = path.guide.along / pattern.stroke + start;
-        const Dual<2> visible = noise_visibility(sqrt(run.without_unresolved_variance().slope_energy()));
+        const Dual<2> visible = frequency_clamp(sqrt(run.without_unresolved_variance().slope_energy()));
         const Dual<2> landed = smoothstep(0.0F, ease, abs(run - metal::rint(run.value)) * pattern.stroke);
         return mix(Dual<2>(metal::saturate(1.0F - ease / pattern.stroke)), landed, visible);
     };
@@ -405,7 +405,7 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
         const auto scoured = [&] {
             const float depth = -grooves.depth * load.value;
             const float through = depth > cover ? core * metal::sqrt(1.0F - metal::sqrt(cover / depth)) : 0.0F;
-            const float visible = noise_visibility(pixel / grooves.width);
+            const float visible = frequency_clamp(pixel / grooves.width);
             const float removed = through * marks.coverage();
             return visible > 0.0F ? metal::mix(removed, coverage(height + cover).value, visible) : removed;
         };

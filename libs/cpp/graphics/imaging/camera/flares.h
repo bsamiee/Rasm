@@ -285,7 +285,7 @@ struct Flare {
         constexpr float2 noise_range(0.26F, 0.83F);
         const float turns = record.starburst_density / math_tau;
         const float resolved = metal::saturate(1.0F - footprint_angle() * turns);
-        const float grain = resolved > 0.0F ? metal::mix(0.5F, basis_sample(record.streaks, float4(turns * heading, record.shimmer, 0.0F), seeded(record.field)).value, resolved) : 0.5F;
+        const float grain = resolved > 0.0F ? metal::mix(0.5F, basis_sample<float>(record.streaks, float4(turns * heading, record.shimmer, 0.0F), seeded(record.field)), resolved) : 0.5F;
         return metal::saturate((grain - noise_range.x) / (noise_range.y - noise_range.x));
     }
 

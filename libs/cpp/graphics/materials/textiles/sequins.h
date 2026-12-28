@@ -51,7 +51,7 @@ inline auto material_sequins::operator()(const Surface_state held) const -> Surf
     const Surface_location at = held.stock;
     const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F));
     const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F));
-    const float seen = noise_visibility(at.footprint() / radius);
+    const float seen = frequency_clamp(at.footprint() / radius);
     const float overlap = metal::saturate(thickness / metal::max(pitch.y, FLT_MIN));
     const float below = metal::ceil(radius / pitch.y);
     const uint rows = uint(metal::clamp(2.0F * below + 1.0F, 1.0F, float(rows_most)));

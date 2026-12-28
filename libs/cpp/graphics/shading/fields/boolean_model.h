@@ -121,7 +121,7 @@ static inline auto boolean_fold(const Boolean_model law, const Surface_location 
         const float size = law.size * shrunk.x;
         const float side = Boolean_model::cell_width * size;
         const float share = (spaced ? filled * unrolled<0, L>(1.0F, [&](const int, const float held) { return held * side / law.spacing; }) : law.share / whole) * shrunk.y;
-        const Boolean_level sieve{share, size, noise_visibility(pixel / size), widest * size, spread};
+        const Boolean_level sieve{share, size, frequency_clamp(pixel / size), widest * size, spread};
         const float count = share / filled;
         const uint members = Steps<boolean_members>(metal::ceil(count)).count;
         const auto reach = sieve.seen > 0.0F ? (0.5F * size * widened + margin) / side : metal::vec<float, L>(0.0F);

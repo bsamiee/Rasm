@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <ranges>
 #include <vector>
@@ -13,7 +14,7 @@
 #include "passes.hpp"
 
 extern "C" {
-#include "graphics/imaging/relief/profiles.h"
+#include "graphics/imaging/relief/outlines.h"
 }
 
 namespace imaging {
@@ -72,6 +73,30 @@ TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside a
         });
         const auto errors = std::views::indices(observed.size()) | std::views::transform([&](std::size_t at) { return std::abs(double{observed[at][0]} - expected(at % width, at / width)); });
         CHECK(std::ranges::fold_left(errors, 0.0, std::plus{}) < 0.05 * coarse * static_cast<double>(observed.size()));
+    });
+}
+
+TEST_CASE("Padding copies every plane from the nearest texel within its reach and leaves the rest", "[gpu][relief]") {
+    with_image(3U, 2U, [](const Image& image) static {
+        const Relief_passes passes{image};
+        const auto plane = [&](float scale) { return image.plane(3U, 2U, [=](std::size_t x, std::size_t y) { return std::array{scale * static_cast<float>((y * 3U) + x), 0.0F, 0.0F, 1.0F}; }); };
+        constexpr std::uint16_t none = 0xFFFFU;
+        constexpr std::array<std::array<std::uint16_t, 2>, 6> sites{{{1U, 1U}, {none, none}, {0U, 0U}, {2U, 1U}, {none, none}, {2U, 0U}}};
+        constexpr std::array<std::size_t, 6> expected{4U, 1U, 2U, 3U, 4U, 2U};
+        const auto first = passes.target();
+        const auto second = passes.target();
+        const std::array steps{step("chart_padding",
+            image.extent,
+            {{.index = 0U, .texture = first}, {.index = 1U, .texture = second}, {.index = 8U, .texture = plane(1.0F)}, {.index = 9U, .texture = plane(-2.0F)}},
+            {{.index = 0U, .buffer = checked(image.gpu.upload(sites))}, {.index = 1U, .buffer = image.uniform(3U)}})};
+        const auto copied = image.read(first, steps);
+        const auto scaled = checked(image.gpu.read_texture<std::array<float, 4>>(second));
+        std::ranges::for_each(std::views::indices(expected.size()), [&](std::size_t at) {
+            const auto from = expected[at];
+            CAPTURE(at);
+            CHECK(static_cast<std::size_t>(copied[at][0]) == from);
+            CHECK(static_cast<std::size_t>(-0.5F * scaled[at][0]) == from);
+        });
     });
 }
 

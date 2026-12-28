@@ -44,7 +44,7 @@ inline auto material_board_marks::nearest(const Surface_state board) const -> Bo
         const auto x = axis(0);
         const auto y = axis(1);
         const Dual<2> distance = length(x[0], y[0]) - radius;
-        const Dual<2> seen = noise_visibility(2.0F * length(gradient(distance.without_unresolved_variance())) / metal::min(pitch.x, pitch.y));
+        const Dual<2> seen = frequency_clamp(2.0F * length(gradient(distance.without_unresolved_variance())) / metal::min(pitch.x, pitch.y));
         const float mean = metal::min(M_PI_F * radius * radius / (pitch.x * pitch.y), 1.0F);
         return Board_mark{distance, coverage(distance) * seen + mean * (1.0F - seen), hashed(int4(int2(2.0F * float2(x[1].value, y[1].value)), 0, 0), board.element).x};
     };
