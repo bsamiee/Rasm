@@ -9,9 +9,18 @@ internal import simd
 
 @MemberwiseInit(.public) public struct ViewportSurfaces: Sendable {
     public let worldPosition: any MTLTexture
-    public let worldNormal: any MTLTexture
+    public var worldNormal: (any MTLTexture)? = nil
+    public var identity: (any MTLTexture)? = nil
 
-    var textures: [any MTLTexture] { [worldPosition, worldNormal] }
+    public init(depth: any MTLTexture, worldNormal: (any MTLTexture)? = nil, identity: (any MTLTexture)? = nil) {
+        self.init(worldPosition: depth, worldNormal: worldNormal, identity: identity)
+    }
+
+    var places: (position: (any MTLTexture)?, depth: (any MTLTexture)?) { worldPosition.pixelFormat.isDepth ? (nil, worldPosition) : (worldPosition, nil) }
+
+    var textures: [(any MTLTexture)?] { [places.position, worldNormal] }
+
+    var faceted: Self { Self(worldPosition: worldPosition, identity: identity) }
 }
 
 public protocol ViewportRecord: ShaderRecord {}
@@ -20,10 +29,10 @@ extension ViewportRecord { public static var library: Pass.Library { .bundle(Eff
 
 extension ViewportRecord where Self: BitwiseCopyable {
     func pass(
-        _ function: String = Self.function, into target: any MTLTexture, reading screen: [any MTLTexture], tables: [(any MTLTexture)?] = [], masks: [any MTLTexture] = [],
+        _ function: String = Self.function, into target: any MTLTexture, reading screen: [(any MTLTexture)?], tables: [(any MTLTexture)?] = [], masks: [any MTLTexture] = [],
         constants: FunctionConstants = [:], arguments: [Pass.Argument] = []
     ) throws(RenderingError) -> Pass {
-        try target.requireExtent(of: screen + masks)
+        try target.requireExtent(of: screen.compactMap(\.self) + masks)
         let textures: [(any MTLTexture)?] = [target] + screen + tables + masks
         return EffectLibrary.pass(function, textures: textures, buffers: [.value(self)] + arguments, constants: constants)
     }

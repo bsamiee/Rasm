@@ -130,14 +130,40 @@ TEST_CASE("A family marks its own material and cut alone, over the ones before i
     });
 }
 
+TEST_CASE("A hatch lies in the plane that opened each cut", "[gpu]") {
+    constexpr float diagonal = std::numbers::sqrt2_v<float> / 2;
+    with_image(side, side, [](const Image& image) static {
+        const std::array cuts{
+            viewport_plane{.origin = {.x = 0, .y = 0, .z = -10}, .across = {.x = 1, .y = 0, .z = 0}, .up = {.x = 0, .y = 1, .z = 0}},
+            viewport_plane{.origin = {.x = 0.3F, .y = 0.1F, .z = -9.7F}, .across = {.x = diagonal, .y = 0, .z = diagonal}, .up = {.x = 0, .y = 1, .z = 0}}
+        };
+        const auto positions = Surface{.image = image}.positions([](float x, float) static { return x - 10; });
+        const simd_uint2 held = viewport_identity_packed({.object = 1, .material = 1, .cut = 2});
+        const std::vector packed(side * side, std::array{held.x, held.y});
+        const auto identities = checked(image.gpu.texture(MTLSizeMake(side, side, 1), MTLPixelFormatRG32Uint, MTLTextureUsageShaderRead, std::as_bytes(std::span{packed})));
+        const auto row = image.uniform(lines({.angle = 1, .spacing = 1, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {3, -1}}));
+        auto marks = laid(image, 0.4F);
+        marks.paper = viewport_paper_cut;
+        const auto actual = image.pass("viewport_marked", {positions, nil, nil, identities}, {image.uniform(marks), row, checked(image.gpu.upload(cuts))});
+        marks.paper = viewport_paper_plane;
+        marks.frame = cuts[1];
+        const auto stated = image.pass("viewport_marked", {positions}, {image.uniform(marks), row});
+        image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel, Catch::Matchers::RangeEquals(stated[(y * side) + x], test::Tolerance{.absolute = 1e-4}));
+        });
+        CHECK_THAT(mean(actual), Catch::Matchers::WithinAbs(0.5 * 0.75, 0.04));
+    });
+}
+
 TEST_CASE("Ink follows the tone between its two ends, and a missing tone leaves the surface bare", "[gpu]") {
     const auto [tone, ink] = GENERATE(table<float, float>({{0.8F, 0}, {0.2F, 1}, {0.5F, 0.5F}, {std::numeric_limits<float>::quiet_NaN(), 0}}));
     CAPTURE(tone);
     with_image(side, side, [tone, ink](const Image& image) {
         auto marks = laid(image, 0.001F);
         marks.tone = {0.8F, 0.2F};
-        const auto actual =
-            image.pass("viewport_marked", {flat(image), image.solid({tone, 0, 0, 1})}, {image.uniform(marks), image.uniform(lines({.spacing = 1, .marks = {.width = 0.6F, .full = 1}}))});
+        const auto actual = image.pass(
+            "viewport_marked", {flat(image), image.solid({tone, 0, 0, 1})}, {image.uniform(marks), image.uniform(lines({.spacing = 1, .marks = {.width = 0.6F, .full = 1}}))});
         CHECK_THAT(mean(actual), Catch::Matchers::WithinAbs(0.6 * ink, 1e-3));
     });
 }

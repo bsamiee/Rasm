@@ -22,8 +22,8 @@ extension viewport_occlusion: CameraRecord {
         let record = try seen(from: camera, in: target)
         let smoothing = viewport_occlusion_filter(camera: record.camera, filter: filter)
         return [
-            try record.pass(into: intermediate, reading: surface.textures, tables: [light?.picture, nil, open, light?.bounced]),
-            EffectLibrary.pass("viewport_occlusion_filtered", textures: [target, intermediate, surface.worldPosition, picture], buffers: [.value(smoothing)])
+            try record.pass(into: intermediate, reading: surface.textures, tables: [light?.picture, surface.places.depth, open, light?.bounced]),
+            EffectLibrary.pass("viewport_occlusion_filtered", textures: [target, intermediate, surface.places.position, picture, surface.places.depth], buffers: [.value(smoothing)])
         ]
     }
 }
@@ -42,7 +42,7 @@ extension viewport_shadow: CameraRecord {
         try RenderingError.require(1...UInt32(viewport_shadow_most_samples) ~= samples, .capacity(Int(samples), limit: Int(viewport_shadow_most_samples)))
         try RenderingError.require(1...UInt32(metal_shadow_most_steps) ~= contact.steps, .capacity(Int(contact.steps), limit: Int(metal_shadow_most_steps)))
         try RenderingError.require(reach.isFinite && reach >= 0 && strength.isFinite, .parameters)
-        return try seen(from: camera, in: target).with { $0.sun = direction }.pass(into: target, reading: [surface.worldPosition], tables: [picture, surface.worldNormal])
+        return try seen(from: camera, in: target).with { $0.sun = direction }.pass(into: target, reading: [surface.places.position, picture, surface.worldNormal, surface.places.depth])
     }
 }
 
@@ -63,7 +63,7 @@ extension viewport_reflection: CameraRecord {
             mirror.tolerance = plane == nil ? .infinity : mirror.tolerance
             mirror.alignment = plane == nil ? 0 : mirror.alignment
         }
-        return try record.pass(into: target, reading: surface.textures + [depth], tables: [color])
+        return try record.pass(into: target, reading: surface.textures + [depth], tables: [color, surface.places.depth])
     }
 }
 

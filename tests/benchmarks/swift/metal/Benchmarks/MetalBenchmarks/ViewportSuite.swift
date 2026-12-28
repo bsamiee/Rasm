@@ -59,7 +59,7 @@ private let visibilityPasses: [NamedPass<VisibilityFrame>] = {
         NamedPass(name: "ambientOcclusion", tags: ["steps": "\(occlusion.occlusion.steps)"]) { view, target throws(RenderingError) in
             try occlusion.with { $0.occlusion.frame = view.sequence }.passes(view.surface, camera: view.camera, through: view.intermediate, into: target)
         }, NamedPass(name: "relief", tags: ["reading": "depth"]) { view, target throws(RenderingError) in
-            [try viewport_relief.edged.pass(depth: view.depth, color: view.color, camera: view.camera, into: target)]
+            [try viewport_relief.edged.pass(ViewportSurfaces(depth: view.depth), color: view.color, camera: view.camera, into: target)]
         },
         NamedPass(name: "contactShadow", tags: ["steps": "\(shadow.contact.steps)"]) { view, target throws(RenderingError) in
             [try shadow.with { $0.seed = view.sequence }.pass(view.surface, camera: view.camera, into: target)]
@@ -153,7 +153,9 @@ private func daylightScene(_ resolution: Resolution) async throws(RenderingError
 }
 
 extension ViewportDaylight {
-    fileprivate func tracking(_ targets: any MTLTexture...) -> [any MTLAllocation] { [surface.worldPosition, surface.worldNormal, scene.structure] + targets + scene.dependencies }
+    fileprivate func tracking(_ targets: any MTLTexture...) -> [any MTLAllocation] {
+        [surface.worldPosition, scene.structure] + [surface.worldNormal].compactMap(\.self) + targets + scene.dependencies
+    }
 }
 
 private func sunPath(from start: SIMD3<Float>, samples: Int) -> [(direction: SIMD3<Float>, hours: Float, directIrradiance: Float)] {

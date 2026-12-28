@@ -1,3 +1,4 @@
+#import <Metal/MTLPixelFormat.h>
 #import <Metal/MTLTexture.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -5,7 +6,11 @@
 
 #include <array>
 #include <cmath>
+#include <concepts>
+#include <functional>
 #include <numbers>
+#include <ranges>
+#include <span>
 #include <vector>
 
 #include "graphics/imaging/depth/surface.hpp"
@@ -14,6 +19,7 @@
 extern "C" {
 #include "graphics/shading/light/sources.h"
 #include "graphics/viewport/measures.h"
+#include "graphics/viewport/view.h"
 }
 
 namespace imaging {
@@ -24,7 +30,13 @@ namespace {
 
 constexpr NSUInteger side = 32U;
 
-auto measured(const Image& image, viewport_reading reading, id<MTLTexture> positions, id<MTLTexture> normals = nil, id<MTLTexture> scene = nil) -> std::vector<std::array<float, 4>> {
+struct Pictures {
+    id<MTLTexture> _Nullable normals = nil;
+    id<MTLTexture> _Nullable identities = nil;
+    id<MTLTexture> _Nullable scene = nil;
+};
+
+auto measured(const Image& image, viewport_reading reading, id<MTLTexture> positions, const Pictures& pictures = {}) -> std::vector<std::array<float, 4>> {
     const viewport_measure settings{
         .camera = {.camera = Surface{.image = image}.camera(), .depth = {.scale = 1}, .jitter = {}},
         .reading = reading,
@@ -32,10 +44,17 @@ auto measured(const Image& image, viewport_reading reading, id<MTLTexture> posit
         .north = {.x = 0, .y = 1, .z = 0},
         .origin = {.x = 0, .y = 0, .z = -10},
         .tolerance = 0.01F,
-        .reach = 0.3F,
-        .faceted = 0
+        .reach = 0.3F
     };
-    return image.pass("viewport_measured", {positions, normals, scene}, {image.uniform(settings)});
+    return image.pass("viewport_measured", {positions, pictures.normals, pictures.scene, nil, pictures.identities}, {image.uniform(settings)});
+}
+
+auto numbered(const Image& image, std::invocable<NSUInteger> auto object) -> id<MTLTexture> {
+    const auto packed = std::views::indices(side * side) | std::views::transform([&](NSUInteger at) {
+        const simd_uint2 held = viewport_identity_packed({.object = std::invoke(object, at % side), .material = 1, .cut = 0});
+        return std::array{held.x, held.y};
+    }) | std::ranges::to<std::vector>();
+    return checked(image.gpu.texture(MTLSizeMake(side, side, 1), MTLPixelFormatRG32Uint, MTLTextureUsageShaderRead, std::as_bytes(std::span{packed})));
 }
 
 }
@@ -61,14 +80,53 @@ TEST_CASE("A slope reads its angle and heading, and flat ground has no heading",
     });
 }
 
-TEST_CASE("A part reads how far it lies behind the scene and nothing where it stands in front", "[gpu]") {
+TEST_CASE("A normal keeps the side it was drawn on where it leans past the eye, and turns where the back is seen", "[gpu]") {
+    const auto [slope, normal, angle] = GENERATE(table<float, std::array<float, 4>, double>(
+        {{20, {-0.9998F, 0, -0.02F, 0}, (std::numbers::pi / 2) + 0.02},
+            {0, {0, 0, -1, 0}, 0},
+            {1, {std::numbers::sqrt2_v<float> / 2, 0, -std::numbers::sqrt2_v<float> / 2, 0}, std::numbers::pi / 4}}));
+    CAPTURE(slope, angle);
+    with_image(side, side, [slope, normal, angle](const Image& image) {
+        const auto positions = Surface{.image = image}.positions([slope](float x, float) { return (slope * x) - 100; });
+        const auto angles = measured(image, viewport_reading_angle, positions, {.normals = image.solid(normal, side, side)});
+        image.each_pixel(angles, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel[0], Catch::Matchers::WithinAbs(angle, 1e-3));
+        });
+    });
+}
+
+TEST_CASE("Two objects that meet read their own slope and no bend up to the border, down to a sliver of one pixel", "[gpu]") {
+    constexpr NSUInteger sliver = 20U;
     with_image(side, side, [](const Image& image) static {
         const Surface surface{.image = image};
-        const auto part = surface.positions([](float, float) static { return -12.0F; });
-        const auto scene = surface.positions([](float x, float) static { return x < 0 ? -10.0F : -14.0F; });
-        image.each_pixel(measured(image, viewport_reading_hidden, part, nil, scene), [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+        const auto column = [&](float x) { return static_cast<NSUInteger>(std::lround((x / surface.pitch) + (static_cast<float>(side) / 2) - 0.5F)); };
+        const auto object = [](NSUInteger x) static { return x == sliver ? 3U : x < side / 2 ? 1U : 2U; };
+        const auto positions = surface.positions([&](float x, float y) {
+            const auto held = object(column(x));
+            return held == 1U ? -10.0F : held == 2U ? (0.5F * x) - 10 : (0.5F * y) - 8;
+        });
+        const auto identities = numbered(image, object);
+        const auto angles = measured(image, viewport_reading_angle, positions, {.identities = identities});
+        const auto bends = measured(image, viewport_reading_curvature, positions, {.identities = identities});
+        image.each_pixel(angles, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
             CAPTURE(x, y);
-            CHECK((surface.x(x) < 0 ? std::abs(texel[0] - 2) < 1e-4F : std::isnan(texel[0])));
+            CHECK_THAT(texel[0], Catch::Matchers::WithinAbs(x < side / 2 ? 0 : std::atan(0.5), 1e-4));
+            CHECK_THAT(bends[(y * side) + x][0], Catch::Matchers::WithinAbs(0, 1e-3));
+        });
+    });
+}
+
+TEST_CASE("A part reads how far it lies behind the scene and nothing where it stands in front, wherever a parallel view stands", "[gpu]") {
+    const auto away = GENERATE(10.0F, 1000.0F);
+    CAPTURE(away);
+    with_image(side, side, [away](const Image& image) {
+        const Surface surface{.image = image};
+        const auto part = surface.positions([away](float, float) { return -away - 2; });
+        const auto scene = surface.positions([away](float x, float) { return x < 0 ? -away : -away - 4; });
+        image.each_pixel(measured(image, viewport_reading_hidden, part, {.scene = scene}), [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK((surface.x(x) < 0 ? std::abs(texel[0] - 2) < 1e-3F : std::isnan(texel[0])));
         });
     });
 }
@@ -85,7 +143,7 @@ TEST_CASE("A cylinder reads one over its radius, below zero from inside, and a t
             const float length = std::hypot(1.0F, tilt);
             return std::array{lean, -tilt / length, std::sqrt(1 - (lean * lean)) / length, 0.0F};
         });
-        const auto bent = measured(image, viewport_reading_curvature, positions, normals);
+        const auto bent = measured(image, viewport_reading_curvature, positions, {.normals = normals});
         image.each_pixel(bent, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
             const bool inside = x > 4 && x < side - 5 && y > 4 && y < side - 5;
             CAPTURE(x, y);

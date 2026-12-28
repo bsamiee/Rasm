@@ -93,17 +93,6 @@ struct Dark {};
 
 static inline auto covered(const float4 position) -> bool { return position.w > 0.0F && present(position.xyz); }
 
-template <typename Place>
-[[gnu::always_inline]] static inline auto facing_normal(const Place place, const uint2 position, const float3 center, const float3 stored, const float3 facing) -> float3 {
-    const auto derived = [&] {
-        const float3 across = surface_delta(place, position, center, int2(1, 0));
-        const float3 down = surface_delta(place, position, center, int2(0, 1));
-        return safe_normalize(metal::cross(safe_normalize(down), safe_normalize(across)));
-    };
-    const float3 normal = metal::any(stored != 0.0F) ? stored : derived();
-    return metal::all(normal == 0.0F) ? facing : metal::faceforward(-normal, facing, normal);
-}
-
 // --- [AMBIENT_OCCLUSION]
 
 static inline auto sectors(const float2 angles) -> uint {
