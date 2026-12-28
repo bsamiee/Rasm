@@ -97,11 +97,10 @@ public:
             const auto x = index % columns_;
             const auto y = index / columns_;
             const auto axis = [](std::size_t at, std::size_t count) static { return std::views::iota(at > 0UZ ? at - 1UZ : 0UZ, std::min(at + 2UZ, count)); };
-            const auto near = std::views::cartesian_product(axis(y, gaps_.size() / columns_), axis(x, columns_)) | std::views::transform([columns = columns_](const auto& cell) {
-                const auto& [row, column] = cell;
-                return row * columns + column;
-            });
-            return gaps_[index].radius > 0.0 && std::ranges::none_of(near, [&](std::size_t other) { return gaps_[other].radius > gaps_[index].radius; });
+            const auto larger = [&](std::size_t row) {
+                return std::ranges::any_of(axis(x, columns_), [&](std::size_t column) { return gaps_[row * columns_ + column].radius > gaps_[index].radius; });
+            };
+            return gaps_[index].radius > 0.0 && std::ranges::none_of(axis(y, gaps_.size() / columns_), larger);
         };
         auto found = std::views::indices(gaps_.size()) | std::views::filter(peak) | std::views::transform([&](std::size_t index) { return gaps_[index]; }) | std::ranges::to<std::vector>();
         std::ranges::stable_sort(found, std::ranges::greater{}, &Scroll_gap::radius);
