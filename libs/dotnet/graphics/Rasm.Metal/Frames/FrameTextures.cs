@@ -4,6 +4,7 @@ using Metal;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
+using Rasm.Metal.Reconstruction;
 using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Frames;
@@ -27,6 +28,12 @@ public readonly union FrameTexture(IMTLTexture, TextureLease) {
 public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, FrozenDictionary<GuideRole, FrameTexture> Guides) {
     public Option<Rectangle> Region { get; init; }
     public GpuPace Pace { get; init; } = GpuPace.Shared;
+
+    [Description("Frames before this one, for steps that gather light or motion over time. Without it those steps start afresh")]
+    public Option<TemporalHistory> History { get; init; }
+
+    [Description("Whether the frames before show something else, as at a cut")]
+    public bool Reset { get; init; }
 
     internal bool Writable(IMTLDevice device) {
         IMTLTexture target = Write.Texture;

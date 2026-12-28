@@ -26,7 +26,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private static readonly ConditionalWeakTable<IMTLCommandBuffer, TaskCompletionSource<Fin<Unit>>> s_submissions = [];
 
     private readonly PacedQueue _queue;
-    private readonly List<Func<Fin<Unit>>> _completions = [];
+    private readonly List<IO<Unit>> _completions = [];
     private readonly List<(IMTLCommandBuffer Buffer, TaskCompletionSource<Fin<Unit>> Completion)> _segments = [];
     private readonly Dictionary<NativeHandle, (Seq<Picture.Measured> Readings, IMTLBuffer Shared, Either<Scope.Histogram, PixelExtent> Layout)> _readings = [];
     private readonly TaskCompletionSource<Fin<Unit>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -332,7 +332,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         (_work, _seconds, _added) = ([], 0d, 0d);
     }
 
-    internal Unit Awaiting(Func<Fin<Unit>> completion) {
+    internal Unit Awaiting(IO<Unit> completion) {
         _completions.Add(completion);
         return unit;
     }
@@ -391,7 +391,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
             (_segments is [var first, ..] ? Some((GpuStart: first.Buffer.GpuStartTime, ScheduleStart: first.Buffer.KernelStartTime)) : None))).Run();
         Seq<Fin<Unit>> released = toSeq(_segments).Map(static segment => Try.lift(segment.Buffer.Dispose).Run()).Strict();
         _segments.Clear();
-        Seq<Fin<Unit>> completed = toSeq(_completions).Map(static completion => Try.lift(completion).Run()).Strict();
+        Seq<Fin<Unit>> completed = toSeq(_completions).Map(static completion => completion.RunSafe()).Strict();
         _completions.Clear();
         return (results.Add(timing) + released + completed).Traverse(identity).As().Map(static _ => unit);
     }

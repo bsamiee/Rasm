@@ -11,6 +11,7 @@ using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Reconstruction;
 using Rasm.Metal.Textures;
 using Rasm.Traversals;
 using TinyEXR;
@@ -27,6 +28,7 @@ internal sealed class CommandScope {
     private readonly Option<IProgress<double>> _progress;
     private Activity? _span;
     private IMTLSharedEvent? _signal;
+    private TemporalFrame? _temporal;
     private int _abandoned;
     private readonly Dictionary<UInt128, MPSImage> _encoded = [];
     private Seq<(MPSTemporaryImage Image, nuint Count)> _pinned;
@@ -37,6 +39,8 @@ internal sealed class CommandScope {
     internal MetalRenderer Renderer { get; }
 
     internal CommandStream Stream { get; }
+
+    internal Fin<TemporalFrame> Temporal => Optional(_temporal).ToFin(Fault.Of(MetalReason.Missing, nameof(TemporalHistory)));
 
     internal CommandScope(
         MetalRenderer renderer, CommandStream buffer, Option<FrameTextures> frame, PictureGraph graph, string operation, int stages, Activity? span, Option<IProgress<double>> progress) {
@@ -110,6 +114,7 @@ internal sealed class CommandScope {
     internal IO<MPSImage> Encoded(Seq<Node> nodes, Picture root)
         => IO.lift(() =>
                 from kept in _frame.Traverse(textures => textures.Kept(Stream.Resources)).As()
+                from begun in Begun(nodes.Filter(static node => node.Work is Work.Render { Stable: false }).Count)
                 from digest in _graph.Digest(root)
                 select ignore(_published = _frame
                     .Filter(textures => textures.Region.IsNone && !nodes.Exists(node => node.Inputs.Exists(input => input == digest)) && textures.Writable(Renderer.Device))
@@ -117,10 +122,18 @@ internal sealed class CommandScope {
             .Bind(_ => nodes.Index().IterM(entry => Encoded(entry.Item, entry.Index).Map(static _ => unit)))
             .Bind(_ => Image(root));
 
+    private Fin<Unit> Begun(int steps)
+        => (_frame.Bind(static textures => textures.History) || (steps > 0 ? Some(Stream.Resources.Hold(new TemporalHistory())) : None))
+            .Traverse(history => history.Begin(steps, _frame.Exists(static textures => textures.Reset))).As()
+            .Map(begun => begun.Iter(frame => _temporal = frame));
+
+    private Unit Ended(bool completed) => Optional(Interlocked.Exchange(ref _temporal, value: null)).Iter(frame => frame.Ended(completed));
+
     internal Unit Drained() => _publishing.IsSome ? unit : ReleaseImages();
 
     internal Error Abandon(Error error) {
         Volatile.Write(ref _abandoned, 1);
+        ignore(Ended(completed: false));
         using (Activity? active = Interlocked.Exchange(ref _span, value: null))
             _ = active.Failed(error);
         return error;
@@ -128,6 +141,7 @@ internal sealed class CommandScope {
 
     internal void Drop() {
         Volatile.Write(ref _abandoned, 1);
+        ignore(Ended(completed: false));
         Interlocked.Exchange(ref _span, value: null)?.Dispose();
         Interlocked.Exchange(ref _signal, value: null)?.Dispose();
         ignore(ReleaseImages());
@@ -137,6 +151,7 @@ internal sealed class CommandScope {
         CommandStream stream = Stream.Settled();
         return stream.Output(_publishing.Map(work => work.Map(_ => ReleaseImages())), root, _frame, (timing, outcome) => {
             _ = Interlocked.Or(ref _abandoned, outcome.IsSucc ? 0 : 1);
+            ignore(Ended(outcome.IsSucc));
             using IMTLSharedEvent? signal = Interlocked.Exchange(ref _signal, value: null);
             using Activity? active = Interlocked.Exchange(ref _span, value: null);
             (double gpuStart, double scheduleStart) = stream.FirstTimes.IfNone((timing.GpuStart, timing.ScheduleStart));
