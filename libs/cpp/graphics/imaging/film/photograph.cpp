@@ -563,7 +563,8 @@ extern "C" auto imaging_film_burn_plan(const Imaging_film_burning* burning, cons
         const bool filmed = plan.holds(imaging_film_burn_role_dyes);
         const auto film = plan.supplied(filmed ? imaging_film_burn_role_dyes : imaging_film_burn_role_picture, any);
         const auto table = plan.supplied(imaging_film_burn_role_table, plane(scheduling_format_any, film_table_width, film_table_height));
-        const auto _ = burned(plan, *burning, as_role(imaging_film_burn_role_transmitted, any), {.film = film, .table = table, .heat = imaging_film_burn_role_heat, .pictured = !filmed});
+        const auto shown = as_role(imaging_film_burn_role_transmitted, any);
+        plan.deliver(imaging_film_burn_role_transmitted, burned(plan, *burning, shown, {.film = film, .table = table, .heat = imaging_film_burn_role_heat, .pictured = !filmed}));
         return plan;
     };
     const auto pictures = roles(request->held, {imaging_film_burn_role_picture, imaging_film_burn_role_dyes});
@@ -573,7 +574,7 @@ extern "C" auto imaging_film_burn_plan(const Imaging_film_burning* burning, cons
 extern "C" auto imaging_film_table_plan(const Film_process* process, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     const auto baked = [&] {
         Plan plan{*request, imaging_film_role_table};
-        const auto _ = process_table(plan, *process);
+        plan.deliver(imaging_film_role_table, process_table(plan, *process));
         return plan;
     };
     return stated([&] { return std::expected<void, scheduling_refusal>{}.transform(baked); }, storage, size, refusal);
