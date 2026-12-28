@@ -271,15 +271,13 @@ internal static class CameraMotion {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class CameraCommands {
-    private static Seq<Row<AnimationSeries>> Steps => [
-        .. CameraMotion.Steps.Map(static step => Stepped(step.Name, step.Change)),
-        .. Seq(a: false, b: true).Bind(static target => CameraMotion.PathSteps.Map(step => Stepped(target ? $"Target {step.Name}" : step.Name,
-            kind => kind.Paths().Find(path => path.Target == target).Bind(step.Change)))),
-    ];
-
     internal static CommandDefinition Camera { get; } = new("DarkroomCamera", static run => GradeCommands.Worked(run, "Command.Camera",
         ("Add", Workspace.Read(run.Document).Bind(static workspace => CameraMotion.Add(workspace, None))),
-        ("Set", Moving(run, (_, entry, _) => run.Edit(Wording.Write(LocalText.Culture, "Command.Set"), CameraMotion.Of(run.Document, entry.Id), series => Settings(series, run.Document.ModelUnits), Steps))),
+        ("Set", Moving(run, (_, entry, _) => run.Edit(Wording.Write(LocalText.Culture, "Command.Set"), CameraMotion.Of(run.Document, entry.Id), series => Settings(series, run.Document.ModelUnits), [
+                .. CameraMotion.Steps.Map(static step => Stepped(step.Name, step.Change)),
+                .. Seq(a: false, b: true).Bind(static target => CameraMotion.PathSteps.Map(step => Stepped(target ? $"Target {step.Name}" : step.Name,
+                    kind => kind.Paths().Find(path => path.Target == target).Bind(step.Change)))),
+            ]))),
         ("Playback", run.Edit(Wording.Write(LocalText.Culture, "Command.Set"),
             Workspace.ViewOf(run.Document) with { Write = commit => CameraNavigation.Set(run.Document, view => commit.Change(view)) }, static _ => CameraNavigation.Settings)),
         ("Play", Moving(run, static (workspace, entry, series) =>
