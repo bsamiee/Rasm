@@ -165,19 +165,17 @@ def _siblings[V, K: Hashable, N: Hashable](tree: Tree[V, K, N], /) -> Iterable[t
 
 
 def _rising[K](indexes: Mapping[K, int], /) -> Iterator[K]:
-    """Yields the longest run of keys whose indexes rise, last key first, by patience sorting."""
-    keys = tuple(indexes)
+    """Yields the longest run of keys whose indexes rise, last key first, by patience sorting. Before each key of the run stands the nearest one a place shorter."""
     ends: list[int] = []
-    last: list[int] = []
-    prior: list[int] = []
-    for at, index in enumerate(indexes.values()):
-        length = bisect_left(ends, index)
-        prior.append(last[length - 1] if length else -1)
-        ends[length : length + 1], last[length : length + 1] = (index,), (at,)
-    at = last[-1] if last else -1
-    while at >= 0:
-        yield keys[at]
-        at = prior[at]
+    places: list[tuple[K, int]] = []
+    for key, index in indexes.items():
+        place = bisect_left(ends, index)
+        ends[place : place + 1] = (index,)
+        places.append((key, place))
+    for key, place in reversed(places):
+        if place == len(ends) - 1:
+            yield key
+            ends.pop()
 
 
 def _changed[V, K: Hashable, N: Hashable](key: K, before: Mapping[N, V], after: Mapping[N, V], /, *, equal: Callable[[V, V], bool], names: Collection[N] | None = None) -> tuple[Changed[V, K, N], ...]:
