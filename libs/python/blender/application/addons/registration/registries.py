@@ -3,15 +3,18 @@
 from base64 import b64decode
 from collections.abc import Callable, Iterator, Mapping
 from functools import cache, partial
+from itertools import count
 from pathlib import Path
+import re
 import sys
-from typing import TYPE_CHECKING
+from typing import Final, TYPE_CHECKING
 
 import bpy
 from expression import Error, Ok
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.text import visual_order
 from rasm.addons.registration.lifetimes import scoped
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.records.faults import Fault, Outcome, Reason
@@ -21,17 +24,24 @@ from rasm.records.iterables import reachable
 if TYPE_CHECKING:
     from rasm.addons.registration.declarations import Declarations
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_FIELD: Final = re.compile(r"\{\{|\}\}|\{([^{}!:]*)([^{}]*)\}|%[-+ #0]*[\d.*]*[a-zA-Z%]")
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Translations(msgspec.Struct, frozen=True, kw_only=True):
-    """Interface text in other languages, by locale and then by context and English text."""
+    """Interface text in other languages, by locale and then by context and English text.
+
+    Persian, Arabic and Hebrew are written as they are read. Each text registers in the order Blender draws its letters.
+    """
 
     table: Mapping[str, Mapping[tuple[str, str], str]]
 
     def declarations(self, addon: Addon, /) -> "Declarations":
         """Register the translations under the extension package."""
-        table = {locale: dict(entries) for locale, entries in self.table.items()}
+        table = {locale: {entry: _drawn_order(text) for entry, text in entries.items()} for locale, entries in self.table.items()}
         return (scoped(addon.package, partial(bpy.app.translations.register, addon.package, table), lambda _: bpy.app.translations.unregister(addon.package)),)
 
 
@@ -104,6 +114,19 @@ class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _drawn_order(text: str, /) -> str:
+    """Orders a right-to-left text as it is drawn, its format fields whole and numbered, as they change places."""
+    numbers = count()
+
+    def isolated(field: re.Match[str]) -> str:
+        if field[0] in {"{{", "}}"}:
+            return field[0]
+        whole = field[0] if field[1] is None else f"{{{field[1] or next(numbers)}{field[2]}}}"
+        return f"\N{LEFT-TO-RIGHT ISOLATE}{whole}\N{POP DIRECTIONAL ISOLATE}"
+
+    return text if visual_order(text) == text else visual_order(_FIELD.sub(isolated, text))
 
 
 def _decoded_arg[T](decoder: msgspec.json.Decoder[T], subject: str, text: str, /) -> Outcome[T]:
