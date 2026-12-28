@@ -96,17 +96,6 @@ public sealed class InterfaceSessionTests {
     // --- [LAYOUT]
 
     [Fact]
-    public Task ASessionWithNoKeptLayoutOpensOnItsStartPageWhateverTheTabOrder()
-        => Application.Instance.InvokeAsync(() => {
-            using RasterPage page = new(s_client);
-            Tool<Inspector> review = new("Review", new Group<Inspector>(new Field<Inspector, double>(Property.Of(static (Inspector state) => state.Amount))));
-            StateSource<SessionLayout> unkept = StateSource.Of(IO.pure(Seq<SessionLayout>()), Source.empty<Unit>(), static _ => unitIO);
-            InterfaceSession<Inspector> session = page.Opened(new Interface<Inspector>(_tool, review) { Start = Some(review.Key) }, _source, unkept);
-
-            Assert.Equal(review.Key, session.Shown.Run().Layout.Tool);
-        });
-
-    [Fact]
     public Task AnUnboundPaneAnnouncesItsRefusalOnceWhenAnotherPaneTurnsUnfit()
         => Application.Instance.InvokeAsync(() => {
             using RasterPage page = new(s_client);

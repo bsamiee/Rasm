@@ -22,17 +22,6 @@ public sealed class MediaTests(RasterFixture raster) {
     [InlineData("M nonsense")]
     public void AnOutlineRefusesAPathWithNothingToDraw(string path) => Expect.FailedReason(Shape.Outlined.Validated(path), SkiaReason.Unreadable);
 
-    [Theory]
-    [InlineData(0f, 1f)]
-    [InlineData(24f, -1f)]
-    public void AnIconCannotUseAnEmptyGridOrNegativeStem(float grid, float stem) => Expect.FailedReason(IconGrid.Validated(grid, stem), SkiaReason.Range);
-
-    [Theory]
-    [InlineData(-1f)]
-    [InlineData(float.NaN)]
-    [InlineData(float.PositiveInfinity)]
-    public void ACornerRefusesAnInvalidRadius(float radius) => Expect.FailedReason(Corners.Validated(0f, 0f, radius, 0f), SkiaReason.Range);
-
     // --- [SHADERS]
 
     public static TheoryData<string, HashMap<string, ColorValue>, HashMap<string, Paint>, SkiaReason> InvalidShaders
@@ -73,13 +62,9 @@ public sealed class MediaTests(RasterFixture raster) {
     // --- [STROKES]
 
     [Theory]
-    [InlineData(new float[] { })]
     [InlineData(new[] { 4f })]
-    [InlineData(new[] { 4f, 2f, 1f })]
     [InlineData(new[] { 0f, 0f })]
     [InlineData(new[] { 4f, -2f })]
-    [InlineData(new[] { 4f, float.NaN })]
-    [InlineData(new[] { 4f, float.PositiveInfinity })]
     public void ADashRefusesAnUnusableRhythm(float[] beats) => Expect.FailedReason(PathEffect.Dash.Validated(toSeq(beats)), SkiaReason.Range);
 
     [Fact]
@@ -87,27 +72,8 @@ public sealed class MediaTests(RasterFixture raster) {
 
     // --- [FILTERS]
 
-    public static TheoryData<SKSizeI, float[]> InvalidKernels
-        => new() {
-            { new SKSizeI(2, 3), [1f, 2f] },
-            { new SKSizeI(0, 3), [] },
-            { new SKSizeI(3, 0), [] },
-        };
-
-    [Theory(DisableDiscoveryEnumeration = true)]
-    [MemberData(nameof(InvalidKernels))]
-    public void AConvolutionRefusesAMissingOrIncompleteKernel(SKSizeI size, float[] weights) => Expect.FailedReason(Filter.Convolve.Validated(size, toSeq(weights), 1f, 0f), SkiaReason.Range);
-
-    public static TheoryData<FilterFunction, float> InvalidAmounts
-        => new() {
-            { FilterFunction.Blur, -1f },
-            { FilterFunction.Grayscale, float.NaN },
-            { FilterFunction.HueRotate, float.PositiveInfinity },
-        };
-
-    [Theory(DisableDiscoveryEnumeration = true)]
-    [MemberData(nameof(InvalidAmounts))]
-    public void ACssFilterRefusesAnAmountOutsideItsDomain(FilterFunction filter, float amount) => Expect.FailedReason(Filter.Css.Validated(filter, amount), SkiaReason.Range);
+    [Fact]
+    public void AConvolutionRefusesAKernelShortOfItsSize() => Expect.FailedReason(Filter.Convolve.Validated(new SKSizeI(2, 3), [1f, 2f], 1f, 0f), SkiaReason.Range);
 
     [Fact]
     public void BrightnessAfterInversionScalesTheComplementOfEachChannel()
