@@ -625,14 +625,14 @@
     "material_log_grain": {
         "straight": { "waves": { "amplitude": 0.0008, "wavelength": 0.23, "hinge": 0.184, "persistence": 0.184, "bearing": 1.5708, "octaves": 1 }, "fibers": "clean" },
         "curly": {
-            "source": "Crests 9 mm apart: mean of 8.97 mm in sycamore maple with fiddleback figure, between 7 and 20 in Wedel 1964 as Trees 40:49 2026 cites it. Height of a wave, 0.5 mm, estimated",
-            "waves": { "amplitude": 0.0006, "wavelength": 0.009, "hinge": 0.115, "persistence": 0.28, "bearing": 1.5708, "roughness": 0.35, "octaves": 2 },
+            "source": "Crests 9 mm apart: mean of 8.97 mm in sycamore maple with fiddleback figure, between 7 and 20 in Wedel 1964 as Trees 40:49 2026 cites it. Its small waves set crests between the wide ones, which leaves 0.83 of their distance. Height of a wave, 0.55 mm, estimated",
+            "waves": { "amplitude": 0.00072, "wavelength": 0.0108, "hinge": 0.115, "persistence": 0.28, "bearing": 1.5708, "roughness": 0.35, "octaves": 2 },
             "fibers": "clean"
         },
         "quilted": { "source": "Pillows of about 40 by 30 mm, estimated", "waves": { "amplitude": 0.002, "wavelength": 0.04, "hinge": 0.03, "persistence": 0.115, "bearing": 1.5708, "cuspation": 0.3, "roughness": 0.4, "octaves": 2 }, "fibers": "clean", "direction": 1.4 },
         "fiddleback": {
-            "source": "Crests 5.5 mm apart as in the best violin maple, 4 to 6.4 mm on old violins: Forests 14(2) 197 2023. Height of a wave estimated",
-            "waves": { "amplitude": 0.0004, "wavelength": 0.0055, "hinge": 0.21, "persistence": 0.46, "bearing": 1.5708, "roughness": 0.2, "octaves": 2 },
+            "source": "Crests 5.5 mm apart as in the best violin maple, 4 to 6.4 mm on old violins: Forests 14(2) 197 2023, which is 0.92 of the distance between its wide waves. Height of a wave estimated",
+            "waves": { "amplitude": 0.00044, "wavelength": 0.006, "hinge": 0.21, "persistence": 0.46, "bearing": 1.5708, "roughness": 0.2, "octaves": 2 },
             "fibers": "clean"
         },
         "broken_stripe": { "waves": { "amplitude": 0.0009, "wavelength": 0.018, "hinge": 0.16, "persistence": 0.23, "bearing": 1.2, "roughness": 0.35, "octaves": 2 }, "fibers": "clean", "breaking": 1.0 },
