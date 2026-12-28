@@ -1,5 +1,5 @@
 internal import Foundation
-public import Interface
+internal import Interface
 public import Rendering
 public import SwiftUI
 
