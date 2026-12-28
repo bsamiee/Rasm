@@ -118,7 +118,13 @@
                     "loosened": 1.7
                 },
                 "loss": {
-                    "fronts": { "preference": { "pit": 0.6, "moisture": 1.5, "runoff": 0.4, "reach": 0.008, "clustering": 0.8, "cluster": 0.24 }, "sites": { "spacing": 0.17, "delay": 110.0, "speed": 0.00088, "speed_spread": 1.35, "raggedness": 0.6, "generations": 5 }, "grain": 0.055, "wander": 0.005, "seed": 55 },
+                    "fronts": {
+                        "preference": { "pit": 0.6, "moisture": 1.5, "runoff": 0.4, "reach": 0.008 },
+                        "sites": { "delay": 110.0, "speed": 0.00088, "speed_spread": 1.35, "raggedness": 0.6, "sizes": { "least": 0.001328, "most": 0.17, "exponent": 1.705, "reach": 0.24, "contrast": 0.8, "bare": 0.2 } },
+                        "grain": 0.055,
+                        "wander": 0.005,
+                        "seed": 55
+                    },
                     "age": 45.0,
                     "breakage": 0.18,
                     "scatter": 0.008,
@@ -152,7 +158,11 @@
             "spots": "oil",
             "pour": { "amplitude": 0.0001 }
         },
-        "running_tenmoku": { "base": "oil_spot", "melt": { "runs": { "base": "drips", "hold": 0.0009 }, "blisters": { "spacing": 0.03, "share": 0.12, "radius": 0.003, "rise": 0.0009, "spread": 3.0, "mouth": 0.8, "burst": 0.2 } }, "maturity": 1500.0 },
+        "running_tenmoku": {
+            "base": "oil_spot",
+            "melt": { "runs": { "base": "drips", "hold": 0.0009 }, "blisters": { "spacing": 0.03, "share": 0.12, "rise": 0.0009, "mouth": 0.8, "burst": 0.2, "sizes": { "least": 0.00002344, "most": 0.003, "exponent": 1.12, "reach": 0.009, "contrast": 0.49, "bare": 0.08 } } },
+            "maturity": 1500.0
+        },
         "hare_fur": {
             "base": "oil_spot",
             "source": "Jian glaze about 1 mm thick with 8.35 percent iron oxide in the fur, fired at 1250 to 1300 °C, https://www.mdpi.com/2073-4352/12/3/367",
@@ -227,7 +237,7 @@
         "crawled": {
             "base": "tin_white",
             "melt": { "pigments": { "colorants": [{ "name": "zircon", "pigment": "zircon", "share": 0.05 }] }, "film": { "thickness": 0.0009, "leveling": 0.01, "cling": 0.5, "roughness": 0.38, "ior": 1.5 }, "loss": { "edge": 1.3 }, "seed": 53 },
-            "crawling": { "preference": { "seam": 0.6, "reach": 0.01, "clustering": 0.5, "cluster": 0.05 }, "sites": { "spacing": 0.009, "delay": 0.68, "speed": 0.0035, "speed_spread": 1.0, "raggedness": 0.25 }, "grain": 0.008, "seed": 52 },
+            "crawling": { "preference": { "seam": 0.6, "reach": 0.01 }, "sites": { "delay": 0.68, "speed": 0.0035, "speed_spread": 1.0, "raggedness": 0.25, "sizes": { "least": 0.00007031, "most": 0.009, "exponent": 1.36, "reach": 0.05, "contrast": 0.5, "bare": 0.2 } }, "grain": 0.008, "seed": 52 },
             "pour": { "amplitude": 6e-5 }
         },
         "honey": {

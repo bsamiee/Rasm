@@ -19,7 +19,7 @@
                         "blend": "linear"
                     }
                 },
-                "form": { "tears": { "share": 0.055, "size": 0.15, "hurst": 1.0, "border": 0.002 }, "depth": 0.00028 }
+                "form": { "tears": { "share": 0.055, "hurst": 1.0, "border": 0.002, "sizes": { "least": 0.001172, "most": 0.15, "exponent": 1.43, "reach": 0.45, "contrast": 0.62, "bare": 0.16 } }, "depth": 0.00028 }
             },
             { "stage": "material_spots", "base": "ironstone", "color": [0.095, 0.085, 0.075], "dark": [0.045, 0.04, 0.03], "opacity": 0.65, "marks": { "share": 0.045, "size": 0.008, "depth": 0.00025, "raggedness": 0.52, "grading": 0.6, "halvings": 3 } }
         ]
@@ -43,7 +43,7 @@
                         "blend": "linear"
                     }
                 },
-                "form": { "tears": { "share": 0.18, "size": 0.22, "hurst": 0.5, "border": 0.004 }, "depth": 0.00045 }
+                "form": { "tears": { "share": 0.18, "hurst": 0.5, "border": 0.004, "sizes": { "least": 0.001719, "most": 0.22, "exponent": 1.43, "reach": 0.66, "contrast": 0.62, "bare": 0.16 } }, "depth": 0.00045 }
             },
             { "stage": "material_spots", "base": "ironstone", "color": [0.095, 0.085, 0.075], "dark": [0.045, 0.04, 0.03], "opacity": 0.65, "marks": { "share": 0.085, "size": 0.012, "depth": 0.00025, "raggedness": 0.52, "grading": 0.6, "halvings": 3 } },
             {
@@ -418,7 +418,7 @@
                         "blend": "linear"
                     }
                 },
-                "form": { "tears": { "share": 0.055, "size": 0.15, "hurst": 1.0, "border": 0.002 }, "depth": 0.00028 }
+                "form": { "tears": { "share": 0.055, "hurst": 1.0, "border": 0.002, "sizes": { "least": 0.001172, "most": 0.15, "exponent": 1.43, "reach": 0.45, "contrast": 0.62, "bare": 0.16 } }, "depth": 0.00028 }
             },
             { "stage": "material_spots", "base": "ironstone", "color": [0.049, 0.026, 0.019], "dark": [0.016, 0.009, 0.007], "opacity": 0.65, "marks": { "share": 0.08, "size": 0.008, "depth": 0.00025, "raggedness": 0.52, "grading": 0.6, "halvings": 3 } },
             { "stage": "material_stain", "base": "rained" }

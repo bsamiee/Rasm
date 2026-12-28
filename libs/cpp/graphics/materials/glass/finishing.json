@@ -138,7 +138,7 @@
         },
         "old_silver": {
             "base": "silver",
-            "loss": { "fronts": { "preference": { "seam": 4.0, "reach": 0.02, "clustering": 1.4, "cluster": 0.12 }, "sites": { "spacing": 0.02, "delay": 260.0, "speed": 9e-5, "speed_spread": 2.0, "raggedness": 0.7, "generations": 2 }, "grain": 0.012 }, "age": 110.0 },
+            "loss": { "fronts": { "preference": { "seam": 4.0, "reach": 0.02 }, "sites": { "delay": 260.0, "speed": 9e-5, "speed_spread": 2.0, "raggedness": 0.7, "sizes": { "least": 0.0001563, "most": 0.02, "exponent": 1, "reach": 0.12, "contrast": 1.4, "bare": 0.2 } }, "grain": 0.012 }, "age": 110.0 },
             "halo": 0.004,
             "tarnish": { "matter": "acanthite", "age": 2.0, "thickness": 0.07, "spread": 0.7, "size": 0.05, "seed": 5 },
             "veil": 0.12,
@@ -151,7 +151,7 @@
             "film_ior": 1.46,
             "film_drift": 0.45,
             "film_reach": 0.02,
-            "loss": { "fronts": { "preference": { "clustering": 1.0, "cluster": 0.05 }, "sites": { "spacing": 0.012, "delay": 120.0, "speed": 4e-5, "speed_spread": 1.5, "raggedness": 0.8, "generations": 2 }, "grain": 0.006 }, "age": 90.0, "seed": 3 }
+            "loss": { "fronts": { "sites": { "delay": 120.0, "speed": 4e-5, "speed_spread": 1.5, "raggedness": 0.8, "sizes": { "least": 0.00009375, "most": 0.012, "exponent": 1, "reach": 0.05, "contrast": 1, "bare": 0.2 } }, "grain": 0.006 }, "age": 90.0, "seed": 3 }
         }
     },
     "material_glass_edge": {

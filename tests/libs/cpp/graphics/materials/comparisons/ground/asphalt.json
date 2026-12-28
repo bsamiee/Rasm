@@ -425,7 +425,7 @@
                 "stones": { "aggregate": { "packing": { "grading": "stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0034500000000000004, "recess": 0.00124, "proud": 0.11 }, "film": 0.000029, "adhesion": 0.3, "stripping": 0.041, "roughness": 0.81 }
             },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 6 },
-            { "stage": "material_stain", "base": "old_oil", "spacing": 0.112, "size": 0.024, "raggedness": 0.34 },
+            { "stage": "material_stain", "base": "old_oil", "spacing": 0.112, "raggedness": 0.34, "sizes": { "least": 0.0001875, "most": 0.024, "exponent": 1.14, "reach": 0.072, "contrast": 0.69, "bare": 0.14 } },
             { "stage": "material_litter", "base": "stray_gravel", "debris": { "stone": { "matrix": { "body": { "color": [0.125, 0.047, 0.024] } }, "heap": { "share": 0.033 }, "piece": { "base": "gravel_stone", "length": 0.024, "thickness": 0.0042 }, "variety": 0.64 } } }
         ]
     },

@@ -201,7 +201,7 @@ template <typename Overglaze>
             };
             return overglaze(gathered(pinholes, gathered(spots, set, metal::min(1.0F, fired.fluid)), metal::min(1.0F, 1.0F / fired.fluid)), kept);
         };
-        const bool crawled = metal::min(crawling.sites.spacing, crawling.sites.speed) > 0.0F;
+        const bool crawled = metal::min(crawling.sites.sizes.most, crawling.sites.speed) > 0.0F;
         const Film_laying drawn_back = crawled ? with<&Film_laying::margin>(laying, min(laying.margin, -crawling(bare.with<&Surface_state::site>(bare.stock), 1.0F).depth)) : laying;
         return melt.film.thickness > 0.0F ? fired.coat.applied(bare, drawn_back, glass, topped).shown() : bare;
     });

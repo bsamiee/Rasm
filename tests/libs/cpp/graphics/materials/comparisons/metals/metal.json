@@ -36,7 +36,7 @@
                 "base": "flash_rust",
                 "age": 0.005,
                 "system": {
-                    "attack": { "sites": { "spacing": 0.003, "delay": 0.29, "speed": 0.013, "speed_spread": 0.45, "raggedness": 0.25, "generations": 3 }, "drift": [0, 0.0007], "preference": { "cluster": 0.007, "clustering": 0.36 } },
+                    "attack": { "sites": { "delay": 0.29, "speed": 0.013, "speed_spread": 0.45, "raggedness": 0.25, "sizes": { "least": 0.00002344, "most": 0.003, "exponent": 1.235, "reach": 0.007, "contrast": 0.36, "bare": 0.2 } }, "drift": [0, 0.0007] },
                     "bleed": 0.0002,
                     "outer": { "lepidocrocite": { "matter": { "fresh": { "color": [0.145, 0.038, 0.016] } } } }
                 }

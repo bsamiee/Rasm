@@ -123,7 +123,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
             const Dual<2> distance = max(path, 0.0F) * (measured ? 1.0F : speed);
             const int axis = highest_lane(metal::abs(tangent));
             const float foot = held.site.point[axis] - distance.value * normal[axis];
-            const float gap = metal::max(2.0F * pitch, safe_div(growth.grain > 0.0F ? growth.grain : growth.sites.spacing, stems));
+            const float gap = metal::max(2.0F * pitch, safe_div(growth.grain > 0.0F ? growth.grain : growth.sites.sizes.most, stems));
             const float row = metal::rint(foot / gap);
             const uint name = branch(growth.seed, as_type<uint>(int(row)));
             const float2 draw = unit_draws(name, uint(axis)).xy - 0.5F;
@@ -175,7 +175,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
             const Dual<2> share = min(room, 1.0F - front.covered) * grains.covered;
             return Dual_vector<2, 2>{{{share, share * crown * grain_height}}};
         };
-        const auto mist = metal::min3(fog.spacing, fog.speed, grain_height) > 0.0F ? frozen() : Dual_vector<2, 2>{};
+        const auto mist = metal::min3(fog.sizes.most, fog.speed, grain_height) > 0.0F ? frozen() : Dual_vector<2, 2>{};
         const Dual<2> branches = front.covered * (1.0F - (1.0F - dusted) * (1.0F - feathered));
         const Dual<2> total = branches + mist[0];
         const float fraction = safe_div(mist[0].value, total.value);

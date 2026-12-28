@@ -158,10 +158,20 @@
         "polypropylene": { "base": "handling", "wall": 0.0025, "yield_strain": 0.05, "scattering": 2.0 }
     },
     "material_fading": {
-        "window_sill": { "source": "Yellowing fast at first and then slow for months, Polymer Degradation and Stability S0141391004000722. Rates assumed", "years": 14.0, "brightness": 1.0, "holding": 8.0, "yellowing": 0.035, "chalking": 50.0, "whitening": 1.0, "even": 0.4 },
-        "garden": { "source": "Rates assumed", "years": 9.0, "brightness": 1.0, "holding": 3.0, "yellowing": 0.012, "chalking": 6.25, "whitening": 1.0, "even": 0.5 },
+        "window_sill": {
+            "source": "Yellowing fast at first and then slow for months, Polymer Degradation and Stability S0141391004000722. Rates assumed",
+            "years": 14.0,
+            "brightness": 1.0,
+            "holding": 8.0,
+            "yellowing": 0.035,
+            "chalking": 50.0,
+            "whitening": 1.0,
+            "even": 0.4,
+            "sizes": { "least": 0.003125, "most": 0.4, "exponent": 1.32, "reach": 1.2, "contrast": 0.21, "bare": 0 }
+        },
+        "garden": { "source": "Rates assumed", "years": 9.0, "brightness": 1.0, "holding": 3.0, "yellowing": 0.012, "chalking": 6.25, "whitening": 1.0, "even": 0.5, "sizes": { "least": 0.003125, "most": 0.4, "exponent": 1.32, "reach": 1.2, "contrast": 0.21, "bare": 0 } },
         "skylight": { "source": "Rates assumed", "years": 16.0, "brightness": 1.0, "holding": 6.0, "yellowing": 0.012, "crazes": "crazes", "direction": 0.7, "glinting": 5.0, "even": 1.0 },
-        "sidewalk": { "source": "Rates assumed", "years": 7.0, "brightness": 1.0, "holding": 3.0, "yellowing": 0.01, "chalking": 16.7, "whitening": 1.0, "crazes": "ozone_cracks", "direction": 1.5708, "even": 1.0 }
+        "sidewalk": { "source": "Rates assumed", "years": 7.0, "brightness": 1.0, "holding": 3.0, "yellowing": 0.01, "chalking": 16.7, "whitening": 1.0, "crazes": "ozone_cracks", "direction": 1.5708, "even": 1.0, "sizes": { "least": 0.003125, "most": 0.4, "exponent": 1.32, "reach": 1.2, "contrast": 0.21, "bare": 0 } }
     },
     "material_scratches": {
         "nicks": {
@@ -178,8 +188,15 @@
         "antiozonant": { "source": "Color assumed", "color": [0.085, 0.052, 0.028], "hiding": 0.55, "roughness": 0.5, "cover": 0.35, "patch": 0.06, "contrast": 0.8, "seed": 4 }
     },
     "material_abrasion": {
-        "handled": { "synonyms": ["touched", "rubbed"], "source": "Assumed", "passes": [{ "tool": { "grit": { "mesh": 1500.0, "hardness": 0.35, "unevenness": 0.6, "pad": 0.035 }, "share": 1.0, "removal": 2e-6, "reference": 0.2, "bridging": 0.002 } }], "load": 1.0, "seed": 1 },
-        "worn_tread": { "source": "4.5 mm of a new 7.5 mm gone, assumed", "passes": [{ "tool": { "share": 1.0, "removal": 0.0045, "bridging": 0.05 }, "roughness": 0.45 }], "load": 1.0, "seed": 4 },
+        "handled": {
+            "synonyms": ["touched", "rubbed"],
+            "source": "Assumed",
+            "passes": [{ "tool": { "grit": { "mesh": 1500.0, "hardness": 0.35, "unevenness": 0.6, "pad": 0.035 }, "share": 1.0, "removal": 2e-6, "reference": 0.2, "bridging": 0.002 } }],
+            "load": 1.0,
+            "seed": 1,
+            "sizes": { "least": 0.0003359, "most": 0.043, "exponent": 1.4, "reach": 0.129, "contrast": 0.27, "bare": 0.05 }
+        },
+        "worn_tread": { "source": "4.5 mm of a new 7.5 mm gone, assumed", "passes": [{ "tool": { "share": 1.0, "removal": 0.0045, "bridging": 0.05 }, "roughness": 0.45 }], "load": 1.0, "seed": 4, "sizes": { "least": 0.0003359, "most": 0.043, "exponent": 1.4, "reach": 0.129, "contrast": 0.27, "bare": 0.05 } },
         "sanded_layers": { "source": "Assumed", "passes": [{ "tool": { "grit": { "mesh": 220.0, "bite": [0.52915, 0.07], "hardness": 0.95 }, "share": 1.0, "removal": 4e-5, "bridging": 0.01 }, "roughness": 0.5 }], "load": 1.0, "seed": 2 }
     }
 }

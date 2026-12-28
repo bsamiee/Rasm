@@ -184,7 +184,7 @@
             { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.36, 0.28, 0.17] } } }, "joint": { "recess": 0.003 } }
         ]
     },
-    {"name": "polyhaven-tiled-floor-001", "reference": "Tiled Floor 001_Poly Haven", "width": 1.5, "formed": [{"chain": "terracotta_floor"}]},
+    { "name": "polyhaven-tiled-floor-001", "reference": "Tiled Floor 001_Poly Haven", "width": 1.5, "formed": [{ "chain": "terracotta_floor" }] },
     {
         "name": "ambientcg-tiles-107",
         "reference": "Tiles 107_ambientCG#procedural",
@@ -206,10 +206,19 @@
                 "stage": "material_paint",
                 "base": "rolled",
                 "coats": { "color": { "film": { "roughness": 0.5 }, "pigments": { "colorants": [{ "pigment": { "color": [0.045, 0.042, 0.039], "scattering": 30000 }, "share": 0.65 }] } } },
-                "loss": { "base": "trafficked", "age": 3.2, "fronts": { "preference": { "edge": -1.0, "clustering": 0.78 } } }
+                "loss": { "base": "trafficked", "age": 3.2, "fronts": { "preference": { "edge": -1.0 }, "sites": { "sizes": { "contrast": 0.78 } } } }
             },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.03, 0.026, 0.02] } } }, "joint": { "recess": 0.005 } }
         ]
     },
-    {"name": "glazed-terracotta-circular", "reference": "Circular Glazed Terracotta Tile, White_13797_Poliigon", "width": 2.5, "formed": [{"stage": "material_fired_clay", "base": "terracotta_tile", "units": {"base": "roundel_tile", "joint": [0.002, 0.002], "edge": {"width": 0.0017, "depth": 0.0013}}}, {"stage": "material_ceramic_glazing", "base": "clear", "glazes": [{"glaze": {"base": "clear", "melt": {"pigments": {"colorants": [{"pigment": {"color": [0.73, 0.7, 0.6], "scattering": 35000}, "share": 1}]}, "film": {"roughness": 0.14}}, "maturity": 1253}}]}, {"stage": "material_pointing", "base": "tile_grout", "joint": {"recess": 0.0015}, "mortar": {"matrix": {"body": {"color": [0.687, 0.652, 0.582]}}}}]}
+    {
+        "name": "glazed-terracotta-circular",
+        "reference": "Circular Glazed Terracotta Tile, White_13797_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_fired_clay", "base": "terracotta_tile", "units": { "base": "roundel_tile", "joint": [0.002, 0.002], "edge": { "width": 0.0017, "depth": 0.0013 } } },
+            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.73, 0.7, 0.6], "scattering": 35000 }, "share": 1 }] }, "film": { "roughness": 0.14 } }, "maturity": 1253 } }] },
+            { "stage": "material_pointing", "base": "tile_grout", "joint": { "recess": 0.0015 }, "mortar": { "matrix": { "body": { "color": [0.687, 0.652, 0.582] } } } }
+        ]
+    }
 ]

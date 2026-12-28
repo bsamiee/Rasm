@@ -20,7 +20,7 @@
             "source": "Paste of a fresh lift that ran down over the lift below, concrete_layers of Poly Haven, CC0, in studies/evidence/references/concrete-and-ground.md [11]: 21 runs a meter 45 to 114 mm below the lip, 8 at 265 and 5 at 341, 2.6 to 4.2 mm wide. Their lengths spread over 2.5 octaves around 0.22 m. Color by docs/metal/Surfaces.md, Diffuse albedo: construction concrete of ECOSTRESS. Thickness and scattering are estimates",
             "synonyms": ["grout runs", "laitance runs"],
             "matter": { "fresh": { "color": [0.34, 0.3, 0.25], "roughness": 0.8 }, "scattering": 20000.0, "porosity": 0.2, "ior": 1.52 },
-            "sources": { "sites": { "spacing": 0.024, "speed": 1e-6, "speed_spread": 2.5 }, "seed": 27 },
+            "sources": { "sites": { "speed": 1e-6, "speed_spread": 2.5, "sizes": { "least": 0.0001875, "most": 0.024, "exponent": 1.36, "reach": 0.072, "contrast": 0.72, "bare": 0.2 } }, "seed": 27 },
             "run": { "length": 0.273, "width": 0.0016, "fall": 1.5708, "filling": 0.001 },
             "age": 1.0,
             "thickness": 0.0008
@@ -126,8 +126,31 @@
         }
     },
     "material_formwork": {
-        "steel": { "source": "studies/evidence/masonry/cement.md, Joints, fins and steps, the best class. Leaks and hold are estimates", "transfer": 1.0, "joint": "fin", "opened": 0.12, "run": 0.6, "leak": 0.12, "leakage": 0.007, "washout": 0.0004, "uses": 60.0, "variety": 0.6, "prying": 0.8, "seed": 4 },
-        "film_faced": { "base": "steel", "source": "Sheets faced with a hard film, on their eighth pour. Estimates", "opened": 0.18, "run": 0.5, "leak": 0.2, "leakage": 0.012, "washout": 0.0006, "uses": 8.0, "variety": 0.5 },
+        "steel": {
+            "source": "studies/evidence/masonry/cement.md, Joints, fins and steps, the best class. Leaks and hold are estimates",
+            "transfer": 1.0,
+            "joint": "fin",
+            "opened": 0.12,
+            "leak": 0.12,
+            "leakage": 0.007,
+            "washout": 0.0004,
+            "uses": 60.0,
+            "variety": 0.6,
+            "prying": 0.8,
+            "seed": 4,
+            "leaks": { "least": 0.004687, "most": 0.6, "exponent": 1.25, "reach": 1.8, "contrast": 0.55, "bare": 0.12 }
+        },
+        "film_faced": {
+            "base": "steel",
+            "source": "Sheets faced with a hard film, on their eighth pour. Estimates",
+            "opened": 0.18,
+            "leak": 0.2,
+            "leakage": 0.012,
+            "washout": 0.0006,
+            "uses": 8.0,
+            "variety": 0.5,
+            "leaks": { "least": 0.003906, "most": 0.5, "exponent": 1.25, "reach": 1.5, "contrast": 0.55, "bare": 0.12 }
+        },
         "bare_plywood": { "base": "film_faced", "source": "The same sheets without a film, on their second pour. Estimates", "uses": 2.0, "thirst": 0.4, "stain": 0.05 },
         "sawn_boards": {
             "source": "New sawn softwood, stripped after a day. studies/evidence/masonry/cement.md, Skin at the form: rough boards drink and darken the face on their first use. How much they drink, stain and tear is an estimate",
@@ -139,14 +162,14 @@
             "variety": 0.8,
             "joint": "fin",
             "opened": 0.35,
-            "run": 0.45,
             "leak": 0.22,
             "leakage": 0.01,
             "washout": 0.0016,
-            "tears": { "share": 0.01, "size": 0.0348, "hurst": 0.69, "border": 0.004, "stretch": 6.0, "seed": 71 },
+            "tears": { "share": 0.01, "hurst": 0.69, "border": 0.004, "stretch": 6.0, "seed": 71, "sizes": { "least": 0.0002719, "most": 0.0348, "exponent": 1.43, "reach": 0.1044, "contrast": 0.62, "bare": 0.16 } },
             "depth": 0.0014,
             "prying": 1.4,
-            "seed": 4
+            "seed": 4,
+            "leaks": { "least": 0.003516, "most": 0.45, "exponent": 1.25, "reach": 1.35, "contrast": 0.55, "bare": 0.12 }
         },
         "planed_boards": { "base": "sawn_boards", "source": "studies/evidence/masonry/cement.md, Skin at the form: planed boards serve 5 pours at most, their grain and suction falling each time. Tight at the joints", "uses": 5.0, "fibers": 0.0, "opened": 0.15, "tears": { "share": 0.002 }, "seed": 15 },
         "worn_boards": {
@@ -159,7 +182,7 @@
             "leak": 0.3,
             "leakage": 0.006,
             "washout": 0.003,
-            "tears": { "share": 0.18, "size": 0.0581, "hurst": 0.6, "border": 0.008 },
+            "tears": { "share": 0.18, "hurst": 0.6, "border": 0.008, "sizes": { "least": 0.0004539, "most": 0.0581, "exponent": 1.43, "reach": 0.1743, "contrast": 0.62, "bare": 0.16 } },
             "depth": 0.0032,
             "prying": 2.4,
             "seed": 24

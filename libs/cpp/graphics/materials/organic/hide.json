@@ -293,7 +293,7 @@
         "handling": { "source": "Hands and cloth on the high grain. Depth and roughness estimated", "tool": { "share": 1.0, "removal": 6e-6, "bridging": 0.003 }, "roughness": 0.5 }
     },
     "material_abrasion": {
-        "scuffed": { "source": "Places on 6% of the face, estimated", "passes": ["scuff"], "load": { "field": { "stage": "material_patches", "share": 0.06, "size": 0.0697, "hurst": 0.5, "border": 0.006, "seed": 5 } }, "seed": 5 },
+        "scuffed": { "source": "Places on 6% of the face, estimated", "passes": ["scuff"], "load": 1, "seed": 5, "sizes": { "least": 0.0005445, "most": 0.0697, "exponent": 1.35, "reach": 0.2091, "contrast": 0.65, "bare": 0.18 }, "share": 0.06 },
         "worn_folds": {
             "source": "The same rubbing where bending opened the skin and a twelfth of it elsewhere, estimated",
             "passes": ["scuff"],
@@ -305,10 +305,11 @@
                 ],
                 "blend": "linear"
             },
-            "seed": 6
+            "seed": 6,
+            "sizes": { "least": 0.0003359, "most": 0.043, "exponent": 1.4, "reach": 0.129, "contrast": 0.27, "bare": 0.05 }
         },
-        "worn_grain": { "passes": ["handling"], "load": 1.0, "seed": 7 },
-        "worn_strap": { "base": "worn_grain", "load": 2.5 }
+        "worn_grain": { "passes": ["handling"], "load": 1.0, "seed": 7, "sizes": { "least": 0.0003359, "most": 0.043, "exponent": 1.4, "reach": 0.129, "contrast": 0.27, "bare": 0.05 } },
+        "worn_strap": { "base": "worn_grain", "load": 2.5, "sizes": { "least": 0.0003359, "most": 0.043, "exponent": 1.4, "reach": 0.129, "contrast": 0.27, "bare": 0.05 } }
     },
     "material_stamping": {
         "car_seat": { "shapes": { "rows": { "spacing": [0.0062, 0.0031], "stagger": 0.5, "angle": 1.5708 }, "extent": [0.001, 0.001], "ground": "unit" }, "section": { "corners": [{ "height": -0.18 }, { "place": 0.45, "radius": 0.8 }] }, "gauge": 0.0011, "open": 1.0 },
@@ -335,12 +336,12 @@
             "sun": 0.4,
             "lean": 0.9,
             "unevenness": 0.1,
-            "patch": 0.3,
-            "seed": 7
+            "seed": 7,
+            "sizes": { "least": 0.002344, "most": 0.3, "exponent": 1.32, "reach": 0.9, "contrast": 0.21, "bare": 0 }
         }
     },
     "material_shrinkage": {
         "perished_leather": { "source": "Spine of a morocco binding, Rijksmuseum BK-NM-9697: cracks of 0.1 to 0.3 mm every few millimeters. Depth estimated", "base": "gripped_coat", "pattern": { "network": { "seed": 51 } }, "depth": 0.0003, "spacing": 0.1, "loss": 0.06, "drying": 0.0, "curl": 0.2 }
     },
-    "material_stain": { "rained": { "color": [0.36, 0.2, 0.1], "spacing": 0.12, "size": 0.03, "strength": 0.08, "tide": 0.6, "rim": 0.0012, "raggedness": 0.3, "seed": 4 } }
+    "material_stain": { "rained": { "color": [0.36, 0.2, 0.1], "spacing": 0.12, "strength": 0.08, "tide": 0.6, "rim": 0.0012, "raggedness": 0.3, "seed": 4, "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 1.14, "reach": 0.09, "contrast": 0.69, "bare": 0.14 } } }
 }

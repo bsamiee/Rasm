@@ -293,7 +293,7 @@
             "width": 2.0,
             "stages": [
                 { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "storms": 1.0 } }, "reach": 0.08 },
-                { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 6.0 }
+                { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "sizes": { "least": 0, "most": 0, "exponent": 1.36, "reach": 0, "contrast": 0.72, "bare": 0.2 } } }, "age": 6.0 }
             ]
         },
         "ladder_pattern": {
@@ -754,9 +754,9 @@
                                     ],
                                     "blend": "linear"
                                 },
-                                "size": 0.00139,
                                 "hurst": 0.7,
-                                "seed": 93
+                                "seed": 93,
+                                "sizes": { "least": 0.00001086, "most": 0.00139, "exponent": 1.43, "reach": 0.00417, "contrast": 0.62, "bare": 0.16 }
                             }
                         }
                     },

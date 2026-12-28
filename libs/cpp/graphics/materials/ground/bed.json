@@ -88,7 +88,15 @@
         "thermoplastic": { "color": [0.45, 0.45, 0.43], "roughness": 0.6, "ior": 1.5, "hardness": 0.2, "source": "studies/evidence/masonry/ground.md [04]: a white line gives back 0.3 to 0.6 of the light" }
     },
     "material_spots": { "craters": { "color": [0.26, 0.25, 0.24], "dark": [0.16, 0.155, 0.15], "opacity": 0.35, "marks": { "base": "specks", "share": 0.5108, "size": 0.1, "depth": 0.175, "raggedness": 0.06, "grading": 0.25, "halvings": 6, "seed": 36 }, "roughness": 0.95 } },
-    "material_abrasion": { "weathered_binder": { "passes": [{ "name": "weather", "base": "water_jet", "tool": { "removal": 8e-7, "selectivity": 0.0 }, "roughness": 0.88 }], "load": 1.0, "years": 14.0, "source": "Assumed: sun, air and rain take 0.8 um of binder a year, so a film of 8 um is open after ten" } },
+    "material_abrasion": {
+        "weathered_binder": {
+            "passes": [{ "name": "weather", "base": "water_jet", "tool": { "removal": 8e-7, "selectivity": 0.0 }, "roughness": 0.88 }],
+            "load": 1.0,
+            "years": 14.0,
+            "source": "Assumed: sun, air and rain take 0.8 um of binder a year, so a film of 8 um is open after ten",
+            "sizes": { "least": 0.002188, "most": 0.28, "exponent": 1.4, "reach": 0.84, "contrast": 0.27, "bare": 0.05 }
+        }
+    },
     "material_particle_kind": { "clod": { "base": "lump", "source": "A clod of the soil it lies in. Roughness and variety are estimates", "body": { "roughness": 0.94 }, "variety": 0.16 } },
     "material_aggregate": {
         "roadstone": {

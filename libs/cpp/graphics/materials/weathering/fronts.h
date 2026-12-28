@@ -2,23 +2,19 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { material_nucleation_generations = 8 };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(pattern) material_nucleation_sites {
-    float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between the starting sites of the largest colonies, one standing in each square of it, 0 for none");
+    material_loss_sizes sizes MEANING("Spacing of the colonies by size, from a few far apart to many small ones between");
     float delay PARAMETER(parameter_unit_one, 0.0F, 1000000.0F, "Mean wait of a site before it starts, in the unit of the dose");
     float speed PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance a front covers in one unit of dose, 0 for none");
     float speed_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Octaves from the median speed to the fastest and slowest site") USUAL(0.0F, 2.0F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of a front from a smooth outline one spacing from its site, over the spacing") USUAL(0.0F, 1.0F);
-    uint32_t generations PARAMETER(parameter_unit_one, 0U, 8U, "Sizes of colony, each half as wide and 4 times as many as the one before, 1 at 0");
 #ifdef __METAL_VERSION__
     auto speed_moment(const float power) const -> float {
         const float span = power * M_LN2_F * speed_spread;
@@ -39,12 +35,10 @@ typedef struct SUBJECT(age) material_preference {
     float soil PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of places under loose or settled matter, as sediment, grease or what an earlier cover left") USUAL(-1.0F, 3.0F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from which an edge, a border, a crack or a hollow is felt, and depth of water or loose matter that counts as full")
         USUAL(0.0005F, 0.05F);
-    float clustering PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of the rate between rich and poor places");
-    float cluster PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between rich places") USUAL(0.02F, 2.0F);
     float least PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Rate a place has to beat before anything grows there, over that of an ordinary one, as mold needs a damp wall. 0 grows everywhere")
         USUAL(0.0F, 4.0F);
 #ifdef __METAL_VERSION__
-    MEANING("Rate of a place over that of an ordinary one") auto operator()(const Surface_state& held, const uint seed, const Dual<2> vigor = 1.0F) const -> Dual<2>;
+    MEANING("Rate of a place over that of an ordinary one") auto operator()(const Surface_state& held, const Dual<2> vigor = 1.0F) const -> Dual<2>;
 #endif
 } material_preference;
 
@@ -70,7 +64,7 @@ typedef struct SUBJECT(age) material_fronts {
     material_guide starts PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sites that start, read where each one stands, as under a brush. All of them where it follows nothing");
     material_line_source line MEANING("A line it also spreads from");
 #ifdef __METAL_VERSION__
-    auto active() const -> bool { return line.stated() || metal::min(sites.spacing, sites.speed) > 0.0F; }
+    auto active() const -> bool { return line.stated() || metal::min(sites.sizes.most, sites.speed) > 0.0F; }
 
     auto operator()(const Surface_state& held, const Dual<2> dose, const float edge_delay = 0.0F, const Dual<2> vigor = 1.0F) const -> struct Front;
     auto within(const material_nucleation_sites others, const uint index) const -> material_fronts;
@@ -95,8 +89,8 @@ typedef struct SUBJECT(form) material_round_body {
 } material_round_body;
 
 static_assert(sizeof(material_round_body) == 16U);
-static_assert(sizeof(material_nucleation_sites) == 24U && alignof(material_nucleation_sites) == 4U);
-static_assert(sizeof(material_preference) == 56U && sizeof(material_line_source) == 144U && sizeof(material_fronts) == 320U && alignof(material_fronts) == 8U);
+static_assert(sizeof(material_nucleation_sites) == 40U && alignof(material_nucleation_sites) == 4U);
+static_assert(sizeof(material_preference) == 48U && sizeof(material_line_source) == 144U && sizeof(material_fronts) == 328U && alignof(material_fronts) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -212,7 +206,7 @@ struct Front_ground {
 
     auto counted() const -> metal::float2x2 { return lattice.inverse * rotation(axis); }
 
-    auto cells(const float3 way) const -> float3 { return float3(lattice.inverse * way.xy, flat ? 0.0F : way.z / sites.spacing); }
+    auto cells(const float3 way) const -> float3 { return float3(lattice.inverse * way.xy, flat ? 0.0F : way.z / sites.sizes.most); }
 
     auto place(const int size) const -> float3 { return metal::ldexp(cells(point), int3(size)); }
 
@@ -238,13 +232,13 @@ struct Front_ground {
     auto colony(const int4 site) const -> Colony {
         const int4 name = named(site);
         const float4 draws = unit_draws(name, seed);
-        const float4 later = flat && !starts.stated() ? float4(0.0F) : unit_draws(name, seed + 2U);
+        const float4 later = unit_draws(name, seed + 2U);
         const float3 scar = scoring > 0.0F ? unit_draws(name, seed + 1U).xyz : float3(0.0F);
-        const float side = metal::ldexp(sites.spacing, -site.w);
+        const float side = metal::ldexp(sites.sizes.most, -site.w);
         const float3 center(lattice.cell * metal::ldexp(float2(site.xy) + draws.xy, int2(-site.w)), flat ? 0.0F : (float(site.z) + later.z) * side);
         const float3 own = center * axes;
         const float3 middle = spatial_guides() ? center : float3(rotation(axis) * own.xy, 0.0F);
-        const bool opens = !starts.stated() || later.w < starts.mean(middle, metal::float2x2(0.0F));
+        const bool opens = later.w < sites.sizes.fraction(uint(site.w)) * (starts.stated() ? starts.mean(middle, metal::float2x2(0.0F)) : 1.0F);
         return {
             own.xy,
             -sites.delay * metal::log(draws.z),
@@ -286,7 +280,7 @@ struct Front_ground {
     template <typename T>
     [[gnu::always_inline]] auto arrived(const Colony from, const T beside, const T y, const T offset, const T closed, const T exposure) const -> Arrival<T> {
         const T x = beside - min(max(beside, -from.cut.x), from.cut.y);
-        const T path = max(reached(x, y), FLT_EPSILON * sites.spacing);
+        const T path = max(reached(x, y), FLT_EPSILON * sites.sizes.most);
         const T bent = Front_outline::distance(path, offset);
         const T arrival = bent * (1.0F / from.pace) + from.wait;
         return {arrival + closed * (arrival + exposure), x, y, bent, from.pace, from.wait};
@@ -343,7 +337,7 @@ MEANING("Share of the rain a stage states for the face as it stands that arrives
     return around.rain * metal::saturate((1.0F + around.facing.z) / level);
 }
 
-inline auto material_preference::operator()(const Surface_state& held, const uint seed, const Dual<2> vigor) const -> Dual<2> {
+inline auto material_preference::operator()(const Surface_state& held, const Dual<2> vigor) const -> Dual<2> {
     constexpr float strongest = 0.25F * float(FLT_MAX_EXP) * M_LN2_F;
     const auto around = held.surroundings;
     const float closeness = safe_div(1.0F, reach);
@@ -366,9 +360,7 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
     const Dual<2> fed = max(-expm1(around.loose * -closeness), held.deposit);
     const Dual<2> pull = near * seam + soaked_share(held, reach) * moisture + fed * soil + exposure + (metal::any(float3(facing) != 0.0F) ? faced() : Dual<2>());
     const Dual<2> thriving = exp(max(min(pull, strongest), -strongest)) * vigor;
-    const Dual<2> rate = least > 0.0F ? max(thriving - least, thriving * FLT_EPSILON) : thriving;
-    const auto clustered = [&] { return exp(rough(held.site, patch_wavelength * cluster, brownian, seed).without_unresolved_variance() * clustering); };
-    return clustering * cluster > 0.0F ? rate * clustered() : rate;
+    return least > 0.0F ? max(thriving - least, thriving * FLT_EPSILON) : thriving;
 }
 
 // --- [PROPAGATION]
@@ -414,7 +406,7 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
             };
         };
         const auto spread = [&]() __attribute__((always_inline)) -> Front {
-            const Steps<material_nucleation_generations> sizes(metal::max(sites.generations, 1U));
+            const Steps<Boolean_model::most_levels> sizes(sites.sizes.count());
             const Dual<2> pixel = footprint();
             const auto resolved = [&](const int generation) { return frequency_clamp(pixel * metal::ldexp(1.0F, generation)); };
 
@@ -470,7 +462,7 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
             const Dual<2> following = from_entry ? nearest.arrival : again(race.second).arrival;
             const Dual<2> second = entry.open && !from_entry ? min(entry.arrival, following) : following;
 
-            const Dual<2> lost = fold(sizes, Dual<2>(), [&](const uint generation, const Dual<2> sum) { return sum + (1.0F - resolved(int(generation))); });
+            const Dual<2> lost = fold(sizes, Dual<2>(), [&](const uint generation, const Dual<2> sum) { return sum + sites.sizes.fraction(generation) * (1.0F - resolved(int(generation))); });
             const auto averaged = [&]() -> Mean_front {
                 constexpr metal::array<float2, 4> gauss_legendre{{{0.0694318442F, 0.1739274226F}, {0.3300094782F, 0.3260725774F}, {0.6699905218F, 0.3260725774F}, {0.9305681558F, 0.1739274226F}}};
                 constexpr float series_reach = 0.5F;
@@ -478,10 +470,10 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
                 const float wedge = metal::max(carry, 1.0F);
                 const float swept = M_PI_F - metal::acos(1.0F / wedge) + metal::sqrt((wedge - 1.0F) * (wedge + 1.0F));
                 const float wait = metal::max(sites.delay, FLT_EPSILON * passing);
-                const float reach = sites.speed * wait / sites.spacing;
+                const float reach = sites.speed * wait / sites.sizes.most;
                 const float kept = started();
                 const float crowding = kept * swept * sites.speed_moment(2.0F) * reach * reach;
-                const float scored = kept * scoring * (cell.x / sites.spacing) * sites.speed_moment(1.0F) * reach;
+                const float scored = kept * scoring * (cell.x / sites.sizes.most) * sites.speed_moment(1.0F) * reach;
                 const auto filled = [&](const float fraction) {
                     const float waits = fraction * passing / wait;
                     const float series = waits * waits * waits * (1.0F / 3.0F - waits * (1.0F / 12.0F - waits * (1.0F / 60.0F - waits / 360.0F)));
@@ -521,18 +513,18 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
             return {
                 (passed * seen + mean.age * unresolved) / rate,
                 mix(depth, mean.age.without_unresolved_variance() * sites.speed, spotted),
-                (second - first.arrival) * (0.5F * first.pace * seen) + 0.5F * sites.spacing * unresolved,
+                (second - first.arrival) * (0.5F * first.pace * seen) + 0.5F * sites.sizes.most * unresolved,
                 first.path * seen,
                 covered,
                 rotation(axis) * Dual_vector<2, 2>{{{first.along, first.across}}},
                 {0.5F + draws.x * seen, 0.5F + draws.y * seen, 0.5F + draws.z * seen.value, 0.5F + draws.w * seen.value},
                 words.x,
-                metal::ldexp(sites.spacing, -race.winner.w),
+                metal::ldexp(sites.sizes.most, -race.winner.w),
                 metal::mix(mean.age.value, exposure.value - first.wait, seen.value) / rate.value,
                 from_entry
             };
         };
-        return metal::min(sites.spacing, sites.speed) > 0.0F ? spread() : entry.open ? entered() : Front{};
+        return metal::min(sites.sizes.most, sites.speed) > 0.0F ? spread() : entry.open ? entered() : Front{};
     });
 }
 
@@ -549,8 +541,8 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
         const float2 axis = safe_div(pulled, float2(carried), float2(1.0F, 0.0F));
         const metal::float2x2 turned = rotation(axis);
         const float2 trailing(1.0F + carry, 1.0F / (1.0F + carry));
-        const float2 cell = sites.spacing * (frame.flat ? metal::sqrt(trailing) : float2(1.0F));
-        const float longest = grain > 0.0F ? grain : sites.spacing;
+        const float2 cell = sites.sizes.most * (frame.flat ? metal::sqrt(trailing) : float2(1.0F));
+        const float longest = grain > 0.0F ? grain : sites.sizes.most;
         const float2 stretched = longest * metal::sqrt(turned[0] * turned[0] * trailing.x + turned[1] * turned[1] * trailing.y);
         const float even = metal::sqrt(stretched.x * stretched.y);
         const float3 waves = patch_wavelength * (frame.flat ? float3(stretched, even) : float3(even));
@@ -564,9 +556,9 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
             .seed = seed,
             .starts = starts,
             .at = held.site,
-            .rate = preference(held, branch(seed, 1U), vigor),
+            .rate = preference(held, vigor) * max(sites.sizes.rate(held), FLT_EPSILON),
             .waves = waves,
-            .span = sites.spacing > 0.0F ? sites.spacing : longest,
+            .span = sites.sizes.most > 0.0F ? sites.sizes.most : longest,
             .scoring = scoring,
             .carry = carry,
             .axis = axis,

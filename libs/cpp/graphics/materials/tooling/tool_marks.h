@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
@@ -198,13 +199,14 @@ typedef struct SUBJECT(age) material_abrasive {
 ROWS(material_abrasive);
 
 typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_abrasion {
+    material_loss_sizes sizes MEANING("Areas of concentrated wear, as under feet or rain. A tool with a uniform load states none");
     material_abrasive_rows passes MEANING("Grinding stones, pads, brushes, blasts, acid, feet and wheels in the order they met the face");
     float load PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Share of every pass this place took, as a stroke, a picture or a path of traffic drives it") USUAL(0.0F, 2.0F);
     float years PARAMETER(
         parameter_unit_year, 0.0F, 100000.0F, "Years it went on for, each taking the depths of the passes and none before the face was laid, so a repair stays sharp. 0 for work done once")
         USUAL(0.0F, 200.0F);
     uint32_t seed SEED("Draw of the load, the scratches and the torn borders");
-    uint32_t reserved;
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share reached by a broken pass, 0 for continuous contact");
 #ifdef __METAL_VERSION__
 
 private:
@@ -235,7 +237,7 @@ public:
     MARKS
 } material_scratches;
 
-static_assert(sizeof(material_abrasion) == 32U && alignof(material_abrasion) == 8U);
+static_assert(sizeof(material_abrasion) == 56U && alignof(material_abrasion) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -1029,7 +1031,13 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
         constexpr float finer_relief = 7.15e-5F;
         constexpr float phase = 1.6156e7F;
         constexpr float run = 6.0F;
-        const Dual<2> whole = load * (years > 0.0F ? metal::min(years, held.age) : 1.0F);
+        const auto wear = [&] {
+            const Dual<2> load_here = sizes.rate(held);
+            const Dual<2> places = sizes.field(held.site, seed);
+            return share > 0.0F ? patches(places, saturate(share * load_here)) : load_here * uneven(places, sizes.contrast);
+        };
+        const Dual<2> variable = sizes.most > 0.0F ? wear() : Dual<2>(1.0F);
+        const Dual<2> whole = load * variable * (years > 0.0F ? metal::min(years, held.age) : 1.0F);
         const Abraded cut = fold(Steps<field_rows_limit>(passes.count), Abraded{.relief = met.relief}, [&](const uint index, const Abraded& before) __attribute__((always_inline)) {
             const material_abrasive pass = passes.first[index];
             const material_tool_marks tool = pass.tool;

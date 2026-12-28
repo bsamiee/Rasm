@@ -1,6 +1,7 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/breakage/chipping.h"
 #include "graphics/materials/layouts/fixings.h"
@@ -106,12 +107,12 @@ typedef struct SUBJECT(form) material_formwork {
     material_joint joint MEANING("Section of the fin or groove where a joint of the lining stood open");
     float opened PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the length of the joints that stood open and let paste run, a tight one leaving only the step between its boards")
         USUAL(0.05F, 0.7F);
-    float run PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Distance between open places") USUAL(0.1F, 1.5F);
+    material_loss_sizes leaks MEANING("Open lengths of joint where paste escapes");
     float leak PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its water the skin lost at an open joint or a tie") USUAL(0.0F, 0.3F);
     float leakage PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance from there over which it was lost") USUAL(0.003F, 0.02F);
     float washout PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Depth of the paste that ran out beside it, baring the sand") USUAL(0.0F, 0.01F);
 
-    material_patches tears
+    material_tears tears
         MEANING("Places where the skin came away with the form, more of them the sooner it was stripped and the less it was oiled, long the way it was pulled and thinning out over their border");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth they broke to") USUAL(0.001F, 0.006F);
     float prying PARAMETER(parameter_unit_one, 0.0F, 8.0F, "How much sooner the skin fails beside a joint or a tie, in standard deviations of its hold") USUAL(0.0F, 3.0F);
@@ -219,12 +220,12 @@ inline auto material_lift_joints::operator()(const Field_site& at, const Read re
             const auto near = [&](const Dual<2> distance) __attribute__((always_inline)) { return exp(max(distance, 0.0F) / -metal::max(leakage, finest_relief)); };
             const Dual<2> beside = divided ? near(-lining.edge) : Dual<2>();
             const Dual<2> bored = metal::isfinite(tied.value) ? near(tied) : Dual<2>();
-            const Dual<2> parted = divided && opened > 0.0F ? patches(undulation(held.site, run, branch(seed, openings)), opened) : Dual<2>();
+            const Dual<2> parted = divided && opened > 0.0F ? patches(leaks.field(held.site, branch(seed, openings)), saturate(opened * leaks.rate(held))) : Dual<2>();
             const Dual<2> lost = max(parted * beside, bored);
             const Dual<2> drunk = lining.pores * (thirst * lognormal(variety, standard) / metal::max(uses, 1.0F));
 
             const Dual<2> weakness = variety * standard + prying * max(beside, bored);
-            const Dual<2> torn = tears.share * depth > 0.0F ? with<&material_patches::seed>(tears, branch(tears.seed, key))(divided ? lining.unit.within : held.site, weakness) : Dual<2>();
+            const Dual<2> torn = tears.share * depth * tears.sizes.most > 0.0F ? tears.covered(tears.level(held, divided ? lining.unit.within : held.site, key) + weakness) : Dual<2>();
             const Dual<2> fallen = max(torn * depth, lost * washout);
             const Dual<2> broken = saturate(fallen / finest_relief);
 

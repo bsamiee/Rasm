@@ -711,7 +711,13 @@
             "tint": [1.0, 1.0, 1.0],
             "thickness": 0.042,
             "loss": {
-                "fronts": { "preference": { "seam": 0.6, "moisture": 0.5, "reach": 0.03, "clustering": 0.6, "cluster": 0.5 }, "sites": { "spacing": 0.6, "delay": 5.0, "speed": 0.03, "speed_spread": 1.0, "raggedness": 0.5, "generations": 3 }, "grain": 0.1, "wander": 0.01, "seed": 114 },
+                "fronts": {
+                    "preference": { "seam": 0.6, "moisture": 0.5, "reach": 0.03 },
+                    "sites": { "delay": 5.0, "speed": 0.03, "speed_spread": 1.0, "raggedness": 0.5, "sizes": { "least": 0.004687, "most": 0.6, "exponent": 1.235, "reach": 0.5, "contrast": 0.6, "bare": 0.2 } },
+                    "grain": 0.1,
+                    "wander": 0.01,
+                    "seed": 114
+                },
                 "age": 9.0,
                 "edge": 0.6,
                 "crumbling": 0.003,

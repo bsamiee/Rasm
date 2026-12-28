@@ -50,8 +50,8 @@
         }
     },
     "material_fronts": {
-        "holidays": { "preference": { "edge": 1.5, "seam": 1.5, "reach": 0.004, "clustering": 0.8, "cluster": 0.15 }, "sites": { "spacing": 0.03, "delay": 25.0, "speed": 0.002, "speed_spread": 1.5, "raggedness": 0.06, "generations": 3 }, "grain": 0.003, "seed": 5 },
-        "rubbing": { "preference": { "edge": 3.0, "seam": 1.0, "pit": -2.0, "reach": 0.004, "clustering": 1.0, "cluster": 0.2 }, "sites": { "spacing": 0.05, "delay": 80.0, "speed": 0.0002, "speed_spread": 1.5, "raggedness": 0.2, "generations": 3 }, "grain": 0.012, "seed": 6 }
+        "holidays": { "preference": { "edge": 1.5, "seam": 1.5, "reach": 0.004 }, "sites": { "delay": 25.0, "speed": 0.002, "speed_spread": 1.5, "raggedness": 0.06, "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 1.235, "reach": 0.15, "contrast": 0.8, "bare": 0.2 } }, "grain": 0.003, "seed": 5 },
+        "rubbing": { "preference": { "edge": 3.0, "seam": 1.0, "pit": -2.0, "reach": 0.004 }, "sites": { "delay": 80.0, "speed": 0.0002, "speed_spread": 1.5, "raggedness": 0.2, "sizes": { "least": 0.0003906, "most": 0.05, "exponent": 1.235, "reach": 0.2, "contrast": 1, "bare": 0.2 } }, "grain": 0.012, "seed": 6 }
     },
     "material_metal_leaf": {
         "matte_gold": {

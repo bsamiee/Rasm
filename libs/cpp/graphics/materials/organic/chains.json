@@ -284,7 +284,12 @@
                                 "curl": 1.0,
                                 "loosened": 7.08
                             },
-                            "loss": { "fronts": { "preference": { "reach": 0.002, "clustering": 1.4, "cluster": 0.05 }, "sites": { "spacing": 0.02, "delay": 5.0, "speed": 0.0015, "speed_spread": 1.5, "raggedness": 0.5 }, "grain": 0.01, "seed": 22 }, "breakage": 0.8, "scatter": 0.0015, "age": 1.2 },
+                            "loss": {
+                                "fronts": { "preference": { "reach": 0.002 }, "sites": { "delay": 5.0, "speed": 0.0015, "speed_spread": 1.5, "raggedness": 0.5, "sizes": { "least": 0.0001563, "most": 0.02, "exponent": 1.36, "reach": 0.05, "contrast": 1.4, "bare": 0.2 } }, "grain": 0.01, "seed": 22 },
+                                "breakage": 0.8,
+                                "scatter": 0.0015,
+                                "age": 1.2
+                            },
                             "seed": 5
                         }
                     ]

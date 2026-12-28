@@ -1,5 +1,5 @@
 {
-    "material_preference": { "damp_masonry": { "seam": 1.5, "pit": 0.5, "moisture": 2.0, "runoff": -2.0, "reach": 0.008, "clustering": 1.5, "cluster": 0.35 } },
+    "material_preference": { "damp_masonry": { "seam": 1.5, "pit": 0.5, "moisture": 2.0, "runoff": -2.0, "reach": 0.008 } },
     "material_setting": { "north_wall": { "places": ["north_wall"] }, "churchyard": { "places": ["churchyard"] }, "damp_room": { "places": ["damp_room"] }, "smoky_street": { "places": ["smoky_street"] } },
     "material_growing_years": {
         "rooted": {
@@ -27,16 +27,36 @@
             "source": "VicFlora, Grimmia pulvinata, Royal Botanic Gardens Victoria. Stems 2 to 20 mm, leaves 1 to 2.4 by 0.3 to 0.6 mm. The shoot tips span those leaf sizes. Rise, lean, bend and crowding are estimates",
             "shoots": { "length": 0.00155, "length_spread": 0.63, "width": 0.000424, "width_spread": 0.5, "depth": 0.00028, "depth_spread": 0.5, "curvature_spread": 550.0, "orientation_spread": 3.14159, "density": 1.2, "taper": 0.85, "blunt": -0.6, "thinning": 0.35, "seed": 1 },
             "matter": { "fresh": { "color": [0.15, 0.155, 0.036], "roughness": 0.8 }, "aged": { "color": [0.066, 0.064, 0.02], "roughness": 0.9 }, "turning": 3.0, "scattering": 3000.0, "porosity": 0.9, "ior": 1.4, "fuzz": 0.6 },
-            "fronts": { "preference": { "facing": [0.0, -1.5, 0.5], "seam": 2.0, "pit": 1.5, "moisture": 2.0, "soil": 1.5, "reach": 0.01, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.04, "delay": 163.0, "speed": 0.00147, "speed_spread": 1.0, "raggedness": 0.6, "generations": 5 }, "seed": 1 },
-            "crust": { "sites": { "spacing": 0.004, "delay": 0.5, "speed": 0.002, "generations": 3 }, "relief": 0.8, "gathering": 0.6, "crystal": 0.0008, "crumble": 0.35, "variation": 0.8, "patch": 0.08 },
+            "fronts": {
+                "preference": { "facing": [0.0, -1.5, 0.5], "seam": 2.0, "pit": 1.5, "moisture": 2.0, "soil": 1.5, "reach": 0.01 },
+                "sites": { "delay": 163.0, "speed": 0.00147, "speed_spread": 1.0, "raggedness": 0.6, "sizes": { "least": 0.0003125, "most": 0.04, "exponent": 1.705, "reach": 0.4, "contrast": 1, "bare": 0.2 } },
+                "seed": 1
+            },
+            "crust": {
+                "sites": { "delay": 0.5, "speed": 0.002, "sizes": { "least": 0.000125, "most": 0.004, "exponent": 1.235, "reach": 0.012, "contrast": 0.24, "bare": 0.025 } },
+                "relief": 0.8,
+                "gathering": 0.6,
+                "crystal": 0.0008,
+                "crumble": 0.35,
+                "variation": 0.8,
+                "aging": { "least": 0.000625, "most": 0.08, "exponent": 1.8, "reach": 0.24, "contrast": 0.45, "bare": 0.1 }
+            },
             "needs": { "wet": 0.5, "store": 0.003, "light": 0.3, "upkeep": 0.55 },
             "building": 1.63,
             "thickness": 0.006
         },
         "lichen": {
             "matter": { "fresh": { "color": [0.35, 0.37, 0.2], "roughness": 0.9 }, "aged": { "color": [0.27, 0.3, 0.22], "roughness": 0.95 }, "dried": { "color": [0.26, 0.23, 0.18], "roughness": 0.95 }, "turning": 30.0, "scattering": 20000.0, "porosity": 0.4, "ior": 1.45 },
-            "fronts": { "preference": { "clustering": 0.6, "cluster": 0.5 }, "sites": { "spacing": 0.04, "delay": 200.0, "speed": 0.00115, "speed_spread": 0.9, "raggedness": 0.4, "generations": 4 }, "seed": 2 },
-            "crust": { "sites": { "spacing": 0.003, "delay": 2.0, "speed": 0.0004, "generations": 2 }, "relief": 0.5, "gathering": 0.7, "crystal": 0.0002, "crumble": 0.15, "variation": 0.5, "patch": 0.02 },
+            "fronts": { "sites": { "delay": 200.0, "speed": 0.00115, "speed_spread": 0.9, "raggedness": 0.4, "sizes": { "least": 0.0003125, "most": 0.04, "exponent": 1.47, "reach": 0.5, "contrast": 0.6, "bare": 0.2 } }, "seed": 2 },
+            "crust": {
+                "sites": { "delay": 2.0, "speed": 0.0004, "sizes": { "least": 0.00009375, "most": 0.003, "exponent": 1, "reach": 0.009, "contrast": 0.24, "bare": 0.025 } },
+                "relief": 0.5,
+                "gathering": 0.7,
+                "crystal": 0.0002,
+                "crumble": 0.15,
+                "variation": 0.5,
+                "aging": { "least": 0.0001563, "most": 0.02, "exponent": 1.8, "reach": 0.06, "contrast": 0.45, "bare": 0.1 }
+            },
             "needs": { "wet": 0.55, "store": 0.0002, "light": 0.8, "upkeep": 0.08 },
             "building": 3.09,
             "thickness": 0.0005,
@@ -50,8 +70,16 @@
         "map_lichen": {
             "base": "lichen",
             "matter": { "fresh": { "color": [0.42, 0.45, 0.09], "roughness": 0.9 }, "aged": { "color": [0.3, 0.33, 0.1], "roughness": 0.95 } },
-            "fronts": { "sites": { "spacing": 0.035, "delay": 88, "speed": 0.000347, "speed_spread": 1.2, "raggedness": 0.35, "generations": 3 }, "seed": 11 },
-            "crust": { "sites": { "spacing": 0.0014, "delay": 1.0, "speed": 0.0003, "generations": 2 }, "relief": 0.35, "gathering": 0.8, "crystal": 0.0001, "crumble": 0.1, "variation": 0.4, "patch": 0.01 },
+            "fronts": { "sites": { "delay": 88, "speed": 0.000347, "speed_spread": 1.2, "raggedness": 0.35, "sizes": { "least": 0.0002734, "most": 0.035, "exponent": 1.235, "reach": 0.105, "contrast": 0.72, "bare": 0.2 } }, "seed": 11 },
+            "crust": {
+                "sites": { "delay": 1.0, "speed": 0.0003, "sizes": { "least": 0.00004375, "most": 0.0014, "exponent": 1, "reach": 0.0042, "contrast": 0.24, "bare": 0.025 } },
+                "relief": 0.35,
+                "gathering": 0.8,
+                "crystal": 0.0001,
+                "crumble": 0.1,
+                "variation": 0.4,
+                "aging": { "least": 0.00007813, "most": 0.01, "exponent": 1.8, "reach": 0.03, "contrast": 0.45, "bare": 0.1 }
+            },
             "margin": { "color": [0.018, 0.017, 0.015], "roughness": 0.85 },
             "needs": { "wet": 0.5, "light": 1.0 },
             "hem": 0.0005,
@@ -62,7 +90,7 @@
         "orange_lichen": {
             "base": "lichen",
             "matter": { "fresh": { "color": [0.6, 0.24, 0.02], "roughness": 0.85 }, "aged": { "color": [0.42, 0.19, 0.035], "roughness": 0.92 } },
-            "fronts": { "preference": { "facing": [0.0, -0.8, 0.3], "soil": 1.0, "reach": 0.01, "clustering": 0.6, "cluster": 0.4 }, "sites": { "spacing": 0.05, "delay": 150.0, "speed": 0.0018, "speed_spread": 0.8, "raggedness": 0.12, "generations": 3 }, "seed": 12 },
+            "fronts": { "preference": { "facing": [0.0, -0.8, 0.3], "soil": 1.0, "reach": 0.01 }, "sites": { "delay": 150.0, "speed": 0.0018, "speed_spread": 0.8, "raggedness": 0.12, "sizes": { "least": 0.0003906, "most": 0.05, "exponent": 1.235, "reach": 0.4, "contrast": 0.6, "bare": 0.2 } }, "seed": 12 },
             "lobes": { "width": 0.0011, "reach": 0.006, "gap": 0.25, "variety": 0.55, "lift": 0.00035 },
             "source": "MarLIN, Xanthoria parietina. Upturned marginal lobes up to 7 mm wide, narrow on exposed faces. The 0.35 mm lift is an estimate for a narrow lobe",
             "needs": { "light": 1.0 },
@@ -73,8 +101,8 @@
         "shield_lichen": {
             "base": "lichen",
             "matter": { "fresh": { "color": [0.4, 0.43, 0.38], "roughness": 0.8 }, "aged": { "color": [0.27, 0.29, 0.25], "roughness": 0.9 } },
-            "fronts": { "preference": { "moisture": 1.0, "reach": 0.01, "clustering": 0.8, "cluster": 0.6 }, "sites": { "spacing": 0.11, "delay": 110.0, "speed": 0.00203, "speed_spread": 0.6, "raggedness": 0.15, "generations": 3 }, "seed": 13 },
-            "crust": { "crystal": 0.0004, "crumble": 0.12, "variation": 0.4, "patch": 0.03 },
+            "fronts": { "preference": { "moisture": 1.0, "reach": 0.01 }, "sites": { "delay": 110.0, "speed": 0.00203, "speed_spread": 0.6, "raggedness": 0.15, "sizes": { "least": 0.0008594, "most": 0.11, "exponent": 1.235, "reach": 0.6, "contrast": 0.8, "bare": 0.2 } }, "seed": 13 },
+            "crust": { "crystal": 0.0004, "crumble": 0.12, "variation": 0.4, "aging": { "least": 0.0002344, "most": 0.03, "exponent": 1.8, "reach": 0.09, "contrast": 0.45, "bare": 0.1 } },
             "lobes": { "width": 0.0032, "reach": 0.018, "gap": 0.16, "variety": 0.6, "lift": 0.0008 },
             "source": "British Lichen Society, Parmelia sulcata. Overlapping lobes up to 5 mm wide. The 0.8 mm lift is an estimate",
             "margin": { "color": [0.12, 0.1, 0.075], "roughness": 0.8 },
@@ -90,8 +118,16 @@
         "aspicilia": {
             "base": "lichen",
             "matter": { "fresh": { "color": [0.6, 0.59, 0.54], "roughness": 0.95 }, "aged": { "color": [0.47, 0.46, 0.42], "roughness": 0.95 }, "scattering": 40000.0 },
-            "fronts": { "sites": { "spacing": 0.06, "delay": 30.2, "speed": 0.00124, "speed_spread": 0.7, "raggedness": 0.18, "generations": 3 }, "seed": 16 },
-            "crust": { "sites": { "spacing": 0.0018, "delay": 1.5, "speed": 0.0004, "generations": 2 }, "relief": 0.3, "gathering": 0.5, "crystal": 0.0002, "crumble": 0.12, "variation": 0.35, "patch": 0.015 },
+            "fronts": { "sites": { "delay": 30.2, "speed": 0.00124, "speed_spread": 0.7, "raggedness": 0.18, "sizes": { "least": 0.0004687, "most": 0.06, "exponent": 1.235, "reach": 0.18, "contrast": 0.72, "bare": 0.2 } }, "seed": 16 },
+            "crust": {
+                "sites": { "delay": 1.5, "speed": 0.0004, "sizes": { "least": 0.00005625, "most": 0.0018, "exponent": 1, "reach": 0.0054, "contrast": 0.24, "bare": 0.025 } },
+                "relief": 0.3,
+                "gathering": 0.5,
+                "crystal": 0.0002,
+                "crumble": 0.12,
+                "variation": 0.35,
+                "aging": { "least": 0.0001172, "most": 0.015, "exponent": 1.8, "reach": 0.045, "contrast": 0.45, "bare": 0.1 }
+            },
             "margin": { "color": [0.74, 0.73, 0.68], "roughness": 0.95 },
             "needs": { "light": 1.0 },
             "hem": 0.0012,
@@ -102,8 +138,16 @@
         "verrucaria": {
             "base": "lichen",
             "matter": { "fresh": { "color": [0.06, 0.05, 0.038], "roughness": 0.9 }, "aged": { "color": [0.032, 0.028, 0.023], "roughness": 0.92 }, "scattering": 60000.0 },
-            "fronts": { "preference": { "pit": 0.6, "moisture": 0.8, "runoff": 0.6, "reach": 0.006, "clustering": 0.7, "cluster": 0.4 }, "sites": { "spacing": 0.03, "delay": 55, "speed": 0.000686, "speed_spread": 0.8, "raggedness": 0.3, "generations": 4 }, "seed": 17 },
-            "crust": { "sites": { "spacing": 0.0009, "delay": 1.0, "speed": 0.0003, "generations": 2 }, "relief": 0.25, "gathering": 0.4, "crystal": 0.0001, "crumble": 0.1, "variation": 0.3, "patch": 0.01 },
+            "fronts": { "preference": { "pit": 0.6, "moisture": 0.8, "runoff": 0.6, "reach": 0.006 }, "sites": { "delay": 55, "speed": 0.000686, "speed_spread": 0.8, "raggedness": 0.3, "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 1.47, "reach": 0.4, "contrast": 0.7, "bare": 0.2 } }, "seed": 17 },
+            "crust": {
+                "sites": { "delay": 1.0, "speed": 0.0003, "sizes": { "least": 0.00002812, "most": 0.0009, "exponent": 1, "reach": 0.0027, "contrast": 0.24, "bare": 0.025 } },
+                "relief": 0.25,
+                "gathering": 0.4,
+                "crystal": 0.0001,
+                "crumble": 0.1,
+                "variation": 0.3,
+                "aging": { "least": 0.00007813, "most": 0.01, "exponent": 1.8, "reach": 0.03, "contrast": 0.45, "bare": 0.1 }
+            },
             "margin": { "color": [0.012, 0.011, 0.01], "roughness": 0.85 },
             "needs": { "store": 0.0003, "upkeep": 0.1 },
             "hem": 0.0004,
@@ -116,27 +160,34 @@
             "source": "Bensch et al., The genus Cladosporium, Studies in Mycology 72 (2012), p. 90. The exposed threads take the 3 to 4 micrometer width of the slender spore stalks. Their projected length, bend, crowding and rise are estimates",
             "shoots": { "length": 4e-5, "length_spread": 0.5, "width": 3.5e-6, "width_spread": 0.2, "depth": 3.5e-6, "depth_spread": 0.2, "curvature_spread": 10000.0, "orientation_spread": 3.14159, "density": 0.45, "taper": 0.1, "seed": 2 },
             "matter": { "fresh": { "color": [0.3, 0.31, 0.26], "roughness": 0.95 }, "aged": { "color": [0.03, 0.034, 0.025], "roughness": 0.95 }, "turning": 0.08, "scattering": 40000.0, "porosity": 0.8, "ior": 1.4, "fuzz": 0.3 },
-            "fronts": { "preference": { "seam": 1.5, "pit": 1.0, "shade": 1.0, "moisture": 3.0, "reach": 0.02, "clustering": 1.4, "cluster": 0.25 }, "sites": { "spacing": 0.02, "delay": 1.5, "speed": 0.012, "speed_spread": 1.0, "raggedness": 0.1, "generations": 4 }, "seed": 3 },
-            "crust": { "crystal": 0.0002, "crumble": 0.1, "variation": 0.5, "patch": 0.02 },
+            "fronts": { "preference": { "seam": 1.5, "pit": 1.0, "shade": 1.0, "moisture": 3.0, "reach": 0.02 }, "sites": { "delay": 1.5, "speed": 0.012, "speed_spread": 1.0, "raggedness": 0.1, "sizes": { "least": 0.0001563, "most": 0.02, "exponent": 1.47, "reach": 0.25, "contrast": 1.4, "bare": 0.2 } }, "seed": 3 },
+            "crust": { "crystal": 0.0002, "crumble": 0.1, "variation": 0.5, "aging": { "least": 0.0001563, "most": 0.02, "exponent": 1.8, "reach": 0.06, "contrast": 0.45, "bare": 0.1 } },
             "needs": { "wet": 0.7, "upkeep": 0.3 },
             "building": 0.2,
             "thickness": 6e-5,
             "bleed": 0.0008,
             "stain": 4e-6
         },
-        "condensation_mold": { "base": "mold", "fronts": { "preference": { "seam": 0.0, "pit": 2.2, "shade": 0.5, "reach": 0.15, "clustering": 0.9, "least": 3.0 }, "seed": 20 } },
-        "ringed_mold": { "base": "mold", "fronts": { "sites": { "spacing": 0.05, "delay": 0.3, "speed": 0.095, "speed_spread": 0.55, "raggedness": 0.05, "generations": 2 }, "seed": 14 }, "lobes": { "width": 0.0006, "reach": 0.0025, "gap": 0.3, "variety": 0.7 }, "building": 0.04, "season": 0.012, "banding": 0.55 },
+        "condensation_mold": { "base": "mold", "fronts": { "preference": { "seam": 0.0, "pit": 2.2, "shade": 0.5, "reach": 0.15, "least": 3.0 }, "seed": 20, "sites": { "sizes": { "contrast": 0.9 } } } },
+        "ringed_mold": {
+            "base": "mold",
+            "fronts": { "sites": { "delay": 0.3, "speed": 0.095, "speed_spread": 0.55, "raggedness": 0.05, "sizes": { "least": 0.0003906, "most": 0.05, "exponent": 1, "reach": 0.15, "contrast": 0.72, "bare": 0.2 } }, "seed": 14 },
+            "lobes": { "width": 0.0006, "reach": 0.0025, "gap": 0.3, "variety": 0.7 },
+            "building": 0.04,
+            "season": 0.012,
+            "banding": 0.55
+        },
         "algae": {
             "matter": { "fresh": { "color": [0.07, 0.12, 0.035], "roughness": 0.6 }, "aged": { "color": [0.02, 0.026, 0.014], "roughness": 0.75 }, "turning": 5.0, "scattering": 30000.0, "porosity": 0.5, "ior": 1.4 },
             "fronts": {
-                "preference": { "pit": 1.0, "moisture": 2.0, "runoff": 2.0, "reach": 0.004, "clustering": 1.2, "cluster": 0.5 },
-                "sites": { "spacing": 0.08, "delay": 2.57, "speed": 0.0156, "speed_spread": 1.5, "raggedness": 0.4, "generations": 4 },
+                "preference": { "pit": 1.0, "moisture": 2.0, "runoff": 2.0, "reach": 0.004 },
+                "sites": { "delay": 2.57, "speed": 0.0156, "speed_spread": 1.5, "raggedness": 0.4, "sizes": { "least": 0.000625, "most": 0.08, "exponent": 1.47, "reach": 0.5, "contrast": 1.2, "bare": 0.2 } },
                 "drift": [0.0, 0.0778],
                 "grain": 0.05,
                 "wander": 0.002,
                 "seed": 4
             },
-            "crust": { "crystal": 0.0005, "crumble": 0.02, "variation": 0.6, "patch": 0.05 },
+            "crust": { "crystal": 0.0005, "crumble": 0.02, "variation": 0.6, "aging": { "least": 0.0003906, "most": 0.05, "exponent": 1.8, "reach": 0.15, "contrast": 0.45, "bare": 0.1 } },
             "needs": { "wet": 0.5, "store": 0.0001, "light": 0.3, "upkeep": 0.38 },
             "building": 2.57,
             "thickness": 4e-5,
@@ -148,28 +199,36 @@
         "cyanobacteria": {
             "matter": { "fresh": { "color": [0.045, 0.045, 0.038], "roughness": 0.75 }, "aged": { "color": [0.014, 0.014, 0.013], "roughness": 0.8 }, "turning": 6.0, "scattering": 60000.0, "porosity": 0.5, "ior": 1.4 },
             "fronts": {
-                "preference": { "pit": 0.4, "moisture": 2.5, "runoff": 2.5, "reach": 0.002, "clustering": 0.8, "cluster": 0.3 },
-                "sites": { "spacing": 0.05, "delay": 67.9, "speed": 0.00531, "speed_spread": 1.0, "raggedness": 0.35, "generations": 4 },
+                "preference": { "pit": 0.4, "moisture": 2.5, "runoff": 2.5, "reach": 0.002 },
+                "sites": { "delay": 67.9, "speed": 0.00531, "speed_spread": 1.0, "raggedness": 0.35, "sizes": { "least": 0.0003906, "most": 0.05, "exponent": 1.47, "reach": 0.3, "contrast": 0.8, "bare": 0.2 } },
                 "drift": [0.0, 0.0398],
                 "grain": 0.04,
                 "wander": 0.0015,
                 "seed": 18
             },
-            "crust": { "crystal": 0.0004, "crumble": 0.03, "variation": 0.5, "patch": 0.03 },
+            "crust": { "crystal": 0.0004, "crumble": 0.03, "variation": 0.5, "aging": { "least": 0.0002344, "most": 0.03, "exponent": 1.8, "reach": 0.09, "contrast": 0.45, "bare": 0.1 } },
             "needs": { "wet": 0.5, "store": 0.0001, "light": 0.9, "upkeep": 0.1 },
             "building": 71.6,
             "thickness": 0.00012
         },
         "damp": {
             "matter": { "ior": 1.333 },
-            "fronts": { "preference": { "seam": 2.0, "moisture": 3.0, "runoff": 2.0, "reach": 0.03, "clustering": 1.0, "cluster": 0.6 }, "sites": { "spacing": 0.3, "delay": 1.0, "speed": 0.15, "speed_spread": 1.0, "raggedness": 0.25, "generations": 2 }, "seed": 5 },
+            "fronts": { "preference": { "seam": 2.0, "moisture": 3.0, "runoff": 2.0, "reach": 0.03 }, "sites": { "delay": 1.0, "speed": 0.15, "speed_spread": 1.0, "raggedness": 0.25, "sizes": { "least": 0.002344, "most": 0.3, "exponent": 1, "reach": 0.6, "contrast": 1, "bare": 0.2 } }, "seed": 5 },
             "building": 0.1,
             "soaking": 0.9
         },
         "efflorescence": {
             "matter": { "fresh": { "color": [0.85, 0.85, 0.82], "roughness": 0.9 }, "aged": { "color": [0.72, 0.71, 0.66], "roughness": 0.95 }, "turning": 2.0, "scattering": 60000.0, "porosity": 0.7, "ior": 1.49, "fuzz": 0.2 },
-            "fronts": { "preference": "damp_masonry", "sites": { "spacing": 0.06, "delay": 1.5, "speed": 0.04, "speed_spread": 1.5, "raggedness": 0.5, "generations": 5 }, "seed": 6 },
-            "crust": { "sites": { "spacing": 0.0012, "delay": 0.5, "speed": 0.001, "generations": 2 }, "relief": 0.5, "gathering": 3.0, "crystal": 0.0003, "crumble": 0.3, "variation": 0.4, "patch": 0.03 },
+            "fronts": { "preference": "damp_masonry", "sites": { "delay": 1.5, "speed": 0.04, "speed_spread": 1.5, "raggedness": 0.5, "sizes": { "least": 0.0004687, "most": 0.06, "exponent": 1.705, "reach": 0.35, "contrast": 1.5, "bare": 0.2 } }, "seed": 6 },
+            "crust": {
+                "sites": { "delay": 0.5, "speed": 0.001, "sizes": { "least": 0.0000375, "most": 0.0012, "exponent": 1, "reach": 0.0036, "contrast": 0.24, "bare": 0.025 } },
+                "relief": 0.5,
+                "gathering": 3.0,
+                "crystal": 0.0003,
+                "crumble": 0.3,
+                "variation": 0.4,
+                "aging": { "least": 0.0002344, "most": 0.03, "exponent": 1.8, "reach": 0.09, "contrast": 0.45, "bare": 0.1 }
+            },
             "building": 0.8,
             "thickness": 6e-5,
             "rim": 2.5,
@@ -180,8 +239,16 @@
         "copper_salts": { "base": "efflorescence", "matter": "brochantite", "building": 20.0, "thickness": 4e-5 },
         "soot": {
             "matter": { "fresh": { "color": [0.035, 0.033, 0.03], "roughness": 0.9 }, "aged": { "color": [0.022, 0.021, 0.02], "roughness": 0.85 }, "turning": 20.0, "scattering": 40000.0, "porosity": 0.6, "ior": 1.52, "fuzz": 0.1 },
-            "fronts": { "preference": { "pit": 1.5, "shade": 2.5, "runoff": -4.0, "reach": 0.01, "clustering": 1.0, "cluster": 0.6 }, "sites": { "spacing": 0.05, "delay": 18.0, "speed": 0.0057, "speed_spread": 1.0, "raggedness": 0.45, "generations": 5 }, "seed": 9 },
-            "crust": { "sites": { "spacing": 0.003, "delay": 45.0, "speed": 4e-5, "generations": 3 }, "relief": 0.5, "gathering": 2.0, "crystal": 0.0004, "crumble": 0.25, "variation": 0.3, "patch": 0.04 },
+            "fronts": { "preference": { "pit": 1.5, "shade": 2.5, "runoff": -4.0, "reach": 0.01 }, "sites": { "delay": 18.0, "speed": 0.0057, "speed_spread": 1.0, "raggedness": 0.45, "sizes": { "least": 0.0003906, "most": 0.05, "exponent": 1.705, "reach": 0.6, "contrast": 1, "bare": 0.2 } }, "seed": 9 },
+            "crust": {
+                "sites": { "delay": 45.0, "speed": 4e-5, "sizes": { "least": 0.00009375, "most": 0.003, "exponent": 1.235, "reach": 0.009, "contrast": 0.24, "bare": 0.025 } },
+                "relief": 0.5,
+                "gathering": 2.0,
+                "crystal": 0.0004,
+                "crumble": 0.25,
+                "variation": 0.3,
+                "aging": { "least": 0.0003125, "most": 0.04, "exponent": 1.8, "reach": 0.12, "contrast": 0.45, "bare": 0.1 }
+            },
             "needs": { "fallout": 340.0 },
             "building": 21.0,
             "thickness": 0.0004,
@@ -191,8 +258,8 @@
         "black_crust": {
             "base": "soot",
             "matter": { "fresh": { "color": [0.075, 0.07, 0.062], "roughness": 0.95 }, "aged": { "color": [0.022, 0.021, 0.02], "roughness": 0.92 }, "turning": 25.0, "ior": 1.52 },
-            "fronts": { "preference": { "pit": 1.0, "shade": 1.5, "runoff": -3.0, "least": 2.5 }, "sites": { "spacing": 0.03, "delay": 40.0, "speed": 0.004, "generations": 4 }, "seed": 19 },
-            "crust": { "sites": { "spacing": 0.0026, "delay": 30.0, "speed": 6e-5, "generations": 3 }, "relief": 0.9, "gathering": 3.0, "crystal": 0.0003, "crumble": 0.35 },
+            "fronts": { "preference": { "pit": 1.0, "shade": 1.5, "runoff": -3.0, "least": 2.5 }, "sites": { "delay": 40.0, "speed": 0.004, "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 1.47, "reach": 0.09, "contrast": 0.72, "bare": 0.2 } }, "seed": 19 },
+            "crust": { "sites": { "delay": 30.0, "speed": 6e-5, "sizes": { "least": 0.00008125, "most": 0.0026, "exponent": 1.235, "reach": 0.0078, "contrast": 0.24, "bare": 0.025 } }, "relief": 0.9, "gathering": 3.0, "crystal": 0.0003, "crumble": 0.35 },
             "needs": { "fallout": 160.0 },
             "building": 60.0,
             "thickness": 0.0012
@@ -217,7 +284,7 @@
             "cover": {
                 "base": "efflorescence",
                 "fronts": {
-                    "preference": { "seam": 0.65, "clustering": 0.8 },
+                    "preference": { "seam": 0.65 },
                     "sites": {
                         "speed": {
                             "field": { "stage": "material_reading", "base": "pores" },
@@ -225,7 +292,8 @@
                                 [0.0, 0.0],
                                 [1.0, 0.04]
                             ]
-                        }
+                        },
+                        "sizes": { "contrast": 0.8 }
                     }
                 }
             },
@@ -264,9 +332,9 @@
             "synonyms": ["green north wall", "what grows on an old wall"],
             "covers": [
                 { "name": "algae", "base": "algae", "regrowth": 0.3 },
-                { "name": "lichen", "base": "lichen", "overgrowth": 20.0, "fronts": { "sites": { "spacing": 0.15, "delay": 2450.0 } }, "lifetime": 45.0, "regrowth": 0.12 },
-                { "name": "orange_lichen", "base": "orange_lichen", "overgrowth": 20.0, "fronts": { "sites": { "spacing": 0.2, "delay": 2420.0 } }, "regrowth": 0.1 },
-                { "name": "moss", "base": "moss", "overgrowth": 40.0, "fronts": { "preference": { "least": 3.0 }, "sites": { "spacing": 0.4, "delay": 1630.0 } } }
+                { "name": "lichen", "base": "lichen", "overgrowth": 20.0, "fronts": { "sites": { "delay": 2450.0, "sizes": { "least": 0.001172, "most": 0.15, "exponent": 1.36, "reach": 0.45, "contrast": 0.72, "bare": 0.2 } } }, "lifetime": 45.0, "regrowth": 0.12 },
+                { "name": "orange_lichen", "base": "orange_lichen", "overgrowth": 20.0, "fronts": { "sites": { "delay": 2420.0, "sizes": { "least": 0.001563, "most": 0.2, "exponent": 1.36, "reach": 0.6, "contrast": 0.72, "bare": 0.2 } } }, "regrowth": 0.1 },
+                { "name": "moss", "base": "moss", "overgrowth": 40.0, "fronts": { "preference": { "least": 3.0 }, "sites": { "delay": 1630.0, "sizes": { "least": 0.003125, "most": 0.4, "exponent": 1.36, "reach": 1.2, "contrast": 0.72, "bare": 0.2 } } } }
             ],
             "years": "of_its_place"
         },

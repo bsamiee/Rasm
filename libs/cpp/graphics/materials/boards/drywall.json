@@ -55,7 +55,7 @@
             "source": "Filler over joints that moved and stood damp for ten years, parted along the borders of the boards, its tape lifted in places. Every number is an estimate",
             "cracks": { "base": "gripped_coat", "depth": 0.0, "spacing": 0.3, "loss": 0.002, "seams": 0.7, "pattern": { "network": { "share": 0.1, "seed": 9 } } },
             "loss": { "base": "damp_flaking", "age": 10.0, "crazing": 0.0 },
-            "blisters": { "spacing": 0.25, "share": 0.3, "radius": 0.025, "rise": 0.0008, "spread": 1.5, "mouth": 0.0 }
+            "blisters": { "spacing": 0.25, "share": 0.3, "rise": 0.0008, "mouth": 0.0, "sizes": { "least": 0.0001953, "most": 0.025, "exponent": 1.12, "reach": 0.075, "contrast": 0.49, "bare": 0.08 } }
         },
         "popped": { "base": "taped", "source": "Screws that worked loose as the framing dried. Share and height are estimates", "popped": 0.25, "pop": 0.0015, "seed": 6 }
     },

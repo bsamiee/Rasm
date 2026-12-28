@@ -144,7 +144,7 @@
                 { "stage": "material_glass_coating", "base": "potash_crust" },
                 { "stage": "material_scratches", "base": "wiping" },
                 { "stage": "material_came", "base": "crept_lead" },
-                { "stage": "material_dust", "base": "city_sill", "matter": { "fresh": { "color": [0.03, 0.028, 0.026] } }, "settling": 0.0, "years": 3.0, "preference": { "clustering": 0.9, "cluster": 0.22 } }
+                { "stage": "material_dust", "base": "city_sill", "matter": { "fresh": { "color": [0.03, 0.028, 0.026] } }, "settling": 0.0, "years": 3.0, "sizes": { "least": 0.001719, "most": 0.22, "exponent": 1.24, "reach": 0.22, "contrast": 0.9, "bare": 0 } }
             ]
         },
         "rained_leaded_window": { "synonyms": ["rain on a church window"], "source": "Chosen for old_leaded_window with rain running over the side in view", "width": 0.6, "stages": [{ "chain": "old_leaded_window" }, { "stage": "material_condensation", "base": "rain" }] },

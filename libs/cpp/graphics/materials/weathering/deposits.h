@@ -84,6 +84,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_dust {
     float blown PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Times a year the wind takes as much as lies there, 0 indoors and near 70 on an open roof") USUAL(0.0F, 70.0F);
     packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction that was up while it settled, out of the face for a piece that lay flat, 0 for the way the object stands");
     float settling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Dust clings everywhere alike at 0 and lies on what faces up into open sky at 1");
+    material_loss_sizes sizes MEANING("Scales and crowding of the dust left on the ground");
     material_preference preference MEANING("Where more of it stays, as in hollows, on grease or on a damp face. The mean of rich and poor places keeps to the fall");
     material_strands lint MEANING("Fibers that fall with it, their density that of a year. Rain and wind take them one by one");
     uint32_t seed SEED("Draw of the dust");
@@ -261,7 +262,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const float3 above = metal::any(float3(up) != 0.0F) ? safe_normalize(float3(up)) : held.upright()[1];
     const float facing = metal::saturate(metal::dot(slope_normal(held.shape(preference.reach).slope), above));
     const float settled = metal::mix(1.0F, facing * around.visibility.value * held.local_visibility, settling);
-    const float kept = with<&material_preference::clustering>(preference, 0.0F)(held, 0U).value * uneven(held.site, preference.cluster, preference.clustering, branch(seed, 1U)).value;
+    const float kept = preference(held).value * sizes.rate(held).value * uneven(sizes.field(held.site, seed), sizes.contrast).value;
     const float elapsed = metal::min(years, held.age);
     const float spared = exprel(-(rains * (1.0F - metal::pow(1.0F - washed, rain_left(held))) + blown) * elapsed);
     const float load = fall * kilograms_a_year * elapsed * spared * settled * kept;

@@ -284,5 +284,5 @@
         "orbital_sander": { "base": "sanding_block", "tool": { "grit": { "grooves": { "length": 0.006, "curvature": 400.0, "curvature_spread": 100.0, "orientation_spread": 3.1416 }, "pad": 0.125 }, "bridging": 0.02 } }
     },
     "material_abrasion": { "wire_brushed": { "passes": ["wire_on_wood"], "load": 1.0, "seed": 1 }, "block_sanded": { "passes": ["sanding_block"], "load": 1.0, "seed": 2 }, "orbital_sanded": { "passes": ["orbital_sander"], "load": 1.0, "seed": 3 } },
-    "material_fading": { "sunned_pine": { "undyed": [0.52, 0.26, 0.1], "years": 3.0, "brightness": 0.17, "filtered": 0.5, "lightfastness": [3.6, 3.6, 3.6], "unevenness": 0.1, "patch": 0.6, "seed": 54 } }
+    "material_fading": { "sunned_pine": { "undyed": [0.52, 0.26, 0.1], "years": 3.0, "brightness": 0.17, "filtered": 0.5, "lightfastness": [3.6, 3.6, 3.6], "unevenness": 0.1, "seed": 54, "sizes": { "least": 0.004687, "most": 0.6, "exponent": 1.32, "reach": 1.8, "contrast": 0.21, "bare": 0 } } }
 }

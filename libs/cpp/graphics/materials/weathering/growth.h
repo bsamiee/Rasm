@@ -20,8 +20,7 @@ typedef struct SUBJECT(age) material_crust {
     float crystal PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Size of the crumbs on its skin, 0 for none") USUAL(0.0001F, 0.001F);
     float crumble PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the height of the crumbs over their size");
     float variation PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Deviation of the logarithm of the age between places and between mounds");
-    float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the largest place that ages, dries or closes alike, smaller ones differing as much down to 1/128 of it, 0 for none")
-        USUAL(0.02F, 0.5F);
+    material_loss_sizes aging MEANING("Places that age, dry or close together");
     float renewal PARAMETER(parameter_unit_year, 0.0F, 500.0F, "Time in which rain renews the skin between mounds, 0 where it stays");
 #ifdef __METAL_VERSION__
     struct Mound {
@@ -171,8 +170,8 @@ typedef struct ROLE(wear, 0.5F) material_community {
     MARKS
 } material_community;
 
-static_assert(sizeof(material_crust) == 52U && sizeof(material_needs) == 20U && sizeof(material_growing_years) == 44U);
-static_assert(sizeof(material_cover) == 704U && sizeof(material_growth) == 752U && sizeof(material_community) == 64U && alignof(material_community) == 8U);
+static_assert(sizeof(material_crust) == 88U && sizeof(material_needs) == 20U && sizeof(material_growing_years) == 44U);
+static_assert(sizeof(material_cover) == 752U && sizeof(material_growth) == 800U && sizeof(material_community) == 64U && alignof(material_community) == 8U);
 
 typedef struct SUBJECT(pattern) material_vine_paths {
     field_stroke path
@@ -294,10 +293,7 @@ inline auto material_crust::mound(const Front& site, const float largest) -> Mou
     return {extent, saturate(min(extent - site.radius, site.seam) / max(extent, FLT_EPSILON)) * site.covered};
 }
 
-inline auto material_crust::place(const Surface_location& at, const uint seed, const uint lane) const -> Dual<2> {
-    const float wavelength = patch_wavelength * patch;
-    return patch > 0.0F ? rough(at, wavelength, 0.0F, branch(branch(seed, 6U), lane), 0x1p-7F * wavelength) : Dual<2>();
-}
+inline auto material_crust::place(const Surface_location& at, const uint seed, const uint lane) const -> Dual<2> { return aging.field(at, branch(branch(seed, 6U), lane), patch_wavelength); }
 
 [[gnu::always_inline]] inline auto material_crust::operator()(const material_fronts& fronts, const Surface_state& held, const Dual<2> age, const Deposit under, const float added) const
     -> Grown_crust {
@@ -460,8 +456,8 @@ inline auto material_cover::bites(const Arrival& arrival) const -> bool { return
 inline auto material_cover::living(const Surface_state& held, const Dual<2> since) const -> Dual<2> {
     const Dual<2> left = lifetime > 0.0F ? exp(-max(since * (1.0F / lifetime) - 1.0F, 0.0F)) : Dual<2>(1.0F);
     const auto renewed = [&] {
-        const float size = crust.patch > 0.0F ? crust.patch : fronts.grain > 0.0F ? fronts.grain : fronts.sites.spacing;
-        return mix(patches(rough(held.site, patch_wavelength * size, brownian, branch(fronts.seed, 8U)), regrowth), 1.0F, left);
+        const auto sizes = crust.aging.most > 0.0F ? crust.aging : fronts.sites.sizes;
+        return mix(patches(sizes.field(held.site, branch(fronts.seed, 8U), patch_wavelength), saturate(regrowth * sizes.rate(held))), 1.0F, left);
     };
     return regrowth > 0.0F && left.value < 1.0F ? renewed() : left;
 }

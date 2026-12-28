@@ -1,11 +1,20 @@
 {
     "material_fading": {
-        "washed": { "undyed": [0.62, 0.6, 0.54], "years": 3.5, "brightness": 1.0, "lightfastness": [5.9, 5.9, 5.9], "rubbing": 1.4, "crest": 0.00012, "unevenness": 0.3, "patch": 0.05, "seed": 1 },
-        "sunlit": { "undyed": [0.62, 0.58, 0.48], "years": 12.0, "brightness": 1.0, "lightfastness": [6.4, 6.4, 6.4], "sun": 0.6, "lean": 0.9, "rubbing": 0.1, "crest": 0.0002, "unevenness": 0.35, "patch": 0.6, "seed": 2 },
+        "washed": { "undyed": [0.62, 0.6, 0.54], "years": 3.5, "brightness": 1.0, "lightfastness": [5.9, 5.9, 5.9], "rubbing": 1.4, "crest": 0.00012, "unevenness": 0.3, "seed": 1, "sizes": { "least": 0.0003906, "most": 0.05, "exponent": 1.32, "reach": 0.15, "contrast": 0.21, "bare": 0 } },
+        "sunlit": { "undyed": [0.62, 0.58, 0.48], "years": 12.0, "brightness": 1.0, "lightfastness": [6.4, 6.4, 6.4], "sun": 0.6, "lean": 0.9, "rubbing": 0.1, "crest": 0.0002, "unevenness": 0.35, "seed": 2, "sizes": { "least": 0.004687, "most": 0.6, "exponent": 1.32, "reach": 1.8, "contrast": 0.21, "bare": 0 } },
         "south_wall": { "base": "sunlit", "years": 10.0, "lightfastness": [6.0, 6.0, 6.0], "chalking": 6.0, "rubbing": 0.0, "unevenness": 0.15, "seed": 3 },
         "shop_window": { "base": "sunlit", "years": 1.0, "brightness": 0.17, "filtered": 0.5, "lightfastness": [3.0, 3.0, 3.0], "sun": 0.4, "rubbing": 0.0, "unevenness": 0.1, "seed": 4 },
         "poster": { "synonyms": ["sun bleached print"], "source": "Classes of process inks by Huber's data sheets, tested by ISO 12040", "base": "sunlit", "undyed": [0.75, 0.72, 0.62], "years": 6.0, "lightfastness": [8.0, 5.0, 5.0], "sun": 0.0, "rubbing": 0.0, "unevenness": 0.1, "seed": 6 },
         "gallery": { "base": "sunlit", "years": 100.0, "brightness": 0.0017, "filtered": 1.0, "lightfastness": [2.0, 2.0, 2.0], "sun": 0.0, "rubbing": 0.0, "unevenness": 0.05, "seed": 5 },
-        "bleaching": { "synonyms": ["bleached by the sky"], "undyed": [1.0, 1.0, 1.0], "years": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years", "span": [2021.0, 0.0] } }, "brightness": 1.0, "lightfastness": [6.1, 6.1, 6.1], "unevenness": 0.2, "patch": 1.0, "seed": 10 }
+        "bleaching": {
+            "synonyms": ["bleached by the sky"],
+            "undyed": [1.0, 1.0, 1.0],
+            "years": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years", "span": [2021.0, 0.0] } },
+            "brightness": 1.0,
+            "lightfastness": [6.1, 6.1, 6.1],
+            "unevenness": 0.2,
+            "seed": 10,
+            "sizes": { "least": 0.007813, "most": 1, "exponent": 1.32, "reach": 3, "contrast": 0.21, "bare": 0 }
+        }
     }
 }

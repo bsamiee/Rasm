@@ -61,7 +61,7 @@
             "stages": [
                 { "stage": "material_fired_clay", "base": "handmade" },
                 { "stage": "material_pointing", "base": "lime" },
-                { "stage": "material_stain", "base": "water", "spacing": 0.0, "size": 0.03, "front": { "field": "damp" }, "washing": 0.1, "wet": 0.9 }
+                { "stage": "material_stain", "base": "water", "spacing": 0.0, "front": { "field": "damp" }, "washing": 0.1, "wet": 0.9, "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 1.14, "reach": 0.09, "contrast": 0.69, "bare": 0.14 } }
             ]
         },
         "failed_gutter": {

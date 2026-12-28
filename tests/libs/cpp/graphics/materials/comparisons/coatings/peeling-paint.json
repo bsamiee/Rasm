@@ -40,7 +40,8 @@
                                     { "pigment": "ultramarine", "share": 0.000308 },
                                     { "pigment": "ivory_black", "share": 0.00593 }
                                 ],
-                                "chalking": 0.3
+                                "chalking": 0.3,
+                                "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
                             },
                             "strokes": "spray",
                             "seed": 71
@@ -48,13 +49,13 @@
                         {
                             "name": "second",
                             "film": { "thickness": 0.00025, "leveling": 0.002, "cling": 0.3, "roughness": 0.55, "ior": 1.5 },
-                            "pigments": { "colorants": [{ "name": "putty", "pigment": { "color": [0.62, 0.53, 0.47], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
+                            "pigments": { "colorants": [{ "name": "putty", "pigment": { "color": [0.62, 0.53, 0.47], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
                             "strokes": "spray",
                             "seed": 72,
                             "loss": {
                                 "fronts": {
-                                    "preference": { "reach": 0.009, "clustering": 0.18, "cluster": 0.8, "seam": 3, "pit": 1.3, "runoff": 1.1 },
-                                    "sites": { "spacing": 0.025, "delay": 4.8, "speed": 0.0022, "speed_spread": 0.77, "raggedness": 0.55, "generations": 4 },
+                                    "preference": { "reach": 0.009, "seam": 3, "pit": 1.3, "runoff": 1.1 },
+                                    "sites": { "delay": 4.8, "speed": 0.0022, "speed_spread": 0.77, "raggedness": 0.55, "sizes": { "least": 0.0001953, "most": 0.025, "exponent": 1.47, "reach": 0.8, "contrast": 0.18, "bare": 0.2 } },
                                     "seed": 81,
                                     "scoring": 0.53,
                                     "drift": [0, 0.0525]
@@ -65,7 +66,12 @@
                         }
                     ],
                     "loss": {
-                        "fronts": { "preference": { "seam": 3, "reach": 0.009, "clustering": 0.18, "pit": 1.3, "runoff": 1.1 }, "sites": { "spacing": 0.023, "delay": 4, "speed": 0.0022, "generations": 5, "speed_spread": 0.77 }, "scoring": 0.53, "drift": [0, 0.002625] },
+                        "fronts": {
+                            "preference": { "seam": 3, "reach": 0.009, "pit": 1.3, "runoff": 1.1 },
+                            "sites": { "delay": 4, "speed": 0.0022, "speed_spread": 0.77, "sizes": { "least": 0.0001797, "most": 0.023, "exponent": 1.705, "reach": 0.069, "contrast": 0.18, "bare": 0.2 } },
+                            "scoring": 0.53,
+                            "drift": [0, 0.002625]
+                        },
                         "age": 3,
                         "border_delay": 2,
                         "holding": 2.2,
@@ -98,7 +104,8 @@
                                 { "pigment": "iron_oxide_red", "share": 0.10407 },
                                 { "pigment": "ivory_black", "share": 0.01774 }
                             ],
-                            "chalking": 0.3
+                            "chalking": 0.3,
+                            "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
                         },
                         "strokes": "brush",
                         "seed": 73
@@ -112,7 +119,8 @@
                                 { "pigment": "ivory_black", "share": 0.0374 },
                                 { "pigment": "cobalt_turquoise", "share": 0.00177 }
                             ],
-                            "chalking": 0.3
+                            "chalking": 0.3,
+                            "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
                         },
                         "strokes": "brush",
                         "seed": 74
@@ -126,7 +134,8 @@
                                 { "pigment": "iron_oxide_yellow", "share": 0.037 },
                                 { "pigment": "iron_oxide_red", "share": 0.00337 }
                             ],
-                            "chalking": 0.3
+                            "chalking": 0.3,
+                            "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
                         },
                         "strokes": "brush",
                         "seed": 75
@@ -140,15 +149,28 @@
                                 { "pigment": "ultramarine", "share": 0.000308 },
                                 { "pigment": "ivory_black", "share": 0.00593 }
                             ],
-                            "chalking": 0.3
+                            "chalking": 0.3,
+                            "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
                         },
                         "strokes": "brush",
                         "seed": 76
                     },
-                    { "name": "fifth", "film": { "thickness": 0.0003, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 }, "pigments": { "colorants": [{ "name": "ochre", "pigment": { "color": [0.57, 0.467, 0.385], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.14 }, "strokes": "brush", "seed": 77 }
+                    {
+                        "name": "fifth",
+                        "film": { "thickness": 0.0003, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
+                        "pigments": { "colorants": [{ "name": "ochre", "pigment": { "color": [0.57, 0.467, 0.385], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.14, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                        "strokes": "brush",
+                        "seed": 77
+                    }
                 ],
                 "loss": {
-                    "fronts": { "preference": { "reach": 0.009, "clustering": 0.18, "cluster": 1.1, "seam": 1.4, "pit": 1.3, "runoff": 0.35 }, "sites": { "spacing": 0.25, "delay": 3.5, "speed": 0.027, "speed_spread": 0.77, "raggedness": 0.6, "generations": 3 }, "seed": 82, "scoring": 0.53, "drift": [0, 0.04725] },
+                    "fronts": {
+                        "preference": { "reach": 0.009, "seam": 1.4, "pit": 1.3, "runoff": 0.35 },
+                        "sites": { "delay": 3.5, "speed": 0.027, "speed_spread": 0.77, "raggedness": 0.6, "sizes": { "least": 0.001953, "most": 0.25, "exponent": 1.235, "reach": 1.1, "contrast": 0.18, "bare": 0.2 } },
+                        "seed": 82,
+                        "scoring": 0.53,
+                        "drift": [0, 0.04725]
+                    },
                     "age": {
                         "field": "course",
                         "knots": [
@@ -177,13 +199,13 @@
                     {
                         "name": "finish",
                         "film": { "thickness": 0.0003, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
-                        "pigments": { "colorants": [{ "name": "lime", "pigment": { "color": [0.55, 0.53, 0.46], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
+                        "pigments": { "colorants": [{ "name": "lime", "pigment": { "color": [0.55, 0.53, 0.46], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
                         "strokes": "spray",
                         "seed": 78,
                         "loss": {
                             "fronts": {
-                                "preference": { "reach": 0.009, "clustering": 0.18, "cluster": 0.7, "pit": 1.3, "seam": 1.4, "runoff": 0.35 },
-                                "sites": { "spacing": 0.26, "delay": 2.5, "speed": 0.036, "speed_spread": 0.77, "raggedness": 0.47, "generations": 3 },
+                                "preference": { "reach": 0.009, "pit": 1.3, "seam": 1.4, "runoff": 0.35 },
+                                "sites": { "delay": 2.5, "speed": 0.036, "speed_spread": 0.77, "raggedness": 0.47, "sizes": { "least": 0.002031, "most": 0.26, "exponent": 1.235, "reach": 0.7, "contrast": 0.18, "bare": 0.2 } },
                                 "seed": 83,
                                 "scoring": 0.63,
                                 "drift": [0.198, 0]
@@ -212,13 +234,13 @@
                     {
                         "name": "finish",
                         "film": { "thickness": 0.00025, "leveling": 0.002, "cling": 0.3, "roughness": 0.72, "ior": 1.5 },
-                        "pigments": { "colorants": [{ "pigment": { "color": [0.68, 0.623, 0.519], "scattering": 200000 }, "share": 0.3 }], "chalking": 0.3 },
+                        "pigments": { "colorants": [{ "pigment": { "color": [0.68, 0.623, 0.519], "scattering": 200000 }, "share": 0.3 }], "chalking": 0.3, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
                         "strokes": "brush",
                         "seed": 86,
                         "loss": {
                             "fronts": {
-                                "preference": { "reach": 0.009, "clustering": 0.18, "cluster": 0.24, "seam": 1.4, "pit": 1.3, "runoff": 0.35 },
-                                "sites": { "spacing": 0.054, "delay": 1.6, "speed": 0.0047, "speed_spread": 0.77, "raggedness": 0.56, "generations": 3 },
+                                "preference": { "reach": 0.009, "seam": 1.4, "pit": 1.3, "runoff": 0.35 },
+                                "sites": { "delay": 1.6, "speed": 0.0047, "speed_spread": 0.77, "raggedness": 0.56, "sizes": { "least": 0.0004219, "most": 0.054, "exponent": 1.235, "reach": 0.24, "contrast": 0.18, "bare": 0.2 } },
                                 "seed": 84,
                                 "drift": [0, 0.066],
                                 "scoring": 0.95
@@ -276,19 +298,19 @@
                     {
                         "name": "first",
                         "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.7, "ior": 1.5 },
-                        "pigments": { "colorants": [{ "name": "sage", "pigment": { "color": [0.103, 0.125, 0.102], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
+                        "pigments": { "colorants": [{ "name": "sage", "pigment": { "color": [0.103, 0.125, 0.102], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
                         "strokes": "brush",
                         "seed": 87
                     },
                     {
                         "name": "second",
                         "film": { "thickness": 0.00035, "leveling": 0.002, "cling": 0.3, "roughness": 0.88, "ior": 1.5 },
-                        "pigments": { "colorants": [{ "name": "umber", "pigment": { "color": [0.052, 0.029, 0.022], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
+                        "pigments": { "colorants": [{ "name": "umber", "pigment": { "color": [0.052, 0.029, 0.022], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
                         "strokes": { "base": "brush", "missed": 0.0012, "compliance": 0.011, "load": 0.126, "wiping": 0.055 },
                         "seed": 88,
                         "loss": {
                             "age": 2.08,
-                            "fronts": { "sites": { "spacing": 0.29, "delay": 25, "speed": 0.0039, "speed_spread": 0.8, "raggedness": 0.37, "generations": 3 }, "preference": { "reach": 0.018, "clustering": 0.37, "cluster": 0.41, "seam": 1.5 }, "seed": 13 },
+                            "fronts": { "sites": { "delay": 25, "speed": 0.0039, "speed_spread": 0.8, "raggedness": 0.37, "sizes": { "least": 0.002266, "most": 0.29, "exponent": 1.235, "reach": 0.41, "contrast": 0.37, "bare": 0.2 } }, "preference": { "reach": 0.018, "seam": 1.5 }, "seed": 13 },
                             "breakage": 0.023,
                             "scatter": 0.00045,
                             "crazing": 0.0011

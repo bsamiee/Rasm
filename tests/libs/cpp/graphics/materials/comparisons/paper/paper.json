@@ -167,7 +167,8 @@
                     ],
                     "blend": "smooth"
                 },
-                "preference": { "pit": 5, "reach": 0.002, "clustering": 1.39, "cluster": 0.042 }
+                "preference": { "pit": 5, "reach": 0.002 },
+                "sizes": { "least": 0.0003281, "most": 0.042, "exponent": 1.24, "reach": 0.042, "contrast": 1.39, "bare": 0 }
             }
         ]
     }

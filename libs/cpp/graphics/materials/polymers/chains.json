@@ -9,9 +9,9 @@
             "amber": 0.24,
             "darkening": 0.24,
             "clearing": 0.003,
-            "patch": 0.23,
             "unevenness": 0.3,
-            "seed": 14
+            "seed": 14,
+            "sizes": { "least": 0.001797, "most": 0.23, "exponent": 1.32, "reach": 0.69, "contrast": 0.21, "bare": 0 }
         }
     },
     "material_mix": {

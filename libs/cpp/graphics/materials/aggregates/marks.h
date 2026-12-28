@@ -103,6 +103,74 @@ struct Crowd {
 
 #endif
 
+typedef struct SUBJECT(pattern) material_loss_sizes {
+    float least PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Least extent of a failure, in the same measure as the largest") USUAL(0.0001F, 0.01F);
+    float most PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Largest extent of failure, 0 for none") USUAL(0.01F, 1.0F);
+    float exponent PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Doublings of the number for every halving of the size, 2 giving the same area at each scale") USUAL(0.8F, 1.8F);
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between crowded places, independent of the size of each failure") USUAL(0.05F, 2.0F);
+    float contrast PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Logarithmic fall from a crowded place to an ordinary one") USUAL(0.3F, 1.5F);
+    float bare PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of sound ground which resists attack, before an earlier loss opens it") USUAL(0.0F, 0.7F);
+#ifdef __METAL_VERSION__
+    auto count() const -> uint { return 1U + uint(metal::clamp(metal::floor(metal::log2(metal::max(1.0F, safe_div(most, least)))), 0.0F, float(Boolean_model::most_levels - 1U))); }
+
+    auto fraction(const uint grade) const -> float { return metal::exp2((exponent - 2.0F) * float(grade)); }
+
+    MEANING("One field across the whole face, independent of the draw and frame of each coat. Open pores and previous losses expose its ground") static auto weakness(const Surface_state& held)
+        -> Dual<2> {
+        return rough(held.site, 1.0F, brownian, 0U).without_unresolved_variance() + max(held.opened(), held.wear);
+    }
+
+    auto rate(const Surface_state& held) const -> Dual<2> {
+        const auto gathered = [&] {
+            const material_clustering distribution{.reach = packed_float3(float3(reach)), .contrast = contrast};
+            const Dual<2> weak = weakness(held);
+            const Dual<2> open = patches(weak, 1.0F - bare, 0.5F);
+            return open * distribution.crowd(held.site, 1U).content * uneven(weak, brownian);
+        };
+        return reach * contrast > 0.0F || bare > 0.0F ? gathered() : Dual<2>(1.0F);
+    }
+
+    MEANING("Area at each octave falls as size to the power two minus the number exponent. Its square root sets the amplitude") auto field(
+        const Surface_location& at, const uint seed, const float scale = 1.0F) const -> Dual<2> {
+        return most > 0.0F ? rough(at, scale * most, 1.0F - 0.5F * exponent, seed, scale * least) : Dual<2>();
+    }
+
+    auto level(const Surface_state& held, const Surface_location& at, const uint seed, const float hurst) const -> Dual<2> {
+        const Dual<2> outline = rough(at, most, hurst, branch(seed, 1U), least);
+        return (field(at, seed) + outline) * M_SQRT1_2_F + log(max(rate(held), FLT_EPSILON));
+    }
+
+    auto scattered(const Surface_state& held, const float spacing, const float stray) const -> Boolean_model {
+        const float density = rate(held).value;
+        return {
+            .size = 2.0F * most,
+            .least = metal::max(0.5F, safe_div(least, most) * metal::exp2(float(count() - 1U))),
+            .falloff = metal::exp2(exponent),
+            .levels = count(),
+            .spacing = density > 0.0F ? spacing * metal::rsqrt(density) : 0.0F,
+            .stray = stray
+        };
+    }
+#endif
+} material_loss_sizes;
+
+typedef struct SUBJECT(pattern) material_tears {
+    material_loss_sizes sizes MEANING("Distances between tears across their direction");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of ordinary ground torn away");
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of the torn border");
+    float border PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width over which the tear thins out");
+    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the tears");
+    float stretch PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Length over width, alike every way up to 1");
+    uint32_t seed SEED("Draw of the torn edges");
+#ifdef __METAL_VERSION__
+    auto level(const Surface_state& held, const Surface_location& at, const uint piece = 0U) const -> Dual<2> {
+        return sizes.level(held, lay_axes(direction, stretch) * at, branch(seed, piece), hurst);
+    }
+
+    auto covered(const Dual<2> level) const -> Dual<2> { return patches(level, share, change_across(border, sizes.most, hurst)); }
+#endif
+} material_tears;
+
 typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_marks {
     material_clustering clustering;
     float share PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Area under all of them over the area struck, past 1 where they land on each other and 0 for none") USUAL(0.01F, 4.0F);

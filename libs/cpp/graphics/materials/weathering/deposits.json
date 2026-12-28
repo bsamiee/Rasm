@@ -49,9 +49,10 @@
             "fall": 54.0,
             "years": 0.076,
             "settling": 0.8,
-            "preference": { "pit": 1.6, "reach": 0.004, "clustering": 0.7, "cluster": 0.12 },
+            "preference": { "pit": 1.6, "reach": 0.004 },
             "specks": "dust_grains",
-            "seed": 8
+            "seed": 8,
+            "sizes": { "least": 0.0009375, "most": 0.12, "exponent": 1.24, "reach": 0.12, "contrast": 0.7, "bare": 0 }
         },
         "city_sill": {
             "synonyms": ["dirty", "grimy", "sooty"],
@@ -62,9 +63,10 @@
             "fall": 150.0,
             "years": 10.0,
             "settling": 0.95,
-            "preference": { "reach": 0.008, "clustering": 0.4, "cluster": 0.05 },
+            "preference": { "reach": 0.008 },
             "specks": { "size": 0.0003, "share": 0.5 },
-            "seed": 9
+            "seed": 9,
+            "sizes": { "least": 0.0003906, "most": 0.05, "exponent": 1.24, "reach": 0.05, "contrast": 0.4, "bare": 0 }
         },
         "open_ledge": { "synonyms": ["street dust"], "base": "city_sill", "rains": 110.0, "washed": 0.98, "blown": 10.0, "seed": 11 },
         "stove_black": {
@@ -74,9 +76,10 @@
             "fall": 40.0,
             "years": 0.25,
             "settling": 0.0,
-            "preference": { "pit": 0.8, "reach": 0.003, "clustering": 0.5, "cluster": 0.02 },
+            "preference": { "pit": 0.8, "reach": 0.003 },
             "specks": { "base": "dust_grains", "size": 0.0003, "share": 0.15 },
-            "seed": 14
+            "seed": 14,
+            "sizes": { "least": 0.0001563, "most": 0.02, "exponent": 1.24, "reach": 0.02, "contrast": 0.5, "bare": 0 }
         },
         "road_salt": {
             "synonyms": ["salt stain", "dried brine", "white road", "salt residue"],
@@ -85,9 +88,10 @@
             "fall": 20000.0,
             "years": 0.00274,
             "settling": 0.3,
-            "preference": { "pit": 2.0, "reach": 0.004, "clustering": 1.0, "cluster": 0.3 },
+            "preference": { "pit": 2.0, "reach": 0.004 },
             "specks": { "base": "dust_grains", "size": 0.0003, "share": 0.4 },
-            "seed": 12
+            "seed": 12,
+            "sizes": { "least": 0.002344, "most": 0.3, "exponent": 1.24, "reach": 0.3, "contrast": 1, "bare": 0 }
         },
         "kitchen_grease": {
             "synonyms": ["grease film", "sticky wall", "wall behind a stove"],
@@ -95,11 +99,12 @@
             "matter": "kitchen_grease",
             "fall": 100.0,
             "years": 3.0,
-            "preference": { "reach": 0.004, "clustering": 0.5, "cluster": 0.15 },
+            "preference": { "reach": 0.004 },
             "specks": { "base": "dust_grains", "size": 0.0004, "share": 0.1 },
-            "seed": 13
+            "seed": 13,
+            "sizes": { "least": 0.001172, "most": 0.15, "exponent": 1.24, "reach": 0.15, "contrast": 0.5, "bare": 0 }
         },
-        "attic_beam": { "source": "Fall and lint are estimates for a room nobody lives in", "base": "household", "lint": { "density": 0.001 }, "fall": 10.0, "years": 60.0, "preference": { "clustering": 0.5 }, "seed": 10 }
+        "attic_beam": { "source": "Fall and lint are estimates for a room nobody lives in", "base": "household", "lint": { "density": 0.001 }, "fall": 10.0, "years": 60.0, "seed": 10, "sizes": { "least": 0.0009375, "most": 0.12, "exponent": 1.24, "reach": 0.12, "contrast": 0.5, "bare": 0 } }
     },
     "material_wiping": {
         "fingertip": { "synonyms": ["smudge", "smear"], "width": 0.013, "margin": 0.0015, "left": 0.05, "streak": 0.0005, "streaking": 0.6, "heaped": 0.5, "seed": 1 },

@@ -52,7 +52,7 @@
                         "mix": { "matrix": { "body": { "color": [0.627, 0.562, 0.461] }, "relief": 0.0004, "pitch": 0.016, "mottle": 0.095, "speckle": 0.1, "patch": 0.093 } },
                         "tool": { "stipple": [0.003, 0.003], "relief": 0.0001, "hurst": 0.8, "bead": 0.00004 },
                         "thickness": 0.0017,
-                        "loss": { "torn": { "size": 0.22, "share": 0.35, "hurst": 0.61, "seed": 55, "border": 0.006 }, "edge": 0.8, "crumbling": 0.001 }
+                        "loss": { "torn": { "share": 0.35, "hurst": 0.61, "seed": 55, "border": 0.006, "sizes": { "least": 0.001719, "most": 0.22, "exponent": 1.43, "reach": 0.66, "contrast": 0.62, "bare": 0.16 } }, "edge": 0.8, "crumbling": 0.001 }
                     }
                 }
             },
@@ -72,7 +72,7 @@
                 "coats": {
                     "wash": {
                         "pigments": { "colorants": [{ "pigment": { "color": [0.64, 0.66, 0.675], "scattering": 38000 }, "share": 1 }] },
-                        "loss": { "edge": 0.6, "crumbling": 0.0003, "age": 30, "base": "damp_flaking", "fronts": { "preference": { "moisture": 2.0 }, "sites": { "spacing": 0.32, "speed": 0.008 } } },
+                        "loss": { "edge": 0.6, "crumbling": 0.0003, "age": 30, "base": "damp_flaking", "fronts": { "preference": { "moisture": 2.0 }, "sites": { "speed": 0.008, "sizes": { "least": 0.0025, "most": 0.32, "exponent": 1.36, "reach": 0.96, "contrast": 0.72, "bare": 0.2 } } } },
                         "strokes": { "missed": 0, "dry": 0.05 },
                         "film": { "coats": 3 }
                     }
@@ -293,7 +293,7 @@
                         ],
                         "blend": "linear"
                     },
-                    "fronts": { "sites": { "spacing": 0.045, "delay": 12, "speed": 0.001, "speed_spread": 0.65 } }
+                    "fronts": { "sites": { "delay": 12, "speed": 0.001, "speed_spread": 0.65, "sizes": { "least": 0.0003516, "most": 0.045, "exponent": 1.36, "reach": 0.135, "contrast": 0.72, "bare": 0.2 } } }
                 }
             },
             { "stage": "material_rising_damp", "base": "dried_wall" }

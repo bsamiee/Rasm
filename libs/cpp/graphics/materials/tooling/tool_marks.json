@@ -61,9 +61,9 @@
         "water_jetted": { "passes": ["water_jet"], "load": 1.0, "seed": 9 },
         "acid_etched": { "passes": ["acid"], "load": 1.0, "seed": 10 },
         "stripped": { "passes": ["stripper"], "load": 1.0, "seed": 11 },
-        "trodden": { "passes": ["foot_traffic"], "load": 1.0, "years": 25.0, "seed": 12 },
-        "worn_threshold": { "passes": [{ "base": "foot_traffic", "tool": { "removal": 4e-5 } }], "load": 1.0, "years": 100.0, "seed": 13 },
-        "driven": { "passes": ["tires"], "load": 1.0, "years": 20.0, "seed": 14 }
+        "trodden": { "passes": ["foot_traffic"], "load": 1.0, "years": 25.0, "seed": 12, "sizes": { "least": 0.002188, "most": 0.28, "exponent": 1.4, "reach": 0.84, "contrast": 0.27, "bare": 0.05 } },
+        "worn_threshold": { "passes": [{ "base": "foot_traffic", "tool": { "removal": 4e-5 } }], "load": 1.0, "years": 100.0, "seed": 13, "sizes": { "least": 0.002188, "most": 0.28, "exponent": 1.4, "reach": 0.84, "contrast": 0.27, "bare": 0.05 } },
+        "driven": { "passes": ["tires"], "load": 1.0, "years": 20.0, "seed": 14, "sizes": { "least": 0.002188, "most": 0.28, "exponent": 1.4, "reach": 0.84, "contrast": 0.27, "bare": 0.05 } }
     },
     "material_scratches": {
         "keys": {

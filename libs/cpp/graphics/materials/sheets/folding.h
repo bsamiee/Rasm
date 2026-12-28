@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
@@ -106,7 +107,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
     material_flap flap MEANING("Piece torn on three sides and turned about the fourth");
     material_guide outline PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the line the sheet was torn along, below 0 on what stays. No such line where it follows no field");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet torn out where a label, tape or a hand pulled, 0 for none");
-    float size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance from one such place to the next across the fibers") USUAL(0.01F, 0.3F);
+    material_loss_sizes sizes MEANING("Extents of torn places across the fibers");
     float grain PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the fibers run in");
     float fingering PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Length of a torn finger along the fibers over its width, 1 for a sheet without grain") USUAL(1.5F, 12.0F);
     float stray PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of the tear from its line across the fibers. Along them it runs straighter by the length of a finger")
@@ -282,7 +283,7 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
     const Surface_location at = held.stock;
     const Surface_location laid = lay_axes(grain, fingering) * at;
     const auto run = [&](const float wavelength, const uint stream) { return rough(laid, wavelength, hurst, branch(seed, stream)); };
-    const auto around = [&] { return -(run(size, 1U) + normal_quantile(metal::min(share, 1.0F - FLT_EPSILON))) * (steepness * size); };
+    const auto around = [&] { return -(sizes.level(held, laid, branch(seed, 1U), hurst) + normal_quantile(metal::min(share, 1.0F - FLT_EPSILON))) * (steepness * sizes.most); };
     const Dual<2> line = outline.field != 0U ? -outline.edge(at) : Dual<2>(INFINITY);
 
     struct Puncture {
@@ -300,7 +301,7 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
         return {max(max(beyond, -local[0]), inside), bent_over * (-flap.size.y * metal::sin(flap.angle))};
     };
     const Puncture hole = metal::all(float2(flap.size) > 0.0F) ? bent() : Puncture{};
-    const Dual<2> nearest = min(hole.outside, share > 0.0F && size > 0.0F ? min(line, around()) : line);
+    const Dual<2> nearest = min(hole.outside, share > 0.0F && sizes.most > 0.0F ? min(line, around()) : line);
 
     const auto torn = [&]() __attribute__((always_inline)) -> Surface_state {
         const float shown = bevel * (0.5F + 0.5F * pull);
@@ -329,7 +330,9 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
         const auto surface = with<&shading_surface_properties::opacity, &shading_surface_properties::thickness>(
             divides ? thinned() : sheet, sheet.opacity * (depth < 1.0F ? 1.0F : kept.value + past), sheet.thickness * left.value);
         const Dual<2> lip = lift > 0.0F ? exp(-max(distance, 0.0F) / curl) * kept * lift : Dual<2>();
-        return broken.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::bed>(surface, depth < 1.0F ? held.edge : max(held.edge, -distance), held.bed + hole.rise)
+        return broken
+            .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::bed, &Surface_state::wear>(
+                surface, depth < 1.0F ? held.edge : max(held.edge, -distance), held.bed + hole.rise, metal::max(broken.wear, bared.value * depth))
             .raised((left - 1.0F) * held.surface.thickness + lip + hole.rise);
     };
     return metal::isfinite(nearest.value) ? torn() : held;

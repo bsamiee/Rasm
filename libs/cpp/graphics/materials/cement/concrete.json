@@ -437,10 +437,10 @@
                         "variety": 0.4,
                         "joint": "groove",
                         "opened": 0.85,
-                        "run": 0.09,
                         "leakage": 0.018,
                         "washout": 0.028,
-                        "seed": 9
+                        "seed": 9,
+                        "leaks": { "least": 0.0007031, "most": 0.09, "exponent": 1.25, "reach": 0.27, "contrast": 0.55, "bare": 0.12 }
                     },
                     "ties": { "base": "sleeved", "fixings": { "spacing": [0.5, 0.5], "margin": [0.25, 0.25] }, "radius": 0.03, "plugged": 1.0, "plug_rise": 0.008, "plug": { "body": { "color": [0.32, 0.36, 0.33], "roughness": 0.08, "ior": 1.52, "hardness": 0.55 } } }
                 }
@@ -572,9 +572,9 @@
                                 ],
                                 "blend": "linear"
                             },
-                            "size": 0.4,
                             "hurst": 0.7,
-                            "seed": 102
+                            "seed": 102,
+                            "sizes": { "least": 0.003125, "most": 0.4, "exponent": 1.43, "reach": 1.2, "contrast": 0.62, "bare": 0.16 }
                         }
                     }
                 },
@@ -594,9 +594,9 @@
                                 ],
                                 "blend": "linear"
                             },
-                            "size": 0.4,
                             "hurst": 0.7,
-                            "seed": 102
+                            "seed": 102,
+                            "sizes": { "least": 0.003125, "most": 0.4, "exponent": 1.43, "reach": 1.2, "contrast": 0.62, "bare": 0.16 }
                         }
                     }
                 },

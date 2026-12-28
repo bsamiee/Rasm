@@ -70,6 +70,7 @@ typedef struct SUBJECT(color) material_pigmentation {
     shading_pigment_share_rows colorants MEANING("Substances dispersed in the film, a clear binder taking the rest");
     shading_dissolved_colorant_rows dyes MEANING("Substances dissolved in that binder, each by its weight, as a dye in shellac or a metal oxide in glass");
     float hunger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Gloss lost where open pores drink the binder of a thin film");
+    material_loss_sizes weather MEANING("Extents of patches of binder lost to weather");
     float chalking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the binder weather took from a face under open sky, which leaves loose pigment");
 #ifdef __METAL_VERSION__
     auto dissolved(const float reduction = 0.0F) const -> Pigment;
@@ -146,7 +147,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(color) material_paint {
     STAGE
 } material_paint;
 
-static_assert(sizeof(material_film) == 64U && sizeof(material_pigmentation) == 40U && sizeof(material_runs) == 32U && sizeof(material_wrinkles) == 12U);
+static_assert(sizeof(material_film) == 64U && sizeof(material_pigmentation) == 64U && sizeof(material_runs) == 32U && sizeof(material_wrinkles) == 12U);
 
 #ifdef __METAL_VERSION__
 
@@ -394,7 +395,12 @@ template <typename Body>
         const float pixels = 2.0F * ground.site.footprint();
         const float hidden_width = ground.coat.variance > 0.0F ? metal::min(math_tau * metal::sqrt(safe_div(ground.coat.variance, steep)), pixels) : pixels;
         const float response = 1.0F - film.leveled() * (1.0F - leveling_response(film.leveling, hidden_width));
-        const float chalked = metal::saturate(pigments.chalking * ground.surroundings.visibility.value * ground.local_visibility);
+        const auto chalk = [&] {
+            const auto sizes = pigments.weather;
+            return metal::saturate(
+                pigments.chalking * ground.surroundings.visibility.value * ground.local_visibility * sizes.rate(ground).value * uneven(sizes.field(ground.site, seed), sizes.contrast).value);
+        };
+        const float chalked = pigments.chalking > 0.0F ? chalk() : 0.0F;
 
         const Film_mixture layer = body(depth);
         const float index = metal::mix(film.ior, 1.0F, chalked);

@@ -96,7 +96,7 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_condensation {
 typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_stain {
     packed_float3 color COLOR("Color the liquid leaves on white cloth, linear Rec.709");
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between spills, 0 for none") USUAL(0.05F, 1.0F);
-    float size PARAMETER(parameter_unit_meter, 0.001F, 2.0F, "Radius of the largest spill, and depth a drawn front is felt to") USUAL(0.01F, 0.1F);
+    material_loss_sizes sizes MEANING("Radii of the spills, the largest also the reach behind a drawn front");
     float front PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Distance inside one more wetted place, as a corner or an edge a shape or stroke draws, 0 and below where that water never came");
     float strength PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Matter left inside a spill against a full stain") USUAL(0.05F, 1.0F);
     float tide PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Matter drying carried to the edge") USUAL(0.0F, 2.0F);
@@ -178,7 +178,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_leaks {
 #endif
 } material_leaks;
 
-static_assert(sizeof(material_spring) == 32U && sizeof(material_run) == 36U && sizeof(material_leaks) == 520U && __builtin_offsetof(material_leaks, springs) == 504U);
+static_assert(sizeof(material_spring) == 32U && sizeof(material_run) == 36U && sizeof(material_leaks) == 528U && __builtin_offsetof(material_leaks, springs) == 512U);
 
 #ifdef __METAL_VERSION__
 
@@ -488,7 +488,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
         float reached MEANING("Share of the pixel the liquid came to") = 0.0F;
     };
 
-    constexpr float smallest = 0.3F;
+    const float size = sizes.most;
     constexpr float smoothness = 0.65F;
     const Surface_location at = held.site;
     const float pixel = at.footprint();
@@ -504,7 +504,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
     };
     const Dual<2> stray = raggedness > 0.0F ? rough(at, size, smoothness, branch(seed, 1U)).without_unresolved_variance() * raggedness : Dual<2>();
     const Dried_matter spilled = boolean_fold<2>(
-        Boolean_model{.size = 2.0F * size, .least = smallest, .spacing = spacing, .stray = raggedness},
+        sizes.scattered(held, spacing, raggedness),
         at,
         seed,
         Dried_matter{},
@@ -629,10 +629,10 @@ inline auto material_run::operator()(const Front_ground& field, const Surface_st
         const Dual<2> breadth = (sqrt(squared(opened) + width * width) * lasting + widening * spreading * run.length) * (1.0F - outside * metal::min(tide, 1.0F)) + M_2_SQRTPI_F * tide * rim;
         return elapsed.value > 0.0F ? saturate(1.0F - waiting - delayed) * breadth * (started * metal::sqrt(M_PI_F) * run.length / (field.cell.x * field.cell.y)) : Dual<2>();
     };
-    const uint generations = retention == 0.0F || field.sites.speed > 0.0F ? metal::max(field.sites.generations, 1U) : 0U;
-    return fold(Steps<material_nucleation_generations>(generations), Dual<2>(), [&](const uint generation, const Dual<2> whole) {
+    const uint generations = retention == 0.0F || field.sites.speed > 0.0F ? field.sites.sizes.count() : 0U;
+    return fold(Steps<Boolean_model::most_levels>(generations), Dual<2>(), [&](const uint generation, const Dual<2> whole) {
         const float size = metal::ldexp(1.0F, -int(generation));
-        const Dual<2> mean = average_load(size * mean_speed);
+        const Dual<2> mean = average_load(size * mean_speed) * field.sites.sizes.fraction(generation);
         const Dual<2> visible = frequency_clamp(pixel / size);
         const float3 place = field.place(int(generation));
         const auto resolved = [&] {
@@ -674,7 +674,7 @@ inline auto material_run::operator()(const Front_ground& field, const Surface_st
             const material_run::Course face = run.on(source);
             const auto spilt = [&](const material_fronts& from, const material_spring_rows chosen, const Dual<2> elapsed) {
                 const auto poured = [&] {
-                    const Dual<2> scattered = from.sites.spacing > 0.0F ? run(from.drawn(source), source, elapsed, retention) : Dual<2>();
+                    const Dual<2> scattered = from.sites.sizes.most > 0.0F ? run(from.drawn(source), source, elapsed, retention) : Dual<2>();
                     return run(chosen, from, source, elapsed) + scattered + (from.line.distance.stated() ? run(from.line, source, elapsed) : Dual<2>());
                 };
                 return metal::min3(run.length, run.width, elapsed.value) > 0.0F ? poured() : Dual<2>();
@@ -698,7 +698,7 @@ inline auto material_run::operator()(const Front_ground& field, const Surface_st
             const Dual<2> stream = length(around.runoff[0].field(), around.runoff[1].field()) * safe_div(1.0F, passing);
             const float heaped = 1.0F + metal::max(-facing.z, 0.0F) * (safe_div(run.length, face.run.length, 1.0F) - 1.0F);
             const Dual<2> shaped = (run.gathering * run.drip > 0.0F ? lines() : Dual<2>(1.0F)) * (passing > 0.0F ? stream * exp(1.0F - stream) : Dual<2>(1.0F)) * hung * heaped;
-            const bool sourced = passing <= 0.0F || springs.count > 0U || sources.sites.spacing > 0.0F || sources.line.distance.stated();
+            const bool sourced = passing <= 0.0F || springs.count > 0U || sources.sites.sizes.most > 0.0F || sources.line.distance.stated();
             const Dual<2> prior = (sourced ? spilt(sources, springs, age) : run.filled(age)) * shaped;
             const Dual<2> fresh = spilt(opened, {}, years) * (1.0F - held.oxide) * shaped;
             const Dual<2> load = prior + fresh + transported;

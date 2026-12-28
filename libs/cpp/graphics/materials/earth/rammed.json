@@ -154,14 +154,14 @@
             "width": 2.4,
             "stages": [
                 { "stage": "material_units", "base": "steel_form", "size": [2.397, 0.717], "joint": [0.003, 0.003], "tolerance": { "thickness": 0.0012, "lippage": [8.8e-5, 4e-5], "bow": 0.0002 }, "seed": 24 },
-                { "stage": "material_rammed_earth", "base": "ochre", "form": { "transfer": 1.0, "joint": "groove", "opened": 0.6, "run": 0.8, "leakage": 0.012 } }
+                { "stage": "material_rammed_earth", "base": "ochre", "form": { "transfer": 1.0, "joint": "groove", "opened": 0.6, "leakage": 0.012, "leaks": { "least": 0.00625, "most": 0.8, "exponent": 1.25, "reach": 2.4, "contrast": 0.55, "bare": 0.12 } } }
             ]
         },
         "board_marked_rammed_earth_wall": {
             "source": "Rammed against new sawn boards of 150 mm. How much of their grain earth takes is an estimate",
             "synonyms": ["board-marked rammed earth"],
             "width": 1.5,
-            "stages": [{ "chain": "sawn_board_form" }, { "stage": "material_rammed_earth", "base": "ochre", "form": { "transfer": 0.5, "joint": "groove", "opened": 0.35, "run": 0.45, "leakage": 0.01 } }]
+            "stages": [{ "chain": "sawn_board_form" }, { "stage": "material_rammed_earth", "base": "ochre", "form": { "transfer": 0.5, "joint": "groove", "opened": 0.35, "leakage": 0.01, "leaks": { "least": 0.003516, "most": 0.45, "exponent": 1.25, "reach": 1.35, "contrast": 0.55, "bare": 0.12 } } }]
         },
         "settled_rammed_earth_wall": {
             "source": "The wall cracked as it settled, its tie holes plugged since. Estimates. Fill the cracks with banded_calcite where water healed them with lime",

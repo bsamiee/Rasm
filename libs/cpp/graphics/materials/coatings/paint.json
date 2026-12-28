@@ -38,7 +38,12 @@
         "gesso": { "source": "studies/evidence/masonry/coats.md 6: 400 to 500 um, 15 to 20 coats", "thickness": 3e-5, "coats": 15, "shrinkage": 0.5, "leveling": 0.006, "cling": 0.6, "porosity": 0.4, "hardness": 0.15, "roughness": 0.6, "ior": 1.5 }
     },
     "material_pigmentation": {
-        "lime": { "source": "Slaked lime at half the volume of the dry film, as its pores take the other half", "colorants": [{ "name": "lime", "pigment": "shading_pigment_lime", "share": 0.5 }], "chalking": 0.6 },
+        "lime": {
+            "source": "Slaked lime at half the volume of the dry film, as its pores take the other half",
+            "colorants": [{ "name": "lime", "pigment": "shading_pigment_lime", "share": 0.5 }],
+            "chalking": 0.6,
+            "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
+        },
         "aged_lime": {
             "source": "studies/evidence/masonry/coats.md 2: 0.658 0.597 0.497, fitted by the two-flux film to 0.669 0.577 0.507",
             "colorants": [
@@ -46,7 +51,8 @@
                 { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.0084 },
                 { "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.0017 }
             ],
-            "chalking": 0.6
+            "chalking": 0.6,
+            "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
         },
         "ochre_lime": { "source": "An estimate", "base": "aged_lime", "colorants": { "lime": { "share": 0.42 }, "yellow_ochre": { "share": 0.03 }, "ivory_black": null } },
         "ultramarine_lime": {
@@ -55,7 +61,8 @@
                 { "name": "lime", "pigment": "shading_pigment_lime", "share": 0.4 },
                 { "name": "ultramarine", "pigment": "shading_pigment_ultramarine", "share": 0.04, "grind": 2.0 }
             ],
-            "chalking": 0.6
+            "chalking": 0.6,
+            "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
         },
         "ultramarine_oil": {
             "source": "The measured grade with the little white that lets its blue show. Share worked out for a color of 0.01 0.02 0.27",
@@ -87,7 +94,8 @@
                 { "name": "whiting", "pigment": "shading_pigment_lime", "share": 0.5 },
                 { "name": "ultramarine", "pigment": "shading_pigment_ultramarine", "share": 0.0004 }
             ],
-            "chalking": 0.8
+            "chalking": 0.8,
+            "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
         },
         "gypsum": { "source": "Whiting or gypsum taken to scatter as lime does", "colorants": [{ "name": "whiting", "pigment": "shading_pigment_lime", "share": 0.55 }] },
         "scale": { "source": "Calcite in crystals coarser than the grains of slaked lime, which scatter less for their volume. How much coarser is an estimate", "colorants": [{ "name": "calcite", "pigment": "shading_pigment_lime", "share": 0.5, "grind": 1.5 }] },
@@ -102,7 +110,7 @@
         },
         "stone": { "base": "cream", "colorants": { "ivory_black": { "share": 0.019 }, "yellow_ochre": { "share": 0.091 } }, "hunger": 0.5 },
         "gray": { "base": "cream", "colorants": { "ivory_black": { "share": 0.0263 }, "yellow_ochre": { "share": 0.16 } }, "hunger": 0.3 },
-        "straw": { "base": "cream", "colorants": { "titanium_white": { "share": 0.12 }, "ivory_black": { "share": 0.006 }, "yellow_ochre": { "share": 0.021 } }, "chalking": 0.11 },
+        "straw": { "base": "cream", "colorants": { "titanium_white": { "share": 0.12 }, "ivory_black": { "share": 0.006 }, "yellow_ochre": { "share": 0.021 } }, "chalking": 0.11, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
         "sage": {
             "source": "An estimate",
             "colorants": [
@@ -112,8 +120,8 @@
             ],
             "hunger": 0.4
         },
-        "green": { "base": "sage", "colorants": { "ivory_black": { "share": 0.00489 }, "chrome_oxide_green": { "share": 0.0878 } }, "hunger": 0.0, "chalking": 0.3 },
-        "white": { "base": "cream", "colorants": { "ivory_black": { "share": 0.002 }, "yellow_ochre": null }, "chalking": 0.1 },
+        "green": { "base": "sage", "colorants": { "ivory_black": { "share": 0.00489 }, "chrome_oxide_green": { "share": 0.0878 } }, "hunger": 0.0, "chalking": 0.3, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+        "white": { "base": "cream", "colorants": { "ivory_black": { "share": 0.002 }, "yellow_ochre": null }, "chalking": 0.1, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
         "black": { "base": "white", "colorants": { "titanium_white": { "share": 0.004 }, "ivory_black": { "share": 0.1 } }, "chalking": 0.0 },
         "white_lead": {
             "source": "An estimate",
@@ -121,29 +129,35 @@
                 { "name": "lead_white", "pigment": "shading_pigment_lead_white", "share": 0.35 },
                 { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.004 }
             ],
-            "chalking": 0.35
+            "chalking": 0.35,
+            "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
         },
         "iron_red": { "source": "An estimate", "colorants": [{ "name": "iron_oxide_red", "pigment": "shading_pigment_iron_oxide_red", "share": 0.3 }] },
         "yellow_clay": { "source": "An estimate", "colorants": [{ "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.35 }] }
     },
     "material_fronts": {
-        "rubbed": { "source": "An estimate, in years", "preference": { "edge": 2.0, "pit": -1.5, "reach": 0.004, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.09, "delay": 60.0, "speed": 0.0006, "speed_spread": 1.5, "raggedness": 0.6, "generations": 5 }, "seed": 18 },
+        "rubbed": {
+            "source": "An estimate, in years",
+            "preference": { "edge": 2.0, "pit": -1.5, "reach": 0.004 },
+            "sites": { "delay": 60.0, "speed": 0.0006, "speed_spread": 1.5, "raggedness": 0.6, "sizes": { "least": 0.0007031, "most": 0.09, "exponent": 1.705, "reach": 0.4, "contrast": 1, "bare": 0.2 } },
+            "seed": 18
+        },
         "damp": {
             "source": "studies/evidence/masonry/coats.md 2, over 30 years",
-            "preference": { "pit": 0.3, "moisture": 1.5, "runoff": 1.2, "reach": 0.008, "clustering": 0.9, "cluster": 0.4 },
-            "sites": { "spacing": 0.35, "delay": 34.0, "speed": 0.0038, "speed_spread": 1.3, "raggedness": 0.6, "generations": 5 },
+            "preference": { "pit": 0.3, "moisture": 1.5, "runoff": 1.2, "reach": 0.008 },
+            "sites": { "delay": 34.0, "speed": 0.0038, "speed_spread": 1.3, "raggedness": 0.6, "sizes": { "least": 0.002734, "most": 0.35, "exponent": 1.705, "reach": 0.4, "contrast": 0.9, "bare": 0.2 } },
             "grain": 0.06,
             "wander": 0.004,
             "seed": 55
         },
         "steamed": { "source": "Over a shower, where only a damp place lets go. Thirty years over the steam bare what the damp above does, which is designed", "base": "damp", "preference": { "moisture": 1.25, "least": 1.0 } },
-        "weathered": { "source": "Speeds are estimates in years", "preference": { "reach": 0.01, "clustering": 1.2, "cluster": 0.5 }, "sites": { "spacing": 0.3, "delay": 30.0, "speed": 0.005, "speed_spread": 1.5, "raggedness": 0.4, "generations": 5 }, "seed": 53 }
+        "weathered": { "source": "Speeds are estimates in years", "preference": { "reach": 0.01 }, "sites": { "delay": 30.0, "speed": 0.005, "speed_spread": 1.5, "raggedness": 0.4, "sizes": { "least": 0.002344, "most": 0.3, "exponent": 1.705, "reach": 0.5, "contrast": 1.2, "bare": 0.2 } }, "seed": 53 }
     },
     "material_detachment": {
         "splintering": {
             "source": "Estimate for loss along exposed fibers of a painted board",
             "base": "weathering_off",
-            "fronts": { "base": "weathered", "drift": [0.0, 0.036], "scoring": 0.82, "grain": 0.031, "preference": { "seam": 2.0, "pit": 0.8, "clustering": 0.18 }, "sites": { "spacing": 0.066, "speed": 0.0021, "delay": 14.0, "generations": 3 } },
+            "fronts": { "base": "weathered", "drift": [0.0, 0.036], "scoring": 0.82, "grain": 0.031, "preference": { "seam": 2.0, "pit": 0.8 }, "sites": { "speed": 0.0021, "delay": 14.0, "sizes": { "least": 0.0005156, "most": 0.066, "exponent": 1.235, "reach": 0.198, "contrast": 0.18, "bare": 0.2 } } },
             "crumbling": 0.0014,
             "border_delay": 2.5,
             "clinging": 0.38
@@ -152,7 +166,13 @@
         "damp_flaking": { "source": "studies/evidence/masonry/coats.md 2: 26% bare, islands of 2.3 to 16.3 mm", "fronts": "damp", "age": 30.0, "breakage": 0.5, "scatter": 0.012, "crazing": 0.06, "key": 0.8, "refuge": -0.3, "clinging": 0.3 },
         "steam_flaking": { "source": "Distance and shares as in damp_flaking, where steam meets it", "base": "damp_flaking", "fronts": "steamed", "breakage": 0.6 },
         "weathering_off": { "source": "Sun and wet lift paint from boards. An estimate", "fronts": "weathered", "age": 14.0, "breakage": 0.5, "scatter": 0.02, "crazing": 0.05, "refuge": 1.5 },
-        "trafficked": { "source": "Tires wear the high ground. An estimate", "base": "rubbed_off", "fronts": { "base": "rubbed", "preference": { "edge": 0.0, "pit": -2.0, "clustering": 1.2 }, "sites": { "spacing": 0.12, "delay": 5.0, "speed": 0.012, "raggedness": 0.5 }, "seed": 36 }, "age": 1.5, "clinging": 0.6 },
+        "trafficked": {
+            "source": "Tires wear the high ground. An estimate",
+            "base": "rubbed_off",
+            "fronts": { "base": "rubbed", "preference": { "edge": 0.0, "pit": -2.0 }, "sites": { "delay": 5.0, "speed": 0.012, "raggedness": 0.5, "sizes": { "least": 0.0009375, "most": 0.12, "exponent": 1.36, "reach": 0.36, "contrast": 1.2, "bare": 0.2 } }, "seed": 36 },
+            "age": 1.5,
+            "clinging": 0.6
+        },
         "underfilm_rust": { "source": "https://rosap.ntl.bts.gov/view/dot/24981: 2.2 mm a year from a cut", "base": "weathering_off", "fronts": { "base": "weathered", "sites": { "delay": 18.0, "speed": 0.002 }, "seed": 61 }, "age": 10.0, "breakage": 0.45, "scatter": 0.006, "crazing": 0.02, "refuge": 0.0 }
     },
     "material_runs": {
@@ -191,7 +211,8 @@
                     { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.012 },
                     { "name": "iron_oxide_red", "pigment": "shading_pigment_iron_oxide_red", "share": 0.003 }
                 ],
-                "chalking": 0.2
+                "chalking": 0.2,
+                "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
             }
         },
         "milk_paint": {
@@ -206,7 +227,8 @@
                     { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.01 }
                 ],
                 "hunger": 0.3,
-                "chalking": 0.2
+                "chalking": 0.2,
+                "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
             }
         },
         "oil_paint": { "film": "oil", "pigments": "cream", "strokes": "brush" },
@@ -222,11 +244,12 @@
                     { "name": "phthalo_green", "pigment": "shading_pigment_phthalo_green", "share": 0.3 },
                     { "name": "iron_oxide_yellow", "pigment": "shading_pigment_iron_oxide_yellow", "share": 0.035 }
                 ],
-                "chalking": 0.12
+                "chalking": 0.12,
+                "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
             },
             "strokes": "spray",
             "cracks": { "base": "aged_paint", "depth": 0.0, "spacing": 1.05, "loss": 0.002, "closest": 100.0 },
-            "blisters": { "spacing": 0.03, "share": 0.12, "radius": 0.006, "rise": 0.0009, "spread": 3.0, "mouth": 0.8, "burst": 0.2 },
+            "blisters": { "spacing": 0.03, "share": 0.12, "rise": 0.0009, "mouth": 0.8, "burst": 0.2, "sizes": { "least": 0.00004688, "most": 0.006, "exponent": 1.12, "reach": 0.018, "contrast": 0.49, "bare": 0.08 } },
             "loss": "underfilm_rust"
         },
         "dipped_enamel": { "source": "Drawn from a bath and hung, so it beads along its lower edge. An estimate", "base": "white_enamel", "film": { "drainage": 0.003, "gathering": 0.25 }, "runs": { "base": "drips", "width": 0.0032, "rise": 0.00035 } },
@@ -276,7 +299,11 @@
         "turquoise_oil": { "base": "brushed", "coats": { "color": { "pigments": "turquoise" } } },
         "impasto": { "base": "brushed", "coats": { "color": { "film": "impasto", "pigments": { "base": "white_lead", "colorants": { "lead_white": { "share": 0.15 }, "yellow_ochre": { "share": 0.2 } }, "chalking": 0.0 }, "strokes": "impasto" } } },
         "rolled": { "coats": [{ "name": "color", "base": "emulsion" }] },
-        "masonry": { "source": "Two coats by a long nap over render or brick", "base": "rolled", "coats": { "color": { "film": "masonry", "pigments": { "base": "cream", "chalking": 0.15 }, "strokes": "masonry_roller" } } },
+        "masonry": {
+            "source": "Two coats by a long nap over render or brick",
+            "base": "rolled",
+            "coats": { "color": { "film": "masonry", "pigments": { "base": "cream", "chalking": 0.15, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } }, "strokes": "masonry_roller" } }
+        },
         "sprayed": { "base": "rolled", "coats": { "color": { "film": { "thickness": 5.5e-5, "cling": 0.4, "roughness": 0.15, "haze": 0.93, "haze_spread": 0.53 }, "pigments": "gray", "strokes": "spray" } } },
         "road": { "source": "Cold paint of 0.4 mm, sprayed once. An estimate", "coats": [{ "name": "line", "film": { "thickness": 0.0004, "coats": 1, "shrinkage": 0.45, "leveling": 0.003, "cling": 0.3, "hardness": 0.25, "roughness": 0.6, "ior": 1.5 }, "pigments": "white", "strokes": "spray", "loss": "trafficked" }] },
         "bridge_steel": {
@@ -363,7 +390,15 @@
             "source": "studies/evidence/masonry/coats.md 4: up to 1 mm in all coats. A hard top over a soft ground, its cracks filled with dirt",
             "coats": [
                 { "name": "ground", "base": "oil_paint", "film": { "coats": 8 }, "pigments": "iron_red" },
-                { "name": "color", "base": "oil_paint", "film": { "coats": 12, "leveling": 0.02, "roughness": 0.4, "haze": 0.87, "haze_spread": 0.26 }, "pigments": { "base": "stone", "chalking": 0.25 }, "strokes": { "load": 0.05 }, "cracks": { "base": "alligatored_paint", "depth": 0.0 }, "loss": { "edge": 1.2 } }
+                {
+                    "name": "color",
+                    "base": "oil_paint",
+                    "film": { "coats": 12, "leveling": 0.02, "roughness": 0.4, "haze": 0.87, "haze_spread": 0.26 },
+                    "pigments": { "base": "stone", "chalking": 0.25, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                    "strokes": { "load": 0.05 },
+                    "cracks": { "base": "alligatored_paint", "depth": 0.0 },
+                    "loss": { "edge": 1.2 }
+                }
             ]
         }
     }

@@ -81,19 +81,18 @@ struct Layer_loss {
 typedef struct SUBJECT(relief) material_blisters {
     float spacing PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places where a layer can stand off its ground");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those places that lifted");
-    float radius PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Radius of the largest place") USUAL(0.001F, 0.3F);
+    material_loss_sizes sizes MEANING("Radii of places lifted from the wall");
     float rise PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance the layer stands off at the middle of it") USUAL(0.0002F, 0.005F);
-    float spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Halvings from the largest place to the smallest");
     float mouth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius a broken one opened to");
     float burst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lifted places that broke open");
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at, const uint seed) const -> Layer_loss;
+    auto operator()(const Surface_state& ground, const Surface_location at, const uint seed) const -> Layer_loss;
 #endif
 } material_blisters;
 
 typedef struct SUBJECT(age) material_detachment {
     material_fronts fronts MEANING("Where bare places start and how far they spread in a year. Its preference names the borders, crests, hollows, damp and running water that hurry them");
-    material_patches torn MEANING("Places torn away at once when its age began, by a form, a blow or frost, their border the width over which such a break thins out");
+    material_tears torn MEANING("Places torn away at once when its age began, by a form, a blow or frost, their border the width over which such a break thins out");
     float age PARAMETER(parameter_unit_year, 0.0F, 1000000.0F, "Time the layer has been letting go, 0 for one that holds") USUAL(0.0F, 60.0F);
     float border_delay PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time before the layer lifts along the border of its piece, 0 for a sealed border");
     float key PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Grip of a rough or open-pored ground, as the logarithm of the rate it takes away") USUAL(0.0F, 3.0F);
@@ -211,7 +210,7 @@ struct Dried_layer {
         const Dual<2> rim,
         const uint seed) const -> Layer_remains {
         const auto failed = [&]() __attribute__((always_inline)) { return loss.lost(ground.with<&Surface_state::stock, &Surface_state::pieces>(crack.stock, plates), hold); };
-        const Layer_loss own = (loss.active() ? failed() : Layer_loss{}).joined(blisters(crack.stock, seed));
+        const Layer_loss own = (loss.active() ? failed() : Layer_loss{}).joined(blisters(ground, crack.stock, seed));
         const Layer_loss gone = own.joined(torn);
         const Dual<2> crazed = loss.crazed(gone);
         return {own, gone, crazed, loss.profile(gone, height, rim) - worn - seam.taken * crazed};
@@ -236,7 +235,7 @@ struct Dried_layer {
 
 #endif
 
-static_assert(sizeof(material_blisters) == 28U && sizeof(material_detachment) == sizeof(material_fronts) + sizeof(material_patches) + 64U && alignof(material_detachment) == 8U);
+static_assert(sizeof(material_blisters) == 44U && sizeof(material_detachment) == sizeof(material_fronts) + sizeof(material_tears) + 64U && alignof(material_detachment) == 8U);
 
 typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_rind {
     packed_float3 tint TINT("Color of the outer skin that still stands, over that of the matter beneath");
@@ -251,7 +250,8 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_rind {
 
 // --- [BLISTERS]
 
-[[gnu::always_inline]] inline auto material_blisters::operator()(const Surface_location at, const uint seed) const -> Layer_loss {
+[[gnu::always_inline]] inline auto material_blisters::operator()(const Surface_state& ground, const Surface_location at, const uint seed) const -> Layer_loss {
+    const float radius = sizes.most;
     constexpr float narrowest = 0.5F;
     constexpr float mean_mouth = 7.0F / 12.0F;
     const auto strewed = [&]() __attribute__((always_inline)) {
@@ -263,12 +263,12 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_rind {
             const Dual<2> edge = place.draw.z < burst && opening.value > 0.0F ? (away - opening) * place.radius : Dual<2>(INFINITY);
             return held.joined({.share = shape_coverage(edge), .inside = edge, .lift = squared(max(1.0F - squared(away), 0.0F)) * (slope * place.radius)});
         };
-        const auto merged = [&](const Layer_loss, const Layer_loss found, const Boolean_level level) __attribute__((always_inline)) {
+        const auto merged = [&](const Layer_loss before, const Layer_loss found, const Boolean_level level) __attribute__((always_inline)) {
             const Dual<2> domes = level.share * level.radius * slope * (1.0F - level.seen) / 3.0F + at.unresolved_slopes(4.0F / 3.0F * level.share * slope * slope, level.seen);
-            return with<&Layer_loss::share, &Layer_loss::lift>(found, found.share * level.seen + level.covered(burst * mean_mouth * opened.value * opened.value), found.lift * level.seen + domes);
+            return before.joined(
+                with<&Layer_loss::share, &Layer_loss::lift>(found, found.share * level.seen + level.covered(burst * mean_mouth * opened.value * opened.value), found.lift * level.seen + domes));
         };
-        return boolean_fold<2, boolean_layer_visits>(
-            Boolean_model{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)}, at, seed, Layer_loss{}, lifted, merged);
+        return boolean_fold<2, boolean_layer_visits>(sizes.scattered(ground, spacing * metal::rsqrt(share), 0.0F), at, seed, Layer_loss{}, lifted, merged);
     };
     return share * radius > 0.0F ? strewed() : Layer_loss{};
 }
@@ -333,16 +333,16 @@ inline auto material_detachment::sheets(const Layer_loss& gone) const -> Dual<2>
             .pace = pace.value
         };
         const auto parted = [&]() __attribute__((always_inline)) {
-            const Dual<2> level = torn.level(ground.stock);
+            const Dual<2> level = torn.level(ground, ground.stock);
             const Dual<2> share = torn.covered(level);
             return worn.joined(
                 {.share = share,
-                    .inside = (level + normal_quantile(torn.share)) * (-quarter_wave * torn.size),
+                    .inside = (level + normal_quantile(torn.share)) * (-quarter_wave * torn.sizes.most),
                     .since = share.value > 0.0F ? age : INFINITY,
                     .loosened = share,
                     .standing = share.value > 0.0F ? age : 0.0F});
         };
-        const Layer_loss gone = torn.share * torn.size > 0.0F ? parted() : worn;
+        const Layer_loss gone = torn.share * torn.sizes.most > 0.0F ? parted() : worn;
         return lift > 0.0F ? with<&Layer_loss::lift>(gone, gone.beside(crazing) * (1.0F - gone.share) * lift) : gone;
     });
 }

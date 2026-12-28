@@ -285,7 +285,7 @@
             "source": "Handbook of Mineralogy, https://www.handbookofmineralogy.org/pdfs/chlorargyrite.pdf: Mohs 2.5"
         }
     },
-    "material_streaking": { "rain_tracks": { "tracks": { "preference": { "runoff": 2.0, "reach": 0.002, "clustering": 1.0, "cluster": 0.4 }, "sites": { "generations": 2 } }, "run": { "length": 1.0, "spreading": 0.02, "fall": 1.5708 } } },
+    "material_streaking": { "rain_tracks": { "tracks": { "preference": { "runoff": 2.0, "reach": 0.002 }, "sites": { "sizes": { "exponent": 1, "reach": 0.4, "contrast": 1 } } }, "run": { "length": 1.0, "spreading": 0.02, "fall": 1.5708 } } },
     "material_corrosion_system": {
         "steel": {
             "metal": "steel",
@@ -296,11 +296,25 @@
                 { "name": "akaganeite", "base": "akaganeite" },
                 { "name": "black_rust", "base": "black_rust" }
             ],
-            "attack": { "preference": { "edge": 1.0, "seam": 1.0, "pit": 1.0, "moisture": 2.0, "runoff": 1.0, "reach": 0.002, "clustering": 0.9, "cluster": 0.12 }, "sites": { "spacing": 0.02, "delay": 0.5, "speed": 0.05, "speed_spread": 1.5, "raggedness": 0.45, "generations": 3 }, "drift": [0.0, 0.06], "seed": 11 },
-            "crust": { "sites": { "spacing": 0.012, "delay": 0.06, "speed": 0.1, "speed_spread": 1.0, "raggedness": 0.3, "generations": 5 }, "relief": 0.03, "gathering": 1.0, "crystal": 0.001, "crumble": 0.05, "variation": 1.2, "patch": 0.06, "renewal": 8.0 },
+            "attack": {
+                "preference": { "edge": 1.0, "seam": 1.0, "pit": 1.0, "moisture": 2.0, "runoff": 1.0, "reach": 0.002 },
+                "sites": { "delay": 0.5, "speed": 0.05, "speed_spread": 1.5, "raggedness": 0.45, "sizes": { "least": 0.0001563, "most": 0.02, "exponent": 1.235, "reach": 0.12, "contrast": 0.9, "bare": 0.2 } },
+                "drift": [0.0, 0.06],
+                "seed": 11
+            },
+            "crust": {
+                "sites": { "delay": 0.06, "speed": 0.1, "speed_spread": 1.0, "raggedness": 0.3, "sizes": { "least": 0.000375, "most": 0.012, "exponent": 1.705, "reach": 0.036, "contrast": 0.24, "bare": 0.025 } },
+                "relief": 0.03,
+                "gathering": 1.0,
+                "crystal": 0.001,
+                "crumble": 0.05,
+                "variation": 1.2,
+                "renewal": 8.0,
+                "aging": { "least": 0.0004687, "most": 0.06, "exponent": 1.8, "reach": 0.18, "contrast": 0.45, "bare": 0.1 }
+            },
             "bleed": 0.006,
             "shedding": {
-                "fronts": { "preference": { "edge": 0.8, "seam": 1.0, "reach": 0.004, "clustering": 0.8, "cluster": 0.15 }, "sites": { "spacing": 0.06, "delay": 200.0, "speed": 0.0025, "speed_spread": 1.5, "raggedness": 0.8, "generations": 5 }, "seed": 16 },
+                "fronts": { "preference": { "edge": 0.8, "seam": 1.0, "reach": 0.004 }, "sites": { "delay": 200.0, "speed": 0.0025, "speed_spread": 1.5, "raggedness": 0.8, "sizes": { "least": 0.0004687, "most": 0.06, "exponent": 1.705, "reach": 0.15, "contrast": 0.8, "bare": 0.2 } }, "seed": 16 },
                 "age": 17.0,
                 "sheet": 7e-5,
                 "tread": 0.003,
@@ -324,27 +338,35 @@
                 "akaganeite": { "limit": 0.00035 },
                 "black_rust": { "matter": { "fresh": { "color": [0.075, 0.068, 0.066], "roughness": 0.42 }, "aged": { "color": [0.06, 0.052, 0.05], "roughness": 0.48 } }, "limit": 0.00035 }
             },
-            "attack": { "preference": { "clustering": 1.0, "cluster": 0.08 }, "sites": { "spacing": 0.03, "delay": 1.5, "generations": 5 }, "drift": [0.0, 0.09], "grain": 0.02, "seed": 13 },
-            "crust": { "sites": { "spacing": 0.0016, "delay": 0.15, "speed": 0.0014, "raggedness": 0.35, "generations": 2 }, "relief": 0.25, "crystal": 0.0003, "crumble": 0.08, "variation": 0.8, "patch": 0.02, "renewal": 0.3 },
-            "pitting": { "sites": { "spacing": 0.007, "delay": 0.3, "speed": 0.0055, "speed_spread": 1.0, "raggedness": 0.4, "generations": 2 }, "depth": 0.15, "rim": 0.1, "width": 0.5, "largest": 0.0012, "cleared": 0.6, "chloride": 300.0 },
+            "attack": { "sites": { "delay": 1.5, "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 1.705, "reach": 0.08, "contrast": 1, "bare": 0.2 } }, "drift": [0.0, 0.09], "grain": 0.02, "seed": 13 },
+            "crust": {
+                "sites": { "delay": 0.15, "speed": 0.0014, "raggedness": 0.35, "sizes": { "least": 0.00005, "most": 0.0016, "exponent": 1, "reach": 0.0048, "contrast": 0.24, "bare": 0.025 } },
+                "relief": 0.25,
+                "crystal": 0.0003,
+                "crumble": 0.08,
+                "variation": 0.8,
+                "renewal": 0.3,
+                "aging": { "least": 0.0001563, "most": 0.02, "exponent": 1.8, "reach": 0.06, "contrast": 0.45, "bare": 0.1 }
+            },
+            "pitting": { "sites": { "delay": 0.3, "speed": 0.0055, "speed_spread": 1.0, "raggedness": 0.4, "sizes": { "least": 0.0002188, "most": 0.007, "exponent": 1, "reach": 0.021, "contrast": 0.24, "bare": 0.025 } }, "depth": 0.15, "rim": 0.1, "width": 0.5, "largest": 0.0012, "cleared": 0.6, "chloride": 300.0 },
             "bleed": 0.01,
-            "shedding": { "fronts": { "sites": { "spacing": 0.04, "delay": 2.2, "speed": 0.037, "speed_spread": 1.0, "generations": 3 } }, "age": 500.0, "sheet": 5.9e-5, "tread": 0.0036 },
+            "shedding": { "fronts": { "sites": { "delay": 2.2, "speed": 0.037, "speed_spread": 1.0, "sizes": { "least": 0.0003125, "most": 0.04, "exponent": 1.235, "reach": 0.12, "contrast": 0.72, "bare": 0.2 } } }, "age": 500.0, "sheet": 5.9e-5, "tread": 0.0036 },
             "regrowth": 0.25,
             "corrosivity": -1.45
         },
         "lapped_steel": {
             "base": "steel",
-            "attack": { "preference": { "edge": 0.5, "seam": 6.0, "pit": 0.5, "reach": 0.0012, "clustering": 0.7, "cluster": 0.05 }, "sites": { "spacing": 0.012, "delay": 60.0, "speed": 0.0012, "raggedness": 0.55, "generations": 4 }, "drift": [0.0, 0.0006], "seed": 21 },
-            "crust": { "crystal": 0.00015, "crumble": 0.08, "patch": 0.008 },
+            "attack": { "preference": { "edge": 0.5, "seam": 6.0, "pit": 0.5, "reach": 0.0012 }, "sites": { "delay": 60.0, "speed": 0.0012, "raggedness": 0.55, "sizes": { "least": 0.00009375, "most": 0.012, "exponent": 1.47, "reach": 0.05, "contrast": 0.7, "bare": 0.2 } }, "drift": [0.0, 0.0006], "seed": 21 },
+            "crust": { "crystal": 0.00015, "crumble": 0.08, "aging": { "least": 0.0000625, "most": 0.008, "exponent": 1.8, "reach": 0.024, "contrast": 0.45, "bare": 0.1 } },
             "bleed": 0.004,
             "settling": 0.6,
             "crevice": 0.0012
         },
         "underfilm_steel": {
             "base": "steel",
-            "attack": { "preference": { "clustering": 0.4 }, "sites": { "spacing": 0.009, "delay": 0.08, "speed": 0.1 } },
-            "crust": { "variation": 0.65, "patch": 0.03, "crystal": 0.0006, "crumble": 0.09 },
-            "pitting": { "sites": { "spacing": 0.008, "delay": 2.0, "speed": 0.001, "speed_spread": 1.3, "raggedness": 0.3, "generations": 3 }, "depth": 0.08, "rim": 0.2, "width": 0.3, "largest": 0.002, "cleared": 0.65, "chloride": 3.0 },
+            "attack": { "sites": { "delay": 0.08, "speed": 0.1, "sizes": { "least": 0.00007031, "most": 0.009, "exponent": 1.36, "reach": 0.027, "contrast": 0.4, "bare": 0.2 } } },
+            "crust": { "variation": 0.65, "crystal": 0.0006, "crumble": 0.09, "aging": { "least": 0.0002344, "most": 0.03, "exponent": 1.8, "reach": 0.09, "contrast": 0.45, "bare": 0.1 } },
+            "pitting": { "sites": { "delay": 2.0, "speed": 0.001, "speed_spread": 1.3, "raggedness": 0.3, "sizes": { "least": 0.00025, "most": 0.008, "exponent": 1.235, "reach": 0.024, "contrast": 0.24, "bare": 0.025 } }, "depth": 0.08, "rim": 0.2, "width": 0.3, "largest": 0.002, "cleared": 0.65, "chloride": 3.0 },
             "bleed": 0.009,
             "settling": 0.5
         },
@@ -357,12 +379,28 @@
                 { "name": "covered_patina", "base": "covered_patina" },
                 { "name": "akaganeite", "base": "akaganeite" }
             ],
-            "attack": { "preference": { "runoff": 1.0, "reach": 0.002, "clustering": 0.4, "cluster": 0.4 }, "sites": { "spacing": 0.01, "delay": 0.03, "speed": 0.2, "speed_spread": 1.0, "raggedness": 0.3 }, "seed": 41 },
-            "crust": { "sites": { "spacing": 0.006, "delay": 120.0, "speed": 0.002, "raggedness": 0.4, "generations": 2 }, "relief": 0.04, "gathering": 1.0, "crystal": 0.0012, "crumble": 0.06, "variation": 0.4, "patch": 0.05 },
+            "attack": { "preference": { "runoff": 1.0, "reach": 0.002 }, "sites": { "delay": 0.03, "speed": 0.2, "speed_spread": 1.0, "raggedness": 0.3, "sizes": { "least": 0.00007813, "most": 0.01, "exponent": 1.36, "reach": 0.4, "contrast": 0.4, "bare": 0.2 } }, "seed": 41 },
+            "crust": {
+                "sites": { "delay": 120.0, "speed": 0.002, "raggedness": 0.4, "sizes": { "least": 0.0001875, "most": 0.006, "exponent": 1, "reach": 0.018, "contrast": 0.24, "bare": 0.025 } },
+                "relief": 0.04,
+                "gathering": 1.0,
+                "crystal": 0.0012,
+                "crumble": 0.06,
+                "variation": 0.4,
+                "aging": { "least": 0.0003906, "most": 0.05, "exponent": 1.8, "reach": 0.15, "contrast": 0.45, "bare": 0.1 }
+            },
             "bleed": 0.004,
             "settling": 0.3,
             "crevice": 0.0006,
-            "streaking": { "base": "rain_tracks", "tracks": { "sites": { "spacing": 0.2, "delay": 2.0 }, "grain": 0.1, "wander": 0.006, "seed": 43 }, "run": { "width": 0.008, "filling": 3.0 }, "threshold": 0.2, "softness": 0.5, "washed": 0.3, "dried": 0.2 }
+            "streaking": {
+                "base": "rain_tracks",
+                "tracks": { "sites": { "delay": 2.0, "sizes": { "least": 0.001563, "most": 0.2, "exponent": 1.36, "reach": 0.6, "contrast": 0.72, "bare": 0.2 } }, "grain": 0.1, "wander": 0.006, "seed": 43 },
+                "run": { "width": 0.008, "filling": 3.0 },
+                "threshold": 0.2,
+                "softness": 0.5,
+                "washed": 0.3,
+                "dried": 0.2
+            }
         },
         "salted_weathering_steel": {
             "base": "weathering_steel",
@@ -374,9 +412,19 @@
                 { "name": "black_rust", "base": "black_rust", "share": 0.35, "limit": 0.004 },
                 { "name": "akaganeite", "base": "akaganeite", "limit": 0.004 }
             ],
-            "attack": { "preference": { "clustering": 0.6, "cluster": 0.15 }, "seed": 45 },
-            "crust": { "crystal": 0.0025, "crumble": 0.12, "variation": 1.2, "patch": 0.03 },
-            "shedding": { "fronts": { "sites": { "spacing": 0.03, "delay": 12.0, "speed": 0.0016, "speed_spread": 1.0, "raggedness": 0.6, "generations": 3 }, "seed": 46 }, "age": 500.0, "sheet": 0.00015, "tread": 0.002, "edge": 1.0, "crumbling": 0.0008, "crazing": 0.006, "lift": 0.0004, "seed": 47 },
+            "attack": { "seed": 45, "sites": { "sizes": { "reach": 0.15, "contrast": 0.6 } } },
+            "crust": { "crystal": 0.0025, "crumble": 0.12, "variation": 1.2, "aging": { "least": 0.0002344, "most": 0.03, "exponent": 1.8, "reach": 0.09, "contrast": 0.45, "bare": 0.1 } },
+            "shedding": {
+                "fronts": { "sites": { "delay": 12.0, "speed": 0.0016, "speed_spread": 1.0, "raggedness": 0.6, "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 1.235, "reach": 0.09, "contrast": 0.72, "bare": 0.2 } }, "seed": 46 },
+                "age": 500.0,
+                "sheet": 0.00015,
+                "tread": 0.002,
+                "edge": 1.0,
+                "crumbling": 0.0008,
+                "crazing": 0.006,
+                "lift": 0.0004,
+                "seed": 47
+            },
             "regrowth": 1.0
         },
         "copper": {
@@ -386,11 +434,19 @@
                 { "name": "brochantite", "base": "brochantite" },
                 { "name": "atacamite", "base": "atacamite" }
             ],
-            "attack": { "preference": { "seam": 0.5, "moisture": 1.0, "runoff": 0.5, "reach": 0.01, "clustering": 0.35, "cluster": 0.25 }, "sites": { "spacing": 0.01, "delay": 0.05, "speed": 0.35, "speed_spread": 1.0, "raggedness": 0.2 }, "seed": 51 },
-            "crust": { "sites": { "spacing": 0.0046, "delay": 25.0, "speed": 6e-5, "speed_spread": 1.0, "raggedness": 0.5, "generations": 3 }, "relief": 0.05, "gathering": 1.0, "crystal": 0.00115, "crumble": 0.25, "variation": 0.6, "patch": 0.035 },
+            "attack": { "preference": { "seam": 0.5, "moisture": 1.0, "runoff": 0.5, "reach": 0.01 }, "sites": { "delay": 0.05, "speed": 0.35, "speed_spread": 1.0, "raggedness": 0.2, "sizes": { "least": 0.00007813, "most": 0.01, "exponent": 1.36, "reach": 0.25, "contrast": 0.35, "bare": 0.2 } }, "seed": 51 },
+            "crust": {
+                "sites": { "delay": 25.0, "speed": 6e-5, "speed_spread": 1.0, "raggedness": 0.5, "sizes": { "least": 0.0001437, "most": 0.0046, "exponent": 1.235, "reach": 0.0138, "contrast": 0.24, "bare": 0.025 } },
+                "relief": 0.05,
+                "gathering": 1.0,
+                "crystal": 0.00115,
+                "crumble": 0.25,
+                "variation": 0.6,
+                "aging": { "least": 0.0002734, "most": 0.035, "exponent": 1.8, "reach": 0.105, "contrast": 0.45, "bare": 0.1 }
+            },
             "bleed": 0.004,
             "shedding": {
-                "fronts": { "preference": { "edge": 1.0, "runoff": 0.5, "reach": 0.004, "clustering": 1.2, "cluster": 0.2 }, "sites": { "spacing": 0.05, "delay": 150.0, "speed": 0.0004, "speed_spread": 1.5, "raggedness": 0.4, "generations": 4 }, "seed": 54 },
+                "fronts": { "preference": { "edge": 1.0, "runoff": 0.5, "reach": 0.004 }, "sites": { "delay": 150.0, "speed": 0.0004, "speed_spread": 1.5, "raggedness": 0.4, "sizes": { "least": 0.0003906, "most": 0.05, "exponent": 1.47, "reach": 0.2, "contrast": 1.2, "bare": 0.2 } }, "seed": 54 },
                 "age": 100.0,
                 "sheet": 8e-6,
                 "tread": 0.002,
@@ -400,16 +456,24 @@
             "regrowth": 0.6,
             "settling": 0.3,
             "crevice": 0.0005,
-            "streaking": { "base": "rain_tracks", "tracks": { "sites": { "spacing": 0.25, "delay": 60.0 }, "grain": 0.08, "wander": 0.004, "seed": 63 }, "run": { "width": 0.007, "filling": 30.0 }, "threshold": 0.2, "softness": 0.2, "washed": 0.35, "dried": 0.4 }
+            "streaking": {
+                "base": "rain_tracks",
+                "tracks": { "sites": { "delay": 60.0, "sizes": { "least": 0.001953, "most": 0.25, "exponent": 1.36, "reach": 0.75, "contrast": 0.72, "bare": 0.2 } }, "grain": 0.08, "wander": 0.004, "seed": 63 },
+                "run": { "width": 0.007, "filling": 30.0 },
+                "threshold": 0.2,
+                "softness": 0.2,
+                "washed": 0.35,
+                "dried": 0.4
+            }
         },
         "bronze": {
             "base": "copper",
             "metal": "bronze",
             "inner": "bronze_film",
             "attack": { "seed": 71 },
-            "crust": { "crystal": 0.0006, "crumble": 0.04, "variation": 0.8, "patch": 0.08 },
+            "crust": { "crystal": 0.0006, "crumble": 0.04, "variation": 0.8, "aging": { "least": 0.000625, "most": 0.08, "exponent": 1.8, "reach": 0.24, "contrast": 0.45, "bare": 0.1 } },
             "streaking": {
-                "tracks": { "preference": { "clustering": 0.6, "cluster": 0.3 }, "sites": { "spacing": 0.03, "delay": 90.0 }, "grain": 0.05, "wander": 0.005, "seed": 73 },
+                "tracks": { "sites": { "delay": 90.0, "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 1.36, "reach": 0.3, "contrast": 0.6, "bare": 0.2 } }, "grain": 0.05, "wander": 0.005, "seed": 73 },
                 "run": { "length": 0.25, "width": 0.0028, "spreading": 0.012, "filling": 25.0 },
                 "threshold": 0.4,
                 "softness": 0.06,
@@ -420,8 +484,8 @@
         "sulfide": {
             "metal": "copper",
             "inner": "chalcocite",
-            "attack": { "preference": { "edge": -2.0, "pit": 2.0, "reach": 0.003, "clustering": 0.3, "cluster": 0.15 }, "sites": { "spacing": 0.015, "delay": 0.1, "speed": 0.3, "speed_spread": 1.0, "raggedness": 0.15 }, "seed": 81 },
-            "crust": { "variation": 0.3, "patch": 0.2 }
+            "attack": { "preference": { "edge": -2.0, "pit": 2.0, "reach": 0.003 }, "sites": { "delay": 0.1, "speed": 0.3, "speed_spread": 1.0, "raggedness": 0.15, "sizes": { "least": 0.0001172, "most": 0.015, "exponent": 1.36, "reach": 0.15, "contrast": 0.3, "bare": 0.2 } }, "seed": 81 },
+            "crust": { "variation": 0.3, "aging": { "least": 0.001563, "most": 0.2, "exponent": 1.8, "reach": 0.6, "contrast": 0.45, "bare": 0.1 } }
         },
         "zinc": {
             "metal": "zinc",
@@ -431,8 +495,20 @@
                 { "name": "simonkolleite", "base": "simonkolleite" },
                 { "name": "zinc_hydroxysulfate", "base": "zinc_hydroxysulfate" }
             ],
-            "attack": { "preference": { "seam": 2.0, "pit": 1.0, "moisture": 2.0, "runoff": 1.0, "reach": 0.004, "clustering": 1.2, "cluster": 0.1 }, "sites": { "spacing": 0.02, "delay": 4.0, "speed": 0.008, "speed_spread": 1.5, "raggedness": 0.4, "generations": 5 }, "seed": 91 },
-            "crust": { "sites": { "spacing": 0.002, "delay": 0.5, "speed": 0.001, "raggedness": 0.4, "generations": 2 }, "relief": 0.25, "gathering": 1.5, "crystal": 0.0003, "crumble": 0.2, "variation": 0.6, "patch": 0.03 },
+            "attack": {
+                "preference": { "seam": 2.0, "pit": 1.0, "moisture": 2.0, "runoff": 1.0, "reach": 0.004 },
+                "sites": { "delay": 4.0, "speed": 0.008, "speed_spread": 1.5, "raggedness": 0.4, "sizes": { "least": 0.0001563, "most": 0.02, "exponent": 1.705, "reach": 0.1, "contrast": 1.2, "bare": 0.2 } },
+                "seed": 91
+            },
+            "crust": {
+                "sites": { "delay": 0.5, "speed": 0.001, "raggedness": 0.4, "sizes": { "least": 0.0000625, "most": 0.002, "exponent": 1, "reach": 0.006, "contrast": 0.24, "bare": 0.025 } },
+                "relief": 0.25,
+                "gathering": 1.5,
+                "crystal": 0.0003,
+                "crumble": 0.2,
+                "variation": 0.6,
+                "aging": { "least": 0.0002344, "most": 0.03, "exponent": 1.8, "reach": 0.09, "contrast": 0.45, "bare": 0.1 }
+            },
             "bleed": 0.003,
             "settling": 0.5,
             "crevice": 0.001
@@ -444,11 +520,11 @@
                 "hydrozincite": { "matter": { "fresh": { "color": [0.436, 0.458, 0.454] }, "aged": { "color": [0.25, 0.268, 0.26], "roughness": 0.72 }, "turning": 0.4 } },
                 "zinc_hydroxysulfate": { "matter": { "fresh": { "color": [0.436, 0.458, 0.454] }, "aged": { "color": [0.25, 0.268, 0.26], "roughness": 0.76 }, "turning": 0.4 } }
             },
-            "attack": { "preference": { "clustering": 0.4, "cluster": 0.3 }, "sites": { "spacing": 0.03, "delay": 0.3, "speed": 0.1, "generations": 1 } },
-            "crust": { "relief": 0.06, "patch": 0.08 },
+            "attack": { "sites": { "delay": 0.3, "speed": 0.1, "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 0.765, "reach": 0.3, "contrast": 0.4, "bare": 0.2 } } },
+            "crust": { "relief": 0.06, "aging": { "least": 0.000625, "most": 0.08, "exponent": 1.8, "reach": 0.24, "contrast": 0.45, "bare": 0.1 } },
             "streaking": {
                 "base": "rain_tracks",
-                "tracks": { "preference": { "clustering": 0.8, "cluster": 0.3 }, "sites": { "spacing": 0.12, "delay": 12.0 }, "grain": 0.06, "wander": 0.003, "seed": 97 },
+                "tracks": { "sites": { "delay": 12.0, "sizes": { "least": 0.0009375, "most": 0.12, "exponent": 1.36, "reach": 0.3, "contrast": 0.8, "bare": 0.2 } }, "grain": 0.06, "wander": 0.003, "seed": 97 },
                 "run": { "length": 0.8, "width": 0.006, "filling": 8.0 },
                 "threshold": 0.25,
                 "softness": 0.4,
@@ -460,9 +536,18 @@
             "metal": "aluminum",
             "inner": "alumina",
             "outer": [{ "name": "bayerite", "base": "bayerite" }],
-            "attack": { "preference": { "seam": 0.5, "clustering": 0.4, "cluster": 0.1, "reach": 0.003 }, "sites": { "spacing": 0.02, "delay": 0.2, "speed": 0.1, "speed_spread": 1.0, "raggedness": 0.3 }, "seed": 101 },
-            "crust": { "crystal": 0.0002, "crumble": 0.1, "variation": 0.6, "patch": 0.05 },
-            "pitting": { "sites": { "spacing": 0.0032, "delay": 14.0, "speed": 0.0001, "speed_spread": 1.6, "raggedness": 0.35, "generations": 3 }, "depth": 0.45, "rim": 0.08, "width": 0.3, "largest": 0.00066, "cleared": 0.3, "chloride": 20.0, "sulfur": 30.0 },
+            "attack": { "preference": { "seam": 0.5, "reach": 0.003 }, "sites": { "delay": 0.2, "speed": 0.1, "speed_spread": 1.0, "raggedness": 0.3, "sizes": { "least": 0.0001563, "most": 0.02, "exponent": 1.36, "reach": 0.1, "contrast": 0.4, "bare": 0.2 } }, "seed": 101 },
+            "crust": { "crystal": 0.0002, "crumble": 0.1, "variation": 0.6, "aging": { "least": 0.0003906, "most": 0.05, "exponent": 1.8, "reach": 0.15, "contrast": 0.45, "bare": 0.1 } },
+            "pitting": {
+                "sites": { "delay": 14.0, "speed": 0.0001, "speed_spread": 1.6, "raggedness": 0.35, "sizes": { "least": 0.0001, "most": 0.0032, "exponent": 1.235, "reach": 0.0096, "contrast": 0.24, "bare": 0.025 } },
+                "depth": 0.45,
+                "rim": 0.08,
+                "width": 0.3,
+                "largest": 0.00066,
+                "cleared": 0.3,
+                "chloride": 20.0,
+                "sulfur": 30.0
+            },
             "crevice": 0.0008,
             "source": "Ten deepest pits of a panel reach 21 µm after 24 weeks and 35 on a salt shore, 5 and 20 of them to a cm², against 14 to 24 and 32 to 48 µm, 3 to 10 and 33 measured at Tenerife on aluminum of 99.5%, Int. J. Electrochem. Sci. 2011, 6:6567. 247 µm after 20 years beside works, against 250 measured on alloy 1035, and 139 in a town, where nothing was found measured. The levels of salt and sulfur are estimates"
         },
@@ -470,8 +555,8 @@
             "metal": "silver",
             "inner": "acanthite",
             "outer": [{ "name": "chlorargyrite", "base": "chlorargyrite" }],
-            "attack": { "preference": { "edge": -1.0, "seam": 1.5, "pit": 2.0, "reach": 0.002, "clustering": 0.7, "cluster": 0.06 }, "sites": { "spacing": 0.02, "delay": 0.5, "speed": 0.02, "speed_spread": 1.5, "raggedness": 0.35, "generations": 3 }, "seed": 111 },
-            "crust": { "variation": 0.4, "patch": 0.05 },
+            "attack": { "preference": { "edge": -1.0, "seam": 1.5, "pit": 2.0, "reach": 0.002 }, "sites": { "delay": 0.5, "speed": 0.02, "speed_spread": 1.5, "raggedness": 0.35, "sizes": { "least": 0.0001563, "most": 0.02, "exponent": 1.235, "reach": 0.06, "contrast": 0.7, "bare": 0.2 } }, "seed": 111 },
+            "crust": { "variation": 0.4, "aging": { "least": 0.0003906, "most": 0.05, "exponent": 1.8, "reach": 0.15, "contrast": 0.45, "bare": 0.1 } },
             "crevice": 0.0004
         }
     },
@@ -487,7 +572,7 @@
         "flaking_weathering_steel": { "synonyms": ["corten that no longer protects", "salted corten", "corten gone wrong"], "system": "salted_weathering_steel", "climate": { "base": "marine", "chloride": 60.0 }, "age": 5.0 },
         "failing_weathering_steel": {
             "synonyms": ["delaminating corten", "pack rust", "rusted-out corten"],
-            "system": { "base": "salted_weathering_steel", "shedding": { "fronts": { "sites": { "spacing": 0.11, "delay": 20.0, "speed": 0.003 } }, "sheet": 0.0004, "tread": 0.005, "crazing": 0.025, "lift": 0.0018 } },
+            "system": { "base": "salted_weathering_steel", "shedding": { "fronts": { "sites": { "delay": 20.0, "speed": 0.003, "sizes": { "least": 0.0008594, "most": 0.11, "exponent": 1.36, "reach": 0.33, "contrast": 0.72, "bare": 0.2 } } }, "sheet": 0.0004, "tread": 0.005, "crazing": 0.025, "lift": 0.0018 } },
             "climate": { "base": "marine", "chloride": 60.0 },
             "age": 15.0
         },
@@ -495,7 +580,7 @@
         "green_copper": { "synonyms": ["verdigris", "copper roof", "copper patina", "verdigris copper"], "system": "copper", "climate": "urban", "age": 60.0 },
         "sea_green_copper": { "synonyms": ["verdigris", "chloride patina", "seaside copper", "blue-green copper"], "system": "copper", "climate": "marine", "age": 40.0 },
         "young_bronze": { "synonyms": ["new bronze outdoors", "new outdoor bronze"], "system": "bronze", "climate": "rome", "age": 0.2 },
-        "aged_bronze": { "synonyms": ["bronze patina"], "system": { "base": "bronze", "streaking": { "tracks": { "sites": { "spacing": 0.0 } } } }, "climate": "urban", "age": 45.0 },
+        "aged_bronze": { "synonyms": ["bronze patina"], "system": { "base": "bronze", "streaking": { "tracks": { "sites": { "sizes": { "least": 0, "most": 0, "exponent": 1.36, "reach": 0, "contrast": 0.72, "bare": 0.2 } } } } }, "climate": "urban", "age": 45.0 },
         "bronze_streaks": { "synonyms": ["green-streaked statue", "bronze monument", "weathered bronze", "weathered bronze monument", "streaked bronze"], "system": "bronze", "climate": "industrial", "age": 80.0 },
         "black_sulfide": { "synonyms": ["liver of sulfur", "sulfide patina", "blackened copper", "liver of sulfur copper"], "system": "sulfide", "climate": "indoor", "age": 3.0 },
         "white_rust": { "synonyms": ["wet storage stain"], "system": "zinc", "climate": "marine", "age": 1.0 },
@@ -514,7 +599,7 @@
         },
         "weathered_zinc": { "synonyms": ["patinated zinc", "gray zinc"], "system": "weathered_zinc", "climate": "urban", "age": 20.0 },
         "tarnished_silver": { "synonyms": ["black silver", "sulfided silver"], "system": "silver", "climate": "indoor", "age": 1.6 },
-        "pitted_aluminum": { "synonyms": ["oxidized aluminum", "corroded aluminum"], "system": { "base": "aluminum", "pitting": { "sites": { "spacing": 0.0018 } } }, "climate": "marine", "age": 15.0 }
+        "pitted_aluminum": { "synonyms": ["oxidized aluminum", "corroded aluminum"], "system": { "base": "aluminum", "pitting": { "sites": { "sizes": { "least": 0.00005625, "most": 0.0018, "exponent": 1.36, "reach": 0.0054, "contrast": 0.24, "bare": 0.025 } } } }, "climate": "marine", "age": 15.0 }
     },
     "material_protective_paint": {
         "weathered_steel": {
@@ -527,8 +612,8 @@
                 ],
                 "loss": {
                     "fronts": {
-                        "preference": { "edge": 1.8, "seam": 3.5, "pit": 1.3, "moisture": 1.0, "runoff": 1.2, "reach": 0.008, "clustering": 0.22, "cluster": 0.3 },
-                        "sites": { "spacing": 0.16, "delay": 18.0, "speed": 0.002, "speed_spread": 1.5, "raggedness": 0.35, "generations": 4 },
+                        "preference": { "edge": 1.8, "seam": 3.5, "pit": 1.3, "moisture": 1.0, "runoff": 1.2, "reach": 0.008 },
+                        "sites": { "delay": 18.0, "speed": 0.002, "speed_spread": 1.5, "raggedness": 0.35, "sizes": { "least": 0.00125, "most": 0.16, "exponent": 1.47, "reach": 0.3, "contrast": 0.22, "bare": 0.2 } },
                         "drift": [0.0, 0.003],
                         "scoring": 0.48,
                         "wander": 0.002,
@@ -568,7 +653,7 @@
                         "loss": { "crazing": 0 }
                     }
                 },
-                "loss": { "fronts": { "sites": { "spacing": 0.4, "delay": 10, "speed": 0.02 } }, "crazing": 0 },
+                "loss": { "fronts": { "sites": { "delay": 10, "speed": 0.02, "sizes": { "least": 0.003125, "most": 0.4, "exponent": 1.36, "reach": 1.2, "contrast": 0.72, "bare": 0.2 } } }, "crazing": 0 },
                 "undercoat": 1
             },
             "leaks": { "thickness": 0 }
@@ -585,10 +670,21 @@
                         "pigments": { "hunger": 0.08 },
                         "strokes": { "stipple": [0.0032, 0.0026], "relief": 5e-6, "hurst": 1.06 },
                         "cracks": { "pattern": { "network": { "share": 0.55, "aperture_spread": 0.6 } }, "spacing": 0.233, "loss": 0.0038, "curl": 0.6, "loosened": 5.8 },
-                        "loss": { "fronts": { "preference": { "seam": 1.0, "reach": 0.01, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.24, "delay": 9.0, "speed": 0.014, "raggedness": 0.5 }, "seed": 63 }, "breakage": 0.85, "scatter": 0.0012, "crazing": 0.01, "age": 4.0 }
+                        "loss": {
+                            "fronts": { "preference": { "seam": 1.0, "reach": 0.01 }, "sites": { "delay": 9.0, "speed": 0.014, "raggedness": 0.5, "sizes": { "least": 0.001875, "most": 0.24, "exponent": 1.36, "reach": 0.4, "contrast": 1, "bare": 0.2 } }, "seed": 63 },
+                            "breakage": 0.85,
+                            "scatter": 0.0012,
+                            "crazing": 0.01,
+                            "age": 4.0
+                        }
                     }
                 },
-                "loss": { "fronts": { "preference": { "runoff": 0.0, "reach": 0.006, "cluster": 0.14 }, "sites": { "spacing": 0.11, "delay": 30.0, "speed": 0.0014 }, "drift": [0.0009, 0.0005], "scoring": 0.3, "grain": 0.038, "wander": 0.00038 }, "age": 16.0, "holding": 2.0, "crazing": 0.01 },
+                "loss": {
+                    "fronts": { "preference": { "runoff": 0.0, "reach": 0.006 }, "sites": { "delay": 30.0, "speed": 0.0014, "sizes": { "least": 0.0008594, "most": 0.11, "exponent": 1.36, "reach": 0.14, "contrast": 0.72, "bare": 0.2 } }, "drift": [0.0009, 0.0005], "scoring": 0.3, "grain": 0.038, "wander": 0.00038 },
+                    "age": 16.0,
+                    "holding": 2.0,
+                    "crazing": 0.01
+                },
                 "undercoat": 0.85
             },
             "climate": "sheltered",
@@ -599,11 +695,11 @@
             "base": "weathered_steel",
             "source": "Cuts through a chalked enamel that rust from the day they were made. Their number and the creep beside them are estimates",
             "paint": {
-                "coats": { "color": { "film": { "roughness": 0.72 }, "pigments": { "chalking": 0.085 }, "cracks": { "curl": 0.3 }, "loss": { "crazing": 0.004 } } },
+                "coats": { "color": { "film": { "roughness": 0.72 }, "pigments": { "chalking": 0.085, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } }, "cracks": { "curl": 0.3 }, "loss": { "crazing": 0.004 } } },
                 "loss": {
                     "fronts": {
-                        "preference": { "edge": 0.0, "seam": 1.95, "pit": 1.5, "moisture": 1.4, "runoff": 1.7, "reach": 0.007, "clustering": 0.73, "cluster": 0.54 },
-                        "sites": { "spacing": 0.2, "delay": 40.0, "speed": 0.0011, "speed_spread": 1.2, "raggedness": 0.15, "generations": 3 },
+                        "preference": { "edge": 0.0, "seam": 1.95, "pit": 1.5, "moisture": 1.4, "runoff": 1.7, "reach": 0.007 },
+                        "sites": { "delay": 40.0, "speed": 0.0011, "speed_spread": 1.2, "raggedness": 0.15, "sizes": { "least": 0.001563, "most": 0.2, "exponent": 1.235, "reach": 0.54, "contrast": 0.73, "bare": 0.2 } },
                         "drift": [0.0009, 0.0001],
                         "scoring": 0.45,
                         "grain": 0.075,
@@ -629,7 +725,7 @@
                     { "name": "color", "base": "white_enamel" }
                 ],
                 "loss": {
-                    "fronts": { "preference": { "edge": 3.0, "seam": 2.0, "reach": 0.006, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.25, "delay": 60.0, "speed": 0.0012, "speed_spread": 1.5, "raggedness": 0.5, "generations": 4 }, "grain": 0.012, "seed": 67 },
+                    "fronts": { "preference": { "edge": 3.0, "seam": 2.0, "reach": 0.006 }, "sites": { "delay": 60.0, "speed": 0.0012, "speed_spread": 1.5, "raggedness": 0.5, "sizes": { "least": 0.001953, "most": 0.25, "exponent": 1.47, "reach": 0.4, "contrast": 1, "bare": 0.2 } }, "grain": 0.012, "seed": 67 },
                     "age": 12.0,
                     "edge": 0.3,
                     "seed": 68
@@ -646,10 +742,16 @@
             "paint": {
                 "coats": [
                     { "name": "primer", "base": "red_oxide", "film": { "thickness": 4e-5 } },
-                    { "name": "color", "film": { "base": "oil", "thickness": 6e-5, "coats": 1, "roughness": 0.4, "haze": 0.0 }, "pigments": { "base": "black", "chalking": 0.05 }, "strokes": "spray", "seed": 72 }
+                    {
+                        "name": "color",
+                        "film": { "base": "oil", "thickness": 6e-5, "coats": 1, "roughness": 0.4, "haze": 0.0 },
+                        "pigments": { "base": "black", "chalking": 0.05, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                        "strokes": "spray",
+                        "seed": 72
+                    }
                 ],
                 "loss": {
-                    "fronts": { "preference": { "edge": 4.0, "seam": 3.0, "reach": 0.004, "clustering": 0.9, "cluster": 0.25 }, "sites": { "spacing": 0.03, "delay": 90.0, "speed": 0.0003, "speed_spread": 2.0, "raggedness": 0.6, "generations": 5 }, "grain": 0.01, "seed": 73 },
+                    "fronts": { "preference": { "edge": 4.0, "seam": 3.0, "reach": 0.004 }, "sites": { "delay": 90.0, "speed": 0.0003, "speed_spread": 2.0, "raggedness": 0.6, "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 1.705, "reach": 0.25, "contrast": 0.9, "bare": 0.2 } }, "grain": 0.01, "seed": 73 },
                     "age": 10.0,
                     "edge": 2.0,
                     "seed": 74
@@ -677,7 +779,7 @@
                 },
                 "loss": {
                     "fronts": {
-                        "sites": { "spacing": 0.2, "delay": 45.0, "speed": 0.0009, "raggedness": 0.12, "generations": 3 },
+                        "sites": { "delay": 45.0, "speed": 0.0009, "raggedness": 0.12, "sizes": { "least": 0.001563, "most": 0.2, "exponent": 1.235, "reach": 0.6, "contrast": 0.72, "bare": 0.2 } },
                         "line": {
                             "distance": {
                                 "field": {
@@ -724,7 +826,12 @@
             "paint": {
                 "coats": { "color": { "film": { "roughness": 0.5 }, "pigments": { "base": "white", "colorants": { "titanium_white": { "share": 0.18 } } } } },
                 "loss": {
-                    "fronts": { "preference": { "edge": 0.8, "seam": 2.0, "pit": 0.8, "clustering": 1.3, "cluster": 0.15 }, "sites": { "spacing": 0.02, "delay": 7.0, "speed": 0.0004, "speed_spread": 1.0, "raggedness": 0.12, "generations": 2 }, "drift": [0.0, 0.0002], "wander": 0.0006 },
+                    "fronts": {
+                        "preference": { "edge": 0.8, "seam": 2.0, "pit": 0.8 },
+                        "sites": { "delay": 7.0, "speed": 0.0004, "speed_spread": 1.0, "raggedness": 0.12, "sizes": { "least": 0.0001563, "most": 0.02, "exponent": 1, "reach": 0.15, "contrast": 1.3, "bare": 0.2 } },
+                        "drift": [0.0, 0.0002],
+                        "wander": 0.0006
+                    },
                     "age": 8.0,
                     "holding": 5.0,
                     "holding_spread": 1.0,
@@ -754,11 +861,16 @@
                             "chalking": 0.0
                         },
                         "cracks": { "loss": 0.0 },
-                        "loss": { "fronts": { "preference": { "edge": 1.5, "clustering": 1.0, "cluster": 0.25 }, "sites": { "spacing": 0.02, "delay": 30.0, "speed": 0.0004, "speed_spread": 2.0, "raggedness": 0.3, "generations": 3 }, "seed": 64 }, "breakage": 0.0, "age": 6.0 }
+                        "loss": { "fronts": { "preference": { "edge": 1.5 }, "sites": { "delay": 30.0, "speed": 0.0004, "speed_spread": 2.0, "raggedness": 0.3, "sizes": { "least": 0.0001563, "most": 0.02, "exponent": 1.235, "reach": 0.25, "contrast": 1, "bare": 0.2 } }, "seed": 64 }, "breakage": 0.0, "age": 6.0 }
                     }
                 },
                 "loss": {
-                    "fronts": { "preference": { "edge": 2.0, "seam": 1.0, "reach": 0.008, "clustering": 1.2, "cluster": 0.25 }, "sites": { "spacing": 0.035, "delay": 25.0, "speed": 0.00025, "speed_spread": 2.0, "raggedness": 0.25, "generations": 3 }, "scoring": 0.05, "wander": 0.0003 },
+                    "fronts": {
+                        "preference": { "edge": 2.0, "seam": 1.0, "reach": 0.008 },
+                        "sites": { "delay": 25.0, "speed": 0.00025, "speed_spread": 2.0, "raggedness": 0.25, "sizes": { "least": 0.0002734, "most": 0.035, "exponent": 1.235, "reach": 0.25, "contrast": 1.2, "bare": 0.2 } },
+                        "scoring": 0.05,
+                        "wander": 0.0003
+                    },
                     "age": 6.0,
                     "border_delay": 5.0,
                     "holding": 0.0,
@@ -776,9 +888,14 @@
             "synonyms": ["rust pimples", "rust spots through white paint", "white door with rust spots", "pinpoint rusted steel"],
             "base": "weathered_steel",
             "paint": {
-                "coats": { "color": { "pigments": { "base": "cream", "colorants": { "ivory_black": { "share": 0.006 } }, "chalking": 0.04 }, "cracks": { "loss": 0.0 } } },
+                "coats": { "color": { "pigments": { "base": "cream", "colorants": { "ivory_black": { "share": 0.006 } }, "chalking": 0.04, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } }, "cracks": { "loss": 0.0 } } },
                 "loss": {
-                    "fronts": { "preference": { "edge": 0.0, "seam": 0.8, "pit": 0.0, "moisture": 0.0, "runoff": 0.0, "clustering": 0.314, "cluster": 0.14 }, "sites": { "spacing": 0.0446, "delay": 29.3, "speed": 0.000466, "speed_spread": 0.357, "raggedness": 0.5, "generations": 5 }, "wander": 0.0, "seed": 95 },
+                    "fronts": {
+                        "preference": { "edge": 0.0, "seam": 0.8, "pit": 0.0, "moisture": 0.0, "runoff": 0.0 },
+                        "sites": { "delay": 29.3, "speed": 0.000466, "speed_spread": 0.357, "raggedness": 0.5, "sizes": { "least": 0.0003484, "most": 0.0446, "exponent": 1.705, "reach": 0.14, "contrast": 0.314, "bare": 0.2 } },
+                        "wander": 0.0,
+                        "seed": 95
+                    },
                     "age": 10.0,
                     "border_delay": 0.0,
                     "holding": 0.0,
@@ -795,19 +912,25 @@
             "synonyms": ["paint rolling off zinc"],
             "paint": {
                 "coats": [
-                    { "name": "primer", "base": "red_oxide", "pigments": { "chalking": 0.5 } },
+                    { "name": "primer", "base": "red_oxide", "pigments": { "chalking": 0.5, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } } },
                     {
                         "name": "color",
                         "base": "enamel",
                         "film": { "roughness": 0.5 },
-                        "pigments": { "base": "white", "colorants": { "ivory_black": { "share": 0.035 } }, "chalking": 0.12 },
+                        "pigments": { "base": "white", "colorants": { "ivory_black": { "share": 0.035 } }, "chalking": 0.12, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
                         "cracks": { "spacing": 4.0, "loss": 0.017, "cycles": 0, "curl_spread": 1.2, "curl_patch": 0.03 },
                         "blisters": { "share": 0.0 },
                         "loss": { "age": 0.0 }
                     }
                 ],
                 "loss": {
-                    "fronts": { "preference": { "edge": 1.5, "seam": 2.0, "reach": 0.01, "clustering": 0.9, "cluster": 0.4 }, "sites": { "spacing": 0.12, "delay": 14.0, "speed": 0.007, "speed_spread": 1.2, "raggedness": 0.4, "generations": 3 }, "drift": [0.0, 0.012], "grain": 0.06, "seed": 77 },
+                    "fronts": {
+                        "preference": { "edge": 1.5, "seam": 2.0, "reach": 0.01 },
+                        "sites": { "delay": 14.0, "speed": 0.007, "speed_spread": 1.2, "raggedness": 0.4, "sizes": { "least": 0.0009375, "most": 0.12, "exponent": 1.235, "reach": 0.4, "contrast": 0.9, "bare": 0.2 } },
+                        "drift": [0.0, 0.012],
+                        "grain": 0.06,
+                        "seed": 77
+                    },
                     "age": 9.0,
                     "border_delay": 1.0,
                     "holding": 2.0,
@@ -829,7 +952,12 @@
                     { "name": "color", "film": { "base": "oil", "thickness": 0.00014, "coats": 1, "leveling": 0.0008, "cling": 0.25, "roughness": 0.45, "haze": 0.0 }, "strokes": "brush", "seed": 81, "pigments": { "base": "white", "colorants": { "titanium_white": { "share": 0.06 }, "ivory_black": { "share": 0.05 } } } }
                 ],
                 "loss": {
-                    "fronts": { "preference": { "edge": 0.5, "pit": 2.0, "moisture": 1.5, "runoff": 0.8, "reach": 0.003, "clustering": 1.0, "cluster": 0.12 }, "sites": { "spacing": 0.05, "delay": 8.0, "speed": 0.0025, "speed_spread": 1.5, "raggedness": 0.3, "generations": 4 }, "wander": 0.0008, "seed": 82 },
+                    "fronts": {
+                        "preference": { "edge": 0.5, "pit": 2.0, "moisture": 1.5, "runoff": 0.8, "reach": 0.003 },
+                        "sites": { "delay": 8.0, "speed": 0.0025, "speed_spread": 1.5, "raggedness": 0.3, "sizes": { "least": 0.0003906, "most": 0.05, "exponent": 1.47, "reach": 0.12, "contrast": 1, "bare": 0.2 } },
+                        "wander": 0.0008,
+                        "seed": 82
+                    },
                     "age": 4.0,
                     "holding": 1.0,
                     "holding_spread": 0.5,
@@ -846,14 +974,31 @@
         "salt_fogged_gray": {
             "source": "FHWA-HRT-11-046, eight gray paints on blasted steel after 2,160 hours of frost, ultraviolet light and salt fog. Films of 0.14 to 0.55 mm (table 9), and 0.7 to 15.9 mm of creep from a cut after 4,320 to 6,840 hours (table 16). Rust run estimated at four film thicknesses to each side and eighty down the face. Chloride follows from 0.05% brine at 1.5 ml an hour on 80 cm2, the rate a fog cabinet is set to. Sulfur, waits, the share of black rust a wet cut holds and the rust fed through closed paint are estimates",
             "paint": {
-                "coats": [{ "name": "color", "base": "enamel", "film": { "thickness": 0.00025, "coats": 1, "roughness": 0.35 }, "pigments": { "base": "white", "colorants": { "ivory_black": { "share": 0.019 } }, "chalking": 0.05 }, "cracks": { "loss": 0.0 }, "blisters": { "share": 0.0 }, "loss": { "age": 0.0 } }],
-                "loss": { "fronts": { "sites": { "spacing": 0.01, "delay": 0.3, "speed": 0.025, "speed_spread": 0.6, "raggedness": 0.03, "generations": 1 }, "seed": 91 }, "age": 0.2464, "holding": 1.0, "holding_spread": 1.0, "edge": 0.5, "seed": 92 },
+                "coats": [
+                    {
+                        "name": "color",
+                        "base": "enamel",
+                        "film": { "thickness": 0.00025, "coats": 1, "roughness": 0.35 },
+                        "pigments": { "base": "white", "colorants": { "ivory_black": { "share": 0.019 } }, "chalking": 0.05, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                        "cracks": { "loss": 0.0 },
+                        "blisters": { "share": 0.0 },
+                        "loss": { "age": 0.0 }
+                    }
+                ],
+                "loss": {
+                    "fronts": { "sites": { "delay": 0.3, "speed": 0.025, "speed_spread": 0.6, "raggedness": 0.03, "sizes": { "least": 0.00007813, "most": 0.01, "exponent": 0.765, "reach": 0.03, "contrast": 0.72, "bare": 0.2 } }, "seed": 91 },
+                    "age": 0.2464,
+                    "holding": 1.0,
+                    "holding_spread": 1.0,
+                    "edge": 0.5,
+                    "seed": 92
+                },
                 "undercoat": 1.0
             },
             "system": { "base": "underfilm_steel", "outer": { "black_rust": { "share": 2.0, "forming": 0.05 } } },
             "climate": { "base": "marine", "temperature": 309.0, "sulfur": 150.0, "chloride": 320.0, "rain": 0.38 },
             "supply": 0.4,
-            "leaks": { "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 0.2464, "run": { "length": 0.02, "width": 0.001, "filling": 0.1, "drip": 0.0006, "gathering": 0.3 }, "thickness": 3e-5, "hanging": 0.0 }
+            "leaks": { "base": "rust", "sources": { "sites": { "sizes": { "least": 0, "most": 0, "exponent": 1.36, "reach": 0, "contrast": 0.72, "bare": 0.2 } } }, "age": 0.2464, "run": { "length": 0.02, "width": 0.001, "filling": 0.1, "drip": 0.0006, "gathering": 0.3 }, "thickness": 3e-5, "hanging": 0.0 }
         },
         "weathered_in_place": {
             "base": "weathered_steel",

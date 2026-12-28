@@ -82,7 +82,7 @@ typedef struct SUBJECT(age) material_streaking {
     float dried PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of what a track carried off that dries along its edges") USUAL(0.0F, 0.6F);
     uint32_t reserved;
 #ifdef __METAL_VERSION__
-    auto active() const -> bool { return metal::min3(tracks.sites.spacing, run.length, run.width) > 0.0F; }
+    auto active() const -> bool { return metal::min3(tracks.sites.sizes.most, run.length, run.width) > 0.0F; }
 
     auto cut(const Surface_state& held, const Dual<2> years, const Deposit crust) const -> Deposit;
 #endif
@@ -129,8 +129,8 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_protective_paint {
     STAGE
 } material_protective_paint;
 
-static_assert(sizeof(material_corrodibility) == 96U && sizeof(material_corrosion_product) == 148U && sizeof(material_pitting) == 52U);
-static_assert(sizeof(material_streaking) == 376U && sizeof(material_corrosion_system) == 2072U && __builtin_offsetof(material_corrosion_system, streaking) == 1696U);
+static_assert(sizeof(material_corrodibility) == 96U && sizeof(material_corrosion_product) == 148U && sizeof(material_pitting) == 68U);
+static_assert(sizeof(material_streaking) == 384U && sizeof(material_corrosion_system) == 2168U && __builtin_offsetof(material_corrosion_system, streaking) == 1784U);
 static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + sizeof(shading_climate) + 4U);
 
 #ifdef __METAL_VERSION__
@@ -275,7 +275,7 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
                     under.outer.mound * (1.0F - inward.value) + lip.value + blister.value}
             };
         };
-        return metal::min3(system.pitting.depth, system.pitting.sites.spacing, system.pitting.sites.speed) * vigor > 0.0F ? dug() : under;
+        return metal::min3(system.pitting.depth, system.pitting.sites.sizes.most, system.pitting.sites.speed) * vigor > 0.0F ? dug() : under;
     });
 }
 

@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
@@ -36,7 +37,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_fading {
     float rubbing PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Further loss on crests that hands and washing rub, as the logarithm of the color left") USUAL(0.0F, 2.0F);
     float crest PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius of a crest rubbed as hard as an edge, rounder ones wearing less") USUAL(0.00005F, 0.002F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the light taken") USUAL(0.0F, 0.6F);
-    float patch PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places of strong and weak loss") USUAL(0.02F, 0.5F);
+    material_loss_sizes sizes MEANING("Places that fade and chalk together");
     uint32_t seed SEED("Draw of the exposure");
     STAGE
 } material_fading;
@@ -74,7 +75,8 @@ static inline auto incident_daylight(const Surface_state& held, const float sun,
     constexpr float behind_glass = 1.585F;
     constexpr float absorption_tail = 0.05F;
     const float duration = metal::min(years, held.age);
-    const float light = duration * brightness * (1.0F - hidden) * metal::mix(incident_daylight(held, sun, lean, heading), 1.0F, even) * uneven(held.stock, patch, unevenness, seed).value;
+    const float light = duration * brightness * (1.0F - hidden) * metal::mix(incident_daylight(held, sun, lean, heading), 1.0F, even)
+                        * (sizes.rate(held) * uneven(sizes.field(held.stock, seed, patch_wavelength), unevenness)).value;
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
     const auto kept = [&](const float lasting) __attribute__((always_inline)) {
         const float dose = lasting > 0.0F ? light * daylight_year * noticed / material_fading_dose(lasting, filtered) : 0.0F;

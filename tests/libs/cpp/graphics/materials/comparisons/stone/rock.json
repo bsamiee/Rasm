@@ -131,7 +131,12 @@
                 "layering": { "attitude": { "lean": 1.39 }, "laminae": { "thickness": 0.0028, "variation": 0.77, "pinching": 1.22, "extent": 6 } }
             },
             { "stage": "material_rind", "base": "spalled" },
-            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.226, 0.225, 0.174] }, "aged": { "color": [0.118, 0.125, 0.091] } }, "fronts": { "sites": { "spacing": 0.024, "speed": 0.00138 } }, "thickness": 0.00076 }, "years": { "age": 20 } }
+            {
+                "stage": "material_growth",
+                "base": "lichen",
+                "cover": { "matter": { "fresh": { "color": [0.226, 0.225, 0.174] }, "aged": { "color": [0.118, 0.125, 0.091] } }, "fronts": { "sites": { "speed": 0.00138, "sizes": { "least": 0.0001875, "most": 0.024, "exponent": 1.36, "reach": 0.072, "contrast": 0.72, "bare": 0.2 } } }, "thickness": 0.00076 },
+                "years": { "age": 20 }
+            }
         ]
     },
     {
@@ -143,7 +148,11 @@
             { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.0023, "wavelength": 0.64, "hurst": 0.72 }, "splitting": 0.031 },
             { "stage": "material_rind", "base": "spalled", "thickness": 0.0034 },
             { "stage": "material_fractures", "base": "joints", "network": { "depth": 0.015, "aperture": 0.005 }, "motion": { "rise": 0.0012, "tilt": 0.012 } },
-            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.26, 0.28, 0.045] }, "aged": { "color": [0.09, 0.095, 0.075] } }, "fronts": { "sites": { "spacing": 0.025 }, "preference": { "cluster": 0.37, "clustering": 0.6, "least": 0.72 } }, "thickness": 0.0037 } }
+            {
+                "stage": "material_growth",
+                "base": "lichen",
+                "cover": { "matter": { "fresh": { "color": [0.26, 0.28, 0.045] }, "aged": { "color": [0.09, 0.095, 0.075] } }, "fronts": { "sites": { "sizes": { "least": 0.0001953, "most": 0.025, "exponent": 1.36, "reach": 0.37, "contrast": 0.6, "bare": 0.2 } }, "preference": { "least": 0.72 } }, "thickness": 0.0037 }
+            }
         ]
     },
     {
@@ -170,7 +179,12 @@
                 "network": { "spacing": 0.136, "length": 0.162, "aperture": 0.005, "finest": 0.084, "division": 0.51, "rounding": 0.155, "walls": { "amplitude": 0.011, "wavelength": 0.092, "hurst": 0.61 }, "depth": 0.015, "arrest": 1 },
                 "motion": { "rise": 0.0012, "tilt": 0.012 }
             },
-            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.42, 0.33, 0.2] }, "aged": { "color": [0.2, 0.2, 0.18] } }, "fronts": { "sites": { "spacing": 0.03 } } }, "years": { "age": 33 } }
+            {
+                "stage": "material_growth",
+                "base": "lichen",
+                "cover": { "matter": { "fresh": { "color": [0.42, 0.33, 0.2] }, "aged": { "color": [0.2, 0.2, 0.18] } }, "fronts": { "sites": { "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 1.36, "reach": 0.09, "contrast": 0.72, "bare": 0.2 } } } },
+                "years": { "age": 33 }
+            }
         ]
     }
 ]

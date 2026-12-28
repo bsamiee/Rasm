@@ -2,20 +2,30 @@
     "material_detachment": {
         "flaking": { "source": "studies/evidence/masonry/coats.md 5: gesso 1 mm thick parts into plates about 10 mm wide. Distances are estimates", "breakage": 0.6, "scatter": 0.006, "crazing": 0.02 },
         "scaling": { "source": "A crust of a few tenths of a millimeter that lifts in sheets. Every number is an estimate", "edge": 2.0, "crumbling": 0.0006, "sheet": 0.0001, "tread": 0.003 },
-        "slab": { "source": "Render that came off in one piece and left its keys in the joints. Every number is an estimate", "torn": { "share": 0.35, "size": 2.79, "hurst": 0.8, "seed": 41 }, "clinging": 1.0, "edge": 0.5 }
+        "slab": { "source": "Render that came off in one piece and left its keys in the joints. Every number is an estimate", "torn": { "share": 0.35, "hurst": 0.8, "seed": 41, "sizes": { "least": 0.0218, "most": 2.79, "exponent": 1.43, "reach": 8.37, "contrast": 0.62, "bare": 0.16 } }, "clinging": 1.0, "edge": 0.5 }
     },
     "material_rind": {
-        "silt": { "tint": [1.2, 1.22, 1.24], "thickness": 0.0007, "loss": { "torn": { "share": 0.4, "size": 0.255, "hurst": 0.51, "seed": 6 } } },
-        "bitumen": { "tint": [0.22, 0.215, 0.23], "thickness": 0.001, "loss": { "torn": { "share": 0.55, "size": 1.05, "hurst": 0.86, "seed": 31 } } },
-        "spalled": { "tint": [0.94, 0.92, 0.89], "thickness": 0.009, "loss": { "torn": { "share": 0.45, "size": 0.929, "hurst": 1.0, "seed": 37 } } },
-        "patina": { "tint": [1.15, 1.32, 1.5], "thickness": 0.0004, "loss": { "torn": { "share": 0.68, "size": 0.418, "hurst": 0.56, "seed": 38 } } },
-        "salt_bloom": { "tint": [2.6, 2.9, 3.4], "thickness": 0.0004, "loss": { "torn": { "share": 0.55, "size": 0.139, "hurst": 0.47, "seed": 39 } } },
-        "dried_film": { "source": "Assumed: the last fines to settle, pale as they dry over dark clay", "tint": [4.2, 4.8, 5.2], "thickness": 0.0012, "loss": { "torn": { "share": 0.95, "size": 0.163, "hurst": 1.0, "seed": 9 } } },
+        "silt": { "tint": [1.2, 1.22, 1.24], "thickness": 0.0007, "loss": { "torn": { "share": 0.4, "hurst": 0.51, "seed": 6, "sizes": { "least": 0.001992, "most": 0.255, "exponent": 1.43, "reach": 0.765, "contrast": 0.62, "bare": 0.16 } } } },
+        "bitumen": { "tint": [0.22, 0.215, 0.23], "thickness": 0.001, "loss": { "torn": { "share": 0.55, "hurst": 0.86, "seed": 31, "sizes": { "least": 0.008203, "most": 1.05, "exponent": 1.43, "reach": 3.15, "contrast": 0.62, "bare": 0.16 } } } },
+        "spalled": { "tint": [0.94, 0.92, 0.89], "thickness": 0.009, "loss": { "torn": { "share": 0.45, "hurst": 1.0, "seed": 37, "sizes": { "least": 0.007258, "most": 0.929, "exponent": 1.43, "reach": 2.787, "contrast": 0.62, "bare": 0.16 } } } },
+        "patina": { "tint": [1.15, 1.32, 1.5], "thickness": 0.0004, "loss": { "torn": { "share": 0.68, "hurst": 0.56, "seed": 38, "sizes": { "least": 0.003266, "most": 0.418, "exponent": 1.43, "reach": 1.254, "contrast": 0.62, "bare": 0.16 } } } },
+        "salt_bloom": { "tint": [2.6, 2.9, 3.4], "thickness": 0.0004, "loss": { "torn": { "share": 0.55, "hurst": 0.47, "seed": 39, "sizes": { "least": 0.001086, "most": 0.139, "exponent": 1.43, "reach": 0.417, "contrast": 0.62, "bare": 0.16 } } } },
+        "dried_film": {
+            "source": "Assumed: the last fines to settle, pale as they dry over dark clay",
+            "tint": [4.2, 4.8, 5.2],
+            "thickness": 0.0012,
+            "loss": { "torn": { "share": 0.95, "hurst": 1.0, "seed": 9, "sizes": { "least": 0.001273, "most": 0.163, "exponent": 1.43, "reach": 0.489, "contrast": 0.62, "bare": 0.16 } } }
+        },
         "fallen_coats": {
             "source": "studies/evidence/masonry/coats.md 4: old painted trim holds up to 1 mm of coats. Fronts and age are estimates",
             "tint": [1.0, 1.0, 1.0],
             "thickness": 0.0006,
-            "loss": { "base": "flaking", "fronts": { "preference": { "edge": 1.0, "moisture": 1.0, "reach": 0.01, "clustering": 1.2, "cluster": 0.6 }, "sites": { "spacing": 0.35, "delay": 20.0, "speed": 0.006, "speed_spread": 1.5, "raggedness": 0.5, "generations": 5 }, "seed": 42 }, "age": 12.0, "seed": 43 }
+            "loss": {
+                "base": "flaking",
+                "fronts": { "preference": { "edge": 1.0, "moisture": 1.0, "reach": 0.01 }, "sites": { "delay": 20.0, "speed": 0.006, "speed_spread": 1.5, "raggedness": 0.5, "sizes": { "least": 0.002734, "most": 0.35, "exponent": 1.705, "reach": 0.6, "contrast": 1.2, "bare": 0.2 } }, "seed": 42 },
+                "age": 12.0,
+                "seed": 43
+            }
         },
         "curling_coats": {
             "synonyms": ["peeling paint", "lifting paint", "curled paint skin"],

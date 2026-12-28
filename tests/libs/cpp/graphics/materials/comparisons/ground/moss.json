@@ -143,7 +143,7 @@
             {
                 "stage": "material_growth",
                 "base": "moss",
-                "cover": { "fronts": { "preference": { "least": 1.63, "moisture": 0.38, "pit": 6.7, "cluster": 0.072, "clustering": 0.52, "seam": 2.4 } }, "thickness": 0.0074, "matter": { "fresh": { "color": [0.068, 0.083, 0.013] }, "aged": { "color": [0.038, 0.033, 0.009] } } }
+                "cover": { "fronts": { "preference": { "least": 1.63, "moisture": 0.38, "pit": 6.7, "seam": 2.4 }, "sites": { "sizes": { "reach": 0.072, "contrast": 0.52 } } }, "thickness": 0.0074, "matter": { "fresh": { "color": [0.068, 0.083, 0.013] }, "aged": { "color": [0.038, 0.033, 0.009] } } }
             }
         ]
     },
@@ -171,7 +171,7 @@
                 "base": "algae",
                 "cover": {
                     "matter": { "fresh": { "color": [0.261, 0.282, 0.146], "roughness": 0.86 }, "aged": { "color": [0.201, 0.181, 0.117], "roughness": 0.88 } },
-                    "fronts": { "preference": { "least": 0, "clustering": 0.21, "cluster": 0.38, "runoff": 3.5, "seam": 4.3 }, "sites": { "delay": 0.26, "spacing": 0.012 } },
+                    "fronts": { "preference": { "least": 0, "runoff": 3.5, "seam": 4.3 }, "sites": { "delay": 0.26, "sizes": { "least": 0.00009375, "most": 0.012, "exponent": 1.36, "reach": 0.38, "contrast": 0.21, "bare": 0.2 } } },
                     "building": 0.44,
                     "thickness": 0.00024
                 }
@@ -179,7 +179,7 @@
             {
                 "stage": "material_growth",
                 "base": "moss",
-                "cover": { "matter": { "fresh": { "color": [0.118, 0.11, 0.028] }, "aged": { "color": [0.086, 0.073, 0.021] } }, "thickness": 0.00059, "fronts": { "preference": { "least": 1.32, "cluster": 0.12, "clustering": 0.24, "runoff": 3.1, "seam": 5.2 }, "sites": { "delay": 11 } } }
+                "cover": { "matter": { "fresh": { "color": [0.118, 0.11, 0.028] }, "aged": { "color": [0.086, 0.073, 0.021] } }, "thickness": 0.00059, "fronts": { "preference": { "least": 1.32, "runoff": 3.1, "seam": 5.2 }, "sites": { "delay": 11, "sizes": { "reach": 0.12, "contrast": 0.24 } } } }
             }
         ]
     },

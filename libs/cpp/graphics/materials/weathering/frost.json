@@ -1,10 +1,10 @@
 {
-    "material_nucleation_sites": { "frozen_droplets": { "spacing": 0.00022, "delay": 0.0, "speed": 7.3e-5, "speed_spread": 0.78, "raggedness": 0.1, "generations": 1 } },
+    "material_nucleation_sites": { "frozen_droplets": { "delay": 0.0, "speed": 7.3e-5, "speed_spread": 0.78, "raggedness": 0.1, "sizes": { "least": 0.000006875, "most": 0.00022, "exponent": 0.765, "reach": 0.00066, "contrast": 0.24, "bare": 0.025 } } },
     "material_frost": {
         "window": {
             "synonyms": ["frost feathers", "ice in a film of water", "ice flowers"],
             "source": "Ice in a film of water on the pane: W. Bentley, Studies of frost and ice crystals, Monthly Weather Review 35, 1907, No. 52 and 66A, feathers of 60 to 150 mm by 15 to 40, their barbs near 60 degrees and the gaps an even white. Distance between barbs, height and light are estimates",
-            "growth": { "sites": { "spacing": 0.096, "delay": 1.5, "speed": 0.03, "speed_spread": 0.6, "raggedness": 0.1, "generations": 1 }, "grain": 0.05, "seed": 15 },
+            "growth": { "sites": { "delay": 1.5, "speed": 0.03, "speed_spread": 0.6, "raggedness": 0.1, "sizes": { "least": 0.003, "most": 0.096, "exponent": 0.765, "reach": 0.288, "contrast": 0.24, "bare": 0.025 } }, "grain": 0.05, "seed": 15 },
             "hours": 12.0,
             "stems": 7.0,
             "curl": 9.0,
@@ -27,7 +27,7 @@
             "synonyms": ["fern frost", "frost on dry glass"],
             "source": "Frost from vapor on a dry pane: Bentley 1907, No. 3 to 5, straight stems with side branches 0.24 to 0.47 mm apart, the next order 0.09 to 0.15 mm, whole ferns of 7 to 12 mm. Height and light are estimates",
             "base": "window",
-            "growth": { "sites": { "spacing": 0.01, "delay": 2.0, "speed": 0.0012, "speed_spread": 0.6, "raggedness": 0.1, "generations": 1 }, "grain": 0.005, "seed": 17 },
+            "growth": { "sites": { "delay": 2.0, "speed": 0.0012, "speed_spread": 0.6, "raggedness": 0.1, "sizes": { "least": 0.0003125, "most": 0.01, "exponent": 0.765, "reach": 0.03, "contrast": 0.24, "bare": 0.025 } }, "grain": 0.005, "seed": 17 },
             "hours": 9.0,
             "stems": 6.0,
             "curl": 4.0,
@@ -59,15 +59,25 @@
         "frost_in_fog": {
             "source": "Bentley 1907 reports a clear margin two to three crystal widths across in frozen fog, narrower in damper air. Crystal sizes and spacing here are estimates",
             "base": "fern",
-            "growth": { "sites": { "spacing": 0.009, "speed": 0.00048, "delay": 0.0, "speed_spread": 0.22 }, "grain": 0.001, "seed": 19 },
+            "growth": { "sites": { "speed": 0.00048, "delay": 0.0, "speed_spread": 0.22, "sizes": { "least": 0.0002812, "most": 0.009, "exponent": 1.36, "reach": 0.027, "contrast": 0.24, "bare": 0.025 } }, "grain": 0.001, "seed": 19 },
             "hours": 1.0,
             "pitch": 0.00024,
             "fog": "frozen_droplets",
             "margin": 2.5,
             "grain_height": 0.00006
         },
-        "hoar": { "base": "fern", "growth": { "sites": { "spacing": 0.012, "delay": 2.0, "speed": 0.0012, "speed_spread": 1.0, "raggedness": 0.15, "generations": 2 }, "grain": 0.006, "seed": 16 }, "curl": 0.0, "pitch": 0.0009, "orders": 2, "rime": 0.09, "height": 0.0006, "thinning": 0.3, "matter": "ice_crystals" },
-        "masonry_hoar": { "base": "hoar", "growth": { "preference": "damp_masonry" } }
+        "hoar": {
+            "base": "fern",
+            "growth": { "sites": { "delay": 2.0, "speed": 0.0012, "speed_spread": 1.0, "raggedness": 0.15, "sizes": { "least": 0.000375, "most": 0.012, "exponent": 1, "reach": 0.036, "contrast": 0.24, "bare": 0.025 } }, "grain": 0.006, "seed": 16 },
+            "curl": 0.0,
+            "pitch": 0.0009,
+            "orders": 2,
+            "rime": 0.09,
+            "height": 0.0006,
+            "thinning": 0.3,
+            "matter": "ice_crystals"
+        },
+        "masonry_hoar": { "base": "hoar", "growth": { "preference": "damp_masonry", "sites": { "sizes": { "reach": 0.35, "contrast": 1.5 } } } }
     },
     "material_frost_damage": {
         "soft_brick": {

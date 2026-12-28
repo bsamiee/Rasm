@@ -155,7 +155,7 @@
             "source": "studies/evidence/masonry/ground.md [06]: a dense rind of up to 20 mm. How much of its film is gone is a choice",
             "stages": [
                 { "stage": "material_lava", "base": "blue_glassy" },
-                { "stage": "material_rind", "tint": [1.6, 1.7, 1.9], "thickness": 0.0015, "loss": { "torn": { "share": 0.3, "size": 0.0697, "hurst": 0.74, "stretch": 1.67, "seed": 17 } } }
+                { "stage": "material_rind", "tint": [1.6, 1.7, 1.9], "thickness": 0.0015, "loss": { "torn": { "share": 0.3, "hurst": 0.74, "stretch": 1.67, "seed": 17, "sizes": { "least": 0.0005445, "most": 0.0697, "exponent": 1.43, "reach": 0.2091, "contrast": 0.62, "bare": 0.16 } } } }
             ]
         },
         "basalt_colonnade": {

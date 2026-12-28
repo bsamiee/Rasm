@@ -3,10 +3,7 @@
         "rising_damp": {
             "width": 2,
             "source": "The foot of a wall, with its height measured down from the material origin. Exposure and ground level are estimates.",
-            "fields": {
-                "foot": { "stage": "field_value", "value": 1.5, "unit": "meter" },
-                "years": { "stage": "field_value", "value": 80, "unit": "year", "least": 0, "most": 1000 }
-            },
+            "fields": { "foot": { "stage": "field_value", "value": 1.5, "unit": "meter" }, "years": { "stage": "field_value", "value": 80, "unit": "year", "least": 0, "most": 1000 } },
             "stages": [{ "stage": "material_rising_damp", "base": "old_wall", "foot": "foot", "years": "years" }]
         },
         "aged_face": {
@@ -76,11 +73,11 @@
             "fields": { "cloth": { "stage": "field_stroke", "waypoints": "M-.11 .035Q-.015 -.055 .11 .006", "reach": 0.09 }, "scratch": { "stage": "field_stroke", "waypoints": "M-.036 .014L.043 .002", "reach": 0.02 } },
             "stages": [
                 { "stage": "material_glass", "base": "float", "sheet": { "thickness": 0.004 } },
-                { "stage": "material_stain", "base": "hard_water", "spacing": 0.028, "size": 0.009, "rim": 0.00046, "inset": 0.00004 },
+                { "stage": "material_stain", "base": "hard_water", "spacing": 0.028, "rim": 0.00046, "inset": 0.00004, "sizes": { "least": 0.00007031, "most": 0.009, "exponent": 1.14, "reach": 0.027, "contrast": 0.69, "bare": 0.14 } },
                 { "stage": "material_dust", "base": "city_sill", "years": 0.08, "settling": 0.18, "fall": 55.0 },
                 { "stage": "material_wiping", "base": "cloth", "path": "cloth", "width": 0.064, "margin": 0.005 },
                 { "stage": "material_condensation", "base": "breath", "coverage": 0.12 },
-                { "stage": "material_frost", "base": "fern", "growth": { "sites": { "spacing": 0.0, "raggedness": 0.08 }, "grain": 0.006, "line": { "distance": { "field": "scratch" } } }, "hours": 1.4, "curl": 0.0, "stems": 4.0 }
+                { "stage": "material_frost", "base": "fern", "growth": { "sites": { "raggedness": 0.08, "sizes": { "least": 0, "most": 0, "exponent": 1.36, "reach": 0, "contrast": 0.72, "bare": 0.2 } }, "grain": 0.006, "line": { "distance": { "field": "scratch" } } }, "hours": 1.4, "curl": 0.0, "stems": 4.0 }
             ]
         },
         "garage_floor": {
@@ -130,7 +127,6 @@
                     "stage": "material_stain",
                     "base": "hard_water",
                     "spacing": 0.0,
-                    "size": 0.5,
                     "front": {
                         "field": "basin",
                         "knots": [
@@ -143,7 +139,8 @@
                     "raggedness": 0.009,
                     "rewettings": 3,
                     "shrinking": 0.81,
-                    "thickness": 0.000019
+                    "thickness": 0.000019,
+                    "sizes": { "least": 0.003906, "most": 0.5, "exponent": 1.14, "reach": 1.5, "contrast": 0.69, "bare": 0.14 }
                 }
             ]
         },
@@ -153,13 +150,12 @@
             "width": 0.62,
             "stages": [
                 { "chain": "oak_boards" },
-                { "stage": "material_fading", "base": "sunlit", "years": 8.0, "brightness": 0.42, "patch": 0.15, "unevenness": 0.65 },
+                { "stage": "material_fading", "base": "sunlit", "years": 8.0, "brightness": 0.42, "unevenness": 0.65, "sizes": { "least": 0.001172, "most": 0.15, "exponent": 1.32, "reach": 0.45, "contrast": 0.21, "bare": 0 } },
                 {
                     "stage": "material_stain",
                     "name": "honeydew",
                     "color": [0.85, 0.66, 0.32],
                     "spacing": 0.007,
-                    "size": 0.0028,
                     "strength": 0.27,
                     "tide": 0.16,
                     "rim": 0.0002,
@@ -167,12 +163,13 @@
                     "ior": 1.44,
                     "thickness": 0.000045,
                     "matter": { "fresh": { "color": [0.82, 0.58, 0.19], "roughness": 0.18 }, "scattering": 3100.0, "ior": 1.44 },
-                    "seed": 18
+                    "seed": 18,
+                    "sizes": { "least": 0.00002187, "most": 0.0028, "exponent": 1.14, "reach": 0.0084, "contrast": 0.69, "bare": 0.14 }
                 },
                 {
                     "stage": "material_growth",
                     "base": "mold",
-                    "cover": { "fronts": { "preference": { "moisture": 5.0, "least": 2.0, "cluster": 0.06 }, "sites": { "spacing": 0.008, "delay": 0.46 } } },
+                    "cover": { "fronts": { "preference": { "moisture": 5.0, "least": 2.0 }, "sites": { "delay": 0.46, "sizes": { "least": 0.0000625, "most": 0.008, "exponent": 1.36, "reach": 0.06, "contrast": 0.72, "bare": 0.2 } } } },
                     "years": { "age": 0.24, "damp": 0.42, "rain": 0.28, "rains": 82.0, "drying": 0.38, "light": 0.32, "damp_season": -0.28, "rain_season": -0.12, "drying_season": 0.5, "light_season": 0.55 }
                 },
                 { "stage": "material_dust", "base": "open_ledge", "years": 0.03, "preference": { "moisture": 2.4, "soil": 1.2 }, "up": [0.0, 0.0, 1.0] }
@@ -188,7 +185,7 @@
                 "on_the_brick": { "stage": "field_combination", "operation": "above", "first": "inward", "other": 0.0, "share": 1.0 },
                 "standing": { "stage": "field_combination", "operation": "product", "first": "years", "second": "on_the_brick", "share": 1.0 }
             },
-            "stages": [{ "stage": "material_growth", "base": "aspicilia", "cover": { "fronts": { "sites": { "spacing": 0.02, "delay": 140.0, "speed": 0.00034 }, "seed": 21 } }, "years": { "age": { "field": "standing" } } }]
+            "stages": [{ "stage": "material_growth", "base": "aspicilia", "cover": { "fronts": { "sites": { "delay": 140.0, "speed": 0.00034, "sizes": { "least": 0.0001563, "most": 0.02, "exponent": 1.36, "reach": 0.06, "contrast": 0.72, "bare": 0.2 } }, "seed": 21 } }, "years": { "age": { "field": "standing" } } }]
         }
     }
 }

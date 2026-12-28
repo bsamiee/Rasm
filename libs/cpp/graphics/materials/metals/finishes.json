@@ -306,7 +306,13 @@
                 "curl": 1.0,
                 "loosened": 11.8
             },
-            "loss": { "fronts": { "preference": { "edge": 1.5, "reach": 0.004, "clustering": 1.3, "cluster": 0.2 }, "sites": { "spacing": 0.09, "delay": 5.0, "speed": 0.0025, "speed_spread": 0.85, "raggedness": 0.6, "generations": 5 }, "seed": 87 }, "breakage": 0.65, "scatter": 0.0006, "crazing": 0.02, "age": 1.6 },
+            "loss": {
+                "fronts": { "preference": { "edge": 1.5, "reach": 0.004 }, "sites": { "delay": 5.0, "speed": 0.0025, "speed_spread": 0.85, "raggedness": 0.6, "sizes": { "least": 0.0007031, "most": 0.09, "exponent": 1.705, "reach": 0.2, "contrast": 1.3, "bare": 0.2 } }, "seed": 87 },
+                "breakage": 0.65,
+                "scatter": 0.0006,
+                "crazing": 0.02,
+                "age": 1.6
+            },
             "seed": 86
         },
         "forge_scale": {
@@ -321,7 +327,12 @@
                 "curl": 1.0,
                 "loosened": 2.69
             },
-            "loss": { "fronts": { "preference": { "edge": 1.5, "reach": 0.005, "clustering": 1.0, "cluster": 0.15 }, "sites": { "spacing": 0.05, "delay": 3.0, "speed": 0.0035, "speed_spread": 0.85, "raggedness": 0.6, "generations": 4 }, "seed": 89 }, "breakage": 0.72, "scatter": 0.0009, "age": 1.2 },
+            "loss": {
+                "fronts": { "preference": { "edge": 1.5, "reach": 0.005 }, "sites": { "delay": 3.0, "speed": 0.0035, "speed_spread": 0.85, "raggedness": 0.6, "sizes": { "least": 0.0003906, "most": 0.05, "exponent": 1.47, "reach": 0.15, "contrast": 1, "bare": 0.2 } }, "seed": 89 },
+                "breakage": 0.72,
+                "scatter": 0.0009,
+                "age": 1.2
+            },
             "seed": 88
         },
         "chipped_red": {
@@ -336,7 +347,7 @@
                 "shrunk": 1.0
             },
             "loss": {
-                "fronts": { "preference": { "edge": 2.0, "reach": 0.004, "clustering": 1.2, "cluster": 0.15 }, "sites": { "spacing": 0.09, "delay": 6.0, "speed": 0.008, "speed_spread": 1.5, "raggedness": 0.8, "generations": 5 }, "drift": [0.004, 0.008], "seed": 102 },
+                "fronts": { "preference": { "edge": 2.0, "reach": 0.004 }, "sites": { "delay": 6.0, "speed": 0.008, "speed_spread": 1.5, "raggedness": 0.8, "sizes": { "least": 0.0007031, "most": 0.09, "exponent": 1.705, "reach": 0.15, "contrast": 1.2, "bare": 0.2 } }, "drift": [0.004, 0.008], "seed": 102 },
                 "breakage": 0.5,
                 "scatter": 0.004,
                 "age": 1.5
@@ -351,10 +362,11 @@
                     { "name": "phthalo_blue", "pigment": "shading_pigment_phthalo_blue", "share": 0.05 },
                     { "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.012 }
                 ],
-                "chalking": 0.12
+                "chalking": 0.12,
+                "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
             },
             "strokes": "roller",
-            "loss": { "fronts": { "preference": { "edge": 4.0, "seam": 3.0, "reach": 0.004, "clustering": 1.0, "cluster": 0.6 }, "sites": { "spacing": 0.3, "delay": 40.0, "speed": 0.004, "speed_spread": 1.5, "raggedness": 0.7, "generations": 5 }, "seed": 103 }, "age": 2.0 },
+            "loss": { "fronts": { "preference": { "edge": 4.0, "seam": 3.0, "reach": 0.004 }, "sites": { "delay": 40.0, "speed": 0.004, "speed_spread": 1.5, "raggedness": 0.7, "sizes": { "least": 0.002344, "most": 0.3, "exponent": 1.705, "reach": 0.6, "contrast": 1, "bare": 0.2 } }, "seed": 103 }, "age": 2.0 },
             "seed": 103
         }
     },
@@ -383,7 +395,8 @@
                 ]
             },
             "years": 20.0,
-            "seed": 392
+            "seed": 392,
+            "sizes": { "least": 0.002188, "most": 0.28, "exponent": 1.4, "reach": 0.84, "contrast": 0.27, "bare": 0.05 }
         },
         "rubbed_links": {
             "source": "Links, hooks and laps that rub each other bright, through the 86 µm of rust that four years in a cellar lay where they touch and a little into the steel. Depth and reach are estimates",
@@ -396,7 +409,8 @@
                     [0.0006, 0.0]
                 ]
             },
-            "seed": 394
+            "seed": 394,
+            "sizes": { "least": 0.0003359, "most": 0.043, "exponent": 1.4, "reach": 0.129, "contrast": 0.27, "bare": 0.05 }
         }
     }
 }

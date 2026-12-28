@@ -211,11 +211,25 @@
         },
         "torn_along_grain": { "source": "The same sheet torn with its fibers, which hold it straight. An estimate", "base": "torn_copy", "grain": 0.0, "fingering": 6.0, "bevel": 0.0006, "fringe": 0.0003, "seed": 2 },
         "deckle_torn": { "source": "Wet-torn rag paper with a long feathered edge. An estimate", "base": "torn_copy", "fingering": 1.2, "stray": 0.0016, "reach": 0.03, "bevel": 0.0045, "pull": 1.0, "fringe": 0.0028, "fibers": { "base": "torn_fibers", "length": 0.004, "density": 1.4 }, "seed": 3 },
-        "label_torn_off": { "source": "Estimated", "share": 0.45, "size": 0.03, "grain": 0.2, "fingering": 3.0, "stray": 0.0004, "reach": 0.006, "bevel": 0.0009, "pull": 1.0, "depth": 0.55, "fibers": { "base": "torn_fibers", "density": 0.3 }, "face": "paper", "seed": 4, "hurst": 0.78 },
+        "label_torn_off": {
+            "source": "Estimated",
+            "share": 0.45,
+            "grain": 0.2,
+            "fingering": 3.0,
+            "stray": 0.0004,
+            "reach": 0.006,
+            "bevel": 0.0009,
+            "pull": 1.0,
+            "depth": 0.55,
+            "fibers": { "base": "torn_fibers", "density": 0.3 },
+            "face": "paper",
+            "seed": 4,
+            "hurst": 0.78,
+            "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 1.48, "reach": 0.09, "contrast": 0.82, "bare": 0.22 }
+        },
         "liner_torn_off": {
             "source": "Estimated for the liner of a box, its fingers along the fibers",
             "share": 0.45,
-            "size": 0.09,
             "grain": 1.5708,
             "fingering": 3.2,
             "stray": 0.0018,
@@ -229,7 +243,8 @@
             "fringe": 0.0012,
             "face": "kraft",
             "seed": 5,
-            "hurst": 0.7
+            "hurst": 0.7,
+            "sizes": { "least": 0.0007031, "most": 0.09, "exponent": 1.48, "reach": 0.27, "contrast": 0.82, "bare": 0.22 }
         },
         "punctured_liner": {
             "source": "Three torn sides and an inward bend. Width of two C flute pitches, length of three and angle estimated",
