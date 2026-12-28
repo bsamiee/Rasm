@@ -87,11 +87,7 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self.editor.commands.on(addon, scene).read(), Ok(None) if stack is None else stack.read(), self.editor.looking.read(addon, scene).map(lambda pick: (pick.look, pick.strength))
         ).map(
             lambda effects, layers, look: EffectValues(
-                effects=effects,
-                stack=layers,
-                enables=frozenset(Enabled) if stack is None else Enabled.read(stack.owner),
-                look=look,
-                working_space=bpy.data.colorspace.working_space_interop_id,
+                effects=effects, stack=layers, enables=frozenset(Enabled) if stack is None else Enabled.read(stack.owner), look=look, working_space=bpy.data.colorspace.working_space_interop_id
             )
         )
 

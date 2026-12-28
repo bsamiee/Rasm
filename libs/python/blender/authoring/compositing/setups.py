@@ -60,10 +60,7 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns what a setup changes, and the settings and effects after it."""
         settings = SettingSetups.projected(members, scene, recipe.settings, current.settings)
         return combined(settings, ENTRY_LOCKS.read(members.addon, scene), recipe.effects.converted()).map(
-            lambda pair, locks, held: (
-                EffectSetup(settings=pair[0], effects=Look.of(held)),
-                EffectSetup(settings=pair[1], effects=Look.of(merged(current.effects.content, held, locks.held))),
-            )
+            lambda pair, locks, held: (EffectSetup(settings=pair[0], effects=Look.of(held)), EffectSetup(settings=pair[1], effects=Look.of(merged(current.effects.content, held, locks.held))))
         )
 
     def applied(self, members: Members, scene: bpy.types.Scene, sparse: EffectSetup, /) -> Outcome[None]:
