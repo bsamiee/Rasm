@@ -38,6 +38,7 @@ static_assert(sizeof(material_leaks) == 240U);
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -19,6 +19,7 @@ static_assert(sizeof(Step_table) == sizeof(metal_step_header) && alignof(Step_ta
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 
 struct Table_texels {
     const device packed_float4* texels;

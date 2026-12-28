@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/primitives.h"
 #include "obstacles.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

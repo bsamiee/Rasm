@@ -1,4 +1,3 @@
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/fourier.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -328,14 +327,14 @@ template <typename Space>
     each_own([&](const uint index, const Bottom_cell) { layered(pressure).write(float4(values[index]), cell_of(index, size)); });
 }
 
-INSTANTIATE_KERNEL("pressure_relax", relax, Deep);
-INSTANTIATE_KERNEL("pressure_relax_flat", relax, Flat);
-INSTANTIATE_KERNEL("pressure_restrict", restricted, Deep);
-INSTANTIATE_KERNEL("pressure_restrict_flat", restricted, Flat);
-INSTANTIATE_KERNEL("pressure_faces", coarsened, Deep);
-INSTANTIATE_KERNEL("pressure_faces_flat", coarsened, Flat);
-INSTANTIATE_KERNEL("pressure_bottom", settled, Deep);
-INSTANTIATE_KERNEL("pressure_bottom_flat", settled, Flat);
+INSTANTIATE("pressure_relax", kernel, relax, Deep);
+INSTANTIATE("pressure_relax_flat", kernel, relax, Flat);
+INSTANTIATE("pressure_restrict", kernel, restricted, Deep);
+INSTANTIATE("pressure_restrict_flat", kernel, restricted, Flat);
+INSTANTIATE("pressure_faces", kernel, coarsened, Deep);
+INSTANTIATE("pressure_faces_flat", kernel, coarsened, Flat);
+INSTANTIATE("pressure_bottom", kernel, settled, Deep);
+INSTANTIATE("pressure_bottom_flat", kernel, settled, Flat);
 
 // --- [STEERING]
 

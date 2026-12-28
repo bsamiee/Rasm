@@ -2,7 +2,6 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/cellular.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/optics.h"
@@ -202,5 +201,5 @@ template <bool Sky>
     output.write(float4(display_encoded(submerged ? under() : over(), sea.encoding), 1.0F), pixel);
 }
 
-INSTANTIATE_KERNEL("render_ocean", shade_ocean, false);
-INSTANTIATE_KERNEL("render_ocean_with_sky", shade_ocean, true);
+INSTANTIATE("render_ocean", kernel, shade_ocean, false);
+INSTANTIATE("render_ocean_with_sky", kernel, shade_ocean, true);

@@ -1,6 +1,7 @@
 #include "graphics/effects/viewport.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/viewport/view.h"
 

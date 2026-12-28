@@ -1,7 +1,6 @@
 #include "graphics/imaging/color/dither.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
@@ -88,11 +87,11 @@ template <typename Parameters>
     output.write(measured(source, position, parameters), position);
 }
 
-INSTANTIATE_KERNEL("luminance_samples", measured_texels, Luminance_samples);
-INSTANTIATE_KERNEL("color_samples", measured_texels, Color_samples);
-INSTANTIATE_KERNEL("chromatic_band", measured_texels, Chromatic_band);
-INSTANTIATE_KERNEL("clipping_samples", measured_texels, Clipping_samples);
-INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
+INSTANTIATE("luminance_samples", kernel, measured_texels, Luminance_samples);
+INSTANTIATE("color_samples", kernel, measured_texels, Color_samples);
+INSTANTIATE("chromatic_band", kernel, measured_texels, Chromatic_band);
+INSTANTIATE("clipping_samples", kernel, measured_texels, Clipping_samples);
+INSTANTIATE("reduced_value", kernel, measured_texels, Reduced_value);
 
 [[kernel]] void difference_samples(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],

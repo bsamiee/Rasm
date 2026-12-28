@@ -2,7 +2,6 @@
 
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -122,8 +121,8 @@ template <typename Parameters>
     output.write(Ramp_integral{bins, within, totals, groups}(layer(at[0], at[1]), metal::float2x2(frame[0], frame[1]), layer.wrap()), position);
 }
 
-INSTANTIATE_KERNEL("ramp_gradient", ramp_layer, Ramp_gradient);
-INSTANTIATE_KERNEL("stripe_layer", ramp_layer, Stripe_layer);
+INSTANTIATE("ramp_gradient", kernel, ramp_layer, Ramp_gradient);
+INSTANTIATE("stripe_layer", kernel, ramp_layer, Stripe_layer);
 
 [[kernel]] void corner_colors(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], constant float& ease [[buffer(0)]]) {
