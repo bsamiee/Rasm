@@ -50,13 +50,14 @@ struct Pond {
 
 TEST_CASE_METHOD(Library, "a swell raised from a picture of any size swings between closed sides at its speed, and leaves through open ones", "[native][gpu][simulation]") {
     constexpr auto moment = 2.25;
-    const auto [side, left, margin] = GENERATE(table<simulation_side, double, double>({{simulation_side_closed, std::numbers::sqrt2 / 2.0, 0.03}, {simulation_side_open, 0.0, 0.1}}));
+    const auto [side, speed, left, margin] = GENERATE(table<simulation_side, float, double, double>(
+        {{simulation_side_closed, 1.0F, std::numbers::sqrt2 / 2.0, 0.03}, {simulation_side_closed, 9.0F, std::numbers::sqrt2 / 2.0, 0.05}, {simulation_side_open, 1.0F, 0.0, 0.1}}));
     const auto swell = [](double x) static { return std::cos(std::numbers::pi * x); };
     const auto raised = filled(64U, 1U, [&](NSUInteger column, NSUInteger) { return static_cast<float>(swell((static_cast<double>(column) + 0.5) / 64.0)); }, {.volume = true});
     const auto expected = std::views::indices(Pond::cells * Pond::cells)
                           | std::views::transform([&](std::size_t at) { return left * swell((static_cast<double>(at % Pond::cells) + 0.5) / double{Pond::cells}); })
                           | std::ranges::to<std::vector>();
-    CHECK_THAT(Pond(*this, side, {.speed = 1.0F, .absorption = 0.1F, .raised = raised}).heights(moment),
+    CHECK_THAT(Pond(*this, side, {.speed = speed, .absorption = 0.1F, .raised = raised}).heights(moment),
         RangeEquals(expected, [&](float found, double stated) { return std::abs(double{found} - stated) < margin; }));
 }
 
