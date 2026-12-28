@@ -39,7 +39,7 @@ public sealed record TerrainLines(Picture Heights, PixelExtent Extent, Vector2 C
         float[] ordered = [.. levels.Distinct().Order()];
         return rings > 0 && rings < ordered.Length
             ? new LevelLines(Heights, Extent, toSeq(ordered).Skip(rings)).Traced(renderer).Bind(lines =>
-                Drawn(renderer, pen, lines.Bind(line => pen.Starts(line.Path, line.Level, line.Level - ordered[Array.BinarySearch(ordered, line.Level) - rings]))))
+                Drawn(renderer, pen, lines.Bind(line => pen.Starts(line.Path, line.Level, line.Level - ordered[System.Array.BinarySearch(ordered, line.Level) - rings]))))
             : IO.fail<VectorDrawing>(Fault.Of(ImagingReason.Range, rings));
     }
 
