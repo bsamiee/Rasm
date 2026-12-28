@@ -19,10 +19,10 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declarations
+from rasm.compositing.color.luts import reloaded, STAMPS
 from rasm.compositing.effects.inputs import captured, rebased, restored
 from rasm.compositing.effects.presets import applied, recorded, Valued
 from rasm.compositing.effects.records import CompositorRecord, Entry
-from rasm.compositing.luts.files import reloaded, STAMPS
 from rasm.compositing.operations.blending import BLEND, MODE, OPACITY
 from rasm.compositing.panels.fields import holds_file
 from rasm.compositing.previews.rendering import TilePlan

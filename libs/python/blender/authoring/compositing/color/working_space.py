@@ -17,7 +17,7 @@ from rasm.addons.lifecycle.callbacks import Handler, Startup
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.effects.inputs import interface_input, read_value
-from rasm.compositing.sequencer.strips import sequencer_compositor_groups
+from rasm.compositing.strips import sequencer_compositor_groups
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.storage import RecordProperty

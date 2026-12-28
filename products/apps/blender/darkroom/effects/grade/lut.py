@@ -11,14 +11,13 @@ import PyOpenColorIO
 
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.compositing.color.luts import TILES
+from rasm.compositing.color.luts import reloaded, TILES
 from rasm.compositing.color.transform_nodes import transform_nodes
 from rasm.compositing.color.transforms import converted_color
 from rasm.compositing.effects.entries import Named
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, FromFile
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.compositing.luts.files import reloaded
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.rna.structs import context_member
 from rasm.image_data.color.management import ColorspaceName

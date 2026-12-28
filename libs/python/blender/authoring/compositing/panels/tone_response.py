@@ -31,7 +31,7 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import Metrics
-from rasm.compositing.luts.sampling import Sampling
+from rasm.compositing.color.luts import Sampling
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import context_member

@@ -14,13 +14,11 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import DerivedInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.compositing.operations.coordinates import dimensions, uv_mapped
+from rasm.compositing.operations.coordinates import dimensions, uv_mapped, WarpSampling
 from rasm.compositing.operations.filters import blurred, gradient
 from rasm.compositing.operations.masks import luminance
-from rasm.compositing.operations.motion import Clock, hashed
+from rasm.compositing.operations.motion import Clock, hashed, Oscillation
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
-from rasm.compositing.operations.warping import WarpSampling
-from rasm.compositing.operations.waves import Oscillation
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.image_data.settings import ImageSettings

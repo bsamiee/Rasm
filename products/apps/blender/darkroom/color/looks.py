@@ -27,10 +27,10 @@ from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import Panel, Subpanel
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import PropertyCallbacks
+from rasm.compositing.color.baking import bake_chain_lut, Baking, closing, extension, LutExport, selected, ToneView
 from rasm.compositing.effects.presets import Valued
 from rasm.compositing.effects.records import Entry
 from rasm.compositing.looks import LookFiles, SceneLook
-from rasm.compositing.luts.baking import bake_chain_lut, Baking, closing, extension, LutExport, selected, ToneView
 from rasm.compositing.panels.tone_response import ToneResponse
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import JobRunning

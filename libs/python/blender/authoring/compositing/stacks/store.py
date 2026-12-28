@@ -1,8 +1,8 @@
-"""Persistent layer stacks bound to Blender scenes, node groups, and screens."""
+"""A layer stack as the scene keeps it: its rows, their selection and edits, and the native outputs a layer reads."""
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
-from functools import partial
+from functools import cache, partial
 import itertools
 from typing import Annotated, Final
 
@@ -24,9 +24,8 @@ from rasm.compositing.operations.blending import OPACITY
 from rasm.compositing.stacks.graph import planned, TermFiltering
 from rasm.compositing.stacks.layers import Adjustment, EFFECTS, effects_lens, LAYERS, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, StoredLayer, TITLE
 from rasm.compositing.stacks.recombination import LightGroups, Recombined
-from rasm.compositing.stacks.sources import sources
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.structs import context_member, PropertyCollection
+from rasm.datablocks.rna.structs import bpy_type, context_member, PropertyCollection
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
@@ -34,15 +33,16 @@ from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.items import ordered_items
-from rasm.nodes.trees.editing import new_group
+from rasm.nodes.trees.editing import new_group, new_node
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color import processors
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens
-from rasm.records.transactions import commit
+from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.compositor_effects import add_effect, move_effect
+from rasm.render.files.nodes import output_ports, OutputPorts, render_layers
 from rasm.render.view_layers.passes import enable_passes, PassFlags, PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -399,6 +399,38 @@ def nested_tree(addon: Addon, tree: bpy.types.NodeTree, layer: StackLayer) -> Op
             return stacked_by(addon, inner)
         case _:
             return NOTHING
+
+
+def sources(addon: Addon, scene: bpy.types.Scene, record: LayerStack, tree: bpy.types.NodeTree) -> Outcome[dict[Identifier, OutputPorts]]:
+    """Reads matching Render Layers and owned node outputs before planning a stack."""
+    live = KeyedTree.of(tree, addon.manifest.id).nodes
+    requested = (source.layer for layer in record.layers if isinstance((source := layer.source), RenderPass | Recombined))
+
+    def observed(passes: dict[str, OutputPorts]) -> Outcome[dict[Identifier, OutputPorts]]:
+        with ExitStack() as scope, bpy.context.temp_override(scene=scene):
+
+            @cache
+            def temporary() -> Outcome[bpy.types.CompositorNodeTree]:
+                return remove_on_exit(scope, bpy.data.node_groups.remove, new_group(bpy.types.CompositorNodeTree, tree.name))
+
+            @cache
+            def defaults(kind: type[bpy.types.Node]) -> Outcome[OutputPorts]:
+                return temporary().bind(lambda group: new_node(group, kind)).map(output_ports)
+
+            def outputs(layer: StackLayer) -> Outcome[OutputPorts]:
+                match layer.source, live.get(layer.node):
+                    case RenderPass(layer=name) | Recombined(layer=name), _:
+                        return Ok(passes[name])
+                    case NodeSource(node=identifier), node if node is not None and node.bl_idname == identifier:
+                        return Ok(output_ports(node))
+                    case NodeSource(node=identifier), _:
+                        return bpy_type(bpy.types.Node, identifier).bind(defaults)
+                    case Adjustment(), _:
+                        return Ok({})
+
+            return accumulated(outputs(layer).map(lambda found: (layer.node, found)) for layer in record.layers).map(dict[Identifier, OutputPorts])
+
+    return render_layers(scene, requested, lambda _layer, node: Ok(output_ports(node)), live.values()).bind(observed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

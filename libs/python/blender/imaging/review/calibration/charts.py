@@ -27,7 +27,7 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.node_editor import NodeEditor
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import PropertyCallbacks
-from rasm.compositing.luts.baking import Baking, extension, Writing
+from rasm.compositing.color.baking import Baking, extension, Writing
 from rasm.datablocks.rna.conditions import AllOf, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items

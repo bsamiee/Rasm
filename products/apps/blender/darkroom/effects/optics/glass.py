@@ -10,9 +10,9 @@ import msgspec
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.operations.coordinates import WarpSampling
 from rasm.compositing.operations.filters import blurred, gradient
 from rasm.compositing.operations.motion import Clock, hashed, origin
-from rasm.compositing.operations.warping import WarpSampling
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import menu_switch, switch, where

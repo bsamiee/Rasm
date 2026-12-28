@@ -20,8 +20,8 @@ from rasm.addons.operators.file_browser import SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
 from rasm.addons.registration.declarations import Declarations
+from rasm.compositing.color.luts import STAMPS
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.compositing.luts.files import STAMPS
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
 from rasm.datablocks.operators import call_operator

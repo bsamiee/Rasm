@@ -28,10 +28,10 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import display_color, Metrics, Spacing
+from rasm.compositing.color.luts import Sampling
 from rasm.compositing.effects.inputs import entered, entry_value
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.compositing.luts.sampling import Sampling
 from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.evaluation.arrays import matrix_rows
 from rasm.datablocks.evaluation.updates import when_updated

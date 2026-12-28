@@ -17,8 +17,8 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.scenes import emission_plane
+from rasm.compositing.effects.catalog import Phase
 from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.order import Phase
 from rasm.compositing.effects.records import Entry, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.preparation.render import StagedRender

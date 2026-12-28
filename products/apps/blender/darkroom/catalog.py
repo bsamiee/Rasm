@@ -2,7 +2,7 @@
 
 from typing import Final
 
-from rasm.compositing.effects.order import Phase
+from rasm.compositing.effects.catalog import Phase
 from rasm.compositing.registration import EffectChain
 
 from .color.stock import looks

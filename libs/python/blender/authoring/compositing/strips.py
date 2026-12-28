@@ -1,10 +1,11 @@
-"""Standalone compositor effect placement on sequencer strips and saving effects as assets."""
+"""Effects on strips of the sequencer, and effects saved to an asset library."""
 
 from collections.abc import Iterable
 from contextlib import ExitStack
 from enum import Enum
 from functools import cached_property, partial
 from itertools import chain
+from pathlib import Path
 from typing import Annotated, ClassVar, Final
 
 from bl_ui.space_sequencer import SEQUENCER_MT_modifier_add
@@ -18,22 +19,23 @@ from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.arrangements import EditorState
 from rasm.addons.settings.forms import PropertyCallbacks
+from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import Entry
 from rasm.compositing.panels.effect_commands import Choice
-from rasm.compositing.sequencer.assets import save_effect
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.rna.conditions import AllOf, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items, EnumItem
-from rasm.datablocks.rna.structs import BpyStruct, owning_id, struct_at
+from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id, struct_at
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import item_key
@@ -161,6 +163,25 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
 
 
+def asset_libraries(_owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+    """User asset library items of the context preferences."""
+    return enum_items(
+        tuple(
+            (row.name, row.name, row.path)
+            for preferences in option.of_optional(context).bind(lambda held: option.of_optional(held.preferences)).to_list()
+            for row in preferences.filepaths.asset_libraries
+            if isinstance(row, bpy.types.PreferencesAssetLibrary)
+        )
+    )
+
+
+class Saving(bpy.types.PropertyGroup):
+    """User asset library and catalog for active effect group."""
+
+    library: Annotated[str, bpy.props.EnumProperty(name="Library", items=asset_libraries)]
+    catalog: Annotated[str, bpy.props.StringProperty(name="Catalog", default="Effects")]
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -228,6 +249,51 @@ def sequencer_node_editor_state() -> Outcome[EditorState]:
     return EditorState.of(bpy.types.SpaceNodeEditor, {"node_tree_sub_type": "SEQUENCER"})
 
 
+@Operator.of(Saving, invoke=Popup[Saving].dialog(), options=frozenset())
+def save_effect(call: Call[Saving]) -> Outcome[OperatorResult]:
+    """Save active effect to user asset library."""
+    chosen = call.properties
+    group = context_member(call.context, bpy.types.Scene).bind(
+        lambda scene: (
+            option
+            .of_optional(scene.compositor_effects.active)
+            .bind(lambda entry: option.of_optional(entry.node_group))
+            .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member="active"))
+        )
+    )
+    folder = context_member(call.context, bpy.types.Preferences).bind(
+        lambda preferences: (
+            option
+            .of_optional(preferences.filepaths.asset_libraries.get(chosen.library))
+            .map(lambda row: Path(row.path))
+            .to_result_with(partial(Fault.of, Reason.ABSENT, preferences.filepaths.asset_libraries, member=chosen.library))
+        )
+    )
+
+    def stored(metadata: AssetMetadata, target_group: bpy.types.NodeTree, target_folder: Path) -> Outcome[OperatorResult]:
+        addon, name = call.addon, target_group.name
+        published: list[Path] = []
+
+        def finished(result: Outcome[Path]) -> Outcome[object]:
+            def recorded(path: Path) -> None:
+                published.append(path)
+                addon.log.logger.info("Published compositor effect", effect=name, path=str(path))
+
+            return result.map(recorded)
+
+        return (
+            write(target_group, {"allow_usage_in_scene_compositor_effect": True})
+            .bind(lambda _: publish_assets(target_folder, bpy.path.clean_name(name), {target_group: metadata}, namespace=addon.manifest.id, keep_marked=True))
+            .bind(lambda job: addon.scheduler.run(job.then(finished)).map(lambda _: Finished(reports=(("INFO", f"{'Saved' if published else 'Publishing'} {name} to {job.target}"),))))
+        )
+
+    return (
+        catch(lambda: AssetMetadata(key=save_effect.key, catalog=chosen.catalog), exception=msgspec.ValidationError)()
+        .map_error(partial(Fault.of, Reason.INVALID, chosen.catalog))
+        .bind(lambda metadata: combined(group, folder).bind(partial(stored, metadata)))
+    )
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EffectStripPlacement", "Strips", "placed_compositor", "placed_effect"]
+__all__ = ["EffectStripPlacement", "Saving", "Strips", "asset_libraries", "placed_compositor", "placed_effect", "save_effect"]

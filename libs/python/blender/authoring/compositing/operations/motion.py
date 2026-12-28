@@ -1,6 +1,7 @@
-"""Compositor clocks, noise streams, shutter poses, and motion trails."""
+"""Clocks, shutters and waves an effect moves by, noise that changes with them, and the trail motion leaves."""
 
-from math import floor
+from enum import auto, Enum
+from math import floor, tau
 from types import MappingProxyType
 from typing import Annotated, Final, Self
 
@@ -18,10 +19,13 @@ from rasm.datablocks.animation.curves import Animation, Keyframes
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, path_from_id
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.expressions import array_api
+from rasm.nodes.expressions.conditions import menu_switches, switch
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.keys import KeyedTree
+from rasm.rasters.arithmetic import periodic
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Count, Identifier, NonNegative
 
@@ -136,6 +140,30 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
         return combined(lengths, KeyedTree.used_by(entry, addon.manifest.id)).bind(baked) if self.sockets else lengths.map(lambda _: ())
 
 
+class WaveForm(Enum):
+    """Rise and fall within one wave."""
+
+    SINE = auto()
+    SAW = auto()
+    TRIANGLE = auto()
+
+
+class Oscillation(msgspec.Struct, frozen=True, kw_only=True):
+    """Shape of each wave, and its travel while the clock runs."""
+
+    form: Annotated[Input[WaveForm], msgspec.Meta(description="Rise and fall within one wave")] = WaveForm.SINE
+    steps: Annotated[Input[int], msgspec.Meta(ge=0, description="Hard steps each wave is cut into, smooth at 0")] = 0
+    phase: Annotated[Input[float], msgspec.Meta(description="Shift along the wave, one wave per turn", extra={"unit": "rad"})] = 0.0
+    clock: Clock = Clock(speed=0.0)
+
+    def levels(self, *places: Expr) -> tuple[Expr, ...]:
+        """Height from 0 to 1 at places counted in waves."""
+        moved = tuple(place + (math("DIVIDE", self.phase, tau) - self.clock.time()) for place in places)
+        cases = {form: tuple(periodic(kind, place, array_api) for place in moved) for form, kind in ((WaveForm.SINE, "SIN"), (WaveForm.SAW, "SAW"), (WaveForm.TRIANGLE, "TRI"))}
+        smooth = menu_switches(self.form, cases)
+        return tuple(switch(self.steps, level, math("MINIMUM", math("FLOOR", level * math("ADD", self.steps, 1.0)) / self.steps, 1.0)) for level in smooth)
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [CLOCKS]
@@ -151,6 +179,7 @@ def held_frame(frame: Input[float], hold: Input[float], /) -> Expr:
 
 
 timing: Final = DerivedInputs(of=lambda _addon, scene, _entry: Ok({RATE.key: rate(scene)}), sockets=(RATE,), reads=((bpy.types.RenderSettings, FPS_PROP), (bpy.types.RenderSettings, FPS_BASE_PROP)))
+
 
 # --- [NOISE]
 
@@ -204,6 +233,7 @@ shutter: Final = DerivedInputs(
     reads=tuple((bpy.types.RenderSettings, bpy.types.RenderSettings.bl_rna.properties[name]) for name in ("motion_blur_shutter", "motion_blur_position")),
 )
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LENGTH", "OPENING", "RATE", "Clock", "Shutter", "ShutterPoses", "hashed", "origin", "rate", "shutter", "timing", "trailed"]
+__all__ = ["LENGTH", "OPENING", "RATE", "Clock", "Oscillation", "Shutter", "ShutterPoses", "WaveForm", "hashed", "origin", "rate", "shutter", "timing", "trailed"]

@@ -6,6 +6,7 @@ from functools import cached_property, partial, reduce
 from itertools import chain
 from operator import or_
 from types import MappingProxyType
+from typing import final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -19,7 +20,6 @@ from rasm.compositing.effects.entries import EXECUTING, marked, Pinned, StackEnd
 from rasm.compositing.effects.graph_inputs import PreviewFrame
 from rasm.compositing.effects.inputs import captured, entered, entry_input, restored, valued
 from rasm.compositing.effects.installation import CompositorEffect, FromFile
-from rasm.compositing.effects.order import Phase, StageBorder
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix
 from rasm.compositing.operations.blending import BLEND, MODE, OPACITY
 from rasm.datablocks.animation.curves import copy_animation
@@ -36,6 +36,37 @@ from rasm.render.cameras import views
 from rasm.render.compositor_effects import add_effect, Enabled, keeping_active, move_effect, remove_effect
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+@final
+class Phase(msgspec.Struct, frozen=True, kw_only=True):
+    """Run of ranked effects in processing order under its key, each member one rank, the add menu filing them under the key's display name."""
+
+    key: Identifier
+    members: tuple[CompositorEffect | tuple[CompositorEffect, ...], ...]
+
+    @property
+    def ranked(self) -> tuple[tuple[CompositorEffect, ...], ...]:
+        """Effects of each rank in order."""
+        return tuple(member if isinstance(member, tuple) else (member,) for member in self.members)
+
+
+class StageBorder(msgspec.Struct, frozen=True, kw_only=True):
+    """Ordering invariant refusing drops or moves that place any trailing effect before any leading effect."""
+
+    leading: frozenset[Identifier]
+    trailing: frozenset[Identifier]
+    description: str = ""
+
+    def crosses(self, order: Sequence[Identifier]) -> bool:
+        """Returns whether any trailing key precedes any leading key in `order`."""
+        lead_max = max((index for index, key in enumerate(order) if key in self.leading), default=-1)
+        trail_min = min((index for index, key in enumerate(order) if key in self.trailing), default=len(order))
+        return trail_min < lead_max
+
+    def check(self, order: Sequence[Identifier], subject: object) -> Outcome[None]:
+        """Refuses `order` when a trailing effect crosses ahead of a leading effect."""
+        return Error(Fault.of(Reason.OUTSIDE, subject, tuple(order), member=self.description or "stage border")) if self.crosses(order) else Ok(None)
 
 
 class Owned(msgspec.Struct, frozen=True, kw_only=True):
@@ -340,4 +371,4 @@ def taken_over(addon: Addon, prior: bpy.types.SceneCompositorEffect, entry: bpy.
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EffectCatalog", "Owned"]
+__all__ = ["EffectCatalog", "Owned", "Phase", "StageBorder"]
