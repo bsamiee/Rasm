@@ -135,7 +135,7 @@ internal static class Statistics {
         return measurement switch {
             Measurement.Statistics statistics => Described(sample, statistics),
             Measurement.Luminance { Statistic: var statistic } luminance => Summarized(sample, (statistic.PerChannel ? sample.Colors : sample.Levels(PixelMeasure.Light)) with { stops = statistic.Logarithmic.Flag }, luminance),
-            Measurement.Percentiles percentiles => Ranked(sample, sample.Levels(percentiles.Of), percentiles.Shares.Map(static share => (float)share).Strict()),
+            Measurement.Percentiles percentiles => Ranked(sample, sample.Levels(percentiles.Measure), percentiles.Shares.Map(static share => (float)share).Strict()),
             Measurement.Tones tones => sample.Asked([imaging_measurement_role.tones], [sample.Levels(PixelMeasure.Light)], (pins, asked) => asked with {
                 tiles = pins.Of(Some(new imaging_tiles { columns = (uint)tones.Grid.Width, rows = (uint)tones.Grid.Height, low = (float)tones.Low, high = (float)tones.High })),
             }),
@@ -324,7 +324,7 @@ internal static class Statistics {
                  from copied in scope.Copy(cut, [(source, sample.Region, Point.Empty)])
                  select (MPSImage)cut
            from measured in scope.Record(Restoration.Profiled(new ImageFilter.NoiseReduction(1f, 1f, Sizes(noise, sample.Region.Size)) {
-               SmoothShare = (float)noise.Smooth, Clipping = noise.Clipping,
+               SmoothShare = (float)noise.Smooth, Clipping = noise.ClippingLevel,
            }, part), extent, destination)
            select unit;
 

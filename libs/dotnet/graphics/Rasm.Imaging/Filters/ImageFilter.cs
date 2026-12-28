@@ -389,7 +389,7 @@ public sealed record NoiseProfile(
 
     [Description("Noise of a picture of any size, found in squares spread over it. None where it shows no smooth place")]
     internal static IO<Option<NoiseProfile>> Found(PixelReader picture, IRenderer renderer, int sizes = Usual, float clipping = float.PositiveInfinity)
-        => picture.Sampled(side: 1 << 10, most: 4).Bind(squares => renderer.Measured(Picture.Of(squares).Read(new Measurement.Noise(sizes) { Clipping = clipping }).ToOption()));
+        => picture.Sampled(side: 1 << 10, most: 4).Bind(squares => renderer.Measured(Picture.Of(squares).Read(new Measurement.Noise(sizes) { ClippingLevel = clipping }).ToOption()));
 
     [Description("Noise alike at so many sizes, in place of one still to be measured")]
     internal static NoiseProfile Even(int sizes) => new(1f, 0f) { Sizes = toSeq(Enumerable.Repeat(new NoisePower(1f, 1f), sizes)).Strict() };

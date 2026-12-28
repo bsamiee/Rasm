@@ -190,7 +190,7 @@ public sealed class StatisticsAndMeasurementsTests {
         ], extent);
 
         Seq<float> measured = TestHost.Renderer.Measured(source.Read(
-            new Measurement.Percentiles(Fraction.MaxValue, Fraction.MinValue, Fraction.Create(0.75f), Fraction.Create(0.25f), Fraction.Half) { Of = PixelMeasure.Peak })).Run();
+            new Measurement.Percentiles(Fraction.MaxValue, Fraction.MinValue, Fraction.Create(0.75f), Fraction.Create(0.25f), Fraction.Half) { Measure = PixelMeasure.Peak })).Run();
 
         Expect.Close([4f, 0.125f, 2f, 0.25f, 1f], [.. measured], 1e-5f);
     }

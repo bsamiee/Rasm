@@ -63,7 +63,7 @@ public closed record Measurement {
 
     [Description("What a measure reaches at shares of the pixels, from 0 for the least to 1 for the greatest")]
     public sealed record Percentiles(params Seq<Fraction> Shares) : Measurement, IMeasurement<Seq<float>> {
-        public PixelMeasure Of { get; init; } = PixelMeasure.Light;
+        public PixelMeasure Measure { get; init; } = PixelMeasure.Light;
     }
 
     [Description("One statistic of the light in a single texel, for the color steps that read it")]
@@ -135,7 +135,7 @@ public closed record Measurement {
     public sealed record Noise([property: Range(1, 12)] int Levels = 5) : Measurement, IMeasurement<NoiseProfile> {
         [Description("Share of the picture smooth enough to show noise alone")] public Fraction Smooth { get; init; } = Fraction.Clamped(0.25f);
 
-        [Description("Light at which a channel stops recording")] public float Clipping { get; init; } = float.PositiveInfinity;
+        [Description("Light at which a channel stops recording")] public float ClippingLevel { get; init; } = float.PositiveInfinity;
     }
 
     [Description("Mean color of each patch of a chart")]
