@@ -68,6 +68,12 @@ typedef struct material_unit_object {
 
 ROWS(material_unit_object);
 
+typedef struct material_unit_site {
+    uint32_t object MEANING("Number of the object the units lie on");
+    float stretch MEANING("Most the spacings may change by to close the tile");
+    packed_float2 tile MEANING("Width and height the surface repeats after, 0 for a side that ends");
+} material_unit_site;
+
 typedef struct material_unit_search {
     packed_float3 low MEANING("Corner of the region on the wall");
     packed_float2 cell MEANING("Sides of a square that is searched at once, no wider than the smallest unit");
@@ -99,9 +105,10 @@ typedef struct material_unit_measure {
     packed_float3 largest MEANING("Longest sides of a unit");
     packed_float3 low MEANING("Corner of what the layout fills on the wall, minus infinity where it runs on");
     packed_float3 high;
+    packed_float2 repeat MEANING("Width and height after which the units come round again, 0 on a side where they do not");
 } material_unit_measure;
 
-static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 52U);
+static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 60U && sizeof(material_unit_site) == 16U);
 static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
 static_assert(sizeof(material_set_unit) == 88U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
 static_assert(sizeof(material_unit_object) == 80U && alignof(material_unit_object) == 8U);

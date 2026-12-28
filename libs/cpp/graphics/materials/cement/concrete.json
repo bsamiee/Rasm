@@ -170,11 +170,11 @@
             "air": "air_on_film",
             "lifts": "cast_in_place",
             "form": "plywood",
-            "ties": { "base": "sleeved", "origin": [0.225, 0.3] },
+            "ties": { "base": "sleeved", "fixings": { "margin": [0.225, 0.3] } },
             "seed": 5
         },
         "bare_plywood_formed": { "base": "plywood_formed", "source": "Birch panels without a film, whose grain and thirst the wall takes", "form": "bare_plywood", "seed": 6 },
-        "climbing_formed": { "base": "plywood_formed", "source": "A core wall climbed 3 m a pour with long waits between lifts. Estimates", "cement": "lean", "lifts": "cold_jointed", "form": "climbing", "ties": { "base": "sleeved", "spacing": [1.25, 1.25], "origin": [0.625, 0.4] }, "seed": 7 },
+        "climbing_formed": { "base": "plywood_formed", "source": "A core wall climbed 3 m a pour with long waits between lifts. Estimates", "cement": "lean", "lifts": "cold_jointed", "form": "climbing", "ties": { "base": "sleeved", "fixings": { "spacing": [1.25, 1.25], "margin": [0.625, 0.4] } }, "seed": 7 },
         "board_marked": {
             "base": "poured",
             "source": "A wall against new sawn softwood. studies/evidence/masonry/cement.md, Skin at the form and Voids: size and count. The share torn off with the boards is an estimate",
@@ -204,7 +204,7 @@
             "source": "Concrete hung in woven polypropylene, whose weave drains the skin and lets the air out. Void share is an estimate",
             "air": { "volume": 0.0006 },
             "form": "fabric",
-            "ties": { "base": "plugged", "spacing": [0.6, 0.6], "origin": [0.0, 0.0], "plugged": 0.0, "depth": 0.02 },
+            "ties": { "base": "plugged", "fixings": { "margin": [0.0, 0.0] }, "plugged": 0.0, "depth": 0.02 },
             "seed": 12
         },
         "ribbed": { "base": "poured", "source": "Ribs of 25 mm at 51 mm from a liner of rubber, ready for a hammer", "form": "ribbed", "air": { "volume": 0.003 }, "seed": 13 },

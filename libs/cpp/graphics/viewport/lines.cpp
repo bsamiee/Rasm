@@ -131,7 +131,7 @@ auto found(Plan& plan, const viewport_drawing& drawing) -> Found {
     };
     plan.update(over(plan, "viewport_line_joints", lines.segments, placed.used), junctions, counting({loose, topologies}, {settings}));
     const auto links =
-        plan.run(over(plan, "viewport_line_links", lines.segments, placed.used), rows<vector_link>(lines.segments), counting({loose, junctions, placed.starts, bodies, topologies}, {settings}));
+        plan.run(over(plan, "viewport_line_links", lines.segments, placed.used), rows<Chain_link>(lines.segments), counting({loose, junctions, placed.starts, bodies, topologies}, {settings}));
     const auto chained = vector::chained(plan, {.links = links, .count = placed.used, .capacity = lines.segments, .contours = lines.segments, .undirected = true});
     const std::array ordered{as_role(viewport_drawing_role_segments, rows<viewport_segment>(lines.segments)), rows<vector_contour>(lines.segments)};
     const auto written = plan.run(over(plan, "viewport_line_order", lines.segments, placed.used), ordered, counting({loose, chained.places, chained.contours}));

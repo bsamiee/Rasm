@@ -9,12 +9,14 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <numbers>
 #include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"
@@ -56,30 +58,20 @@ struct Path_record {
 
     auto write(std::span<std::byte> room) const -> std::size_t {
         auto used = sizeof(vector_paths);
-        const auto stored = [&]<typename Item>(const std::vector<Item>& items)->const Item* _Nullable {
+        const auto store = [&]<typename Item>(const std::vector<Item>& items, const Item* _Nullable& held, std::size_t& count) {
             const auto bytes = std::as_bytes(std::span{items});
             const auto place = used + bytes.size() <= room.size() ? room.subspan(used, bytes.size()) : std::span<std::byte>{};
             used += bytes.size();
             std::ranges::copy(bytes.first(place.size()), place.begin());
-            return place.empty() ? nullptr : static_cast<const Item*>(__builtin_assume_aligned(place.data(), alignof(Item)));
+            held = place.empty() ? nullptr : static_cast<const Item*>(__builtin_assume_aligned(place.data(), alignof(Item)));
+            count = items.size();
         };
-        const auto* const held_paths = stored(paths);
-        const auto* const held_points = stored(points);
-        const auto* const held_weights = stored(weights);
-        const auto* const held_samples = stored(samples);
-        const auto* const held_verbs = stored(verbs);
-        const vector_paths record{
-            .paths = held_paths,
-            .path_count = paths.size(),
-            .verbs = held_verbs,
-            .verb_count = verbs.size(),
-            .points = held_points,
-            .point_count = points.size(),
-            .weights = held_weights,
-            .weight_count = weights.size(),
-            .samples = held_samples,
-            .sample_count = samples.size()
-        };
+        vector_paths record{};
+        store(paths, record.paths, record.path_count);
+        store(points, record.points, record.point_count);
+        store(weights, record.weights, record.weight_count);
+        store(samples, record.samples, record.sample_count);
+        store(verbs, record.verbs, record.verb_count);
         std::ranges::copy(std::as_bytes(std::span{&record, 1UZ}).first(used <= room.size() ? sizeof(record) : 0UZ), room.begin());
         return used;
     }
@@ -145,7 +137,7 @@ struct Quadratic {
 };
 
 struct Cubic {
-    std::array<simd_double2, 4> controls;
+    std::array<simd_double2, 4> controls{};
     double weight{1};
 
     static auto of(const vector_curve& curve) -> Cubic {
@@ -189,21 +181,27 @@ struct Cubic {
 struct Draws {
     std::uint32_t seed;
 
-    auto word(std::uint32_t index, std::uint32_t lane) const -> std::uint32_t { return mixed_word(mixed_word(seed ^ mixed_word(lane + 1U)) + index); }
+    auto word(std::uint32_t index, auto lane) const -> std::uint32_t { return mixed_word(mixed_word(seed ^ mixed_word(std::to_underlying(lane) + 1U)) + index); }
 
-    auto unit(std::uint32_t index, std::uint32_t lane) const -> double { return word(index, lane) * 0x1p-32; }
+    auto unit(std::uint32_t index, auto lane) const -> double { return word(index, lane) * 0x1p-32; }
 
-    auto normal(std::uint32_t index, std::uint32_t lane) const -> double {
+    auto normal(std::uint32_t index, auto lane) const -> double {
         const auto angle = 2 * std::numbers::pi * word(word(index, lane), lane) * 0x1p-32;
         return std::sqrt(-2 * std::log1p(-unit(index, lane))) * std::cos(angle);
     }
 
-    auto drift(double place, std::uint32_t lane) const -> double {
+    auto drift(double place, auto lane) const -> double {
         const auto before = std::floor(place);
         const auto turn = 0.5 * std::numbers::pi * (place - before);
         const auto index = static_cast<std::uint32_t>(static_cast<std::int64_t>(before));
         return std::cos(turn) * normal(index, lane) + std::sin(turn) * normal(index + 1U, lane);
     }
+};
+
+struct Outlined_paths {
+    std::vector<vector_curve> curves;
+    std::vector<vector_contour> contours;
+    std::vector<std::uint32_t> before;
 };
 
 struct Limit {
@@ -219,6 +217,22 @@ struct Limit {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto packed(simd_double2 at) -> packed_float2 { return {static_cast<float>(at.x), static_cast<float>(at.y)}; }
+
+inline auto totals(std::span<const double> values) -> std::vector<double> {
+    std::vector<double> sums(values.size() + 1U);
+    std::partial_sum(values.begin(), values.end(), std::next(sums.begin()));
+    return sums;
+}
+
+inline auto outlined(const vector_paths& paths) -> Outlined_paths {
+    const auto needs = vector_paths_outline(paths, nullptr, nullptr, nullptr);
+    Outlined_paths made{
+        .curves = std::vector<vector_curve>(needs.curve_count), .contours = std::vector<vector_contour>(needs.contour_count), .before = std::vector<std::uint32_t>(paths.path_count + 1U)
+    };
+    const auto drawn = vector_paths_outline(paths, made.curves.data(), made.contours.data(), made.before.data());
+    made.curves.resize(drawn.curve_count);
+    return made;
+}
 
 inline auto limited(std::span<const Limit> limits, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
     return data::outcomes::each(limits, [row](const Limit& limit) { return scheduling::within(limit.control, limit.value, limit.least, limit.most, row); });

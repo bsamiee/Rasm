@@ -412,7 +412,7 @@ static inline auto turned(const viewport_segment held, const bool backward) -> v
     number < count ? joined() : void();
 }
 
-[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void viewport_line_links(device vector_link* const links [[buffer(0)]],
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void viewport_line_links(device Chain_link* const links [[buffer(0)]],
     const device viewport_segment* const segments [[buffer(1)]],
     const device viewport_junction* const junctions [[buffer(2)]],
     const device uint* const starts [[buffer(3)]],
@@ -485,12 +485,12 @@ static inline auto turned(const viewport_segment held, const bool backward) -> v
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void viewport_line_order(device viewport_segment* const ordered [[buffer(0)]],
     device vector_contour* const chains [[buffer(1)]],
     const device viewport_segment* const segments [[buffer(2)]],
-    const device vector_chain_place* const places [[buffer(3)]],
+    const device Chain_place* const places [[buffer(3)]],
     const device vector_contour* const contours [[buffer(4)]],
     constant uint& count [[buffer(5)]],
     const uint number [[thread_position_in_grid]]) {
     const auto placed = [&] {
-        const vector_chain_place found = places[number];
+        const Chain_place found = places[number];
         const uint row = found.place / 2U;
         viewport_segment segment = turned(segments[number], found.place % 2U != 0U);
         segment.chain = found.contour;

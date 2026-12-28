@@ -81,9 +81,14 @@ struct Search_frame {
 
 static inline auto stands_in(const float4 whole, const float4 piece) -> float2 { return metal::clamp(0.5F * (whole.xy + whole.zw), piece.xy, piece.zw); }
 
-[[gnu::always_inline]] static inline auto bond_listed(
-    const material_units laid, const material_unit_object wall, const uint object, const constant material_unit_search& search, const Search_frame frame, const Unit_rows rows) -> void {
-    const Set_out_wall set = laid.set_out(wall, laid.bond.module(laid.sides(), Pattern_period()));
+[[gnu::always_inline]] static inline auto bond_listed(const material_units laid,
+    const material_unit_object wall,
+    const uint object,
+    const Pattern_period period,
+    const constant material_unit_search& search,
+    const Search_frame frame,
+    const Unit_rows rows) -> void {
+    const Set_out_wall set = laid.set_out(wall, laid.bond.module(laid.sides(), period));
     const float3 start(laid.start(wall), 0.0F);
     const auto seen = [&](const float3 held) { return float2(held[frame.lanes.x], held[frame.lanes.y]); };
     const auto spread = [&](const float2 held) {
@@ -125,17 +130,25 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
     fold(Steps<4U>(), uint4(0U), probed);
 }
 
-[[gnu::always_inline]] static inline auto cell_listed(
-    const material_units laid, const material_unit_object wall, const uint object, const constant material_unit_search& search, const Search_frame frame, const Unit_rows rows) -> void {
+[[gnu::always_inline]] static inline auto cell_listed(const material_units laid,
+    const material_unit_object wall,
+    const uint object,
+    const Pattern_period period,
+    const constant material_unit_search& search,
+    const Search_frame frame,
+    const Unit_rows rows) -> void {
     struct Walk {
         uint part;
         uint first;
     };
 
     const float2 start = laid.start(wall);
-    const float2 middle = frame.low + (float2(frame.square) + 0.5F) * frame.cell - start;
-    const Surface_location at{float3(middle, 0.0F), float3(0.0F), float3(0.0F)};
-    const Unit_layout<Unit_distortion> layout{laid, laid.module(Pattern_period()), at, 0.5F * metal::max(frame.cell.x, frame.cell.y), {}, {}, object, start};
+    const Unit_module grid = laid.module(period);
+    const float2 middle = grid.tile.stated * (frame.low + (float2(frame.square) + 0.5F) * frame.cell - start);
+    const float margin = 0.5F * metal::max(frame.cell.x, frame.cell.y) * metal::max(metal::length(grid.tile.stated[0]), metal::length(grid.tile.stated[1]));
+    const Unit_layout<Unit_distortion> layout{laid, grid, {float3(middle, 0.0F), float3(0.0F), float3(0.0F)}, margin, {}, {}, object, start};
+    const float2 scale(metal::length(grid.tile.laid[0]), metal::length(grid.tile.laid[1]));
+    const auto set = [&](const float2 place) { return start + grid.tile.laid * place; };
 
     const auto entered = [&](const uint, const Walk held) {
         const auto part = layout.part_at(held.part, held.first);
@@ -146,10 +159,13 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
             const auto place = layout.place_unit(part, unit, moved, -INFINITY);
             const uint key = layout.named(place.name);
             const Unit_identity own = layout.identified(key, place.kind);
-            const float2 center = start + place.middle;
+            const float2 center = set(place.middle);
             const auto rectangle = [&] {
                 const float2 half_extent = place.half_extent - 0.5F * float2(laid.joint);
-                const float4 whole(center - half_extent, center + half_extent);
+                const auto corner = [&](const uint index) {
+                    const float2 side(index == 1U || index == 2U ? 1.0F : -1.0F, index > 1U ? 1.0F : -1.0F);
+                    return material_set_corner{set(place.middle + side * half_extent), 0.0F, 0U, 0U};
+                };
 
                 const bool level = place.axis.x > 0.0F;
                 const auto listed = [&] {
@@ -157,7 +173,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                         float3(0.0F),
                         {center,
                             place.axis,
-                            2.0F * (level ? half_extent : half_extent.yx),
+                            2.0F * (level ? half_extent * scale : (half_extent * scale).yx),
                             own.element,
                             layout.numbered(place.kind) + 1U,
                             own.lot,
@@ -165,8 +181,8 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                             place.rise,
                             laid.sides().z,
                             laid.sides().z},
-                        whole,
-                        whole);
+                        4U,
+                        corner);
                 };
                 metal::all(half_extent > 0.0F) && frame.holds(center) ? listed() : void();
             };
@@ -199,14 +215,14 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                         const float turned = metal::abs(bulge) > 1.0F ? M_PI_F - half_turn : half_turn;
                         return metal::copysign(metal::tan(0.5F * turned), bulge);
                     };
-                    return material_set_corner{start + from, bulge != 0.0F ? bent() : 0.0F, 0U, 0U};
+                    return material_set_corner{set(from), bulge != 0.0F ? bent() : 0.0F, 0U, 0U};
                 };
                 const auto listed = [&] {
                     rows.write(search,
                         float3(0.0F),
                         {center,
                             place.axis,
-                            layout.spanned(metal::transpose(rotation(place.axis)), 2.0F * place.half_extent - float2(laid.joint)),
+                            layout.spanned(metal::transpose(rotation(place.axis)), (2.0F * place.half_extent - float2(laid.joint)) * scale),
                             own.element,
                             layout.numbered(place.kind) + 1U,
                             own.lot,
@@ -241,6 +257,26 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                                                                                : material_unit_listing_whole;
 }
 
+[[gnu::always_inline]] static inline auto repeat_of(const material_units laid) -> float2 {
+    constexpr float near = 0x1p-10F;
+    constexpr uint most = 64U;
+    const auto whole = [](const float turns) { return metal::abs(turns - metal::rint(turns)) < near; };
+    const auto times = [&](const float share) {
+        return float(fold(Steps<most>(), 1U, [](const uint, const uint held) { return held + 1U; }, [&](const uint held) { return !whole(float(held) * share); }));
+    };
+    const auto patterns = laid.spacings();
+    const auto shared = [&](const uint index, const float held) {
+        const float along = patterns[index].along.x;
+        return along > 0.0F ? held * times(held / along) : held;
+    };
+    const float2 up(patterns[0].up.x, patterns[0].up.y);
+    const float across = fold(Steps<material_stated_steps_limit>(), metal::abs(patterns[0].along.x), shared);
+    const bool level = patterns[0].along.y == 0.0F && across > 0.0F && up.y > 0.0F;
+    const float2 repeat = level ? float2(across, up.y * times(up.x / across)) : float2(0.0F);
+    const float2 stated = laid.bonded() ? float2(patterns[0].along.x, up.y) : repeat;
+    return metal::select(float2(0.0F), stated, stated < float(most) * laid.pitch());
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_units);
@@ -251,11 +287,12 @@ MATERIAL_STAGE(material_bevel);
 MATERIAL_STAGE(material_shade_variation);
 
 [[kernel, host_name("material_units_units_measured")]] void units_measured(
-    const device material_units& stated [[buffer(0)]], constant uint& object [[buffer(1)]], device material_unit_measure& measure [[buffer(2)]]) {
+    const device material_units& stated [[buffer(0)]], constant material_unit_site& site [[buffer(1)]], device material_unit_measure& measure [[buffer(2)]]) {
     const material_units laid = stated;
-    const material_unit_object wall = laid.owner(object);
+    const material_unit_object wall = laid.owner(site.object);
+    const Pattern_period period(float2(site.tile), site.stretch);
     const bool3 ended = float3(wall.high) > float3(wall.low);
-    const float3 smallest = laid.bonded() ? laid.bond.smallest(laid.bond.module(laid.sides(), Pattern_period())) : float3(laid.pitch(), laid.sides().z);
+    const float3 smallest = laid.bonded() ? laid.bond.smallest(laid.bond.module(laid.sides(), period)) : float3(laid.pitch(), laid.sides().z);
     const auto longer = [&](const uint index, const float held) {
         return metal::max(held, metal::max3(laid.bond.sizes.first[index].size[0], laid.bond.sizes.first[index].size[1], laid.bond.sizes.first[index].size[2]));
     };
@@ -267,20 +304,26 @@ MATERIAL_STAGE(material_shade_variation);
     const float2 cell = fold(Steps<material_cell_corners>(), float2(side), reached);
     const float3 largest = laid.bonded() ? float3(side) : float3(2.0F * metal::max(cell.x, cell.y));
     measure = material_unit_measure{
-        listing_of(laid, wall), smallest, largest, metal::select(float3(-INFINITY, -INFINITY, 0.0F), float3(wall.low), ended), metal::select(float3(INFINITY), float3(wall.high), ended)
+        listing_of(laid, wall),
+        smallest,
+        largest,
+        metal::select(float3(-INFINITY, -INFINITY, 0.0F), float3(wall.low), ended),
+        metal::select(float3(INFINITY), float3(wall.high), ended),
+        metal::select(repeat_of(laid), float2(site.tile), float2(site.tile) > 0.0F)
     };
 }
 
 [[kernel, host_name("material_units_units_listed")]] void units_listed(const device material_units& stated [[buffer(0)]],
-    constant uint& object [[buffer(1)]],
+    constant material_unit_site& site [[buffer(1)]],
     constant material_unit_search& search [[buffer(2)]],
     device metal::atomic_uint* totals [[buffer(3)]],
     device material_set_unit* units [[buffer(4)]],
     device material_set_corner* corners [[buffer(5)]]) {
     const material_units laid = stated;
-    const material_unit_object wall = laid.owner(object);
+    const material_unit_object wall = laid.owner(site.object);
+    const Pattern_period period(float2(site.tile), site.stretch);
     const Search_frame frame = Search_frame::of(search, grid_position());
     const Unit_rows rows{totals, units, corners};
-    const uint drawer = laid.named(object, 0U);
-    laid.bonded() ? bond_listed(laid, wall, drawer, search, frame, rows) : cell_listed(laid, wall, drawer, search, frame, rows);
+    const uint drawer = laid.named(site.object, 0U);
+    laid.bonded() ? bond_listed(laid, wall, drawer, period, search, frame, rows) : cell_listed(laid, wall, drawer, period, search, frame, rows);
 }

@@ -58,13 +58,6 @@ typedef struct imaging_glare_air {
     float scale MEANING("Pixels of the picture for each radian, the focal length over the pitch of a pixel");
 } imaging_glare_air;
 
-#ifdef __METAL_VERSION__
-struct imaging_glare_cause {
-    imaging_glare_lobe lobe;
-    float scale;
-};
-#endif
-
 typedef struct imaging_glare {
     imaging_glare_spread spread;
     imaging_glare_air air MEANING("What the air before the lens adds to the lobes");
@@ -81,7 +74,7 @@ typedef struct imaging_glare {
 #ifdef __METAL_VERSION__
     auto light(float4 color) const -> float3;
     auto scattered(float distance) const -> float3;
-    auto cause(uint index) const -> imaging_glare_cause;
+    auto cause(uint index) const -> imaging_glare_lobe;
     auto causes() const -> Steps<imaging_glare_lobe_limit + 2U>;
 #endif
 } imaging_glare;
@@ -131,43 +124,36 @@ static inline float imaging_glare_distance(const imaging_glare_lobe lobe, const 
 
 #ifndef __METAL_VERSION__
 static inline imaging_glare_spread imaging_glare_in_eye(const float years, const float scale) {
-    const float aged = 1.0F + __builtin_powf(years / 70.0F, 4.0F);
-    const float veil = 0.138F * aged;
-    const imaging_glare_lobe none = {{0.0F, 0.0F, 0.0F}, 1.0F, 3.0F, 0.0F, 0.0F};
-    const imaging_glare_spread spread = {{{{0.478F, 0.478F, 0.478F}, 6.98132e-4F, 3.0F, 0.0F, 0.0F}, {{veil, veil, veil}, 9.48871e-4F, 2.0F, 0.0F, 1.57079633F}, none, none}, scale, 2U};
+    const float veil = 0.138F * (1.0F + __builtin_powf(years / 70.0F, 4.0F));
+    const imaging_glare_spread spread = {{{{0.478F, 0.478F, 0.478F}, 6.98132e-4F, 3.0F, 0.0F, 0.0F}, {{veil, veil, veil}, 9.48871e-4F, 2.0F, 0.0F, 1.57079633F}}, scale, 2U};
     return spread;
 }
 
 static inline imaging_glare_spread imaging_glare_behind_film(const packed_float3 share, const float base, const float index, const float scale) {
-    const imaging_glare_lobe none = {{0.0F, 0.0F, 0.0F}, 1.0F, 3.0F, 0.0F, 0.0F};
-    const imaging_glare_spread spread = {{{share, 2.0F * base, 4.0F, 2.0F * base / __builtin_sqrtf(index * index - 1.0F), 0.0F}, none, none, none}, scale, 1U};
+    const imaging_glare_spread spread = {{{share, 2.0F * base, 4.0F, 2.0F * base / __builtin_sqrtf(index * index - 1.0F), 0.0F}}, scale, 1U};
     return spread;
 }
 
-static inline imaging_glare_spread imaging_glare_halo(const packed_float3 share, const packed_float3 reach, const float core, const float falloff, const float scale) {
-    const float slope = 2.0F + falloff;
-    const imaging_glare_lobe none = {{0.0F, 0.0F, 0.0F}, 1.0F, 3.0F, 0.0F, 0.0F};
-    const imaging_glare_spread even = {{{share, core, slope, 0.0F, reach.x}, none, none, none}, scale, 1U};
+static inline imaging_glare_spread imaging_glare_by_color(const packed_float3 share, const packed_float3 core, const packed_float3 reach, const float slope, const float scale) {
+    const imaging_glare_spread even = {{{share, core.x, slope, 0.0F, reach.x}}, scale, 1U};
     const imaging_glare_spread colored = {
-        {{{share.x, 0.0F, 0.0F}, core, slope, 0.0F, reach.x}, {{0.0F, share.y, 0.0F}, core, slope, 0.0F, reach.y}, {{0.0F, 0.0F, share.z}, core, slope, 0.0F, reach.z}, none}, scale, 3U
+        {{{share.x, 0.0F, 0.0F}, core.x, slope, 0.0F, reach.x}, {{0.0F, share.y, 0.0F}, core.y, slope, 0.0F, reach.y}, {{0.0F, 0.0F, share.z}, core.z, slope, 0.0F, reach.z}}, scale, 3U
     };
-    return reach.x <= reach.y && reach.y <= reach.z && reach.z <= reach.x ? even : colored;
+    const float across = core.x + reach.x;
+    const float along = core.y + reach.y;
+    const float beyond = core.z + reach.z;
+    return across <= along && along <= beyond && beyond <= across ? even : colored;
+}
+
+static inline imaging_glare_spread imaging_glare_halo(const packed_float3 share, const packed_float3 reach, const float core, const float falloff, const float scale) {
+    const packed_float3 cores = {core, core, core};
+    return imaging_glare_by_color(share, cores, reach, 2.0F + falloff, scale);
 }
 
 static inline imaging_glare_spread imaging_glare_soft_halo(const packed_float3 share, const packed_float3 deviation, const float scale) {
-    const float slope = 64.0F;
-    const float width = __builtin_sqrtf(slope);
-    const imaging_glare_lobe none = {{0.0F, 0.0F, 0.0F}, 1.0F, 3.0F, 0.0F, 0.0F};
-    const imaging_glare_spread even = {{{share, width * deviation.x, slope, 0.0F, 0.0F}, none, none, none}, scale, 1U};
-    const imaging_glare_spread colored = {
-        {{{share.x, 0.0F, 0.0F}, width * deviation.x, slope, 0.0F, 0.0F},
-            {{0.0F, share.y, 0.0F}, width * deviation.y, slope, 0.0F, 0.0F},
-            {{0.0F, 0.0F, share.z}, width * deviation.z, slope, 0.0F, 0.0F},
-            none},
-        scale,
-        3U
-    };
-    return deviation.x <= deviation.y && deviation.y <= deviation.z && deviation.z <= deviation.x ? even : colored;
+    const packed_float3 cores = {8.0F * deviation.x, 8.0F * deviation.y, 8.0F * deviation.z};
+    const packed_float3 endless = {0.0F, 0.0F, 0.0F};
+    return imaging_glare_by_color(share, cores, endless, 64.0F, scale);
 }
 
 // --- [PLAN]
@@ -200,24 +186,28 @@ inline auto imaging_glare::causes() const -> Steps<imaging_glare_lobe_limit + 2U
     return Steps<imaging_glare_lobe_limit + 2U>(metal::min(spread.count, uint(imaging_glare_lobe_limit)) + (metal::any(float3(air.extinction) > 0.0F) ? 2U : 0U));
 }
 
-inline auto imaging_glare::cause(const uint index) const -> imaging_glare_cause {
-    const auto turned = [&](const bool again) {
+inline auto imaging_glare::cause(const uint index) const -> imaging_glare_lobe {
+    const uint count = metal::min(spread.count, uint(imaging_glare_lobe_limit));
+    const auto turned = [&] {
         const float3 depth = float3(air.extinction) * air.distance;
         const float3 once = depth * metal::exp(-depth);
         const float3 more = metal::max(-expm1(-depth) - once, 0.0F);
         const float times = depth.g > 0.05F ? (depth.g - once.g) / more.g : 2.0F + depth.g / 3.0F;
-        const float asymmetry = again ? metal::powr(air.asymmetry, times) : air.asymmetry;
-        return imaging_glare_cause{{again ? more : once, 0.5F * (1.0F - asymmetry) * metal::rsqrt(asymmetry), 3.0F, 0.0F, 0.0F}, air.scale};
+        const float asymmetry = index > count ? metal::powr(air.asymmetry, times) : air.asymmetry;
+        return imaging_glare_lobe{index > count ? more : once, 0.5F * air.scale * (1.0F - asymmetry) * metal::rsqrt(asymmetry), 3.0F, 0.0F, 0.0F};
     };
-    const uint stated = metal::min(spread.count, uint(imaging_glare_lobe_limit));
-    return index < stated ? imaging_glare_cause{spread.lobes[index], spread.scale} : turned(index > stated);
+    const auto stated = [&] {
+        const imaging_glare_lobe lobe = spread.lobes[index];
+        return imaging_glare_lobe{lobe.share, spread.scale * lobe.core, lobe.slope, spread.scale * lobe.hole, spread.scale * lobe.reach};
+    };
+    return index < count ? stated() : turned();
 }
 
 static inline auto imaging_glare_moved(const thread imaging_glare& glare, const float texel, const bool widest) -> float3 {
     return fold(glare.causes(), float3(0.0F), [&](const uint index, const float3 held) {
-        const imaging_glare_cause cause = glare.cause(index);
-        const float near = 0.5F * imaging_glare_kept_radius * texel / cause.scale;
-        return held + float3(cause.lobe.share) * ((widest ? 1.0F : imaging_glare_enclosed(cause.lobe, 2.0F * near)) - imaging_glare_enclosed(cause.lobe, near));
+        const imaging_glare_lobe lobe = glare.cause(index);
+        const float near = 0.5F * imaging_glare_kept_radius * texel;
+        return held + float3(lobe.share) * ((widest ? 1.0F : imaging_glare_enclosed(lobe, 2.0F * near)) - imaging_glare_enclosed(lobe, near));
     });
 }
 
@@ -228,12 +218,11 @@ template <typename Tap>
     const auto causes = glare.causes();
     const Steps<imaging_glare_tap_limit> places(metal::max(taps / float(metal::max(causes.count, 1U)), 1.0F));
     return fold(causes, float3(0.0F), [&](const uint index, const float3 held) {
-        const imaging_glare_cause cause = glare.cause(index);
-        const float3 light = fold(places, float3(0.0F), [&](const uint place, const float3 sum) {
+        const imaging_glare_lobe lobe = glare.cause(index);
+        return held + float3(lobe.share) / float(places.count) * fold(places, float3(0.0F), [&](const uint place, const float3 sum) {
             const Sample_point point = fibonacci_point(place, places.count, float2(turn / math_tau, 0.5F));
-            return sum + tap(point.around(cause.scale * imaging_glare_distance(cause.lobe, point.scalar())));
+            return sum + tap(point.around(imaging_glare_distance(lobe, point.scalar())));
         });
-        return held + float3(cause.lobe.share) * light / float(places.count);
     });
 }
 

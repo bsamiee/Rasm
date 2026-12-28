@@ -308,6 +308,7 @@ extension ParticleSystem {
         try RenderingError.require(device === graph.commandQueue.device && textures.session.device === device, .sameDevice)
         try RenderingError.require(textures.destination.textureType == .type2D, .textureType(textures.destination.textureType))
         try RenderingError.require(slots <= Self.mostParticles, .capacity(slots, limit: Self.mostParticles))
+        let given = try textures.given()
         let looks = try appearance(primaries: primaries, in: frame.context)
         let extent = SIMD2(Float(textures.destination.width), Float(textures.destination.height))
         let (particles, last, share) = try textures.session.evolve(
@@ -340,7 +341,7 @@ extension ParticleSystem {
                     width: textures.destination.width, height: textures.destination.height, pixelFormat: textures.destination.pixelFormat, label: "Effects.ParticleRender",
                     usage: [.renderTarget, .shaderRead, .shaderWrite])
             }
-        let ground = try textures.source.map { source throws(RenderingError) in
+        let ground = try given.map { source throws(RenderingError) in
             try source.canCopy(to: target)
                 ? [Pass.copy(from: source, to: target)]
                 : ImagePresentation.copy(
@@ -351,7 +352,7 @@ extension ParticleSystem {
         let look = shape.look(covering: covers)
         let slices = UInt32(sprites?.arrayLength ?? 1)
         let ahead = Float((1 - share) * last.seconds)
-        let paint = Pass.render(into: target, load: textures.source == nil ? .clear : .load, label: "Effects.Particles") {
+        let paint = Pass.render(into: target, load: given == nil ? .clear : .load, label: "Effects.Particles") {
             .draw(
                 .functions(vertex: Self.functions.vertex, fragment: look.fragment, library: .bundle(EffectLibrary.bundle), blendModes: [look.blend]),
                 .primitives(.triangleStrip, vertexCount: 4, instances: slots),

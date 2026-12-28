@@ -113,7 +113,7 @@ inline constexpr std::string_view weathering_stage = "material_weathering";
 inline auto lost_kernel(const std::string& stage) -> std::string { return stage + "_lost"; }
 
 inline auto stage_kernel(std::string name, bool varied, bool losing, std::uint32_t absent = 0U) -> scheduling::Kernel {
-    const auto stated = [](std::uint32_t index, bool holds) static { return scheduling::Constant{.index = index, .value = static_cast<std::uint32_t>(holds), .type = MTLDataTypeBool}; };
+    const auto stated = [](std::uint32_t index, bool holds) static { return scheduling::Constant{.index = index, .value = static_cast<std::uint32_t>(holds), .type = scheduling_constant_type_bool}; };
     return {.name = std::move(name), .constants = {stated(0U, varied), stated(1U, varied), {.index = 2U, .value = absent}, stated(3U, losing)}};
 }
 

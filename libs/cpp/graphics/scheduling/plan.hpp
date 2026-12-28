@@ -142,6 +142,14 @@ public:
         return placed(content).written;
     }
 
+    auto delivered(std::uint32_t role, Resource made) -> Resource {
+        auto& content = resources_[std::to_underlying(made) - 1U];
+        const bool wanted = content.source == scheduling_source_scratch && !holds(role) && wants(role);
+        content.role = wanted ? role : content.role;
+        content.source = wanted ? scheduling_source_caller : content.source;
+        return made;
+    }
+
     auto kept(std::uint32_t pair, const scheduling_resource& content) -> Kept { return kept(pair, content, content); }
 
     auto kept(std::uint32_t pair, scheduling_resource next, scheduling_resource previous) -> Kept {

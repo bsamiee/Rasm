@@ -11,7 +11,7 @@ def joined: .notes.role[0].symbol == "material_role_field";
 
 def stated($book; $name): .notes as $notes | if $notes.role == null then {} else ($notes.role[0].symbol | ltrimstr("material_role_")) as $role | if $role == "part" then {} else {
     role: $role,
-    surfaces: (if $role == "join" then 2 elif $role == "field" and ($book.homes[$name] | startswith("\($book.package)/") | not) then 0 else 1 end),
+    surfaces: (if $role == "join" then 2 elif $role == "field" and ($book.homes[$name] | owned($book) | not) then 0 else 1 end),
     width: $notes.role[1].value,
     neighbors: ($notes.neighbors != null),
     lanes: $notes.gives[0].value,
@@ -45,4 +45,4 @@ def chains($book): [$book.claims.chains // [] | .[] | .path as $path | .value | 
     | with_entries(select(.value != null)))] | from_entries;
 
 def extended($book): (if $book.enumerations.material_property == null then {} else {state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), deliveries: deliveries($book)} + pictures($book) end)
-    + {chains: chains($book)} + interface($book; ["material_"]; ["material_pixels"]; ["material_role", "material_transform", "parameter_scalar", "parameter_unit"]);
+    + {chains: chains($book)} + interface($book; ["material_"]; ["texture_memory"]; ["material_role", "material_transform", "parameter_scalar", "parameter_unit"]);

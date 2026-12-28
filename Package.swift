@@ -406,8 +406,8 @@ let layouts: [Target] = [
     .target(
         name: "ImagingLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/imaging",
         exclude: [
-            "analysis", "camera/bloom.metal", "camera/defocus.metal", "camera/flares.cpp", "camera/flares.metal", "camera/glare.cpp", "camera/glare.metal", "camera/lens.metal",
-            "camera/motion_blur.cpp", "camera/motion_blur.metal", "camera/point_spread.cpp", "camera/point_spread.metal", "camera/sensors.cpp", "camera/sensors.metal", "camera/vignetting.metal",
+            "analysis", "camera/bloom.metal", "camera/defocus.metal", "camera/flares.cpp", "camera/flares.json", "camera/flares.metal", "camera/glare.cpp", "camera/glare.metal", "camera/lens.metal",
+            "camera/motion_blur.cpp", "camera/motion_blur.metal", "camera/point_spread.cpp", "camera/point_spread.metal", "camera/sensors.cpp", "camera/sensors.json", "camera/sensors.metal", "camera/vignetting.metal",
             "color", "depth", "film", "masks/foreground.metal", "masks/keying.metal", "masks/selection.cpp", "masks/selection.metal", "masks/sky_segmentation.cpp", "masks/sky_segmentation.metal", "painting", "patterns", "print", "procedural", "relief", "video", "warping/coordinate_maps.metal", "warping/pixel_sort.cpp", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal", "filters/antialiasing.metal",
             "filters/blur.metal", "filters/convolution.metal", "filters/debanding.metal", "filters/deconvolution.metal", "filters/distance_transform.metal", "filters/downsampling.metal",
             "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal", "filters/neural_network.metal", "filters/repair.metal",
@@ -424,7 +424,7 @@ let layouts: [Target] = [
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "ShadingLayout", path: "libs/cpp/graphics/shading", exclude: ["fields/ornament.json", "fields/patches.json", "fields/preparation.metal", "fields/pressing.json", "fields/symmetry.json"],
-        sources: ["fields/lowering.cpp", "fields/ornament.cpp", "fields/paths.cpp", "fields/preparation.cpp"], publicHeadersPath: ".",
+        sources: ["fields/lowering.cpp", "fields/ornament.cpp", "fields/paths.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .systemLibrary(name: "SimulationLayout", path: "libs/cpp/graphics/simulation"),
     .target(

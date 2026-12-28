@@ -1,0 +1,127 @@
+{
+    "imaging_sensor": {
+        "full_frame": {
+            "title": "Full frame",
+            "source": "IMX455 as measured, https://iopscience.iop.org/article/10.1088/1538-3873/acd04a. Response, leak, rows and columns estimated",
+            "response": [
+                [0.2388, 0.0844, 0.0575, 0.0],
+                [0.0523, 0.7338, 0.2139, 0.0],
+                [0.0108, 0.1294, 0.5805, 0.0]
+            ],
+            "infrared": [0.0, 0.0, 0.0],
+            "filter": "bayer",
+            "quantity": "light",
+            "pitch": 3.76,
+            "efficiency": 0.38,
+            "well": 50000.0,
+            "speed": 100.0,
+            "read": 1.2,
+            "conversion": 3.5,
+            "bits": 14.0,
+            "excess": 1.0,
+            "dark": 0.075,
+            "doubling": 9.5,
+            "warm": 0.00024,
+            "leak": 5.0,
+            "unequal": 0.0032,
+            "offset": 1.0,
+            "columns": 0.3,
+            "rows": 0.3,
+            "eclipse": 0.0,
+            "smear": 0.0
+        },
+        "compact_ccd": {
+            "base": "full_frame",
+            "title": "Compact CCD",
+            "source": "Canon S70 as measured, https://clarkvision.com/articles/evaluation-canon-s70/index.html. Response, dark current, flaws and smear estimated",
+            "response": [
+                [0.3026, 0.0684, 0.0676, 0.0],
+                [0.0182, 0.7497, 0.2321, 0.0],
+                [-0.0008, 0.122, 0.6818, 0.0]
+            ],
+            "pitch": 2.3,
+            "efficiency": 0.12,
+            "well": 8200.0,
+            "speed": 50.0,
+            "read": 3.2,
+            "conversion": 2.6,
+            "bits": 10.0,
+            "dark": 49.0,
+            "doubling": 5.5,
+            "warm": 0.001,
+            "leak": 500.0,
+            "unequal": 0.01,
+            "columns": 0.5,
+            "rows": 0.5,
+            "smear": 0.001
+        },
+        "infrared": {
+            "base": "full_frame",
+            "title": "Infrared conversion",
+            "source": "The full frame with its filters taken off. Response estimated",
+            "response": [
+                [0.0, 0.0, 0.0, 1.0],
+                [0.0, 0.0, 0.0, 1.0],
+                [0.0, 0.0, 0.0, 1.0]
+            ],
+            "infrared": [-0.2, 1.7, -0.5],
+            "filter": "none",
+            "efficiency": 0.1
+        },
+        "intensifier": {
+            "base": "full_frame",
+            "title": "Image intensifier",
+            "source": "Vendor sheets of third generation tubes. Excess and flaws estimated",
+            "response": [
+                [0.35, 0.3, 0.05, 0.3],
+                [0.35, 0.3, 0.05, 0.3],
+                [0.35, 0.3, 0.05, 0.3]
+            ],
+            "infrared": [-0.2, 1.7, -0.5],
+            "filter": "none",
+            "pitch": 7.8,
+            "efficiency": 0.35,
+            "well": 5000.0,
+            "speed": 6400.0,
+            "read": 0.0,
+            "conversion": 0.0,
+            "bits": 12.0,
+            "excess": 4.0,
+            "dark": 0.5,
+            "doubling": 10.0,
+            "warm": 0.0,
+            "leak": 0.0,
+            "unequal": 0.03,
+            "offset": 0.0,
+            "columns": 0.0,
+            "rows": 0.0
+        },
+        "bolometer": {
+            "base": "full_frame",
+            "title": "Bolometer",
+            "source": "ULIS Nano640E, 17 um and 41 mK at 300 K. Flaws estimated",
+            "response": [
+                [0.0, 0.0, 0.0, 1.0],
+                [0.0, 0.0, 0.0, 1.0],
+                [0.0, 0.0, 0.0, 1.0]
+            ],
+            "filter": "none",
+            "quantity": "heat",
+            "pitch": 17.0,
+            "efficiency": 0.2,
+            "well": 1000000000.0,
+            "speed": 1000000.0,
+            "read": 132000.0,
+            "conversion": 0.0,
+            "dark": 0.0,
+            "doubling": 10.0,
+            "warm": 0.0,
+            "leak": 0.0,
+            "unequal": 0.0,
+            "offset": 40000.0,
+            "columns": 40000.0,
+            "rows": 30000.0
+        }
+    },
+    "imaging_sensor_development": { "camera": { "title": "Camera", "source": "Estimated", "detail": 0.65, "highlights": 0.0, "screen": [1.0, 1.0, 1.0], "span": [253.0, 423.0] }, "phosphor": { "base": "camera", "title": "Green phosphor", "source": "Estimated", "detail": 0.0, "screen": [0.3045, 1.3037, 0.0403] } }
+}

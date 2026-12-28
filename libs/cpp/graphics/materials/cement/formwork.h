@@ -2,6 +2,7 @@
 
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/aggregates/packing.h"
+#include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/layouts/joints.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
@@ -25,7 +26,6 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
@@ -55,25 +55,22 @@ typedef struct material_lifts {
 } material_lifts;
 
 typedef struct material_ties {
-    simd_float2 spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between ties across and up, 0 for none") USUAL(0.3F, 1.2F);
-    simd_float2 origin PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place of the first tie");
+    material_fixings fixings MEANING("Where they stood on the wall, whatever form it was pressed against");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius of the cone at the face") USUAL(0.0095F, 0.0225F);
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius at the bottom of the cone over that at the face");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Depth of the cone") USUAL(0.01F, 0.05F);
-    float tolerance PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a tie's place");
     float sleeve PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the hole behind the shelf over that at the bottom of the cone, 0 for none") USUAL(0.4F, 0.8F);
     float sleeve_depth PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Depth of that hole behind the shelf") USUAL(0.0F, 0.05F);
     material_chipping chips MEANING("Chips the cone tore from its mouth");
     material_matrix plug MEANING("Mortar pressed into the hole, matching the cast face where none is stated");
     float plug_rise PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height of the plug over the cast face, below 0 for a recessed one") USUAL(-0.01F, 0.002F);
     float plugged PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the holes it closes");
-    uint32_t seed SEED("Draw of the ties");
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{{float2(spacing.x, 0.0F), float2(0.0F, spacing.y), 0.0F}}}; }
+    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{fixings.steps()}}; }
 
-    auto placed(const Surface_location at, const Pattern_period period = {}) const -> struct Tie_site;
+    auto laid() const -> bool { return metal::all(float2(fixings.spacing) > 0.0F) && radius > 0.0F; }
 
-    auto laid() const -> bool { return metal::all(spacing > 0.0F) && radius > 0.0F; }
+    [[gnu::always_inline]] auto nearest(const Surface_state held) const -> Fixing { return fixings.on(held.site, held.period, held.object).nearest(); }
 
     auto operator()(const Surface_state held) const -> Surface_state;
 #endif
@@ -130,12 +127,6 @@ struct Lift {
         const float mean = safe_div(lifts.depth, lifts.height) * -expm1(-safe_div(lifts.height, lifts.depth, INFINITY));
         return lifts.bleed * metal::mix(mean, metal::exp(-safe_div(metal::max(below.value, 0.0F), lifts.depth, INFINITY)), visibility(at).value);
     }
-};
-
-struct Tie_site {
-    Dual<2> across;
-    Dual<2> above;
-    uint key;
 };
 
 struct Formed_face {
@@ -290,38 +281,19 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
 
 // --- [TIES]
 
-inline auto material_ties::placed(const Surface_location at, const Pattern_period period) const -> Tie_site {
-    const Repeating_lattice grid = repeating(spacings()[0], period);
-    const float2 field = metal::rint(grid.inverse * (at.point.xy - origin));
-    const auto tied = [&](const float2 cell) {
-        const int4 name(grid.wrapped(int2(cell)), 0, 0);
-        const float2 allowance = metal::min(float2(2.0F * tolerance), spacing * 0.5F);
-        const float2 center = origin + grid.cell * cell + metal::clamp(normal_quantile(unit_draws(name, seed)).xy * tolerance, -allowance, allowance);
-        return Tie_site{plane_axis(at, float2(1.0F, 0.0F)) - center.x, center.y - plane_axis(at, float2(0.0F, 1.0F)), hashed(name + int4(0, 0, 1, 0), seed).x};
-    };
-    const Tie_site near = tied(field);
-    const auto nearest = [&](const uint index, const Tie_site held) {
-        const Tie_site next = tied(field + float2(index % 3U, index / 3U) - 1.0F);
-        const float2 a(held.across.value, held.above.value);
-        const float2 b(next.across.value, next.above.value);
-        return metal::length_squared(b) < metal::length_squared(a) ? next : held;
-    };
-    return tolerance > 0.0F ? fold(Steps<9U>(), near, nearest) : near;
-}
-
 [[gnu::always_inline]] inline auto material_ties::operator()(const Surface_state held) const -> Surface_state {
     const auto bored = [&] {
-        const Tie_site tie = placed(held.site, held.period);
-        const Dual<2> distance = length(tie.across, tie.above);
+        const Fixing tie = nearest(held);
+        const Dual<2> distance = tie.distance();
         const Dual<2> mouth = shape_coverage(distance - radius);
         const float bottom = radius * taper;
         const float slope = radius - bottom;
         const Dual<2> cone = slope > 0.0F ? saturate(0.5F + (0.5F * (radius + bottom) - distance) * (1.0F / metal::max(slope, metal::length(distance.slope)))) : mouth;
         const float bore = bottom * sleeve;
         const Dual<2> hole = cone * depth + (bore * sleeve_depth > 0.0F ? shape_coverage(distance - bore) * sleeve_depth : Dual<2>());
-        const Chipped torn = chips.lost(radius - distance, 1.0F - mouth, held.site, tie.key);
+        const Chipped torn = chips.lost(radius - distance, 1.0F - mouth, held.site, tie.key.x);
         const Dual<2> rise = -max(hole, torn.loss);
-        const Dual<2> filled = unit_draws(uint2(tie.key, 0U)).x < plugged ? min(mouth, shape_coverage(rise - plug_rise)) : Dual<2>();
+        const Dual<2> filled = unit_draws(uint2(tie.key.x, 0U)).x < plugged ? min(mouth, shape_coverage(rise - plug_rise)) : Dual<2>();
         const Surface_state open = held.with<&Surface_state::wear>(metal::max(held.wear, torn.share.value)).raised(mix(rise, plug_rise, filled));
         const auto closed = [&] { return blended(open, plug.formed(open.with<&Surface_state::constituent>(2U + uint(material_particle_kinds))).surface(), filled); };
         return filled.value > 0.0F ? closed() : open;

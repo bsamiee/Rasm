@@ -85,7 +85,7 @@ auto Seams::searched(std::uint32_t axis, metal_grid_origin cut) -> Tile_seam {
             window.extent.y = std::min<std::uint32_t>(material_cut_rows, cut.y - window.first.y);
             auto traced = Recorder::pass({.name = kernel}, {.width = threads, .height = 1U}, {}, {{0U, path}, {3U, held}, {4U, moves}, {5U, costs}}, window);
             traced.group = MTLSizeMake(threads, 1U, 1U);
-            traced.partition = scheduling::Collective{};
+            traced.cut = scheduling_axis_flags_none;
             recorder.enqueue(traced);
         });
     };

@@ -13,26 +13,21 @@
             "plug": { "base": "cement_paste", "body": { "color": [0.42, 0.41, 0.39] }, "pitch": 0.004, "relief": 0.0001 },
             "plug_rise": -0.004,
             "plugged": 0.95,
-            "spacing": [0.6, 0.6],
-            "origin": [0.3, 0.3],
+            "fixings": { "spacing": [0.6, 0.6], "margin": [0.3, 0.3], "stray": 0.0035, "seed": 7 },
             "radius": 0.0125,
             "taper": 0.8,
             "depth": 0.032,
-            "tolerance": 0.002,
-            "chips": { "share": 0.12, "size": 0.005, "slope": 0.3, "jag": 0.2, "raggedness": 0.6, "halvings": 1 },
-            "seed": 7
+            "chips": { "share": 0.12, "size": 0.005, "slope": 0.3, "jag": 0.2, "raggedness": 0.6, "halvings": 1 }
         },
         "sleeved": {
             "source": "studies/evidence/masonry/cement.md, Tie holes: push cone of 40 to 44.8 mm for a rod of 15 mm. Sleeve and depth are estimates",
             "chips": { "share": 0.2, "size": 0.006, "slope": 0.3, "jag": 0.2, "raggedness": 0.6, "halvings": 1 },
-            "spacing": [0.45, 0.6],
+            "fixings": { "spacing": [0.45, 0.6], "stray": 0.0017, "seed": 7 },
             "radius": 0.02,
             "taper": 0.88,
             "depth": 0.012,
-            "tolerance": 0.001,
             "sleeve": 0.62,
-            "sleeve_depth": 0.06,
-            "seed": 7
+            "sleeve_depth": 0.06
         }
     },
     "material_formwork": {

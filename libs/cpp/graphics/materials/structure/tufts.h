@@ -81,7 +81,7 @@ struct Tuft {
     uint count = 0U;
     uint index;
     uint4 key;
-    uint thread MEANING("Name of the yarn, shared by the loops it runs through");
+    uint yarn MEANING("Name of the yarn, shared by the loops it runs through");
     float2 place;
     float2 center;
     float2 way MEANING("Direction a loop crosses from foot to foot");
@@ -307,10 +307,10 @@ struct Tuft_search {
                 return metal::mix(unit_draws(grid.key(float2(place.x, group), seed, 11U)).x, chance.y, apart);
             };
             const float turned = tufts.nested > 1U ? nesting() : chance.y;
-            const uint thread = looped ? grid.key(float2(place.x, 0.0F), seed, 6U).x : key.x;
+            const uint yarn = looped ? grid.key(float2(place.x, 0.0F), seed, 6U).x : key.x;
             const float length = growth.length * metal::max(1.0F + tufts.unevenness * triangular * triangular_quantile(draw.z), 0.0F);
             const Tuft_growth own = with<&Tuft_growth::length>(growth, length);
-            return {length > 0.0F ? uint(metal::ceil(drawn)) : 0U, index, key, thread, place, center, bearing(M_PI_2_F + tufts.turn * (2.0F * turned - 1.0F)), own, looped};
+            return {length > 0.0F ? uint(metal::ceil(drawn)) : 0U, index, key, yarn, place, center, bearing(M_PI_2_F + tufts.turn * (2.0F * turned - 1.0F)), own, looped};
         };
         return metal::all(center >= low && center <= high) ? rooted() : Tuft{};
     }
@@ -374,7 +374,7 @@ struct Tuft_search {
             .splay = tuft.looped ? 0.0F : tufts.splay,
             .flatness = (1.0F - tufts.compression) * seen,
             .share = metal::min(drawn - float(item), 1.0F),
-            .key = tuft.looped ? pcg(uint3(tuft.thread, item, 5U)).x : words.x,
+            .key = tuft.looped ? pcg(uint3(tuft.yarn, item, 5U)).x : words.x,
             .looped = tuft.looped
         };
     }

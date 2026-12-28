@@ -155,10 +155,7 @@ inline auto material_cement::set(const material_matrix matrix, const float ratio
 
     const Dual<2> worn = max(held.surroundings.worn, 0.0F);
     const bool tied = ties.laid();
-    const auto rim = [&] {
-        const Tie_site tie = ties.placed(held.site, held.period);
-        return length(tie.across, tie.above) - ties.radius;
-    };
+    const auto rim = [&] { return ties.nearest(held).distance() - ties.radius; };
     const Formed_face lined = form.pressed(held, tied ? rim() : Dual<2>(INFINITY));
     const bool layered = lifts.height > 0.0F;
     const Lift lift = layered ? lifts.laid(held.site, held.period) : Lift{};

@@ -282,7 +282,14 @@ auto faces(const Layout_record& record, const material_unit_request& request, co
             wider(held[0U], box.xMin, std::ranges::min), wider(held[1U], box.yMin, std::ranges::min), wider(held[2U], box.xMax, std::ranges::max), wider(held[3U], box.yMax, std::ranges::max)
         };
     });
-    const material_unit_region whole{.low = {outer[0U], outer[1U], low[2U]}, .high = {outer[2U], outer[3U], high[2U]}, .facing = {0.0F, 0.0F, -1.0F}};
+    const auto ended = [](float limit, float open) static { return std::isfinite(limit) ? limit : open; };
+    const auto until = [&](float limit, float repeat) { return ended(limit, repeat > 0.0F ? repeat : limit); };
+    const auto from = [&](float limit, float repeat) { return ended(limit, repeat > 0.0F ? 0.0F : limit); };
+    const material_unit_region whole{
+        .low = {from(outer[0U], measure.repeat.x), from(outer[1U], measure.repeat.y), low[2U]},
+        .high = {until(outer[2U], measure.repeat.x), until(outer[3U], measure.repeat.y), high[2U]},
+        .facing = {0.0F, 0.0F, -1.0F}
+    };
     return stated.empty() ? std::vector{whole} : stated | std::ranges::to<std::vector>();
 }
 
@@ -430,6 +437,7 @@ auto write(const Layout_record& record, const Set_units& found, Unit_count count
         std::ranges::copy(rows | std::views::take(std::min(capacity, into != nullptr ? rows.size() : 0UZ)), viewed(into, capacity).begin());
         written = rows.size();
     };
+    list.repeat = found.repeat;
     fill(found.units, list.units, list.unit_capacity, list.unit_count);
     fill(found.corners, list.corners, list.corner_capacity, list.corner_count);
     fill(count.tallies, list.tallies, list.tally_capacity, list.tally_count);

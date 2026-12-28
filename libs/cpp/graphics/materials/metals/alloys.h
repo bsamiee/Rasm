@@ -47,9 +47,7 @@ inline auto material_tarnish::over(const Surface_state held, const float relief)
         const Band_spectrum reflected = matter.scattering > 0.0F ? held.metal_bands() : Band_spectrum(1.0F);
         const metal_surface_properties oxidized = shade_deposit(held.surface, with<&material_deposit::separation>(matter, separation), layer, reflected);
         const auto surface = with<&metal_surface_properties::roughness>(oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F));
-        const Band_spectrum passed = Band_spectrum::reflecting(safe_div(surface.conductor.rgb, held.surface.conductor.rgb, float3(1.0F)));
-        return held.with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::oxide>(
-            surface, held.conductor * passed, metal::max(held.oxide, 1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
+        return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, metal::max(held.oxide, 1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
     };
     return thickness > 0.0F ? filmed() : held;
 }

@@ -116,7 +116,7 @@ auto traced(Plan plan, const vector_contours& contours, const scheduling_request
     const auto slopes = plan.supplied(vector_contours_role_slopes, picture);
     const auto ruled = plan.holds(vector_contours_role_slopes);
     const auto levels = scheduling::listed(contours.levels, contours.level_count);
-    const vector_field_view view{
+    const Field_view view{
         .frame = contours.frame,
         .channels = contours.channels,
         .period = contours.period,
@@ -137,14 +137,13 @@ auto traced(Plan plan, const vector_contours& contours, const scheduling_request
     const auto firsts = scheduling::summed(plan, sizes, cells);
     const std::array pieces{
         plan.scratch(buffer(std::uint64_t{curves} * sizeof(vector_curve))),
-        plan.scratch(buffer(std::uint64_t{curves} * sizeof(vector_link))),
-        plan.scratch(buffer(std::uint64_t{curves} * sizeof(vector_contour_mark))),
+        plan.scratch(buffer(std::uint64_t{curves} * sizeof(Chain_link))),
+        plan.scratch(buffer(std::uint64_t{curves} * sizeof(Contour_mark))),
         plan.scratch(buffer(sizeof(std::uint32_t), true))
     };
     const auto [drawn, links, marks, wrapped] = pieces;
     plan.update(over_cells("vector_contour_pieces"), pieces, {.resources = {field, slopes, firsts}, .records = records});
-    const auto room =
-        plan.run({.function = "vector_contour_held", .grid = {1U, 1U, 1U}}, buffer(sizeof(vector_contour_room)), {.resources = {firsts, wrapped}, .records = {Record{cells}, Record{curves}}});
+    const auto room = plan.run({.function = "vector_contour_held", .grid = {1U, 1U, 1U}}, buffer(sizeof(Contour_room)), {.resources = {firsts, wrapped}, .records = {Record{cells}, Record{curves}}});
 
     const auto chains = chained(plan, {.links = links, .count = room, .capacity = curves, .contours = paths, .least_loop = crossed(contours), .undirected = ruled});
     const auto closes = scheduling::summed(plan,

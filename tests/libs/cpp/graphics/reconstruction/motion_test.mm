@@ -16,7 +16,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/reconstruction/motion.h"
+#include "graphics/reconstruction/history.h"
 }
 
 namespace imaging {

@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
@@ -13,7 +14,7 @@
     const uint index [[thread_position_in_grid]]) {
     constexpr float3 normal(0.0F, 0.0F, 1.0F);
     const shading::Lamps<2U, const device metal_light*> lit{lamps, count};
-    output[index] = packed_float4(float4(lit.received(float3(0.0F), shading::Mirror_lobe::lambertian(normal), shading::Cosine_response{}, body).glow, lit.irradiance(float3(0.0F), normal).y));
+    output[index] = packed_float4(float4(lit.received(float3(0.0F), shading::Mirror_lobe::lambertian(normal), shading::Cosine_response{}, body).glow, luminance(lit.irradiance(float3(0.0F), normal))));
 }
 
 [[kernel]] void masked_probe(device packed_float2* output [[buffer(0)]],

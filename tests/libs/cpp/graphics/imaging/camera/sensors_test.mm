@@ -33,18 +33,19 @@ constexpr float efficiency = 0.5F;
 constexpr double daylight_photons = 10821.0;
 
 auto quiet(imaging_sensor_filter filter, NSUInteger rows) -> imaging_sensor_capture {
-    auto sensor = imaging_sensor_full_frame;
-    sensor.filter = filter;
-    sensor.pitch = pitch;
-    sensor.efficiency = efficiency;
-    sensor.well = 1.0e+9F;
-    sensor.speed = 1.0e+6F;
-    sensor.bits = 24.0F;
-    sensor.read = sensor.conversion = sensor.dark = sensor.warm = sensor.unequal = sensor.offset = sensor.columns = sensor.rows = 0.0F;
     return {
-        .sensor = sensor,
+        .sensor =
+            {.response = {{0.2388F, 0.0844F, 0.0575F, 0.0F}, {0.0523F, 0.7338F, 0.2139F, 0.0F}, {0.0108F, 0.1294F, 0.5805F, 0.0F}},
+                .filter = filter,
+                .pitch = pitch,
+                .efficiency = efficiency,
+                .well = 1.0e+9F,
+                .speed = 1.0e+6F,
+                .bits = 24.0F,
+                .excess = 1.0F,
+                .doubling = 10.0F},
         .flicker = {},
-        .development = imaging_sensor_development_camera,
+        .development = {.detail = 0.65F, .screen = {1.0F, 1.0F, 1.0F}},
         .exposure = {.shutter = {.seconds = 0.01F, .opening = 0.0F, .closing = 0.0F, .phase = 0.0F, .readout = {}}, .sensitivity = 0.001F, .transmission = 1.0F},
         .height = 1.0e-6F * pitch * static_cast<float>(rows),
         .bias = 0.0F,

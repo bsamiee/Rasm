@@ -5,14 +5,17 @@ set -euo pipefail
 
 output=$1
 include=$(realpath -- "$2")
-shift 2
+IFS=: read -ra own <<<"$3"
+shift 3
 folder=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 compiler=(clang -x c -std=c2y -w "-I${include}")
 cd -- "${include}"
-realpath -- "$@" >"${work}/packages"
+realpath -- "${own[@]}" >"${work}/own"
+realpath -- "${own[@]}" "$@" >"${work}/packages"
 cd -- "${OLDPWD}"
+mapfile -t own <"${work}/own"
 mapfile -t packages <"${work}/packages"
 
 # --- [DECLARATIONS] ---------------------------------------------------------------------
@@ -35,13 +38,16 @@ mapfile -t packages <"${work}/packages"
     sed -nE 's|^\.+ (.*)/[^/]+\.h$|\1|p' "${work}/reached"
 } | LC_ALL=C sort -u >"${work}/folders"
 mapfile -t folders <"${work}/folders"
-find "${folders[@]}" -maxdepth 1 -name listing.jq -exec dirname {} \; | sed "\\|^${folder}\$|d" >"${work}/extensions"
+find "${own[@]}" "${folders[@]}" -maxdepth 1 -name listing.jq -exec dirname {} \; | sed "\\|^${folder}\$|d" >"${work}/extensions"
 mapfile -t extensions <"${work}/extensions"
 filter=(jq "${extensions[@]/#/-L}" "-L${folder}")
 find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec jq -c '{path: input_filename, content: .}' {} + >"${work}/documents.json"
-grep -rHoE --include='*.h' '^\} \w+;' "${packages[@]}" >"${work}/homes" || true
-find "${packages[0]}" -type f -name '*.metal' -exec cat {} + | tr '\n' ' ' | tr -s ' ' | { grep -oE '[A-Z_]+\(\w+(, ?&\w+::\w+)+\)' || true; } >"${work}/calls"
-facts=(--slurpfile documents "${work}/documents.json" --rawfile homes "${work}/homes" --rawfile packages "${work}/packages" --rawfile calls "${work}/calls")
+{
+    grep -rnHoE --include='*.h' '^(typedef (struct|enum).*)?\} \w+;$' "${packages[@]}"
+    find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec grep -nHoE '^ {4}( {4})?"[^"]+"' {} +
+} >"${work}/places" || true
+find "${own[@]}" -type f -name '*.metal' -exec cat {} + | tr '\n' ' ' | tr -s ' ' | { grep -oE '[A-Z_]+\(\w+(, ?&\w+::\w+)+\)' || true; } >"${work}/calls"
+facts=(--slurpfile documents "${work}/documents.json" --rawfile places "${work}/places" --rawfile packages "${work}/packages" --rawfile own "${work}/own" --rawfile calls "${work}/calls")
 
 # --- [OUTPUT] ---------------------------------------------------------------------------
 

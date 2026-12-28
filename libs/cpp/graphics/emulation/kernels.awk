@@ -51,21 +51,24 @@ function read_kernel(text, templated, form, name) {
     }
 }
 
-function declared_constant(text, name, value) {
-    value = index(text, " = ")
-    if (value && text !~ /^[^=]*[&*(]/) {
+function print_constant(text, name, value, at) {
+    if (text ~ /;$/ && text !~ /^[^={]*[&*(]/) {
+        value = index(text, " = ")
         name = substr(text, 1, value - 1)
         sub(/^.* /, "", name)
-        if (name !~ /\[/ && follows_pass(substr(text, value + 3))) {
+        if (value && name !~ /\[/ && follows_pass(substr(text, value + 3))) {
             stated[name] = 1
             sub(/constant_space /, "static thread_local ", text)
-            return substr(text, 1, index(text, " = ") - 1) "{}; static metal::emulation::Registered_value registered_" name "{[] { " substr(text, index(text, name " = ")) " }};"
+            held[1] = substr(text, 1, index(text, " = ") - 1) "{}; static metal::emulation::Registered_value registered_" name "{[] { " substr(text, index(text, name " = ")) " }};"
+            for (at = 2; at <= lines; ++at) {
+                held[at] = ""
+            }
         }
+        sub(/constant_space /, "constexpr ", held[1])
     }
-    if (text !~ /&/) {
-        sub(/constant_space /, "constexpr ", text)
+    for (at = 1; at <= lines; ++at) {
+        print held[at]
     }
-    return text
 }
 
 function follows_pass(text, words, count_of, at) {
@@ -86,21 +89,21 @@ function follows_pass(text, words, count_of, at) {
     stated[name] = 1
 }
 
-/^constant_space / && !/\[\[/ && !/\{$/ {
+/^constant_space / && !/\[\[/ {
     declaring = 1
     declaration = ""
     lines = 0
+    depth = 0
 }
 
 declaring {
+    held[++lines] = $0
+    depth += gsub(/\{/, "&") - gsub(/\}/, "&")
     sub(/^ +/, "")
-    declaration = declaration (lines++ ? " " : "") $0
-    if ($0 ~ /[;{]$/) {
+    declaration = declaration (lines > 1 ? " " : "") $0
+    if (/;$/ && depth == 0 || /\{$/ && declaration !~ /=/) {
         declaring = 0
-        print declared_constant(declaration)
-        while (--lines > 0) {
-            print ""
-        }
+        print_constant(declaration)
     }
     next
 }

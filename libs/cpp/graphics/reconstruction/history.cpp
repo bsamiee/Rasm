@@ -18,7 +18,6 @@
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/motion.h"
-#include "motion.h"
 
 namespace graphics::reconstruction {
 

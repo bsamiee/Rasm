@@ -50,7 +50,7 @@ typedef struct metal_light {
     packed_float3 up MEANING("Half the height of a face in meters, or the radius of a tube. A face shines along across × up");
     uint32_t reserved;
     packed_float3 radiance MEANING("Light each point of the source sends into each direction, in W/(m² sr)");
-    uint32_t emitter MEANING("Place of its spectrum in the list of lamp_emitter that follows the lamps, counted from 1. 0 for a lamp known by its color alone");
+    uint32_t emitter MEANING("Place of its spectrum in the list of lamp_source that follows the lamps, counted from 1. 0 for a lamp known by its color alone");
 } metal_light;
 
 typedef struct metal_environment {
@@ -284,12 +284,23 @@ struct Environment {
 
 struct Lit {
     float3 answered;
-    float3 mean;
+    float3 passed;
 };
 
 struct Received {
     float3 radiance;
     float3 glow;
+};
+
+struct Seen_lamp {
+    float3 radiance;
+    lamp_source source;
+
+    auto lit(const float3 value, const float4 metamerism) const -> float3 {
+        return source.emitter.spectrum == lamp_spectrum_color ? radiance * value : luminance(radiance) * source.rendering(value, metamerism * mean_level(value));
+    }
+
+    auto fluoresced(const fluorescence body, const float3 passed) const -> float3 { return body.yield > 0.0F ? source.emitter.fluoresced(body, radiance * passed) : float3(0.0F); }
 };
 
 struct Light {
@@ -386,7 +397,7 @@ struct Light {
     auto crossed(const light_mask mask, const float3 point, const float3 covered, const float3 offset) const -> Crossing {
         const Face plane{float3(mask.center) - point, float3(mask.across), float3(mask.up)};
         const float reach = plane.reach(offset);
-        const float2 size(texture_extent(mask.picture));
+        const float2 size = float2(texture_extent(mask.picture));
         const float narrowing = metal::length(plane.up) / metal::length(plane.across);
         const float finest = metal::max(size.x * size.x * narrowing, size.y * size.y / narrowing);
         const float spread = reach * reach * metal::abs(safe_div(metal::dot(covered, offset), metal::dot(plane.normal(), offset)));
@@ -495,7 +506,7 @@ struct Light {
         const auto shining = [&]() -> Lit {
             struct Gathered {
                 float3 answered;
-                float3 mean;
+                float3 passed;
                 float whole;
             };
 
@@ -521,15 +532,15 @@ struct Light {
                 const float weight = nearness * nearness * nearness * (covers(at) ? 1.0F : outside);
                 const Incidence met{.outside = toward, .inside = within, .radius = breadth / distance, .density = lobe.density(to_cosine * within)};
                 const float3 passed = patterned(face, at, share * part.area()) * masked(point, share * whole, offset);
-                return Gathered{before.answered + weight * response(met) * passed, before.mean + weight * met.density * passed, before.whole + weight * met.density};
+                return Gathered{before.answered + weight * response(met) * passed, before.passed + weight * met.density * passed, before.whole + weight * met.density};
             });
-            const float3 scale = float3(held.radiance) * safe_div(sight.share, sum.whole);
-            return {scale * sum.answered, scale * sum.mean};
+            const float scale = safe_div(sight.share, sum.whole);
+            return {scale * sum.answered, scale * sum.passed};
         };
         return sight.share > 0.0F ? shining() : Lit{};
     }
 
-    auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * received(point, Mirror_lobe::lambertian(normal), Cosine_response{}).answered; }
+    auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * float3(held.radiance) * received(point, Mirror_lobe::lambertian(normal), Cosine_response{}).passed; }
 };
 
 template <uint Most = metal_most_lamps, typename Records = constant metal_light*>
@@ -597,20 +608,26 @@ struct Lamps {
         return fold(Steps<Most>(count), Received{float3(0.0F), float3(0.0F)}, [&](const uint lamp, const Received sum) {
             const Light light{held[lamp]};
             const Lit lit = light.received(point, lobe, response);
-            const auto glowing = [&] { return emitter(light.held.emitter).fluoresced(body, lit.mean); };
-            return Received{sum.radiance + lit.answered, sum.glow + (body.yield > 0.0F && metal::any(lit.mean > 0.0F) ? glowing() : float3(0.0F))};
+            const auto shining = [&] {
+                const Seen_lamp seen = lamp_seen(lamp);
+                return Received{sum.radiance + seen.lit(lit.answered, response.metamerism), sum.glow + seen.fluoresced(body, lit.passed)};
+            };
+            return metal::any(lit.passed > 0.0F) ? shining() : sum;
         });
     }
 
     auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * received(point, Mirror_lobe::lambertian(normal), Cosine_response{}).radiance; }
 
-    // --- [EMITTERS]
+    // --- [SPECTRA]
 
-    static auto emitter_after(constant metal_light* const lamps, const uint place) -> lamp_emitter { return reinterpret_cast<constant lamp_emitter*>(lamps)[place - 1U]; }
+    static auto source_after(constant metal_light* const lamps, const uint place) -> lamp_source { return reinterpret_cast<constant lamp_source*>(lamps)[place - 1U]; }
 
-    static auto emitter_after(const metal_light* const lamps, const uint place) -> lamp_emitter { return reinterpret_cast<const lamp_emitter*>(lamps)[place - 1U]; }
+    static auto source_after(const metal_light* const lamps, const uint place) -> lamp_source { return reinterpret_cast<const lamp_source*>(lamps)[place - 1U]; }
 
-    auto emitter(const uint place) const -> lamp_emitter { return place > 0U ? emitter_after(held + count, place) : lamp_emitter{}; }
+    auto lamp_seen(const uint lamp) const -> Seen_lamp {
+        const metal_light light = held[lamp];
+        return {float3(light.radiance), light.emitter > 0U ? source_after(held + count, light.emitter) : lamp_source{}};
+    }
 };
 
 }

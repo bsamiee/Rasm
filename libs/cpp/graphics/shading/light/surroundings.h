@@ -58,6 +58,7 @@ struct Occluded_surroundings {
         const Foreground seen = front(lobe);
         const auto passing = responding<Response::fewest>(
             seen.transmittance * response.color,
+            response.metamerism,
             [&](const float3 axis, const float slope) { return response.flashing(axis, slope); },
             [&](const Incidence at) { return seen.transmittance * response(at); });
         const Received beyond = metal::any(seen.transmittance > 0.0F) ? around.received(seen.lobe, passing, body) : Received{float3(0.0F), float3(0.0F)};

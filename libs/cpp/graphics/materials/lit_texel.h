@@ -90,7 +90,12 @@ template <uint... Row>
 [[gnu::always_inline]] static inline auto texel_seen(
     const device material_part& part, const shading::Tangent_plane plane, const float3 toward, const float2 place, const metal::integer_sequence<uint, Row...> rows) -> Seen_texel {
     const float2 body = body_place(part, plane, toward, place);
-    return {texel_at(part, body, place, rows), body};
+    const material_texel seen = texel_at(part, body, place, rows);
+    const auto parted = [&] {
+        return with<&material_texel::wall, &material_texel::piece_depth>(
+            seen, packed_float4(row_at(part, place, material_property_wall / 4U)), row_at(part, place, material_property_piece_depth / 4U)[material_property_piece_depth % 4U]);
+    };
+    return {seen.surface.transmission.a * seen.surface.thickness > 0.0F ? parted() : seen, body};
 }
 
 // --- [SURFACES]
@@ -105,6 +110,8 @@ template <uint... Row>
         .sky = float3(texel.sky),
         .visibility = texel.visibility,
         .coat_depth = metal::fdim(texel.coat_height, texel.height),
+        .wall = float4(texel.wall),
+        .wall_depth = texel.piece_depth,
     };
     return shading::Lit_surface::facing(texel.surface, relief, plane, toward, {place, footprint, flakes_of(texel)});
 }

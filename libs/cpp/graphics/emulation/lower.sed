@@ -25,7 +25,8 @@ s/\r$//
     s/ \[\[texture\(([^][]*)\)\]\];$/ = metal::emulation::Bound_texture<\1>{};/
     s/(\*( const)? [A-Za-z_][A-Za-z0-9_]*) \[\[buffer\(([^][]*)\)\]\];$/\1 = metal::emulation::Bound_pointer<\3>{};/
 }
-s/^(constant_space )?([A-Za-z_][^][(){}=;]*[^][ (){}=;]) ([A-Za-z_][A-Za-z0-9_]*) \[\[(function_constant|buffer|thread_position_in_grid)(\(([^][]*)\))?\]\];$/static thread_local \2 \3{}; static const metal::emulation::Registered_variable registered_\3{metal::emulation::Unit_kind::\4, uint(\6), sizeof(\3), []() -> void* { return \&\3; }};/
+/^[A-Za-z_].*\[\[(function_constant|buffer)\([^][]*\)\]\];$/s/\bconstant_space //g
+s/^([A-Za-z_][^][(){}=;]*[^][ (){}=;]) ([A-Za-z_][A-Za-z0-9_]*) \[\[(function_constant|buffer|thread_position_in_grid)(\(([^][]*)\))?\]\];$/static thread_local \1 \2{}; static const metal::emulation::Registered_variable registered_\2{metal::emulation::Unit_kind::\3, uint(\5), sizeof(\2), []() -> void* { return \&\2; }};/
 s/\b(template) \[\[(kernel, )?host_name\(("[^"]*"( "[^"]*")*)\)(, kernel)?\]\]( \[\[[^]]*\]\])*/\1 __attribute__((annotate("host_name=" \3)))/g
 s/\b(template) \[\[[^]]*\]\] \[\[host_name\(("[^"]*"( "[^"]*")*)\)\]\]/\1 __attribute__((annotate("host_name=" \2)))/g
 s/\b(0x[0-9a-fA-F.]+p[+-]?[0-9]+|([0-9]+\.[0-9]*|\.[0-9]+)(e[+-]?[0-9]+)?|[0-9]+e[+-]?[0-9]+)[hH]\b/\1_H/g
@@ -34,7 +35,7 @@ s/^( +)threadgroup_space ([^&*()=;]+) ([A-Za-z_][A-Za-z0-9_]*)((\[[^]]*\])*);$/\
 s/\bthreadgroup_space\b//g
 s/((static |inline |constexpr )*)auto (([A-Za-z_][A-Za-z0-9_]*::)+)(operator *(\(\)|[^ (]+)|[A-Za-z_][A-Za-z0-9_]*)\(([^()]*)\) const constant_space/template <typename> \1auto \3\5(\7) const/g
 s/((static |inline |constexpr )*)auto (operator *(\(\)|[^ (]+)|[A-Za-z_][A-Za-z0-9_]*)\(([^()]*)\) const constant_space/template <typename = void> \1auto \3(\5) const/g
-s/\bconstant_space\b//g
+s/\b(const +constant_space|constant_space( +const)?)\b/const/g
 s/\.([xyzw]{2,4}|[rgba]{2,4})\b([^(]|$)/.get_\1()\2/g
 s/\.get_(arg|bag|bar|barb|brag|gab|gag|garb|grab|rag)\(\)/.\1/g
 s/\.get_([xyzw]{2,4}|[rgba]{2,4})\(\)( *([-+*\/%|&^]|<<|>>)?=([^=]|$))/.\1\2/g

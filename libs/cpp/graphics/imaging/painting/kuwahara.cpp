@@ -55,8 +55,9 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
         const auto steps = regions == Resource::none ? halvings(kuwahara, request) : 0U;
         const auto content = plane(scheduling_format_rgba16_float, pyramid_level_side(request.width, steps), pyramid_level_side(request.height, steps));
         const auto read = reduced(plan, picture, full, steps, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
-        const auto measured = [&] { return form(plan, {{.picture = read}}, content, kuwahara.uniformity * static_cast<float>(std::min(content.extent[0], content.extent[1]))); };
-        const auto along = kuwahara.eccentricity == 0.0F ? Resource::none : plan.holds(imaging_kuwahara_role_form) ? supplied(imaging_kuwahara_role_form) : measured();
+        const auto given = supplied(imaging_kuwahara_role_form);
+        const auto deviation = kuwahara.uniformity * static_cast<float>(std::min(content.extent[0], content.extent[1]));
+        const auto along = kuwahara.eccentricity == 0.0F || given != Resource::none ? given : form(plan, {{.picture = read}}, content, deviation);
         const auto kind = [&](std::uint32_t index, bool holds) {
             return scheduling_constant{.index = index, .value = regions != Resource::none && holds ? 1U : 0U, .type = scheduling_constant_type_uint};
         };

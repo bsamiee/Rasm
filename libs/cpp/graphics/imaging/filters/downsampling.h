@@ -29,6 +29,11 @@ static_assert(sizeof(Imaging_downsample) == 8U && alignof(Imaging_downsample) ==
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline float imaging_downsample_level(const float deviation) {
+    const float widened = deviation * deviation / (imaging_downsample_variance / 3.0F + 1.0F / 6.0F);
+    return widened > 1.0F ? 0.5F * __builtin_log2f(widened) : 0.0F;
+}
+
 #ifdef __METAL_VERSION__
 template <typename Tap, typename Weight>
 [[gnu::always_inline]] static inline auto restrained_mean(const Tap tap, const float2 position, const float2 spacing, const Weight response, const float outer = 2.0F) -> float4 {

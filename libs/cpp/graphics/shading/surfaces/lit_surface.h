@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 #include "flakes.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/surroundings.h"
 #include "graphics/shading/primitives.h"
 #include "layers.h"
@@ -61,6 +62,8 @@ struct Surface_relief {
     float3 sky = float3(0.0F, 0.0F, 1.0F);
     float visibility = 1.0F;
     float coat_depth = 0.0F;
+    float4 wall = float4(0.0F);
+    float wall_depth = 0.0F;
 };
 
 // --- [SURFACES]
@@ -75,6 +78,7 @@ struct Lit_surface {
     float3 open;
     float3 softened;
     Glints glints;
+    Inner_wall inner;
     float seen;
     float3 base_slope_covariance;
     float3 coat_slope_covariance;
@@ -107,6 +111,31 @@ struct Lit_surface {
             const auto local = metal::transpose(chart) * slopes.squared_widths() * chart;
             return float3(local[0].x, local[1].y, local[0].y);
         };
+        const auto parted = [&]() -> Inner_wall {
+            const float3 upright = side * geometric_normal;
+            const float3 way = relief.wall.x * plane.across + relief.wall.y * plane.down;
+            const float3 heading = safe_normalize(way);
+            const float steep = metal::tan(relief.wall.z);
+            const float3 inside = refracted(toward, upright, surface.ior);
+            const float rate = -metal::dot(inside, heading) / metal::max(metal::dot(inside, upright), Mirror_lobe::narrowest) - side * steep;
+            const float depth = safe_div(metal::length(way) + float(side < 0.0F) * surface.thickness * steep, rate, -1.0F);
+            const float reached = side > 0.0F ? depth : surface.thickness - depth;
+            const auto mirrored = [&]() -> Inner_wall {
+                const float3 face = metal::cos(relief.wall.z) * heading + metal::sin(relief.wall.z) * geometric_normal;
+                const float3 ray = metal::reflect(-inside, face);
+                const float fall = -metal::dot(ray, upright);
+                const float3 level = surface.ior * (ray + fall * upright);
+                const float rising = 1.0F - metal::length_squared(level);
+                const float roughness = surface.ior * relief.wall.w * relief.wall.w;
+                return {
+                    safe_normalize(toward + level - metal::sqrt(metal::max(rising, 0.0F)) * upright),
+                    dielectric_fresnel(metal::abs(metal::dot(inside, face)), 1.0F / surface.ior),
+                    float(fall > 0.0F && rising > 0.0F),
+                    roughness * roughness
+                };
+            };
+            return depth > 0.0F && depth < surface.thickness && reached >= 0.0F && reached < relief.wall_depth ? mirrored() : Inner_wall{};
+        };
         const float2 upward(1.0F, side * handedness);
         const auto base = framed(relief.base.mean);
         const auto coat = framed(relief.coat.mean);
@@ -127,6 +156,7 @@ struct Lit_surface {
             .open = safe_normalize(basis(geometric_normal, plane.across) * (float3(1.0F, handedness, 1.0F) * relief.sky)),
             .softened = tilted_by(relief.spread_slope),
             .glints = glints,
+            .inner = surface.transmission.a * surface.thickness * relief.wall_depth > 0.0F && metal::any(toward != 0.0F) ? parted() : Inner_wall{},
             .seen = side > 0.0F && metal::any(relief.sky != 0.0F) ? metal::saturate(relief.visibility) : 1.0F,
             .base_slope_covariance = detail(base, relief.base),
             .coat_slope_covariance = detail(coat, relief.coat),
@@ -137,7 +167,7 @@ struct Lit_surface {
     auto agrees(const float3 direction) const -> bool { return metal::dot(direction, frame[2]) * metal::dot(direction, outward) > 0.0F; }
 
     auto passage(const float3 toward, const float exterior_ior) const -> Passage {
-        return {.view = toward, .ior = exterior_ior, .within = !front && surface.thin_wall < 0.5F, .walked = front, .glints = glints, .softened = softened};
+        return {.view = toward, .ior = exterior_ior, .within = !front && surface.thin_wall < 0.5F, .walked = front, .glints = glints, .softened = softened, .inner = inner};
     }
 
     auto variance() const -> float {
@@ -147,7 +177,7 @@ struct Lit_surface {
 
     auto is_clear_pane() const -> bool {
         const float covered = metal::max3(surface.coat.a, surface.fuzz.a, surface.film_weight) + surface.haze.a + surface.conductor.a;
-        return covered <= 0.0F && metal::min(surface.thin_wall, surface.transmission.a) >= 1.0F && variance() <= clearest_variance;
+        return covered + inner.share <= 0.0F && metal::min(surface.thin_wall, surface.transmission.a) >= 1.0F && variance() <= clearest_variance;
     }
 
     [[gnu::always_inline]] auto viewed_from(const float3 toward, const float exterior_ior) const {

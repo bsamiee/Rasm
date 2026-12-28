@@ -34,6 +34,7 @@
     },
     "material_metal_finish": {
         "roll_ground": {
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "waves": ["sheet", "buffed"],
             "tool": { "grit": { "grooves": "roll", "abundance": 2.0, "unevenness": 0.0849, "pad": 0.03, "lap": 0.4, "grades": 3 }, "lay": { "repeat": 1.6 }, "share": 1.0 },
             "dents": [{ "name": "pits", "share": 0.0006, "size": 0.0011, "least": 0.25, "depth": -0.003, "spread": 0.8, "easing": 1.0 }],
@@ -44,7 +45,16 @@
             "haze_spread": 0.2,
             "etch": 0.1
         },
-        "buff": { "waves": ["buffed"], "tool": { "grit": { "grooves": "sleeks", "pad": 1.0, "grades": 1 }, "share": 1.0, "removal": 4e-6, "bridging": 0.003 }, "roughness": 0.055, "mottle": 0.3, "mottle_size": 0.03, "haze": 0.03, "haze_spread": 0.38 },
+        "buff": {
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2P bright polished, Ra below 0.1 um",
+            "waves": ["buffed"],
+            "tool": { "grit": { "grooves": "sleeks", "pad": 1.0, "grades": 1 }, "share": 1.0, "removal": 4e-6, "bridging": 0.003 },
+            "roughness": 0.055,
+            "mottle": 0.3,
+            "mottle_size": 0.03,
+            "haze": 0.03,
+            "haze_spread": 0.38
+        },
         "polish": { "tool": { "grit": { "grooves": "polish_lines", "abundance": 2.0, "unevenness": 0.0566, "pad": 0.08, "lap": 0.0, "grades": 2 }, "share": 1.0, "removal": 3e-6, "bridging": 0.01 }, "roughness": 0.12, "mottle": 0.12, "mottle_size": 0.03, "haze": 0.06, "haze_spread": 0.3 },
         "handling": { "tool": { "grit": { "grooves": "scuffs_light", "abundance": 2.0, "unevenness": 0.0, "pad": 1.0, "lap": 0.0, "grades": 3 }, "share": 1.0 }, "roughness": 0.2, "mottle": 0.9, "mottle_size": 0.05, "haze": 0.15, "haze_spread": 0.3 },
         "belt_80": { "tool": { "grit": { "grooves": "belt", "mesh": 80.0, "abundance": 2.0, "unevenness": 0.0566, "pad": 0.09, "lap": 0.4, "stroke": 0.9, "grades": 3 }, "share": 1.0, "removal": 2.5e-5, "bridging": 0.02 }, "roughness": 0.2, "mottle": 0.12, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
@@ -55,6 +65,7 @@
         "caustic": { "tool": { "share": 1.0, "removal": 3e-6, "bridging": 0.0 }, "roughness": 0.3, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.2, "haze_spread": 0.3, "etch": 0.5 },
         "ferric": { "tool": { "share": 1.0, "removal": 1.2e-5, "bridging": 0.0 }, "roughness": 0.24, "mottle": 0.08, "mottle_size": 0.01, "haze": 0.12, "haze_spread": 0.3, "etch": 1.0 },
         "sand_skin": {
+            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 17",
             "tool": { "share": 1.0 },
             "dents": [{ "name": "grains", "share": 2.5, "size": 0.0006, "least": 0.3, "abundance": 0.8, "depth": -0.175, "spread": 0.8, "easing": 1.0, "ridge": 1.2e-5, "halvings": 2 }],
             "roughness": 0.34,
@@ -104,6 +115,7 @@
             "haze_spread": 0.3
         },
         "bead_blast": {
+            "source": "Airblast, Glass bead blasting: 0.1 to 0.2 mm beads leave Ra 1.5 um. Simulated at 1.6",
             "tool": { "share": 1.0 },
             "dents": [{ "name": "beads", "share": 3.0, "size": 0.0001, "least": 0.4, "abundance": 1.0, "depth": 0.1, "spread": 0.6, "easing": 1.0, "ridge": 8e-7, "halvings": 1 }],
             "roughness": 0.26,
@@ -113,10 +125,11 @@
             "haze_spread": 0.3,
             "etch": 0.15
         },
-        "grit_blast": { "tool": { "share": 1.0 }, "dents": [{ "name": "grit", "base": "grit_blasted" }], "roughness": 0.34, "mottle": 0.08, "mottle_size": 0.03, "haze": 0.2, "haze_spread": 0.3 },
-        "shot_peen": { "tool": { "share": 1.0 }, "dents": [{ "name": "shot", "base": "shot_peened" }], "roughness": 0.18, "mottle": 0.08, "mottle_size": 0.03, "haze": 0.1, "haze_spread": 0.3 },
+        "grit_blast": { "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Simulated at 60", "tool": { "share": 1.0 }, "dents": [{ "name": "grit", "base": "grit_blasted" }], "roughness": 0.34, "mottle": 0.08, "mottle_size": 0.03, "haze": 0.2, "haze_spread": 0.3 },
+        "shot_peen": { "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Simulated at 3.8", "tool": { "share": 1.0 }, "dents": [{ "name": "shot", "base": "shot_peened" }], "roughness": 0.18, "mottle": 0.08, "mottle_size": 0.03, "haze": 0.1, "haze_spread": 0.3 },
         "hammer": { "tool": { "share": 1.0 }, "dents": [{ "name": "blows", "base": "hammered" }], "roughness": 0.13, "mottle": 0.2, "mottle_size": 0.01, "haze": 0.08, "haze_spread": 0.25 },
         "mill": {
+            "source": "ASME B46.1, face milling, Ra 0.8 to 3.2 um. Wiper inserts on 6 teeth at 0.8 mm a tooth, simulated at 0.9 with the runout",
             "tool": {
                 "cut": { "feed": 0.0008, "nose": 0.03, "flank": 0.12, "heel": 0.2, "runout": 6e-6, "chatter": 8e-7, "chatter_wavelength": 0.0035, "chatter_shift": 0.2, "burr": 2e-6, "burr_width": 6e-5, "teeth": 6 },
                 "grit": { "grooves": "wheel", "abundance": 2.5, "pad": 0.01, "grades": 1 },
@@ -132,6 +145,7 @@
             "haze_spread": 0.3
         },
         "lathe": {
+            "source": "ASME B46.1, finish turning, Ra 0.4 to 1.6 um. Feed 0.2 mm over a nose of 0.8 mm, whose geometry gives 1.6",
             "tool": {
                 "cut": { "feed": 0.0002, "nose": 0.0008, "flank": 0.6, "runout": 1e-6, "chatter": 6e-7, "chatter_wavelength": 0.004, "chatter_shift": 0.3, "burr_width": 6e-5 },
                 "lay": { "waver": { "amplitude": 6e-6, "wavelength": 0.003, "stretch": 1.0 }, "center": [0.05, 0.05], "spot": 100.0 },
@@ -153,6 +167,7 @@
         },
         "knurl_blank": { "tool": { "cut": { "feed": 0.00015, "nose": 0.0008, "flank": 0.6, "runout": 1e-6, "burr_width": 6e-5, "chatter_wavelength": 0.0035 }, "share": 1.0, "removal": 0.0001, "bridging": 100.0 }, "roughness": 0.2, "mottle_size": 0.02, "haze": 0.1, "haze_spread": 0.3 },
         "knurl": {
+            "source": "DIN 82, RGE 1.0: pitch 1 mm, profile angle 90 degrees",
             "tool": { "cut": { "feed": 0.001, "nose": 5e-5, "flank": 1.0, "crossing": 1.0472, "runout": 1.5e-5, "burr": 1.5e-5, "burr_width": 6e-5, "chatter_wavelength": 0.0035 }, "lay": { "waver": { "amplitude": 3e-5, "wavelength": 0.012, "stretch": 1.0 } }, "share": 1.0, "removal": 0.0004, "bridging": 100.0 },
             "roughness": 0.2,
             "mottle": 0.2,
@@ -178,139 +193,5 @@
             "rebound": 0.5
         },
         "hand_rub": { "tool": { "grit": { "grooves": "rubbed", "abundance": 2.5, "grades": 3 }, "lay": { "sweep": 0.25, "spot": 0.045, "pitch": 0.035, "wander": 0.5, "turn": 0.45 }, "share": 1.0, "bridging": 0.01 }, "roughness": 0.17, "mottle": 0.1, "mottle_size": 0.02, "haze": 0.1, "haze_spread": 0.3 }
-    },
-    "material_finish": {
-        "mirror": { "source": "BSSA, Specifying finishes for stainless steel flat products: 2P bright polished, Ra below 0.1 um", "passes": [{ "name": "buff", "base": "buff", "waves": ["sheet", "buffed"], "seed": 110 }] },
-        "rolled": { "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17", "passes": [{ "name": "roll", "base": "roll_ground", "seed": 120 }] },
-        "bright_annealed": {
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2R cold rolled and bright annealed, Ra 0.05 to 0.1 um. Simulated at 0.07",
-            "passes": [{ "name": "roll", "base": "roll_ground", "tool": { "grit": { "grooves": { "base": "roll", "depth": -5e-7 } } }, "roughness": 0.09, "mottle": 0.1, "haze": 0.06, "haze_spread": 0.3, "seed": 300 }]
-        },
-        "polished_grain": { "passes": [{ "name": "polish", "base": "polish", "waves": ["sheet", "buffed"], "seed": 260 }] },
-        "scuffed": {
-            "passes": [
-                { "name": "buff", "base": "buff", "waves": ["sheet", "buffed"], "roughness": 0.13, "mottle": 0.9, "mottle_size": 0.05, "haze": 0.15, "haze_spread": 0.3, "seed": 270 },
-                { "name": "handling", "base": "handling", "seed": 271 }
-            ]
-        },
-        "satin": {
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
-            "passes": [
-                { "name": "coarse", "base": "belt_120", "waves": ["sheet"], "seed": 130 },
-                { "name": "fine", "base": "belt_180", "seed": 131 }
-            ]
-        },
-        "hairline": {
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Simulated at 0.33",
-            "passes": [
-                { "name": "lines", "base": "long_belt", "waves": ["sheet"], "seed": 140 },
-                { "name": "fine", "base": "belt_240", "tool": { "grit": { "grooves": { "base": "belt", "length": 0.3, "orientation_spread": 0.002, "density": 0.08 }, "mesh": 240.0, "grades": 3 }, "removal": 0.0, "bridging": 0.05 }, "seed": 141 }
-            ]
-        },
-        "radial": { "passes": [{ "name": "wheel", "base": "radial", "waves": ["sheet"], "seed": 150 }] },
-        "crosshatched": {
-            "passes": [
-                {
-                    "name": "first",
-                    "base": "crosshatch",
-                    "waves": [
-                        { "amplitude": 1.2e-5, "wavelength": 0.0025, "stretch": 8.0 },
-                        { "amplitude": 1e-5, "wavelength": 0.02, "stretch": 0.125 },
-                        { "amplitude": 4e-6, "wavelength": 0.025, "stretch": 2.0 }
-                    ],
-                    "seed": 160
-                },
-                { "name": "second", "base": "crosshatch_back", "seed": 161 }
-            ]
-        },
-        "angel_hair": {
-            "passes": [
-                { "name": "first", "base": "angel_hair", "waves": [{ "amplitude": 5e-6, "wavelength": 0.018, "stretch": 1.0 }], "tool": { "removal": 5e-6 }, "seed": 170 },
-                { "name": "second", "base": "angel_hair", "seed": 171 },
-                { "name": "third", "base": "angel_hair", "seed": 172 },
-                { "name": "fourth", "base": "angel_hair", "seed": 173 }
-            ]
-        },
-        "honed": {
-            "source": "ASME B46.1, honing with a cross hatch, Ra 0.05 to 0.4 um. A plateau hone, simulated at 0.28",
-            "passes": [
-                { "name": "hone", "base": "hone", "seed": 310 },
-                { "name": "plateau", "base": "plateau_hone", "seed": 311 }
-            ]
-        },
-        "rotary_ground": {
-            "source": "ASME B46.1, grinding, Ra 0.1 to 1.6 um. A segmented wheel crossing back over its own arcs, simulated at 0.36",
-            "passes": [
-                { "name": "leading", "base": "rotary_grind", "seed": 320 },
-                { "name": "trailing", "base": "rotary_grind_back", "seed": 321 }
-            ]
-        },
-        "bead_blasted": { "source": "Airblast, Glass bead blasting: 0.1 to 0.2 mm beads leave Ra 1.5 um. Simulated at 1.6", "passes": [{ "name": "beads", "base": "bead_blast", "waves": ["sheet"], "seed": 180 }] },
-        "grit_blasted": { "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Simulated at 60", "passes": [{ "name": "grit", "base": "grit_blast", "waves": ["sheet"], "seed": 240 }] },
-        "shot_peened": { "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Simulated at 3.8", "passes": [{ "name": "shot", "base": "shot_peen", "waves": ["sheet"], "seed": 330 }] },
-        "cast": {
-            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 17",
-            "passes": [
-                { "name": "skin", "base": "sand_skin", "waves": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, "uneven", { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }], "seed": 190 },
-                { "name": "pores", "base": "gas_pores", "seed": 191 }
-            ]
-        },
-        "cast_pitted": {
-            "base": "cast",
-            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 13 beside the pores",
-            "passes": [
-                { "name": "skin", "dents": [{ "name": "grains", "share": 2.0, "size": 0.0005, "depth": -0.17 }], "seed": 290 },
-                { "name": "pores", "dents": [{ "name": "pores", "share": 0.118, "size": 0.0014, "depth": 0.275, "clustering": { "reach": [0.015, 0.015, 0.0], "contrast": 1.8 } }], "seed": 291 }
-            ]
-        },
-        "fettled": {
-            "base": "cast",
-            "parting": { "waver": { "amplitude": 0.0012, "wavelength": 0.05, "stretch": 1.0 }, "width": 0.0035, "height": 0.0011, "pitch": 0.24, "offset": 0.05, "direction": 0.4, "seed": 34 },
-            "passes": [
-                { "name": "skin", "seed": 340 },
-                { "name": "pores", "seed": 341 },
-                { "name": "grind", "base": "belt_80", "tool": { "lay": { "direction": 1.1 }, "removal": 0.00108, "bridging": 0.05 }, "seed": 342 }
-            ]
-        },
-        "hammered": {
-            "passes": [
-                { "name": "hammer", "base": "hammer", "waves": [{ "amplitude": 0.0008, "wavelength": 0.12, "stretch": 1.0 }], "seed": 200 },
-                { "name": "buff", "base": "buff", "tool": { "removal": 6e-5, "bridging": 0.02 }, "roughness": 0.1, "seed": 201 }
-            ]
-        },
-        "milled": { "source": "ASME B46.1, face milling, Ra 0.8 to 3.2 um. Wiper inserts on 6 teeth at 0.8 mm a tooth, simulated at 0.9 with the runout", "passes": [{ "name": "mill", "base": "mill", "seed": 210 }] },
-        "turned": { "source": "ASME B46.1, finish turning, Ra 0.4 to 1.6 um. Feed 0.2 mm over a nose of 0.8 mm, whose geometry gives 1.6", "passes": [{ "name": "lathe", "base": "lathe", "seed": 250 }] },
-        "guilloche": {
-            "passes": [
-                { "name": "lap", "base": "buff", "tool": { "removal": 5e-6, "bridging": 0.1 }, "seed": 280 },
-                { "name": "graver", "base": "graver", "seed": 281 }
-            ]
-        },
-        "knurled": {
-            "source": "DIN 82, RGE 1.0: pitch 1 mm, profile angle 90 degrees",
-            "passes": [
-                { "name": "lathe", "base": "knurl_blank", "seed": 220 },
-                { "name": "knurl", "base": "knurl", "seed": 221 }
-            ]
-        },
-        "engine_turned": {
-            "passes": [
-                { "name": "ground", "base": "belt_180", "tool": { "removal": 1.2e-5, "bridging": 0.1 }, "seed": 230 },
-                { "name": "spots", "base": "engine_turn", "seed": 231 }
-            ]
-        },
-        "etched": {
-            "passes": [
-                { "name": "buff", "base": "buff", "waves": ["sheet"], "seed": 350 },
-                { "name": "acid", "base": "ferric", "seed": 351 }
-            ]
-        },
-        "hand_rubbed": {
-            "passes": [
-                { "name": "first", "base": "hand_rub", "waves": ["sheet"], "tool": { "removal": 4e-6 }, "seed": 360 },
-                { "name": "second", "base": "hand_rub", "seed": 361 },
-                { "name": "third", "base": "hand_rub", "seed": 362 }
-            ]
-        }
     }
 }
