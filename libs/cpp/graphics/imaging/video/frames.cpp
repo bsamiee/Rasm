@@ -210,13 +210,13 @@ auto planned(const Display_panel_showing& showing, const scheduling_request& req
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 size_t imaging_tube_plan(
-    const Display_tube_showing* const showing, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) {
+    const Display_tube_showing* const showing, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) noexcept {
     const auto& [tube, frame] = *showing;
     const auto lined = [&] { return within("display.lines", tube.lines, 1.0, 8192.0 / std::max(tube.screen.wall.repeated != 0U ? 1U : tube.screen.wall.rows, 1U)); };
     return stated([&] { return accepted(tube.screen, frame.view).and_then(lined).transform([&] { return planned(*showing, *request); }); }, storage, size, refusal);
 }
 
 size_t imaging_panel_plan(
-    const Display_panel_showing* const showing, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) {
+    const Display_panel_showing* const showing, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) noexcept {
     return stated([&] { return accepted(showing->display.screen, showing->frame.view).transform([&] { return planned(*showing, *request); }); }, storage, size, refusal);
 }
