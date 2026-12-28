@@ -7,13 +7,14 @@ from typing import Final, TYPE_CHECKING
 from bl_ui.node_add_menu import NodeMenu
 from bl_ui.space_node import NODE_MT_add, NODE_MT_swap
 import bpy
-from expression import Ok, option
+from expression import Ok
 from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Keymap
 from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.progress import JobProgress
 from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.files import OpenFiles, SaveFile
@@ -26,9 +27,9 @@ from rasm.datablocks.operators import OperatorValue
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.materials.designs.baking import bake_material_design, bake_shader_nodes, export_material_atlas, export_material_textures, import_material_atlas, receiving_maps
-from rasm.materials.designs.definitions import Offered, shared_definitions
+from rasm.materials.designs.definitions import LIBRARY, Offered, shared_definitions
 from rasm.materials.designs.live import LIVE, live_updates
-from rasm.materials.designs.materials import MaterialDesign
+from rasm.materials.designs.materials import active_item, MaterialDesign
 from rasm.materials.designs.nodes import draw_stage, GroupNode, InputSocket, OutputNode, StageNode, TREE
 from rasm.materials.designs.stages import (
     add_design_stage,
@@ -44,8 +45,7 @@ from rasm.materials.designs.stages import (
     vary_material_design,
 )
 from rasm.materials.designs.trees import DesignTree
-from rasm.materials.designs.work import finish_material_work, LIBRARY, stop_material_work, WORK
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome
 from rasm.records.names import label
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.listing import Listing, packaged_listing, Stage
@@ -83,10 +83,8 @@ class DesignRows(msgspec.Struct, frozen=True):
             export_material_textures,
             export_material_atlas,
             import_material_atlas,
-            finish_material_work,
-            stop_material_work,
         )
-        return (shared_definitions(self.listing), LIBRARY, WORK, *commands, Keymap("Node Editor", (({"type": "TAB"}, enter_design_group),)), *live_updates(addon), *_menus(addon, self.listing))
+        return (shared_definitions(self.listing), LIBRARY, JobProgress(), *commands, Keymap("Node Editor", (({"type": "TAB"}, enter_design_group),)), *live_updates(addon), *_menus(addon, self.listing))
 
     @staticmethod
     def drawn(_addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
@@ -162,7 +160,6 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
     row = layout.row(align=True)
     press(row, add_design_stage, "Add Stage")
     press(row, lay_material_design, "Lay Design")
-    press(row, open_material_design, "Open")
     if tree is not None:
         press(row, edit_material_design, "Edit Nodes")
         if tree.library is not None or tree.users > 1:
@@ -170,10 +167,7 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
         shown(tree)
     if design is not None:
         _bake_settings(layout, context, design)
-    if (work := WORK[addon]).running:
-        row = layout.row(align=True)
-        row.progress(factor=work.share, text="Forming")
-        press(row, stop_material_work)
+    JobProgress.draw(layout, context, context, addon)
     if message := LIVE[addon].message:
         layout.label_multiline(text=message)
     row = layout.row(align=True)
@@ -184,8 +178,7 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
         press(row, bake_material_design, "Draft", draft=True)
         press(row, bake_material_design, "Bake")
         press(row, bake_material_design, "Next Sample", advance=True)
-        press(layout, save_material_design, "Save Design")
-    seq.iter(lambda pair: press(layout, *pair))(((export_material_textures, "Export Texture Set"), (export_material_atlas, "Export Baked Planes"), (import_material_atlas, "Import Baked Planes")))
+        press(layout, bake_material_design, "Bake Every Object", use_wearers=True)
 
 
 def _bake_settings(layout: bpy.types.UILayout, context: bpy.types.Context, design: MaterialDesign, /) -> None:
@@ -259,15 +252,15 @@ def _active_tree(call: Call, /) -> Outcome[DesignTree]:
 def open_material_design(call: Call) -> Outcome[OperatorResult]:
     """Opens a design file on the active object as a new material, its stages and fields as nodes and its chains as shared designs."""
     path = call.paths[0]
-    receiver = option.of_optional(call.context.active_object).to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active object"))
-    opened = LIBRARY[call.addon].library().bind(lambda library: Design.read(library, path))
+    receiver = active_item(call.context)
+    opened = LIBRARY[call.addon]().bind(lambda library: Design.read(library, path))
     return opened.bind(lambda design: receiver.bind(lambda item: MaterialDesign.place(call.context, item, design, name=label(path.stem)))).map(lambda _: Finished())
 
 
 @Operator.of(condition=Offered(), invoke=SaveFile(extensions=lambda _: (_SUFFIX,)), icon="FILE_TICK")
 def save_material_design(call: Call) -> Outcome[OperatorResult]:
     """Writes the design of the active material to a file that states every value, painted images beside it."""
-    design = LIBRARY[call.addon].library().bind(lambda library: _active_tree(call).bind(lambda tree: tree.design(library)))
+    design = LIBRARY[call.addon]().bind(lambda library: _active_tree(call).bind(lambda tree: tree.design(library)))
     return design.bind(lambda held: held.write(call.paths[0])).map(lambda path: Finished.wrote((path,)))
 
 

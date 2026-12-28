@@ -3,12 +3,16 @@
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
+from functools import cache
+from pathlib import Path
 from typing import Final, override
 
 import bpy
 from expression import Error
 
-from rasm.addons.registration.classes import registered_class
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.registration.classes import registered
 from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.conditions import Condition
@@ -32,7 +36,8 @@ from rasm.materials.designs.nodes import (
     TREE,
 )
 from rasm.materials.designs.trees import DesignTree
-from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Listing
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -79,7 +84,7 @@ class _Offer:
                 setattr(bpy.types.Material, ATTRIBUTE, bpy.props.PointerProperty(type=self.classes[-1], override={"LIBRARY_OVERRIDABLE"}))
                 stack.callback(delattr, bpy.types.Material, ATTRIBUTE)
 
-            entered = completed(registered_class(stack, kind) for kind in self.classes).bind(lambda _: bpy_call(ATTRIBUTE, attached, None))
+            entered = stack.enter_context(registered(*self.classes)).bind(lambda _: bpy_call(ATTRIBUTE, attached, None))
             if entered.is_ok():
                 self._held.push(stack.pop_all())
             return entered
@@ -154,10 +159,27 @@ def offered_listing() -> Outcome[Listing]:
     return Error(Fault.of(Reason.ABSENT, "Blender", "No enabled extension offers material designs", member=TREE)) if listing is None else listing()
 
 
+@contextmanager
+def _library(addon: Addon, /) -> Generator[Callable[[], Outcome[MaterialLibrary]]]:
+    @cache
+    def opened() -> Outcome[MaterialLibrary]:
+        return MaterialLibrary.open(archives=Path(bpy.utils.extension_path_user(addon.package, path="material_pipelines", create=True)))
+
+    try:
+        yield opened
+    finally:
+        opened.cache_clear()
+
+
 def _registered_tree() -> type | None:
     found: object = bpy.types.NodeTree.bl_rna_get_subclass_py(TREE)
     return found if isinstance(found, type) else None
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+LIBRARY: Final = Resource[Callable[[], Outcome[MaterialLibrary]]](made=_library)
+"""The shader library of each enabled extension, opened when first called and kept until it is disabled."""
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
