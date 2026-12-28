@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
@@ -111,8 +112,8 @@ struct Outline_pen {
     auto follow(vector_verb verb) -> bool {
         const std::size_t taken = verb == vector_verb_close ? 0U : verb == vector_verb_cubic ? 3U : verb == vector_verb_quadratic || verb == vector_verb_conic ? 2U : 1U;
         const std::size_t weighed = verb == vector_verb_conic ? 1U : 0U;
-        const bool given =
-            taken <= points.size() && weighed <= weights.size() && std::ranges::all_of(weights.first(std::min(weighed, weights.size())), [](float weight) static { return weight > 0.0F; });
+        const bool given = taken <= points.size() && weighed <= weights.size()
+                           && std::ranges::all_of(weights.first(std::min(weighed, weights.size())), [](float weight) static { return std::isfinite(weight) && weight > 0.0F; });
         const auto drawn = [&] {
             const auto own = points.first(taken);
             switch (verb) {
