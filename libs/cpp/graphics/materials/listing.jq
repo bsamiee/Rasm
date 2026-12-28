@@ -35,7 +35,7 @@ def deliveries($book): $book.claims.deliveries[0].value // {} | . as $deliveries
 def pictures($book): ["profiles", "file_names", "packed_letters"] | map(. as $key | {$key: ($book.claims[$key][0].value // {})}) | add | . as $pictures
     | ([$book.enumerations.material_property.cases[]? | .notes.channel[1].value as $lanes | (.name, (.notes.exchange[0]? | strings)) | {key: ., value: $lanes}] | from_entries) as $lanes
     | ([(.profiles[][], .file_names[] | .channels[], .assumed[]?), .packed_letters[]] | unique | map(select(capture("^-?(?<name>\\w+)(\\.(?<lane>\\d+))?$") | ($lanes[.name] // 0) <= (.lane // "0" | tonumber)))) as $strangers
-    | ([.file_names[] | .names[], (.letter // empty)] | group_by(.) | map(select(length > 1)[0])) as $twice
+    | ([.file_names[] | .names[], .final_letters[]?] | group_by(.) | map(select(length > 1)[0])) as $twice
     | if $strangers != [] then error("texture files hold \($strangers | join(", ")), no lane of a material_property") elif $twice != [] then error("\($twice | join(", ")) names two kinds of texture file") else $pictures end;
 
 def chains($book): [$book.claims.chains // [] | .[] | .path as $path | .value | to_entries[] | .key as $name | .value |= (
