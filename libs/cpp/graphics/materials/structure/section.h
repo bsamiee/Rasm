@@ -39,6 +39,7 @@ static_assert(sizeof(material_section) == 24U && alignof(material_section) == 8U
 struct Section_sample {
     Dual<2> height MEANING("Mean height the pixel sees from above");
     float girth MEANING("Meters along the outline from its start to the point in view");
+    float whole MEANING("Meters along all of it, or along one repeat");
     float stretch MEANING("Outline over the distance it covers") = 1.0F;
     float place MEANING("Share of the way across the flat in view");
     float flat MEANING("Meters across that flat, 0 on a bend");
@@ -334,13 +335,14 @@ static inline auto outlined(const uint count, const Corners corner_of, const boo
         return {
             .height = mean.applied(place) * size,
             .girth = size * girth(place.value),
+            .whole = size * shown.travelled,
             .stretch = width < 32.0F * outline.apart() ? metal::sqrt(1.0F + slope * slope) : (girth(place.value + 0.5F * width) - girth(place.value - 0.5F * width)) / width,
             .place = shown.flat.x,
             .flat = size * shown.flat.y,
             .piece = shown.piece
         };
     };
-    return size > 0.0F && Outline_section<Corners>::drawn(count, corner_of, doubled) ? formed() : Section_sample{.girth = across.value};
+    return size > 0.0F && Outline_section<Corners>::drawn(count, corner_of, doubled) ? formed() : Section_sample{.girth = across.value, .whole = repeat};
 }
 
 inline auto material_section::operator()(const Dual<2> across, const float size, const float repeat) const -> Section_sample {

@@ -182,7 +182,9 @@ inline auto material_profile::rib(const Dual<2> across) const -> Section_sample 
             const float seen = frequency_clamp(2.0F * metal::length(turns.slope));
             return cospi(turns * 2.0F) * freed * (loose * loose) * (canning * formed.flat * (0.5F + draw.y) * seen);
         };
-        const Surface_location stock = Surface_location::of(Dual_vector<3, 2>{{{ribs.path.along, across.mapped(corner.y + formed.girth, formed.stretch), held.stock.along(float3(0.0F, 0.0F, 1.0F))}}});
+        const auto edge = [&](const int side) { return float3(ribs.path.tile[side] * float2(1.0F, formed.whole / ribs.step.y), 0.0F); };
+        const Surface_location stock = Surface_location::of(
+            Dual_vector<3, 2>{{{ribs.path.along, across.mapped(corner.y + formed.girth, formed.stretch), held.stock.along(float3(0.0F, 0.0F, 1.0F))}}}, metal::float2x3(edge(0), edge(1)));
         const bool lapped = laid && held.gap_depth == 0.0F;
         return held.raised(formed.height + (canning * buckle * formed.flat > 0.0F ? buckled() : Dual<2>()))
             .with<&Surface_state::stock, &Surface_state::period, &Surface_state::contact>(

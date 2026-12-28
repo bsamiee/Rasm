@@ -1,20 +1,8 @@
 {
     "material_section": {
-        "peaked_rivet": {
-            "source": "Gauntlet, Cleveland 1921.1255: pointed heads 0.7 to 1 mm across. Heights are estimates",
-            "corners": [{ "height": 0.92, "radius": 0.45 }, { "place": 0.75, "height": 0.48, "radius": 0.5 }, { "place": 1.0 }],
-            "mirrored": 1
-        },
-        "low_rivet": {
-            "source": "Panel, Cleveland 1916.1971: low heads 0.6 to 0.75 mm across. The height is an estimate",
-            "corners": [{ "height": 0.45, "radius": 1.6 }, { "place": 0.85, "height": 0.22, "radius": 0.3 }, { "place": 1.0 }],
-            "mirrored": 1
-        },
-        "domed_rivet": {
-            "source": "Steel rivets in the brass border of the gauntlet, 1.3 to 1.4 mm across",
-            "corners": [{ "height": 0.98, "radius": 0.9 }, { "place": 0.72, "height": 0.76, "radius": 0.7 }, { "place": 0.98, "height": 0.12, "radius": 0.2 }, { "place": 1.0 }],
-            "mirrored": 1
-        }
+        "peaked_rivet": { "source": "Gauntlet, Cleveland 1921.1255: pointed heads 0.7 to 1 mm across. Heights are estimates", "corners": [{ "height": 0.92, "radius": 0.45 }, { "place": 0.75, "height": 0.48, "radius": 0.5 }, { "place": 1.0 }], "mirrored": 1 },
+        "low_rivet": { "source": "Panel, Cleveland 1916.1971: low heads 0.6 to 0.75 mm across. The height is an estimate", "corners": [{ "height": 0.45, "radius": 1.6 }, { "place": 0.85, "height": 0.22, "radius": 0.3 }, { "place": 1.0 }], "mirrored": 1 },
+        "domed_rivet": { "source": "Steel rivets in the brass border of the gauntlet, 1.3 to 1.4 mm across", "corners": [{ "height": 0.98, "radius": 0.9 }, { "place": 0.72, "height": 0.76, "radius": 0.7 }, { "place": 0.98, "height": 0.12, "radius": 0.2 }, { "place": 1.0 }], "mirrored": 1 }
     },
     "material_link_join": {
         "teardrop_lap": { "place": 0.46, "stray": 0.03, "length": 0.003, "swell": 1.1, "bias": 1.0, "step": 0.4, "rivet": 0.00042, "head": "peaked_rivet" },
@@ -29,27 +17,16 @@
         "collar_ring": { "wire": { "width": 0.0014, "thickness": 0.0014, "rounding": 1.0 }, "place": [0.25, 0.25], "radius": 0.0066, "lean": 0.63, "direction": 0.53, "join": "butt" },
         "doubled_ring": { "wire": { "width": 0.0011, "thickness": 0.0011, "rounding": 1.0 }, "place": [0.25, 0.211], "radius": 0.0052, "lean": 0.6, "rise": 0.000479, "join": "butt" },
         "tie_ring": { "wire": { "width": 0.001, "thickness": 0.001, "rounding": 1.0 }, "radius": 0.0014, "lean": 1.5708, "length": 0.00164 },
-        "chain_link": {
-            "wire": { "width": 0.006, "thickness": 0.006, "rounding": 1.0 },
-            "place": [0.25, 0.5],
-            "radius": 0.0072,
-            "lean": 0.7854,
-            "length": 0.0101,
-            "join": { "place": 0.13, "length": 0.007, "swell": 0.07 }
-        },
-        "curtain_link": {
-            "wire": { "width": 0.002, "thickness": 0.002, "rounding": 1.0 },
-            "place": [0.25, 0.5],
-            "radius": 0.003,
-            "lean": 0.7854,
-            "length": 0.008,
-            "join": { "place": 0.14, "gap": 0.0002 }
-        }
+        "chain_link": { "wire": { "width": 0.006, "thickness": 0.006, "rounding": 1.0 }, "place": [0.25, 0.5], "radius": 0.0072, "lean": 0.7854, "length": 0.0101, "join": { "place": 0.13, "length": 0.007, "swell": 0.07 } },
+        "curtain_link": { "wire": { "width": 0.002, "thickness": 0.002, "rounding": 1.0 }, "place": [0.25, 0.5], "radius": 0.003, "lean": 0.7854, "length": 0.008, "join": { "place": 0.14, "gap": 0.0002 } }
     },
     "material_mail": {
         "riveted": {
             "source": "Gauntlet, England, 1500s, Cleveland Museum of Art 1921.1255, CC0: links 6 mm across of 0.9 mm wire, laps 3 by 1.9 mm, most at the left end. Read off the scan to about 10%, pitches of 6.2 and 5 mm closed up by 4% so links clear each other",
-            "links": [{ "name": "proud", "base": "riveted_ring" }, { "name": "shy", "base": "riveted_ring", "place": [0.75, 0.75], "lean": -0.505, "join": { "place": 0.54 } }],
+            "links": [
+                { "name": "proud", "base": "riveted_ring" },
+                { "name": "shy", "base": "riveted_ring", "place": [0.75, 0.75], "lean": -0.505, "join": { "place": 0.54 } }
+            ],
             "cell": [0.00605, 0.00478],
             "tolerance": 4e-5,
             "slack": 0.05,
@@ -64,7 +41,10 @@
         },
         "flat_riveted": {
             "source": "Panel of mail, Cleveland Museum of Art 1916.1971, CC0: flat links 8.3 mm across of a band 1.2 to 1.4 mm wide, laps 3.3 by 2 mm with a pointed end, 8.24 mm along a row and 6.61 mm between rows by autocorrelation. The thickness of the band is an estimate",
-            "links": [{ "name": "proud", "base": "flat_ring" }, { "name": "shy", "base": "flat_ring", "place": [0.75, 0.75], "lean": -0.48, "join": { "place": 0.55 } }],
+            "links": [
+                { "name": "proud", "base": "flat_ring" },
+                { "name": "shy", "base": "flat_ring", "place": [0.75, 0.75], "lean": -0.48, "join": { "place": 0.55 } }
+            ],
             "cell": [0.0083, 0.0066],
             "tolerance": 4e-5,
             "slack": 0.05,
@@ -81,15 +61,7 @@
             "source": "Brass border of the same gauntlet: punched links 6.8 mm across of a flat band 1.15 mm wide, between links of 1 mm wire closed by steel rivets with a round head. The thickness of the band is an estimate, and pitches of 6.4 and 5 mm closed up by 3 and 9%",
             "links": [
                 { "name": "punched", "wire": { "width": 0.00115, "thickness": 0.0005, "rounding": 0.15 }, "place": [0.25, 0.25], "radius": 0.0028, "lean": 0.53 },
-                {
-                    "name": "riveted",
-                    "base": "riveted_ring",
-                    "wire": { "width": 0.00095, "thickness": 0.00095 },
-                    "place": [0.75, 0.75],
-                    "radius": 0.00245,
-                    "lean": -0.52,
-                    "join": { "place": 0.54, "length": 0.0025, "swell": 0.95, "rivet": 0.00067, "head": "domed_rivet" }
-                }
+                { "name": "riveted", "base": "riveted_ring", "wire": { "width": 0.00095, "thickness": 0.00095 }, "place": [0.75, 0.75], "radius": 0.00245, "lean": -0.52, "join": { "place": 0.54, "length": 0.0025, "swell": 0.95, "rivet": 0.00067, "head": "domed_rivet" } }
             ],
             "cell": [0.00622, 0.00454],
             "tolerance": 4e-5,
@@ -105,7 +77,10 @@
         },
         "butted": {
             "source": "Links of 1.6 mm wire wound on an 8 mm rod and pressed shut, four through one",
-            "links": [{ "name": "proud", "base": "butted_ring" }, { "name": "shy", "base": "butted_ring", "place": [0.75, 0.75], "lean": -0.55 }],
+            "links": [
+                { "name": "proud", "base": "butted_ring" },
+                { "name": "shy", "base": "butted_ring", "place": [0.75, 0.75], "lean": -0.55 }
+            ],
             "cell": [0.0114, 0.0074],
             "tolerance": 0.0001,
             "slack": 0.04,
@@ -117,7 +92,10 @@
         },
         "butcher": {
             "source": "Welded links 4.2 mm across in 0.55 mm stainless wire, Niroflex 2000",
-            "links": [{ "name": "proud", "base": "welded_ring" }, { "name": "shy", "base": "welded_ring", "place": [0.75, 0.75], "lean": -0.65 }],
+            "links": [
+                { "name": "proud", "base": "welded_ring" },
+                { "name": "shy", "base": "welded_ring", "place": [0.75, 0.75], "lean": -0.65 }
+            ],
             "cell": [0.0043, 0.0024],
             "tolerance": 3e-5,
             "slack": 0.03,
@@ -129,7 +107,10 @@
         },
         "six_in_one": {
             "source": "Six links through one, as in standards and collars. Neighbors shingle, so each link turns out of its row. Sizes are estimates",
-            "links": [{ "name": "proud", "base": "collar_ring" }, { "name": "shy", "base": "collar_ring", "place": [0.25, 0.75], "lean": -0.63 }],
+            "links": [
+                { "name": "proud", "base": "collar_ring" },
+                { "name": "shy", "base": "collar_ring", "place": [0.25, 0.75], "lean": -0.63 }
+            ],
             "cell": [0.0074, 0.0086],
             "tolerance": 8e-5,
             "slack": 0.02,
@@ -192,7 +173,10 @@
         },
         "chain": {
             "source": "Short link chain of 6 mm steel, pitch 18.5 mm and 20.4 mm across, DIN 766. Links lie at 45 degrees as on a floor",
-            "links": [{ "name": "first", "base": "chain_link" }, { "name": "second", "base": "chain_link", "place": [0.75, 0.5], "lean": -0.7854, "join": { "place": 0.63 } }],
+            "links": [
+                { "name": "first", "base": "chain_link" },
+                { "name": "second", "base": "chain_link", "place": [0.75, 0.5], "lean": -0.7854, "join": { "place": 0.63 } }
+            ],
             "cell": [0.037, 0.05],
             "slack": 0.06,
             "drift": 0.0012,
@@ -204,7 +188,10 @@
         },
         "chain_curtain": {
             "source": "Rows of 2 mm chain, links 12 mm by 8 mm inside, DIN 5685 A, hung side by side. Their distance is an estimate",
-            "links": [{ "name": "first", "base": "curtain_link" }, { "name": "second", "base": "curtain_link", "place": [0.75, 0.5], "lean": -0.7854, "join": { "place": 0.64 } }],
+            "links": [
+                { "name": "first", "base": "curtain_link" },
+                { "name": "second", "base": "curtain_link", "place": [0.75, 0.5], "lean": -0.7854, "join": { "place": 0.64 } }
+            ],
             "cell": [0.024, 0.011],
             "direction": 1.5708,
             "tolerance": 0.0002,
