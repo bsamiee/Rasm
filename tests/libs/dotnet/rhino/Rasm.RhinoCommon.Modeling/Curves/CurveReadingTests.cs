@@ -1,5 +1,4 @@
 using CsCheck;
-using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rhino;
@@ -117,6 +116,6 @@ public sealed class CurveReadingTests {
         VectorSubpath path = await RhinoHost.RunAsync(circle.Subpath(ModelGrid.Model, Plane.WorldXY));
 
         Assert.All(path.Segments, static segment => Assert.False(Assert.IsType<VectorSegment.Arc>(segment).Sweep));
-        Assert.Equal(4d * double.Pi, new VectorPath(path).Length, 1e-6d);
+        Assert.Equal(4d * double.Pi, new Rasm.Geometry.Curves.VectorPath(path).Length, 1e-6d);
     }
 }
