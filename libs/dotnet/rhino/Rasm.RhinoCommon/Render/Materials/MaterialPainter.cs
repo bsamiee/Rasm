@@ -38,7 +38,7 @@ public sealed class MaterialPainter : ISurfacePainter {
 
     private sealed record Sample(Rectangle Pixels, PixelExtent Extent, int Spacing, MaterialPoints Points);
 
-    private sealed record Look(ShadingLease Lease, Option<Sample> Seen);
+    private sealed record Look(ShadingSnapshot Snapshot, Option<Sample> Seen);
 
     private sealed record Shown(ulong Generation, Subject Subject, int Spacing);
 
@@ -212,15 +212,15 @@ public sealed class MaterialPainter : ISurfacePainter {
     // --- [VIEWS]
 
     private IO<Look> Opened(Former former, Guid view, ulong generation)
-        => _looks.Value.Find(view).Map(static held => held.Value).Filter(held => held.Lease.Generation == generation)
+        => _looks.Value.Find(view).Map(static held => held.Value).Filter(held => held.Snapshot.Generation == generation)
             .Match(Some: IO.pure, None: () => Scopes.Replace(_looks, view, Looked(former, view, None)));
 
     private IO<Look> Looked(Former former, Guid view, Option<int> asked)
-        => from lease in _shading.Lease(view)
-           from seen in lease.Seen
+        => from snapshot in _shading.Snapshot(view)
+           from seen in snapshot.Read()
            from sample in seen.Bind(pixels => Spacing(former.Textures, pixels, asked).Map(spacing => (Pixels: pixels, Spacing: spacing)))
-               .Traverse(found => Sampled(former.Textures, lease, found.Pixels, found.Spacing)).As()
-           select new Look(lease, sample);
+               .Traverse(found => Sampled(former.Textures, snapshot, found.Pixels, found.Spacing)).As()
+           select new Look(snapshot, sample);
 
     private Option<int> Spacing(TexturePool textures, Rectangle pixels, Option<int> asked) {
         double points = (double)pixels.Width * pixels.Height;
@@ -231,12 +231,12 @@ public sealed class MaterialPainter : ISurfacePainter {
             None: () => Some(int.Max(least, _secondsPerPoint.Value.Bind(rate => s_spacings.Find(spacing => rate * points / (spacing * spacing) <= _response.TotalSeconds)).IfNone(s_spacings[^1]))));
     }
 
-    private static IO<Sample> Sampled(TexturePool textures, ShadingLease lease, Rectangle pixels, int spacing)
+    private static IO<Sample> Sampled(TexturePool textures, ShadingSnapshot snapshot, Rectangle pixels, int spacing)
         => from extent in IO.lift(PixelExtent.Validated((pixels.Width + spacing - 1) / spacing, (pixels.Height + spacing - 1) / spacing))
            from places in Leased(textures, extent, MTLPixelFormat.RGBA32Float)
            from steps in Leased(textures, extent, MTLPixelFormat.RGBA16Float)
-           from read in lease.Read(pixels.Location, spacing, places.Texture, steps.Texture)
-           select new Sample(pixels, extent, spacing, new MaterialPoints(places.Texture, steps.Texture) { Spacing = spacing, Contents = (lease.Generation << 3) | (uint)spacing });
+           from read in snapshot.Read((pixels.Location, spacing, places.Texture, steps.Texture))
+           select new Sample(pixels, extent, spacing, new MaterialPoints(places.Texture, steps.Texture) { Spacing = spacing, Contents = (snapshot.Generation << 3) | (uint)spacing });
 
     private static IO<TextureLease> Leased(TexturePool textures, PixelExtent extent, MTLPixelFormat format)
         => use(IO.lift(() => textures.Leased(new TextureShape(extent, format, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite))));
@@ -245,7 +245,7 @@ public sealed class MaterialPainter : ISurfacePainter {
 
     private IO<Unit> Passed(Former former, Subject subject, Look look)
         => look.Seen.Match(Some: sample => Finished(former, subject, look, sample).Bracket(), None: () => IO.pure(s_spacings[0]))
-            .Bind(spacing => _shown.SwapIO(held => held.AddOrUpdate(look.Lease.Viewport, new Shown(look.Lease.Generation, subject, spacing)))).Map(static _ => unit);
+            .Bind(spacing => _shown.SwapIO(held => held.AddOrUpdate(look.Snapshot.Viewport, new Shown(look.Snapshot.Generation, subject, spacing)))).Map(static _ => unit);
 
     private IO<int> Finished(Former former, Subject subject, Look look, Sample sample)
         => from lanes in _varying.ValueIO
@@ -256,7 +256,7 @@ public sealed class MaterialPainter : ISurfacePainter {
            let varying = s_lit.Filter(lane => Varies(view.Measure, lane)).Take(MostMaps * Lanes).ToFrozenSet()
            from maps in IO.lift(() => targets.Filter(target => target.Lanes.Exists(varying.Contains)).Take(MostMaps)
                .Map(static target => (target.Lease.Detached(), Floats: target.Lanes.Map(static lane => (int)lane.Channel.Property + lane.Index).Strict())).Strict())
-           from shown in look.Lease.Finish(view.Mean, sample.Pixels.Location, sample.Spacing, maps)
+           from shown in look.Snapshot.Show(view.Mean, sample.Pixels.Location, sample.Spacing, maps)
            from kept in _varying.SwapIO(_ => s_lit.Filter(varying.Contains).Strict())
            let translucent = view.Measure.Most.Values(material_property.transmission).W > 0f || view.Measure.Least.Values(material_property.geometry_opacity).X < 1f
            from sorted in unless(translucent == subject.Translucent,
