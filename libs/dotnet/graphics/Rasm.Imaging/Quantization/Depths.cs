@@ -44,6 +44,7 @@ public sealed partial class OutputDepth {
         }
     }
 
+    public static readonly OutputDepth Bit = Threshold();
     public static readonly OutputDepth UInt8 = Integer<byte>();
     public static readonly OutputDepth UInt10 = Packed(10);
     public static readonly OutputDepth UInt12 = Packed(12);
@@ -102,6 +103,17 @@ public sealed partial class OutputDepth {
                     .CopyTo(scratch.Span.Slice((size - 1 - at) * count, count)));
                 return Differences<byte>(scratch[..row.Length], channels, row);
             });
+    }
+
+    private static OutputDepth Threshold() {
+        Quantizer levels = Quantizer.Validated(2).ThrowIfFail();
+        return new(Named("uint", 1), 1, levels, Predictor.NONE, static (samples, destination) => {
+            destination = destination[..((samples.Length + 7) / 8)];
+            destination.Clear();
+            for (int at = 0; at < samples.Length; at++) {
+                if (samples[at] >= 0.5f) destination[at >> 3] |= (byte)(0x80 >> (at & 7));
+            }
+        }, static (row, _, _) => row);
     }
 
     private static unsafe OutputDepth Packed(int bits) {

@@ -7,6 +7,8 @@ using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Shading;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -41,7 +43,7 @@ public sealed partial class PixelExtent {
 
     [MethodShape]
     public static Fin<PixelExtent> Validated(int width, int height)
-        => Fault.Unless(width >= 1 && height >= 1 && width <= MaximumPixels / height, ImagingReason.Range, (width, height)).Map(_ => new PixelExtent(width, height));
+        => Fault.Unless(width >= 1 && height >= 1, ImagingReason.Range, (width, height)).Map(_ => new PixelExtent(width, height));
 }
 
 [ValueObject<float>(
@@ -110,6 +112,10 @@ public sealed class PixelFrame {
         public void Invoke(int i) => pixels[i] = sample(i);
     }
 
+    private readonly struct Replicating : IKernel<uint, Vector4> {
+        public Vector4 Invoke(uint source) => new(new Vector3(source), 1f);
+    }
+
     private readonly struct Transforming(Func<Vector4, Vector4> convert) : IKernel<Vector4, Vector4> {
         public Vector4 Invoke(Vector4 color) => convert(color);
     }
@@ -142,7 +148,9 @@ public sealed class PixelFrame {
         => fill(MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan()));
 
     private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content)
-        : this(origin, size, extent, content, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)) { }
+        : this(origin, size, extent, content, (long)size.Width * size.Height <= PixelExtent.MaximumPixels
+            ? GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)
+            : throw Fault.Of(ImagingReason.Oversize, (size.Width, size.Height)).ToErrorException()) { }
 
     internal PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Vector4[] pixels, Option<ReadOnlyMemory2D<uint>> uint32Samples = default)
         => (Origin, Size, Extent, Content, _pixels, UInt32Samples) = (origin, size, extent, content, pixels, uint32Samples);
@@ -202,6 +210,13 @@ public sealed class PixelFrame {
         return frame;
     }
 
+    public static Fin<PixelFrame> Integers(ReadOnlyMemory2D<uint> samples, PixelExtent extent, Point origin = default)
+        => PixelExtent.Validated(samples.Width, samples.Height).Bind(size => Try.lift(() => new PixelFrame(origin, size, extent, new PixelContent.Values(), block => {
+            Span<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(block);
+            for (int y = 0; y < size.Height; y++)
+                samples.Span.GetRowSpan(y).Into(pixels.Slice(y * size.Width, size.Width), default(Replicating));
+        }).WithUInt32Samples(samples)).Run());
+
     internal static IO<PixelFrame> Filled(PixelExtent extent, PixelContent content, Func<Memory2D<Vector4>, IO<Unit>> fill) => Filled(default, extent, extent, content, fill);
 
     internal static IO<PixelFrame> Filled(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Func<Memory2D<Vector4>, IO<Unit>> fill)
@@ -211,7 +226,7 @@ public sealed class PixelFrame {
 
     // --- [CONVERSIONS]
 
-    internal PixelFrame WithUInt32Samples(ReadOnlyMemory2D<uint> samples) => new(Origin, Size, Extent, Content, _pixels, Some(samples));
+    private PixelFrame WithUInt32Samples(ReadOnlyMemory2D<uint> samples) => new(Origin, Size, Extent, Content, _pixels, Some(samples));
 
     public PixelFrame As(PixelContent content) => new(Origin, Size, Extent, content, _pixels, UInt32Samples);
 
@@ -233,6 +248,8 @@ public sealed class PixelFrame {
                 new Encoding(stated, target, Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Associated))));
 
     // --- [COPIES]
+
+    public IO<Unit> Save(string path, OutputDepth depth, Option<FileMetadata> metadata = default) => ((PixelStream)this).Save(path, depth, metadata);
 
     public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => CopyCanvas(canvas, alpha);
 

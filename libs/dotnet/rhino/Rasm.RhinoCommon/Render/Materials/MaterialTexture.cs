@@ -129,7 +129,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         => TextureFile.Suffixes(file.To()).Choose(static term => Conversions.Present(s_names.TryGetValue(term, out TextureType role), role)).Head;
 
     public static MaterialTexture Image(TextureType role, FilePath file) => new(role, new ContentSource.Image(file)) {
-        Linear = Some(!Colored(role) || file.To().EndsWith(Imaging.Files.ImageFile.Exr.Suffix, StringComparison.OrdinalIgnoreCase)),
+        Linear = Some(!Colored(role) || file.To().EndsWith(Imaging.Files.ImageFormat.Exr.Extension, StringComparison.OrdinalIgnoreCase)),
         UseAlpha = Some(role is TextureType.PBR_BaseColor),
     };
 

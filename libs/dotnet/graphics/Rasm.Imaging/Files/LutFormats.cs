@@ -335,7 +335,7 @@ public sealed partial class LutFormat {
     // --- [IMAGES]
 
     private static LutFormat Lookup(string key, Func<int, Option<int>> width, Func<int, int, int> run)
-        => new(key, RasterCodec.Png.Suffix,
+        => new(key, ImageFormat.Png.Extension,
             bytes => Try.lift(() => SixLabors.ImageSharp.Image.Load<RgbaVector>(bytes.Span)).Run()
                 .MapFail(error => Fault.Of(ImagingReason.Refused, key, inner: error)).Bind(image => {
                     using Image<RgbaVector> owned = image;
@@ -361,7 +361,7 @@ public sealed partial class LutFormat {
                         .CopyTo(MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(tile * edge / texels.Width).Slice(tile * edge % texels.Width, edge))
                             .AsSpan2D(edge, 4)[.., ..3]));
                 }))
-                    .Bind(frame => new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true))
+                    .Bind(frame => new ImageFile.Png(frame, OutputDepth.UInt16, Alpha: false)
                         .Write(metadata with { Fields = metadata.Fields.AddOrUpdate("Title", name) }, stream))), writesShapedLattice: false);
 
     private static Fin<ColorTransform> ParseDds(ReadOnlyMemory<byte> bytes) {

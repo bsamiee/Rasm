@@ -153,7 +153,7 @@ internal closed record OutputExport {
 
     private static IO<Unit> Exr(RhinoDoc doc, Stream stream, PixelFrame pixels, ExrChannels channels, Func<FileMetadata, FileMetadata> described,
         Option<CameraView> camera = default)
-        => OutputTarget.Metadata(doc, camera).Bind(metadata => new ImageFile.Exr([new ExrLayer<PixelFrame>(None, pixels, channels)],
+        => OutputTarget.Metadata(doc, camera).Bind(metadata => new ImageFile.Exr([new(None, pixels, channels)],
             OutputDepth.Float32, ExrCompression.Zip, Multipart: false).Write(described(metadata), stream));
 
     internal static Seq<Effect<LensProfile>> Lenses(EffectChain stack)

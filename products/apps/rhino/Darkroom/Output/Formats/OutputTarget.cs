@@ -55,7 +55,7 @@ internal closed record OutputTarget {
     }
 
     internal sealed record Exr(OutputDepth Depth, bool Alpha = false) : OutputTarget, IDomains<Exr> {
-        internal static FileExtension Suffix { get; } = FileExtension.Create(ImageFile.Exr.Suffix);
+        internal static FileExtension Suffix { get; } = FileExtension.Create(ImageFormat.Exr.Extension);
         public static Seq<DomainRule<Exr>> Domains { get; } = [DomainRule.Of(static (Exr target) => target.Depth, static target => target.OfferedDepths)];
 
         public ExrCompression Codec { get; init; } = ExrCompression.Zip;
@@ -81,12 +81,12 @@ internal closed record OutputTarget {
     }
 
     internal sealed record Jpeg(int Quality = 95) : OutputTarget, IDomains<Jpeg> {
-        public static Seq<DomainRule<Jpeg>> Domains { get; } = [DomainRule.Of(static (Jpeg target) => target.Quality, static _ => RasterCodec.Jpeg.Qualities)];
+        public static Seq<DomainRule<Jpeg>> Domains { get; } = [DomainRule.Of(static (Jpeg target) => target.Quality, static _ => JpegCodec.Qualities)];
     }
 
     internal sealed record Heic(int Quality = 95) : OutputTarget, IDomains<Heic> {
         public static Seq<DomainRule<Heic>> Domains { get; } = [
-            DomainRule.Of(static (Heic target) => target.Quality, static _ => RasterCodec.Jpeg.Qualities),
+            DomainRule.Of(static (Heic target) => target.Quality, static _ => JpegCodec.Qualities),
             DomainRule.Of(static (Heic target) => target.Depth, static target => target.OfferedDepths),
         ];
 
@@ -94,7 +94,7 @@ internal closed record OutputTarget {
     }
 
     internal sealed record GainMap(GainMapContainer Container, int Quality = 90) : OutputTarget, IDomains<GainMap> {
-        public static Seq<DomainRule<GainMap>> Domains { get; } = [DomainRule.Of(static (GainMap target) => target.Quality, static _ => RasterCodec.Jpeg.Qualities)];
+        public static Seq<DomainRule<GainMap>> Domains { get; } = [DomainRule.Of(static (GainMap target) => target.Quality, static _ => JpegCodec.Qualities)];
     }
 
     internal sealed record Bmp(bool Alpha = false) : OutputTarget;
@@ -112,16 +112,16 @@ internal closed record OutputTarget {
 
     private (string Suffix, Seq<OutputDepth> Depths) Capabilities
         => this switch {
-            Png => (RasterCodec.Png.Suffix, RasterCodec.Png.Depths),
-            Tiff => (ImageFile.Tiff.Suffix, ImageFile.Tiff.Depths),
-            Exr => (ImageFile.Exr.Suffix, ImageFile.Exr.Depths),
-            Dng => (ImageFile.Dng.Suffix, ImageFile.Dng.Depths),
-            Layered => (ImageFile.Tiff.Suffix, ImageFile.Document.Depths),
-            Jpeg => (RasterCodec.Jpeg.Suffix, RasterCodec.Jpeg.Depths),
+            Png => (ImageFormat.Png.Extension, ImageFormat.Png.Depths),
+            Tiff => (ImageFormat.Tiff.Extension, ImageFormat.Tiff.Depths.Filter(static depth => depth != OutputDepth.Bit).Strict()),
+            Exr => (ImageFormat.Exr.Extension, ImageFormat.Exr.Depths),
+            Dng => (ImageFormat.Dng.Extension, ImageFormat.Dng.Depths),
+            Layered => (ImageFormat.Tiff.Extension, Rasm.Imaging.Files.ImageFile.Document.Depths),
+            Jpeg => (ImageFormat.Jpeg.Extension, ImageFormat.Jpeg.Depths),
             Heic => (GainMapContainer.Heic.Extension, [OutputDepth.UInt8, OutputDepth.UInt10]),
             GainMap map => (map.Container.Extension, [OutputDepth.UInt16]),
-            Bmp => (RasterCodec.Bmp.Suffix, RasterCodec.Bmp.Depths),
-            Targa => (RasterCodec.Targa.Suffix, RasterCodec.Targa.Depths),
+            Bmp => (ImageFormat.Bmp.Extension, ImageFormat.Bmp.Depths),
+            Targa => (ImageFormat.Targa.Extension, ImageFormat.Targa.Depths),
         };
 
     public Fin<FileExtension> Extension => FileExtension.From(Capabilities.Suffix);
@@ -297,18 +297,17 @@ internal closed record OutputTarget {
     private static IO<PrintResolution> Resolution(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => IO.lift(() => PrintResolution.Of(settings)));
 
     private IO<Unit> Write(FramePrint print, EffectChain stack, Option<UnitsNet.Length> width, FileMetadata metadata, Stream stream) {
-        IO<Unit> Encode(ImageFile file) => file.Write(metadata, stream);
+        IO<Unit> Encode(Rasm.Imaging.Files.ImageFile file) => file.Write(metadata, stream);
         IO<Unit> Picture(Func<PixelFrame, IO<Unit>> encode) => Rendered(print, stack, width).Bind(encode);
-        IO<Unit> Rasterized(RasterCodec codec) => Picture(pixels => Encode(new ImageFile.Raster(pixels, AlphaChannel == Some(value: true), codec)));
         return this switch {
             Exr exr => ExrDocument(print, stack, width, exr).Bind(Encode),
             Layered layered => TiffDocument(print, stack, width, layered).Bind(Encode),
-            Png png => Rasterized(new RasterCodec.Png(Wide: png.Depth == OutputDepth.UInt16)),
-            Jpeg jpeg => IO.lift(RasterCodec.Jpeg.Validated(jpeg.Quality, JpegColor.Ratio420)).Bind(Rasterized),
-            Bmp => Rasterized(new RasterCodec.Bmp()),
-            Targa targa => Rasterized(new RasterCodec.Targa(targa.RunLength)),
-            Tiff tiff => Picture(pixels => Encode(new ImageFile.Tiff(pixels, tiff.Depth, tiff.Alpha))),
-            Dng => IO.lift(print.Camera.Imaging).Bind(camera => Picture(pixels => Encode(new ImageFile.Dng(pixels, metadata.Software.IfNone(nameof(DarkroomPlugIn)), None,
+            Png png => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Png(pixels, png.Depth, png.Alpha))),
+            Jpeg jpeg => IO.lift(JpegCodec.Validated(jpeg.Quality, JpegColor.Ratio420)).Bind(codec => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Jpeg(pixels, codec)))),
+            Bmp bmp => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Bmp(pixels, bmp.Alpha))),
+            Targa targa => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Targa(pixels, targa.Alpha, targa.RunLength))),
+            Tiff tiff => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Tiff(pixels, tiff.Depth, tiff.Alpha))),
+            Dng => IO.lift(print.Camera.Imaging).Bind(camera => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Dng(pixels, metadata.Software.IfNone(nameof(DarkroomPlugIn)), None,
                 camera.Focus.Map(static focus => focus.FocalLength), camera.Focus.Map(static focus => (float)focus.FNumber))))),
             GainMap map => Picture(pixels => new GainMapImage(pixels, map.Container, map.Quality).Write(metadata, stream)),
             Heic heic => Picture(pixels => ImageDestination.Write(pixels, UTTypes.Heic,
@@ -334,7 +333,7 @@ internal closed record OutputTarget {
         Option<DisplayDevice> display = this switch {
             GainMap => Some(DisplayDevice.Rec2100PqHdr),
             Heic heic => Some(heic.Depth == OutputDepth.UInt10 ? DisplayDevice.Rec2100PqHdr : DisplayDevice.Srgb),
-            Targa => Some(DisplayDevice.Srgb with { Encoding = RasterCodec.Targa.Encoding }),
+            Targa => Some(DisplayDevice.Srgb),
             Png or Tiff or Exr or Dng or Layered or Jpeg or Bmp => None,
         };
         bool formed = BitDepth.Levels.IsSome;
@@ -429,7 +428,8 @@ internal closed record OutputTarget {
                    : exr.HasLayers ? naming.Beauty(pixels, exr.Alpha) : new ExrLayer<PixelFrame>(None, pixels, exr.Alpha ? ExrChannels.Rgba : ExrChannels.Rgb)))
            from guides in exr.AvailableGuides(print, stack, graph.Start.Working)
            let extra = guides.Bind(static row => row.Planes.Map(static plane => plane.Layer) + row.Mattes)
-           select (Rasm.Imaging.Files.ImageFile)new Rasm.Imaging.Files.ImageFile.Exr(pictures + extra, exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome);
+           select (Rasm.Imaging.Files.ImageFile)new Rasm.Imaging.Files.ImageFile.Exr((pictures + extra).Map(static layer => layer.Map<PixelStream>(static pixels => pixels)).Strict(),
+               exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome);
 
     private static IO<PixelFrame> ExrPicture(Option<Rectangle> window, FramePixels pixels, EffectGraph graph, LayerKey key)
         => Raster(window, pixels, key is LayerKey.Raw ? new Picture.Frame() : graph.Root.Converted(graph.Context.Encoding, graph.Start.Encoding),

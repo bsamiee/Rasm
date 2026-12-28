@@ -148,7 +148,7 @@ internal static partial class ProcessLists {
     private static readonly XNamespace s_asc = "urn:ASC:CDL:v1.01";
     private static readonly string s_float = Token(OutputDepth.Float32);
     private static readonly FrozenDictionary<string, OutputDepth> s_depths = OutputDepth.Items
-        .Where(static depth => depth != OutputDepth.UInt14)
+        .Where(static depth => depth != OutputDepth.UInt14 && depth != OutputDepth.Bit)
         .ToFrozenDictionary(Token, StringComparer.Ordinal);
 
     private const string Compatible = "compCLFversion";

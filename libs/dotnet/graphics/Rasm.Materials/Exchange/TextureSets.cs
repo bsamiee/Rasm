@@ -62,7 +62,7 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
     public bool Color { get; init; }
     public OutputDepth Depth { get; init; } = OutputDepth.UInt8;
 
-    public string FileName(string stem) => $"{stem}_{Suffix}{RasterCodec.Png.Suffix}";
+    public string FileName(string stem) => $"{stem}_{Suffix}{ImageFormat.Png.Extension}";
 
     public static Seq<string> Suffixes(string path) {
         string[] parts = Path.GetFileNameWithoutExtension(path).Split(['_', '-', ' ', '.'], StringSplitOptions.RemoveEmptyEntries);
@@ -80,7 +80,7 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
 
     public Fin<Seq<TextureLane>> Lanes
         => Fault.Unless(Channels.Count is >= 1 and <= 4 && (!Color || Channels.Count >= 3)
-            && RasterCodec.Png.Depths.Exists(depth => depth == Depth), ImagingReason.Unsupported, Suffix)
+            && ImageFormat.Png.Depths.Exists(depth => depth == Depth), ImagingReason.Unsupported, Suffix)
             .Bind(_ => Channels.Traverse(static lane =>
                 Fault.Unless(lane.Index >= 0 && lane.Index < lane.Channel.Lanes && lane.Range.ForAll(static bounds =>
                     float.IsFinite(bounds.Low) && float.IsFinite(bounds.High) && bounds.Low <= bounds.High), ImagingReason.Range, lane.ToValue()).Map(_ => lane)).As());
@@ -280,7 +280,7 @@ public sealed class TextureSet {
 
     // --- [PUBLICATION]
 
-    public IO<Seq<T>> Publish<T>(Func<TextureFile, ImageFile.Raster, FileMetadata, IO<T>> write)
+    public IO<Seq<T>> Publish<T>(Func<TextureFile, ImageFile.Png, FileMetadata, IO<T>> write)
         => Images.MapM(image => IO.lift(() => Packed(image)).Bind(raster => write(image.File, raster, Header(image, _fields.Value))));
 
     public XDocument Document(string name, Func<TextureFile, string> location, Option<WrapMode> wrap = default, Option<string> uvMap = default)
@@ -320,12 +320,12 @@ public sealed class TextureSet {
         static (string, string) Field(string key, LevelRange range) => (key, string.Create(CultureInfo.InvariantCulture, $"[{range.Low}, {range.High}]"));
     }
 
-    private ImageFile.Raster Packed(Image image) {
+    private ImageFile.Png Packed(Image image) {
         PixelFrame shape = _maps.Planes[0].Pixels;
         PixelContent content = image.File.Color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
         Func<Vector4, Vector4> encode = content.Encoding.Map(ColorMetadata.LinearSrgb.Encoding.Transform).IfNone(identity);
         PixelFrame frame = Composed(shape, content, image.Bands.Map(static band => band.At), encode);
-        return new(frame, image.Bands.Count is 4, new RasterCodec.Png(image.File.Depth == OutputDepth.UInt16));
+        return new(frame, image.File.Depth, image.Bands.Count is 4);
     }
 
     private static PixelFrame Composed(PixelFrame shape, PixelContent content, Seq<Func<int, float>> channels, Func<Vector4, Vector4> transform) {
@@ -358,7 +358,7 @@ public sealed class TextureSet {
 
     public static IO<Option<MaterialMaps>> Read(Seq<string> paths, Option<UnitsNet.Length> width = default)
         => paths switch {
-            [var path] when path.EndsWith(ImageFile.Exr.Suffix, StringComparison.OrdinalIgnoreCase) => MaterialExr.Detected(path, width),
+            [var path] when path.EndsWith(ImageFormat.Exr.Extension, StringComparison.OrdinalIgnoreCase) => MaterialExr.Detected(path, width),
             [_, ..] when paths.ForAll(static path => ImageFile.Extensions.Contains(Path.GetExtension(path))) =>
                 from headers in paths.Distinct().MapM(path => ImageFile.Metadata(path).Map(metadata => (Path: path, Metadata: metadata)))
                 let layout = Layouts(headers)

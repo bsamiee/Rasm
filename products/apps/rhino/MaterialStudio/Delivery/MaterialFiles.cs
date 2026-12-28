@@ -53,7 +53,7 @@ internal static class MaterialFiles {
 
     private static IO<Unit> Browse(StudioState state)
         => new ValueDialog<Seq<FilePath>>(LocalText.Of("Open Materials"), ValueKind.Files(new FileRules(FileChoice.Open) {
-            Kinds = [("Materials", [DesignExtension.To(), LibraryExtension.To(), SurfaceExtension.To(), Rasm.Imaging.Files.ImageFile.Exr.Suffix, ".zip"])],
+            Kinds = [("Materials", [DesignExtension.To(), LibraryExtension.To(), SurfaceExtension.To(), Rasm.Imaging.Files.ImageFormat.Exr.Extension, ".zip"])],
         })).Ask(Some(state.Document)).Bind(paths => Import(state, paths));
 
     private static IO<Unit> Import(StudioState state, Seq<FilePath> paths) {
@@ -90,7 +90,7 @@ internal static class MaterialFiles {
             select unit).Bracket().OnMainThread;
 
     private static IO<Unit> Environment(RhinoDoc doc)
-        => (from file in Ask(doc, FileChoice.Open, "Use Lighting Environment", ".hdr", Rasm.Imaging.Files.ImageFile.Exr.Suffix)
+        => (from file in Ask(doc, FileChoice.Open, "Use Lighting Environment", ".hdr", Rasm.Imaging.Files.ImageFormat.Exr.Extension)
             from environment in Contents.Pending((from image in use(() => new SimulatedTexture(doc) { Filename = file.To() })
                                                   from simulation in use(() => new SimulatedEnvironment { BackgroundImage = image, BackgroundProjection = SimulatedEnvironment.BackgroundProjections.Spherical })
                                                   from content in Contents.Create(doc, new ContentSource.Environment(simulation), Some(Path.GetFileNameWithoutExtension(file.To())))
@@ -129,7 +129,7 @@ internal static class MaterialFiles {
            select maps with { Span = finish.Width };
 
     private static IO<Unit> Archive(RhinoDoc doc, MaterialFinish finish, int texels)
-        => from file in Ask(doc, FileChoice.Save, "Save All Channels", Rasm.Imaging.Files.ImageFile.Exr.Suffix)
+        => from file in Ask(doc, FileChoice.Save, "Save All Channels", Rasm.Imaging.Files.ImageFormat.Exr.Extension)
            from design in DesignMaterial.Resolve(finish.Design, doc)
            from library in IO.lift(design.Library)
            from saved in MaterialBake.InBackground(FilePublication.Write(file,

@@ -345,8 +345,8 @@ public sealed class FrameSource : IRenderedFrame {
                Encoded(nameof(DocumentStamp), stamp), Encoded(nameof(StackRun.PreviousCamera), run.PreviousCamera), Encoded(nameof(StackRun.Time), run.Time))
                .Traverse(identity).As().Map(static entries => toMap(entries.Somes())))
            let metadata = new FileMetadata(software, clock.GetUtcNow(), density, fields)
-           let color = new ExrLayer<PixelFrame>(RenderChannel.Rgba.Channel.ToString(), Light, ExrChannels.Rgba)
-           let planes = Guides.Map(static guide => new ExrLayer<PixelFrame>(guide.Role.Channel.Channel.ToString(), guide.Frame, ChannelNaming.Layout(guide.Role)))
+           let color = new ExrLayer<PixelStream>(RenderChannel.Rgba.Channel.ToString(), Light, ExrChannels.Rgba)
+           let planes = Guides.Map(static guide => new ExrLayer<PixelStream>(guide.Role.Channel.Channel.ToString(), guide.Frame, ChannelNaming.Layout(guide.Role)))
            let file = new Imaging.Files.ImageFile.Exr(color.Cons(planes), OutputDepth.Float32, ExrCompression.Zip, Multipart: !planes.IsEmpty)
            from written in FilePublication.Write(layers, stream => file.Write(metadata, stream))
            select unit;

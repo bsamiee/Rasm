@@ -113,7 +113,7 @@ internal static class FileRows {
             => Clause(key, active, [false, true], on => Word(on ? "Files.Option.On" : "Files.Option.Off"), edit);
         View Quality(int quality, Func<int, OutputTarget> edit) => PanelLayout.Line(Word("Files.Quality"),
             PanelLayout.Button(quality.ToString(state.Format.Culture), Conversions.Present(!busy,
-                new ValueDialog<int>(LocalText.Of(Word("Files.Quality")), new ValueKind<int>.Number(RasterCodec.Jpeg.Qualities)) { Initial = Some(quality) }
+                new ValueDialog<int>(LocalText.Of(Word("Files.Quality")), new ValueKind<int>.Number(JpegCodec.Qualities)) { Initial = Some(quality) }
                     .Ask(Some(workspace.Document)).Bind(value => UpdateTarget(workspace, "Files.Quality", target, _ => Some(edit(value)))))));
         Seq<View> specific = target switch {
             OutputTarget.Exr exr => [Clause("Files.Layers", exr.HasLayers, [false, true], enabled => Word(enabled ? "Files.Layers.DepthMattes" : "Files.Layers.PictureAlone"),

@@ -144,13 +144,13 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
         string Named(PixelFrame frame) {
             string digest = Digest().Integer((int)role).Integer(detail.Texels).Bytes(MemoryMarshal.AsBytes(frame.Block)).GetCurrentHashAsUInt128()
                 .ToString("x32", CultureInfo.InvariantCulture);
-            return $"{role}-{digest}{(MaterialTexture.Floating(role) ? Imaging.Files.ImageFile.Exr.Suffix : RasterCodec.Png.Suffix)}";
+            return $"{role}-{digest}{(MaterialTexture.Floating(role) ? ImageFormat.Exr.Extension : ImageFormat.Png.Extension)}";
         }
 
         Imaging.Files.ImageFile Encoded(PixelFrame frame)
             => MaterialTexture.Floating(role) switch {
-                true => new Imaging.Files.ImageFile.Exr([new ExrLayer<PixelFrame>(None, frame, ExrChannels.Rgb)], OutputDepth.Float32, ExrCompression.Zip, Multipart: false),
-                false => new Imaging.Files.ImageFile.Raster(MaterialTexture.Displayed(frame), Alpha: false, new RasterCodec.Png(Wide: detail == MaterialDetail.Resting)),
+                true => new Imaging.Files.ImageFile.Exr([new(None, frame, ExrChannels.Rgb)], OutputDepth.Float32, ExrCompression.Zip, Multipart: false),
+                false => new Imaging.Files.ImageFile.Png(MaterialTexture.Displayed(frame), detail == MaterialDetail.Resting ? OutputDepth.UInt16 : OutputDepth.UInt8, Alpha: false),
             };
     }
 

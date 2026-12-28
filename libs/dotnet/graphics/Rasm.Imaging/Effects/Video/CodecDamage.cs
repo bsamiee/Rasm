@@ -15,7 +15,7 @@ public sealed record CodecDamage(
     [property: Description("Times the picture passes through the codec, 0 resizing it to its coded size alone")] int Generations = 1) : IEffect<CodecDamage>,
     IDomains<CodecDamage> {
     public static Seq<DomainRule<CodecDamage>> Domains { get; } = [
-        DomainRule.Of(static (CodecDamage state) => state.Quality, static _ => RasterCodec.Jpeg.Qualities with { Usual = Some((5d, 95d)) }),
+        DomainRule.Of(static (CodecDamage state) => state.Quality, static _ => JpegCodec.Qualities with { Usual = Some((5d, 95d)) }),
         DomainRule.Of(static (CodecDamage state) => state.Generations, static _ => Scale.Count.Above(0d)),
     ];
 
@@ -30,7 +30,7 @@ public sealed record CodecDamage(
         => VideoStandard.Transmitted(input, context, light =>
                 (Coded.Traverse(lines => PixelExtent.Validated(
                         int.CreateSaturating(double.Max(1d, double.Round(context.Extent.Width * (double)lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As(),
-                    RasterCodec.Jpeg.Validated(Quality, ColorType),
+                    JpegCodec.Validated(Quality, ColorType),
                     Fault.Unless(Generations >= 0, ImagingReason.Range, Generations))
                 .Apply(Picture (size, codec, _) => new Picture.Quantized(light, new QuantizationScheme.Jpeg(codec, Generations, size, VideoStandard.Encoding(context)) { Shown = Some(context.Extent) }))
                 .As())

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Quantization;
 using Rasm.Materials;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;
@@ -77,7 +78,7 @@ public sealed class ContentTests(Fixtures fixtures) {
                     Assert.IsType<PixelContent.Values>(frame.Content);
                     Expect.Close([left, left, left, 1f, right, right, right, 1f], frame.Block, 1e-6f);
                 })
-                from encoded in new Imaging.Files.ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true)).Write(FileMetadata.Empty, stream)
+                from encoded in new Imaging.Files.ImageFile.Png(frame, OutputDepth.UInt16, Alpha: false).Write(FileMetadata.Empty, stream)
                 select path).Bracket();
 
         Seq<MaterialTexture> textures = await MaterialTexture.Publish(maps, toSeq(expected.Keys), Write, new TextureProjection.Mapped(Channel, Wrap), UnitsNet.Length.FromMillimeters(2))

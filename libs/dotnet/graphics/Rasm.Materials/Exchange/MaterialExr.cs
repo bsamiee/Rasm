@@ -48,7 +48,7 @@ public static class MaterialExr {
 
     extension(MaterialMaps maps) {
         public ImageFile.Exr Exr(bool multipart = false)
-            => new(toSeq(maps.Planes).Map(static plane => new ExrLayer<PixelFrame>(plane.Channel.Exchange, plane.Pixels, Layout(plane.Channel))).Strict(),
+            => new(toSeq(maps.Planes).Map(static plane => new ExrLayer<PixelStream>(plane.Channel.Exchange, plane.Pixels, Layout(plane.Channel))).Strict(),
                 OutputDepth.Float32, ExrCompression.Zip, multipart) {
                 DisplayOrigin = maps.DisplayOrigin,
                 Fields = Fields(maps, maps.Constants.Filter(channel => maps.Plane(channel.Property).IsNone), maps.Components).AddOrUpdate(PropertiesAttribute, s_properties.Value),
@@ -57,14 +57,15 @@ public static class MaterialExr {
 
     public static IO<Unit> Write(Stream stream, PixelExtent extent, UnitsNet.Length span, MaterialValues constants, Seq<material_property> properties,
         Func<Func<material_property, Func<ReadOnlySpan2D<float>>, IO<Unit>>, IO<Unit>> produce, Option<(WrapMode Across, WrapMode Down)> edges = default) {
-        FileMetadata metadata = FileMetadata.Empty with {
+        ImageFile.Exr file = new(
+            properties.Map(property => new ExrLayer<PixelStream>(property.Channel.Exchange, PixelStream.Declared(extent, new PixelContent.Values()), Layout(property.Channel))).Strict(),
+            OutputDepth.Float32, ExrCompression.Zip, Multipart: true) {
             Fields = Placed(Fields(span / extent.Width, constants.Texel,
                 constants.Properties.Filter(held => !properties.Exists(layer => layer == held || layer.Channel.Covers(held.Channel))).Map(static held => held.Channel),
                 constants.Omitted(properties)), edges.IfNone((WrapMode.Periodic, WrapMode.Periodic)), None).Add(PropertiesAttribute, s_properties.Value),
         };
         FrozenDictionary<material_property, int> indices = properties.Map(static (property, index) => (property, index)).ToFrozenDictionary(static row => row.property, static row => row.index);
-        return ExrPlanes.Write(stream, extent, properties.Map(static property => (property.Channel.Exchange, Layout(property.Channel))).Strict(), metadata,
-            store => produce((property, samples) => store(indices[property], samples)));
+        return file.Write(FileMetadata.Empty, stream, write => produce((property, samples) => write(indices[property], PixelStream.Mapped(extent, new PixelContent.Values(), samples))));
     }
 
     // --- [DECODING]

@@ -94,7 +94,7 @@ internal static class ProofImages {
 
     internal static IO<Seq<OutputProof.Sheet>> Read(FilePath path, bool coordinates, CultureInfo culture)
         => path.Extension switch {
-            var format when format == Some(OutputTarget.Exr.Suffix) => Rasm.Imaging.Files.ImageFile.ExrPlanes(path.To()).Bind(planes => {
+            var format when format == Some(OutputTarget.Exr.Suffix) => Rasm.Imaging.Files.ImageFile.Exr.Open(path.To(), static file => IO.pure(file.Planes.Strict())).Bind(planes => {
                 bool multipart = planes.Head.Exists(first => planes.Exists(other => first.Part != other.Part));
                 return IO.lift(Fault.Unless(!planes.IsEmpty, ImagingReason.NoSamples, path))
                     .Map(_ => planes.Map(plane => ExrSheet(path, plane, multipart, coordinates, culture)).Strict());
@@ -120,7 +120,7 @@ internal static class ProofImages {
             .Add(name.IfNone(() => plane.Channels is [var only] ? only : Wording.Write(culture, "Files.Layer.Picture"))));
         DisplayMapping mapping = coordinates && plane.Components is { Count: 4 } components
             && components.ToHashSet(StringComparer.Ordinal).SetEquals(["R", "G", "B", "A"]) ? s_coordinates : DisplayMapping.For(plane);
-        IO<PixelFrame> ReadChannel(Option<string> channel) => Rasm.Imaging.Files.ImageFile.ReadPlane(path.To(), plane, channel);
+        IO<PixelFrame> ReadChannel(Option<string> channel) => Rasm.Imaging.Files.ImageFile.Exr.Open(path.To(), file => file.Read(plane, channel));
         return new OutputProof.Sheet(new OutputProof.SheetSource.Exr(plane.Part, plane.Layer, plane.Channels), label,
             ReadChannel(plane.DefaultSample), mapping) {
             Plane = Some(plane),
