@@ -154,13 +154,13 @@ auto prepare(const Library& library, std::span<const Node> nodes, std::span<cons
     const auto loses = [&](const Node& node) { return library.loss_of(node.stage) != material_loss_none; };
     const bool losing = remembers(library, nodes, spans);
     const auto varied = [](const Node& node) static { return !node.made.controls.empty(); };
-    const auto kernel = [&](std::string name, const Node& node) { return stage_kernel(std::move(name), varied(node), losing, absent_parts(library, node)); };
+    const auto kernel = [&](std::string name, const Node& node) { return stage_kernel(std::move(name), varied(node), losing, stage_parts(library, node)); };
     auto made = nodes | std::views::transform([&](const Node& node) { return kernel(node.stage, node); }) | std::ranges::to<std::vector>();
     made.append_range(nodes | std::views::filter(loses) | std::views::transform([&](const Node& node) { return kernel(lost_kernel(node.stage), node); }));
     return library.queue->prepare(made);
 }
 
-auto absent_parts(const Library& library, const Node& node) -> std::uint32_t {
+auto stage_parts(const Library& library, const Node& node) -> Stage_parts {
     const auto definition = library.catalog->record(node.stage);
     const auto rests = [&](const Span_in_record& part) {
         const auto inside = [&](std::size_t offset) { return offset >= part.offset && offset < part.offset + part.size; };
@@ -178,7 +178,19 @@ auto absent_parts(const Library& library, const Node& node) -> std::uint32_t {
                && std::ranges::none_of(std::views::zip(definition->parameters, definition->parts), supplied);
     };
     const auto parts = definition ? std::span{definition->omitted} : std::span<const Span_in_record>{};
-    return std::ranges::fold_left(std::views::indices(parts.size()), 0U, [&](std::uint32_t held, std::size_t part) { return held | std::uint32_t{rests(parts[part])} << part; });
+    const auto absent = std::ranges::fold_left(std::views::indices(parts.size()), 0U, [&](std::uint32_t held, std::size_t part) { return held | std::uint32_t{rests(parts[part])} << part; });
+    const auto join = definition.and_then([&](const Definition& stage) -> std::optional<scheduling::Constant> {
+        const auto contribution = [](const Definition* _Nullable type) static { return type != nullptr && type->name == contribution_record; };
+        const auto found = std::ranges::find_if(stage.parts, contribution);
+        const auto mode = [&] {
+            const auto offset = stage.parameters[static_cast<std::size_t>(found - stage.parts.begin())].offset;
+            const auto rows = got<material_contribution_rows>(node.made.at({.offset = offset}));
+            const bool detail = std::ranges::any_of(data::outcomes::borrowed(rows.first, rows.count), [](const material_contribution& row) static { return row.detail > 0.0F; });
+            return scheduling::Constant{.index = material_join_constant, .value = rows.count == 0U ? material_join_whole : detail ? material_join_detailed : material_join_selected};
+        };
+        return found != stage.parts.end() ? std::optional{mode()} : std::nullopt;
+    });
+    return {.absent = absent, .join = join};
 }
 
 // --- [TEXTURES]

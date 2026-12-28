@@ -8,6 +8,16 @@
 #include "stage.h"
 #include "texel.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { material_join_constant = 7 };
+
+enum { material_join_whole, material_join_selected, material_join_detailed };
+
+#ifdef __METAL_VERSION__
+constant uint material_join_mode [[function_constant(material_join_constant)]];
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_contribution {
@@ -43,7 +53,7 @@ typedef struct ROLE(join, 1.0F) SUBJECT(pattern) material_mixture {
     uint32_t reserved;
     material_contribution_rows gives MEANING("What the second surface gives, so a smudge can change the gloss alone and an emboss the relief alone. Without any it gives all it holds");
 #ifdef __METAL_VERSION__
-    auto sets_overburden() const -> bool { return gives.count == 0U; }
+    auto sets_overburden() const -> bool { return material_join_mode == material_join_whole; }
 #endif
     JOIN
 } material_mixture;
@@ -379,7 +389,7 @@ struct Property_change {
 template <typename Join, typename = decltype(Join::gives)>
 [[gnu::always_inline]] static inline auto broadened(
     const Join& join, const Surface_state& held, Surface_state second, const device Surface_state& held_level, const device Surface_state& second_level, const int) -> Surface_state {
-    each(Steps<field_rows_limit>(join.gives.count), [&](const uint index) {
+    each(Steps<field_rows_limit>(material_join_mode == material_join_detailed ? join.gives.count : 0U), [&](const uint index) {
         const material_contribution own = join.gives.first[index];
         own.detail > 0.0F ? own.broaden(held, second, held_level, second_level) : void();
     });
@@ -499,31 +509,37 @@ struct Surface_blend {
     const Dual<2> taken = saturate(centered * (1.0F / width) + 0.5F);
     const float occupancy = taken.value * (1.0F - taken.value);
     const auto shared = with<&Dual<2>::variance>(taken, metal::mix(taken.variance, occupancy, contrast));
-    return gives.count > 0U ? contributed(gives, held, second, shared) : blended(held, second, shared);
+    return material_join_mode == material_join_whole ? blended(held, second, shared) : contributed(gives, held, second, shared);
 }
 
-[[gnu::always_inline]] inline auto material_layer::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_layer::operator()(const Surface_state held, Surface_state second, const Dual<2> area) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const float carried = 1.0F - leveling;
-        const Surface_state whole = second.with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(second.surface, 1.0F));
-        const auto lying = [&]() __attribute__((always_inline)) {
-            const auto around = with<&Surface_surroundings::loose, &Surface_surroundings::matter>(second.surroundings, held.surroundings.loose, held.surroundings.matter);
-            return whole.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden, &Surface_state::lying>(
-                around, held.ice.value != 0.0F ? held.bed : second.bed, held.ice, held.overburden, held.lying);
-        };
-        const Surface_state over = second.surroundings.loose.value > 0.0F ? whole : lying();
+        const float opacity = second.surface.opacity;
+        second.surface.opacity = 1.0F;
         const auto suspended = [&]() __attribute__((always_inline)) {
-            const auto& face = over.surface;
+            const auto& face = second.surface;
             const float4 tint(metal::any(float3(backing) > 0.0F) ? float3(backing) : float3(1.0F), 1.0F);
             const auto back = with<&shading_surface_properties::base, &shading_surface_properties::conductor>(face, face.base * tint, face.conductor * tint);
             const float underside = clearance + held.coat.value * carried;
-            return held.supporting(face, back, underside, thickness + over.coat.value - held.surroundings.worn.value, area.value * second.surface.opacity);
+            return held.supporting(face, back, underside, thickness + second.coat.value - held.surroundings.worn.value, area.value * opacity);
         };
         const auto bonded = [&]() __attribute__((always_inline)) {
-            const Dual<2> covering = area * (1.0F - held.surroundings.pierced(second.coat + thickness - held.coat * leveling, blend)) * second.surface.opacity;
+            const bool loose = second.surroundings.loose.value > 0.0F;
+            second.surroundings.loose = loose ? second.surroundings.loose : held.surroundings.loose;
+            second.surroundings.matter = loose ? second.surroundings.matter : held.surroundings.matter;
+            second.bed = !loose && held.ice.value != 0.0F ? held.bed : second.bed;
+            second.ice = loose ? second.ice : held.ice;
+            second.overburden = loose ? second.overburden : held.overburden;
+            second.lying = loose ? second.lying : held.lying;
+            const Dual<2> covering = area * (1.0F - held.surroundings.pierced(second.coat + thickness - held.coat * leveling, blend)) * opacity;
             const Dual<2> lift = held.coat * carried + thickness - held.surroundings.worn;
-            return gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift)
-                                    : covered(held, over.raised(lift), covering, carried);
+            const auto whole = [&]() __attribute__((always_inline)) {
+                second.height = second.height + lift;
+                second.coat = second.coat + lift;
+                return covered(held, second, covering, carried);
+            };
+            return material_join_mode == material_join_whole ? whole() : contributed(gives, held, second, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift);
         };
         return clearance > 0.0F ? suspended() : bonded();
     });

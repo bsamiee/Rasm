@@ -122,15 +122,22 @@ inline auto lost_kernel(const std::string& stage) -> std::string { return stage 
 
 inline constexpr auto absent_constant = 2U;
 
-inline auto stage_kernel(std::string name, bool varied, bool losing, std::uint32_t absent = 0U) -> scheduling::Kernel {
+struct Stage_parts {
+    std::uint32_t absent{};
+    std::optional<scheduling::Constant> join{};
+};
+
+inline auto stage_kernel(std::string name, bool varied, bool losing, Stage_parts parts = {}) -> scheduling::Kernel {
     const auto stated = [](std::uint32_t index, bool holds) static { return scheduling::Constant{.index = index, .value = static_cast<std::uint32_t>(holds), .type = scheduling_constant_type_bool}; };
     const auto constants = [&](bool fields, std::uint32_t mask, bool history) {
-        return std::vector<scheduling::Constant>{stated(0U, fields), stated(1U, fields), {.index = absent_constant, .value = mask}, stated(3U, history)};
+        std::vector<scheduling::Constant> values{stated(0U, fields), stated(1U, fields), {.index = absent_constant, .value = mask}, stated(3U, history)};
+        values.append_range(parts.join);
+        return values;
     };
-    return {.name = std::move(name), .constants = constants(varied, absent, losing), .omitted = absent_constant, .general = constants(true, 0U, true)};
+    return {.name = std::move(name), .constants = constants(varied, parts.absent, losing), .omitted = absent_constant, .general = constants(true, 0U, true)};
 }
 
-auto absent_parts(const Library& library, const Node& node) -> std::uint32_t;
+auto stage_parts(const Library& library, const Node& node) -> Stage_parts;
 
 auto pictured(std::vector<Node> nodes) -> std::vector<Node>;
 
@@ -165,7 +172,7 @@ struct Program {
     std::vector<id<MTLTexture>> images{std::views::concat(surfaces.nodes, surfaces.fields) | std::views::transform([](const Node& node) static {
         return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return texture_of(got<field_picture_slot>(node.made.at(slot.at))); });
     }) | std::views::join | std::ranges::to<std::vector>()};
-    std::vector<std::uint32_t> absent{surfaces.nodes | std::views::transform([this](const Node& node) { return absent_parts(*library, node); }) | std::ranges::to<std::vector>()};
+    std::vector<Stage_parts> parts{surfaces.nodes | std::views::transform([this](const Node& node) { return stage_parts(*library, node); }) | std::ranges::to<std::vector>()};
     mutable std::mutex spacings_guard{};
     mutable std::shared_ptr<const std::vector<material_spacing>> spacings{};
 
