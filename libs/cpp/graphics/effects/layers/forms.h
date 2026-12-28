@@ -231,7 +231,7 @@ static inline auto beveled(const effect_layer_outline outline, const Shape_conto
         const Dual<2> inward(-contour.distance / width, -contour.slope / width);
         const auto drawn = [&] {
             const Drawn_rim rim{drawn_section(reinterpret_cast<const device field_section_corner*>(rows + outline.corners.offset), outline.corners.count, 0.0F)};
-            return at.averaged(Sampled_section<decltype(rim)>{rim}, inward);
+            return at.averaged(Sampled_section{rim}, inward);
         };
         return outline.corners.count > 1U ? drawn() : at.averaged(Sampled_section<Rim_shape>{{outline.section}}, inward);
     };
