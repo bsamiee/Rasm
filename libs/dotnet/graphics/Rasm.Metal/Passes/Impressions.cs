@@ -186,7 +186,7 @@ internal static unsafe class Impressions {
                 fields = chain.Bytes.IsEmpty ? null : pins.Of(chain.Bytes),
                 setter = pins.Of(exposed.Map(static held => held.Setter.Parameters(first_column: (uint)held.First.X, first_row: (uint)held.First.Y))),
             };
-        }, written, read + chain.Pictures.Map(static (picture, index) => (imaging_print_role.followed + (uint)index, new PlannedSource(picture)))).Following(sheet.Motion.IsSome && print.Slack > 0f && !sheet.Rows.IsEmpty) with { Size = view.Extent },
+        }, written, read + chain.Pictures.Map(static (picture, index) => (Role: imaging_print_role.followed + (uint)index, Source: new PlannedSource(picture)))).Following(sheet.Motion.IsSome && print.Slack > 0f && !sheet.Rows.IsEmpty) with { Size = view.Extent },
             (print, view, sheet.Middle, sheet.Size, sheet.Pixels, sheet.Impression, (seconds, field), exposed, time, chain.Record, chain.Bytes));
     }
 
