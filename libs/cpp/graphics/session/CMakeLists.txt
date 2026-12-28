@@ -38,4 +38,3 @@ target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 # --- [SHADERS]
 
 target_metallib(${PROJECT_NAME} INCLUDE_TARGETS ${packages} EMBEDDED_IN session.mm)
-set_property(SOURCE session.mm APPEND PROPERTY COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
