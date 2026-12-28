@@ -4,8 +4,8 @@ from typing import Annotated
 
 import msgspec
 
-from rasm.materials.patterns.fields import profile, ruggedness
-from rasm.materials.patterns.processes import Amount, Layer, Length, number, Process, Share, Substance, SurfaceState
+from rasm.materials.forming.fields import profile, ruggedness
+from rasm.materials.forming.processes import Amount, Layer, Length, number, Process, Share, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color
 from rasm.materials.weathering.events import Exposed
 from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, positive, Scalar

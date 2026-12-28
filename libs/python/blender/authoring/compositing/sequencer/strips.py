@@ -13,6 +13,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall, PopupTarget
 from rasm.addons.operators.operator import Call, Operator
@@ -20,9 +21,9 @@ from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.compositing.effects.catalog import EffectCatalog
-from rasm.compositing.effects.commands import Choice
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import Entry
+from rasm.compositing.panels.effect_commands import Choice
 from rasm.compositing.sequencer.assets import save_effect
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership

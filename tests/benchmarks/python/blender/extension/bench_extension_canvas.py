@@ -10,7 +10,7 @@ from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.framebuffer import pixel_projection, read_pixels
 from rasm.editors.drawing.offscreen import Offscreen
 from rasm.editors.drawing.state import depth_tested
-from rasm.render_sessions.scopes.charts import vectorscope_scope
+from rasm.review.scopes.plots import vectorscope_scope
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled

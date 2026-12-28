@@ -8,6 +8,7 @@ import bpy
 from expression import NOTHING, Nothing, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
+
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
 from rasm.addons.settings.attachments import Attachment

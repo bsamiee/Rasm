@@ -5,6 +5,7 @@ from collections.abc import Callable
 import bpy
 from expression import Some
 import pytest
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement
 from rasm.blender_host.plugin import Extension

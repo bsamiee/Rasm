@@ -9,6 +9,7 @@ from typing import Final
 import bpy
 from expression import NOTHING, Ok, Option
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.lifecycle.resources import Resource
@@ -19,12 +20,12 @@ from rasm.compositing.effects.entries import EXECUTING
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.stacks.graph import TermFiltering
 from rasm.compositing.stacks.layers import OWNERSHIP, StoredLayer
-from rasm.compositing.stacks.service import LayerRows, LayerStackService, StackView
+from rasm.compositing.stacks.store import LayerRows, LayerStackService, StackView
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier
-from rasm.render_outputs.framing.overscan import FrameSize
-from rasm.render_outputs.view_layers.passes import PassFlags
+from rasm.render.resolution.overscan import FrameSize
+from rasm.render.view_layers.passes import PassFlags
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

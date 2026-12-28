@@ -6,6 +6,7 @@ from typing import Annotated
 import bpy
 from expression import Ok, Some
 import pytest
+
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import PropertyCallbacks

@@ -1,9 +1,10 @@
 """Whole-effect and input locks persisted with a Blender scene."""
 
 import bpy
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import BlendFile
-from rasm.render_sessions.setups.locks import ENTRY_LOCKS
+from rasm.render.sets.locks import ENTRY_LOCKS
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

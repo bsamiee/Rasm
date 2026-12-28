@@ -8,8 +8,10 @@ from expression import Error, NOTHING, Ok, Some
 import numpy
 import OpenImageIO
 import PyOpenColorIO
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.addons import Registered
+from rasm.compositing.panels.tone_response import compositing_log_window, DEFAULT_TONE_WINDOW
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.elements.preferences import PreferencesPage
 from rasm.rasters.color.charts import PublishedChart
@@ -17,15 +19,14 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.images import emitted, Subimage
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Outcome, Reason
-from rasm.render_sessions.calibration.charts import Aim, ChartCalibration
-from rasm.render_sessions.calibration.editing import ChartEditing
-from rasm.render_sessions.calibration.patches import Charting, PlacedChart
-from rasm.render_sessions.capture.frames import CompletedRender
-from rasm.render_sessions.previews.fingerprints import content_fingerprint
-from rasm.render_sessions.previews.pending import PendingPreviews, PreviewJob, PreviewPriority
-from rasm.render_sessions.previews.revisions import SceneRevisions
-from rasm.render_sessions.review.history import RenderHistory
-from rasm.render_sessions.review.tone_response import compositing_log_window, DEFAULT_TONE_WINDOW
+from rasm.render.capture.frames import CompletedRender
+from rasm.render.previews.fingerprints import content_fingerprint
+from rasm.render.previews.pending import PendingPreviews, PreviewJob, PreviewPriority
+from rasm.render.previews.revisions import SceneRevisions
+from rasm.review.calibration.charts import Aim, ChartCalibration
+from rasm.review.calibration.editing import ChartEditing
+from rasm.review.calibration.patches import Charting, PlacedChart
+from rasm.review.history import RenderHistory
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

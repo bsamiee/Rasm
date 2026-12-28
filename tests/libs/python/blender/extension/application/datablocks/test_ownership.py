@@ -6,6 +6,7 @@ from pathlib import Path
 import bpy
 from expression import Error, NOTHING, Ok, Some
 import pytest
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile

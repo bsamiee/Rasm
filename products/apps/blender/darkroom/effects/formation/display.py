@@ -10,6 +10,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
@@ -17,9 +18,10 @@ from rasm.compositing.color.displays import DISPLAY_NODE, display_nodes, Display
 from rasm.compositing.color.transforms import convert_to_display, eetf
 from rasm.compositing.effects.entries import Named
 from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.holds import Holds
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.scene_settings import Holds
+from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import views
@@ -34,7 +36,6 @@ from rasm.rasters.files.buffers import unassociated
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Unit
-from rasm.render_sessions.editors.viewers import READ
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

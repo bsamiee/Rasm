@@ -11,6 +11,8 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
+import rna_prop_ui
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Draw, Operator
@@ -33,7 +35,6 @@ from rasm.editors.interface.properties import Property
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.history import Retention
-import rna_prop_ui
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

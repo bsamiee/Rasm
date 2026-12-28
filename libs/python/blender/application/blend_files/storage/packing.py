@@ -13,8 +13,8 @@ from blender_asset_tracer.pack import BATPacker, BATPackReporter, FileTransferPr
 from blender_asset_tracer.path_rewriting_process import BackgroundProcessNotRunningError
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
-from rasm.blend_files.storage.sessions import BlendFile, Pending
 
+from rasm.blend_files.storage.sessions import BlendFile, Pending
 from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome, Reason
 

@@ -3,6 +3,7 @@
 from typing import Annotated
 
 import bpy
+
 from rasm.datablocks.ids.scopes import Scope
 from rasm.datablocks.rna.enums import enum_items
 from rasm.records.faults import converted_value, Outcome

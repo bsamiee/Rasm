@@ -8,6 +8,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import passthrough_sockets
@@ -18,8 +19,8 @@ from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.rna.values import Value
 from rasm.records.fields import Identifier
-from rasm.render_sessions.previews.rig import CameraPose
-from rasm.render_sessions.previews.runtime import PreviewScene
+from rasm.render.previews.objects import CameraPose
+from rasm.render.previews.scene import PreviewScene
 from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------

@@ -12,6 +12,7 @@ from typing import Annotated, override, TYPE_CHECKING
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.resources import Resource

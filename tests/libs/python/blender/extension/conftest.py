@@ -10,6 +10,7 @@ from expression import Ok, Some
 import numpy
 from numpy.typing import NDArray
 import pytest
+
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
 from rasm.blender_host.compositing import PreviewSampler
@@ -19,7 +20,7 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix
 from rasm.nodes.expressions.terms import Expr
 from rasm.records.faults import Outcome
-from rasm.render_sessions.previews.runtime import PreviewScene
+from rasm.render.previews.scene import PreviewScene
 from rasm.testing.outcomes import settled
 
 # --- [VALUES] ---------------------------------------------------------------------------

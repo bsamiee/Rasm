@@ -13,6 +13,8 @@ import bpy
 from expression import Error, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 import msgspec
+from typing_extensions import TypeForm
+
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.calls import OperatorCall
@@ -38,7 +40,6 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.files import remove_file
 from rasm.records.trees import Node
-from typing_extensions import TypeForm
 
 if TYPE_CHECKING:
     from bpy.stub_internal.rna_enums import IconItems, OperatorTypeFlagItems

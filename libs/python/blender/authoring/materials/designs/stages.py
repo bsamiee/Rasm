@@ -6,6 +6,7 @@ from typing import Annotated
 
 import bpy
 from expression import Error, Ok, option
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator

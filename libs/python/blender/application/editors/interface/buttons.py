@@ -8,6 +8,7 @@ from typing import Final, Literal, Protocol, runtime_checkable, TYPE_CHECKING, T
 import bpy
 from expression import Ok, option
 from expression.collections import seq
+
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Keymap
 from rasm.addons.operators.calls import OperatorCall, PopupKind, PopupTarget

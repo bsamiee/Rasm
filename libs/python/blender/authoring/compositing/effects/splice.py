@@ -8,6 +8,7 @@ from types import MappingProxyType
 import bpy
 from expression import Ok, Option
 from expression.collections import Block, seq
+
 from rasm.addons.addon import Addon
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written

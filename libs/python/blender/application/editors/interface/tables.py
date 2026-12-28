@@ -9,6 +9,7 @@ import bpy
 from expression import Ok, option, Some
 from expression.collections import seq
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.declarations import Declarations, declared_by

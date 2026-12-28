@@ -9,6 +9,7 @@ from typing import Final, Literal, TypedDict, Unpack
 import bpy
 from expression import Ok, option, Some
 from expression.collections import seq
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by

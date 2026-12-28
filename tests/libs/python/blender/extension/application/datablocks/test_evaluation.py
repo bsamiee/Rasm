@@ -7,6 +7,7 @@ import bpy
 from expression import NOTHING, Ok, Some
 from mathutils import Vector
 import pytest
+
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.blender_host.addons import Registered
 from rasm.datablocks.errors import BlenderReason

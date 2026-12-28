@@ -11,6 +11,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
+
 from rasm.addons.addon import Addon
 from rasm.blend_files.assets.catalogs import CATALOG_FILENAME, CatalogEntry, format_catalogs, indexed_catalogs, read_catalogs
 from rasm.blend_files.assets.libraries import library_root

@@ -10,6 +10,7 @@ from typing import Final, Literal, override, Protocol, runtime_checkable, TYPE_C
 import bpy
 from expression import Ok, Option, option, Some
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by

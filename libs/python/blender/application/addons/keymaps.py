@@ -16,6 +16,8 @@ import bpy
 from expression import Error, Ok, Option, option
 from expression.collections import seq
 from expression.extra.result import catch
+import rna_keymap_ui
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall, PopupKind, PopupTarget, ResolvedCall
 from rasm.addons.operators.operator import OperatorType
@@ -24,7 +26,6 @@ from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.operators import OperatorFunction, OperatorValue
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-import rna_keymap_ui
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

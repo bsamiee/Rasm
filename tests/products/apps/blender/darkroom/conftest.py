@@ -10,6 +10,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 import pytest
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement
 from rasm.blender_host.plugin import Extension
@@ -21,12 +22,12 @@ from rasm.datablocks.rna.values import Value
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.fields import Identifier
+from rasm.render.queues.commands import QueueRun
+from rasm.render.queues.plans import RenderScope
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.workers.commands import HostCommands
 from rasm.render_jobs.workers.supervision import Machine, Run
 from rasm.render_jobs.workers.targets import JobFile
-from rasm.render_sessions.queues.dispatch import QueueRun
-from rasm.render_sessions.queues.plans import RenderScope
 from rasm.testing.outcomes import settled
 
 # --- [VALUES] ---------------------------------------------------------------------------

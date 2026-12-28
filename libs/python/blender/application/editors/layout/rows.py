@@ -8,13 +8,14 @@ from typing import Concatenate, Final, Literal, Protocol, runtime_checkable, TYP
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
+from typing_extensions import TypedDict
+
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.datablocks.rna.conditions import Condition, satisfied
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Scalar
 from rasm.records.faults import accumulated, Outcome
-from typing_extensions import TypedDict
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

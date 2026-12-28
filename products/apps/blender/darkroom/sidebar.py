@@ -10,6 +10,7 @@ from bl_ui.space_view3d import VIEW3D_HT_header
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.operators.calls import OperatorCall
@@ -34,9 +35,9 @@ from rasm.editors.layout.sections import Section
 from rasm.editors.layout.text import Label
 from rasm.editors.screens.areas import EditorArea
 from rasm.editors.screens.arrangements import Arrangement, EditorPlacement, EditorState
+from rasm.lights.sun import SceneSun
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.render_outputs.paths.templates import ScenePaths
-from rasm.scene_editing.lights.sun import SceneSun
+from rasm.render.paths.templates import ScenePaths
 
 from .catalog import CATEGORY, effect_chain
 from .color.looks import film_controls

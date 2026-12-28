@@ -1,17 +1,18 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name              = "rasm-compositing"
+name              = "rasm-blender-compositing"
 version           = "0.1.0"
 description       = "Compositor effects, layer stacks, render pass graphs and sequencer strips"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.compositing"]
 import-namespaces = ["rasm"]
-requires-python   = "==3.13.*"
+requires-python   = ">=3.13"
 
 dependencies = [
-    "expression>=7.0",
-    "msgspec>=0.23.0",
+    "cachetools>=8.0.5",
+    "expression",
+    "msgspec",
     "numpy",
     "opencolorio",
     "openimageio",
@@ -20,15 +21,15 @@ dependencies = [
     "rasm-blender-blend-files[addon]",
     "rasm-blender-datablocks",
     "rasm-blender-image-data",
-    "rasm-blender-materials",
+    "rasm-blender-lights",
     "rasm-blender-nodes",
+    "rasm-blender-render",
     "rasm-editors",
     "rasm-rasters",
     "rasm-records",
     "rasm-render-jobs",
-    "rasm-render-outputs",
-    "rasm-scene-editing",
     "typing-extensions",
+    "typing-inspection",
 ]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
@@ -38,7 +39,7 @@ requires      = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]
-dev-mode-dirs              = ["../../../../../.config/python/rasm-compositing"]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-blender-compositing"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/compositing" }

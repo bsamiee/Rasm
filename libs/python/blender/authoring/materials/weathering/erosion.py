@@ -4,8 +4,8 @@ from typing import Annotated
 
 import msgspec
 
-from rasm.materials.patterns.fields import patches, ruggedness
-from rasm.materials.patterns.processes import Length, Process, Share, SurfaceState, Years
+from rasm.materials.forming.fields import patches, ruggedness
+from rasm.materials.forming.processes import Length, Process, Share, SurfaceState, Years
 from rasm.nodes.expressions.terms import clamped, math, mixed, positive
 
 # --- [TYPES] ----------------------------------------------------------------------------

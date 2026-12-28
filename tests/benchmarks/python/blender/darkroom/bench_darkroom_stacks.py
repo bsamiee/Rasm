@@ -2,13 +2,14 @@
 
 import bpy
 from expression import Some
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import Extension
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.records import Entry
-from rasm.compositing.stacks.commands import edit_layer
+from rasm.compositing.panels.layer_commands import edit_layer
 from rasm.compositing.stacks.layers import LayerStack
-from rasm.compositing.stacks.service import LayerStackService
+from rasm.compositing.stacks.store import LayerStackService
 from rasm.datablocks.operators import call_operator
 from rasm.nodes.trees.links import endpoints
 from rasm.nodes.trees.ownership import owned

@@ -3,6 +3,7 @@
 import bpy
 from expression import NOTHING, Some
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.snapshots.storage import RecordProperty

@@ -6,7 +6,7 @@ import bpy
 from expression import Some
 
 from rasm.nodes.trees.editing import created, new_group
-from rasm.render_outputs.view_layers.passes import synced
+from rasm.render.view_layers.passes import synced
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

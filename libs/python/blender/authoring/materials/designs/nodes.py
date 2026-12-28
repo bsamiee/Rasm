@@ -10,6 +10,7 @@ import bpy
 from expression import Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.enums import EnumItem, items_or_none

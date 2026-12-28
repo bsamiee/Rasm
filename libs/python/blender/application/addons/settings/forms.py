@@ -10,6 +10,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import bpy
 from expression import Option, option, Some
+
 from rasm.addons.addon import Addon
 from rasm.datablocks.ids.references import embedding_id, IdReference
 from rasm.datablocks.rna.definitions import annotated, annotated_subclass, group_target, group_targets, replaced_keywords

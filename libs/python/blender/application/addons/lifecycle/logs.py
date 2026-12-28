@@ -13,11 +13,12 @@ from typing import ClassVar, override, Self
 import bpy
 from concurrent_log_handler import ConcurrentRotatingFileHandler
 from expression import Error, Option
+from structlog.dev import ConsoleRenderer
+from structlog.stdlib import BoundLogger, filter_by_level, LoggerFactory
+
 from rasm.addons.registration.lifetimes import EventListeners
 from rasm.datablocks.errors import report
 from rasm.records.faults import Fault, Outcome, Reason
-from structlog.dev import ConsoleRenderer
-from structlog.stdlib import BoundLogger, filter_by_level, LoggerFactory
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

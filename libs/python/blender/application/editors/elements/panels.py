@@ -8,6 +8,7 @@ from typing import Literal, Protocol, TYPE_CHECKING
 import bpy
 from expression import NOTHING, Option
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall, PopupTarget
 from rasm.addons.registration.classes import Interface

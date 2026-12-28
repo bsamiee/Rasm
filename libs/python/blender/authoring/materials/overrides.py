@@ -11,11 +11,14 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.scopes import Scenes
+from rasm.datablocks.objects.selection import targets
+from rasm.datablocks.objects.state import ObjectState
 from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
@@ -30,8 +33,6 @@ from rasm.records.fields import NonNegative, Unit
 from rasm.records.names import label
 from rasm.records.structs import Case
 from rasm.records.transactions import commit
-from rasm.scene_editing.objects.selection import targets
-from rasm.scene_editing.objects.state import ObjectState
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -8,6 +8,7 @@ from typing import Annotated, Final
 import bpy
 from expression import Ok, option, Some
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.file_browser import OpenFiles
 from rasm.addons.operators.operator import Call, Operator

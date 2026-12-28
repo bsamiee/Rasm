@@ -6,6 +6,7 @@ import bpy
 from expression import NOTHING, Some
 import numpy
 import pytest
+
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered

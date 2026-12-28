@@ -9,6 +9,7 @@ from typing import Final, Literal, override, Protocol, runtime_checkable, Self, 
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall, PopupTarget
 from rasm.addons.operators.operator import Draw

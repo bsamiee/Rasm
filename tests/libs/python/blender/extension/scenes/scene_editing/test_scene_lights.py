@@ -9,15 +9,15 @@ import pytest
 
 from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
+from rasm.datablocks.objects.collections import created, deleted, duplicated, grouped, instanced, ungrouped
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import written
+from rasm.lights.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
+from rasm.lights.panels.lists import light_bulk, light_solo, light_unsolo
+from rasm.lights.solar_studies import SunSetup
+from rasm.lights.sun import sun_place, sun_remove
 from rasm.records.faults import Reason
-from rasm.scene_editing.cameras.framing import framed, widened
-from rasm.scene_editing.lights.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
-from rasm.scene_editing.lights.lists import light_bulk, light_solo, light_unsolo
-from rasm.scene_editing.lights.solar_studies import SunSetup
-from rasm.scene_editing.lights.sun import sun_place, sun_remove
-from rasm.scene_editing.objects.collections import created, deleted, duplicated, grouped, instanced, ungrouped
+from rasm.render.cameras.framing import framed, widened
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

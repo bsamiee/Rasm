@@ -11,15 +11,16 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 import msgspec
 import PyOpenColorIO
+
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.compositing.effects.camera_inputs import FRAMING
 from rasm.compositing.effects.entries import added_entry, Enabled, marked
 from rasm.compositing.effects.graph_inputs import declared_inputs, PreviewFrame
 from rasm.compositing.effects.graphs import effect_graph
-from rasm.compositing.effects.holds import Holds
 from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, entered, entry_values, grouped, restored
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Entry, Mix
+from rasm.compositing.effects.scene_settings import Holds
 from rasm.datablocks.animation.curves import animate, Animation, Keyframes
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
 from rasm.datablocks.ids.references import IdName
@@ -44,9 +45,9 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, t
 from rasm.records.fields import Identifier, Name
 from rasm.records.names import label
 from rasm.records.transactions import commit
-from rasm.render_outputs.framing.overscan import FrameSize
-from rasm.render_outputs.view_layers.passes import PassRequest, required
-from rasm.render_outputs.view_layers.selection import used
+from rasm.render.resolution.overscan import FrameSize
+from rasm.render.view_layers.passes import PassRequest, required
+from rasm.render.view_layers.selection import used
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

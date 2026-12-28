@@ -6,6 +6,7 @@ from typing import Final, Literal, TYPE_CHECKING, TypedDict
 
 import bpy
 from expression import option
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.declarations import Declaration

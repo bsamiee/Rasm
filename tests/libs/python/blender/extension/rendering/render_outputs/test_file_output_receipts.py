@@ -9,9 +9,9 @@ from expression import NOTHING, Some
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import add_file_output
 from rasm.nodes.trees.links import linked_sockets
+from rasm.render.files.nodes import FileItem, FileItems, FileLabels
+from rasm.render.files.written import node_files, Written
 from rasm.render_jobs.outputs import Output
-from rasm.render_outputs.files.nodes import FileItem, FileItems, FileLabels
-from rasm.render_outputs.files.receipts import node_files, Written
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

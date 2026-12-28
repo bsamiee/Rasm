@@ -6,6 +6,7 @@ from typing import Literal
 import bpy
 from expression import Ok, Option, Some
 import mathutils
+
 from rasm.addons.operators.calls import OperatorCall
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import OperatorFunction, OperatorValue

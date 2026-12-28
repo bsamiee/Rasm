@@ -10,8 +10,8 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.render_sessions.capture.frames import combined_pass
-from rasm.render_sessions.execution.engine import Tile
+from rasm.render.capture.frames import combined_pass
+from rasm.render.execution.engines import Tile
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

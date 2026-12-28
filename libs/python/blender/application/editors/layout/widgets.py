@@ -4,6 +4,7 @@ from functools import partial
 
 import bpy
 from expression import NOTHING, Option
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import OperatorType

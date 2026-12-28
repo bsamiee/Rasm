@@ -7,6 +7,7 @@ from typing import Self, TYPE_CHECKING
 import bpy
 from expression import Error, Ok
 import msgspec
+
 from rasm.datablocks.rna.writes import WriteReport
 from rasm.records.faults import accumulated, Fault, Outcome
 

@@ -6,6 +6,7 @@ from functools import partial
 
 import bpy
 from expression import Error, Nothing, Ok, Option, option, Some, try_downcast
+
 from rasm.addons.operators.gestures import Travel
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.structs import BpyStruct

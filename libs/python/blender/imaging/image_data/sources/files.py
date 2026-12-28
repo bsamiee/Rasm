@@ -14,11 +14,11 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.image_data.sources.tags import has_colorspace, ImageTag, is_tiled, path_key, Tag
 
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.rna.writes import assigned, written
+from rasm.image_data.sources.tags import has_colorspace, ImageTag, is_tiled, path_key, Tag
 from rasm.rasters.files.buffers import premultiplied
 from rasm.rasters.files.images import ImageFile, opened, read_pixels
 from rasm.records.faults import Fault, Outcome, Reason

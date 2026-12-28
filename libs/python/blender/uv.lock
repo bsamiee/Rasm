@@ -30,27 +30,27 @@ members = [
     "rasm-bench-darkroom",
     "rasm-bench-extension",
     "rasm-blender-blend-files",
+    "rasm-blender-compositing",
     "rasm-blender-datablocks",
     "rasm-blender-host",
     "rasm-blender-image-data",
+    "rasm-blender-lights",
     "rasm-blender-materials",
     "rasm-blender-nodes",
+    "rasm-blender-render",
+    "rasm-blender-review",
     "rasm-blender-workspace",
-    "rasm-compositing",
     "rasm-darkroom",
     "rasm-darkroom-tests",
     "rasm-editors",
     "rasm-extension-tests",
-    "rasm-lighting",
-    "rasm-lighting-tests",
+    "rasm-lighting-design",
+    "rasm-lighting-design-tests",
     "rasm-mahak",
     "rasm-rasters",
     "rasm-rasters-tests",
     "rasm-render-jobs",
     "rasm-render-jobs-tests",
-    "rasm-render-outputs",
-    "rasm-render-sessions",
-    "rasm-scene-editing",
     "rasm-textures",
     "rasm-textures-tests",
 ]
@@ -1441,7 +1441,7 @@ dependencies = [
     { name = "openexr" },
     { name = "psdtags" },
     { name = "pytest" },
-    { name = "rasm-lighting" },
+    { name = "rasm-lighting-design" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-render-jobs" },
@@ -1458,10 +1458,10 @@ dependencies = [
     { name = "numpy" },
     { name = "pytest" },
     { name = "rasm-addons" },
+    { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-host" },
     { name = "rasm-blender-nodes" },
-    { name = "rasm-compositing" },
     { name = "rasm-editors" },
     { name = "rasm-testing", extra = ["arrays"] },
 ]
@@ -1478,10 +1478,9 @@ dependencies = [
     { name = "pytest" },
     { name = "rasm-blender-host" },
     { name = "rasm-blender-image-data" },
-    { name = "rasm-compositing" },
+    { name = "rasm-blender-render" },
+    { name = "rasm-blender-review" },
     { name = "rasm-editors" },
-    { name = "rasm-render-outputs" },
-    { name = "rasm-render-sessions" },
     { name = "rasm-testing", extra = ["arrays"] },
 ]
 
@@ -1502,6 +1501,33 @@ addon = [
 ]
 pack = [
     { name = "blender-asset-tracer" },
+]
+
+[[package]]
+name = "rasm-blender-compositing"
+version = "0.1.0"
+source = { editable = "authoring/compositing" }
+dependencies = [
+    { name = "cachetools" },
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "openimageio" },
+    { name = "psdtags" },
+    { name = "rasm-addons" },
+    { name = "rasm-blender-blend-files", extra = ["addon"] },
+    { name = "rasm-blender-datablocks" },
+    { name = "rasm-blender-image-data" },
+    { name = "rasm-blender-lights" },
+    { name = "rasm-blender-nodes" },
+    { name = "rasm-blender-render" },
+    { name = "rasm-editors" },
+    { name = "rasm-rasters" },
+    { name = "rasm-records" },
+    { name = "rasm-render-jobs" },
+    { name = "typing-extensions" },
+    { name = "typing-inspection" },
 ]
 
 [[package]]
@@ -1530,11 +1556,11 @@ dependencies = [
     { name = "psutil" },
     { name = "pytest" },
     { name = "rasm-addons" },
+    { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-nodes" },
-    { name = "rasm-compositing" },
+    { name = "rasm-blender-render" },
     { name = "rasm-records" },
-    { name = "rasm-render-sessions" },
     { name = "rasm-testing", extra = ["arrays", "bench", "ocio"] },
 ]
 
@@ -1559,6 +1585,25 @@ addon = [
 ]
 
 [[package]]
+name = "rasm-blender-lights"
+version = "0.1.0"
+source = { editable = "scenes/lights" }
+dependencies = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "rasm-addons" },
+    { name = "rasm-blender-datablocks" },
+    { name = "rasm-blender-image-data" },
+    { name = "rasm-blender-nodes" },
+    { name = "rasm-editors" },
+    { name = "rasm-lighting-design" },
+    { name = "rasm-rasters" },
+    { name = "rasm-records" },
+]
+
+[[package]]
 name = "rasm-blender-materials"
 version = "0.1.0"
 source = { editable = "authoring/materials" }
@@ -1575,7 +1620,6 @@ dependencies = [
     { name = "rasm-editors" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
-    { name = "rasm-scene-editing" },
     { name = "rasm-textures", extra = ["bake", "materialx"] },
     { name = "scipy" },
 ]
@@ -1596,6 +1640,52 @@ dependencies = [
     { name = "opencolorio" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data" },
+    { name = "rasm-records" },
+]
+
+[[package]]
+name = "rasm-blender-render"
+version = "0.1.0"
+source = { editable = "rendering/render" }
+dependencies = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "openimageio" },
+    { name = "rasm-addons" },
+    { name = "rasm-blender-blend-files", extra = ["pack"] },
+    { name = "rasm-blender-compositing" },
+    { name = "rasm-blender-datablocks" },
+    { name = "rasm-blender-image-data" },
+    { name = "rasm-blender-lights" },
+    { name = "rasm-blender-materials" },
+    { name = "rasm-blender-nodes" },
+    { name = "rasm-editors" },
+    { name = "rasm-rasters" },
+    { name = "rasm-records" },
+    { name = "rasm-render-jobs" },
+]
+
+[[package]]
+name = "rasm-blender-review"
+version = "0.1.0"
+source = { editable = "imaging/review" }
+dependencies = [
+    { name = "cachetools" },
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "rasm-addons" },
+    { name = "rasm-blender-compositing" },
+    { name = "rasm-blender-datablocks" },
+    { name = "rasm-blender-image-data" },
+    { name = "rasm-blender-materials" },
+    { name = "rasm-blender-nodes" },
+    { name = "rasm-blender-render" },
+    { name = "rasm-editors" },
+    { name = "rasm-rasters" },
     { name = "rasm-records" },
 ]
 
@@ -1630,32 +1720,6 @@ test = [
 ]
 
 [[package]]
-name = "rasm-compositing"
-version = "0.1.0"
-source = { editable = "authoring/compositing" }
-dependencies = [
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "openimageio" },
-    { name = "psdtags" },
-    { name = "rasm-addons" },
-    { name = "rasm-blender-blend-files", extra = ["addon"] },
-    { name = "rasm-blender-datablocks" },
-    { name = "rasm-blender-image-data" },
-    { name = "rasm-blender-materials" },
-    { name = "rasm-blender-nodes" },
-    { name = "rasm-editors" },
-    { name = "rasm-rasters" },
-    { name = "rasm-records" },
-    { name = "rasm-render-jobs" },
-    { name = "rasm-render-outputs" },
-    { name = "rasm-scene-editing" },
-    { name = "typing-extensions" },
-]
-
-[[package]]
 name = "rasm-darkroom"
 version = "0.0.0"
 source = { virtual = "../../../products/apps/blender/darkroom" }
@@ -1668,18 +1732,18 @@ dependencies = [
     { name = "openimageio" },
     { name = "rasm-addons" },
     { name = "rasm-blender-blend-files", extra = ["addon"] },
+    { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data", extra = ["addon"] },
+    { name = "rasm-blender-lights" },
     { name = "rasm-blender-materials", extra = ["materialx"] },
     { name = "rasm-blender-nodes" },
-    { name = "rasm-compositing" },
+    { name = "rasm-blender-render" },
+    { name = "rasm-blender-review" },
     { name = "rasm-editors" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-render-jobs" },
-    { name = "rasm-render-outputs" },
-    { name = "rasm-render-sessions" },
-    { name = "rasm-scene-editing" },
     { name = "scipy" },
 ]
 
@@ -1699,17 +1763,16 @@ dependencies = [
     { name = "openimageio" },
     { name = "pytest" },
     { name = "rasm-addons" },
+    { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-host" },
     { name = "rasm-blender-image-data" },
     { name = "rasm-blender-nodes" },
-    { name = "rasm-compositing" },
+    { name = "rasm-blender-render" },
     { name = "rasm-editors" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-render-jobs" },
-    { name = "rasm-render-outputs" },
-    { name = "rasm-render-sessions" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
 ]
 
@@ -1742,26 +1805,26 @@ dependencies = [
     { name = "pytest" },
     { name = "rasm-addons" },
     { name = "rasm-blender-blend-files", extra = ["addon"] },
+    { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-host" },
     { name = "rasm-blender-image-data" },
+    { name = "rasm-blender-lights" },
     { name = "rasm-blender-materials" },
     { name = "rasm-blender-nodes" },
-    { name = "rasm-compositing" },
+    { name = "rasm-blender-render" },
+    { name = "rasm-blender-review" },
     { name = "rasm-editors" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-render-jobs" },
-    { name = "rasm-render-outputs" },
-    { name = "rasm-render-sessions" },
-    { name = "rasm-scene-editing" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
 ]
 
 [[package]]
-name = "rasm-lighting"
+name = "rasm-lighting-design"
 version = "0.1.0"
-source = { editable = "scenes/lighting" }
+source = { editable = "scenes/lighting_design" }
 dependencies = [
     { name = "expression" },
     { name = "msgspec" },
@@ -1774,9 +1837,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "rasm-lighting-tests"
+name = "rasm-lighting-design-tests"
 version = "0.1.0"
-source = { virtual = "../../../tests/libs/python/blender/scenes/lighting" }
+source = { virtual = "../../../tests/libs/python/blender/scenes/lighting_design" }
 dependencies = [
     { name = "expression" },
     { name = "hypothesis" },
@@ -1784,7 +1847,7 @@ dependencies = [
     { name = "numpy" },
     { name = "opencolorio" },
     { name = "pytest" },
-    { name = "rasm-lighting" },
+    { name = "rasm-lighting-design" },
     { name = "rasm-rasters" },
     { name = "rasm-testing", extra = ["ocio"] },
 ]
@@ -1910,75 +1973,6 @@ dependencies = [
     { name = "rasm-records" },
     { name = "rasm-render-jobs" },
     { name = "rasm-testing", extra = ["hosting"] },
-]
-
-[[package]]
-name = "rasm-render-outputs"
-version = "0.1.0"
-source = { editable = "rendering/render_outputs" }
-dependencies = [
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "openimageio" },
-    { name = "rasm-addons" },
-    { name = "rasm-blender-blend-files" },
-    { name = "rasm-blender-datablocks" },
-    { name = "rasm-blender-image-data" },
-    { name = "rasm-blender-nodes" },
-    { name = "rasm-editors" },
-    { name = "rasm-rasters" },
-    { name = "rasm-records" },
-    { name = "rasm-render-jobs" },
-    { name = "rasm-scene-editing" },
-]
-
-[[package]]
-name = "rasm-render-sessions"
-version = "0.1.0"
-source = { editable = "rendering/render_sessions" }
-dependencies = [
-    { name = "cachetools" },
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "openimageio" },
-    { name = "portalocker" },
-    { name = "rasm-addons" },
-    { name = "rasm-blender-blend-files", extra = ["pack"] },
-    { name = "rasm-blender-datablocks" },
-    { name = "rasm-blender-image-data" },
-    { name = "rasm-blender-materials" },
-    { name = "rasm-blender-nodes" },
-    { name = "rasm-compositing" },
-    { name = "rasm-editors" },
-    { name = "rasm-rasters" },
-    { name = "rasm-records" },
-    { name = "rasm-render-jobs" },
-    { name = "rasm-render-outputs" },
-    { name = "rasm-scene-editing" },
-    { name = "typing-extensions" },
-    { name = "typing-inspection" },
-]
-
-[[package]]
-name = "rasm-scene-editing"
-version = "0.1.0"
-source = { editable = "scenes/scene_editing" }
-dependencies = [
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "rasm-addons" },
-    { name = "rasm-blender-datablocks" },
-    { name = "rasm-blender-image-data" },
-    { name = "rasm-blender-nodes" },
-    { name = "rasm-editors" },
-    { name = "rasm-lighting" },
-    { name = "rasm-rasters" },
-    { name = "rasm-records" },
 ]
 
 [[package]]

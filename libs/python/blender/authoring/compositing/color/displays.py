@@ -8,10 +8,10 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
+
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.registration.declarations import Declarations
-from rasm.compositing.color.origins import ColorOrigin, flow, linear_space
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.writes import written
@@ -22,6 +22,7 @@ from rasm.rasters.color.processors import hdr, pq
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Identifier
+from rasm.render.capture.color_origins import ColorOrigin, flow, linear_space
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

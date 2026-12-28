@@ -9,6 +9,7 @@ from typing import override
 
 import bpy
 from expression import Error, NOTHING, Option, Some
+
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.datablocks.rna.descriptors import Descriptor

@@ -10,6 +10,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+from scipy.interpolate import PPoly
+
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.inputs import path_key, toggled, value
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -28,7 +30,6 @@ from rasm.rasters.sampling.noise import Seed, stream, uniforms
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
-from scipy.interpolate import PPoly
 
 from ..planes import PLANES, sampled_plane
 

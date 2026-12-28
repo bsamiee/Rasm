@@ -11,6 +11,8 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
+import rna_prop_ui
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import PopupTarget
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
@@ -29,7 +31,6 @@ from rasm.editors.layout.stores import Replacement, Store
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.names import label
-import rna_prop_ui
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

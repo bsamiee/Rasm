@@ -7,6 +7,7 @@ from typing import Final, overload
 import bpy
 from expression import Option, Some
 from expression.extra.result import catch
+
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
 from rasm.addons.settings.attachments import Attachment

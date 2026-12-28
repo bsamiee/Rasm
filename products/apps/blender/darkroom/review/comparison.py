@@ -9,6 +9,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
+
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
@@ -16,6 +17,8 @@ from rasm.compositing.effects.inputs import entered, entry_value, snapshot
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import EffectScale
 from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.previews.effects import EffectTiles
+from rasm.compositing.previews.rendering import Tiled, TileEdit
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.values import Scalar
@@ -28,11 +31,9 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.render_sessions.capture.results import active_render_slot, displayed_slot
-from rasm.render_sessions.tiles.previews import EffectTiles
-from rasm.render_sessions.tiles.rendering import Tiled, TileEdit
-from rasm.scene_editing.viewport.comparison import SliceView
-from rasm.scene_editing.viewport.slices import SlicePicture
+from rasm.render.capture.results import active_render_slot, displayed_slot
+from rasm.review.slice_view import SliceView
+from rasm.review.slices import SlicePicture
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

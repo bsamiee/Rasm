@@ -8,6 +8,8 @@ from itertools import groupby
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
+from typing_extensions import TypeForm
+
 from rasm.addons.addon import Addon
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import rna, RnaPath
@@ -24,7 +26,6 @@ from rasm.records.faults import accumulated, converted_value, Fault, Outcome, Re
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
 from rasm.records.trees import Node, Tree
-from typing_extensions import TypeForm
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

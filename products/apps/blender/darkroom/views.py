@@ -10,6 +10,7 @@ from typing import Annotated, Final
 from bl_ui.space_view3d import VIEW3D_PT_shading, VIEW3D_PT_view3d_properties
 import bpy
 from expression import Error
+
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
@@ -25,7 +26,7 @@ from rasm.editors.interface.menus import Append
 from rasm.editors.screens.areas import AreaRef, EditorArea
 from rasm.editors.screens.arrangements import EditorState
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.scene_editing.viewport.capture import viewport_camera
+from rasm.review.viewport import viewport_camera
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

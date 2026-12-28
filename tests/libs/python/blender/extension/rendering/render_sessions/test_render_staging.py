@@ -10,6 +10,7 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import pytest
+
 from rasm.addons.operators.operator import Call
 from rasm.addons.operators.results import Finished
 from rasm.addons.settings.attachments import Attachment
@@ -20,23 +21,23 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.order import Phase
 from rasm.compositing.effects.records import Entry, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.preparation.render import StagedRender
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import written
 from rasm.rasters.files.buffers import pixels
 from rasm.records.faults import Outcome, Reason
+from rasm.render.execution.preflight import Preflight
+from rasm.render.execution.render import RenderCall
+from rasm.render.paths.templates import ScenePaths
+from rasm.render.queues.plans import JobScope, Plan
+from rasm.render.queues.temporal import FollowUp, FollowUpSettings
+from rasm.render.sets.conversion import render_set_convert
+from rasm.render.sets.copies import render_set_add, render_set_restore
+from rasm.render.sets.effects import EffectSetups
+from rasm.render.sets.members import Category
+from rasm.render.sets.sets import RenderSet
+from rasm.render.sets.synchronization import render_set_lock, render_set_unsync
 from rasm.render_jobs.queues.inventory import FixedCamera, MarkedCamera, Marker
-from rasm.render_outputs.paths.templates import ScenePaths
-from rasm.render_sessions.execution.preflight import Preflight
-from rasm.render_sessions.execution.render import RenderCall
-from rasm.render_sessions.queues.follow_up import FollowUp, FollowUpSettings
-from rasm.render_sessions.queues.plans import JobScope, Plan
-from rasm.render_sessions.setups.conversion import render_set_convert
-from rasm.render_sessions.setups.copies import render_set_add, render_set_restore
-from rasm.render_sessions.setups.effects import EffectSetups
-from rasm.render_sessions.setups.members import Category
-from rasm.render_sessions.setups.sets import RenderSet
-from rasm.render_sessions.setups.synchronization import render_set_lock, render_set_unsync
-from rasm.render_sessions.staging.render import StagedRender
 from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------

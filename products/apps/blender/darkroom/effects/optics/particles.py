@@ -13,6 +13,10 @@ import numpy
 from numpy.typing import ArrayLike, NDArray
 import OpenImageIO
 import PyOpenColorIO
+import scipy
+from scipy.sparse import csr_array
+from scipy.spatial import cKDTree
+
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.inputs import path_key, toggled
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -38,9 +42,6 @@ from rasm.rasters.sampling.noise import Seed, stream, uniforms
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
-import scipy
-from scipy.sparse import csr_array
-from scipy.spatial import cKDTree
 
 from ..planes import PLANES, sampled_plane
 

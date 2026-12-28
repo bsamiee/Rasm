@@ -3,6 +3,7 @@
 from functools import partial
 
 import bpy
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import Extension
 from rasm.datablocks.ids.references import IdReference

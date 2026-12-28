@@ -14,9 +14,9 @@ from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
 from cycles.ui import CYCLES_RENDER_PT_bake, CYCLES_RENDER_PT_passes
 from expression import Ok, snd, Some
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall, PopupTarget
-from rasm.compositing.render_layers.routing import RoutingRow
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.elements.menus import Append, PresetMenu
 from rasm.editors.elements.panels import Child, Panel, PanelCopy
@@ -26,18 +26,19 @@ from rasm.editors.layout.rows import Keywords, Layout
 from rasm.editors.layout.text import Label
 from rasm.rasters.files.documents import Document
 from rasm.records.faults import Outcome
-from rasm.render_outputs.formats.images import format_listing
-from rasm.render_outputs.framing.overscan import camera_border, FrameSize, selection_border
-from rasm.render_outputs.paths.edits import output_replace, output_version
-from rasm.render_outputs.paths.templates import ScenePaths
-from rasm.render_outputs.view_layers.collections import COLLECTIONS
-from rasm.render_outputs.view_layers.freestyle import FREESTYLE
-from rasm.render_sessions.capture.results import Finishing, rewrite
-from rasm.render_sessions.delivery.exports import Export
-from rasm.render_sessions.delivery.mattes import ids_export, matte_layering
-from rasm.render_sessions.editors.view_layers import LAYERS, OVERRIDES
-from rasm.render_sessions.execution.slots import RenderSlots
-from rasm.render_sessions.review.history import RenderHistory
+from rasm.render.capture.results import Finishing, rewrite
+from rasm.render.delivery.exports import Export
+from rasm.render.delivery.mattes import ids_export, matte_layering
+from rasm.render.execution.slots import RenderSlots
+from rasm.render.files.routing import RoutingRow
+from rasm.render.formats.images import format_listing
+from rasm.render.panels.view_layers import LAYERS, OVERRIDES
+from rasm.render.paths.edits import output_replace, output_version
+from rasm.render.paths.templates import ScenePaths
+from rasm.render.resolution.overscan import camera_border, FrameSize, selection_border
+from rasm.render.view_layers.collections import COLLECTIONS
+from rasm.render.view_layers.freestyle import FREESTYLE
+from rasm.review.history import RenderHistory
 
 from ..catalog import effect_chain
 from ..effects.finish.dither import diffuse

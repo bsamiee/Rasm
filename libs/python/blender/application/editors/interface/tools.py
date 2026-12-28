@@ -13,6 +13,7 @@ from expression import Error, Ok, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Bindings, resolved, tool_keymap
 from rasm.addons.operators.calls import OperatorCall

@@ -4,8 +4,9 @@ from contextlib import ExitStack
 
 import bpy
 from expression import Some
+
 from rasm.blender_host.addons import Registered
-from rasm.scene_editing.lights.linking import LightLinks, linked, RECEIVERS
+from rasm.lights.linking import LightLinks, linked, RECEIVERS
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

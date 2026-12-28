@@ -6,12 +6,12 @@ import bpy
 from expression import Some
 import numpy
 import pytest
-from rasm.image_data.pixels.arrays import aspect, pixels, read_pixels_into
-from rasm.image_data.pixels.buffers import load_imbuf
-from rasm.image_data.sources.tags import ImageTag, Tag
 
 from rasm.blender_host.scenes import use_cycles
 from rasm.datablocks.errors import BlenderReason
+from rasm.image_data.pixels.arrays import aspect, pixels, read_pixels_into
+from rasm.image_data.pixels.buffers import load_imbuf
+from rasm.image_data.sources.tags import ImageTag, Tag
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 

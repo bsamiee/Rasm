@@ -11,6 +11,7 @@ from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
+
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.rna.structs import BpyStruct

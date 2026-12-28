@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, TypeIs
 
 import bpy
 from expression import NOTHING, Option, option, Some
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall, PopupTarget, ResolvedCall
 from rasm.addons.operators.operator import Operator, OperatorType

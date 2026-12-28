@@ -5,8 +5,8 @@ from typing import Annotated
 import bpy
 import msgspec
 
-from rasm.materials.patterns.fields import profile, ruggedness, spread_since
-from rasm.materials.patterns.processes import Amount, Layer, Length, number, Process, Share, Substance, SurfaceState, Years
+from rasm.materials.forming.fields import profile, ruggedness, spread_since
+from rasm.materials.forming.processes import Amount, Layer, Length, number, Process, Share, Substance, SurfaceState, Years
 from rasm.materials.surfaces.inputs import Color
 from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, positive, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import AmbientOcclusion, WhiteNoise

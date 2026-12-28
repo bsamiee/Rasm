@@ -8,6 +8,7 @@ from typing import Annotated, Final, Self
 import bpy
 from expression import Ok
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.inputs import CompositorOwner, DerivedInputs, entry_values

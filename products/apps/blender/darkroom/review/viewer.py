@@ -8,6 +8,7 @@ from typing import Final, TYPE_CHECKING
 import bpy
 from expression import Error, Ok, Option, Some
 from expression.collections import seq
+
 from rasm.addons.operators.gestures import Travel
 from rasm.addons.operators.modal import Modal
 from rasm.addons.operators.operator import Call, Operator

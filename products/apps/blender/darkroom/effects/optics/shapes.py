@@ -9,7 +9,16 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Some
 import msgspec
+
+from rasm.compositing.color.transforms import with_alpha
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import path_key, Step
+from rasm.compositing.effects.installation import CompositorEffect, precise
+from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.coordinates import Border, BORDERS, folded, FrameSpace, shorter
+from rasm.compositing.operations.emission import Emission, emission, emitted, Tint
+from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, SEED
+from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
 from rasm.compositing.operations.shapes import (
     angular,
     Bounded,
@@ -33,23 +42,14 @@ from rasm.compositing.operations.shapes import (
     triangle,
     turned,
 )
+from rasm.nodes.controls.ramps import Ramp
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
-from rasm.nodes.interfaces.ports import Socket
-
-from rasm.compositing.color.transforms import with_alpha
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.inputs import path_key, Step
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.compositing.operations.emission import Emission, emission, emitted, Tint
-from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, SEED
-from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
-from rasm.nodes.controls.ramps import Ramp
 from rasm.nodes.expressions.textures import MapRange, Noise
 from rasm.nodes.graphs.groups import Group, grouped
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome

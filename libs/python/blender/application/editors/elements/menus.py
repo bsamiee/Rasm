@@ -12,6 +12,7 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall, PopupKind, PopupTarget
 from rasm.addons.operators.operator import OperatorType, polled

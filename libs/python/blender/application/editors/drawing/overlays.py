@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.registration.classes import Interface

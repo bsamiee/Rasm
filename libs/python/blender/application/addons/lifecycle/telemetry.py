@@ -15,6 +15,8 @@ from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from structlog.stdlib import BoundLogger, LEVEL_TO_NAME
+
 from rasm.addons.lifecycle.logs import Log
 from rasm.addons.registration.lifetimes import EventListeners
 from rasm.datablocks.rna.enums import enum_items
@@ -24,7 +26,6 @@ from rasm.telemetry.package import instrument_package
 from rasm.telemetry.process import instrument_process
 from rasm.telemetry.settings import LogSettings
 from rasm.telemetry.spans import record_result
-from structlog.stdlib import BoundLogger, LEVEL_TO_NAME
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -10,6 +10,7 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok, Option, Some
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import captured, chosen, entry_input, path_key, valued
@@ -39,8 +40,8 @@ from rasm.rasters.geometry.lenses import fringed
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
-from rasm.render_outputs.view_layers.passes import PassRequest
-from rasm.scene_editing.cameras.settings import camera_type
+from rasm.render.cameras.settings import camera_type
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

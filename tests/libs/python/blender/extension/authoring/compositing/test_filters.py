@@ -10,6 +10,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.compositing.effects.graph_inputs import GraphInputs

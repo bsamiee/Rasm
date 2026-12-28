@@ -1,0 +1,52 @@
+"""Apply and restore native render camera settings over their scene scope."""
+
+from collections.abc import Iterable
+from contextlib import ExitStack
+
+import bpy
+from expression import NOTHING, Ok, Option
+
+from rasm.addons.addon import Addon
+from rasm.datablocks.rna.conditions import Equals
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.snapshots.records import Snapshot
+from rasm.datablocks.snapshots.recovery import Recovery
+from rasm.records.faults import completed, Outcome
+from rasm.records.transactions import commit
+from rasm.render.cameras.views import render_cameras
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def camera_type(*accepted: str) -> Equals:
+    """Returns condition on scene camera type."""
+    return Equals(descriptor=Descriptor(root=bpy.types.Scene, owner=("camera", "data"), prop=bpy.types.Camera.bl_rna.properties["type"]), accepted=accepted)
+
+
+def required(values: Snapshot, scene: bpy.types.Scene, addon: Addon, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+    """Applies requirements to render cameras, recording earliest prior and final values."""
+    return render_cameras(scene).bind(lambda cameras: _recovered(cameras, addon, scope, values)) if values.tree.rows else Ok(None)
+
+
+def released(addon: Addon, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+    """Restores prior camera values unless later edits changed them."""
+    return _recovered(bpy.data.cameras, addon, scope)
+
+
+def _recovered(cameras: Iterable[bpy.types.Camera], addon: Addon, scope: Option[ExitStack], values: Snapshot | None = None) -> Outcome[None]:
+    recovery = Recovery.before_after(addon.manifest.id, "camera_prior")
+    with ExitStack() as rollback:
+        changes = (
+            (
+                recovery.reverted(camera, scope=rollback, report=addon.log.faults)
+                if values is None
+                else recovery.recorded(camera, ((camera, values),), lambda ends: ends, scope=rollback, report=addon.log.faults)
+            ).map(lambda _: None)
+            for camera in cameras
+        )
+        return commit(completed(changes).map(lambda _: None), rollback, scope)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["camera_type", "released", "required"]

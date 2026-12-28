@@ -22,7 +22,6 @@ dependencies = [
     "rasm-editors",
     "rasm-rasters",
     "rasm-records",
-    "rasm-scene-editing",
     "rasm-textures[bake,materialx]",
     "scipy",
 ]

@@ -10,6 +10,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 import pytest
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
@@ -25,8 +26,8 @@ from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import Reason
 from rasm.records.fields import Identifier
-from rasm.render_outputs.files.receipts import Written
-from rasm.render_outputs.formats.images import OutputFormat
+from rasm.render.files.written import Written
+from rasm.render.formats.images import OutputFormat
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

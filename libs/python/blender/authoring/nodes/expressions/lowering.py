@@ -13,6 +13,7 @@ from expression import Error, Some
 import msgspec.structs
 import numpy
 from numpy.typing import NDArray
+
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.terms import broadcast_term, Expr, math, rgba, SCALAR_OPERANDS, Term, xyz
 from rasm.nodes.graphs.topology import encode, End, Graph, GraphTree, Link, Node, NodeGroup, ordered_members, ZonePair

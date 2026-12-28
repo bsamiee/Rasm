@@ -11,6 +11,7 @@ from typing import override, Protocol, runtime_checkable, Self, TYPE_CHECKING
 
 import bpy
 from expression import Error, identity, NOTHING, Ok, Option, Some
+
 from rasm.addons.registration.lifetimes import EventListeners, FILE_CHANGED, FILE_CHANGING, timed
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.records.faults import Fault, Faults, Outcome, Reason

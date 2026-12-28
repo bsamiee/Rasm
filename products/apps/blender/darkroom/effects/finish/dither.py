@@ -13,14 +13,15 @@ import msgspec
 import numpy
 import OpenImageIO
 import PyOpenColorIO
+
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.color.transforms import space_item
 from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.holds import Holds
 from rasm.compositing.effects.inputs import captured, chosen, CompositorOwner, DerivedInputs, valued
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
+from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.operations.coordinates import dimensions, PixelGrid, uv_mapped
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.enums import enum_items
@@ -39,10 +40,10 @@ from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
+from rasm.render.capture.results import Finish
+from rasm.render.files.written import Written
+from rasm.render.formats.images import code_step, rounds_straight
 from rasm.render_jobs.outputs import Output
-from rasm.render_outputs.files.receipts import Written
-from rasm.render_outputs.formats.images import code_step, rounds_straight
-from rasm.render_sessions.capture.results import Finish
 
 from ..formation.display import displayed_frame
 

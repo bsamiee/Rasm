@@ -5,13 +5,14 @@ from pathlib import Path
 
 import bpy
 from expression import Ok, Some
+
 from rasm.blender_host.addons import Registered
-from rasm.compositing.render_layers.pass_files import FileSplit
-from rasm.compositing.render_layers.routing import RoutingRow
 from rasm.datablocks.rna.writes import written
-from rasm.render_outputs.files.nodes import FileItems
-from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
-from rasm.render_outputs.view_layers.passes import Derived, Family
+from rasm.render.files.nodes import FileItems
+from rasm.render.files.passes import FileSplit
+from rasm.render.files.routing import RoutingRow
+from rasm.render.paths.templates import OutputPath, ScenePaths
+from rasm.render.view_layers.passes import Derived, Family
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled
 

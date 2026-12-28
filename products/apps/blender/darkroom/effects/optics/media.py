@@ -4,6 +4,7 @@ from typing import Final, override
 
 import bpy
 from expression import Ok, Some
+
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_METERS
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -25,7 +26,7 @@ from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
-from rasm.scene_editing.cameras.settings import camera_type
+from rasm.render.cameras.settings import camera_type
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

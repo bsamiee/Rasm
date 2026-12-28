@@ -9,6 +9,7 @@ from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import gpu
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.lifecycle.callbacks import Subscription
@@ -32,8 +33,8 @@ from rasm.editors.interface.text import Label
 from rasm.editors.rectangles import Rect
 from rasm.editors.theme import Color, Metrics, Spacing
 from rasm.records.faults import accumulated, combined, Outcome
-from rasm.render_sessions.previews.scheduling import PreviewQueue
-from rasm.render_sessions.scopes.overlay import ScopeKind, ScopeOverlay, ScopeSample
+from rasm.render.previews.queue import PreviewQueue
+from rasm.review.scopes.overlay import ScopeKind, ScopeOverlay, ScopeSample
 
 from .frames import Frame, IMAGE_AREA, READ, shown_frame
 from .loupe import LoupeState, LoupeZoom

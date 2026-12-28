@@ -7,8 +7,8 @@ from rasm.blender_host.addons import Registered
 from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.rna.writes import written
 from rasm.editors.elements.preferences import PreferencesPage
-from rasm.render_sessions.capture.results import holds_picture
-from rasm.render_sessions.review.history import RenderHistory
+from rasm.render.capture.results import holds_picture
+from rasm.review.history import RenderHistory
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

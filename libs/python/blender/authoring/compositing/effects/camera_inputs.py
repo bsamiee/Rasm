@@ -6,6 +6,7 @@ from typing import Final, Self
 import bpy
 import msgspec
 import OpenImageIO
+
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.inputs import DerivedInputs, entry_values
 from rasm.datablocks.rna.units import length_scale
@@ -14,7 +15,7 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Outcome, typed
 from rasm.records.fields import Identifier
-from rasm.render_outputs.framing.overscan import FrameSize
+from rasm.render.resolution.overscan import FrameSize
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

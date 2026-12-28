@@ -14,6 +14,7 @@ from expression.collections import seq
 import mathutils
 from mathutils.geometry import intersect_point_line_segment, intersect_point_tri_2d
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Location, nesting
 from rasm.addons.operators.calls import OperatorCall, ResolvedCall

@@ -4,15 +4,16 @@ from typing import Final
 
 from bl_ui.space_image import IMAGE_HT_header
 import bpy
+
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.operators.calls import OperatorCall
 from rasm.compositing.color.displays import scene_view
 from rasm.editors.elements.menus import Append
-from rasm.editors.image_editor.comparison import ComparisonLayout
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Outcome
-from rasm.render_sessions.review.viewer import HistoryBrowser
+from rasm.review.comparison import ComparisonLayout
+from rasm.review.viewer import HistoryBrowser
 
 from ..catalog import effect_chain
 from ..effects.grade.exposure import gain

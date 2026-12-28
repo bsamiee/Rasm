@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import Error, Ok
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.registration.lifetimes import scoped
 from rasm.datablocks.rna.structs import rna_definition

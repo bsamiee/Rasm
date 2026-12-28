@@ -8,7 +8,7 @@ from expression import Error, Ok
 
 from rasm.compositing.effects.inputs import path_key, snapshot
 from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.recipes import Valued
+from rasm.compositing.effects.presets import Valued
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.operations.blending import BLEND, OPACITY
 from rasm.compositing.operations.masks import ELLIPSE_ITEM

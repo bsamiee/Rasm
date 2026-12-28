@@ -7,14 +7,15 @@ from expression import Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import emission_plane, passthrough_sockets
 from rasm.datablocks.rna.writes import written
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.render_sessions.capture.passes import capture_passes
-from rasm.render_sessions.capture.results import RENDER_ORIGINS
-from rasm.render_sessions.execution.render import NativeRenderer, RenderCall
+from rasm.render.capture.passes import capture_passes
+from rasm.render.capture.results import RENDER_ORIGINS
+from rasm.render.execution.render import NativeRenderer, RenderCall
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

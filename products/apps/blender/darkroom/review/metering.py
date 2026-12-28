@@ -5,9 +5,11 @@ from typing import Final
 
 import bpy
 from expression import Ok, option, Some
+
 from rasm.addons.keymaps import Chord, MouseButton
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import context_member
 from rasm.editors.image_editor.quads import PickPoint, rectangle_picker
@@ -20,7 +22,6 @@ from rasm.editors.layout.text import Label
 from rasm.editors.rectangles import Rect
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.render_sessions.editors.viewers import READ
 
 from ..catalog import effect_chain
 from ..effects.grade.exposure import Exposure, exposure, gain

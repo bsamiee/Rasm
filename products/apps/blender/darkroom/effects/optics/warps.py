@@ -9,6 +9,7 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -34,7 +35,7 @@ from rasm.rasters.geometry.panoramas import Equirectangular, folded, from_polar,
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.scene_editing.cameras.settings import camera_type
+from rasm.render.cameras.settings import camera_type
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

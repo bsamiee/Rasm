@@ -10,6 +10,7 @@ import bpy
 from expression import identity, Ok
 from expression.extra.result import catch
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.registration.lifetimes import Handlers, timed
 from rasm.datablocks.errors import BlenderReason, bpy_call

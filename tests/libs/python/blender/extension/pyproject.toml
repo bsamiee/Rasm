@@ -13,18 +13,18 @@ dependencies = [
     "pytest",                          # Fixtures, parameters, and raised refusals inside Blender
     "rasm-addons",
     "rasm-blender-blend-files[addon]",
+    "rasm-blender-compositing",
     "rasm-blender-datablocks",
     "rasm-blender-host",               # Host lifecycle, registration, and pixel matchers inside Blender
     "rasm-blender-image-data",
+    "rasm-blender-lights",
     "rasm-blender-materials",
     "rasm-blender-nodes",
-    "rasm-compositing",
+    "rasm-blender-render",
+    "rasm-blender-review",
     "rasm-editors",
     "rasm-rasters",
     "rasm-records",                    # Faults and outcomes of refused operations
     "rasm-render-jobs",
-    "rasm-render-outputs",
-    "rasm-render-sessions",
-    "rasm-scene-editing",
     "rasm-testing[arrays,ocio]",       # Seeded plates, array digests, the session OCIO config, and settled outcomes
 ]

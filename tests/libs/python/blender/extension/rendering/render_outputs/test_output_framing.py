@@ -13,6 +13,7 @@ import msgspec
 import numpy
 import PyOpenColorIO
 import pytest
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
@@ -25,13 +26,13 @@ from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Reason
+from rasm.render.errors import OutputReason
+from rasm.render.formats.images import code_step, OutputFormat, rounds_straight
+from rasm.render.formats.video import validate_hdr_video, VideoFormat
+from rasm.render.paths.templates import OutputPath, ScenePaths
+from rasm.render.resolution.overscan import FrameSize
+from rasm.render.resolution.regions import capacity, Framing, RenderRegion, Whole
 from rasm.render_jobs.outputs import Output
-from rasm.render_outputs.errors import OutputReason
-from rasm.render_outputs.formats.images import code_step, OutputFormat, rounds_straight
-from rasm.render_outputs.formats.video import validate_hdr_video, VideoFormat
-from rasm.render_outputs.framing.overscan import FrameSize
-from rasm.render_outputs.framing.regions import capacity, Framing, RenderRegion, Whole
-from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

@@ -11,10 +11,11 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
+
 from rasm.compositing.effects.inputs import entry_value
 from rasm.compositing.operations.blending import MODE, OPACITY, photoshop
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, LayerStack, StackLayer
-from rasm.compositing.stacks.service import LayerStackService, nested_tree
+from rasm.compositing.stacks.store import LayerStackService, nested_tree
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.keys import grouped_value
@@ -26,7 +27,7 @@ from rasm.rasters.files.documents import Document, DocumentLayers, LayerGroup, P
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
-from rasm.render_outputs.paths.images import file_output_path
+from rasm.render.paths.images import file_output_path
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -14,6 +14,7 @@ from mathutils import Matrix
 import msgspec
 import numpy
 from numpy.typing import NDArray
+
 from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.errors import bpy_call
 from rasm.editors.drawing.canvas import Canvas

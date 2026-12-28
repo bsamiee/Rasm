@@ -12,11 +12,11 @@ import pytest
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import use_cycles
+from rasm.render.queues.plans import RenderScope
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.commands import HostCommands
 from rasm.render_jobs.workers.supervision import Machine, Run
-from rasm.render_sessions.queues.plans import RenderScope
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

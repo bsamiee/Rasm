@@ -10,6 +10,7 @@ from typing import Protocol, runtime_checkable, TypeIs
 import bpy
 from expression import Error, Ok
 from expression.extra.result import catch
+
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Subscription, Timer
 from rasm.addons.lifecycle.logs import Log

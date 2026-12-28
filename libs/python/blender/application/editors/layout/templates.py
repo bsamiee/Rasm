@@ -5,6 +5,7 @@ from typing import override
 import bpy
 from expression import Ok, option
 from expression.collections import seq
+
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Keymap
 from rasm.datablocks.rna.descriptors import Descriptor

@@ -6,6 +6,7 @@ from typing import Literal, TYPE_CHECKING
 
 import bpy
 from expression import option
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall, PopupTarget
 from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType, polled

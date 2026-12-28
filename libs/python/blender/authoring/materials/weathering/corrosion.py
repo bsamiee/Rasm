@@ -5,8 +5,8 @@ from typing import Annotated
 
 import msgspec
 
-from rasm.materials.patterns.fields import bodies, gathered, ruggedness, spread_since
-from rasm.materials.patterns.processes import Amount, Layer, Length, number, picked, Process, Share, Substance, SurfaceState, Temperature, Years
+from rasm.materials.forming.fields import bodies, gathered, ruggedness, spread_since
+from rasm.materials.forming.processes import Amount, Layer, Length, number, picked, Process, Share, Substance, SurfaceState, Temperature, Years
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.materials.weathering.deposits import Preference
 from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, positive, Scalar

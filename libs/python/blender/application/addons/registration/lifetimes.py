@@ -9,6 +9,7 @@ from typing import Protocol
 import bpy
 from expression import Error, Ok
 from expression.collections import seq
+
 from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome
 

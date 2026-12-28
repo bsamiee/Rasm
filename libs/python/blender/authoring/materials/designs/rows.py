@@ -10,6 +10,7 @@ import bpy
 from expression import Ok, Some
 from expression.collections import seq
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import OperatorType

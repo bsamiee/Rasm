@@ -14,6 +14,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.lifecycle.resources import Resource
@@ -36,9 +37,9 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth, premultiplied, rgba, unassociated
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import combined, Outcome
-from rasm.render_sessions.previews.cache import PreviewCache
-from rasm.render_sessions.previews.pending import PreviewJob, PreviewPriority
-from rasm.render_sessions.previews.scheduling import PreviewFeed, PreviewQueue
+from rasm.render.previews.cache import PreviewCache
+from rasm.render.previews.pending import PreviewJob, PreviewPriority
+from rasm.render.previews.queue import PreviewFeed, PreviewQueue
 
 from .frames import Frame, FRAMES, picture_key, READ, shown_editors
 from .scopes import PICTURE

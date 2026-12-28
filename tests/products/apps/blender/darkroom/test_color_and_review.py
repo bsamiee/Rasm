@@ -10,6 +10,7 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
@@ -18,6 +19,7 @@ from rasm.blender_host.scenes import emission_plane, use_cycles
 from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.luts.baking import selected
 from rasm.compositing.operations.blending import blended
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdReference
@@ -32,8 +34,7 @@ from rasm.rasters.color.colorimetry import Rgb
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Reason
-from rasm.render_sessions.calibration.luts import selected
-from rasm.render_sessions.execution.render import RenderCall
+from rasm.render.execution.render import RenderCall
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

@@ -8,6 +8,7 @@ from bl_ui.space_image import IMAGE_PT_image_properties
 from bl_ui.space_node import NODE_PT_active_node_generic
 import bpy
 from expression import option
+
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.compositing.effects.inputs import entered, path_key
@@ -17,8 +18,8 @@ from rasm.editors.elements.panels import Beside, Panel
 from rasm.editors.icons import TurnedIcons
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.records.faults import combined, Outcome
-from rasm.render_sessions.calibration.charts import Calibrated, ChartCalibration
-from rasm.render_sessions.calibration.editing import ChartEditing
+from rasm.review.calibration.charts import Calibrated, ChartCalibration
+from rasm.review.calibration.editing import ChartEditing
 
 from ..catalog import effect_chain
 from ..effects.grade.colorimetry import MIXER, Primaries, primaries, REMAP

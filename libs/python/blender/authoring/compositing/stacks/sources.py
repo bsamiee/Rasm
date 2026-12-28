@@ -5,16 +5,17 @@ from functools import cache
 
 import bpy
 from expression import Ok
+
 from rasm.addons.addon import Addon
-from rasm.compositing.render_layers.nodes import output_ports, OutputPorts, render_layers
-from rasm.compositing.render_layers.recombination import Recombined
 from rasm.compositing.stacks.layers import Adjustment, LayerStack, NodeSource, RenderPass, StackLayer
+from rasm.compositing.stacks.recombination import Recombined
 from rasm.datablocks.rna.structs import bpy_type
 from rasm.nodes.trees.editing import created, new_group
 from rasm.nodes.trees.ownership import owned
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
+from rasm.render.files.render_layers import output_ports, OutputPorts, render_layers
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

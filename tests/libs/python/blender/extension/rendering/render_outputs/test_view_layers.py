@@ -9,18 +9,18 @@ import pytest
 
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
-from rasm.compositing.render_layers.routing import RoutingRow
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.enums import enum_flag
 from rasm.datablocks.rna.writes import written
 from rasm.nodes.trees.links import endpoints
 from rasm.records.faults import Reason
-from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
-from rasm.render_outputs.view_layers.collections import collection_state, view_layer_split
-from rasm.render_outputs.view_layers.freestyle import FREESTYLE, freestyle_copy
-from rasm.render_outputs.view_layers.passes import Family, PassFlags, PassRequest, required
-from rasm.render_outputs.view_layers.tags import LAYER_TAG
-from rasm.render_sessions.editors.view_layers import LAYERS, view_layer_override, view_layer_rename, view_layer_solo, view_layer_tint
+from rasm.render.files.routing import RoutingRow
+from rasm.render.panels.view_layers import LAYERS, view_layer_override, view_layer_rename, view_layer_solo, view_layer_tint
+from rasm.render.paths.templates import OutputPath, ScenePaths
+from rasm.render.view_layers.collections import collection_state, view_layer_split
+from rasm.render.view_layers.freestyle import FREESTYLE, freestyle_copy
+from rasm.render.view_layers.passes import Family, PassFlags, PassRequest, required
+from rasm.render.view_layers.tags import LAYER_TAG
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

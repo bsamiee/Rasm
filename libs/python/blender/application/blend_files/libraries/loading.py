@@ -11,8 +11,8 @@ from typing import Protocol, TypedDict, TypeIs, Unpack
 import bpy
 from expression import Error, NOTHING, Ok, Option, option
 import msgspec
-from rasm.blend_files.storage.paths import absolute_path
 
+from rasm.blend_files.storage.paths import absolute_path
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import collection_name, ID_COLLECTIONS
 from rasm.records.faults import accumulated, Fault, Outcome, Reason

@@ -10,6 +10,7 @@ from expression import Ok, Option
 import msgspec
 import OpenImageIO
 import PyOpenColorIO
+
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.operations.blending import Blend
@@ -22,7 +23,7 @@ from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.structs import Case
-from rasm.render_outputs.view_layers.passes import PassRequest
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

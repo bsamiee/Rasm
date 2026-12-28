@@ -6,6 +6,7 @@ from functools import partial
 import bpy
 from expression import NOTHING, Option
 from expression.collections import seq
+
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
 from rasm.datablocks.rna.structs import BpyStruct

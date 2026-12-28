@@ -12,17 +12,18 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 import pytest
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import add_file_output, use_cycles
+from rasm.render.queues.plans import RenderScope
 from rasm.render_jobs.queues.control import Request
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 from rasm.render_jobs.workers.processes import terminate_child
 from rasm.render_jobs.workers.supervision import Machine, Run
-from rasm.render_sessions.queues.plans import RenderScope
 from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------

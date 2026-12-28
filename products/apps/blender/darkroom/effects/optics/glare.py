@@ -11,6 +11,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+import scipy
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.gestures import Travel
 from rasm.addons.registration.declarations import Declarations
@@ -44,7 +46,6 @@ from rasm.rasters.sampling.noise import Specks
 from rasm.records.faults import Outcome, typed
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
-import scipy
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

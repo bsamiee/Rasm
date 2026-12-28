@@ -11,6 +11,7 @@ from bl_ui import UI_MT_list_item_context_menu
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.gestures import Gesture, Travel

@@ -4,11 +4,12 @@ from collections.abc import Callable
 from typing import get_args
 
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declarations
 from rasm.materials.designs.rows import DesignRows
+from rasm.materials.forming.placement import ProcessPlacement
 from rasm.materials.overrides import ShadingSetup
-from rasm.materials.patterns.placement import ProcessPlacement
 from rasm.materials.surfaces.color import color_matrix
 from rasm.materials.texture_maps.imports import import_texture_set
 from rasm.materials.texture_maps.sampling import FIELDS

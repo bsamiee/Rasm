@@ -8,10 +8,10 @@ import bpy
 from expression import Error, Ok, Some
 import msgspec
 import numpy
-from rasm.nodes.expressions.terms import Expr, Input, output_shape, Scalar, Term, xyz
-from rasm.nodes.interfaces.ports import Socket
 
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.nodes.expressions.terms import Expr, Input, output_shape, Scalar, Term, xyz
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import resolve_stocks, StockInput
 from rasm.nodes.interfaces.zones import SocketItem, ZoneItems, ZoneSection
 from rasm.records.faults import Fault, Outcome, Reason

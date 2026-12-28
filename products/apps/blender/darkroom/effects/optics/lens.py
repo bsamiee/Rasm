@@ -13,6 +13,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+
 from rasm.addons.operators.file_browser import SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
@@ -20,10 +21,10 @@ from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_METERS
 from rasm.compositing.effects.entries import Named
 from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.holds import Holds
 from rasm.compositing.effects.inputs import captured, chosen, entered, path_key, value, valued
 from rasm.compositing.effects.installation import CompositorEffect, depth_precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.operations.coordinates import Border, BORDERS, extended, shorter
 from rasm.compositing.operations.filters import convolve_psf
 from rasm.compositing.operations.masks import BOX_ITEM, edge, ELLIPSE_ITEM, SHAPE
@@ -51,8 +52,8 @@ from rasm.rasters.geometry.lenses import Radial
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier, NonNegative
 from rasm.records.hashes import content_hash
-from rasm.render_outputs.framing.overscan import FrameSize
-from rasm.render_outputs.framing.regions import Whole
+from rasm.render.resolution.overscan import FrameSize
+from rasm.render.resolution.regions import Whole
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -11,6 +11,7 @@ import bpy
 from expression import Ok, Option, option
 from expression.extra.result import catch
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem

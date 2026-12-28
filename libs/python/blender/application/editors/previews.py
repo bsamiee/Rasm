@@ -10,6 +10,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
+
 from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.errors import BlenderReason
 from rasm.editors.screens.areas import AreaQuery

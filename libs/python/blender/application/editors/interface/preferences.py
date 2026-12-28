@@ -8,6 +8,7 @@ from typing import Final
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Keymap
 from rasm.addons.operators.dialogs import Popup

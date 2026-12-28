@@ -12,9 +12,8 @@ dependencies = [
     "pytest",
     "rasm-blender-host",
     "rasm-blender-image-data",
-    "rasm-compositing",
+    "rasm-blender-render",
+    "rasm-blender-review",
     "rasm-editors",
-    "rasm-render-outputs",
-    "rasm-render-sessions",
     "rasm-testing[arrays]",
 ]

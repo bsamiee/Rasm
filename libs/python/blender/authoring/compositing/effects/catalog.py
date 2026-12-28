@@ -11,9 +11,11 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
+from typing_extensions import TypeForm
+
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
-from rasm.compositing.effects import holds
+from rasm.compositing.effects import scene_settings
 from rasm.compositing.effects.entries import added_entry, EXECUTING, keeping_active, marked, Pinned, relocated, StackEnd, Toward
 from rasm.compositing.effects.graph_inputs import PreviewFrame
 from rasm.compositing.effects.inputs import captured, entered, restored, valued
@@ -31,9 +33,8 @@ from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
-from rasm.render_outputs.framing.overscan import FrameSize
-from rasm.scene_editing.cameras import settings
-from typing_extensions import TypeForm
+from rasm.render.cameras import settings
+from rasm.render.resolution.overscan import FrameSize
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -206,7 +207,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         .check_position(order, marks, at, row, row.title)
                         .bind(lambda _: row.appended(addon, scene, record, preview=preview, rasters=rasters, at=Some(at), scope=Some(rollback)))
                         .bind(lambda entry: entered(addon, entry, values).map(lambda _: entry) if values else Ok(entry))
-                        .bind(lambda entry: holds.hold(addon, scene, row.kind, row.holds, scope=Some(rollback)).map(lambda _: entry)),
+                        .bind(lambda entry: scene_settings.hold(addon, scene, row.kind, row.holds, scope=Some(rollback)).map(lambda _: entry)),
                         rollback,
                     )
 
@@ -254,7 +255,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def release(self, addon: Addon, scene: bpy.types.Scene, row: CompositorEffect, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
         """Restores held scene settings and prior camera values left unchanged, reapplying camera holds of remaining effects."""
         with ExitStack() as rollback:
-            released = holds.release(addon, scene, row.kind, scope=Some(rollback))
+            released = scene_settings.release(addon, scene, row.kind, scope=Some(rollback))
             camera_values = (
                 released.bind(lambda _: settings.released(addon, scope=Some(rollback))).bind(
                     lambda _: accumulated(

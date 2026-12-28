@@ -10,6 +10,7 @@ import bpy
 from expression import Error, identity, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
+
 from rasm.addons.operators.gestures import active_items, Gesture, matches_event, precise, precision_keys, Press, pressed_keys, Travel
 from rasm.addons.operators.operator import Body
 from rasm.addons.operators.status_bar import MODAL_STATUS, redraw_status

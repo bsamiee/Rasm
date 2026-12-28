@@ -6,6 +6,7 @@ from typing import final, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason
 from rasm.editors.layout.members import Member

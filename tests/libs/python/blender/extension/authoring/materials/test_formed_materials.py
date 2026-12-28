@@ -4,12 +4,12 @@ import bpy
 from mathutils import Vector
 import numpy
 import pytest
-
 from rasm.addons.lifecycle.identity import Identity
+
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import use_cycles
-from rasm.materials.patterns.placement import form_material
-from rasm.materials.patterns.recipes import RECIPES
+from rasm.materials.forming.placement import form_material
+from rasm.materials.forming.recipes import RECIPES
 from rasm.testing.outcomes import settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------

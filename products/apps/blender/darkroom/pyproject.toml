@@ -11,18 +11,18 @@ dependencies = [
     "msgspec",                           # Records and tagged unions for stage settings, looks, and review results
     "rasm-addons",
     "rasm-blender-blend-files[addon]",
+    "rasm-blender-compositing",
     "rasm-blender-datablocks",
     "rasm-blender-image-data[addon]",
+    "rasm-blender-lights",
     "rasm-blender-materials[materialx]",
     "rasm-blender-nodes",
-    "rasm-compositing",
+    "rasm-blender-render",
+    "rasm-blender-review",
     "rasm-editors",
     "rasm-rasters",
     "rasm-records",                      # Fault model, field domains, and record files
     "rasm-render-jobs",
-    "rasm-render-outputs",
-    "rasm-render-sessions",
-    "rasm-scene-editing",
 
     # --- [MATHEMATICS]
 

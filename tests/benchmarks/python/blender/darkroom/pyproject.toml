@@ -9,10 +9,10 @@ dependencies = [
     "numpy",
     "pytest",
     "rasm-addons",
+    "rasm-blender-compositing",
     "rasm-blender-datablocks",
     "rasm-blender-host",
     "rasm-blender-nodes",
-    "rasm-compositing",
     "rasm-editors",
     "rasm-testing[arrays]",
 ]

@@ -14,7 +14,7 @@ import msgspec
 from rasm.compositing.effects.entries import Pinned, StackEnd, Toward
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.operations.blending import Blend
-from rasm.compositing.render_layers.recombination import Recombined
+from rasm.compositing.stacks.recombination import Recombined
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import accumulated, Fault, Outcome, Reason

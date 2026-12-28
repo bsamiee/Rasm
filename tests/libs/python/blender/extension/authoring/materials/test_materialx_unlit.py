@@ -4,8 +4,9 @@ from pathlib import Path
 
 import bpy
 import pytest
+
 from rasm.addons.addon import Addon
-from rasm.materials.exchange.imports.materials import import_material
+from rasm.materials.interchange.imports.materials import import_material
 from rasm.nodes.trees.editing import tree_of
 from rasm.testing.outcomes import settled
 

@@ -9,15 +9,15 @@ from expression import NOTHING, Option, Some
 
 from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
 from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.holds import Holds
 from rasm.compositing.effects.inputs import path_key
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, ResultOverBase
+from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.operations.blending import BLEND, OPACITY
 from rasm.compositing.operations.filters import denoised, filtered, ranked
 from rasm.compositing.operations.masks import LUMINANCE, luminance, luminance_group
-from rasm.compositing.render_layers.recombination import LightGroups, Lobes, Recombined, TermFilter, TERMS
 from rasm.compositing.stacks.graph import TermFiltering
+from rasm.compositing.stacks.recombination import LightGroups, Lobes, Recombined, TermFilter, TERMS
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.expressions.choices import menu, switched, where
 from rasm.nodes.expressions.placement import group_input, place_group
@@ -31,7 +31,7 @@ from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
-from rasm.render_outputs.view_layers.passes import denoising_guides, Family, PassRequest
+from rasm.render.view_layers.passes import denoising_guides, Family, PassRequest
 
 from ..grade.exposure import LATER, later
 

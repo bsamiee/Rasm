@@ -13,6 +13,7 @@ from expression.collections import seq
 import msgspec
 import numpy
 import PyOpenColorIO
+
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id

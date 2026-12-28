@@ -3,6 +3,7 @@
 from typing import Annotated
 
 import bpy
+
 from rasm.addons.settings.attachments import attached_property
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile

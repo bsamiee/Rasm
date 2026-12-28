@@ -1,0 +1,37 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-blender-lights"
+version           = "0.1.0"
+description       = "Lights, rigs, the sun and worlds in a Blender scene"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.lights"]
+import-namespaces = ["rasm"]
+requires-python   = ">=3.13"
+
+dependencies = [
+    "expression",
+    "msgspec",
+    "numpy",
+    "opencolorio",
+    "rasm-addons",
+    "rasm-blender-datablocks",
+    "rasm-blender-image-data",
+    "rasm-blender-nodes",
+    "rasm-editors",
+    "rasm-lighting-design",
+    "rasm-rasters",
+    "rasm-records",
+]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-blender-lights"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/lights" }

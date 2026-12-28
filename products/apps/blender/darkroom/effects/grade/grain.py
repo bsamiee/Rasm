@@ -9,6 +9,7 @@ from expression import Ok, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+
 from rasm.compositing.color.transforms import space_item
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import path_key
@@ -18,6 +19,7 @@ from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.compositing.operations.filters import tiled
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
+from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.image_data.pixels.conversion import normalized
 from rasm.image_data.sources.tags import Tag
@@ -35,7 +37,6 @@ from rasm.rasters.geometry.arithmetic import gaussian
 from rasm.rasters.sampling.noise import blue_noise_tile, correlated, normal_scores, stream
 from rasm.records.faults import combined, Outcome
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.render_sessions.editors.fields import FilePath
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

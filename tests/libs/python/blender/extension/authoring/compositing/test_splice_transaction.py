@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import bpy
 from expression import Error, Some
 import pytest
+
 from rasm.addons.addon import Addon
 from rasm.compositing.effects import splice
 from rasm.nodes.expressions.placement import group_input

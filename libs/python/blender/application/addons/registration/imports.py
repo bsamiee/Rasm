@@ -7,6 +7,7 @@ from typing import Final, TYPE_CHECKING
 
 import bpy
 from expression import Ok
+
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.resources import Resource

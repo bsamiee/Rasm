@@ -7,6 +7,7 @@ import numpy
 import OpenImageIO
 import PyOpenColorIO
 import pytest
+
 from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
@@ -21,7 +22,7 @@ from rasm.datablocks.rna.writes import assigned
 from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.rasters.sampling.integration import Population
 from rasm.records.faults import Reason
-from rasm.render_sessions.previews.rig import CameraPose
+from rasm.render.previews.objects import CameraPose
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

@@ -11,32 +11,32 @@ import bpy
 from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
-from rasm.compositing.operations.coordinates import Border, dimensions, extended, FrameSpace, uv_mapped
-from rasm.compositing.operations.filters import blurred
-from rasm.compositing.operations.shapes import PROFILE, profiled
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Expr, math, mixed, positive, rotated, Scalar, vector, xyz
-from rasm.nodes.interfaces.ports import Socket
-from rasm.rasters.geometry.arithmetic import smoothstep
-from rasm.render_sessions.editors.fields import FilePath
 
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import path_key
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.operations.coordinates import Border, dimensions, extended, FrameSpace, uv_mapped
+from rasm.compositing.operations.filters import blurred
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, origin, SEED
 from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
+from rasm.compositing.operations.shapes import PROFILE, profiled
+from rasm.compositing.panels.fields import FilePath
 from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Loaded
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.regions import repeat_zone
+from rasm.nodes.expressions.terms import Expr, math, mixed, positive, rotated, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.color.processors import GRAY
+from rasm.rasters.geometry.arithmetic import smoothstep
 from rasm.rasters.sampling.integration import placement, Population
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import combined, Outcome

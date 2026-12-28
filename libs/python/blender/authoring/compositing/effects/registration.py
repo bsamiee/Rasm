@@ -7,15 +7,16 @@ from functools import cached_property
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
+
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.color.working_space import WORKING_SPACE
-from rasm.compositing.effects import holds
+from rasm.compositing.effects import scene_settings
 from rasm.compositing.effects.camera_inputs import FRAMING
 from rasm.compositing.effects.catalog import EffectCatalog, Owned
-from rasm.compositing.effects.commands import EffectCommands
 from rasm.compositing.effects.entries import EXECUTING
+from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference
 from rasm.nodes.trees.traversal import dependent_trees
@@ -58,7 +59,7 @@ class SceneEffects(EffectCatalog, frozen=True, kw_only=True):
 
         def loaded() -> Outcome[None]:
             return accumulated(
-                self.refreshed(addon, scene).bind(lambda _: kept(scene)).bind(lambda _: accumulated(holds.hold(addon, scene, row.kind, row.holds) for row in self.held(addon, scene)))
+                self.refreshed(addon, scene).bind(lambda _: kept(scene)).bind(lambda _: accumulated(scene_settings.hold(addon, scene, row.kind, row.holds) for row in self.held(addon, scene)))
                 for scene in bpy.data.scenes
             ).map(lambda _: None)
 

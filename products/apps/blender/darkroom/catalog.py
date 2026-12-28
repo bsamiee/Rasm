@@ -12,18 +12,18 @@ from rasm.compositing.effects.entries import Enabled, Pinned, StackEnd
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.order import Phase, StageBorder
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.compositing.render_layers.routing import RoutingRow
+from rasm.compositing.panels.effects import EntryEditor
+from rasm.compositing.panels.layer_stack import LayerStackEditor
+from rasm.compositing.preparation.render import StagedRender
+from rasm.compositing.previews.effects import EffectTiles
 from rasm.compositing.sequencer.strips import Strips
 from rasm.compositing.stacks.layers import PINNED
 from rasm.compositing.stacks.registration import LayerStacks
 from rasm.editors.elements.panels import Beside, Panel, Sidebar
-from rasm.render_sessions.editors.effects import EntryEditor
-from rasm.render_sessions.editors.layer_stack import LayerStackEditor
-from rasm.render_sessions.previews.runtime import PreviewScene
-from rasm.render_sessions.setups.locks import ENTRY_LOCKS, EntryLocks
-from rasm.render_sessions.staging.render import StagedRender
-from rasm.render_sessions.thumbnails.preview import NodePreview
-from rasm.render_sessions.tiles.previews import EffectTiles
+from rasm.render.files.routing import RoutingRow
+from rasm.render.node_previews.controls import NodePreview
+from rasm.render.previews.scene import PreviewScene
+from rasm.render.sets.locks import ENTRY_LOCKS, EntryLocks
 
 from .color.stock import looks
 from .effects.finish.damage import damage

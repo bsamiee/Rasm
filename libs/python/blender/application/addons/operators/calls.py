@@ -10,6 +10,7 @@ from typing import override, Self, TypeIs
 import bpy
 from expression import Ok, Option, option, try_downcast
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import OperatorType
 from rasm.addons.registration.classes import Interface

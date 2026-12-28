@@ -7,6 +7,7 @@ from bl_ui.properties_material import MATERIAL_MT_context_menu
 from bl_ui.space_topbar import TOPBAR_MT_file_export, TOPBAR_MT_file_import
 import bpy
 from expression import Error
+
 from rasm.addons.operators.file_browser import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
@@ -17,9 +18,9 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.editors.interface.buttons import Button
 from rasm.editors.interface.menus import Append
 from rasm.materials.designs.rows import MATERIAL_PANEL
-from rasm.materials.exchange.exports.usd_hook import export_hook
-from rasm.materials.exchange.imports.materials import import_material
-from rasm.materials.exchange.imports.usd_hook import import_hook
+from rasm.materials.interchange.exports.usd_hook import export_hook
+from rasm.materials.interchange.imports.materials import import_material
+from rasm.materials.interchange.imports.usd_hook import import_hook
 from rasm.materials.registration import MaterialRegistration
 from rasm.materials.slots import ACTIVE_OBJECT, assign_material
 from rasm.materials.texture_maps.imports import import_texture_set

@@ -8,6 +8,7 @@ from types import MappingProxyType
 import bpy
 from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, OperatorType
