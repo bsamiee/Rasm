@@ -40,6 +40,7 @@ from rasm.lighting_design.rigs.placement import Background, PlacedCard, PlacedLi
 from rasm.lights.groups import light_group
 from rasm.lights.linking import linked, RECEIVERS
 from rasm.lights.photometry import emitted, ies_reconciled
+from rasm.lights.placement import aim_at
 from rasm.lights.rig_placement import rig_frame, RigSetup
 from rasm.lights.worlds.backdrops import BackdropSource
 from rasm.lights.worlds.environment import reverted, swapped
@@ -174,9 +175,7 @@ def place_lights(
     *,
     receivers: tuple[bpy.types.Object, ...] | None,
 ) -> Outcome[tuple[bpy.types.Object, ...]]:
-    aim = Snapshot.of(bpy.types.TrackToConstraint, {("target",): IdName.of(rig), ("track_axis",): "TRACK_NEGATIVE_Z", ("up_axis",): "UP_Y"})
-    parent, origin, scope, namespace = Some(IdReference.of(rig)), Some(rig), Some(rollback), addon.manifest.id
-    aimed = Some({"Aim": StackEntry(kind="TRACK_TO", values=Some(aim))})
+    origin, scope, namespace = Some(rig), Some(rollback), addon.manifest.id
     stale = tuple(
         block
         for row, count in ((RIG_LIGHTS, len(lights)), (RIG_CARDS, len(placed.cards)))
@@ -196,9 +195,7 @@ def place_lights(
 
         def configured(pair: tuple[bpy.types.Object, bpy.types.Light]) -> Outcome[bpy.types.Object]:
             item, data = pair
-            state = ObjectState(
-                parent=parent, values=Some(Snapshot.of(bpy.types.Object, {("lightgroup",): light_group(item.name)})), placement=Some(Matrix.Translation(placement.location)), constraints=aimed
-            )
+            state = aim_at(rig, placement.location, Snapshot.of(bpy.types.Object, {("lightgroup",): light_group(item.name)}))
             return (
                 LIGHT_TYPE
                 .write(data, kind)
@@ -228,7 +225,7 @@ def place_lights(
 
         def configured(pair: tuple[bpy.types.Object, bpy.types.Mesh]) -> Outcome[bpy.types.Object]:
             item, mesh = pair
-            state = ObjectState(parent=parent, values=Some(Snapshot.of(bpy.types.Object, {("visible_camera",): False})), placement=Some(Matrix.Translation(placement.location)), constraints=aimed)
+            state = aim_at(rig, placement.location, Snapshot.of(bpy.types.Object, {("visible_camera",): False}))
             return (
                 shaped(mesh, corners, ((0, 1, 2, 3),))
                 .bind(lambda _: CARD_MATERIAL.acquire(namespace, made, source=Some(item), filled=painted, scope=scope))
