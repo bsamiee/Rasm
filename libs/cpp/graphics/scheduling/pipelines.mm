@@ -420,7 +420,7 @@ auto Pipelines::function(const Kernel& kernel, const Function& wanted, NSString*
             made.constantValues = values_of(constants);
             return made;
         };
-        const auto varies = [&] { return [held newFunctionWithName:found.name].functionConstantsDictionary.count > 0U; };
+        const auto varies = [&] { return [held newFunctionWithName:string_of(name)].functionConstantsDictionary.count > 0U; };
         return constants.empty() && !varies() ? found : specialize();
     });
 }
