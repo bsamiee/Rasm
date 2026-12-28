@@ -209,7 +209,7 @@ internal sealed class PassGraph {
                 quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Map(
                     luminance: Jpeg_color_code.luminance, ratio444: Jpeg_color_code.ratio444, ratio422: Jpeg_color_code.ratio422, ratio420: Jpeg_color_code.ratio420,
                     ratio411: Jpeg_color_code.ratio411, ratio410: Jpeg_color_code.ratio410, rgb: Jpeg_color_code.rgb, cmyk: Jpeg_color_code.cmyk, ycck: Jpeg_color_code.ycck),
-            }).Called("jpeg_generation", taps: 64L * (long)Jpeg_limit.tile_width * (long)Jpeg_limit.tile_height) with {
+            }).Called("imaging_jpeg", taps: 64L * (long)Jpeg_limit.tile_width * (long)Jpeg_limit.tile_height) with {
                 Collective = Some(new ThreadgroupShape(new MTLSize((nint)Jpeg_limit.tile_width, (nint)Jpeg_limit.tile_height, 1))),
                 Block = ((int)Jpeg_limit.tile_width, (int)Jpeg_limit.tile_height),
             },

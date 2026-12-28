@@ -29,7 +29,7 @@ typedef struct motion_field {
     packed_float2 down MEANING("Texels of its own picture, right and down, that a unit of the second lane moves a point");
     float span MEANING("Seconds a stored value covers, 1 for a velocity a second. Below 0 where it leads back in time");
     float moment MEANING("Seconds from the picture that reads it to the one its vectors stand on. 0 for the same picture, below 0 for an earlier one");
-    uint32_t confident MEANING("1 where the third lane holds confidence from 0 to 1 and the fourth the meters a surface moves away, 0 to trust every finite vector");
+    uint32_t confident MEANING("1 where the third lane holds confidence from 0 to 1, below 0 all over past a cut, and the fourth the meters a surface moves away. 0 to trust every finite vector");
     picture_fit fit MEANING("How it lies on a picture of another shape. Nothing outside it moves");
 } motion_field;
 
@@ -60,6 +60,8 @@ struct Motion_reader {
         const float2 scale = fitted_scale(field.fit, extent, size) * size / extent;
         return {picture, field, scale, 0.5F * (size - scale * extent)};
     }
+
+    auto cut(const float2 at) const -> bool { return field.confident != 0U && !metal::is_null_texture(picture) && picture.sample(flow_nearest, metal::fma(scale, at, origin)).z < 0.0F; }
 
     auto velocity(const float2 at) const -> Motion {
         const auto read = [&] {

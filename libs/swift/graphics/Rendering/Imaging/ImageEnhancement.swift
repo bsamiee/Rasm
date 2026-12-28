@@ -1,5 +1,7 @@
 public import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+public import ShadingLayout
 
 // --- [EDGES] ---------------------------------------------------------------------------
 
@@ -51,28 +53,6 @@ extension Deband: SingleImageKernel {
     public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require([radius, threshold, dither].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters) }
 }
 
-extension Equalization: ImageKernel {
-    public static let function = "equalized"
-    private static let mostTiles: UInt32 = 64
-
-    public func validate(into target: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(
-            (1...Self.mostTiles).contains(columns) && (1...Self.mostTiles).contains(rows) && Int(columns) <= target.width && Int(rows) <= target.height && darkest.isFinite && range.isFinite
-                && range > 0 && limit.isFinite && limit >= 1 && amount.isFinite, .parameters)
-    }
-
-    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try validate(into: target)
-        try ImageGPU.match([source], target)
-        let (bins, tiles) = (Int(equalization_bins), Int(columns * rows))
-        let curves = try ImageGPU.surface(source, width: bins, height: tiles, format: .r32Float)
-        return [
-            ImageGPU.kernel("equalization_curves", into: curves, reading: [source], buffers: [.value(self)], grid: .cooperative(MTLSize(width: 1, height: tiles, depth: 1), simdgroups: 8)),
-            ImageGPU.kernel(Self.function, into: target, reading: [source, curves], buffers: [.value(self)])
-        ]
-    }
-}
-
 extension Gain_encode: ImageKernel {
     public static let function = "gain_encode"
 
@@ -109,16 +89,58 @@ extension Color_planes: ImageKernel {
 
 // --- [CODECS] --------------------------------------------------------------------------
 
-extension Codec_prediction: ImageKernel {
-    public static let function = "codec_prediction"
+@MemberwiseInit(.public) public struct CodecMotion: Sendable {
+    public var picture: any MTLTexture
+    public var blocks: Codec_motion = .blocks
+    public var vectors: any MTLTexture
+    public var before: (any MTLTexture)? = nil
 
-    public func passes(from source: any MTLTexture, before shown: (any MTLTexture)? = nil, flow: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([source] + [shown, flow].compactMap(\.self), target)
-        let block = Int(Codec_limit.codec_limit_block.rawValue)
-        let vectors = try flow.map { flow throws(RenderingError) in try ImageGPU.surface(flow, width: (flow.width - 1) / block + 1, height: (flow.height - 1) / block + 1, format: .rg32Float) }
-        let coded = [vectors].compactMap(\.self).map { ImageGPU.kernel("codec_vectors", into: $0, reading: [flow]) }
+    public static func vectors(for picture: any MTLTexture) throws(RenderingError) -> any MTLTexture {
+        let cell = Int(Codec_limit.codec_limit_cell.rawValue)
+        return try ImageGPU.surface(picture, width: (picture.width - 1) / cell + 1, height: (picture.height - 1) / cell + 1)
+    }
+}
+
+@MemberwiseInit(.public) public struct CodecHistory: Sendable {
+    public var shown: [any MTLTexture] = []
+    public var encoded: (any MTLTexture)? = nil
+}
+
+extension Sequence<Codec_moment> {
+    public func flags(at frame: UInt32) -> Codec_moment_flags {
+        reduce(into: []) { held, moment in held.formUnion(frame >= moment.first && frame - moment.first < moment.length ? moment.flags : []) }
+    }
+}
+
+extension Codec_prediction: ImageKernel {
+    public static let function = "imaging_codec_prediction"
+
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
+        try RenderingError.require(
+            (0...100).contains(correction.quality) && [damage.stray, damage.drift, damage.slowest, damage.fastest, smoothing].allSatisfy { $0.isFinite && $0 >= 0 } && overshoot.isFinite, .parameters)
+    }
+
+    public func passes(
+        from source: any MTLTexture, after history: CodecHistory = .init(), following motion: CodecMotion? = nil,
+        attaching coverage: [(WritableKeyPath<Self, metal_table_texture>, (any MTLTexture)?)] = [], into target: any MTLTexture, encoding encoded: (any MTLTexture)? = nil
+    ) throws(RenderingError) -> [Pass] {
+        let limit = Int(Codec_limit.codec_limit_references.rawValue)
+        try validate(into: target)
+        try ImageGPU.match(
+            [source] + history.shown + [history.encoded, encoded].compactMap(\.self), target, sampling: [motion?.picture, motion?.vectors].compactMap(\.self) + coverage.compactMap(\.1))
+        try RenderingError.require(history.shown.count <= limit, .capacity(history.shown.count, limit: limit))
+        let vectors = motion.map { motion in
+            ImageGPU.kernel("imaging_codec_vectors", into: motion.vectors, reading: [source, motion.picture, motion.before], buffers: [.value(motion.blocks)])
+        }
+        let blocks = try smoothing > 0 ? [ImageGPU.surface(target), ImageGPU.surface(target)] : []
         let tile = MTLSize(width: Int(Jpeg_limit.jpeg_limit_tile_width.rawValue), height: Int(Jpeg_limit.jpeg_limit_tile_height.rawValue), depth: 1)
         let groups = MTLSize(width: (target.width - 1) / tile.width + 1, height: (target.height - 1) / tile.height + 1, depth: 1)
-        return coded + [ImageGPU.kernel(Self.function, into: target, reading: [source, shown, vectors], buffers: [.value(self)], grid: .threadgroups(groups, threadsPerThreadgroup: tile))]
+        let predicted = ImageGPU.kernel(
+            Self.function, into: blocks.first ?? target, reading: [encoded, source, motion?.vectors, history.encoded] + history.shown, buffers: [.value(ImageGPU.attach(self, coverage))],
+            grid: .threadgroups(groups, threadsPerThreadgroup: tile), indirectReads: coverage.compactMap(\.1))
+        let smoothed = zip(blocks, blocks.dropFirst() + [target]).enumerated().map { axis, pictures in
+            ImageGPU.kernel("imaging_codec_smoothing", into: pictures.1, reading: [pictures.0], buffers: [.value(self), .value(UInt32(axis))])
+        }
+        return [vectors].compactMap(\.self) + [predicted] + smoothed
     }
 }
