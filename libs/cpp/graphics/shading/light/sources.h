@@ -120,8 +120,12 @@ metal_light_facing(const metal_light_shape shape, const packed_float3 center, co
     const float held = size < smallest ? smallest : distant && size > widest ? widest : size;
     const float radius = distant ? __builtin_sinf(held) : held;
     const float spread = 3.14159265F * radius * radius;
+    metal_light_shape shown = shape;
+    if (!distant) {
+        shown = metal_light_shape_sphere;
+    }
     const metal_light lamp = {
-        .shape = distant ? shape : metal_light_shape_sphere,
+        .shape = shown,
         .center = center,
         .angular_radius = distant ? held : 0.0F,
         .across = {radius, 0.0F, 0.0F},
