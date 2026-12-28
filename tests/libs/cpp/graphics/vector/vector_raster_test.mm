@@ -906,7 +906,7 @@ TEST_CASE("Distance fields ignore outline parts buried in an overlap", "[gpu][ve
     Drawing drawing{.viewport = {64, 56}, .background = {}};
     const auto lines = std::array{vector_line(simd_float(ends[0]), simd_float(ends[1])), vector_line(simd_float(ends[2]), simd_float(ends[3]))};
     const auto path = drawing.outline(lines, false);
-    drawing.contours = {{.first_curve = 0, .curve_count = 1, .closed = 0U, .length = 0}, {.first_curve = 1, .curve_count = 1, .closed = 0U, .length = 0}};
+    drawing.contours = {{.first_curve = 0, .curve_count = 1, .closed = 0U}, {.first_curve = 1, .curve_count = 1, .closed = 0U}};
     drawing.draw(path, drawing.solid(1, 1, 1, 1)).stroke = drawing.stroke([](vector_stroke& pen) static {
         pen.width = 8;
         pen.start_cap = pen.end_cap = vector_cap_round;
