@@ -97,6 +97,7 @@ Globals:
     - { Name: hatch_layer_pen, SwiftName: Hatch_layer.pen }
     - { Name: hatch_layer_sketched, SwiftName: Hatch_layer.sketched }
     - { Name: hatch_layer_dotted, SwiftName: Hatch_layer.dotted }
+    - { Name: hatch_layer_cut, SwiftName: Hatch_layer.cut }
     - { Name: hatch_layer_engraved_between, SwiftName: Hatch_layer.engravedBetween }
     - { Name: hatch_layer_engraved_dots, SwiftName: Hatch_layer.engravedDots }
     - { Name: film_gauge_super35, SwiftName: Film_gauge.super35 }

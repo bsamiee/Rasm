@@ -49,6 +49,8 @@ auto carried(const imaging_hatching_work& work, std::span<const Hatch_layer> lay
 
 auto ruled(const imaging_hatching_work& work, const Hatch_layer& layer) -> Stripes {
     const auto& light = work.hatching.luminance;
+    const float ground = layer.tool == hatch_tool_knife ? 0.0F : 1.0F;
+    const float toward = 1.0F - (2.0F * ground);
     return {
         .spacing = layer.spacing,
         .pitch = layer.pitch,
@@ -59,8 +61,8 @@ auto ruled(const imaging_hatching_work& work, const Hatch_layer& layer) -> Strip
         .crowding = layer.crowding,
         .middle = 0.5F,
         .reach = 4.0F,
-        .tone = {-light.x, -light.y, -light.z, 0.0F},
-        .ground = 1.0F,
+        .tone = {toward * light.x, toward * light.y, toward * light.z, 0.0F},
+        .ground = ground,
         .slack = work.slack,
         .interval = work.interval,
         .level = 0U
