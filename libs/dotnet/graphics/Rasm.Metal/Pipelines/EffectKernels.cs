@@ -17,7 +17,7 @@ internal static class EffectKernels {
 
     // --- [DRAFTING]
 
-    internal static Fin<Work> Encode(Drafting field)
+    internal static Fin<Work> Encode(Drafting field, PixelExtent extent)
         => field switch {
             Drafting.SurfaceMarks surface => Marked(surface),
             Drafting.Bands bands =>
@@ -27,15 +27,32 @@ internal static class EffectKernels {
                     && bands.Channel.Key is >= 0 and <= 3 && float.IsFinite(bands.Contours.Origin)
                     && float.IsFinite(bands.Contours.Range.High - bands.Contours.Range.Low) && bands.Contours.Range is { Low: var low, High: var high } && low < high,
                     ImagingReason.Range, (bands.Contours, bands.Channel))
-                from ramp in PixelTable.Row(bands.Ramp.Samples.AsSpan())
-                select (Work)Dispatch(new Isoline_band {
-                    lines = new metal_isolines {
-                        interval = bands.Contours.Interval, index_every = bands.Contours.IndexEvery, origin = bands.Contours.Origin, width = bands.LineWidth,
-                        index_width = bands.IndexWidth, banding = bands.Contours.BandFill, range = new Vector2(bands.Contours.Range.Low, bands.Contours.Range.High), ink = bands.Ink,
-                    },
-                    channel = (uint)bands.Channel.Key,
-                }, [bands.Scalar, bands.LabelMask.IfNone(Clear)], taps: 7L, tables: [ramp]),
+                select (Work)Banded(bands, extent),
         };
+
+    private static Work.Kernel Banded(Drafting.Bands bands, PixelExtent extent) {
+        ImmutableArray<Vector4> samples = bands.Ramp.Samples;
+        Isolines contours = bands.Contours;
+        (value_scale across, value_scale up) = (Even(0f, extent.Width), Even(0f, extent.Height));
+        return new Work.Kernel(Parameters.Of(new chart_scaled {
+            frame = new chart_frame { across = across, up = up, extent = new Vector2(extent.Width, extent.Height), sweep = 1f },
+            lattice = new chart_lattice { across = across, up = up, columns = (uint)extent.Width, rows = (uint)extent.Height },
+            scale = Even(contours.Range.Low, contours.Range.High) with { origin = contours.Origin, interval = contours.Interval, banding = contours.BandFill },
+            lines = new chart_isolines {
+                origin = contours.Origin, interval = contours.Interval, every = contours.IndexEvery, widths = new Vector2(bands.LineWidth, bands.IndexWidth), ink = bands.Ink,
+            },
+            colors = new field_response { knots = new field_knot_rows { count = (uint)samples.Length }, blend = field_blend.linear },
+            tones = Vector2.One,
+            value = (field_lane)bands.Channel.Key,
+            coverage = field_lane.w,
+        }).Called("chart_scaled_colors", 12L) with {
+            Companion = MemoryMarshal.AsBytes(new ReadOnlySpan<field_knot>([
+                .. samples.Select((color, index) => new field_knot { at = index / float.Max(1f, samples.Length - 1f), value = color }),
+            ])).ToArray(),
+        }, [bands.Scalar, s_white, .. bands.LabelMask.ToSeq()]);
+
+        static value_scale Even(float lowest, float highest) => new() { lowest = lowest, highest = highest, middle = lowest, strength = 1f };
+    }
 
     private static Fin<Work> Marked(Drafting.SurfaceMarks surface)
         => from valid in Fault.Unless(surface.Marks.Count is > 0 and <= (int)InternalMetalTypes.viewport_most_marks

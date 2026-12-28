@@ -1,0 +1,6 @@
+module ChartsLayout {
+    use SchedulingLayout
+    use ShadingLayout
+    umbrella "."
+    export *
+}

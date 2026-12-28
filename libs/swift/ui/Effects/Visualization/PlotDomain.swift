@@ -1,5 +1,6 @@
 internal import Algorithms
 public import Rendering
+internal import ShadingLayout
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,6 +31,13 @@ public struct VisualizationRamp: Sendable {
     }
 
     var count: UInt32 { UInt32(clamping: stops.count) }
+
+    var knots: [field_knot] {
+        let last = Float(max(stops.count - 1, 1))
+        return stops.enumerated().map { index, color in field_knot(at: Float(index) / last, value: color) }
+    }
+
+    func faded(to opacity: Float) throws(RenderingError) -> Self { try Self(stops.map { color in SIMD4(color.x, color.y, color.z, color.w * opacity) }) }
 }
 
 extension ChartVisualization {
@@ -85,6 +93,11 @@ extension ClosedRange<Float> {
     func axis() throws(RenderingError) -> SIMD2<Float> {
         let region = try PlotRegion(minimum: SIMD2(lowerBound, 0), extent: SIMD2(upperBound - lowerBound, 1)).packed
         return SIMD2(region.x, region.z)
+    }
+
+    func scale() throws(RenderingError) -> value_scale {
+        let (lowest, span) = (try axis().x, try axis().y)
+        return value_scale(from: lowest, to: lowest + span)
     }
 
     func share(of value: Float) -> Float {

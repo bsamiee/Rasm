@@ -31,7 +31,7 @@ internal static class ProceduralKernels {
             Enhancement filter => Enhancements.Encode(filter, generated.Extent),
             Reprojection projected => Reprojections.Encode(projected, generated.Extent),
             Finishing finishing => EffectKernels.Encode(finishing, generated.Extent),
-            Drafting drawing => EffectKernels.Encode(drawing),
+            Drafting drawing => EffectKernels.Encode(drawing, generated.Extent),
             ProceduralField.AirTable table => Atmospheres.Encode(table),
             ProceduralField.ClearSky sky => Atmospheres.Encode(sky, generated.Extent),
             ProceduralField.CloudDeck clouds => Atmospheres.Encode(clouds, generated.Extent),

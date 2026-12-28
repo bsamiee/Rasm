@@ -153,21 +153,6 @@ typedef struct shader_image_comparison {
     uint32_t colors;
 } shader_image_comparison;
 
-typedef struct shader_heat_cells {
-    simd_float4 missing;
-    simd_float4 hatch;
-    simd_float2 domain;
-    float gap;
-    float corner_radius;
-    float smoothing;
-    uint32_t levels;
-    float hatch_pitch;
-    float hatch_angle;
-    float hatch_width;
-    float hatch_phase;
-    uint32_t colors;
-} shader_heat_cells;
-
 typedef struct shader_convolution_field {
     float lowest MEANING("Length at the start of the ramp");
     float span MEANING("Lengths from there to its end");
@@ -184,22 +169,6 @@ typedef struct shader_line_convolution {
     uint32_t axes MEANING("Whether a vector and its opposite mean the same");
     uint32_t colors;
 } shader_line_convolution;
-
-typedef struct shader_spectrogram_column {
-    uint32_t column;
-    uint32_t decibels;
-} shader_spectrogram_column;
-
-typedef struct shader_spectrogram {
-    float lowest MEANING("Decibels at the start of the ramp");
-    float span MEANING("Decibels from there to its end");
-    float first_bin MEANING("Bin at the bottom, its binary logarithm on a logarithmic axis");
-    float last_bin MEANING("Bin at the top, its binary logarithm on a logarithmic axis");
-    uint32_t head MEANING("Column written next");
-    uint32_t populated;
-    uint32_t logarithmic;
-    uint32_t colors;
-} shader_spectrogram;
 
 // --- [GLYPHS]
 
@@ -456,11 +425,8 @@ static_assert(sizeof(shader_scatter_style) == 80U && alignof(shader_scatter_styl
 static_assert(sizeof(shader_treemap_node) == 48U && alignof(shader_treemap_node) == 16U);
 static_assert(sizeof(shader_treemap_style) == 32U && alignof(shader_treemap_style) == 16U);
 static_assert(sizeof(shader_image_comparison) == 52U && alignof(shader_image_comparison) == 4U);
-static_assert(sizeof(shader_heat_cells) == 80U && alignof(shader_heat_cells) == 16U);
 static_assert(sizeof(shader_convolution_field) == 12U && alignof(shader_convolution_field) == 4U);
 static_assert(sizeof(shader_line_convolution) == 40U && alignof(shader_line_convolution) == 8U);
-static_assert(sizeof(shader_spectrogram_column) == 8U && alignof(shader_spectrogram_column) == 4U);
-static_assert(sizeof(shader_spectrogram) == 32U && alignof(shader_spectrogram) == 4U);
 static_assert(sizeof(shader_glyph_curve) == 36U && alignof(shader_glyph_curve) == 4U);
 static_assert(sizeof(shader_glyph_instance) == 144U && alignof(shader_glyph_instance) == 16U);
 static_assert(sizeof(shader_glyph_drawing) == 24U && alignof(shader_glyph_drawing) == 8U);

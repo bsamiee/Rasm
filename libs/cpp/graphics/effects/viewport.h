@@ -11,7 +11,6 @@
 
 #include "coverage.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/fields/lines.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/visibility.h"
@@ -105,34 +104,6 @@ typedef struct shader_splat_view {
     uint32_t degree MEANING("Highest band of spherical harmonics");
 } shader_splat_view;
 
-typedef struct shader_isoline_band {
-    metal_isolines lines;
-    shader_texture_channel channel;
-} shader_isoline_band;
-
-typedef struct shader_angle_bands {
-    float lower;
-    float upper;
-    float opacity PARAMETER("1", 0.0F, 1.0F, "Opacity of the map");
-    float bands PARAMETER("1", 2.0F, INFINITY, "Colors the range is cut into");
-    float period MEANING("Angle after which the measure repeats, infinity for never");
-} shader_angle_bands;
-
-typedef struct shader_reflection_lines {
-    metal_depth_view camera;
-    simd_float3 axis;
-    simd_float3 dark;
-    simd_float3 light;
-    float cycles PARAMETER("1", 1.0F, INFINITY, "Stripes from the axis to its side") USUAL(4.0F, 32.0F);
-    float softness PARAMETER("1", 0.0F, 0.5F, "Share of a stripe over which its edge fades");
-    float opacity PARAMETER("1", 0.0F, 1.0F, "Opacity of the stripes");
-} shader_reflection_lines;
-
-typedef struct shader_daylight_ramp {
-    packed_float2 range MEANING("Values at the first and last color of the ramp");
-    uint32_t relative MEANING("1 for the share of the sky that is seen, 0 for a sum of light");
-} shader_daylight_ramp;
-
 static_assert(sizeof(shader_line_segment) == 44U && alignof(shader_line_segment) == 4U);
 static_assert(sizeof(shader_mesh_vertex) == 32U && alignof(shader_mesh_vertex) == 8U);
 static_assert(sizeof(shader_splat) == 52U && alignof(shader_splat) == 4U);
@@ -142,7 +113,3 @@ static_assert(sizeof(shader_draft_lines) == 352U && alignof(shader_draft_lines) 
 static_assert(sizeof(shader_xray) == 200U && alignof(shader_xray) == 4U);
 static_assert(sizeof(shader_glass_layers) == 208U && alignof(shader_glass_layers) == 16U);
 static_assert(sizeof(shader_splat_view) == 224U && alignof(shader_splat_view) == 16U);
-static_assert(sizeof(shader_isoline_band) == 52U && alignof(shader_isoline_band) == 4U);
-static_assert(sizeof(shader_angle_bands) == 20U && alignof(shader_angle_bands) == 4U);
-static_assert(sizeof(shader_reflection_lines) == 240U && alignof(shader_reflection_lines) == 16U);
-static_assert(sizeof(shader_daylight_ramp) == 12U);
