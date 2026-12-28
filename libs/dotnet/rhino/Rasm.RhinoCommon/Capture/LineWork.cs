@@ -4,6 +4,7 @@ using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.DocObjects;

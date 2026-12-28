@@ -22,29 +22,24 @@ namespace Rasm.RhinoCommon.Capture;
 
 [Description("What a viewport shows of its document: the state of the model, the objects visible in that view and the planes that cut it")]
 public sealed record ViewportScene(uint Document, Guid Viewport, DocumentStamp Model, HashSet<Guid> Objects, HashMap<Guid, uint> Clipping) {
-    public static IO<ViewportScene> Of(RhinoDoc doc, ViewportTarget target) => Viewports.With(doc, target, row => Shown(doc, row.Viewport));
+    public static IO<ViewportScene> Of(RhinoDoc doc, ViewportTarget target) => DocumentStamp.Of(doc).Bind(model => Shown(doc, target, model));
 
-    [Description("Reads the viewport, and refuses the result when what it shows changed before the read ended")]
-    public IO<T> Held<T>(RhinoDoc doc, Func<ViewportRef, IO<T>> read)
-        => Viewports.With(doc, new ViewportTarget.Id(Viewport), row =>
-            from value in read(row)
-            from shown in Shown(doc, row.Viewport)
-            from unchanged in IO.lift(Fault.Unless(shown == this, RhinoReason.Mismatched, (Document, Viewport)))
-            select value);
+    [Description("Fails once the viewport shows something else. The mark follows the model from before the scene was read, and spares reading all of it again")]
+    public IO<Unit> Unchanged(RhinoDoc doc, DocumentMark mark)
+        => mark.Stamp.Bind(model => Shown(doc, new ViewportTarget.Id(Viewport), model))
+            .Bind(shown => IO.lift(Fault.Unless(shown == this, RhinoReason.Mismatched, (Document, Viewport))));
 
-    private static IO<ViewportScene> Shown(RhinoDoc doc, RhinoViewport viewport)
-        => (from model in DocumentStamp.Of(doc)
-            from shown in IO.lift(() => {
-                Guid view = viewport.Id;
-                HashSet<int> layers = toHashSet(doc.Layers.Where(layer => !layer.IsDeleted && layer.IsVisible && layer.PerViewportIsVisible(view)).Select(static layer => layer.Index));
-                ObjectEnumeratorSettings visible = new() {
-                    SpaceFilter = Viewports.SpaceIn(viewport).Key, ViewportFilter = viewport, NormalObjects = true, LockedObjects = true, ReferenceObjects = true,
-                };
-                return new ViewportScene(doc.RuntimeSerialNumber, view, model,
-                    toHashSet(doc.Objects.GetObjectList(visible).Where(item => layers.Contains(item.Attributes.LayerIndex)).Select(static item => item.Id)),
-                    toHashMap(doc.Objects.FindClippingPlanesForViewport(viewport, includeHidden: true).Select(static clip => (clip.Id, clip.ClippingPlaneGeometry.DataCRC(0u)))));
-            })
-            select shown).OnMainThread;
+    internal static IO<ViewportScene> Shown(RhinoDoc doc, ViewportTarget target, DocumentStamp model)
+        => Viewports.With(doc, target, row => IO.lift(() => {
+            Guid view = row.Viewport.Id;
+            HashSet<int> layers = toHashSet(doc.Layers.Where(layer => !layer.IsDeleted && layer.IsVisible && layer.PerViewportIsVisible(view)).Select(static layer => layer.Index));
+            ObjectEnumeratorSettings visible = new() {
+                SpaceFilter = Viewports.SpaceIn(row.Viewport).Key, ViewportFilter = row.Viewport, NormalObjects = true, LockedObjects = true, ReferenceObjects = true,
+            };
+            return new ViewportScene(doc.RuntimeSerialNumber, view, model,
+                toHashSet(doc.Objects.GetObjectList(visible).Where(item => layers.Contains(item.Attributes.LayerIndex)).Select(static item => item.Id)),
+                toHashMap(doc.Objects.FindClippingPlanesForViewport(row.Viewport, includeHidden: true).Select(static clip => (clip.Id, clip.ClippingPlaneGeometry.DataCRC(0u)))));
+        }));
 }
 
 [SupportedOSPlatform("macos")]
@@ -68,12 +63,14 @@ public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, G
     public IO<Seq<T>> Read<T>(RhinoDoc doc, Func<ViewTile, IO<T>> read)
         => (from tiles in IO.lift(() => Tiles.Of(Camera.Pixels))
             from sampled in IO.lift(Fault.Unless(Samples.ForAll(static count => count > 0), RhinoReason.OutOfRange, Samples))
-            from scene in ViewportScene.Of(doc, Target)
+            from mark in DocumentMark.Since(doc)
+            from scene in mark.Stamp.Bind(model => ViewportScene.Shown(doc, Target, model))
             from agreed in IO.lift(Fault.Unless(Scene.ForAll(held => held == scene), RhinoReason.Mismatched, Target))
+            let target = new ViewportTarget.Id(scene.Viewport)
+            let settled = unless(tiles.Count is 1, MainLoop.Turn >> scene.Unchanged(doc, mark)).As()
             from renders in DisplayModes.With(Mode, static mode => IO.lift(() => DisplayModes.HostsRenderer(mode)))
-            from shown in when(renders, DisplayModes.Of(doc, new ViewportTarget.Id(scene.Viewport)).Held(Mode)).As()
-            from taken in Styled(draft => tiles.Map(static (part, index) => (Part: part, Index: index)).MapM(row =>
-                unless(row.Index is 0, MainLoop.Turn).As() >> scene.Held(doc, view => Taken(doc, view.Viewport, draft, row.Part, read))))
+            from shown in when(renders, DisplayModes.Of(doc, target).Held(Mode)).As()
+            from taken in Styled(draft => tiles.MapM(part => Viewports.With(doc, target, view => Taken(doc, view.Viewport, draft, part, read)).Bind(value => settled.Map(_ => value))))
             select taken).Bracket();
 
     private IO<T> Styled<T>(Func<DisplayModeDescription?, IO<T>> read)
