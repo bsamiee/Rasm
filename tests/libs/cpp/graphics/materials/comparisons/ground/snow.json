@@ -11,35 +11,27 @@
                 "fall": 0.14,
                 "dirt": [1.9, 2.1, 2.35],
                 "snow": {
-                    "body": { "color": [0.822, 0.83, 0.835], "roughness": 0.82 },
+                    "body": { "color": [0.728, 0.75, 0.799], "roughness": 0.82 },
                     "pitch": 0.0068,
                     "relief": 0.00024,
                     "mottle": 0.044,
                     "patch": 0.17,
                     "speckle": 0.066,
                     "spots": {
-                        "color": [0.37, 0.246, 0.081],
-                        "dark": [0.119, 0.069, 0.018],
-                        "opacity": 0.805,
+                        "color": [0.291, 0.194, 0.097],
+                        "dark": [0.067, 0.035, 0.012],
+                        "opacity": 0.89,
                         "marks": {
                             "base": "specks",
-                            "share": {
-                                "field": { "stage": "field_stroke", "waypoints": "M0 .27H2.5", "width": 1, "reach": 1.17, "period": [2.5, 2.5] },
-                                "knots": [
-                                    [0, 0.91],
-                                    [0.35, 0.39],
-                                    [1.12, 0.056]
-                                ],
-                                "blend": "smooth"
-                            },
-                            "size": 0.009,
-                            "depth": -0.00063,
+                            "share": { "field": { "stage": "field_stroke", "waypoints": "M1.2 0V2.5", "width": 0.75, "reach": 0.96, "period": [2.5, 2.5] }, "knots": [[0, 1.65], [0.42, 0.71], [0.96, 0.043]], "blend": "smooth" },
+                            "size": 0.028,
+                            "depth": -0.026,
                             "raggedness": 0.61,
-                            "halvings": 3,
-                            "clustering": { "reach": [0.082, 0.064, 0], "contrast": 0.39 },
+                            "halvings": 4,
+                            "clustering": { "reach": [0.165, 0.12, 0], "contrast": 0.76 },
                             "seed": 22,
                             "grading": 1,
-                            "abundance": 1.52,
+                            "abundance": 1.49,
                             "easing": 0.58
                         },
                         "roughness": 0.89
@@ -47,7 +39,14 @@
                 },
                 "swell": { "amplitude": 0.00189, "wavelength": 0.25, "finest": 0.062 }
             },
-            { "stage": "material_tracks", "base": "walkers", "lanes": { "share": 0.55, "spacing": 0.88 }, "strength": { "base": "snow", "firm": 0.004, "crumb": 0.005, "binding": 0.12, "standing": 0.002, "repose": 0.54 }, "indenter": { "tread": { "depth": 0.0007 } }, "unevenness": 0.48 },
+            {
+                "stage": "material_tracks",
+                "base": "walkers",
+                "lanes": { "share": 0.55, "spacing": 0.88 },
+                "strength": { "base": "snow", "firm": 0.004, "crumb": 0.005, "binding": 0.12, "standing": 0.002, "repose": 0.54 },
+                "indenter": { "tread": { "depth": 0.0007 } },
+                "unevenness": 0.48
+            },
             { "stage": "material_thaw", "base": "mild_night", "melt": 0.002 }
         ]
     },
@@ -64,29 +63,35 @@
                 "snow": {
                     "body": { "color": [0.78, 0.78, 0.785], "roughness": 0.62 },
                     "pitch": 0.0042,
-                    "relief": 0.00026,
+                    "relief": 0.000095,
                     "mottle": 0.013,
                     "patch": 0.08,
                     "mottle_hurst": 0.58,
                     "speckle": 0.005,
-                    "spots": { "roughness": 0.62, "color": [0.78, 0.78, 0.785], "dark": [0.78, 0.78, 0.785], "opacity": 0.22, "marks": { "base": "specks", "share": 0.194, "size": 0.069, "depth": 0.032, "raggedness": 0.274, "easing": 0.58, "halvings": 2, "seed": 46, "stretch": 0.61, "turn": 1.1 } }
+                    "spots": {
+                        "roughness": 0.62,
+                        "color": [0.78, 0.78, 0.785],
+                        "dark": [0.78, 0.78, 0.785],
+                        "opacity": 0.22,
+                        "marks": { "base": "specks", "share": 0.093, "size": 0.069, "depth": 0.017, "raggedness": 0.274, "easing": 0.58, "halvings": 2, "seed": 46, "stretch": 0.61, "turn": 1.1 }
+                    }
                 },
                 "swell": { "amplitude": 0.00083, "wavelength": 0.281, "finest": 0.092, "hurst": 0.97, "ductility": 0.75 }
             },
-            { "stage": "material_thaw", "base": "suncups", "cups": { "pitch": [0.109, 0.109], "depth": -0.0018, "rounding": 0.14, "spread": 0.52 }, "melt": 0.00045, "wetness": 0.013 },
+            { "stage": "material_thaw", "base": "suncups", "cups": { "pitch": [0.109, 0.109], "depth": -0.0027, "rounding": 0.14, "spread": 0.52 }, "melt": 0.00045, "wetness": 0.013 },
             {
                 "stage": "material_fractures",
                 "base": "hairlines",
                 "network": {
-                    "spacing": 0.099,
+                    "spacing": 0.139,
                     "length": 0.169,
-                    "depth": 0.014,
+                    "depth": 0.007,
                     "aperture": 0.0038,
-                    "share": 1,
+                    "share": 0.81,
                     "walls": { "amplitude": 0.0065, "wavelength": 0.14 },
-                    "sheets": 3,
+                    "sheets": 2,
                     "branches": 2,
-                    "bend": 0.62,
+                    "bend": 0.29,
                     "attitude": { "strike": 0.37 },
                     "segment": 0.027,
                     "branch_length": 0.56,
@@ -95,9 +100,17 @@
                     "division": 0.11
                 },
                 "filling": { "body": { "color": [0.53, 0.54, 0.56], "roughness": 0.65, "ior": 1.31 }, "opacity": 0.41, "margin_rise": 0.0023, "margin_width": 0.0021 },
-                "motion": { "curl": 0.0068, "curl_reach": 0.032, "rise": 0.0018, "tilt": 0.028 }
+                "motion": { "curl": 0.0025, "curl_reach": 0.032, "rise": 0.00063, "tilt": 0.014 }
             },
-            { "stage": "material_tracks", "base": "walkers", "lanes": { "share": 0.98, "spacing": 0.85, "wander": 0.19 }, "strength": { "base": "snow", "firm": 0.0021, "crumb": 0.014, "binding": 0.12, "standing": 0.0011, "repose": 0.54 }, "indenter": { "tread": { "depth": 0.00028 } }, "unevenness": 0.48 }
+            {
+                "stage": "material_tracks",
+                "base": "walkers",
+                "lanes": { "share": 0.72, "spacing": 0.85, "wander": 0.19 },
+                "strength": { "base": "snow", "firm": 0.0021, "crumb": 0.005, "binding": 0.12, "standing": 0.0011, "repose": 0.54 },
+                "indenter": { "tread": { "depth": 0.00028 } },
+                "unevenness": 0.48,
+                "breaking": { "pattern": { "filling": { "body": { "color": [0.697, 0.703, 0.72] }, "margin": { "color": [0.747, 0.75, 0.767] }, "opacity": 0.21 } } }
+            }
         ]
     },
     {
@@ -135,10 +148,11 @@
                 "base": "fresh",
                 "age": 0.0015,
                 "dirt": [0.075, 0.08, 0.096],
-                "snow": { "body": { "color": [0.93, 0.931, 0.932], "roughness": 0.61 }, "pitch": 0.0038, "relief": 0.00067, "mottle": 0.011, "patch": 0.41, "mottle_hurst": 0.58, "speckle": 0.02 },
-                "swell": { "amplitude": 0.0078, "wavelength": 0.55, "finest": 0.043, "hurst": 0.78, "ductility": 0.75 },
-                "hoar": 0.0028
-            }
+                "snow": { "body": { "color": [0.93, 0.931, 0.932], "roughness": 0.61 }, "pitch": 0.0038, "relief": 0.00019, "mottle": 0.011, "patch": 0.41, "mottle_hurst": 0.58, "speckle": 0.02 },
+                "swell": { "amplitude": 0.0036, "wavelength": 0.62, "finest": 0.136, "hurst": 0.78, "ductility": 0.75 },
+                "hoar": 0.00015
+            },
+            { "stage": "material_thaw", "base": "suncups", "cups": { "pitch": [0.162, 0.179], "spread": 0.83, "rounding": 0.56, "depth": -0.009 }, "melt": 0.00089, "wetness": 0.021 }
         ]
     },
     {
@@ -159,16 +173,38 @@
                     "patch": 0.15,
                     "mottle_hurst": 0.58,
                     "speckle": 0.021,
-                    "spots": { "roughness": 0.51, "color": [0.748, 0.751, 0.765], "dark": [0.748, 0.751, 0.765], "opacity": 0.22, "marks": { "base": "specks", "share": 0.194, "size": 0.069, "depth": 0.032, "raggedness": 0.274, "easing": 0.58, "halvings": 2, "seed": 46, "stretch": 0.61, "turn": 1.1 } }
+                    "spots": {
+                        "roughness": 0.51,
+                        "color": [0.748, 0.751, 0.765],
+                        "dark": [0.748, 0.751, 0.765],
+                        "opacity": 0.22,
+                        "marks": { "base": "specks", "share": 0.194, "size": 0.069, "depth": 0.032, "raggedness": 0.274, "easing": 0.58, "halvings": 2, "seed": 46, "stretch": 0.61, "turn": 1.1 }
+                    }
                 },
                 "swell": { "amplitude": 0.00083, "wavelength": 0.281, "finest": 0.092, "hurst": 0.97, "ductility": 0.75 }
             },
-            { "stage": "material_thaw", "base": "suncups", "cups": { "pitch": [0.048, 0.048], "depth": -0.0013, "rounding": 0.14, "spread": 0.52 }, "melt": 0.00045, "wetness": 0.013 },
+            { "stage": "material_thaw", "base": "suncups", "cups": { "pitch": [0.104, 0.093], "depth": -0.003, "rounding": 0.14, "spread": 0.73 }, "melt": 0.00045, "wetness": 0.013 },
             {
                 "stage": "material_fractures",
                 "base": "hairlines",
-                "network": { "spacing": 0.073, "length": 0.118, "depth": 0.0024, "aperture": 0.0019, "share": 0.83, "walls": { "amplitude": 0.0065, "wavelength": 0.14 }, "sheets": 3, "branches": 2, "bend": 0.62, "attitude": { "strike": -1.13 }, "segment": 0.019, "branch_length": 0.56 },
-                "filling": { "body": { "color": [0.53, 0.54, 0.56], "roughness": 0.65, "ior": 1.31 }, "opacity": 0.41 }
+                "network": {
+                    "spacing": 0.136,
+                    "length": 0.176,
+                    "depth": 0.0072,
+                    "aperture": 0.0026,
+                    "share": 0.83,
+                    "walls": { "amplitude": 0.0065, "wavelength": 0.14 },
+                    "sheets": 2,
+                    "branches": 2,
+                    "bend": 0.62,
+                    "attitude": { "strike": -1.13 },
+                    "segment": 0.019,
+                    "branch_length": 0.56,
+                    "finest": 0.11,
+                    "maturity": 0.64
+                },
+                "filling": { "body": { "color": [0.53, 0.54, 0.56], "roughness": 0.65, "ior": 1.31 }, "opacity": 0.41 },
+                "motion": { "curl": 0.0032, "curl_reach": 0.032, "rise": 0.00081, "tilt": 0.01 }
             }
         ]
     },
@@ -181,11 +217,19 @@
                 "stage": "material_snow",
                 "base": "fresh",
                 "age": 0.016,
-                "dirt": [5.8, 6.1, 6.4],
-                "snow": { "body": { "color": [0.54, 0.548, 0.568], "roughness": 0.81 }, "pitch": 0.0057, "relief": 0.00018, "mottle": 0.095, "patch": 0.19, "mottle_hurst": 0.58, "speckle": 0.047 },
+                "dirt": [3.5, 3.6, 3.7],
+                "snow": { "body": { "color": [0.626, 0.64, 0.67], "roughness": 0.81 }, "pitch": 0.0057, "relief": 0.00026, "mottle": 0.17, "patch": 0.19, "mottle_hurst": 0.58, "speckle": 0.013 },
                 "swell": { "amplitude": 0.00051, "wavelength": 0.172, "finest": 0.05, "hurst": 0.78, "ductility": 0.75 }
             },
-            { "stage": "material_tracks", "base": "walkers", "lanes": { "share": 0.29, "spacing": 1.25, "wander": 0.19 }, "strength": { "base": "snow", "firm": 0.0027, "crumb": 0.034, "binding": 0.038, "standing": 0.004, "repose": 0.54 }, "indenter": { "tread": { "depth": 0.0068 } }, "unevenness": 0.48 }
+            {
+                "stage": "material_tracks",
+                "base": "walkers",
+                "lanes": { "share": 0.69, "spacing": 0.94, "wander": 0.19 },
+                "strength": { "base": "snow", "firm": 0.011, "crumb": 0.013, "binding": 0.038, "standing": 0.008, "repose": 0.54 },
+                "indenter": { "tread": { "depth": 0.0068 } },
+                "unevenness": 0.48,
+                "disorder": 1.33
+            }
         ]
     },
     {
@@ -210,7 +254,14 @@
                 },
                 "swell": { "amplitude": 0.001, "wavelength": 0.25, "finest": 0.045, "hurst": 0.78, "ductility": 0.75 }
             },
-            { "stage": "material_tracks", "base": "car", "strength": { "base": "snow", "firm": 0.0032, "standing": 0.002, "binding": 0.08, "heave": 0.32, "crumb": 0.022 }, "lanes": { "spacing": 0.83, "gauge": 0.39, "wander": 0.01 }, "indenter": { "width": 0.21, "tread": { "depth": 0.00012 } }, "unevenness": 0.34 }
+            {
+                "stage": "material_tracks",
+                "base": "car",
+                "strength": { "base": "snow", "firm": 0.0048, "standing": 0.002, "binding": 0.08, "heave": 0.32, "crumb": 0.022 },
+                "lanes": { "spacing": 0.96, "gauge": 0.44, "wander": 0.068 },
+                "indenter": { "width": 0.21, "tread": { "depth": 0.0016 } },
+                "unevenness": 0.34
+            }
         ]
     }
 ]
