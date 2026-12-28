@@ -531,7 +531,7 @@ inline auto night_sight_applied(const float3 color, const Night_sight sight) -> 
     const float rods = scotopic(light) / scotopic(basis * float3(1.0F));
     const float level = metal::log2(metal::max(light.y * sight.candela, FLT_MIN));
     const float dark = 1.0F - metal::smoothstep(metal::log2(sight.rods_alone), metal::log2(sight.cones_alone), level);
-    const float3 seen = transform(sight.working.from_xyz) * (tristimulus(float2(sight.cast)) * rods);
+    const float3 seen = transform(sight.working.from_xyz) * (float3(shading_tristimulus(sight.cast)) * rods);
     return metal::mix(color, seen, sight.share * dark);
 }
 #endif

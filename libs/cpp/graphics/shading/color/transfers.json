@@ -227,5 +227,26 @@
                 "linear_slope": [10.5402377, 10.5402377, 10.5402377]
             }
         }
+    },
+    "shading_primaries": {
+        "rec709": { "title": "Rec. 709", "source": "ITU-R BT.709, the primaries of sRGB", "red": [0.64, 0.33], "green": [0.3, 0.6], "blue": [0.15, 0.06], "white": [0.3127, 0.329] },
+        "p3": { "title": "P3", "source": "SMPTE RP 431-2 with the white of BT.709, as Display P3", "red": [0.68, 0.32], "green": [0.265, 0.69], "blue": [0.15, 0.06], "white": [0.3127, 0.329] },
+        "dci_p3": { "title": "DCI-P3", "source": "SMPTE RP 431-2, with the white of a cinema projector", "red": [0.68, 0.32], "green": [0.265, 0.69], "blue": [0.15, 0.06], "white": [0.314, 0.351] },
+        "rec2020": { "title": "Rec. 2020", "source": "ITU-R BT.2020, and what N-Log, F-Log, F-Log2 and Apple Log are recorded in", "red": [0.708, 0.292], "green": [0.17, 0.797], "blue": [0.131, 0.046], "white": [0.3127, 0.329] },
+        "arri_wide_gamut_3": { "title": "ARRI Wide Gamut 3", "source": "Primaries ARRI publishes, for LogC3", "red": [0.684, 0.313], "green": [0.221, 0.848], "blue": [0.0861, -0.102], "white": [0.3127, 0.329] },
+        "arri_wide_gamut_4": { "title": "ARRI Wide Gamut 4", "source": "Primaries ARRI publishes, for LogC4", "red": [0.7347, 0.2653], "green": [0.1424, 0.8576], "blue": [0.0991, -0.0308], "white": [0.3127, 0.329] },
+        "sony_sgamut3": { "title": "Sony S-Gamut3", "source": "Primaries Sony publishes, also those of S-Gamut", "red": [0.73, 0.28], "green": [0.14, 0.855], "blue": [0.1, -0.05], "white": [0.3127, 0.329] },
+        "sony_sgamut3_cine": { "title": "Sony S-Gamut3.Cine", "source": "Primaries Sony publishes", "red": [0.766, 0.275], "green": [0.225, 0.8], "blue": [0.089, -0.087], "white": [0.3127, 0.329] },
+        "sony_venice_sgamut3": { "title": "Sony VENICE S-Gamut3", "source": "Primaries of the Academy input transform for VENICE", "red": [0.740464264304292, 0.27936437475066], "green": [0.089241145423286, 0.893809528608105], "blue": [0.110488236673827, -0.052579333080476], "white": [0.3127, 0.329] },
+        "sony_venice_sgamut3_cine": { "title": "Sony VENICE S-Gamut3.Cine", "source": "Primaries of the Academy input transform for VENICE", "red": [0.775901871567345, 0.274502392854799], "green": [0.188682902773355, 0.828684937020288], "blue": [0.101337382499301, -0.089187517306263], "white": [0.3127, 0.329] },
+        "canon_cinema_gamut": { "title": "Canon Cinema Gamut", "source": "Primaries Canon publishes", "red": [0.74, 0.27], "green": [0.17, 1.14], "blue": [0.08, -0.1], "white": [0.3127, 0.329] },
+        "red_wide_gamut": { "title": "RED Wide Gamut RGB", "source": "Primaries RED publishes", "red": [0.780308, 0.304253], "green": [0.121595, 1.493994], "blue": [0.095612, -0.084589], "white": [0.3127, 0.329] },
+        "panasonic_vgamut": { "title": "Panasonic V-Gamut", "source": "Primaries Panasonic publishes", "red": [0.73, 0.28], "green": [0.165, 0.84], "blue": [0.1, -0.03], "white": [0.3127, 0.329] },
+        "dji_dgamut": { "title": "DJI D-Gamut", "source": "Primaries DJI publishes", "red": [0.71, 0.31], "green": [0.21, 0.88], "blue": [0.09, -0.08], "white": [0.3127, 0.329] },
+        "gopro_protune": { "title": "GoPro Protune Native", "source": "Primaries GoPro publishes", "red": [0.698480461493841, 0.193026445370121], "green": [0.329555378387345, 1.024596624134644], "blue": [0.108442631407675, -0.034678569754016], "white": [0.3127, 0.329] },
+        "blackmagic_wide_gamut": { "title": "Blackmagic Wide Gamut, generation 5", "source": "Primaries Blackmagic Design publishes", "red": [0.7177215, 0.3171181], "green": [0.228041, 0.861569], "blue": [0.1005841, -0.0820452], "white": [0.3127, 0.329] },
+        "davinci_wide_gamut": { "title": "DaVinci Wide Gamut", "source": "Primaries Blackmagic Design publishes", "red": [0.8, 0.313], "green": [0.1682, 0.9877], "blue": [0.079, -0.1155], "white": [0.3127, 0.329] },
+        "filmlight_egamut": { "title": "FilmLight E-Gamut", "source": "Primaries FilmLight publishes, for T-Log", "red": [0.8, 0.3177], "green": [0.18, 0.9], "blue": [0.065, -0.0805], "white": [0.3127, 0.329] },
+        "apple_wide_gamut": { "title": "Apple Wide Gamut", "source": "Primaries Apple publishes, for Apple Log 2", "red": [0.725, 0.301], "green": [0.221, 0.814], "blue": [0.068, -0.076], "white": [0.3127, 0.329] }
     }
 }

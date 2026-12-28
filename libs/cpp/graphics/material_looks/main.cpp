@@ -37,6 +37,7 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/textures.h"
 
 namespace graphics::materials {
@@ -140,9 +141,7 @@ auto domain_of(material_program& program) -> std::expected<material_domain, std:
 // --- [PICTURE]
 
 auto encoded(float linear) -> std::uint8_t {
-    const auto held = std::clamp(linear, 0.0F, 1.0F);
-    const auto shown = held <= 0.0031308F ? 12.92F * held : 1.055F * std::pow(held, 1.0F / 2.4F) - 0.055F;
-    return static_cast<std::uint8_t>(std::lround(255.0F * shown));
+    return static_cast<std::uint8_t>(std::lround(255.0F * shading_srgb_encoded(std::clamp(linear, 0.0F, 1.0F))));
 }
 
 auto stored(std::span<const packed_float4> texels, std::uint32_t rows, const std::filesystem::path& file) -> std::expected<void, std::string> {

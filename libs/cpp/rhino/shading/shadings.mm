@@ -37,6 +37,7 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/sources.h"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -398,7 +399,7 @@ namespace {
 // --- [LIGHT]
 
 auto linear_color(const ON_Color& color, double strength = 1.0) -> packed_float3 {
-    const auto linear = [strength](double encoded) { return strength * (encoded > 0.04045 ? std::pow((encoded + 0.055) / 1.055, 2.4) : encoded / 12.92); };
+    const auto linear = [strength](double encoded) { return strength * double{shading_srgb_decoded(static_cast<float>(encoded))}; };
     return packed(ON_3dVector{linear(color.FractionRed()), linear(color.FractionGreen()), linear(color.FractionBlue())});
 }
 

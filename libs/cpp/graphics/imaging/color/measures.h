@@ -6,7 +6,6 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/camera.h"
-#include "graphics/shading/color/blending.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -17,9 +16,9 @@ typedef struct Light_weights {
 #ifdef __METAL_VERSION__
     auto shares() const -> float3 { return float3(rgb); }
 
-    auto operator()(const float3 color) const -> float { return metal::dot(color, float3(rgb)); }
+    auto operator()(const float3 color) const -> float { return luminance(color, shares()); }
 
-    auto operator()(const float4 color) const -> float { return (*this)(unpremultiply(color).rgb); }
+    auto operator()(const float4 color) const -> float { return luminance(color, shares()); }
 
     auto stops(float4 color) const -> float;
 #endif
@@ -68,19 +67,6 @@ static inline auto light_stops(const T light) -> T {
 }
 
 inline auto Light_weights::stops(const float4 color) const -> float { return light_stops((*this)(color)); }
-
-// --- [COLOR]
-
-static inline auto straight_color(const float4 texel, const metal_pixel_alpha alpha) -> float4 {
-    switch (alpha) {
-    case metal_pixel_alpha_premultiplied:
-        return unpremultiply(texel);
-    case metal_pixel_alpha_straight:
-        return texel;
-    case metal_pixel_alpha_opaque:
-        return float4(texel.rgb, 1.0F);
-    }
-}
 
 // --- [HUE]
 
