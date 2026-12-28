@@ -19,6 +19,12 @@ extension NativeRecord where Self: BitwiseCopyable {
         return one == other || layout.fields.allSatisfy { field in one[field.place] == other[field.place] }
     }
 
+    public var version: UInt64 {
+        var hasher = Hasher()
+        hasher.combine(bytes)
+        return UInt64(bitPattern: Int64(hasher.finalize()))
+    }
+
     // --- [DESIGNS]
 
     public init(from decoder: any Decoder) throws(any Error) {

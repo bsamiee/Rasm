@@ -321,6 +321,10 @@ public final class ComputeEffectSession: Sendable {
         ComputeEffectSession(device: device, storage: storage, path: path, stage: StageTime(shift: shift, turn: turn, paced: stage.paced))
     }
 
+    internal func led(by seconds: Double) -> ComputeEffectSession {
+        ComputeEffectSession(device: device, storage: storage, path: path, stage: StageTime(shift: stage.shift - seconds, turn: stage.turn, paced: stage.paced))
+    }
+
     internal func paced(_ pace: @escaping @Sendable (Double) -> Double) -> ComputeEffectSession {
         ComputeEffectSession(device: device, storage: storage, path: path, stage: StageTime(shift: stage.shift, turn: stage.turn, paced: { [stage] time in pace(stage.stage(at: time)) }))
     }
