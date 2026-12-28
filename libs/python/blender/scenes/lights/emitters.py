@@ -12,6 +12,7 @@ from typing import Final, Literal, TYPE_CHECKING
 import bpy
 from expression import Ok
 from mathutils import Matrix
+import msgspec
 import numpy
 
 from rasm.addons.settings.definitions import redeclared
@@ -130,8 +131,9 @@ def light_group(name: str, /) -> str:
 
 
 def write_light(light: bpy.types.Light, placement: PlacedLight, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
-    """Makes a Blender light the placed lamp, whatever kind it was, its stops as the light's exposure. The namespace holds the nodes that shape its beam, and the scope takes them back when it closes."""
+    """Makes a Blender light the placed lamp, whatever kind it was, its stops as the light's exposure. Its power is that of the bare lamp, as EEVEE reads neither a grid nor nodes, and nodes make up the difference in Cycles. The namespace holds them, and the scope takes them back when it closes."""
     lamp, (kind, values) = placement.light, _light_values(placement.light, placement.light.width(placement.distance))
+    bare = msgspec.structs.replace(placement, light=lamp.bare)
 
     def set_power(power: float) -> Outcome[None]:
         return (
@@ -142,7 +144,7 @@ def write_light(light: bpy.types.Light, placement: PlacedLight, namespace: str, 
             .bind(lambda _: _shape_beam(light, lamp, namespace, scope))
         )
 
-    return placement.power.bind(set_power)
+    return placement.power.bind(lambda _: bare.power).bind(set_power)
 
 
 def _light_values(light: Light, width: float, /) -> tuple["rna_enums.LightTypeItems", dict[str, Value]]:
@@ -161,14 +163,13 @@ def _light_values(light: Light, width: float, /) -> tuple["rna_enums.LightTypeIt
 
 
 def _shape_beam(data: bpy.types.Light, light: Light, namespace: str, scope: ExitStack | None, /) -> Outcome[None]:
-    """Gives a Blender light what shapes the beam of a lamp, as bright at the target as an even one, or an even one again. Nodes someone else made stay as they are."""
-    emitter, shares = light.emitter, tuple(_beam_shares(light).values())
-    kept = emitter.kept(light.width(0.5)) if isinstance(emitter, Area | Spot) else 1.0
-    emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", reduce(mul, shares) / kept if shares else 1.0)), socket="Emission")
+    """Gives a Blender light what shapes the beam of a lamp, at the watts it needs over those of the bare one, or an even one again. Nodes someone else made stay as they are."""
+    strength = reduce(mul, _beam_shares(light).values(), light.flux(1.0) / light.bare.flux(1.0))
+    emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", strength)), socket="Emission")
     output = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
 
     def shape(tree: bpy.types.ShaderNodeTree) -> Outcome[bool]:
-        shaped = bool(shares) or bool(KeyedTree.of(tree, namespace).nodes)
+        shaped = light != light.bare or bool(KeyedTree.of(tree, namespace).nodes)
         return reconcile_tree(output, data, namespace, scope=scope) if shaped else Ok(False)
 
     return tree_of(data).bind(shape).map(lambda _: None)
@@ -196,12 +197,12 @@ def _axis_cosine() -> Expr:
 
 
 def _face_strength(panel: Area, /) -> Expr:
-    """Returns the light at each place of a panel by its edge and fade, 1 in the middle of one that does not fade."""
+    """Returns the light at each place of a panel over its mean."""
     place = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Parametric", socket_type=bpy.types.NodeSocketVector)
     x, y = (2.0 * place[axis] - 1.0 for axis in ("X", "Y"))
     rim = x * x + y * y - (0.5 * (x * y) ** 2.0 if panel.shape == "RECTANGLE" else 0.0)
     along = place["Y"] if panel.aspect <= 1.0 else place["X"]
-    return 2.0 ** (rim * math.log2(panel.edge) + along * math.log2(panel.fade))
+    return 2.0 ** (rim * math.log2(panel.edge) + along * math.log2(panel.fade) - math.log2(panel.mean))
 
 
 # --- [PANELS]
