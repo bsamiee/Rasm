@@ -86,24 +86,10 @@ public sealed record Attitude {
     public static Attitude Tumbling(float rate) => new() { Spread = new Vector3(float.Pi), Rate = new Vector3(rate) };
 }
 
-[Description("Rounds in which the elements of a repeating tile push each other apart")]
-public sealed record Relaxation {
-    public static Relaxation Default { get; } = new();
-
+public sealed partial record Relaxation {
     [Description("Places along a side of the tile")]
     [Range(8, 1024)]
     public int Tile { get; init; } = 64;
-
-    [Range(0, 256)]
-    public int Rounds { get; init; } = 24;
-
-    [Description("Distance over which elements push each other apart, over that between places")]
-    [Range(0.1d, 2d)]
-    public float Reach { get; init; } = 1.3f;
-
-    [Description("Farthest an element moves in one round, over the distance between places")]
-    [Range(0d, 1d)]
-    public float Step { get; init; } = 0.12f;
 }
 
 public sealed record PointScatter(Scatter Places, VaryingNumber Density, VaryingNumber Size, VaryingNumber Gain, double Time, HashSeed Seed) {

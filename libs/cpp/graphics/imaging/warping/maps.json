@@ -1,0 +1,4 @@
+{
+    "imaging_warp_pole": { "centered": { "source": "A pole at the middle of the picture with a linear falloff and no pull or turn yet", "center": [0.5, 0.5], "exponent": 1.0, "core": 0.1 } },
+    "imaging_warp_edges": { "rolled": { "source": "Chosen for a slight curl at the top and bottom of a sheet", "band": 0.18, "curl": 0.05, "pinch": 0.015 } }
+}

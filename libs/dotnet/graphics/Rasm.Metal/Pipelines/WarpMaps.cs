@@ -152,14 +152,12 @@ internal static class WarpMaps {
                     RippleWarp { Touches: var touches } => Listed(imaging_warp_map_kind.ripples, touches.Map(touch => new imaging_warp_ripple {
                         center = touch.Center, age = (float)(time - touch.At.TotalSeconds), amplitude = touch.Amplitude, frequency = float.Tau / touch.Wavelength, speed = touch.Speed, decay = touch.Decay,
                     })),
-                    PoleWarp { Poles: var poles } => Listed(imaging_warp_map_kind.poles, poles.Map(static pole => new imaging_warp_pole {
-                        center = pole.Center, strength = pole.Strength, circulation = pole.Circulation, exponent = pole.Exponent, core = pole.Core,
-                    })),
+                    PoleWarp { Poles: var poles } => Listed(imaging_warp_map_kind.poles, poles.Map(static pole => pole.Parameters())),
                     Turbulence noise => Fault.Unless(double.IsFinite(time), ImagingReason.Range, time)
                         .Bind(_ => Record(new imaging_warp_turbulence { map = Of(imaging_warp_map_kind.turbulence), noise = noise.Noise.At(time, seed), time = (float)time, amount = noise.Amount })),
-                    EdgeCurl edges => Record(new imaging_warp_edges { map = Of(imaging_warp_map_kind.edges), band = edges.Band, curl = edges.Curl, pinch = edges.Pinch }),
+                    EdgeCurl edges => Record(edges.Parameters(Of(imaging_warp_map_kind.edges))),
                     Liquify { Strokes: var strokes } => strokes.Count <= StrokesInChain
-                        ? Listed(imaging_warp_map_kind.strokes, strokes.Map(Stroke))
+                        ? Listed(imaging_warp_map_kind.strokes, strokes.Map(static stroke => stroke.Parameters()))
                         : Read(new WarpMap.Offsets(new Picture.Filtered(input, new Brushwork(strokes) { Canvas = canvas }), Matrix4x4.Identity) { Farthest = canvas.Map(size => Farthest(strokes, size)) },
                             imaging_warp_reading.offsets, Matrix4x4.Identity),
                 },
@@ -216,14 +214,8 @@ internal static class WarpMaps {
 
     // --- [STROKES]
 
-    private static imaging_warp_stroke Stroke(LiquifyStroke stroke)
-        => new() {
-            center = stroke.Center, travel = stroke.Travel, radius = stroke.Radius, pressure = stroke.Pressure, turn = (float)stroke.Turn.Radians, falloff = stroke.Falloff,
-            restored = stroke.Restored, frozen = stroke.Frozen, resting = stroke.Resting,
-        };
-
     private static unsafe imaging_warp_brushing Brushing(Seq<LiquifyStroke> strokes, PixelExtent canvas, PinnedMemory pins)
-        => new() { work = new imaging_warp_brushwork { width = (uint)canvas.Width, height = (uint)canvas.Height, count = (uint)strokes.Count }, strokes = pins.Of<imaging_warp_stroke>(strokes.Map(Stroke).ToArray()) };
+        => new() { work = new imaging_warp_brushwork { width = (uint)canvas.Width, height = (uint)canvas.Height, count = (uint)strokes.Count }, strokes = pins.Of<imaging_warp_stroke>(strokes.Map(static stroke => stroke.Parameters()).ToArray()) };
 
     private static unsafe Vector2 Farthest(Seq<LiquifyStroke> strokes, PixelExtent canvas) {
         using PinnedMemory pins = new();

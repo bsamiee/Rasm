@@ -156,10 +156,10 @@ typedef struct imaging_warp_turbulence {
 } imaging_warp_turbulence;
 
 typedef struct SUBJECT(form) imaging_warp_edges {
-    imaging_warp_map map;
-    float band PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of the height each edge takes");
-    float curl PARAMETER(parameter_unit_short_side, -10.0F, 10.0F, "Short sides both edges roll toward the middle");
-    float pinch PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share by which the edges narrow");
+    imaging_warp_map map SUPPLIED("Position and sampling of this move in the chain");
+    float band PARAMETER(parameter_unit_one, 0x1p-126F, 0.5F, "Share of the height each edge takes");
+    float curl PARAMETER(parameter_unit_short_side, -10.0F, 10.0F, "Short sides both edges roll toward the middle") USUAL(-0.1F, 0.2F);
+    float pinch PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share by which the edges narrow") USUAL(-0.2F, 0.2F);
 } imaging_warp_edges;
 
 // --- [ROWS]
@@ -180,11 +180,11 @@ typedef struct SUBJECT(form) imaging_warp_ripple {
 } imaging_warp_ripple;
 
 typedef struct SUBJECT(form) imaging_warp_pole {
-    packed_float2 center MEANING("Place, as shares of the width and height");
-    float strength MEANING("Pull at one core radius in short sides, below 0 a push");
-    float circulation MEANING("Turn around the pole at one core radius in short sides");
-    float exponent PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Power of distance by which both fall, 1 as around a line and 2 as around a charge");
-    float core MEANING("Radius in short sides within which both level off");
+    packed_float2 center PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Place as a share of the picture") USUAL(0.0F, 1.0F);
+    float strength PARAMETER(parameter_unit_short_side, -INFINITY, INFINITY, "Short sides it draws the picture in at its core, below 0 away") USUAL(-0.2F, 0.2F);
+    float circulation PARAMETER(parameter_unit_short_side, -INFINITY, INFINITY, "Short sides it turns the picture around itself at its core") USUAL(-0.2F, 0.2F);
+    float exponent PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Power of distance by which both fall, 1 as around a line and 2 as around a charge") USUAL(0.5F, 3.0F);
+    float core PARAMETER(parameter_unit_short_side, 0x1p-126F, INFINITY, "Radius within which both level off") USUAL(0.02F, 0.3F);
 } imaging_warp_pole;
 
 typedef struct imaging_warp_face {

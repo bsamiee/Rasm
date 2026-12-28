@@ -89,11 +89,11 @@ typedef struct SUBJECT(pattern) imaging_film_event {
     float lift PARAMETER(parameter_unit_one, -1.0F, 100.0F, "Marks of every population gained over these frames, as a share of the usual number. -1 leaves none") USUAL(0.0F, 10.0F);
 } imaging_film_event;
 
-typedef struct imaging_film_point {
-    float across MEANING("Place across the film in shares of the size of the path");
-    float along MEANING("Place along the film in the same shares");
-    float width MEANING("Width against the one the marks state");
-    float pressure MEANING("Depth and density against theirs");
+typedef struct MEANING("Point of a scratch drawn by hand, in shares of the size of its marks") SUBJECT(age) imaging_film_point {
+    float across PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Place across the film in shares of the size of the path");
+    float along PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Place along the film in the same shares");
+    float width PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Width against the one the marks state");
+    float pressure PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Depth and density against theirs");
 } imaging_film_point;
 
 typedef struct SUBJECT(age) imaging_film_marking {

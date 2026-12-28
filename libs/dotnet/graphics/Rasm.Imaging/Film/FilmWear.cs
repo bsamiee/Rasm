@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
@@ -13,12 +12,6 @@ using UnitsNet;
 namespace Rasm.Imaging.Film;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-[Description("Point of a scratch drawn by hand, in shares of the size of its marks")]
-public sealed record FilmPoint(float Across, float Along) {
-    [Description("Width against the one the marks state")][Range(0d, 100d)] public float Width { get; init; } = 1f;
-    [Description("Depth and density against theirs")][Range(0d, 100d)] public float Pressure { get; init; } = 1f;
-}
 
 public sealed partial record FilmMarks {
     [Description("Points a mark of the shape Path runs through")] public Seq<FilmPoint> Points { get; init; }

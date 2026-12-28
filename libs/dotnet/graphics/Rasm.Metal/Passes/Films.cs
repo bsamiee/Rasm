@@ -20,7 +20,7 @@ internal sealed record MarkRows(imaging_film_marks[] Marks, imaging_film_event[]
             [.. wear.Marks.Zip(wear.Marks.Scan(0u, static (first, marks) => first + (uint)marks.Points.Count)).Map(static row => row.First.Parameters(row.Second, (uint)row.First.Points.Count))
                 .Map(marks => marks with { drawing = marks.drawing is 0u ? 0u : marks.drawing + (uint)drawings })],
             [.. wear.Events.Map(static held => held.Parameters())],
-            [.. wear.Marks.Bind(static marks => marks.Points).Map(static point => new imaging_film_point { across = point.Across, along = point.Along, width = point.Width, pressure = point.Pressure })]);
+            [.. wear.Marks.Bind(static marks => marks.Points).Map(static point => point.Parameters())]);
 
     internal unsafe imaging_film_wear Pinned(PinnedMemory pins)
         => new() {

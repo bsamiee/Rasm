@@ -25,8 +25,8 @@ typedef struct reconstruction_region {
     uint32_t height;
 } reconstruction_region;
 
-typedef struct reconstruction_object_motion {
-    packed_float4x4 previous_from_current MEANING("Where a point of the object stood in the previous frame, in world space");
+typedef struct MEANING("Things that move together, by the numbers a picture of identifiers gives them") SUBJECT(motion) reconstruction_object_motion {
+    packed_float4x4 previous_from_current SUPPLIED("Where a point of the object stood in the previous frame, in world space");
     uint32_t first MEANING("First number it covers. Rows stand in the order of this number and none covers one of another");
     uint32_t count MEANING("Numbers from there on that move with it, as the parts of one object");
     float reactivity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its history to give up, 1 where no vector follows what the object shows");

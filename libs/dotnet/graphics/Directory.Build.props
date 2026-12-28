@@ -33,7 +33,8 @@
         <RecordHeader Include="$(NativeSources)imaging/print/copying.h;$(NativeSources)imaging/print/halftones.h;$(NativeSources)imaging/print/inks.h;$(NativeSources)imaging/print/paper.h;$(NativeSources)imaging/print/processes.h;$(NativeSources)imaging/print/proof.h;$(NativeSources)imaging/print/sheet_light.h;$(NativeSources)imaging/print/variation.h;$(NativeSources)shading/fields/paper.h;$(NativeSources)shading/surfaces/folding.h" Namespace="Rasm.Imaging.Print" />
         <RecordHeader Include="$(NativeSources)imaging/film/burn.h;$(NativeSources)imaging/film/damage.h;$(NativeSources)imaging/film/emulsions.h;$(NativeSources)imaging/film/frame.h;$(NativeSources)imaging/film/light_leaks.h;$(NativeSources)imaging/film/stocks.h" Namespace="Rasm.Imaging.Film" />
         <RecordHeader Include="$(NativeSources)imaging/video/codecs.h;$(NativeSources)imaging/video/displays.h;$(NativeSources)imaging/video/signals.h" Namespace="Rasm.Imaging.Video" />
-        <RecordHeader Include="$(NativeSources)imaging/warping/color_offset.h;$(NativeSources)imaging/warping/echo.h;$(NativeSources)imaging/warping/slit_scan.h" Namespace="Rasm.Imaging.Warping" />
+        <RecordHeader Include="$(NativeSources)imaging/warping/color_offset.h;$(NativeSources)imaging/warping/echo.h;$(NativeSources)imaging/warping/maps.h;$(NativeSources)imaging/warping/slit_scan.h;$(NativeSources)imaging/warping/strokes.h" Namespace="Rasm.Imaging.Warping" />
+        <RecordHeader Include="$(NativeSources)reconstruction/history.h" Namespace="Rasm.Imaging.Reconstruction" />
         <RecordHeader Include="$(NativeSources)imaging/analysis/motion.h;$(NativeSources)shading/light/rigs.h;$(NativeSources)shading/light/sources.h" Namespace="Rasm.Imaging.Analysis" />
         <RecordHeader Include="$(NativeSources)effects/exposure.h;$(NativeSources)effects/particles/populations.h;$(NativeSources)effects/particles/sprites.h;$(NativeSources)shading/fields/control.h;$(NativeSources)shading/fields/field.h;$(NativeSources)shading/fields/noise.h;$(NativeSources)shading/fields/section.h;$(NativeSources)shading/fields/strokes.h" Namespace="Rasm.Imaging.Patterns" />
         <RecordHeader Include="$(NativeSources)effects/ground/cover.h;$(NativeSources)effects/ground/weather.h;$(NativeSources)effects/particles/splats.h;$(NativeSources)effects/sky/air.h;$(NativeSources)effects/sky/aurora.h;$(NativeSources)effects/sky/clouds.h;$(NativeSources)effects/sky/lightning.h;$(NativeSources)effects/sky/stars.h;$(NativeSources)effects/water/caustics.h;$(NativeSources)effects/water/drops.h;$(NativeSources)effects/water/precipitation.h;$(NativeSources)effects/water/surface.h;$(NativeSources)imaging/patterns/density.h;$(NativeSources)shading/climate.h;$(NativeSources)shading/fields/paths.h;$(NativeSources)shading/weather.h" Namespace="Rasm.Imaging.Skies" />
@@ -58,10 +59,14 @@
         <RecordName Include="Rasm.Imaging.Cameras.LampEmitter" Declaration="shading_lamp" />
         <RecordName Include="Rasm.Imaging.Cameras.SampledSpectrum" Declaration="shading_spectrum_table" />
         <RecordName Include="Rasm.Imaging.Color.Grading.GradingStyle" Declaration="imaging_grading_settings" />
+        <RecordName Include="Rasm.Imaging.Patterns.Relaxation" Declaration="effect_population_relaxation" />
         <RecordName Include="Rasm.Imaging.Print.PrintInk" Declaration="imaging_ink" />
+        <RecordName Include="Rasm.Imaging.Reconstruction.ObjectMotion" Declaration="reconstruction_object_motion" />
         <RecordName Include="Rasm.Imaging.Skies.DropsStroke" Declaration="effect_drops_stroke" />
         <RecordName Include="Rasm.Imaging.Video.CodedVideo" Declaration="imaging_codec_stream" />
         <RecordName Include="Rasm.Imaging.Video.DisplayView" Declaration="imaging_display_viewing" />
+        <RecordName Include="Rasm.Imaging.Warping.EdgeCurl" Declaration="imaging_warp_edges" />
+        <RecordName Include="Rasm.Imaging.Warping.LiquifyStroke" Declaration="imaging_warp_stroke" />
         <RecordEnumeration Include="Rasm.Imaging.Color.Grading.GradingStyleCode" Declaration="imaging_grading_style" />
         <RecordEnumeration Include="Rasm.Imaging.Painting.HatchRelief" Declaration="imaging_hatch_relief" />
         <RecordEnumeration Include="Rasm.Imaging.Painting.PaintMap" Declaration="imaging_paint_map" />

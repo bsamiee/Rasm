@@ -51,6 +51,7 @@
         }
     },
     "imaging_film_event": { "reel_end": { "title": "End of a reel", "source": "Estimated", "span": { "count": 48, "fade": 24.0 }, "lift": 5.0 } },
+    "imaging_film_point": { "even": { "source": "The width and pressure of the mark itself", "width": 1.0, "pressure": 1.0 } },
     "imaging_film_marks": {
         "dust": {
             "source": "Number, size and density fitted to a 16 mm black and white print of Steamboat Willie, 1928, steamboat-willie-16mm-film-scan-4k-lossless on archive.org, Public Domain Mark 1.0, 24 frames at 3.73 um a pixel. It shows 15 dark specks on a square centimeter above 17 um and a density of 0.22, and the look is solved for those. Outline, height and shadow estimated",

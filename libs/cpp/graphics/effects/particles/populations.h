@@ -90,10 +90,10 @@ typedef enum __attribute__((enum_extensibility(open))) effect_population_role : 
     effect_population_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
 } effect_population_role;
 
-typedef struct SUBJECT(motion) effect_population_relaxation {
-    uint32_t seed;
-    uint32_t rounds PARAMETER(parameter_unit_one, 0, 1024, "Times every site is pushed. 0 leaves them as they are drawn") USUAL(0, 64);
-    float reach PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Distance over which sites push each other apart");
+typedef struct MEANING("Rounds in which the elements of a repeating tile push each other apart") SUBJECT(motion) effect_population_relaxation {
+    uint32_t seed SUPPLIED("Seed of the scatter that uses the tile");
+    uint32_t rounds PARAMETER(parameter_unit_one, 0, 1024, "Times every site is pushed. 0 leaves them as they are drawn") USUAL(0, 256);
+    float reach PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Distance over which sites push each other apart") USUAL(0.1F, 2.0F);
     float step PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a site moves in one round");
 } effect_population_relaxation;
 

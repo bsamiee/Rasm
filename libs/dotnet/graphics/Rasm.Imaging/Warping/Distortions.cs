@@ -143,22 +143,12 @@ public sealed record RippleWarp : IEffect<RippleWarp> {
     }
 }
 
-public sealed record WarpPole(
-    [property: Description("Short sides it draws the picture in at its core, below 0 away")][property: Usual(-0.2d, 0.2d)] float Strength = 0f,
-    [property: Description("Short sides it turns the picture around itself at its core")][property: Usual(-0.2d, 0.2d)] float Circulation = 0f) {
-    [Description("Place as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
-    [Description("Power of distance by which both fall, 1 as around a line and 2 as around a charge")][Range(0f, 4f), Usual(0.5d, 3d)] public float Exponent { get; init; } = 1f;
-    [Description("Radius within which both level off")]
-    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true), Usual(0.02d, 0.3d)]
-    public ShortSideLength Core { get; init; } = ShortSideLength.Create(0.1f);
-}
-
 public sealed record PoleWarp : IEffect<PoleWarp> {
     [Description("Places that draw the picture in, push it away or turn it around them, all at once")] public Seq<WarpPole> Poles { get; init; }
     public Sampler Sampler { get; init; } = Sampler.Default;
 
-    public static PoleWarp Default { get; } = new() { Poles = [new(0.05f) { Center = new(0.32f, 0.5f) }, new(-0.05f) { Center = new(0.68f, 0.5f) }] };
-    public static PoleWarp Whirlpools { get; } = new() { Poles = [new(Circulation: 0.09f) { Center = new(0.32f, 0.44f) }, new(Circulation: -0.09f) { Center = new(0.68f, 0.56f) }] };
+    public static PoleWarp Default { get; } = new() { Poles = [new() { Strength = 0.05f, Center = new(0.32f, 0.5f) }, new() { Strength = -0.05f, Center = new(0.68f, 0.5f) }] };
+    public static PoleWarp Whirlpools { get; } = new() { Poles = [new() { Circulation = 0.09f, Center = new(0.32f, 0.44f) }, new() { Circulation = -0.09f, Center = new(0.68f, 0.56f) }] };
 
     public bool Idle => Poles.ForAll(static pole => pole is { Strength: 0f, Circulation: 0f });
 
@@ -226,13 +216,8 @@ public sealed record Turbulence(int Seed = 0) : IEffect<Turbulence> {
         => new Warp(new WarpMap.Drawn(this, context.Seeded(Seed), Noise.Animated ? Clock.At(context).Held.TotalSeconds : 0d)) { Sampler = Sampler }.In(context);
 }
 
-public sealed record EdgeCurl(
-    [property: Description("Share of the height each edge takes")][property: Range(0f, 0.5f, MinimumIsExclusive = true)] float Band = 0.18f,
-    [property: Description("Short sides both edges roll toward the middle")][property: Range(-10f, 10f), Usual(-0.1d, 0.2d)] float Curl = 0.05f,
-    [property: Description("Share by which the edges narrow")][property: Range(-1f, 1f), Usual(-0.2d, 0.2d)] float Pinch = 0.015f) : IEffect<EdgeCurl> {
+public sealed partial record EdgeCurl : IEffect<EdgeCurl> {
     public Sampler Sampler { get; init; } = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp);
-
-    public static EdgeCurl Default { get; } = new();
 
     public bool Idle => Curl is 0f && Pinch is 0f;
 
@@ -243,17 +228,7 @@ public sealed record EdgeCurl(
     private Warp Moving(EffectContext context) => new Warp(new WarpMap.Drawn(this)) { Sampler = Sampler }.In(context);
 }
 
-public sealed record LiquifyStroke(
-    [property: Description("Doublings by which the middle shrinks above 0 and grows below")][property: Range(-16f, 16f)] float Pressure = 0f,
-    [property: Description("How early the brush softens toward its rim, 0 for a hard one")][property: Range(0f, 100f)] float Falloff = 2f) {
-    [Description("Middle of the way the brush went, as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
-    [Description("Way the brush moved while it pressed, in short sides")][Usual(-0.5d, 0.5d)] public Vector2 Travel { get; init; }
-    public ShortSideLength Radius { get; init; } = ShortSideLength.Create(0.2f);
-    [Description("Angle the middle turns")] public Angle Turn { get; init; } = Angle.Zero;
-    [Description("Share of the strokes before it that the brush takes back")][Range(0f, 1f)] public float Restored { get; init; }
-    [Description("Share by which what it touches stands still under the strokes after it, below 0 to let it go again")][Range(-1f, 1f)] public float Frozen { get; init; }
-    [Description("Share of its way over which it leaves the picture in place. 0 pushes, 1 turns, grows, restores or freezes along a way")][Range(0f, 1f)] public float Resting { get; init; }
-
+public sealed partial record LiquifyStroke {
     internal bool Idle => (float)Radius is 0f || (this is { Pressure: 0f, Travel: { X: 0f, Y: 0f }, Restored: 0f, Frozen: 0f } && Turn == Angle.Zero);
 }
 

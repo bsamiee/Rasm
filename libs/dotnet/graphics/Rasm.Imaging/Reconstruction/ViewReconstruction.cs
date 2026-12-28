@@ -63,13 +63,9 @@ public sealed record Accumulation {
     public float Settled { get; init; } = 32f;
 }
 
-[Description("Things that move together, by the numbers a picture of identifiers gives them")]
-public sealed record ObjectMotion(
-    [property: Description("First of the numbers that move together")] uint First,
-    [property: Description("How many numbers from the first move together")] uint Count,
-    [property: Description("Takes a point of the object to where it stood in the frame before, its translation in the last row")] Matrix4x4 PreviousFromCurrent) {
-    [Description("Share of its history the object gives up")]
-    [Range(0f, 1f)] public float Reactivity { get; init; }
+public sealed partial record ObjectMotion {
+    [Description("Takes a point of the object to where it stood in the frame before, its translation in the last row")]
+    public Matrix4x4 PreviousFromCurrent { get; init; } = Matrix4x4.Identity;
 }
 
 [Description("Motion found from depth and the cameras of two frames, equal for a view at rest")]

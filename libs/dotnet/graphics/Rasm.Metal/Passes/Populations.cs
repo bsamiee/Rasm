@@ -147,9 +147,7 @@ public static class Populations {
 
     [Description("Places of a tile that repeats, pushed apart round by round")]
     internal static PlannedOperation Stated(ScatterSites sites)
-        => PlannedOperation.Of(nameof(Planners.effect_population_sites_plan), new effect_population_relaxation {
-            seed = sites.Seed, rounds = unchecked((uint)sites.Relaxation.Rounds), reach = sites.Relaxation.Reach, step = sites.Relaxation.Step,
-        }, effect_population_sites_role.sites);
+        => PlannedOperation.Of(nameof(Planners.effect_population_sites_plan), sites.Relaxation.Parameters(sites.Seed), effect_population_sites_role.sites);
 
     [Description("Elements a population stands for. Their number is found first, for a buffer of exact room, and the places it was found by serve the elements too")]
     private static IO<ReadOnlyMemory<PopulationElement>> Emitted(MetalRenderer renderer, effect_population_emission emission) {

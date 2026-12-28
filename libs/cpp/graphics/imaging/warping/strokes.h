@@ -28,8 +28,8 @@ struct Warp_brushed {
 #endif
 
 typedef struct SUBJECT(form) imaging_warp_stroke {
-    packed_float2 center MEANING("Middle of the way the brush went, as shares of the width and height");
-    packed_float2 travel MEANING("Way the brush went while it pressed, in short sides");
+    packed_float2 center PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Middle of the way the brush went, as a share of the picture") USUAL(0.0F, 1.0F);
+    packed_float2 travel PARAMETER(parameter_unit_short_side, -INFINITY, INFINITY, "Way the brush moved while it pressed, in short sides") USUAL(-0.5F, 0.5F);
     float radius PARAMETER(parameter_unit_short_side, 0.0F, 100.0F, "Radius of the brush in short sides") USUAL(0.01F, 0.5F);
     float pressure PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Doublings by which the middle shrinks above 0 and grows below") USUAL(-1.0F, 1.0F);
     float turn PARAMETER(parameter_unit_radian, -1000.0F, 1000.0F, "Turn of the middle");

@@ -246,9 +246,7 @@ internal static unsafe class AccumulatedPicture {
         };
 
     private static KernelRows Rows(Seq<ObjectMotion> objects)
-        => KernelRows.Of<reconstruction_object_motion>([.. objects.OrderBy(static moved => moved.First).Select(static moved => new reconstruction_object_motion {
-            previous_from_current = moved.PreviousFromCurrent, first = moved.First, count = moved.Count, reactivity = moved.Reactivity,
-        })]);
+        => KernelRows.Of<reconstruction_object_motion>([.. objects.OrderBy(static moved => moved.First).Select(static moved => moved.Parameters(moved.PreviousFromCurrent))]);
 
     // --- [SETTINGS]
 
