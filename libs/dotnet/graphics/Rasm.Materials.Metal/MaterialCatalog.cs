@@ -47,11 +47,13 @@ public sealed unsafe class MaterialCatalog : IDisposable {
     }
 
     [Description("Ranks them for what a person asks. Looks a caller has measured stand in for those the listing leaves out")]
-    public Fin<Seq<MaterialMatch>> Find(MaterialSearch search, Func<MaterialCandidate, Option<Appearance>>? measured = null)
+    public Fin<Seq<MaterialMatch>> Find(
+        MaterialSearch search, Func<MaterialCandidate, Option<Appearance>>? measured = null,
+        [Description("Those a person can be shown, as bodies alone, all of them where nothing says")] Func<MaterialCandidate, bool>? among = null)
         => search.Rank(measured switch {
             null => Materials,
             var known => Materials.Map(material => material with { Appearance = known(material) || material.Appearance }).Strict(),
-        }, Answers);
+        }, Answers, among);
 
     // --- [WORDS]
 

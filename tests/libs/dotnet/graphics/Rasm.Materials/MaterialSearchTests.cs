@@ -74,6 +74,18 @@ public sealed class MaterialSearchTests {
     }
 
     [Fact]
+    public void AFinishThatIsNotOfferedLeavesTheClosestBodyInTheList() {
+        Seq<MaterialCandidate> materials = [Wall("oak", None), Wall("lacquer", None)];
+        Func<string, Fin<MaterialAnswers>> words = Words(materials.Count,
+            ("oak", [0], MaterialFact.Name), ("lacquer", [1], MaterialFact.Name), ("gloss", [1], MaterialFact.Control));
+        MaterialSearch search = new() { Words = "oak lacquer gloss" };
+
+        Assert.Equal(["lacquer"], search.Rank(materials, words).ThrowIfFail().Map(static match => match.Material.Title));
+        Assert.Equal([("oak", "lacquer gloss")], search.Rank(materials, words, static material => material.Title is "oak").ThrowIfFail()
+            .Map(static match => (match.Material.Title, string.Join(' ', match.Missed))));
+    }
+
+    [Fact]
     public void AMaterialNobodyHasMeasuredFollowsThoseAPhotoCanBeComparedWith() {
         Seq<MaterialCandidate> walls = [Wall("unknown", None), Wall("far", s_blue), Wall("near", Ochre(0d))];
 

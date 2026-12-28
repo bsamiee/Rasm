@@ -113,10 +113,12 @@ public sealed record MaterialSearch {
 
     [Description("Materials that answer the most of what narrows the list, best first. One whose look is not known yet stays, with what its words are worth")]
     public Fin<Seq<MaterialMatch>> Rank(
-        Seq<MaterialCandidate> materials, [Description("What words find in the list, one answer for each run between white space")] Func<string, Fin<MaterialAnswers>> answered) {
+        Seq<MaterialCandidate> materials, [Description("What words find in the list, one answer for each run between white space")] Func<string, Fin<MaterialAnswers>> answered,
+        [Description("Those a person can be shown, the whole list where nothing says. One left out keeps none of the others from being the closest")] Func<MaterialCandidate, bool>? among = null) {
         Seq<string> words = toSeq(Words.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Strict();
-        Seq<(int Index, Appearance Look)> seen = materials.Map(static (material, index) => (Index: index, material.Appearance))
-            .Choose(static row => row.Appearance.Map(look => (row.Index, Look: look))).Strict();
+        Seq<(int Index, MaterialCandidate Material)> offered = materials.Map(static (material, index) => (Index: index, Material: material))
+            .Filter(row => among is null || among(row.Material)).Strict();
+        Seq<(int Index, Appearance Look)> seen = offered.Choose(static row => row.Material.Appearance.Map(look => (row.Index, Look: look))).Strict();
         HashMap<int, HashMap<int, MaterialAnswer>> colors = toHashMap(Runs(words).Bind(run => {
             HashMap<int, MaterialAnswer> near = Near(run.Color, seen);
             return toSeq(Range(run.First, run.Count)).Map(word => (word, near));
@@ -124,18 +126,18 @@ public sealed record MaterialSearch {
         Seq<int> spoken = toSeq(Range(0, words.Count)).Filter(word => !colors.ContainsKey(word)).Strict();
         return from laid in answered(string.Join(' ', words))
                from bare in colors.IsEmpty ? laid : answered(string.Join(' ', spoken.Map(word => words[word])))
-               select Joined(materials, words, colors, laid, bare with { Places = toHashMap(spoken.Map(static (word, place) => (word, place))) },
+               select Joined(offered, words, colors, laid, bare with { Places = toHashMap(spoken.Map(static (word, place) => (word, place))) },
                    Look.Map(look => toHashMap(Likeness.Rank(look, seen, static row => row.Look).Map(static row => (row.Item.Index, row.Difference)))).IfNone([]));
     }
 
     private Seq<MaterialMatch> Joined(
-        Seq<MaterialCandidate> materials, Seq<string> words, HashMap<int, HashMap<int, MaterialAnswer>> colors, MaterialAnswers laid, MaterialAnswers bare,
+        Seq<(int Index, MaterialCandidate Material)> offered, Seq<string> words, HashMap<int, HashMap<int, MaterialAnswer>> colors, MaterialAnswers laid, MaterialAnswers bare,
         HashMap<int, AppearanceDifference> likeness) {
-        double whole = double.Log(1d + materials.Count);
-        Seq<(MaterialCandidate Material, int Index, Reading Bare, Reading Laid)> rows = materials.Map((material, index) => (
-            Material: material, Index: index,
-            Bare: new Reading(bare.Design(index), words.Map((_, word) => Seen(index, word)).Strict()),
-            Laid: new Reading(laid.Design(index), words.Map((_, word) => laid.Answer(index, word)).Strict()))).Strict();
+        double whole = double.Log(1d + offered.Count);
+        Seq<(MaterialCandidate Material, int Index, Reading Bare, Reading Laid)> rows = offered.Map(row => (
+            row.Material, row.Index,
+            Bare: new Reading(bare.Design(row.Index), words.Map((_, word) => Seen(row.Index, word)).Strict()),
+            Laid: new Reading(laid.Design(row.Index), words.Map((_, word) => laid.Answer(row.Index, word)).Strict()))).Strict();
         Seq<int> reach = words.Map((_, word) => rows.Filter(row => row.Bare.Words[word].IsSome || row.Laid.Words[word].IsSome).Count).Strict();
         Seq<double> weights = words.Map((_, word) => (reach[word], colors.ContainsKey(word)) switch { (0, _) => 0d, (_, true) => whole, _ => laid.Weights[word] }).Strict();
         double total = weights.Sum(static weight => weight) + (Look.IsSome ? whole : 0d);
