@@ -527,15 +527,15 @@ struct Cellular {
     template <typename T, typename Step, typename Bound>
     [[gnu::always_inline]] auto searched(const metal::vec<float, L> around, const T start, const Step step, const Bound bound) const -> T {
         const metal::vec<int, L> middle = metal::vec<int, L>(metal::floor(around));
-        const T inner = neighborhood<Rank>(start, [&](const T held, const metal::vec<int, L> offset) { return step(held, middle + offset); });
+        const T inner = neighborhood<Rank>(start, [&](const T& held, const metal::vec<int, L> offset) __attribute__((always_inline)) { return step(held, middle + offset); });
         const auto rows = Rows::about(around, bound(inner), cells.jitter);
-        const auto wider = [&] {
+        const auto wider = [&]() __attribute__((always_inline)) {
             return fold_groups(
                 Steps<row_limit*(widest + 1U)>(),
                 rows.count(),
                 inner,
                 [&](const uint index) { return rows[index]; },
-                [&](const Row row, const uint item, const T held) {
+                [&](const Row row, const uint item, const T& held) __attribute__((always_inline)) {
                     const auto offset = lanes_of<L, int>([&](const int axis) { return row.corner[axis] + (axis == Tail ? int(item) : 0); });
                     return metal::all(metal::abs(offset - middle) <= 1) ? held : step(held, offset);
                 });
@@ -850,7 +850,7 @@ struct Voronoi_section {
     metal::array<Site, capacity> sites;
     uint count;
 
-    auto added(const float3 from, const uint draw) const -> Voronoi_section {
+    [[gnu::always_inline]] auto added(const float3 from, const uint draw) const -> Voronoi_section {
         Voronoi_section next = *this;
         next.sites[count] = {packed_float3(from), draw};
         next.count = count + 1U;
@@ -986,8 +986,8 @@ static inline auto integrate_cells(const Cellular<Euclidean_norm, Place<3, 2, tr
         constexpr float reach = float(Euclidean_norm::window(3));
         const Dual<2> scale = radius + diameter.value > reach ? (reach - cells.lifted(cells.away(cells.first)).without_unresolved_variance()) / diameter : Dual<2>(1.0F);
         const auto steps = at.footprint();
-        const auto nearby = [&](const Voronoi_section& held, const int3 offset) {
-            const auto found = [&] {
+        const auto nearby = [&](const Voronoi_section& held, const int3 offset) __attribute__((always_inline)) {
+            const auto found = [&]() __attribute__((always_inline)) {
                 const auto site = metal::all(offset == cells.other.offset) ? cells.other : cells.site(offset);
                 const float3 toward = site.from - cells.first.from;
                 const float2 extent = metal::abs(toward * steps);

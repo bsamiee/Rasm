@@ -282,19 +282,19 @@ template <int L, uint Visits = boolean_visits, typename State, typename Paint, t
         const Boolean_level sieve{share * number.share, size, drawn ? seen : 0.0F, radius, spread, crossing, share * law.kept * number.variance};
         return Opened{sieve, points, metal::saturate(safe_div(count, float(points.slots))), drawn ? points.count() + 1U : 1U, below, above.left - (drawn ? most : 2U)};
     };
-    const auto visited = [&](const Opened& open, const uint index, const Laid laid) {
-        const auto placed = [&] {
+    const auto visited = [&](const Opened& open, const uint index, const Laid& laid) __attribute__((always_inline)) {
+        const auto placed = [&]() __attribute__((always_inline)) {
             const Poisson_point<L> found = open.points(index, [&](const metal::vec<int, L> cell, const float4 draw) {
                 const float odd = float(cell[L - 1] & 1);
                 return lanes_of<L, float>([&](const int axis) { return law.staggered ? 0.5F + law.scatter * (draw[axis] - 0.5F) + odd * aside[axis] : draw[axis]; });
             });
             const float distance = metal::length_squared(metal::max(metal::abs(found.apart) - margin, 0.0F));
             const float reach = 0.5F * open.sieve.size * widened;
-            const auto reached = [&] {
+            const auto reached = [&]() __attribute__((always_inline)) {
                 const float4 own = unit_draws(pcg(found.words));
                 const float radius = 0.5F * open.sieve.size * sizes(found.draw.w);
                 const float edge = radius * widened;
-                const auto painted = [&] {
+                const auto painted = [&]() __attribute__((always_inline)) {
                     const float inverse = 1.0F / radius;
                     const auto apart = axes * found.apart;
                     const auto local = Dual_vector<L, 2>::made([&](const int axis) { return Dual<2>(apart[axis] * inverse, float2(steps[0][axis], steps[1][axis]) * inverse); });
