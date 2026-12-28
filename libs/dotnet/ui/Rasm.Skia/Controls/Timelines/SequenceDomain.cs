@@ -247,8 +247,8 @@ public sealed record SequenceCoordinates<T> where T : notnull {
         => ends.Focused(held => ClipBetween(held.Start, held.End).Map(static clip => clip.Span),
             (held, span) => (Seek(held.Start, span.From), Seek(held.End, span.To)));
 
-    public Lens<TItem, Cue> Points<TItem>(Lens<TItem, T> value, Option<StyleRole> role = default)
-        => Lens<TItem, Cue>.New(item => PointAt(value.Get(item), role), cue => item => cue switch {
+    public Lens<TItem, Cue> Points<TItem>(Lens<TItem, T> value, Option<Func<TItem, StyleRole>> role = default)
+        => Lens<TItem, Cue>.New(item => PointAt(value.Get(item), role.Map(read => read(item))), cue => item => cue switch {
             Cue.Point point => value.Set(Seek(value.Get(item), point.At), item),
             Cue.Clip => item,
         });
