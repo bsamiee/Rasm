@@ -427,6 +427,10 @@ template <typename Stage>
         .spread_slope = reach > 0.0F ? held.shape(reach).slope : base.slope,
         .slope_covariance = directional(base.slope_covariance),
         .coat_slope_covariance = directional(coat.slope_covariance),
+        .recess = held.recess.value,
+        .recess_extent = held.recess_extent,
+        .constituent_cleavage = held.constituent_cleavage.value,
+        .leveled = held.leveled.value,
     };
 }
 

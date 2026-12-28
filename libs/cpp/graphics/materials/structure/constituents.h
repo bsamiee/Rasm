@@ -243,6 +243,7 @@ template <typename Below>
         &metal_surface_properties::subsurface_radius,
         &metal_surface_properties::ior,
         &metal_surface_properties::dispersion,
+        &metal_surface_properties::metamerism,
         &metal_surface_properties::thickness>(host,
         float4(float3(body.color), 1.0F),
         float4(float3(body.color), metalness),
@@ -253,6 +254,7 @@ template <typename Below>
         float4(float3(body.free_path), asymmetry),
         body.ior,
         dispersion,
+        float4(0.0F),
         thickness);
 }
 
@@ -273,8 +275,11 @@ static inline auto tinted(const float3 color, const float3 tint) -> float3 {
 }
 
 [[gnu::always_inline]] static inline auto beneath(const metal_surface_properties host, const float3 color) -> metal_surface_properties {
-    return with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::transmission, &metal_surface_properties::subsurface>(
-        host, float4(color, 1.0F), float4(host.conductor.rgb, 0.0F), float4(host.transmission.rgb, 0.0F), float4(host.subsurface.rgb, 0.0F));
+    return with<&metal_surface_properties::base,
+        &metal_surface_properties::conductor,
+        &metal_surface_properties::transmission,
+        &metal_surface_properties::subsurface,
+        &metal_surface_properties::metamerism>(host, float4(color, 1.0F), float4(host.conductor.rgb, 0.0F), float4(host.transmission.rgb, 0.0F), float4(host.subsurface.rgb, 0.0F), float4(0.0F));
 }
 
 [[gnu::always_inline]] static inline auto overlaid(const metal_surface_properties bed, const float3 passed, const float index, const float roughness, const float depth) -> metal_surface_properties {

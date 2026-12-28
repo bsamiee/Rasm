@@ -45,6 +45,12 @@ inline auto material_reading::operator()(const Field_site, const Read read) cons
         return held.moisture.field();
     case material_property_hardness:
         return held.hardness;
+    case material_property_recess:
+        return held.recess;
+    case material_property_leveled:
+        return held.leveled.field();
+    case material_property_constituent_cleavage:
+        return held.constituent_cleavage;
     case material_property_constituent_edge:
         return held.constituent_edge;
     case material_property_joint_width:

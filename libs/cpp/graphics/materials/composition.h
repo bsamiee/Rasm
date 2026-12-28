@@ -78,6 +78,7 @@ static inline auto surface_lanes(const uint property) -> uint {
     case material_property_emission:
     case material_property_haze:
     case material_property_fluorescence:
+    case material_property_metamerism:
         return 4U;
     case material_property_edge_tint:
     case material_property_scattering:
@@ -146,6 +147,7 @@ static inline auto surface_lanes(const uint property) -> uint {
         &Surface_state::age,
         &Surface_state::edge,
         &Surface_state::gap,
+        &Surface_state::leveled,
         &Surface_state::element,
         &Surface_state::constituent,
         &Surface_state::lot,
@@ -154,7 +156,7 @@ static inline auto surface_lanes(const uint property) -> uint {
         named == uint(material_property_conductor) ? banded() : held.conductor,
         height,
         relief ? filmed() : field(material_property_coat_height, held.coat, second.coat + (counted ? Dual<2>() : lift)),
-        relief && replaces ? mix(held.recess, second.recess, share) : held.recess,
+        relief && replaces ? mix(held.recess, second.recess, share) : field(material_property_recess, held.recess, second.recess),
         relief && replaces && share.value > 0.5F ? second.recess_extent : held.recess_extent,
         named == uint(material_property_displacement) ? moved() : held.displacement,
         field(material_property_pores, held.pores, second.pores),
@@ -169,6 +171,7 @@ static inline auto surface_lanes(const uint property) -> uint {
         taken(material_property_age, held.age, second.age),
         taken(material_property_edge_distance, held.edge, second.edge),
         taken(material_property_joint_width, held.gap, second.gap),
+        field(material_property_leveled, held.leveled.field(), second.leveled.field()),
         taken(material_property_element, held.element, second.element),
         taken(material_property_constituent, held.constituent, second.constituent),
         taken(material_property_lot, held.lot, second.lot),
