@@ -1,7 +1,7 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name              = "rasm-nodes"
+name              = "rasm-blender-nodes"
 version           = "0.1.0"
 description       = "Node expressions, interfaces, tree editing, graph reconciliation and Geometry Nodes"
 classifiers       = ["Private :: Do Not Upload"]
@@ -14,8 +14,8 @@ dependencies = [
     "msgspec>=0.23.0",
     "numpy",
     "opencolorio",
-    "rasm-datablocks",
-    "rasm-image-data",
+    "rasm-blender-datablocks",
+    "rasm-blender-image-data",
     "rasm-records",
 ]
 
@@ -26,7 +26,7 @@ requires      = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]
-dev-mode-dirs              = ["../../../../../.config/python/rasm-nodes"]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-blender-nodes"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/nodes" }
