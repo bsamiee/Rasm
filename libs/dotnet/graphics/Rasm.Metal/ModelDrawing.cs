@@ -70,7 +70,7 @@ public static class ModelDrawing {
                 let view = model.Seen(camera)
                 from found in topology.Total is (0u, 0u, _) ? IO.pure(new DrawnLines(default, default, default, default))
                     : Found(renderer, room => Run(view, rows, topology.Rows, Settings(model, camera, lines, topology.Total, room), lines, levels, room), LineRoom.Of(topology.Total.Edges))
-                select Shown(found, lines, camera)).Bracket();
+                select (VectorDrawing)Shown(found, lines, camera)).Bracket();
     }
 
     // --- [FINDING]
@@ -157,7 +157,7 @@ public static class ModelDrawing {
     // --- [DRAWING]
 
     [Description("Hidden lines lie under the others and the first pen on top")]
-    private static VectorDrawing Shown(DrawnLines found, ModelLines lines, Camera camera) {
+    private static VectorDrawing.Group Shown(DrawnLines found, ModelLines lines, Camera camera) {
         (Func<Vector3, Complex> at, UnitsNet.Length unit) = Sheet(camera);
         ILookup<uint, vector_ribbon> strokes = MemoryMarshal.ToEnumerable(found.Ribbons).Take((int)found.Counts.drawn).ToLookup(static ribbon => ribbon.stroke);
         Seq<(Func<ModelPen, Option<VectorStroke>> Stroke, int Row)> sights = [(static pen => pen.Hidden, 1), (static pen => pen.Within, 2), (static pen => pen.Visible, 0)];
