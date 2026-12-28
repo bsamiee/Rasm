@@ -86,7 +86,8 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
     };
     const pending = (rows: ReturnType<typeof find>) => {
         const states = read(rows);
-        return Record.filter(rows, (_, key) => words !== undefined || restored[key] !== states[key]);
+        const requests = Record.map(rows, ({ subject, inputs }, key) => ({ subject: { ...subject, changed: restored[key] !== states[key] }, inputs }));
+        return Record.filter(requests, ({ subject }) => words !== undefined || subject.changed);
     };
     const stale = pending(find(own));
     const rows = Record.isEmptyRecord(stale) || words !== undefined ? stale : pending(find([...own, ...planned]));
@@ -103,9 +104,9 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
           )
         : Effect.void;
     yield* Effect.forEach(
-        Record.values(Array.groupBy(Record.values(rows).map(Struct.get('subject')), ({ project, configuration = '' }) => Formatter.formatJson([configuration, SOLUTIONS.has(posix.extname(project)) ? project : '']))),
+        Record.values(Array.groupBy(Record.values(rows).map(Struct.get('subject')), ({ project, configuration = '', changed }) => Formatter.formatJson([configuration, SOLUTIONS.has(posix.extname(project)) ? project : '', changed]))),
         Effect.fnUntraced(function* (group) {
-            const [{ project, configuration }] = group;
+            const [{ project, configuration, changed }] = group;
             const files = Array.map(group, (subject) => resolve(root, subject.project));
             const subject =
                 files.length === 1
@@ -116,7 +117,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
                               files.map((path) => ({ path, buildConfiguration: UndefinedOr.map(configuration, (name) => ({ configuration: name })) })),
                           ),
                       );
-            yield* runProcess(['dotnet', 'restore', subject, ...(configuration === undefined ? [] : [`-p:Configuration=${configuration}`]), ...(words ?? [])], {
+            yield* runProcess(['dotnet', 'restore', subject, ...(changed ? ['--force'] : []), ...(configuration === undefined ? [] : [`-p:Configuration=${configuration}`]), ...(words ?? [])], {
                 cwd: resolve(root, SOLUTIONS.has(posix.extname(project)) ? posix.dirname(project) : '.'),
                 env: MsbuildAnalyzer.environment,
                 stdout: 'inherit',
