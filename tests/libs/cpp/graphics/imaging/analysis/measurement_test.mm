@@ -226,20 +226,30 @@ TEST_CASE("A band between two shares keeps the pixels from the one rank to the o
     const Imaging_measured row{
         .measures = colors, .alpha = metal_pixel_alpha_straight, .light = even_light, .region = whole(width, height), .center = {}, .band = measured_band_ranks, .low_rank = 0, .high_rank = 1
     };
-    const imaging_measurement measurement{.rows = &row, .row_count = 1, .shares = shares.data(), .share_count = shares.size(), .followed = nullptr};
+    const auto measurement = [&](std::uint32_t single) {
+        return imaging_measurement{.rows = &row, .row_count = 1, .shares = shares.data(), .share_count = shares.size(), .followed = nullptr, .single = single};
+    };
     @autoreleasepool {
         const test::metal::Operation_stage stage{width, height};
         const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) {
             const float held = light(x, y);
             return std::array{held, held, held, 1.0F};
         });
-        const auto table = stage.picture(
-            imaging_measurement_plan, measurement, imaging_measurement_role_readings, {{.role = imaging_measurement_role_picture, .object = picture}}, {.width = measured_columns, .height = 1U});
+        const auto read = [&](std::uint32_t single) {
+            return stage.picture(imaging_measurement_plan,
+                measurement(single),
+                imaging_measurement_role_readings,
+                {{.role = imaging_measurement_role_picture, .object = picture}},
+                {.width = single != 0U ? 1U : std::uint32_t{measured_columns}, .height = 1U});
+        };
+        const auto table = read(0U);
         const auto rank = [](float share) static { return std::ceil(double{share} * width * height); };
         const auto level = [&](float share) { return rank(share) / 1024.0; };
         CHECK_THAT(table[measured_column_least][3], Catch::Matchers::WithinRel(level(shares[0]), 1e-6));
         CHECK_THAT(table[measured_column_greatest][3], Catch::Matchers::WithinRel(level(shares[1]), 1e-6));
         CHECK(double{table[measured_column_amount][1]} == rank(shares[1]) - rank(shares[0]) + 1);
+        const auto& mean = table[measured_column_mean];
+        CHECK(read(1U).front() == std::array{mean[0], mean[1], mean[2], table[measured_column_amount][0]});
     }
 }
 
