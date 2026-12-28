@@ -6,6 +6,7 @@ using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -121,7 +122,7 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
             select unit).OnMainThread;
 
     public IO<Seq<(TextFields.InstanceAttributeField Attribute, Option<TitleField> Field)>> Fields(InstanceDefinition block)
-        => from attributes in IO.lift(() => toSeq(TextFields.GetInstanceAttributeFields(block)))
+        => from attributes in block.AttributeFields
            let keyed = toHashMap<EqStringOrdinalIgnoreCase, string, TitleField>(toSeq(Sources.AsIterable()).Choose(static entry => entry.Value.Key.Map(key => (key, entry.Key))))
            select attributes.Map(attribute => (Attribute: attribute, Field: keyed.Find(attribute.Key))).Strict();
 
