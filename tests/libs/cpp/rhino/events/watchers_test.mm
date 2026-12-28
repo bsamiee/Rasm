@@ -106,7 +106,7 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
     const auto first = serial_of(original);
     const auto* const middle = document()->ReplaceObject(CRhinoObjRef{original}, ON_3dPoint{2.0, 3.0, 5.0});
     const auto second = serial_of(middle);
-    REQUIRE(rhino_release(library.ownership.get(), handle) == rhino_status_done);
+    REQUIRE(rhino_session_release(library.ownership.get(), handle) == rhino_status_done);
     CHECK(subscribe(library, late, replaced).generation != 0U);
     const auto third = serial_of(document()->ReplaceObject(CRhinoObjRef{middle}, ON_3dPoint{7.0, 11.0, 13.0}));
     const auto watcher = rhino::events::Watchers::application();
@@ -253,7 +253,7 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
                          .transform([&](std::span<int> ballot) {
                              offered.append_range(ballot);
                              std::ranges::replace(ballot, veto, -1);
-                             return withdraw ? rhino_release(withdraw->session, withdraw->handle) : rhino_status_done;
+                             return withdraw ? rhino_session_release(withdraw->session, withdraw->handle) : rhino_status_done;
                          })
                          .value_or(rhino_status_invalid);
             during = releases;

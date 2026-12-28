@@ -174,7 +174,7 @@ inline auto with_registered_list(benchmark::State& state, const Display_list& fi
             verify(state, rhino_status_done, registered.error_or(rhino_status_done));
             const auto released = registered.transform([&](const test::Display_list_registration& registration) {
                 const auto handle = registration.handle();
-                const auto release = [owner = session.get(), handle] noexcept { return rhino_release(owner, handle); };
+                const auto release = [owner = session.get(), handle] noexcept { return rhino_session_release(owner, handle); };
                 const auto retire = boost::scope::make_scope_fail(release);
                 std::invoke(std::move(work), *session, handle);
                 return release() == rhino_status_done && registration.await_release() == 1U;

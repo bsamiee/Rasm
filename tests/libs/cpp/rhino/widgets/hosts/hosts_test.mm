@@ -37,7 +37,7 @@ TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "A refused attachment publ
         const test::Library_session other;
         const auto foreign = register_list(other);
         expect_refusal(foreign.handle(), overlay, rhino_status_mismatched);
-        CHECK(rhino_release(other.ownership.get(), foreign.handle()) == rhino_status_done);
+        CHECK(rhino_session_release(other.ownership.get(), foreign.handle()) == rhino_status_done);
     }
     SECTION("A positive widget association count requires rows") {
         const rhino_host widget{
@@ -48,6 +48,6 @@ TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "A refused attachment publ
         expect_refusal(list.handle(), widget, rhino_status_invalid);
     }
     CHECK(list.releases() == 0U);
-    REQUIRE(rhino_release(session, list.handle()) == rhino_status_done);
+    REQUIRE(rhino_session_release(session, list.handle()) == rhino_status_done);
     CHECK(list.await_release() == 1U);
 }
