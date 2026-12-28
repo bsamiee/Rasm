@@ -35,7 +35,7 @@ public sealed record FormGuides : IDomains<FormGuides> {
     [Description("Directions the rows of a drawing run along, averaged over the pixels stated, with the picture itself where nothing else leads")]
     internal Fin<Picture> Measured(Picture input, float smoothing, EffectContext context)
         => Read(context).Map(Picture (read) => new Picture.Generated(context.Extent, new Printing.Form(
-            read.Strokes, read.Positions.Map(static held => (Structure_source.positions, held)).ToSeq() + (read.Normals.ToSeq() + Seq(input)).Map(static held => (Structure_source.picture, held)), smoothing)));
+            read.Strokes, read.Positions.Map(static held => (Kind: Structure_source.positions, Picture: held)).ToSeq() + (read.Normals.ToSeq() + Seq(input)).Map(static held => (Kind: Structure_source.picture, Picture: held)), smoothing)));
 
     private Fin<(Seq<BrushStroke> Strokes, Option<Picture> Positions, Option<Picture> Normals)> Read(EffectContext context)
         => from normals in Normals.Traverse(context.Image).As()
