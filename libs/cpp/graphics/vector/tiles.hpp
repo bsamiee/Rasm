@@ -11,6 +11,10 @@
 #include <stdint.h>
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum : uint32_t {
@@ -178,6 +182,10 @@ static_assert(sizeof(vector_reference) == 8U && sizeof(vector_tile_list) == 16U 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline uint32_t vector_steps(const uint32_t count, const uint32_t step) { return count / step + (count % step != 0U); }
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+#endif
 
 #ifdef __METAL_VERSION__
 

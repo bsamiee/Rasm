@@ -11,6 +11,10 @@
 #include <stdint.h>
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum : uint32_t { vector_block_alignment = 16U, vector_item_limit = 1U << 24U, vector_nesting_limit = 1U << 8U };
@@ -134,6 +138,10 @@ MEANING("Whether a mode gives a result linear in the color below it") static inl
 MEANING("Whether a mode gives a result linear in the color it paints with") static inline bool vector_mode_linear_above(const uint32_t mode) {
     return vector_mode_linear_below(mode) && mode != blending_mode_code_hard_light && mode != blending_mode_code_divide && mode != blending_mode_code_dissolve;
 }
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+#endif
 
 #ifdef __METAL_VERSION__
 
