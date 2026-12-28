@@ -33,7 +33,7 @@ internal import ShadingLayout
     public var whole: Whole? = nil
     public var clock: SimulationClock = SimulationClock()
 
-    public var drivers: EffectDriver { .clock }
+    public var drivers: EffectDriver { (whole?.light.drivers ?? []).union(.clock) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.PaneDrops", into: &graph) { light, target, graph throws(RenderingError) in

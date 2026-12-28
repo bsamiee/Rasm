@@ -75,7 +75,7 @@ internal import simd
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WornFilm {
-    public var drivers: EffectDriver { gauge.rate != 0 && isVisible ? .clock : [] }
+    public var drivers: EffectDriver { isVisible ? EffectDriver(members.map(\.part.drivers)).union(gauge.rate != 0 ? .clock : []) : [] }
     public var authoredColors: [EffectColor] { leaks.map(\.tint) }
 
     public var withoutFlashes: Self {

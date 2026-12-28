@@ -92,8 +92,9 @@ internal import simd
 
     public var drivers: EffectDriver {
         let painted: [[FieldPicture?]] = [bodies.map(\.face), fogs.flatMap { fog in [fog.colors, fog.glow] }, [night?.galaxy, cover]]
-        let moves = (night?.form.twinkle ?? 0) > 0 || clouds?.isMoving == true || fogs.contains { fog in fog.follows?.field.isMoving == true }
-        return EffectDriver([painted.joined().compactMap(\.self).drivers, clouds?.textures.drivers ?? [], scene.drivers, aurora?.drivers ?? [], moves ? .clock : []])
+        let twinkles = (night?.form.twinkle ?? 0) > 0
+        let above: [EffectDriver] = [painted.joined().compactMap(\.self).drivers, clouds?.drivers ?? [], scene.drivers, aurora?.drivers ?? [], twinkles ? .clock : []]
+        return EffectDriver(above + fogs.compactMap { fog in fog.follows?.field.drivers })
     }
 
     public init(over place: effect_sky_place, at night: Night? = Night(), in scene: EffectScene = EffectScene()) {

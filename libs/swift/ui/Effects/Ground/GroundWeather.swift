@@ -19,7 +19,10 @@ public import ShadingLayout
     public var level: Float = 0
     public var steps: UInt32 = 32
 
-    public var drivers: EffectDriver { .clock }
+    public var drivers: EffectDriver {
+        let laid = [normals, openness, sunlight].compactMap(\.self).drivers
+        return [.clock, laid, amount.drivers, scene.drivers, storm.drivers]
+    }
 
     private func record(raining share: Double, at time: Double) -> effect_ground_weather_scene {
         var record = effect_ground_weather_scene()

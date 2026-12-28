@@ -120,7 +120,12 @@ extension Clouds.Deck: @unsafe FieldFollower {
 
     fileprivate var refusals: [RenderingError.Refusal] { unsafe held.record.refusals }
 
-    fileprivate var isMoving: Bool { unsafe form.wind != .zero || form.life.growing > 0 || form.life.lasting > 0 || form.edge.boiling > 0 || members.contains(where: \.part.isMoving) }
+    fileprivate var drivers: EffectDriver {
+        let (followed, moves): (EffectDriver, Bool) = unsafe (
+            EffectDriver(members.map(\.part.drivers)), form.wind != .zero || form.life.growing > 0 || form.life.lasting > 0 || form.edge.boiling > 0
+        )
+        return followed.union(moves ? .clock : [])
+    }
 
     @unsafe fileprivate func record(in arena: RecordArena) -> effect_cloud_deck {
         func rows(_ inks: [effect_cloud_ink]) -> effect_cloud_ink_rows {
@@ -141,7 +146,10 @@ extension Clouds.Deck: @unsafe FieldFollower {
 extension Clouds {
     internal var refusals: [RenderingError.Refusal] { unsafe held.record.refusals + decks.flatMap(\.refusals) }
 
-    internal var isMoving: Bool { unsafe held.record.half_life > 0 || decks.contains(where: \.isMoving) }
+    internal var drivers: EffectDriver {
+        let settles = unsafe held.record.half_life > 0
+        return EffectDriver(decks.map(\.drivers) + [textures.drivers, settles ? .clock : []])
+    }
 
     internal func bound(
         at time: Double, among textures: inout SkyTextures, opening open: (FieldPicture) throws(RenderingError) -> any MTLTexture

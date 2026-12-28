@@ -15,7 +15,7 @@ public import ShadingLayout
     public var travel: SIMD3<Float> = .zero
     public var lamps: [metal_light] = []
 
-    public var drivers: EffectDriver { .clock }
+    public var drivers: EffectDriver { [.clock, amount.drivers, scene.drivers, storm.drivers] }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let linear = shading_color_encoding()

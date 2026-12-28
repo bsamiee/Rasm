@@ -30,6 +30,12 @@ extension Storm {
         self.init([falling], shelter: shelter)
     }
 
+    public init(in climate: shading_climate, season: Float = 0, north: Float = 0, seed: UInt32 = 0, shelter: Shelter? = nil) {
+        self.init([climate.storm(season: season, north: north, seed: seed)], shelter: shelter)
+    }
+
+    internal var drivers: EffectDriver { shelter?.depth.drivers ?? [] }
+
     internal func record(raining share: Double = 1) -> shading_weather_storm {
         let falling = spells.map { spell in
             var falling = spell

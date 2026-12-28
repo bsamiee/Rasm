@@ -32,7 +32,10 @@ public import SimulationLayout
     public var samples: Int = 8
     public var clock: SimulationClock = SimulationClock(mostSteps: 32)
 
-    public var drivers: EffectDriver { (ripples?.heights.drivers ?? []).union(.clock) }
+    public var drivers: EffectDriver {
+        let (rippled, lit) = (ripples?.heights.drivers ?? [], sunlight?.drivers ?? [])
+        return [.clock, rippled, lit, scene.drivers]
+    }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let linear = shading_color_encoding()
