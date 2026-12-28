@@ -131,7 +131,9 @@ MEANING("Distance from the middle of the line over half its width, far off where
         const Dual<2> grade = length(gradient(unit.edge.without_unresolved_variance()));
         const float hidden = metal::max(unit.edge.slope_variance(), 0.0F);
         const Dual<2> seen = hidden > 0.0F ? grade / length(grade, Dual<2>(metal::sqrt(hidden))) : Dual<2>(1.0F);
-        const Dual<2> section = hollowed - 0.5F * splay * facing * (1.0F - across) + min(unit.edge, 0.0F) * feather;
+        const Dual<2> retreat = safe_div(max(unit.bed - unit.coat - recess, 0.0F), feather);
+        const Dual<2> margin = min(unit.edge + retreat, 0.0F);
+        const Dual<2> section = hollowed - 0.5F * splay * facing * (1.0F - across) + margin * feather;
         const Dual<2> lined = line.width > 0.0F && line.rise != 0.0F ? crowned(metal::max(line.fullness, 0.1F))(line.across(unit)) * line.rise : Dual<2>();
         const Dual<2> level = lined + unit.bed - recess - 0.5F * metal::abs(splay) + mix(Dual<2>(-hollow * profile / (1.0F + profile)), section, seen);
         const auto parted = with<&Surface_unit::broken, &Surface_unit::break_depth>(unit.unit, Differential{}, Differential{});
@@ -144,7 +146,7 @@ MEANING("Distance from the middle of the line over half its width, far off where
             &Surface_state::heat,
             &Surface_state::element,
             &Surface_state::part,
-            &Surface_state::unit>(site_in_view(unit), level, level, Dual<2>(), -unit.edge, 0.0F, 0.0F, 0U, 0U, parted);
+            &Surface_state::unit>(site_in_view(unit), level, level, Dual<2>(), -max(unit.edge, margin), 0.0F, 0.0F, 0U, 0U, parted);
     });
 }
 
@@ -234,8 +236,7 @@ inline auto material_pointing::batched(const Surface_state& held) const -> float
     const Surface_state bed = laid(held);
     const float grain = mortar.aggregate.packing.volume > 0.0F ? mortar.aggregate.packing.grading.coarsest() : 0.0F;
     const bool filled = unit_coverage(-held.edge).value > 0.0F || (joint.feather > 0.0F && bed.coat.value + mortar.crest() + grain > held.coat.value);
-    const Dual<2> retreat = safe_div(max(held.bed - held.coat - joint.recess, 0.0F), joint.feather);
-    const Dual<2> margin = min(held.edge + retreat, 0.0F);
+    const Dual<2> margin = min(-bed.edge, 0.0F);
     const float behind = safe_div(-margin.value, reach, INFINITY);
     const float bare = normal_quantile(1.0F - metal::clamp(smear, FLT_EPSILON, 1.0F - FLT_EPSILON));
     const bool beside = smear > 0.0F && reach > 0.0F && behind < metal::min(1.0F, farthest_deviation - bare);
