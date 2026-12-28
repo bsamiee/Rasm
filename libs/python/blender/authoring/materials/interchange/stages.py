@@ -179,11 +179,8 @@ def author_document(prim: object, document: Document, /) -> None:
                 shade.ConnectableAPI.ConnectToSource(port, shade.ConnectableAPI(interface).GetInput(name))
             elif name := reading.getNodeName():
                 wired(port, authored(name), reading)
-            elif isinstance(value, bool | int | float | str):
-                attribute.Set(sdf.AssetPath(value) if reading.getType() == "filename" else value)
             else:
-                lanes = float_values(value)
-                attribute.Set(getattr(gf, f"Vec{len(lanes)}f")(*lanes))
+                attribute.Set(value if isinstance(value, bool | int | float | str) else float_values(value))
             if space := interchange_space(reading.getColorSpace()) if reading.getColorSpace() != "none" else "data":
                 attribute.SetColorSpace(space)
             if unit := reading.getUnit():
