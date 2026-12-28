@@ -90,19 +90,17 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
     const Set_out_wall set = laid.set_out(wall, laid.bond.module(laid.sides(), laid.joints, period));
     const float3 start(laid.start(wall), 0.0F);
     const auto seen = [&](const float3 held) { return float2(held[frame.lanes.x], held[frame.lanes.y]); };
-    const auto spread = [&](const float2 held) {
-        return metal::select(float3(0.0F), float3(held.x), int3(0, 1, 2) == frame.lanes.x) + metal::select(float3(0.0F), float3(held.y), int3(0, 1, 2) == frame.lanes.y);
+    const auto cornered = [&](const float2 squares) {
+        float3 place = float3(search.low) - start;
+        place[frame.lanes.x] += squares.x * frame.cell.x;
+        place[frame.lanes.y] += squares.y * frame.cell.y;
+        return place;
     };
-    const auto probed = [&](const uint index, const uint4 held) {
-        const float3 place = float3(search.low) + spread(float2(uint2(frame.square) + uint2(index & 1U, index >> 1U)) * frame.cell);
-        const Unit_place unit = set.at(laid.bond, place - start);
-        const uint key = metal::max(unit.key, 1U);
+    const auto visited = [&](const uint held, const Unit_place unit) {
         const auto boxed = [&](const Unit_box box) { return float4(seen(float3(box.low) + start), seen(float3(box.high) + start)); };
         const float4 piece = boxed(unit.piece);
         const float4 whole = boxed(unit.whole);
-        const bool stands = unit.kind - 1U < laid.bond.kinds.count;
-        const material_unit_kind kind = stands ? laid.bond.kinds.first[unit.kind - 1U] : material_unit_kind{};
-        const bool solid = metal::all(piece.zw > piece.xy) && metal::all(metal::isfinite(whole.zw - whole.xy)) && kind.vacant == 0U;
+        const bool solid = metal::all(piece.zw > piece.xy) && metal::all(metal::isfinite(whole.zw - whole.xy)) && row_at(laid.bond.kinds, unit.kind).vacancy == material_vacancy_none;
         const auto listed = [&] {
             const uint inward = 3U - search.across - search.up;
             const float2 face = whole.zw - whole.xy;
@@ -117,16 +115,15 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                     unit.kind,
                     drawn.lot,
                     int3(unit.address),
-                    kind.projection,
+                    unit.projection,
                     unit.whole.high[inward] - unit.whole.low[inward],
                     unit.piece.high[inward] - unit.piece.low[inward]},
                 piece,
                 whole);
         };
-        const bool fresh = metal::all(held != key) && solid && frame.holds(stands_in(whole, piece));
-        return (fresh ? listed() : void(), metal::select(held, uint4(key), uint4(0U, 1U, 2U, 3U) == index));
+        return (solid && frame.holds(stands_in(whole, piece)) ? listed() : void(), held + 1U);
     };
-    fold(Steps<4U>(), uint4(0U), probed);
+    set.swept(cornered(float2(frame.square)), cornered(float2(frame.square) + 1.0F), frame.lanes, 0U, visited);
 }
 
 [[gnu::always_inline]] static inline auto cell_listed(const material_units laid,
@@ -289,9 +286,7 @@ MATERIAL_STAGE(material_shade_variation);
     const device material_units& stated [[buffer(0)]], constant material_unit_site& site [[buffer(1)]], device material_unit_measure& measure [[buffer(2)]]) {
     const material_units laid = stated;
     const material_unit_object wall = laid.owner(site.object);
-    const Pattern_period period(float2(site.tile), site.stretch);
     const bool3 ended = float3(wall.high) > float3(wall.low);
-    const float3 smallest = laid.module(period, wall).least;
     const auto longer = [&](const uint index, const float held) {
         return metal::max(held, metal::max3(laid.bond.sizes.first[index].size[0], laid.bond.sizes.first[index].size[1], laid.bond.sizes.first[index].size[2]));
     };
@@ -304,7 +299,7 @@ MATERIAL_STAGE(material_shade_variation);
     const float3 largest = laid.bonded() ? float3(side) : float3(2.0F * metal::max(cell.x, cell.y));
     measure = material_unit_measure{
         listing_of(laid, wall),
-        smallest,
+        float3(laid.pitch(), laid.sides().z),
         largest,
         metal::select(float3(-INFINITY, -INFINITY, 0.0F), float3(wall.low), ended),
         metal::select(float3(INFINITY), float3(wall.high), ended),

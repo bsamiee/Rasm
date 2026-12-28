@@ -596,7 +596,7 @@ auto faces(const Layout_record& record, const material_unit_request& request, co
 
 auto searches(std::span<const material_unit_region> faces, const material_unit_measure& measure, material_unit_state state) -> std::expected<std::vector<Unit_search>, Failure> {
     const auto unlisted = reason_of(measure.listing);
-    const auto smallest = std::bit_cast<std::array<float, 3U>>(measure.smallest);
+    const auto square = std::bit_cast<std::array<float, 3U>>(measure.square);
     const auto from = std::bit_cast<std::array<float, 3U>>(measure.low);
     const auto to = std::bit_cast<std::array<float, 3U>>(measure.high);
     const auto largest = std::bit_cast<std::array<float, 3U>>(measure.largest);
@@ -611,9 +611,9 @@ auto searches(std::span<const material_unit_region> faces, const material_unit_m
         const auto low = std::bit_cast<std::array<float, 3U>>(region.low);
         const auto high = std::bit_cast<std::array<float, 3U>>(region.high);
         const auto beyond = [&](std::size_t axis) { return loose ? largest[axis] : 0.0F; };
-        const auto first = [&](std::size_t axis) { return std::max(low[axis] - beyond(axis), from[axis] - std::max(smallest[axis], beyond(axis))); };
-        const auto length = [&](std::size_t axis) { return std::max(0.0F, std::min(high[axis] + beyond(axis), to[axis] + std::max(smallest[axis], beyond(axis))) - first(axis)); };
-        const auto count = [&](std::size_t axis) { return static_cast<std::uint32_t>(length(axis) > 0.0F ? std::max(1.0F, std::ceil(length(axis) / smallest[axis])) : 0.0F); };
+        const auto first = [&](std::size_t axis) { return std::max(low[axis] - beyond(axis), from[axis] - std::max(square[axis], beyond(axis))); };
+        const auto length = [&](std::size_t axis) { return std::max(0.0F, std::min(high[axis] + beyond(axis), to[axis] + std::max(square[axis], beyond(axis))) - first(axis)); };
+        const auto count = [&](std::size_t axis) { return static_cast<std::uint32_t>(length(axis) > 0.0F ? std::max(1.0F, std::ceil(length(axis) / square[axis])) : 0.0F); };
         std::array<float, 3U> corner{};
         corner[across] = first(across);
         corner[up] = first(up);
@@ -622,7 +622,7 @@ auto searches(std::span<const material_unit_region> faces, const material_unit_m
         const auto rows = count(up);
         return std::equal_to{}(facing[depth], 0.0F)          ? failure(Cause::invalid, std::format("region {} faces no way", index))
                : !std::isfinite(length(across) * length(up)) ? failure(Cause::invalid, std::format("region {} and the layout run on without end. Give one of them edges", index))
-               : !(smallest[across] > 0.0F) || !(smallest[up] > 0.0F)
+               : !(square[across] > 0.0F) || !(square[up] > 0.0F)
                    ? failure(Cause::invalid, "the units of the layout have no size")
                    : std::expected<Unit_search, Failure>{Unit_search{
                          .window =

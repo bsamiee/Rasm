@@ -49,6 +49,12 @@ static inline auto row_drawn(const Rows rows, const Rank rank) -> uint {
     return row_drawn<Name>(rows, [&](const uint index) { return float(rows.first[index].*Share); }, rank);
 }
 
+template <typename Rows>
+static inline auto row_at(const Rows rows, const uint entry) {
+    const auto found = [&] { return rows.first[entry - 1U]; };
+    return entry - 1U < rows.count ? found() : decltype(found()){};
+}
+
 template <auto Name, typename Rows>
 static inline auto row_named(const Rows rows, const uint name) -> uint {
     const Steps<field_rows_limit> entries(rows.count);
