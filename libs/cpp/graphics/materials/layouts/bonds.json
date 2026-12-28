@@ -1025,6 +1025,85 @@
                 "up": [0, 0, 0, 1]
             }
         },
+        "gereh_brick": {
+            "source": "Octagon and square net after Kharazmi and Sarhangi pp. 302–306. Courses follow the eight rays. Mitred bars after Magoki Attori. Their projection and the division into kites are design choices.",
+            "kinds": ["stretcher", { "name": "strap", "projection": 0.012 }],
+            "sizes": [{ "base": "seljuk", "name": "brick" }],
+            "joints": ["perpend", "bed"],
+            "divisions": [
+                { "base": "courses", "units": [{ "span": [0, 1, 0], "inside": "bricks" }] },
+                { "name": "bricks", "axis": "along", "advance": [0.5, 0, 0], "joint": "perpend", "units": ["stretcher"] }
+            ],
+            "tiling": {
+                "outlines": [
+                    { "corners": [{ "place": [0, 1.306563, 0, 0] }, { "place": [0.25, 0, -0.1035534, 0.5411961] }, { "place": [0.5, -1.306563, 0, 0] }, { "place": [0.25, 0, 0.1035534, -0.5411961] }], "inside": "courses", "size": "brick", "along": [1, 0, 0, 0], "foot": [0, 0, 0, 0] },
+                    {
+                        "corners": [{ "place": [0, 0.9238795, 0, 0.9238795] }, { "place": [0.25, -0.3826834, 0.1035534, 0.3826834] }, { "place": [0.3535534, -0.9238795, 0.3535534, -0.9238795] }, { "place": [0.1035534, 0.3826834, 0.25, -0.3826834] }],
+                        "inside": "courses",
+                        "size": "brick",
+                        "along": [1.0, 0, 1.0, 0],
+                        "foot": [0, 0, 0, 0]
+                    },
+                    {
+                        "corners": [
+                            { "place": [0.5, 0, 0, 0.5411961] },
+                            { "place": [0.75, -0.6532815, 0.1035534, 0.2705981] },
+                            { "place": [0.6464466, -0.3826834, 0.3535534, -0.3826834] },
+                            { "place": [0.5, 0, 0.4142136, -0.5411961] },
+                            { "place": [0.3535534, 0.3826834, 0.3535534, -0.3826834] },
+                            { "place": [0.25, 0.6532815, 0.1035534, 0.2705981] }
+                        ],
+                        "inside": "courses",
+                        "size": "brick",
+                        "along": [0, 0, 1.0, 0],
+                        "foot": [0.5, 0, 0, 0]
+                    },
+                    {
+                        "corners": [
+                            { "place": [0.6464466, -0.9238795, 0.6464466, -0.9238795] },
+                            { "place": [0.5, 0, 0.5857864, -0.5411961] },
+                            { "place": [0.3535534, 0.9238795, 0.6464466, -0.9238795] },
+                            { "place": [0.4142136, 0.5411961, 0.5, 0] },
+                            { "place": [0.3535534, 0.9238795, 0.3535534, 0.9238795] },
+                            { "place": [0.5, 0, 0.4142136, 0.5411961] },
+                            { "place": [0.6464466, -0.9238795, 0.3535534, 0.9238795] },
+                            { "place": [0.5857864, -0.5411961, 0.5, 0] }
+                        ],
+                        "inside": "courses",
+                        "size": "brick",
+                        "along": [1, 0, 0, 0],
+                        "foot": [0.6464466, 0, 0.6464466, 0]
+                    },
+                    { "kind": "strap", "corners": [{ "place": [0, 0, 0, 0] }, { "place": [0, 1.306563, 0, 0] }, { "place": [0.25, 0, 0.1035534, -0.5411961] }, { "place": [0.25, 0, 0.1035534, 0] }, { "place": [0.25, -0.3826834, 0.1035534, 0.3826834] }, { "place": [0, 0.9238795, 0, 0.9238795] }] },
+                    { "kind": "strap", "corners": [{ "place": [0.5, 0, 0, 0] }, { "place": [0.5, 0, 0, 0.5411961] }, { "place": [0.25, 0.6532815, 0.1035534, 0.2705981] }, { "place": [0.25, 0, 0.1035534, 0] }, { "place": [0.25, 0, 0.1035534, -0.5411961] }, { "place": [0.5, -1.306563, 0, 0] }] },
+                    {
+                        "kind": "strap",
+                        "corners": [
+                            { "place": [0.25, 0, 0.1035534, 0] },
+                            { "place": [0.25, 0.6532815, 0.1035534, 0.2705981] },
+                            { "place": [0.3535534, 0.3826834, 0.3535534, -0.3826834] },
+                            { "place": [0.3535534, 0, 0.3535534, 0] },
+                            { "place": [0.3535534, -0.9238795, 0.3535534, -0.9238795] },
+                            { "place": [0.25, -0.3826834, 0.1035534, 0.3826834] }
+                        ]
+                    },
+                    {
+                        "kind": "strap",
+                        "corners": [
+                            { "place": [0.3535534, 0, 0.3535534, 0] },
+                            { "place": [0.3535534, 0.3826834, 0.3535534, -0.3826834] },
+                            { "place": [0.5, 0, 0.4142136, -0.5411961] },
+                            { "place": [0.5, 0, 0.4142136, 0] },
+                            { "place": [0.5, 0, 0.4142136, 0.5411961] },
+                            { "place": [0.3535534, 0.9238795, 0.3535534, 0.9238795] }
+                        ]
+                    }
+                ],
+                "along": [1, 0, 0, 0],
+                "up": [0, 0, 1, 0],
+                "symmetry": { "turns": 4, "mirrored": 1 }
+            }
+        },
         "eight_pointed_stars": {
             "synonyms": ["gereh-e hasht", "eight-fold girih", "گره هشت"],
             "source": "Kharazmi and Sarhangi, pp. 303-307, figs 1, 6 and 7: lines from the middles of the sides of octagons and squares at 67.5 degrees. The star is cut into a heart of two squares and eight petals, as mosaic cutters part it, which is constructed here",

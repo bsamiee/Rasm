@@ -119,7 +119,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     template <typename Distort = struct Unit_distortion>
     auto laid(const Surface_state held, const Distort distorted = {}) const -> Surface_state;
 
-    auto coursed() const -> bool { return bond.divisions.count > 0U; }
+    auto coursed() const -> bool { return bond.tiling.outlines.count == 0U && bond.divisions.count > 0U; }
 
     MEANING("What a unit of that kind is worked to, by its own row or by what is stated for all") template <auto Own, auto All>
     auto worked(const uint kind) const {
@@ -230,6 +230,8 @@ struct Set_out_wall {
     float3 line MEANING("Place the first unit counts from");
     uint zone MEANING("Zone its units are laid in, 0 for the wall itself");
 
+    Bond_start first;
+
     auto at(const float3 place) const -> Unit_place;
 
     template <typename State, typename Visit>
@@ -244,6 +246,7 @@ struct Laid_panel {
     material_unit_object wall MEANING("What bounds its courses, nothing where they were laid afresh inside a zone, which cuts them");
     float2 place MEANING("Where its own frame starts, from the first unit of the wall");
     uint zone MEANING("Number its units carry, another for each copy of a zone, 0 for the wall itself") = 0U;
+    Bond_start first = {};
 };
 
 struct Unit_draw {
@@ -520,6 +523,7 @@ public:
                 .rise = unit.projection,
                 .depth = units.breadth > 0.0F ? units.breadth : INFINITY,
                 .course = grid.pitch.y,
+                .mirrored = wedge(grid.tile.laid[0], grid.tile.laid[1]) < 0.0F ? -1.0F : 1.0F,
                 .address = int3(unit.address),
                 .joints = uint2(outline.side),
                 .quarters = unit.quarters,
@@ -800,6 +804,21 @@ public:
         });
     }
 
+    [[gnu::always_inline]] auto panel(const Outline_copy& laid) const -> Laid_panel {
+        return by_reference([&]() __attribute__((always_inline)) -> Laid_panel {
+            const material_tile_outline row = laid.outline.row;
+            const float2 direction = laid.outline.place(float4(row.along));
+            const float2 along = metal::length_squared(direction) > 0.0F ? safe_normalize(laid.stated * (laid.copy.axes * direction)) : laid.axis();
+            const metal::float2x2 axes = grid.tile.laid * metal::float2x2(along, laid.copy.mirrored * float2(-along.y, along.x));
+            const Repeating_lattice frame{.stated = inverted(axes), .laid = axes, .period = 0.0F};
+            const float3 size = units.sides(row.size);
+            const Bond_module bond = units.bond.module(size, units.joint, {});
+            const float2 place = grid.tile.laid * laid.place(laid.outline.place(float4(row.foot)));
+            const uint zone = metal::max(laid.copy.key(laid.index, 0U).x, 1U);
+            return {{bond.pitch.xy, grid.course, grid.period, bond, {}, frame}, {.high = packed_float3(0.0F, 0.0F, size.z)}, place, zone, {row.inside, row.size, row.kind}};
+        });
+    }
+
     auto fitted(const Outline_copy& laid) const -> Unit_frame {
         const float2 axis = laid.axis();
         const float2 half_extent = spanned(metal::transpose(rotation(axis)), spanned(laid.stated * laid.copy.axes, laid.half_box)) - 0.5F * parted(axis, units.joint);
@@ -825,12 +844,12 @@ public:
         return {laid.place(laid.outline.place(float4(laid.outline.row.foot))), width, float(level) * width, from, int(metal::rint(math_tau * (float(level) + 0.5F)))};
     }
 
-    MEANING("A sett, numbered past the most the rings within its own can hold") [[gnu::always_inline]] auto sett(const Outline_copy laid, const uint level, const int index, const int count) const
+    MEANING("A sett, numbered past the most the rings within its own can hold") [[gnu::always_inline]] auto sett(const Outline_copy& laid, const uint level, const int index, const int count) const
         -> Unit_place {
         return laid.unit(4U * level * level + 1U + uint((index + count) % count));
     }
 
-    [[gnu::always_inline]] auto rounds(const Unit_pair& before, const Outline_copy laid, const Unit_frame frame, const Dual<2> trim) const -> Unit_pair {
+    [[gnu::always_inline]] auto rounds(const Unit_pair& before, const Outline_copy& laid, const Unit_frame frame, const Dual<2> trim) const -> Unit_pair {
         const float2 spoke = at.point.xy - laid.place(laid.outline.place(float4(laid.outline.row.foot)));
         const float distance = metal::length(spoke) / (laid.outline.row.ring * grid.pitch.x);
         const float turn = metal::precise::atan2(spoke.y, spoke.x) / math_tau;
@@ -846,9 +865,16 @@ public:
         return cover.value < margin ? fold(Steps<4U>(), before, met) : before;
     }
 
-    [[gnu::always_inline]] auto tiled(const Dual<2> trim) const -> Laid_units {
-        return by_reference([&]() __attribute__((always_inline)) -> Laid_units {
-            const auto met = [&](const Laid_units& held, const Outline_copy laid) __attribute__((always_inline)) {
+    struct Tiling {
+        Laid_units tiles;
+        Outline_copy inside;
+        Dual<2> rim = -INFINITY;
+    };
+
+    [[gnu::always_inline]] auto tiled(const Dual<2> trim) const -> Tiling {
+        return by_reference([&]() __attribute__((always_inline)) -> Tiling {
+            const auto met = [&](const Tiling& before, const Outline_copy& laid) __attribute__((always_inline)) -> Tiling {
+                const Laid_units& held = before.tiles;
                 const Unit_frame frame = fitted(laid);
                 const material_unit_kind kind = row_at(units.bond.kinds, laid.outline.row.kind);
                 const auto corner = [&](const uint index) {
@@ -859,20 +885,27 @@ public:
                     const Unit_place unit = with<&Unit_place::projection>(laid.unit(0U), kind.projection);
                     return held.pair.met(with<&Unit_contact::mirrored>(contact(unit, frame, trim, laid.outline.count(), corner), laid.copy.mirrored));
                 };
+                const auto edge = [&] { return Closed_outline::traced(Steps<field_rows_limit>(laid.outline.count()), corner, at.point.xy).distance(at); };
+                const auto divided = [&]() __attribute__((always_inline)) -> Tiling {
+                    const Dual<2> rim = edge();
+                    return rim.value <= 0.0F ? Tiling{held, laid, rim + 0.5F * length(border_normal(at, rim) * units.joint)} : before;
+                };
                 const auto opened = [&] {
-                    const Dual<2> rim = Closed_outline::traced(Steps<field_rows_limit>(laid.outline.count()), corner, at.point.xy).distance(at);
+                    const Dual<2> rim = edge();
                     return min(held.opening, rim - 0.5F * length(border_normal(at, rim) * units.joint));
                 };
                 switch (kind.vacancy) {
                 case material_vacancy_none:
-                    return with<&Laid_units::pair>(held, laid.outline.row.ring > 0.0F ? rounds(held.pair, laid, frame, trim) : whole());
+                    return laid.outline.row.inside - 1U < units.bond.divisions.count
+                               ? divided()
+                               : with<&Tiling::tiles>(before, with<&Laid_units::pair>(held, laid.outline.row.ring > 0.0F ? rounds(held.pair, laid, frame, trim) : whole()));
                 case material_vacancy_joint:
-                    return held;
+                    return before;
                 case material_vacancy_open:
-                    return with<&Laid_units::opening>(held, opened());
+                    return with<&Tiling::tiles>(before, with<&Laid_units::opening>(held, opened()));
                 }
             };
-            return outlines(grid.tile.laid * at.point.xy, margin, Laid_units{}, met);
+            return outlines(grid.tile.laid * at.point.xy, margin, Tiling{}, met);
         });
     }
 
@@ -1018,19 +1051,19 @@ MEANING("The wall itself under 0, or the zone counted from 1 whose courses are l
         };
         const Bond_corners corners{cornered(wall.left), cornered(wall.right), wall.shared};
         const auto landed = [&]() __attribute__((always_inline)) {
-            const Unit_place unit = module.at(float3(0.0F, 0.0F, low.z), rows, corners);
+            const Unit_place unit = module.at(float3(0.0F, 0.0F, low.z), rows, corners, part.first);
             const float3 middle = 0.5F * (float3(unit.whole.low) + float3(unit.whole.high));
             const bool3 centered(wall.along == material_landing_middle, wall.up == material_landing_middle, false);
             return metal::select(float3(0.0F), metal::select(float3(unit.nominal.low), middle, centered), sawn);
         };
         const float3 shift = metal::any(sawn) ? landed() : float3(0.0F);
-        return {module, {low + shift, high + shift}, rows, corners, float3(0.0F, 0.0F, wall.origin.z) - shift, part.zone};
+        return {module, {low + shift, high + shift}, rows, corners, float3(0.0F, 0.0F, wall.origin.z) - shift, part.zone, part.first};
     });
 }
 
 [[gnu::always_inline]] inline auto Set_out_wall::at(const float3 place) const -> Unit_place {
     return by_reference([&]() __attribute__((always_inline)) -> Unit_place {
-        const Unit_place found = module.at(metal::clamp(place - line, float3(edges.low), float3(edges.high)), rows, corners);
+        const Unit_place found = module.at(metal::clamp(place - line, float3(edges.low), float3(edges.high)), rows, corners, first);
         const auto moved = [&](const Unit_box box) { return Unit_box{float3(box.low) + line, float3(box.high) + line}; };
         const auto sawn = [&](const Unit_box box) { return moved(Unit_box{metal::max(float3(box.low), float3(edges.low)), metal::min(float3(box.high), float3(edges.high))}); };
         return with<&Unit_place::whole, &Unit_place::piece, &Unit_place::nominal, &Unit_place::zone>(found, moved(found.whole), sawn(found.piece), sawn(found.nominal), zone);
@@ -1214,7 +1247,7 @@ template <typename Distort>
             const auto seen_on = [&](const float3 point) { return float3(point[lanes.x], point[lanes.y], 0.0F); };
             const Surface_location at = facing == 0U ? solid : solid.mapped(seen_on, 1.0F);
             const float reach = widest() + straying() + metal::min(metal::max(at.span().x, at.span().y), coursed() ? metal::min(grid.pitch.x, grid.pitch.y) : metal::max(grid.pitch.x, grid.pitch.y));
-            const Unit_layout<Distort> layout{
+            const Unit_layout<Distort> base{
                 *this,
                 grid,
                 belongings,
@@ -1230,7 +1263,7 @@ template <typename Distort>
                 first + part.place
             };
 
-            const auto arches = facing == 0U ? layout.zoned(wall) : typename Unit_layout<Distort>::Laid_units{};
+            const auto arches = facing == 0U ? base.zoned(wall) : typename Unit_layout<Distort>::Laid_units{};
             const auto fenced = [&] {
                 const auto beyond = [&](const float2 axis, const float2 limits) {
                     const Dual<2> along = plane_axis(still, axis) + metal::dot(first, axis);
@@ -1263,7 +1296,17 @@ template <typename Distort>
             };
             const Dual<2> outside = facing == 0U && edges.count > 0U ? outlined() : Dual<2>(-INFINITY);
             const Dual<2> trim = max(max(arches.trim, outside), coursed() && angle == 0.0F ? Dual<2>(-INFINITY) : fenced());
-            const auto searched = [&]() __attribute__((always_inline)) { return coursed() ? layout.courses(set_out(part), trim) : layout.tiled(trim); };
+            const auto tiles = !coursed() && trim.value < reach ? base.tiled(trim) : typename Unit_layout<Distort>::Tiling{};
+            const bool filled = tiles.inside.outline.row.inside != 0U;
+            const Laid_panel laid_in = filled ? base.panel(tiles.inside) : part;
+            const auto inside = [&]() __attribute__((always_inline)) -> Unit_layout<Distort> {
+                const auto local = [&](const Surface_location& place) { return turned_by(laid_in.grid.tile.stated, place.shifted(float3(-laid_in.place, 0.0F))); };
+                const Surface_location site = local(upright);
+                const auto stray = Unit_layout<Distort>::outline_variation(*this, 0.0F, upright.shifted(float3(-laid_in.place, 0.0F)), branch(seed, 3U));
+                return {*this, laid_in.grid, belongings, site, local(still), lanes, site, reach, distorted, stray, base.object, base.instance, first + laid_in.place};
+            };
+            const Unit_layout<Distort> layout = filled ? inside() : base;
+            const auto searched = [&]() __attribute__((always_inline)) { return coursed() || filled ? layout.courses(set_out(laid_in), max(trim, tiles.rim)) : tiles.tiles; };
             const auto found = trim.value < reach ? searched() : typename Unit_layout<Distort>::Laid_units{};
             const auto pair = found.pair.met(arches.pair.first).met(arches.pair.second);
             const Unit unit = pair.first.distance < FLT_MAX ? layout.finished(pair.first) : Unit{.laid = {.within = at}, .edge = reach, .stock = at * wall_axes, .open = 1.0F};
@@ -1272,7 +1315,7 @@ template <typename Distort>
             const float3 footprints = unit.laid.within.span() * 0.5F / float3(unit.laid.half_extent);
             const float seen = pair.first.distance < FLT_MAX ? frequency_clamp(metal::max3(footprints.x, footprints.y, footprints.z)) : 1.0F;
             const auto merged = [&] {
-                const float open = coursed() || arches.pair.first.distance < FLT_MAX ? unit.open : layout.openness();
+                const float open = coursed() || arches.pair.first.distance < FLT_MAX ? unit.open : 1.0F - (1.0F - base.openness()) * (filled ? 1.0F - unit.open : 1.0F);
                 const Dual<2> mean = -sqrt(unit.edge.slope_energy().without_unresolved_variance()) * metal::sin(metal::asin(1.0F - 2.0F * open) / 3.0F);
                 return mix(mean, unit.edge, seen) + hidden(unit.edge, 1.0F, seen);
             };

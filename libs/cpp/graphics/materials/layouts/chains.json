@@ -1,5 +1,13 @@
 {
     "chains": {
+        "gereh_brick": {
+            "width": 2.4,
+            "source": "Octagon and square gereh with a 50 mm bar as at Nakhchivān, studies/evidence/masonry/bonds.md. The 2.4 m repeat, 5 mm joint and 12 mm projection are estimates.",
+            "stages": [
+                { "stage": "material_fired_clay", "base": "square_brick", "units": { "bond": "gereh_brick", "size": [2.395, 0.05], "joint": [0.005, 0.005], "breadth": 0.1 } },
+                { "stage": "material_pointing", "base": "gypsum_hollow" }
+            ]
+        },
         "persian_iwan": {
             "width": 8.0,
             "synonyms": ["iwan", "ivan", "pishtaq", "portal", "court front", "ایوان", "پیش‌طاق"],

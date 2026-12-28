@@ -196,7 +196,10 @@ typedef struct SUBJECT(pattern) material_tile_outline {
     uint32_t kind ENTRY("kinds", "Kind of unit it is, as dot or infill");
     float ring PARAMETER(
         parameter_unit_one, 0.0F, 64.0F, "Width of the rings of setts that divide it around its foot, in lengths of a unit, each sett about as long as its ring is wide. 0 for one whole unit");
-    packed_float4 foot PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Place those rings are laid around, in the terms of the corners");
+    packed_float4 foot PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Origin for courses or rings, in the terms of the corners");
+    uint32_t inside ENTRY("divisions", "Division that fills the outline with courses, none for rings or one whole unit");
+    uint32_t size ENTRY("sizes", "Size the courses count, that of the layout where none is stated");
+    packed_float4 along PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Direction of the courses in the terms of the corners, the first side or longer side of a rectangle where none is stated");
 } material_tile_outline;
 
 ROWS(material_tile_outline);
@@ -219,7 +222,7 @@ typedef struct material_bond {
     material_joint_width_rows joints MEANING("Joints its rows and drawings name, as perpend and bed. Lengths, heights and depths count the first");
     material_bond_drawing_rows drawings MEANING("Drawings on squared paper, as hazarbaf, mu'aqqali or herringbone");
     material_division_rows divisions MEANING("The first divides the whole wall, and units name the ones inside them");
-    material_tiling tiling MEANING("Units whose outlines interlock, as hexagons, scales or fitted stones, laid where the bond states no division");
+    material_tiling tiling MEANING("Units whose outlines interlock, as hexagons, scales or fitted stones, each whole or divided in its own frame");
     uint32_t diaper ENTRY("drawings", "Drawing laid over the bond, which picks the kind of each unit whose middle it covers, as burnt headers in lozenges");
     uint32_t reserved;
 #ifdef __METAL_VERSION__
@@ -235,7 +238,7 @@ typedef struct material_bond {
 } material_bond;
 
 static_assert(sizeof(material_unit_kind) == 56U && sizeof(material_joint_width) == 20U && sizeof(material_division_unit) == 56U && sizeof(material_row_ending) == 24U);
-static_assert(sizeof(material_division) == 152U && sizeof(material_tile_outline) == 40U && sizeof(material_tiling) == 88U && sizeof(material_bond_letter) == 24U && sizeof(material_bond_drawing) == 80U
+static_assert(sizeof(material_division) == 152U && sizeof(material_tile_outline) == 64U && sizeof(material_tiling) == 88U && sizeof(material_bond_letter) == 24U && sizeof(material_bond_drawing) == 80U
               && sizeof(material_bond) == 176U);
 
 #ifdef __METAL_VERSION__
@@ -345,6 +348,12 @@ struct Unit_place {
             return next;
         });
     }
+};
+
+struct Bond_start {
+    uint inside = 1U;
+    uint size = 0U;
+    uint kind = 0U;
 };
 
 struct Bond_module {
@@ -833,13 +842,16 @@ public:
         });
     }
 
-    [[gnu::always_inline]] auto at(const float3 point, const Unit_box wall, const Bond_corners corners = {}) const -> Unit_place {
+    [[gnu::always_inline]] auto at(const float3 point, const Unit_box wall, const Bond_corners corners, const Bond_start first) const -> Unit_place {
         return by_reference([&]() __attribute__((always_inline)) -> Unit_place {
             const auto divided = [&](const uint, const Unit_place& held) __attribute__((always_inline)) {
                 const material_division row = bond.divisions.first[held.inside - 1U];
                 return row.drawing - 1U < bond.drawings.count ? drawn(held, row, point) : row.halvings > 0U ? halved(held, row, point) : rowed(held, row, point, corners);
             };
-            const Unit_place found = fold(Steps<material_bond_depth>(), Unit_place{wall, wall, wall}, divided, [&](const Unit_place& held) { return held.inside - 1U < bond.divisions.count; });
+            const Unit_place start{
+                .whole = wall, .piece = wall, .nominal = wall, .kind = first.kind, .size = first.size, .projection = row_at(bond.kinds, first.kind).projection, .inside = first.inside
+            };
+            const Unit_place found = fold(Steps<material_bond_depth>(), start, divided, [&](const Unit_place& held) { return held.inside - 1U < bond.divisions.count; });
             const auto patterned = [&]() __attribute__((always_inline)) {
                 const material_bond_drawing drawing = bond.drawings.first[bond.diaper - 1U];
                 const float2 squares = squared(drawing) * metal::select(float2(1.0F), safe_div(period, closed), closed > 0.0F);
