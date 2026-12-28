@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "entries.hpp"
@@ -131,8 +132,7 @@ auto hosted_list(const Object_binding& binding) -> std::optional<List_access> { 
 
 auto active_object(const Object_binding& binding) -> std::optional<CRhinoObject&> {
     return borrowed(CRhinoObject::FromId(binding.document, binding.object)).and_then([&binding](const CRhinoObject& object) {
-        const auto member = binding.members.find(object.RuntimeSerialNumber());
-        return member == binding.members.end() ? std::nullopt : std::optional<CRhinoObject&>{member->second.get()};
+        return data::outcomes::find(binding.members, object.RuntimeSerialNumber()).transform([](const auto& member) static -> CRhinoObject& { return member.get(); });
     });
 }
 

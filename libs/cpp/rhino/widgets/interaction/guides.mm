@@ -299,8 +299,7 @@ auto point_aids(const Guide& guide, CRhinoGetPoint& getter) -> void {
     std::ranges::for_each(guide.base_object, [&](const CRhinoObjRef& object) { getter.SetBaseObjRef(object); });
     const auto prohibited = guide.excluded.and_then([](const CRhinoObjRef& object) { return borrowed(object.Object()); }).or_else([&guide] {
         auto previews = previewed(guide);
-        const auto first = previews.begin();
-        return first == previews.end() ? std::nullopt : std::optional<const CRhinoObject&>{*first};
+        return borrowed(previews.begin(), previews.end());
     });
     getter.ProhibitObjectSnap(prohibited ? &*prohibited : nullptr);
     std::ranges::for_each(guide.draw_bounds, [&](const ON_BoundingBox& bounds) { getter.SetDynamicDrawBounds(bounds); });

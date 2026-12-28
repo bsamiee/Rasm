@@ -37,8 +37,15 @@ constexpr auto filled(Out seed, Error refusal, Fill fill) -> std::expected<Out, 
 // --- [ABSENCE]
 
 template <typename Value, typename Error, typename Held = std::conditional_t<std::is_reference_v<Value>, std::reference_wrapper<std::remove_reference_t<Value>>, Value>>
+    requires(!std::invocable<Error>)
 constexpr auto present(std::optional<Value> found, Error refusal) noexcept(std::is_nothrow_move_constructible_v<Held> && std::is_nothrow_move_constructible_v<Error>) -> std::expected<Held, Error> {
     return found ? std::expected<Held, Error>{std::in_place, *std::move(found)} : std::unexpected{std::move(refusal)};
+}
+
+template <typename Value, std::invocable Otherwise, Outcome Result = std::remove_cvref_t<std::invoke_result_t<Otherwise>>>
+    requires std::constructible_from<typename Result::value_type, Value>
+constexpr auto present(std::optional<Value> found, Otherwise otherwise) -> Result {
+    return found ? Result{std::in_place, *std::move(found)} : std::invoke(std::move(otherwise));
 }
 
 template <typename Value, typename Error>

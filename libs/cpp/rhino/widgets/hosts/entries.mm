@@ -145,8 +145,7 @@ auto resolve_field(const Overlay& owner, const Held_part& row, unsigned int view
         field.component = column;
         field.candidate.part = row.index;
         auto offered = fields_at(owner, row.part(), viewport);
-        const auto found = std::ranges::find(offered, field_key(field), field_key);
-        return found == offered.end() ? std::nullopt : std::optional{*found};
+        return borrowed(std::ranges::find(offered, field_key(field), field_key), offered.end());
     };
     return field.box.IsValid() ? component.and_then(placed) : unplaced();
 }

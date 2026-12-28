@@ -14,7 +14,9 @@
 #include <utility>
 #include <variant>
 
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/shading/kernel.h"
@@ -477,11 +479,11 @@ auto compiled(id<MTL4Compiler> _Nonnull compiler, MTL4RenderPipelineDescriptor* 
 
 template <typename Program, typename Pipeline>
 auto cached(std::map<Program, Pipeline>& held, Program program, id<MTLLibrary> _Nonnull library, id<MTL4Compiler> _Nonnull compiler) -> std::expected<Pipeline, Compute_error> {
-    const auto found = held.find(program);
-    return found != held.end() ? std::expected<Pipeline, Compute_error>{found->second}
-                               : make_descriptor(library, program).and_then([compiler](auto descriptor) { return compiled(compiler, descriptor); }).transform([&](Pipeline pipeline) {
-                                     return held.try_emplace(std::move(program), pipeline).first->second;
-                                 });
+    return data::outcomes::present(data::outcomes::find(held, program), [&] {
+        return make_descriptor(library, program).and_then([compiler](auto descriptor) { return compiled(compiler, descriptor); }).transform([&](Pipeline pipeline) {
+            return held.try_emplace(std::move(program), pipeline).first->second;
+        });
+    });
 }
 
 // --- [ENCODING]

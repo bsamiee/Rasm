@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <iterator>
 #include <optional>
 #include <span>
 
@@ -11,6 +12,11 @@ namespace data::outcomes {
 template <typename Value>
 constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcept -> std::optional<Value&> {
     return found == nullptr ? std::nullopt : std::optional<Value&>{*found};
+}
+
+template <std::input_iterator Place, std::sentinel_for<Place> Last>
+constexpr auto borrowed(Place found [[clang::lifetimebound]], Last last) -> std::optional<std::iter_reference_t<Place>> {
+    return found == last ? std::nullopt : std::optional<std::iter_reference_t<Place>>{*found};
 }
 
 template <typename Item>

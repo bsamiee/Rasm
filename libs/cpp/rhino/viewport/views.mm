@@ -125,8 +125,7 @@ auto viewport_in(const CRhinoDoc& document, const rhino_uuid& id) -> std::expect
         auto views = values::objects_in(objects) | std::views::transform([](const CRhinoObject& object) static {
             return borrowed(CRhinoDetailViewObject::Cast(&object)).transform([](const CRhinoDetailViewObject& detail) static -> const CRhinoViewport& { return detail.Viewport(); });
         }) | std::views::join;
-        const auto found = std::ranges::find(views, wanted, &CRhinoViewport::ViewportId);
-        return found == views.end() ? std::nullopt : std::optional<const CRhinoViewport&>{*found};
+        return borrowed(std::ranges::find(views, wanted, &CRhinoViewport::ViewportId), views.end());
     };
     return require(!ON_UuidIsNil(wanted), values::Rhino_error::invalid).and_then([&] { return require(!document.IsClosing(), values::Rhino_error::missing); }).and_then([&] {
         const auto viewport = borrowed(document.ViewportFromId(wanted));

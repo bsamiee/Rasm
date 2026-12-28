@@ -137,7 +137,7 @@ struct Departure {
     std::vector<std::uint32_t> parts;
     Clock::time_point until;
 
-    auto shown_in(const View& view) -> std::optional<Evaluation&>;
+    auto shown_in(const View& view) [[clang::lifetimebound]] -> std::optional<Evaluation&>;
 };
 
 struct Drag_base {

@@ -107,8 +107,7 @@ auto dismissal_of(const Overlay& overlay, const ON_UUID& viewport) -> std::optio
         const auto back = std::ranges::find_last_if(parts, is_dismissal);
         return back.empty() ? std::nullopt : Held_part::at(shown, static_cast<std::uint32_t>(back.begin() - parts.begin()));
     }) | std::views::join;
-    const auto first = dismissals.begin();
-    return first == dismissals.end() ? std::nullopt : std::optional{*first};
+    return borrowed(dismissals.begin(), dismissals.end());
 }
 
 auto focus_view(List& list, std::optional<const CRhinoViewport&> viewport) -> std::optional<Evaluation&> {

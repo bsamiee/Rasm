@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "display_lists.h"
 #include "rhino/arguments.hpp"
@@ -187,9 +188,9 @@ struct Rows {
     bool referencing{};
     bool tracks_pointer{};
 
-    auto part_index(std::uint64_t id) const noexcept -> std::optional<std::uint32_t> { return index_of(part_ids, id); }
+    auto part_index(std::uint64_t id) const noexcept -> std::optional<std::uint32_t> { return data::outcomes::find(part_ids, id); }
 
-    auto component_index(std::uint64_t id) const noexcept -> std::optional<std::uint32_t> { return index_of(component_ids, id); }
+    auto component_index(std::uint64_t id) const noexcept -> std::optional<std::uint32_t> { return data::outcomes::find(component_ids, id); }
 
     auto part_at(std::optional<std::uint32_t> part) const& noexcept [[clang::lifetimebound, clang::nonallocating]] -> std::optional<const rhino_part&> {
         return data::outcomes::borrowed(part && *part < parts.size() ? &parts[*part] : nullptr);
@@ -204,12 +205,6 @@ struct Rows {
     auto drawing(rhino_handle handle) const& noexcept [[clang::lifetimebound]] -> std::optional<viewport::Drawing&> {
         const auto found = drawings.find(drawing_key(handle));
         return data::outcomes::borrowed(found == drawings.end() ? nullptr : found->second.get());
-    }
-
-private:
-    static auto index_of(const ankerl::unordered_dense::map<std::uint64_t, std::uint32_t>& indices, std::uint64_t id) noexcept -> std::optional<std::uint32_t> {
-        const auto found = indices.find(id);
-        return found == indices.end() ? std::nullopt : std::optional{found->second};
     }
 };
 
