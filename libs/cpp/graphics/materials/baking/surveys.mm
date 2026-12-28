@@ -393,11 +393,11 @@ auto Surveys::measure(imaging_relief asked, const Window& over, const Window& ne
     const auto& domain = recorder.domain;
     const auto [origin, grid] = domain.interior(over, need);
     asked.domain = domain.over(over);
-    asked.part = {
-        .x = static_cast<std::uint32_t>(origin.width),
-        .y = static_cast<std::uint32_t>(origin.height),
-        .width = static_cast<std::uint32_t>(grid.width),
-        .height = static_cast<std::uint32_t>(grid.height)
+    asked.region = {
+        .left = static_cast<std::int32_t>(origin.width),
+        .top = static_cast<std::int32_t>(origin.height),
+        .right = static_cast<std::int32_t>(origin.width + grid.width),
+        .bottom = static_cast<std::int32_t>(origin.height + grid.height)
     };
     return recorder.run<imaging_relief_plan>(asked, MTLSizeMake(levels.width, levels.height, 1U), {{imaging_relief_role_levels, levels}}, {{role, nil}}).texture(role);
 }

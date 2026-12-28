@@ -12,9 +12,9 @@ extension Relief_domain {
 // --- [MEASURES]
 
 extension imaging_relief {
-    public init(over domain: Relief_domain, channel: UInt32 = 0, part: imaging_relief_part = .init(), isComplete: Bool = false) {
+    public init(over domain: Relief_domain, channel: UInt32 = 0, region: Sample_region = .init(), isComplete: Bool = false) {
         self.init()
-        (self.domain, self.channel, self.part, self.complete) = (domain, channel, part, isComplete ? 1 : 0)
+        (self.domain, self.channel, self.region, self.complete) = (domain, channel, region, isComplete ? 1 : 0)
     }
 
     public func plan(
