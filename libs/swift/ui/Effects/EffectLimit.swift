@@ -1,5 +1,5 @@
 internal import EffectsLayout
-internal import Imaging
+public import Imaging
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
@@ -54,6 +54,8 @@ public struct Limited<Base: Effect>: Effect {
     public var drivers: EffectDriver { base.drivers.union(limit.coverage.drivers) }
     public var authoredColors: Set<Color> { base.authoredColors }
     public var degradesOnReduceTransparency: Bool { base.degradesOnReduceTransparency }
+    public var withoutFlashes: Self { Self(base: base.withoutFlashes, limit: limit) }
+    public var withoutTransparency: Self { Self(base: base.withoutTransparency, limit: limit) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
