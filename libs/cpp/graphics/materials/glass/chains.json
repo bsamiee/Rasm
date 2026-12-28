@@ -140,6 +140,51 @@
                 { "stage": "material_solid", "base": "cloudy_ice" },
                 { "stage": "material_ice_tubes", "base": "cube" }
             ]
+        },
+        "broken_tempered_glass": {
+            "synonyms": ["shattered safety glass", "toughened glass broken to dice"],
+            "source": "At least 40 pieces in 50 mm by 50 mm for 4 to 12 mm glass, EN 12150-1",
+            "width": 0.4,
+            "stages": [
+                { "stage": "material_glass", "base": "tempered" },
+                { "stage": "material_impact", "base": "toughened" }
+            ]
+        },
+        "cracked_laminated_glass": {
+            "synonyms": ["cracked safety glass", "spider web crack"],
+            "source": "Chosen for two plies that cracked apart and stayed on their interlayer",
+            "width": 0.4,
+            "stages": [
+                { "stage": "material_glass", "base": "laminated" },
+                { "stage": "material_impact", "base": "laminated" }
+            ]
+        },
+        "cracked_glazing": {
+            "synonyms": ["facade with a cracked pane"],
+            "source": "Chosen for a fritted laminate with a share of its panes struck",
+            "width": 2.5,
+            "stages": [
+                { "stage": "material_glazing", "base": "fritted_pane", "units": { "depth": 0.0135 }, "glass": { "base": "laminated", "pane": 1 } },
+                { "stage": "material_impact", "base": "laminated" }
+            ]
+        },
+        "broken_shop_window": {
+            "synonyms": ["smashed window", "vandalized glass"],
+            "source": "Chosen for two plies on their interlayer, struck low by a stone and then high by a hammer, with the lower left corner out of its putty",
+            "width": 1.3,
+            "stages": [
+                { "stage": "material_glass", "base": "laminated" },
+                { "stage": "material_impact", "base": "shop_window" }
+            ]
+        },
+        "frosted_window": {
+            "synonyms": ["ice ferns", "frost flowers"],
+            "source": "Chosen from photographs of a car window and an old house",
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_glass", "base": "float" },
+                { "stage": "material_frost", "base": "window" }
+            ]
         }
     }
 }

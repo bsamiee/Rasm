@@ -74,18 +74,6 @@
             ]
         },
         "laminated_opal": { "base": "laminated", "plies": { "interlayer": { "medium": { "scattering": [380.0, 380.0, 380.0] } } } },
-        "tempered_broken": {
-            "sheet": {
-                "matrix": "clear_glass",
-                "clefts": [{ "name": "dice", "base": "quenched", "cracks": { "network": { "across": 0.05, "along": 0.055, "down": 0.0, "turn": 0.9, "maturity": 1.0, "finest": 0.0066, "aperture": 0.00018, "aperture_spread": 0.3, "scaling": 0.05 } } }],
-                "faces": [{ "base": "floated" }, { "base": "floated" }],
-                "thickness": 0.006
-            }
-        },
-        "fractured_laminate": {
-            "base": "laminated",
-            "sheet": { "clefts": [{ "base": "quenched", "cracks": { "network": { "down": 0.006, "finest": 0.0039, "aperture": 0.0003, "sheets": 2, "ratio": 0.5, "taper": 0.5, "branches": 2, "branch_angle": 0.48, "branch_length": 0.28 }, "motion": { "slip": 0.5, "rotation": 0.008 } }, "depth": 0.006 }] }
-        },
         "crackle": { "sheet": { "matrix": "clear_glass", "clefts": [{ "name": "quenched", "base": "quenched" }], "faces": [{ "base": "wavy" }, { "base": "wavy" }], "thickness": 0.006 } },
         "flashed_opal": { "sheet": { "matrix": "opal_glass", "faces": [{ "base": "floated" }, { "base": "floated" }], "thickness": 0.0005 }, "plies": [{ "medium": "low_iron_glass", "thickness": 0.003 }] },
         "flashed_cobalt": { "sheet": { "matrix": "cobalt_glass", "faces": [{ "base": "wavy" }, { "base": "wavy" }], "thickness": 0.0004 }, "plies": [{ "medium": "low_iron_glass", "thickness": 0.0028 }] },
