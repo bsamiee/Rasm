@@ -85,7 +85,9 @@ typedef struct material_instance {
 // --- [EDITS]
 
 typedef enum __attribute__((enum_extensibility(closed))) material_edit_kind : uint32_t {
-    material_edit_kind_text MEANING("JSON as a design writes it, count bytes. An object changes the keys it states and leaves the rest"),
+    material_edit_kind_text
+    MEANING("JSON as a design writes it, count bytes. An object changes the keys it states and leaves the rest. A Weaving Information File at the place of a weave changes its draft, its stripes and "
+            "their spacing and thickness, and leaves its yarns"),
     material_edit_kind_lanes MEANING("Numbers of a control, count doubles. A control that followed a field keeps it for later"),
     material_edit_kind_node MEANING("material_node for a stage, a field, a part or an entry"),
     material_edit_kind_control MEANING("field_control for the control at the place, its field counted in the graph of the design, then among the fields earlier edits added"),
@@ -116,7 +118,7 @@ typedef struct material_edit {
     OPERATION(design_read, \
         material_status, \
         (const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error), \
-        MEANING("Reads an immutable design from JSON. It retains its library")) \
+        MEANING("Reads an immutable design from JSON, or from a Weaving Information File, which makes one of cotton cloth. It retains its library")) \
     OPERATION(design_create, \
         material_status, \
         (const material_library* library, const material_graph* graph, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error), \
@@ -131,6 +133,12 @@ typedef struct material_edit {
         MEANING("Makes a design of the stage or list at a place with the fields and chains it uses")) \
     OPERATION(design_graph_read, const material_graph* _Nonnull, (const material_design* design), MEANING("Graph of the design, which lives as long as it")) \
     OPERATION(design_text_read, const char* _Nonnull, (const material_design* design), MEANING("Text stating every value. Reading it and writing it again gives the same bytes")) \
+    OPERATION(design_weave_read, \
+        material_status, \
+        (const material_design* design, const char* place MEANING("Weave, as an edit takes it"), const char* _Nullable* _Nonnull text, const material_error* _Nullable* _Nullable error), \
+        MEANING("Weave as a Weaving Information File, which weaving programs and looms open: threading, tie-up, treadling, and the color, spacing and thickness of each end and pick over one " \
+                "repeat. " \
+                "Fades, a figure and dyes along a yarn stay out of it. The text lives as long as the library")) \
     OPERATION(design_changes_read, \
         size_t, \
         (const material_design* design, const material_design* other, const char* _Nullable* _Nullable places, size_t capacity), \

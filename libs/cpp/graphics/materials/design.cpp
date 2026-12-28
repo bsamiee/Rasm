@@ -22,6 +22,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/outcome.hpp"
+#include "textiles/weave.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
@@ -816,7 +817,8 @@ struct Editor {
 
     auto text(const material_edit& edit, const std::string& place) -> std::expected<void, Refusal> {
         const auto held = viewed(static_cast<const char*>(edit.value), edit.count);
-        return parsed({held.data(), held.size()})
+        const std::string_view stated{held.data(), held.size()};
+        return (is_weaving_file(stated) ? weave_of(stated, standing(document, tokens(place))) : parsed(stated))
             .transform_error([&](Refusal refusal) {
                 refusal.place = place;
                 return refusal;
@@ -1241,10 +1243,18 @@ auto material_design_read(const material_library* library, const char* text, siz
     const auto catalog = catalog_of(*library);
     return opened(catalog, host_of(*library), design, error, [&] {
         const auto held = viewed(text, size);
+        const std::string_view stated{held.data(), held.size()};
+        const auto woven = [&] {
+            return graphics::materials::weave_of(stated, std::nullopt).transform([](glz::generic stage) static {
+                glz::generic::object_t whole{};
+                whole["formed"] = glz::generic::array_t{std::move(stage)};
+                return glz::generic(std::move(whole));
+            });
+        };
         Document made{};
-        return graphics::materials::parsed({held.data(), held.size()}).and_then([&](const glz::generic& value) { return graphics::materials::decoded(*catalog, made, value); }).transform([&] {
-            return std::move(made);
-        });
+        return (graphics::materials::is_weaving_file(stated) ? woven() : graphics::materials::parsed(stated))
+            .and_then([&](const glz::generic& value) { return graphics::materials::decoded(*catalog, made, value); })
+            .transform([&] { return std::move(made); });
     });
 }
 
@@ -1273,6 +1283,14 @@ auto material_design_graph_read(const material_design* design) noexcept -> const
 auto material_design_text_read(const material_design* design) noexcept -> const char* {
     std::call_once(design->written, [&] { design->text = graphics::materials::text_of(graphics::materials::document_json(design->document)) + "\n"; });
     return design->text.c_str();
+}
+
+auto material_design_weave_read(const material_design* design, const char* place, const char* _Nullable* _Nonnull text, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    return graphics::materials::answered(borrowed(error), contain([&] -> std::expected<void, graphics::materials::Refusal> {
+        const auto at = graphics::materials::whole_place(design->document, place);
+        const auto weave = graphics::materials::standing(design->document, graphics::materials::tokens(at)).value_or(glz::generic{});
+        return graphics::materials::weaving_file(weave, at).transform([&](std::string made) { *text = design->catalog->kept(std::move(made)); });
+    }));
 }
 
 auto material_design_changes_read(const material_design* design, const material_design* other, const char* _Nullable* _Nullable places, size_t capacity) noexcept -> size_t {
