@@ -44,7 +44,7 @@ internal static class StudioTools {
     };
 
     internal static Row<StudioState> Note(string name, Func<StudioState, Option<string>> text)
-        => Row.Show<StudioState>(name, state => new View.Text(text(state).IfNone("")) { Role = TypeRole.Note }) with { Shown = state => text(state).IsSome };
+        => Row.Show<StudioState>(name, state => text(state).Map<View>(static said => new View.Text(said) { Role = TypeRole.Note }).IfNone(View.Empty)) with { Shown = state => text(state).IsSome };
 
     private static readonly Group<StudioState> s_material = new(
         Row.Of<StudioState, string>("Name", static state => Some(state.Title), static (state, name) => state with { Edited = state.Edited with { Name = Conversions.Present(name.Trim()) } }),

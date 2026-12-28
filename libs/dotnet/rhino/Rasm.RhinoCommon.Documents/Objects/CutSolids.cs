@@ -41,12 +41,21 @@ internal sealed record CutSolid<T>(SolidCuts<T> Cuts, GeometryBase Whole) where 
 }
 
 [Description("What a person is told of an edit that a solid or a cutter could not follow in full")]
-public enum CutNotice {
-    [Description("A solid is gone or became part of another, so its cutters cut nothing")] SolidGone,
-    [Description("A solid was reshaped, so its openings stay and follow nothing")] SolidReshaped,
-    [Description("A cutter stands clear of its solid and cuts nothing until it is back")] CutterClear,
-    [Description("A cutter cannot follow its solid and stays where it was")] CutterStayed,
-    [Description("A solid could not be cut again and keeps its last openings")] CutRefused,
+public closed record CutNotice {
+    [Description("A solid is gone or became part of another, so its cutters cut nothing")]
+    public sealed record SolidGone : CutNotice;
+
+    [Description("A solid was reshaped, so its openings stay and follow nothing")]
+    public sealed record SolidReshaped : CutNotice;
+
+    [Description("A cutter stands clear of its solid and cuts nothing until it is back")]
+    public sealed record CutterClear : CutNotice;
+
+    [Description("A cutter cannot follow its solid and stays where it was")]
+    public sealed record CutterStayed(Error Reason) : CutNotice;
+
+    [Description("A solid could not be cut again and keeps its last openings")]
+    public sealed record CutRefused(Error Reason) : CutNotice;
 }
 
 [Description("""
@@ -74,7 +83,7 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
     [Description("Name of the undo step of a change made outside a command")]
     public required string Title { get; init; }
 
-    public Func<CutNotice, Option<Error>, IO<Unit>> Told { get; init; } = static (_, _) => unitIO;
+    public Func<CutNotice, IO<Unit>> Told { get; init; } = static _ => unitIO;
 
     [Description("What else a solid states of its openings, from its uncut shape and what cuts it. Asked with none once it is whole again")]
     public Option<Func<RhinoDoc, Option<(GeometryBase Whole, Seq<(Guid Id, T State)> Cutters)>, Fin<Step<ObjectAttributes>>>> Stated { get; init; }
@@ -166,7 +175,7 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
             from lost in solids.Distinct().Filter(id => Live(doc, id).IsNone).Strict().MapM(id => Lost(doc, id))
             from left in Followed(doc, present)
             from cut in present.MapM(solid => Recut(doc, solid, again))
-            from told in (lost.Flatten() + left + cut.Flatten()).Distinct().IterM(row => Told(row.Notice, row.Reason))
+            from told in (lost.Flatten() + left + cut.Flatten()).Distinct().IterM(Told)
             select told, new Redraw.Silent()).OnMainThread;
 
     private IO<Unit> Claimed(RhinoDoc doc, RhinoObject solid)
@@ -176,12 +185,12 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
                 .IterM(row => Link(doc, row.Owner, ids => ids.Filter(id => id != held.Cuts.Solid).Add(solid.Id)))),
             None: static () => unitIO);
 
-    private IO<Seq<(CutNotice Notice, Option<Error> Reason)>> Lost(RhinoDoc doc, Guid solid)
+    private IO<Seq<CutNotice>> Lost(RhinoDoc doc, Guid solid)
         => from rows in Linked(doc, solid)
            from loosed in rows.IterM(row => Link(doc, row.Owner, ids => ids.Filter(id => id != solid)))
-           select Conversions.Present(!rows.IsEmpty, (Notice: CutNotice.SolidGone, Reason: Option<Error>.None)).ToSeq();
+           select Conversions.Present<CutNotice>(!rows.IsEmpty, new CutNotice.SolidGone()).ToSeq();
 
-    private IO<Seq<(CutNotice Notice, Option<Error> Reason)>> Followed(RhinoDoc doc, Seq<RhinoObject> solids) {
+    private IO<Seq<CutNotice>> Followed(RhinoDoc doc, Seq<RhinoObject> solids) {
         return toSeq(solids.Bind(solid => Held(solid).Filter(held => held.Cuts.Solid == solid.Id && held.Motion != Transform.Identity).ToSeq()
                 .Bind(static held => held.Cuts.Cutters.Map(cutter => (Cutter: cutter, Solid: held)))).DistinctBy(static row => row.Cutter.Id))
             .MapM(row => (from owner in Live(doc, row.Cutter.Id)
@@ -190,9 +199,9 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
                           select Carried(row.Solid, row.Cutter).Match(
                               Succ: next => when(CutBy(doc, owner.Id, state).ForAll(solid => Carries(solid, owner.Id, next)), ObjectEdits.Transform(
                                   doc, new ObjectTarget.Ids(cutters.ObjectIds(owner)), row.Solid.Motion, modes: ObjectModes.Ignored).Map(unit)).As()
-                                  .Map(static _ => Seq<(CutNotice Notice, Option<Error> Reason)>()),
-                              Fail: static error => IO.pure(Seq((Notice: CutNotice.CutterStayed, Reason: Some(error))))))
-                .IfNone(() => IO.pure(Seq<(CutNotice Notice, Option<Error> Reason)>())))
+                                  .Map(static _ => Seq<CutNotice>()),
+                              Fail: static error => IO.pure(Seq<CutNotice>(new CutNotice.CutterStayed(error)))))
+                .IfNone(() => IO.pure(Seq<CutNotice>())))
             .Map(static notes => notes.Flatten());
 
         bool Carries(RhinoObject solid, Guid cutter, T next)
@@ -200,7 +209,7 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
                 .Exists(known => Carried(held, known).Exists(moved => Coincides(moved, next, doc.ModelAbsoluteTolerance))));
     }
 
-    private IO<Seq<(CutNotice Notice, Option<Error> Reason)>> Recut(RhinoDoc doc, RhinoObject solid, bool again) {
+    private IO<Seq<CutNotice>> Recut(RhinoDoc doc, RhinoObject solid, bool again) {
         Option<CutSolid<T>> stored = Held(solid);
         Option<CutSolid<T>> own = stored.Filter(held => held.Cuts.Solid == solid.Id);
         bool shaped = stored.ForAll(held => solid.Geometry.KeepsCorners(held.Cuts.Corners, held.Motion, doc.ModelAbsoluteTolerance));
@@ -210,9 +219,8 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
                let held = kept.Map(row => new SolidCutter<T>(row.Owner.Id, Solids.Set([], row.State))).Strict()
                let cutting = (held + own.Filter(_ => shaped).ToSeq().Bind(prior => prior.Cuts.Cutters.Filter(known => Broken(known.Id))
                    .Map(known => known with { State = Carried(prior, known).IfFail(known.State) }))).Strict()
-               let notes = Conversions.Present(!shaped || (stored.IsNone && !freed.IsEmpty), (Notice: CutNotice.SolidReshaped, Reason: Option<Error>.None)).ToSeq()
-                   + Conversions.Present(held.Exists(cutter => !own.Exists(prior => Holds(prior, cutter)) && !Meets(solid, cutter.State)),
-                       (Notice: CutNotice.CutterClear, Reason: Option<Error>.None)).ToSeq()
+               let notes = Conversions.Present<CutNotice>(!shaped || (stored.IsNone && !freed.IsEmpty), new CutNotice.SolidReshaped()).ToSeq()
+                   + Conversions.Present<CutNotice>(held.Exists(cutter => !own.Exists(prior => Holds(prior, cutter)) && !Meets(solid, cutter.State)), new CutNotice.CutterClear()).ToSeq()
                from loosed in freed.IterM(row => Link(doc, row.Owner, ids => ids.Filter(id => id != solid.Id)))
                from written in (cutting.IsEmpty, stored.IsSome) switch {
                    (true, true) => Written(doc, solid, live => own.Filter(_ => shaped).Map(static prior => prior.Whole).IfNone(live), None),
@@ -281,5 +289,5 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
 
     private IO<Unit> Settled(RhinoDoc doc, Seq<Guid> solids)
         => Update(doc, solids) | @catch(static error => error.IsExpected && !error.IsCancellation, error => solids is [_]
-            ? Told(CutNotice.CutRefused, Some(error)) : solids.IterM(solid => Settled(doc, [solid])));
+            ? Told(new CutNotice.CutRefused(error)) : solids.IterM(solid => Settled(doc, [solid])));
 }

@@ -41,19 +41,16 @@ internal static class WallOpening {
         Meets = static (wall, arch) => ArchWall.Around(wall, arch).IsSome,
         Coincides = static (one, other, tolerance) => one.Coincides(other, tolerance),
         Title = "Wall opening",
-        Told = static (notice, reason) => Notice.Tell(Said(notice, reason.Map(ArchReason.Said).IfNone(""))),
-        Stated = Some<Func<RhinoDoc, Option<(GeometryBase Whole, Seq<(Guid Id, Arch State)> Cutters)>, Fin<Step<ObjectAttributes>>>>(static (doc, cut) =>
-            cut.Traverse(held => Lined(doc, held.Whole, held.Cutters)).As().Map(static rows => Openings.Edit<ObjectAttributes>(_ => rows))),
-    };
-
-    private static string Said(CutNotice notice, string reason)
-        => notice switch {
+        Told = static notice => Notice.Tell(notice switch {
             CutNotice.SolidGone => "A wall is gone or became part of another solid, so its arches cut nothing until they are given a wall",
             CutNotice.SolidReshaped => "The wall was reshaped, so its openings stay as they are and no longer follow the arches",
             CutNotice.CutterClear => "An arch stands clear of its wall and cuts nothing until it is back",
-            CutNotice.CutterStayed => LocalText.Of("The arch stays where it was as its wall changes. {0}", reason).Local,
-            CutNotice.CutRefused => LocalText.Of("The wall keeps its last opening. {0}", reason).Local,
-        };
+            CutNotice.CutterStayed { Reason: var reason } => LocalText.Of("The arch stays where it was as its wall changes. {0}", ArchReason.Said(reason)).Local,
+            CutNotice.CutRefused { Reason: var reason } => LocalText.Of("The wall keeps its last opening. {0}", ArchReason.Said(reason)).Local,
+        }),
+        Stated = Some<Func<RhinoDoc, Option<(GeometryBase Whole, Seq<(Guid Id, Arch State)> Cutters)>, Fin<Step<ObjectAttributes>>>>(static (doc, cut) =>
+            cut.Traverse(held => Lined(doc, held.Whole, held.Cutters)).As().Map(static rows => Openings.Edit<ObjectAttributes>(_ => rows))),
+    };
 
     private static Fin<Seq<Placed<MasonryOpening>>> Lined(RhinoDoc doc, GeometryBase wall, Seq<(Guid Id, Arch State)> arches)
         => Tolerances.Validated(doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians).Bind(tolerances => {

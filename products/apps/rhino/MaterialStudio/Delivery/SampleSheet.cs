@@ -358,7 +358,8 @@ internal static class SampleSheet {
         Seq<double> joints = toSeq(repeat.Joints.Map(static joint => joint.Width).Order()).Strict();
         string narrow = Sized(joints.Head.IfNone(0d));
         string wide = Sized(joints.Last.IfNone(0d));
-        FrozenDictionary<string, int> bought = wall.ToSeq().Bind(static run => run.Orders).Bind(static order => order.Bought).GroupBy(static units => units.Lot.Bind(static lot => lot.Name).IfNone(""), StringComparer.OrdinalIgnoreCase)
+        FrozenDictionary<string, int> bought = wall.ToSeq().Bind(static run => run.Orders).Bind(static order => order.Bought)
+            .Choose(static units => units.Lot.Bind(static lot => lot.Name).Map(name => (Name: name, units.Count))).GroupBy(static lot => lot.Name, StringComparer.OrdinalIgnoreCase)
             .ToFrozenDictionary(static lot => lot.Key, static lot => lot.Sum(static units => units.Count), StringComparer.OrdinalIgnoreCase);
         return [
             string.Equals(narrow, wide, StringComparison.Ordinal)

@@ -239,7 +239,7 @@ internal static class RepairBrush {
     private static readonly Field<StudioState, Guid> s_material = Row.Of<StudioState, Guid>("Material", static state => Coat(state).Map(static entry => entry.Id),
         static (state, id) => With(state, held => held with { Material = Some(id) }),
         static state => new Domain<Guid>.Offered(state.Materials.Filter(entry => entry.Finish.IsSome && state.Stored.ForAll(held => held.Id != entry.Id)).Map(static entry => entry.Id).Strict())) with {
-        Face = static (state, id) => new Item<Guid>(state.Materials.Find(entry => entry.Id == id).Map(static entry => entry.Name).IfNone("")),
+        Face = static (state, id) => new Item<Guid>(state.Materials.Find(entry => entry.Id == id).Map(static entry => entry.Name).IfNone("No longer in this model")),
         Shown = static state => state.Bench.Repair.Kind.TakesMaterial,
         Help = "Any design in this model.",
     };
@@ -262,7 +262,9 @@ internal static class RepairBrush {
             Row.Run<StudioState>("Along an Edge", static state => Coated(state).Map(_ => Along(state))) with { Help = "Follows sills, corners or curves at the width of the brush." },
             StudioTools.Note("Forming", Unshown)) { Name = "Repair" },
         new Group<StudioState>(
-            Row.Show<StudioState>("Laid", static state => new View.Text(Chosen(state).Bind(static chosen => chosen.Event).Map(static held => held.Name).IfNone("")) { Role = TypeRole.Body }),
+            Row.Show<StudioState>("Laid", static state => Chosen(state).Bind(static chosen => chosen.Event).Map<View>(static held => new View.Text(held.Name) { Role = TypeRole.Body }).IfNone(View.Empty)) with {
+                Shown = static state => Chosen(state).Exists(static chosen => chosen.Event.IsSome),
+            },
             Row.Of<StudioState, double>("Stroke width", static state => Chosen(state).Map(chosen => Quantities.From(chosen.Width, state.Units.Length).Meters.ToDouble()), Widened,
                 static _ => new Domain<double>.Measured(Scale.Length.Above(0.001d))),
             Row.Of<StudioState, double>("Made in year", static state => Chosen(state).Bind(static chosen => chosen.Event).Bind(static held => held.Dated).Map(static dated => dated.Date), Redated,
