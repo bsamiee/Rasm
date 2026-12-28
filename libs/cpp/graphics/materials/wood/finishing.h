@@ -109,7 +109,7 @@ struct Tooled_wood {
 
 struct Grain_split {
     Fractured crack;
-    Fracture_slot slot{};
+    Fractured::Slot slot{};
     Dual<2> share MEANING("Share of the face the cracks open") = 0.0F;
 };
 
