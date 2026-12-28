@@ -63,6 +63,7 @@ public import ShadingLayout
 
     public var process: Print_process
     public var plates: [Plate]
+    public var impression: Int = 0
     public var sheet: Sheet = Sheet()
     public var lamp: Viewing_lamp = Viewing_lamp()
     public var head: Print_head? = nil
@@ -80,15 +81,15 @@ public import ShadingLayout
     ) -> Pass.Plan {
         let reading = held.merging([picture].compactMap(\.self).map { (.picture, $0) }) { stated, _ in stated }
         let drawn = [print_role.picture, .separations, .artwork, .form, .bends].lazy.compactMap { role in reading[role] ?? planes[role] }.first
-        let shown = planes.first { role, _ in role.rawValue >= print_role.bare_sheet.rawValue && role != .inks }?.value ?? drawn
+        let shown = planes.first { role, _ in (print_role.bare_sheet.rawValue..<print_role.rows.rawValue).contains(role.rawValue) && role != .inks }?.value ?? drawn
         return Pass.Plan(
             size: window ?? SIMD2(shown?.width ?? 1, shown?.height ?? 1), reading: reading.mapValues { .texture($0) }, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging
         ) { [self] request, storage, size, refusal in
             let arena = RecordArena()
             let proof = unsafe Print_proof(
-                process: process, plates: .init(first: arena.list(plates.map(\.record)), count: UInt32(clamping: plates.count), offset: 0), columns: UInt32(clamping: drawn?.width ?? 1),
-                rows: UInt32(clamping: drawn?.height ?? 1), exposed_rows: UInt32(clamping: exposedRows), head: head ?? Print_head(), setter: arena.list([setter].compactMap(\.self)), lamp: lamp,
-                sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion)
+                process: process, plates: .init(first: arena.list(plates.map(\.record)), count: UInt32(clamping: plates.count), offset: 0), impression: UInt32(clamping: impression),
+                columns: UInt32(clamping: drawn?.width ?? 1), rows: UInt32(clamping: drawn?.height ?? 1), exposed_rows: UInt32(clamping: exposedRows), head: head ?? Print_head(),
+                setter: arena.list([setter].compactMap(\.self)), lamp: lamp, sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion)
             return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: proof) { proof in unsafe imaging_print_plan(proof, request, storage, size, refusal) } }
         }
     }

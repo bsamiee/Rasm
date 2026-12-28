@@ -121,6 +121,8 @@
         },
         "inkjet": { "source": "Film of 0.1 um at the most ink laid, by electron microscope, patent EP2844494B1. Roughness estimated. Spread 0, as the dot was measured on the sheet", "film": 1e-7, "roughness": 0.88 }
     },
+    "Plate_marks": { "sheetfed": { "title": "Sheet-fed", "source": "Lines of a quarter point. The rest chosen", "distance": 0.003, "length": 0.005, "width": 8.8e-5, "target": 0.003, "wedge": 0.005, "label": 0.004 } },
+    "Plate_setter": { "sheetfed": { "title": "Sheet-fed", "source": "2400 dots an inch as commonly stated. The margin chosen", "resolution": 2400.0, "margin": 0.015, "marks": "sheetfed" } },
     "Print_plate": {
         "offset": { "screen": "offset", "press": "offset" },
         "offset_on_card": { "screen": { "base": "offset", "ruling": 164.0 }, "press": "offset_on_card" },

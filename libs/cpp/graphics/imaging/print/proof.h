@@ -61,7 +61,8 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_emission
     MEANING("Light its fluorescent inks give off under the lamp, which print_role_reflectance holds too, then the mean wavelength of what excites them, um. A renderer with lamps of "
             "its own takes it off that color and adds it by their light at that wavelength"),
-    print_role_rows MEANING("Rows of the first solved field, kept from frame to frame. Each of the eight takes two roles, its rows and then their waves")
+    print_role_rows MEANING("Rows of the first solved field. Each of the eight takes two roles, its rows and then their waves. A caller that draws one sheet in windows takes them once "
+                            "and holds them. Where slack and interval are above 0 the plan keeps them from frame to frame")
 } print_role;
 
 typedef struct Print_head {
@@ -74,6 +75,7 @@ ROWS(Print_plate);
 typedef struct Print_proof {
     Print_process process MEANING("The plan takes the count from the plates, the size of the whole sheet where size is 0, and the scale from the width of the picture asked for where texel_size is 0");
     Print_plate_rows plates MEANING("Plates in print order, first ink lowest");
+    uint32_t impression SUPPLIED("Sheets of the run printed before this one. Each sheet has fibers, register and faults of the press of its own, and finds the plates worn by the ones before");
     uint32_t columns SUPPLIED("Pixels of the picture and its separations, over the whole printed size");
     uint32_t rows SUPPLIED("Rows of them");
     uint32_t exposed_rows SUPPLIED("Rows of dots in one image of the setter, 0 for all from its first row on");

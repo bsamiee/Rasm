@@ -518,7 +518,8 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
         };
         const float mottled = varied(press.mottle, point, texel, branch(own, 1U));
         const float streaked = varied(press.streaks, point, texel, branch(own, 2U));
-        const float lost = press.wear * metal::max(0.0F, 1.0F + mottled) - press.spread;
+        const auto worn = [&] { return varied(press.mottle, plate_place(process, index, point), texel, branch(branch(seeded(process.screen), index), 1U)); };
+        const float lost = (press.wear > 0.0F ? press.wear * metal::max(1.0F + worn(), 0.0F) : 0.0F) - press.spread;
         const auto inked = [&](const float edge) {
             const float inside = edge * texel + lost + press.raggedness * level.value;
             return float2(screened_coverage(screen, edge, inside, -lost, texel, band), -inside);
