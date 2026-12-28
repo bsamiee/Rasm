@@ -199,7 +199,7 @@ internal static class ExrHeader {
 
     internal static PixelContent Content(Header header, Option<AlphaConvention> alpha)
         => alpha.Filter(_ => Text(header, InteropId) != InteropData).Match<PixelContent>(
-            association => new PixelContent.Colors(association, GamutOf(header).Map(static gamut => new ColorEncoding(gamut, new Transfer.Linear()))),
+            association => new PixelContent.Colors(association, GamutOf(header).Map(ColorEncoding.Linear)),
             static () => new PixelContent.Values());
 
     private static Option<Gamut> GamutOf(Header header)

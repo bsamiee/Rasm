@@ -62,7 +62,7 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
         => from range in IO.lift(Fault.Unless(float.IsFinite(Low) && float.IsFinite(High) && Low < High, RhinoReason.OutOfRange, (Low, High)))
            from transform in IO.lift(view.Transform(run.Working, formation.Shown(run.Display)))
            from samples in IO.lift(PixelExtent.Validated(Samples, 1))
-           from rendered in MetalRenderer.Default.Bind(renderer => renderer.Rendered(transform.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), Low, High, samples), samples))
+           from rendered in MetalRenderer.Default.Bind(renderer => renderer.Rendered(transform.Legend(ColorEncoding.Linear(run.Working), Low, High, samples), samples))
            select rendered;
 }
 
