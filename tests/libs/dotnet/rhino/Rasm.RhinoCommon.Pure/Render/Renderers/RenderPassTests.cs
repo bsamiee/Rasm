@@ -12,7 +12,7 @@ namespace Rasm.RhinoCommon.Pure.Tests.Render.Renderers;
 
 public sealed class RenderPassTests {
     private static readonly CameraView s_view = new(
-        new CameraPose(new Plane(Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis), new Point3d(0, 0, -10), new CameraLens.Perspective(Math.PI / 4)),
+        new CameraPose(Plane.WorldXY, new Point3d(0, 0, -10), new CameraLens.Perspective(Math.PI / 4)),
         new FrustumWindow(-1, 1, -1, 1, 1, 50), new System.Drawing.Size(100, 100), default);
     private static readonly RenderProgress s_progress = new(s_view.Pixels, Instant.FromUnixTimeSeconds(0), Pass: 0, Limit: None);
 
@@ -37,9 +37,9 @@ public sealed class RenderPassTests {
     [Fact]
     public void AMovingCameraKeepsItsHistoryAndACutForgetsIt() {
         PassState drawn = After(new PassState(s_view, 0u), SceneChanges.None, s_view, s_progress).Drawn;
-        CameraView panned = From(new Plane(new Point3d(1d, 0d, 0d), Vector3d.XAxis, Vector3d.YAxis));
-        CameraView elsewhere = From(new Plane(new Point3d(1_000d, 0d, 0d), Vector3d.XAxis, Vector3d.YAxis));
-        CameraView above = From(new Plane(new Point3d(0d, 10d, -10d), Vector3d.XAxis, -Vector3d.ZAxis));
+        CameraView panned = From(Plane.WorldXY with { Origin = new Point3d(1d, 0d, 0d) });
+        CameraView elsewhere = From(Plane.WorldXY with { Origin = new Point3d(1_000d, 0d, 0d) });
+        CameraView above = From(Plane.WorldXY with { Origin = new Point3d(0d, 10d, -10d), YAxis = -Vector3d.ZAxis, ZAxis = Vector3d.YAxis });
         Assert.Equal(Some(s_view), After(drawn, SceneChanges.None, panned, s_progress).Pass(0).Previous);
         Assert.All(Seq(elsewhere, above), camera => Assert.True(After(drawn, SceneChanges.None, camera, s_progress).Pass(0).Previous.IsNone));
     }

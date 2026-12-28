@@ -7,7 +7,7 @@ public sealed record InstanceMotion(Transform Now, Option<Transform> Before);
 internal sealed record MeshLandmarks(int Vertices, int Faces, ImmutableArray<Point3d> Points) {
     private const int Count = 8;
 
-    internal static MeshLandmarks None { get; } = new(0, 0, []);
+    internal static MeshLandmarks Unknown { get; } = new(0, 0, []);
 
     internal static MeshLandmarks Of(Mesh mesh) {
         int vertices = mesh.Vertices.Count;
@@ -61,7 +61,7 @@ internal sealed record SceneMotion(
         HashMap<uint, InstancePose> reshaped = remeshed.AsIterable().Fold(Poses, (held, row) => held.SetItem(row.Key, row.Value with { Landmarks = meshes[row.Value.Mesh] }));
         HashMap<uint, InstancePose> placed = changes.Instances.AsIterable().Fold(reshaped, (held, row) => row.Value.Match(
             Some: instance => held.AddOrUpdate(row.Key,
-                new InstancePose(instance.MeshId, instance.MaterialId, meshes.Find(instance.MeshId).IfNone(MeshLandmarks.None), instance.Transform)),
+                new InstancePose(instance.MeshId, instance.MaterialId, meshes.Find(instance.MeshId).IfNone(MeshLandmarks.Unknown), instance.Transform)),
             None: () => held.Remove(row.Key)));
         HashMap<uint, InstancePose> painted = changes.Materials.AsIterable().Fold(placed, static (held, row) => held.TrySetItem(row.Key, pose => pose with { Material = row.Value }));
         return this with {

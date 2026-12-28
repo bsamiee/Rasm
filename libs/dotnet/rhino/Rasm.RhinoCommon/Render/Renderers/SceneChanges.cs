@@ -67,7 +67,7 @@ public sealed record SceneChanges {
 public sealed record SceneLight(Light Light, Option<uint> MaterialId);
 
 public sealed record SceneMesh(Mesh Mesh, Seq<TexturePlacement> Mappings, Transform OcsTransform, Option<ObjectAttributes> Attributes, Option<GeometryBase> Original) {
-    internal MeshLandmarks Landmarks { get; init; } = MeshLandmarks.None;
+    internal MeshLandmarks Landmarks { get; init; } = MeshLandmarks.Unknown;
 }
 
 public sealed record SceneInstance(Guid MeshId, uint MaterialId, Transform Transform, Guid ObjectId, int Layer) {

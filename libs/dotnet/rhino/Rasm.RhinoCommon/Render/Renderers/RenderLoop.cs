@@ -33,9 +33,9 @@ internal sealed class RenderLoop {
             };
 
         private bool Ready(Guid effect, int pass)
-            => _ran.Swap(held => (held.Pass == pass ? held.Ran : HashSet<Guid>()) switch {
-                var ran => (pass, ran.TryAdd(effect), pass > 0 && !ran.Contains(effect)),
-            }).Ready;
+            => _ran.Swap(held => held.Pass == pass
+                ? (pass, held.Ran.TryAdd(effect), pass > 0 && !held.Ran.Contains(effect))
+                : (pass, HashSet<Guid>().Add(effect), pass > 0)).Ready;
     }
 
     private readonly RenderOpening _opening;
@@ -44,9 +44,11 @@ internal sealed class RenderLoop {
     private readonly RenderWork _work;
     private readonly Atom<RenderProgress> _progress;
     private readonly AsyncAutoResetEvent _turns;
+    private readonly PassState _first;
 
     private RenderLoop(RenderOpening opening, RenderFrame frame, SceneQueue scene, RenderWork work, Atom<RenderProgress> progress, AsyncAutoResetEvent turns)
-        => (_opening, _frame, _scene, _work, _progress, _turns) = (opening, frame, scene, work, progress, turns);
+        => (_opening, _frame, _scene, _work, _progress, _turns, _first)
+            = (opening, frame, scene, work, progress, turns, new PassState(opening.Camera, opening.Frame(opening.View)));
 
     internal RenderWork Work => _work;
 
@@ -54,7 +56,8 @@ internal sealed class RenderLoop {
 
     internal static IO<RenderLoop> Started(RenderOpening opening)
         => Scopes.Started<RenderLoop>(ready => Opened(opening).OnMainThread
-            .Bind(loop => ready(loop) >> loop.Rendered.Ensuring(opening.Ended)).Bracket());
+            .Bind(loop => ready(loop) >> (loop.Rendered.Ensuring(opening.Ended)
+                | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, opening.Engine.Caption.English))))).Bracket());
 
     private static IO<RenderLoop> Opened(RenderOpening opening)
         => from now in IO.lift(opening.Engine.Clock.GetCurrentInstant)
@@ -94,10 +97,8 @@ internal sealed class RenderLoop {
     // --- [PASSES]
 
     private IO<Unit> Rendered
-        => Monad.recur(new PassState(_opening.Camera, _opening.Frame(_opening.View)), Turn).As()
-            | @catch(static error => !error.Is(Errors.Cancelled), error =>
-                Change((held, _) => held with { Failed = true, Status = Some(error.Message) }).Ensuring(IO.lift(() => Session.Failed(error, _opening.Engine.Caption.English)))
-                >> IO.fail<Unit>(error));
+        => Monad.recur(_first, Turn).As()
+            | @catch(static error => !error.Is(Errors.Cancelled), error => Change((held, _) => held with { Failed = true, Status = Some(error.Message) }) >> IO.fail<Unit>(error));
 
     private K<IO, Next<PassState, Unit>> Turn(PassState state)
         => (from held in _progress.ValueIO
@@ -138,11 +139,14 @@ internal sealed class RenderLoop {
         => from resumed in Resumed
            from progress in _progress.ValueIO
            from next in pass.Opens || progress.Restarts == restarts
-               ? from outcome in _work.Pass(pass)
-                 from published in unless(_opening.Target is RenderTarget.Viewport, Published(pass.Area, portion)).As()
-                 select Next.Loop<Option<PassOutcome>, Option<PassOutcome>>(Some(outcome))
+               ? Painted(pass, portion).Map(static outcome => Next.Loop<Option<PassOutcome>, Option<PassOutcome>>(Some(outcome)))
                : IO.pure(Next.Done<Option<PassOutcome>, Option<PassOutcome>>(None))
            select next;
+
+    private IO<PassOutcome> Painted(RenderPass pass, double portion)
+        => from outcome in _work.Pass(pass)
+           from published in unless(_opening.Target is RenderTarget.Viewport, Published(pass.Area, portion)).As()
+           select outcome;
 
     private IO<Unit> Published(Rectangle area, double portion)
         => from invalidated in _frame.Invalidate(Some(area))
