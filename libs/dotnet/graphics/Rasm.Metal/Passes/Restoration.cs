@@ -1,9 +1,11 @@
 using System.Numerics;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
@@ -13,6 +15,35 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Restoration {
+    // --- [FINISHING]
+
+    internal static Work Encode(Finishing field, PixelExtent extent)
+        => field switch {
+            Finishing.Debanding deband => new Work.Kernel(KernelRecord.Of(new imaging_debanding {
+                deband = new() { radius = deband.Radius, threshold = deband.Threshold, dither = deband.Dither, step = deband.Stored }, output = deband.Curve.Parameters(deband.Working),
+            }).Called(ShaderFunction.ImagingDeband), [deband.Picture]),
+            Finishing.Antialiasing edges => Work.Draw(edges, extent, Smoothed),
+            Finishing.EncodeGain encode => KernelRecord.Dispatch(Gains(encode.Map, encode.Gamut.Luminance), encode.Standard, encode.Alternate),
+            Finishing.DecodeGain decode => KernelRecord.Dispatch(Gains(decode.Map).Parameters(decode.Weight, decode.Map.PerChannel ? 3u : 1u), decode.Standard, decode.Gain),
+        };
+
+    private static IO<Unit> Smoothed(CommandScope scope, Finishing.Antialiasing edges, MPSImage destination)
+        => from extent in IO.lift(destination.Dimensions)
+           from picture in scope.Image(edges.Picture)
+           from kept in edges.Protection.Traverse(scope.Image).As()
+           from smoothed in scope.Record(nameof(Planners.imaging_antialiasing_plan), _ => new Antialias {
+               light = new Light_weights { rgb = edges.Luminance }, threshold = edges.Threshold, search = (uint)edges.Search, encoded = edges.Encoded.Flag,
+           }, extent, ((uint)imaging_antialiasing_role.smooth, destination), [((uint)imaging_antialiasing_role.picture, Some(picture)), ((uint)imaging_antialiasing_role.kept, kept)])
+           select smoothed;
+
+    private static Gain_encode Gains(GainMap map, Vector3 luminance = default) {
+        Vector3 Lanes(Vector3 values) => map.PerChannel ? values : new Vector3(values.X);
+        return new() {
+            minimum = Lanes(map.MinimumLogGain), maximum = Lanes(map.MaximumLogGain), gamma = Lanes(map.Gamma), standard_offset = Lanes(map.StandardOffset),
+            alternate_offset = Lanes(map.AlternateOffset), luminance = map.PerChannel ? Vector3.Zero : luminance,
+        };
+    }
+
     // --- [EXTREMA]
 
     internal static IO<Unit> Extreme(Target target, ImageFilter.Extremum filter) {

@@ -9,7 +9,7 @@ namespace Rasm.Materials.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class MaterialDesignTests : IDisposable {
+public sealed class MaterialDesignTests(Fixtures fixtures) : IDisposable {
     private readonly MaterialLibrary _library = MaterialLibrary.Open().Run();
 
     public void Dispose() => _library.Dispose();
@@ -19,35 +19,31 @@ public sealed class MaterialDesignTests : IDisposable {
     [Fact]
     public async Task AWallOfMixedLotsWithAPaintedRepairAndOneWetnessComesBackFromItsFileUnchanged() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        DirectoryInfo folder = Directory.CreateTempSubdirectory();
-        try {
-            MaterialDesign wall = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_clinker, _library).ThrowIfFail();
-            MaterialRows lots = wall.Rows("wall", static (ref material_fired_clay stage) => ref stage.units.lots);
-            MaterialDesign design = wall.Edit(
-                lots.Set(("red", new material_lot { share = 6f }), ("pale", new material_lot { share = 3f }), ("burnt", new material_lot { share = 1f })),
-                wall.Rows("wall", static (ref material_fired_clay stage) => ref stage.kiln.lots).Set(
-                    ("red", new material_fired_lot { temperature = -20f }), ("pale", new material_fired_lot { temperature = -90f }), ("burnt", new material_fired_lot { temperature = 80f })),
-                MaterialEdit.Field("repair", new field_stroke()),
-                MaterialEdit.Add("render", MaterialPresets.material_plaster_limewash, StageList.Weathered, on: "wall"),
-                MaterialEdit.Add("patched", MaterialPresets.material_layer_fill, StageList.Weathered, on: "wall", with: "render"),
-                wall.Control("patched", static (ref material_layer stage) => ref stage.share).Follow("repair"),
-                wall.Control("patched", static (ref material_layer stage) => ref stage.thickness).Follow("repair", (0d, 0f), (1d, 0.004f)),
-                MaterialEdit.Add("leaks", MaterialPresets.material_leaks_rust, StageList.Weathered),
-                MaterialEdit.Add("growth", MaterialPresets.material_growth_algae, StageList.Weathered),
-                MaterialEdit.Field("wetness", new field_value { value = new(0.4f), most = 1f }),
-                wall.Control("leaks", static (ref material_leaks stage) => ref stage.film).Follow("wetness", (0d, 0f), (1d, 0.0004f)),
-                wall.Control("growth", static (ref material_growth stage) => ref stage.cover.soaking).Follow("wetness", (0d, 0f), (0.3d, 0.1f), (1d, 0.8f))).ThrowIfFail();
-            string file = Path.Combine(folder.FullName, "wall.json");
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        string file = Path.Join(folder.FullName, "wall.json");
+        MaterialDesign wall = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_clinker, _library).ThrowIfFail();
+        MaterialRows lots = wall.Rows("wall", static (ref material_fired_clay stage) => ref stage.units.lots);
+        MaterialDesign design = wall.Edit(
+            lots.Set(("red", new material_lot { share = 6f }), ("pale", new material_lot { share = 3f }), ("burnt", new material_lot { share = 1f })),
+            wall.Rows("wall", static (ref material_fired_clay stage) => ref stage.kiln.lots).Set(
+                ("red", new material_fired_lot { temperature = -20f }), ("pale", new material_fired_lot { temperature = -90f }), ("burnt", new material_fired_lot { temperature = 80f })),
+            MaterialEdit.Field("repair", new field_stroke()),
+            MaterialEdit.Add("render", MaterialPresets.material_plaster_limewash, StageList.Weathered, on: "wall"),
+            MaterialEdit.Add("patched", MaterialPresets.material_layer_fill, StageList.Weathered, on: "wall", with: "render"),
+            wall.Control("patched", static (ref material_layer stage) => ref stage.share).Follow("repair"),
+            wall.Control("patched", static (ref material_layer stage) => ref stage.thickness).Follow("repair", (0d, 0f), (1d, 0.004f)),
+            MaterialEdit.Add("leaks", MaterialPresets.material_leaks_rust, StageList.Weathered),
+            MaterialEdit.Add("growth", MaterialPresets.material_growth_algae, StageList.Weathered),
+            MaterialEdit.Field("wetness", new field_value { value = new(0.4f), most = 1f }),
+            wall.Control("leaks", static (ref material_leaks stage) => ref stage.film).Follow("wetness", (0d, 0f), (1d, 0.0004f)),
+            wall.Control("growth", static (ref material_growth stage) => ref stage.cover.soaking).Follow("wetness", (0d, 0f), (0.3d, 0.1f), (1d, 0.8f))).ThrowIfFail();
 
-            _ = await design.Save(file).RunAsync(token);
-            MaterialDesign opened = await MaterialDesign.Open(file, _library).RunAsync(token);
+        _ = await design.Save(file).RunAsync(token);
+        MaterialDesign opened = await MaterialDesign.Open(file, _library).RunAsync(token);
 
-            Assert.Empty(opened.At(folder.FullName).Differences(design.At(folder.FullName)).ThrowIfFail().Rows);
-            Assert.Equal([0.6, 0.3, 0.1], lots.Weights(opened).Map(static shares => shares.Rows.Map(static row => row.Part)).IfNone([]), static (expected, actual) => double.Abs(expected - actual) < 1e-6);
-            Assert.Equal(2, opened.Followers("wetness").Count);
-        } finally {
-            folder.Delete(recursive: true);
-        }
+        Assert.Empty(opened.At(folder.FullName).Differences(design.At(folder.FullName)).ThrowIfFail().Rows);
+        Assert.Equal([0.6, 0.3, 0.1], lots.Weights(opened).Map(static shares => shares.Rows.Map(static row => row.Part)).IfNone([]), static (expected, actual) => double.Abs(expected - actual) < 1e-6);
+        Assert.Equal(2, opened.Followers("wetness").Count);
     }
 
     [Fact]

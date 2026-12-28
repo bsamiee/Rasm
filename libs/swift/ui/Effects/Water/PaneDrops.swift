@@ -36,21 +36,15 @@ internal import ShadingLayout
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (light, encoding) = try textures.working(in: shading_color_encoding(), of: frame, into: &graph)
-        let (forms, last, share) = try textures.session.evolve(
-            Self.self, for: drops.capacity, over: [light.width, light.height], clock: clock, to: frame.context.time, into: &graph,
-            make: { allocator throws(RenderingError) in try StreamedPictures(like: light, by: allocator) { step, forms in plan(of: step, on: forms) } },
-            step: { forms, step, graph throws(RenderingError) in _ = try graph.encode(plan(of: step, on: forms)) })
+        let (form, last) = try textures.streamed(Self.self, for: drops.capacity, like: light, by: clock, in: frame, into: &graph) { step, form, stream in
+            plan(of: step, size: SIMD2(form.width, form.height), writing: [.form: .texture(form)], stream: stream)
+        }
         let target = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.PaneDrops")
-        let given: [effect_drops_role: (any MTLTexture)?] = [.scene: light, .whole: whole?.light, .form: forms.picture(at: last, share: share)]
+        let given: [effect_drops_role: (any MTLTexture)?] = [.scene: light, .whole: whole?.light, .form: form]
         let picture = plan(
             of: last, size: SIMD2(light.width, light.height), reading: given.mapValues { image in image.map { image in .texture(image) } }, writing: [.picture: .texture(target)])
         _ = try graph.encode(picture)
         try textures.present(target, as: encoding, in: frame, into: &graph)
-    }
-
-    private func plan(of step: SimulationStep, on forms: StreamedPictures) -> Pass.Plan {
-        let form = step.states(in: forms.shown).after
-        return plan(of: step, size: SIMD2(form.width, form.height), writing: [.form: .texture(form)], stream: forms.stream)
     }
 
     private func plan(

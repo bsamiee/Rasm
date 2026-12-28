@@ -118,6 +118,8 @@ public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm>, IDomains<WornF
 
     [Description("Light that reached the film past the lens")] public Seq<LightLeak> Leaks { get; init; }
 
+    [Description("Film that sticks in the gate. The picture stands, and creeps on where the wear has a gate")] public Option<FilmStop> Stop { get; init; }
+
     [Description("Pictures that marks of the shape Picture take, as light that passes. A mark names one by its place, counted from 1")] public Seq<string> Drawings { get; init; }
 
     [Description("Where scattered marks fall. A mask keeps a face clean of them")] public Coverage Marked { get; init; } = Coverage.Whole;
@@ -128,16 +130,19 @@ public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm>, IDomains<WornF
 
     public int Seed { get; init; }
 
-    public bool Idle => Leaks.IsEmpty && Wear.Gate.IsNone && !Wear.Wears;
+    public bool Idle => Leaks.IsEmpty && Stop.IsNone && Wear.Gate.IsNone && !Wear.Wears;
 
-    public EffectNeeds Needs => EffectNeeds.FromSettings(this) + Clock.Needs + new EffectNeeds { Images = Drawings };
+    public EffectNeeds Needs => EffectNeeds.FromSettings(this) + Clock.Needs + new EffectNeeds { Images = Drawings, Time = Stop.IsSome, Shot = Stop.IsSome };
 
     public Option<EffectReach> Reach(EffectContext context)
         => context.Reads.Filter(_ => Marked.Layers.IsEmpty).Bind(reads =>
             FilmRun.Of(context, Clock.At(context).Held, context.Seeded(Seed), [], None).Bind(run => reads(new ImageFilter.Worn(this, run, context.Working))).ToOption());
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from guide in Marked.Plane(input, context)
-           from run in FilmRun.Of(context, Clock.At(context).Held, context.Seeded(Seed), Drawings, guide)
-           select Some<EffectResult>(context.Encoded(new Picture.Filtered(context.Decoded(input), new ImageFilter.Worn(this, run, context.Working))));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        NodaTime.Duration time = Clock.At(context).Held;
+        return from scene in Stop.Map(stop => stop.Scene(input, context, time)).IfNone((input, context))
+               from guide in Marked.Plane(input, context)
+               from run in FilmRun.Of(context, time, context.Seeded(Seed), Drawings, guide)
+               select Some<EffectResult>(context.Encoded(new Picture.Filtered(scene.Context.Decoded(scene.Input), new ImageFilter.Worn(this, run, context.Working))));
+    }
 }

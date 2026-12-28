@@ -3,7 +3,6 @@ using System.Drawing;
 using System.Numerics;
 using Metal;
 using Rasm.Editing.Values;
-using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -51,7 +50,9 @@ public sealed class CameraFrame : IDisposable {
         => Optional(Volatile.Read(ref _shares)).Filter(static shares => shares.Taken())
             .Map(shares => new CameraFrame(Texture, shares) { Tones = Tones, ColorSpace = ColorSpace, EdrHeadroom = EdrHeadroom });
 
-    internal bool ReadableOn(nint device) => OperatingSystem.IsMacOS() && Texture.Supports(device, MTLTextureUsage.ShaderRead);
+    internal bool ReadableOn(nint device)
+        => OperatingSystem.IsMacOS() && Texture is { TextureType: MTLTextureType.k2D, FramebufferOnly: false, StorageMode: not MTLStorageMode.Memoryless, Usage: var usage }
+            && Texture.Device.Handle == device && (usage is MTLTextureUsage.Unknown || usage.HasFlag(MTLTextureUsage.ShaderRead));
 
     internal unsafe rhino_picture_frame Lowered(Option<CameraFrame> depth) {
         (rhino_picture_primaries primaries, bool linear) = (from space in ColorSpace

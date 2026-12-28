@@ -86,7 +86,6 @@ public sealed class CatalogTests(RasterFixture raster) {
             .. Kinds(static held => held.Switch, static (bound, kind) => new Toggle(bound) { Kind = kind }, ControlKind.ToggleSwitch, ControlKind.Check, ControlKind.Momentary, ControlKind.Button),
             .. Kinds(static held => held.Amount, static (bound, kind) => new Slider<double>(bound) { Kind = kind },
                 ControlKind.Bar, ControlKind.Dial, ControlKind.Scrub, ControlKind.Stepper, ControlKind.Meter, ControlKind.Text),
-            .. toSeq(CaptionPlace.Items).Map((place, index) => new Exhibit($"Caption {index}", new Slider<double>(Bind(static held => held.Amount)).Styled(new SliderStyle { Caption = place }))),
             .. Kinds(static held => held.Color, static (bound, kind) => new ColorPicker(bound) { Kind = kind, Swatches = [s_settings.Color] }, ControlKind.Bar, ControlKind.Wheel, ControlKind.Swatches),
             .. Kinds(static held => held.StepSize, static (bound, kind) => new ChoiceField<StepSize>(bound) { Kind = kind },
                 ControlKind.Menu, ControlKind.Text, ControlKind.Radio, ControlKind.Radial),

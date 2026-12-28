@@ -13,7 +13,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
-using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -54,6 +53,12 @@ public sealed record DesignPicture(UnitsNet.Length Width, PixelExtent Extent) {
 
 [Description("What a graphics processor adds to designs: their maps, pictures and a preview. Everything else about a design works without it")]
 public interface IDesignForming {
+    [Description("Files of the shader libraries a design was made with, beside the stages every design can use")]
+    Seq<string> Shaders(MaterialDesign design);
+
+    [Description("Reads a design whose stages come from these shader libraries too. Images it names are looked up from the origin")]
+    IO<MaterialDesign> Open(string text, Seq<string> shaders, Option<string> origin);
+
     IO<FinishMaps> Maps(MaterialFinish finish);
 
     [Description("The finish on one object, with what stands around it. Read answers a picture of the whole object at the sizes its Extent gives")]
@@ -196,8 +201,8 @@ public sealed class DesignMaterial : DefinedMaterial<DesignMaterial, MaterialFin
     // --- [DESIGNS]
 
     private static Option<string> Sources(MaterialDesign design)
-        => design.Library.ToOption().Bind(static library => Optional(library as MetalMaterials)).Filter(static library => !library.ShaderLibraries.IsEmpty)
-            .Map(static library => JsonSerializer.Serialize<IEnumerable<string>>(library.ShaderLibraries));
+        => Forming.ToOption().Map(forming => forming.Shaders(design)).Filter(static files => !files.IsEmpty)
+            .Map(static files => JsonSerializer.Serialize<IEnumerable<string>>(files));
 
     private static Fin<MaterialFinish> Reconstructed(MaterialFinish finish, string text) {
         (Option<MaterialDesign> previous, Option<string> sources, Option<string> origin) = finish.Reading;
@@ -205,12 +210,10 @@ public sealed class DesignMaterial : DefinedMaterial<DesignMaterial, MaterialFin
             .Map(static design => new MaterialFinish(design));
 
         Fin<MaterialDesign> Reopen(string shaders)
-            => from paths in DictionaryCodec.Decoded(nameof(MetalMaterials.ShaderLibraries), () => JsonSerializer.Deserialize<string[]>(shaders))
-               from standard in MetalMaterials.For(finish.Design).RunSafe()
-               from design in Session.Run(Scopes.Transfer(MetalMaterials.Open(standard.Device, shaderLibraries: toSeq(paths)), Parse))
+            => from paths in DictionaryCodec.Decoded(nameof(IDesignForming.Shaders), () => JsonSerializer.Deserialize<string[]>(shaders))
+               from forming in Forming
+               from design in Session.Run(forming.Open(text, toSeq(paths), origin))
                select design;
-
-        IO<MaterialDesign> Parse(MetalMaterials library) => IO.lift(() => library.Design(text, origin));
 
         Fin<MaterialDesign> Read(MaterialDesign design)
             => string.Equals(design.To(), text, StringComparison.Ordinal) && design.Origin == origin ? design

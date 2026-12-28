@@ -14,7 +14,7 @@ using Rasm.Skia.Styling;
 using Rasm.Typography;
 using SkiaSharp;
 
-namespace Rasm.Skia.Eto.Accessibility;
+namespace Rasm.Skia.Eto;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

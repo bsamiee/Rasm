@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
@@ -167,6 +168,18 @@ internal sealed record HitMap {
     internal Seq<(InteractionOwner Owner, Seq<Key> Hit)> Chain(Seq<Seq<Key>> hits)
         => toSeq(hits.Choose(hit => Owner(hit).Map(owner => (Owner: owner, Hit: hit))).DistinctBy(static held => held.Owner.Path));
 
+    internal Option<OpenedView> OpeningAround(Seq<Key> path, Func<OpenedView, bool> opens)
+        => path.Inits.Rev().Choose(prefix => Triggers.Find(view => view.Anchor == prefix && opens(view))).Head;
+
+    [Description("The view a drag from a path lifts, and what a click there opens. What takes a press inside that view, or opens by one, keeps it")]
+    internal Option<(LayoutNode Layout, Lift Lift, Option<OpenedView> Opens)> Lifting(Seq<Key> over)
+        => from layout in over.Inits.Rev().Choose(Node).Find(static node => node.View.Behavior.Lift.IsSome)
+           from lift in layout.View.Behavior.Lift
+           let owned = Owner(over).Map(static owner => owner.Path.Count).IfNone(0)
+           let opening = OpeningAround(over, static view => view.Acts.Exists(InputAction.Press.Equals))
+           where layout.Enabled && owned < layout.Path.Count && opening.ForAll(view => view.Anchor.Count <= layout.Path.Count)
+           select (Layout: layout, Lift: lift, Opens: opening.Filter(view => owned <= view.Anchor.Count));
+
     internal Seq<Scroller> Scrollers(Key pane, SKPoint at)
         => Presented(pane).Filter(_ => !Inert(pane))
             .Bind(tree => Touched(tree, at, static (placed, _) => Some(placed.Layout.Path)))
@@ -176,7 +189,8 @@ internal sealed record HitMap {
         => from over in Hit(pane, at).Head.ToSeq()
            from taker in Takers(over)
            let target = taker.Layout.Path
-           where !source.Exists(carried => carried == target || (carried.StartsWith(target) && Lift.At(taker.Tree, carried).Exists(lift => Lift.At(taker.Tree, target) == Some(lift))))
+           where !source.Exists(carried => carried.StartsWith(target)
+               && (over.StartsWith(carried) || Lift.At(taker.Tree, carried).Exists(lift => Lift.At(taker.Tree, target) == Some(lift))))
            from frame in (taker.Child.Bind(child => taker.Tree.Frame(child.Path)) | taker.Tree.Frame(target)).ToSeq()
            from placement in taker.Layout.View.MainAxis.Match(
                Some: axis => Some(Placement.At(axis.Of(frame.Size) > 0f

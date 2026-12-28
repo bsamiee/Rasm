@@ -90,7 +90,17 @@ internal static class Films {
     }
 
     private static Film_frame Placed(ImageFilter.Worn worn)
-        => Placed(worn.Film.Gauge, worn.Run, worn.Run.Time, worn.Film.First, worn.Film.Negative ? film_stage_code.camera : film_stage_code.print);
+        => Placed(worn.Film.Gauge, worn.Run, Running(worn.Film.Stop, worn.Run.Time), worn.Film.First, worn.Film.Negative ? film_stage_code.camera : film_stage_code.print);
+
+    [Description("Time the film has run at a time of the shot, without the time it stood in the gate")]
+    private static NodaTime.Duration Running(Option<FilmStop> stop, NodaTime.Duration time) => time - stop.Map(held => held.Stood(time)).IfNone(NodaTime.Duration.Zero);
+
+    [Description("Gate a worn picture shows through, moved by the creep of film that sticks in it")]
+    private static Film_gate Gated(ImageFilter.Worn worn, FilmGate gate, uint marks, uint events) {
+        Film_frame placed = Placed(worn);
+        Film_gate running = gate.Parameters(placed, marks, events, stood: 0);
+        return worn.Film.Stop.Map(stop => FilmTypes.imaging_film_gate_stopped(running, stop.Parameters(), placed.gauge.rate, worn.Run.Time.TotalSeconds)).IfNone(running);
+    }
 
     [Description("Stack of the pictures marks take, with the smaller copies a mark far off reads")]
     private static IO<Option<MPSImage>> Drawings(CommandScope scope, Seq<Picture> pictures)
@@ -120,7 +130,7 @@ internal static class Films {
         => filter switch {
             ImageFilter.Photographed film => Planned(film).Window().Bind(window => (window.Across, window.Down)
                 .Apply((across, down) => new EffectReach(int.Max(across, down), window.Step)).As().ToFin(Fault.Of(ImagingReason.Unsupported, filter.GetType()))),
-            ImageFilter.Worn { Film.Wear.Gate: var gate } worn => gate.Map(held => Read(held.Parameters(Placed(worn), 0u, 0u, stood: 0))).IfNone(static () => new EffectReach(0)),
+            ImageFilter.Worn { Film.Wear.Gate: var gate } worn => gate.Map(held => Read(Gated(worn, held, 0u, 0u))).IfNone(static () => new EffectReach(0)),
             _ => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
         };
 
@@ -149,7 +159,7 @@ internal static class Films {
                 ],
             }),
             (film.Wear.Wears, rows.Behind(film.Wear.Damage.Parameters(placed, marks, events), ShaderFunction.ImagingFilmDamage)),
-            .. film.Wear.Gate.ToSeq().Map(gate => (Drawn: true, Record: rows.Behind(gate.Parameters(placed, marks, events, stood: 0), ShaderFunction.ImagingFilmGate))),
+            .. film.Wear.Gate.ToSeq().Map(gate => (Drawn: true, Record: rows.Behind(Gated(worn, gate, marks, events), ShaderFunction.ImagingFilmGate))),
         ];
         Seq<KernelRecord> drawn = steps.Filter(static step => step.Drawn).Map(static step => step.Record).Strict();
         return (from valid in IO.lift(Fault.Unless(
@@ -182,7 +192,7 @@ internal static class Films {
 
     private static unsafe Film_photograph Stated(PinnedMemory pins, ImageFilter.Photographed pass) {
         (FilmPhotograph film, FilmRun run) = (pass.Film, pass.Run);
-        Film_frame negative = Placed(film.Gauge, run, run.Time - film.Sticks.Map(stop => stop.Stood(run.Time)).IfNone(NodaTime.Duration.Zero), film.First, film_stage_code.camera);
+        Film_frame negative = Placed(film.Gauge, run, Running(film.Sticks, run.Time), film.First, film_stage_code.camera);
         return new() {
             process = Stages(film.Process, pass.Working), gauge = film.Gauge.Parameters(), print_gauge = film.PrintGauge.Map(static gauge => gauge.Parameters()).IfNone(default(Film_gauge)),
             exposure = new Film_exposure {

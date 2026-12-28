@@ -36,6 +36,7 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
     public MasonryUnit Placed(Complex origin, Complex scaleRotation) {
         double scale = Complex.Abs(scaleRotation);
         return this with {
+            Kind = Kind with { Projection = Kind.Projection * scale },
             Face = Face.Placed(origin, scaleRotation),
             Middle = origin + scaleRotation * Middle,
             Along = scaleRotation / scale * Along,
@@ -48,4 +49,16 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
         Seq<ArcPolygon> faces = Face.Difference(opening, tolerance);
         return faces.Map((face, index) => this with { Face = face, Piece = faces.Count * Piece + index }).Strict();
     }
+}
+
+[Description("Opening in the face of a wall and the units that line it, as they were set out. Lengths are meters, in the plane of the face with y up")]
+public sealed record MasonryOpening(
+    [property: Description("What the bricks of the wall are cut to. The joint around it belongs to the wall")] ArcPolygon Outline) {
+    [Description("Outline at the depth of the lining, where the jambs splay")]
+    public Option<ArcPolygon> Back { get; init; }
+
+    [Description("How far the lining reaches into the wall, 0 where nothing lines the opening")]
+    public double Depth { get; init; }
+
+    public Seq<MasonryUnit> Units { get; init; }
 }

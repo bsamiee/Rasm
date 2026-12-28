@@ -52,7 +52,7 @@ public import SwiftUI
         case let clock?:
             shown = try textures.streamed(Self.self, for: (light.pixelFormat, placed.dots, placed.jitter, placed.seed), like: light, by: clock, in: frame, into: &graph) { step, picture, stream in
                 plan(into: picture, on: stream, step: step.index)
-            }
+            }.picture
         }
         try textures.present(shown, as: encoding, in: frame, into: &graph)
     }
