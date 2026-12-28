@@ -198,14 +198,12 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="PackNativeAssets" Condition="'@(NativeAsset->WithMetadataValue('Preset', ''))' != ''">
+    <Target Name="PackNativeAssets" Condition="'@(NativeAsset)' != ''">
         <ItemGroup>
-            <_PackedNativeAsset Include="@(NativeAsset->WithMetadataValue('Preset', ''))" />
+            <TfmSpecificPackageFile Include="@(NativeAsset)" PackagePath="runtimes/%(NativeAsset.RuntimeIdentifier)/native/" Condition="'%(NativeAsset.Preset)' == ''" />
+            <_MissingNativeAsset Include="@(NativeAsset)" Condition="'%(NativeAsset.Preset)' == '' and !Exists('%(NativeAsset.FullPath)')" />
         </ItemGroup>
-        <Error Condition="!Exists('%(_PackedNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_PackedNativeAsset.FullPath), the optimized library nx build %(_PackedNativeAsset.NxImplicitDependency) writes on %(_PackedNativeAsset.RuntimeIdentifier)" />
-        <ItemGroup>
-            <TfmSpecificPackageFile Include="@(_PackedNativeAsset)" PackagePath="runtimes/%(_PackedNativeAsset.RuntimeIdentifier)/native/" />
-        </ItemGroup>
+        <Error Condition="'@(_MissingNativeAsset)' != ''" Text="$(MSBuildProjectName) packs a library for each system it runs on and lacks @(_MissingNativeAsset->'%(FullPath), which nx build %(NxImplicitDependency) writes on %(RuntimeIdentifier)', ' and ')" />
     </Target>
 
     <Target Name="PublishDifferingFiles" AfterTargets="ComputeResolvedFilesToPublishList">
