@@ -46,12 +46,12 @@ template <typename Use>
 
 template <typename Store>
 [[gnu::always_inline]] static inline auto emitted(const effect_population_emission emission, const device uchar* const fields, const uint3 cell, const Store store) -> uint {
-    const float across = 0.5F * emission.tile;
-    const Population_view view{.at = float2(emission.origin) + (float2(cell.xy) + 0.5F) * emission.tile, .stratum = int(cell.z)};
-    const auto reach = [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; };
+    const float2 origin(emission.origin);
+    const Population_view view{.at = origin + (float2(cell.xy) + 0.5F) * emission.tile, .stratum = int(cell.z)};
+    const auto reach = [&](const float, const float, const Scatter_lattice) { return M_SQRT1_2_F * emission.tile; };
     return followed(fields, emission, [&](const auto elements, const auto clusters) __attribute__((always_inline)) {
-        const auto owned = [&](const uint held, const Scatter_element element, const float2 offset, const Scatter_lattice lattice) {
-            const bool inside = metal::all(-offset >= -across && -offset < across);
+        const auto owned = [&](const uint held, const Scatter_element element, const float2, const Scatter_lattice lattice) {
+            const bool inside = metal::all(metal::floor((element.site - origin) / emission.tile) == float2(cell.xy));
             return inside ? (store(held, element, lattice, elements), held + 1U) : held;
         };
         return Population{emission.population}.fold(view, reach, elements, clusters, 0U, owned);
