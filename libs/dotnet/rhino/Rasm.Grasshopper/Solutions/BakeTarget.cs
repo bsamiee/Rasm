@@ -239,21 +239,24 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
     [Description("What stands of the bakes of these sources, and whether a designer changed it since")]
     public IO<Seq<BakedObject>> Baked(params Seq<Guid> sources)
         => IO.pure(this).Bind(target => IO.lift(() => target.Found(toHashSet(sources.Filter(static id => id != Guid.Empty)))).OnMainThread
-            .Bind(found => toSeq(found.GroupBy(static row => row.Key.ProcessGuid)).MapM(rows => BakeRecord.Read(target, Some(rows.Key)).Map(record => record.Standing(toSeq(rows).Strict()))))
+            .Bind(found => toSeq(found.GroupBy(static row => row.Object.Key.ProcessGuid)).MapM(rows => BakeRecord.Read(target, Some(rows.Key)).Map(record => record.Standing(toSeq(rows).Strict()))))
             .Map(static rows => rows.Flatten().Strict()));
 
-    internal Seq<BakedTrace> Found(HashSet<Guid> sources) {
+    internal Seq<(BakedObject Object, Func<Guid> Content)> Found(HashSet<Guid> sources) {
         ManifestTable rows = Manifest;
         return sources.IsEmpty ? [] : (this switch {
             RhinoDoc document => Conversions.Rows(document.Objects.GetObjectList(new ObjectEnumeratorSettings {
                 HiddenObjects = true,
                 LockedObjects = true,
                 ReferenceObjects = false,
-            })).Filter(obj => From(sources, obj.Attributes)).Choose(obj => new BakedTrace(BakeKey.HarvestFromObject(obj, out BakeKey key), key, obj.Id, () => BakedContent.Of(rows, obj)).Known),
+            })).Filter(obj => From(sources, obj.Attributes)).Choose(obj => Known(BakeKey.HarvestFromObject(obj, out BakeKey key), key, obj.Id, () => BakedContent.Of(rows, obj))),
             File3dm file => Conversions.Rows(file.Objects)
                 .Filter(obj => !obj.IsDeleted && obj.Geometry.ObjectType is not (ObjectType.InstanceDefinition or ObjectType.Grip or ObjectType.Phantom) && From(sources, obj.Attributes))
-                .Choose(obj => new BakedTrace(BakeKey.HarvestFromObject(obj, out BakeKey key), key, obj.Id, () => BakedContent.Of(rows, obj)).Known),
+                .Choose(obj => Known(BakeKey.HarvestFromObject(obj, out BakeKey key), key, obj.Id, () => BakedContent.Of(rows, obj))),
         }).Strict();
+
+        static Option<(BakedObject Object, Func<Guid> Content)> Known(BakeDataState state, BakeKey key, Guid id, Func<Guid> content)
+            => Conversions.Present(state is BakeDataState.Valid or BakeDataState.Expired, (Object: new BakedObject(key, id, state, None, None), Content: content));
 
         static bool From(HashSet<Guid> sources, ObjectAttributes attributes)
             => attributes.HasUserData && attributes.UserData.OfType<UserDictionary>().Any(data => sources.Contains(data.Dictionary.GetGuid(BakeKey.BakeProcessGuid, Guid.Empty)));
