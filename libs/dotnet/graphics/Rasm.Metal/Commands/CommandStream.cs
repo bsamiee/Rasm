@@ -119,7 +119,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         PlannedOperation operation = ColorSteps.Stated(new imaging_color_work {
             given = color.Map(static held => held.source.alpha).IfNone(shading_color_alpha.premultiplied), taken = color.Map(static held => held.destination.alpha).IfNone(shading_color_alpha.premultiplied),
             drawn = target.Drawn.Flag, slices = target.TextureType is MTLTextureType.k2DArray ? (uint)target.ArrayLength : 0u,
-            extent = new[] { (uint)source.Width, (uint)source.Height, (uint)source.ArrayLength },
+            extent = [(uint)source.Width, (uint)source.Height, (uint)source.ArrayLength],
             left = (uint)clip.X, top = (uint)clip.Y, width = (uint)clip.Width, height = (uint)clip.Height,
         }, new PlannedSource(Some(source)), color.Map(static held => ColorStep.Of(imaging_color_step_code.present_step, held)).ToSeq());
         return IO.lift(() => target.Dimensions.Bind(size => GraphicsSession.Record(renderer, this, operation, size, [
@@ -156,9 +156,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal IO<Unit> Reading(KernelRows asked, BufferRange source)
         => IO.lift(() => (long)asked.Count * asked.Stride is >= 0L and <= int.MaxValue and var bytes ? Fin.Succ((int)bytes) : Fault.Of(MetalReason.Oversize, (asked.Count, asked.Stride))).Bind(length => (from shared in Shared(source.Buffer.Device, nuint.Max(1, (nuint)length))
-                         from copied in length is 0 ? IO.pure(unit) : Blit(blit => blit.CopyFromBuffer(source.Buffer, source.Offset, shared, 0, (nuint)length))
-                         from added in IO.lift(() => _readings.Add((default, [asked], shared, held => _ => Rows(held, length))))
-                         select unit).BracketFail());
+                                                                                                                                                                                                           from copied in length is 0 ? IO.pure(unit) : Blit(blit => blit.CopyFromBuffer(source.Buffer, source.Offset, shared, 0, (nuint)length))
+                                                                                                                                                                                                           from added in IO.lift(() => _readings.Add((default, [asked], shared, held => _ => Rows(held, length))))
+                                                                                                                                                                                                           select unit).BracketFail());
 
     private static unsafe Fin<object> Rows(IMTLBuffer shared, int length) => (ReadOnlyMemory<byte>)new ReadOnlySpan<byte>((void*)shared.Contents, length).ToArray();
 
@@ -322,7 +322,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     internal static Task<Fin<Unit>> EndAsync(IMTLCommandBuffer command) {
         return command switch {
             CommandStream stream => stream._completion.Task,
-            { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } => Followed(),
+            { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } => FollowedAsync(),
             { Status: MTLCommandBufferStatus.Completed or MTLCommandBufferStatus.Error } => Task.FromResult(Outcome(command)),
             _ => Task.Run(() => {
                 using NSAutoreleasePool pool = new();
@@ -331,7 +331,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
             }, CancellationToken.None),
         };
 
-        Task<Fin<Unit>> Followed() {
+        Task<Fin<Unit>> FollowedAsync() {
             TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
             ignore(WorkEnd.Follow(command, done => _ = completion.TrySetResult(Try.lift(() => done.ToFin(Errors.Closed).Bind(Outcome)).Run())));
             return completion.Task;
@@ -359,9 +359,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
         using NSAutoreleasePool pool = new();
         ignore(Fault.Unless(Purpose is CommandPurpose.Own, MetalReason.Unsupported, Purpose).ThrowIfFail());
         IMTLCommandBuffer segment = Settled().RootCommandBuffer;
-        Task<Fin<Unit>> ended = EndAsync(segment);
+        _segments.Add((segment, EndAsync(segment)));
         ignore(_queue.Commit(segment, _work, _added, Pace, Following(base.CommitAndContinue), _cancellation));
-        _segments.Add((segment, ended));
         (_work, _seconds, _added) = ([], 0d, 0d);
     }
 
