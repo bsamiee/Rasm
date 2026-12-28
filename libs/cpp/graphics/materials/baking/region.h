@@ -55,8 +55,17 @@ typedef struct Material_region {
     uint32_t reserved;
 } Material_region;
 
+#ifdef __METAL_VERSION__
+typedef metal::texture2d<uint, metal::access::read> Name_texture;
+#else
+typedef struct Name_texture {
+    uint64_t handle;
+} Name_texture;
+#endif
+
 typedef struct Material_supply {
-    metal_table_texture map MEANING("A texture of whole numbers for an identity");
+    metal_table_texture map MEANING("Numbers of a property, none for an identity");
+    Name_texture names MEANING("Whole numbers of an identity, none for any other property");
     uint32_t property MEANING("Rows of one property follow each other, the smallest radius first and those of one radius as they were given");
     uint32_t finished MEANING("1 for the finished surface, 0 for the object alone");
     float radius MEANING("Meters it was measured within, 0 for no size");
@@ -66,7 +75,7 @@ typedef struct Material_supply {
 } Material_supply;
 
 static_assert(sizeof(Material_region) == 192U && __builtin_offsetof(Material_region, rows) == 96U);
-static_assert(sizeof(Material_supply) == 64U);
+static_assert(sizeof(Name_texture) == 8U && sizeof(Material_supply) == 72U);
 
 #ifdef __METAL_VERSION__
 
@@ -197,9 +206,8 @@ struct Supplies {
 
     auto name(const uint index) const -> uint {
         constant Material_supply& row = rows[index];
-        const auto names = *reinterpret_cast<constant metal::texture2d<uint, metal::access::read>*>(&row.map);
-        const uint2 extent = texture_extent(names);
-        return names.read(Raster_place{seat.at * float2(extent) / float2(extent_of(region))}.texel(region.domain, extent))[row.channels & 3U];
+        const uint2 extent = texture_extent(row.names);
+        return row.names.read(Raster_place{seat.at * float2(extent) / float2(extent_of(region))}.texel(region.domain, extent))[row.channels & 3U];
     }
 
     // --- [JOINS]

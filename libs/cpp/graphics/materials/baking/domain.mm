@@ -135,8 +135,10 @@ auto rows_of(const material_supply& supply, id<MTLTexture> _Nullable relief) -> 
     const auto stated = normals ? std::vector{material_lane{.property = material_property_height}}
                                 : lanes_of(supply.lanes, supply.lane_count, material_property_is_identity(first) ? 1U : material_property_lanes(first));
     const id<MTLTexture> map = normals ? relief : borrowed(supply.texture);
+    const auto handle = map != nil ? std::bit_cast<std::uint64_t>(map.gpuResourceID) : 0U;
+    const bool names = material_property_is_identity(first);
     const Material_supply bare{
-        .map = {.handle = map != nil ? std::bit_cast<std::uint64_t>(map.gpuResourceID) : 0U}, .finished = supply.basis == material_supply_basis_finished ? 1U : 0U, .radius = supply.radius
+        .map = {.handle = names ? 0U : handle}, .names = {.handle = names ? handle : 0U}, .finished = supply.basis == material_supply_basis_finished ? 1U : 0U, .radius = supply.radius
     };
     const auto lanes = std::views::enumerate(stated);
     const auto covers = [](const auto& entry) static { return std::get<1>(entry).property == material_property_coverage; };
