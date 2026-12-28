@@ -12,7 +12,7 @@ internal abstract class MaterialStudioPlugIn : IDefined<PlugInDefinition> {
     public static PlugInDefinition Definition { get; } = new() {
         Logger = PlugInTelemetry.Logger(),
         Views = [StudioPanel.Definition],
-        Registered = [DesignMaterial.Registered(TimeProvider.System, Some<Func<MaterialFinish, IO<FinishMaps>>>(MaterialForming.Read))],
+        Registered = [DesignMaterial.Registered(TimeProvider.System, Some<IDesignForming>(new MaterialForming()))],
         Commands = [StudioPanel.Command],
         Load = [MaterialGallery.Load],
         Toolbars = new RuiFile { Toolbars = [new ToolbarDefinition(StudioPanel.Command.Presentation, [[StudioPanel.Command.Item]])] },
