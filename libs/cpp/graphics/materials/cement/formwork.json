@@ -26,6 +26,14 @@
             "thickness": 0.0008
         }
     },
+    "material_face": {
+        "board_print": {
+            "source": "studies/evidence/references/concrete-and-ground.md [10], wood_textured_concrete of Poly Haven, CC0: 0.09, 0.11 and 0.13 mm root mean square at wavelengths of 8 to 16, 16 to 32 and 32 to 64 mm, two thirds to four fifths of it across the boards. Distances are the middles of the finest and the widest band. The board stands higher than the wall by the share of it that paste takes up, 0.85. Saw and grain give what is finer. Roughness and flowing bends are estimates",
+            "swell": { "amplitude": 0.000227, "wavelength": 0.048, "finest": 0.012, "hurst": 0.3, "ductility": 1.0, "stretch": 1.7 },
+            "roughness": 0.8,
+            "seed": 25
+        }
+    },
     "material_joint": {
         "fin": { "source": "studies/evidence/masonry/cement.md, Joints, fins and steps: a fin of 3 mm at most in the two best classes. Half of it here", "recess": -0.0015, "fullness": 2.0, "feather": 1.0 },
         "groove": { "source": "studies/evidence/masonry/cement.md, Joints, fins and steps: paste lost 5 mm deep at a joint of class T2. A third of it here", "recess": 0.0016, "fullness": 2.0, "feather": 1.2 }

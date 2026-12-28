@@ -288,23 +288,25 @@
     },
     "chains": {
         "sawn_board_form": {
-            "source": "Softwood off the bandsaw. Estimates",
+            "source": "Softwood off the bandsaw that swelled in the damp. board_print states its measured relief, the rest are estimates",
             "width": 1.5,
             "stages": [
                 { "stage": "material_units", "base": "board_form" },
                 { "stage": "material_sawing", "base": "plain" },
                 { "stage": "material_log", "base": "pine" },
-                { "stage": "material_tooling", "base": "bandsawn", "proud": 0.0003 }
+                { "stage": "material_tooling", "base": "bandsawn", "proud": 0.0003 },
+                { "stage": "material_face", "base": "board_print" }
             ]
         },
         "worn_board_form": {
-            "source": "The same softwood after its last pour, scraped clean. Estimates",
+            "source": "Softwood after its last pour, scraped clean. studies/evidence/references/concrete-and-ground.md [10], concrete_layers_02 of Poly Haven, CC0: 0.12, 0.16 and 0.19 mm root mean square in the three bands of board_print. The rest are estimates",
             "width": 1.5,
             "stages": [
                 { "stage": "material_units", "base": "worn_board_form" },
                 { "stage": "material_sawing", "base": "plain" },
                 { "stage": "material_log", "base": "pine" },
-                { "stage": "material_tooling", "base": "scraped", "proud": 0.0004 }
+                { "stage": "material_tooling", "base": "scraped", "proud": 0.0004 },
+                { "stage": "material_face", "base": "board_print", "swell": { "amplitude": 0.000325 }, "seed": 26 }
             ]
         },
         "steel_formed_concrete_wall": {
