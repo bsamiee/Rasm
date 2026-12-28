@@ -223,7 +223,7 @@ public sealed class AppKitPaneHost : OverlayHost {
     // --- [PANES]
 
     protected override IO<IPaneView> Opened(PresentedPane pane)
-        => IO.lift<IPaneView>(() => new AppKitPaneView(this, pane) {
+        => IO.lift(IPaneView () => new AppKitPaneView(this, pane) {
             Floated = Some(pane).Filter(static held => held.Plane == PanePlane.Window).Map(_ => {
                 AppKitHostView seat = new(this);
                 NSPanel panel = new(CGRect.Empty, NSWindowStyle.NonactivatingPanel, NSBackingStore.Buffered, deferCreation: true) {
@@ -369,9 +369,9 @@ public sealed class AppKitPaneHost : OverlayHost {
 
     private Unit Browsed(Option<NSWindow> over, HostRequest.Browse asked) {
         NSSavePanel panel = asked.Rules.Choice.Switch(
-            open: static () => new NSOpenPanel { CanChooseFiles = true, CanChooseDirectories = false },
-            save: static () => new NSSavePanel(),
-            folder: static () => new NSOpenPanel { CanChooseFiles = false, CanChooseDirectories = true });
+            open: static () => Open(folders: false),
+            save: static () => NSSavePanel.SavePanel,
+            folder: static () => Open(folders: true));
         Seq<UTType> types = asked.Rules.Kinds.Bind(static kind => kind.Extensions).Choose(static extension => Optional(UTType.CreateFromExtension(extension))).Strict();
         types.Head.Iter(_ => panel.AllowedContentTypes = [.. types]);
         asked.Current.Iter(current => {
@@ -384,21 +384,28 @@ public sealed class AppKitPaneHost : OverlayHost {
                     Optional(panel.Url?.Path).Filter(_ => (long)result is (long)NSModalResponse.OK).Iter(path => ignore(Observed(asked.Answer(path).RunSafe(), nameof(HostRequest.Browse))));
             }),
             None: panel.Dispose);
+
+        static NSSavePanel Open(bool folders) {
+            NSOpenPanel chooser = NSOpenPanel.OpenPanel;
+            chooser.CanChooseFiles = !folders;
+            chooser.CanChooseDirectories = folders;
+            return chooser;
+        }
     }
 
     // --- [KEYS]
 
     internal bool Sent(Key pane, InputEvent input) => Sent(input with { Pane = pane });
 
-    private NSEvent Monitored(NSEvent monitored) {
+    private NSEvent? Monitored(NSEvent monitored) {
         if (Disposed) return monitored;
         _passed = None;
         return monitored.Type switch {
             NSEventType.KeyDown when monitored.Window?.FirstResponder is { } responder && OwnsPlacedResponder(responder) => monitored,
             NSEventType.KeyDown when Shown.Entering.IsSome && monitored.Window?.FirstResponder is AppKitPaneView => monitored,
-            NSEventType.KeyDown when Struck(monitored) => null!,
+            NSEventType.KeyDown when Struck(monitored) => null,
             NSEventType.KeyDown => ignore(_passed = monitored).Return(monitored),
-            NSEventType.KeyUp when Released(monitored) => null!,
+            NSEventType.KeyUp when Released(monitored) => null,
             NSEventType.FlagsChanged => Views.Filter(view => view.Window?.WindowNumber == monitored.WindowNumber)
                 .Iter(view => view.ModifiersChanged(monitored.ModifierFlags.KeyModifiers)).Return(monitored),
             _ => monitored,
