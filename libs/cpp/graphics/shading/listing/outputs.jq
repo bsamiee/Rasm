@@ -14,7 +14,7 @@ def listed($record): .key as $path | .value | (.scalar // "float32") as $scalar
     | (.least, .most, .usual_least, .usual_most) |= measured($scalar) | (.input | values | .least, .most) |= measured("float32") | (.cases | values) |= stated_cases
     | .path = $path | .offset = ("offsetof(\($record), \($path))" | measure) | .stride = (if .count == null then null else "sizeof(\(.type))" | measure end) | present;
 
-def attempted($book; made): try made catch (located($book; "") as $fault | {} | accepted($book.own; $fault));
+def required($book; made): try made catch (located($book; "") as $fault | accepted([$fault.path]; $fault));
 
 def facts($read): ($read | .digest = $ARGS.named.interface) as $book
     | (reduce looks($book; true; {record, preset: preset}) as $look ({}; .[$look.record] += [$look.preset])) as $presets
@@ -22,13 +22,13 @@ def facts($read): ($read | .digest = $ARGS.named.interface) as $book
         digest: $ARGS.named.digest,
         records: [$book.fields | to_entries[] | .key as $name | $book.records[$name].notes as $notes | {
             $name, title: ($notes.title[0] // ($name | sub("^[a-z]+_"; "") | sub("_parameters$"; "") | titled)), meaning: $notes.meaning[0], subject: ($notes | subject), synonyms: $book.synonyms[$name], family: ($book.homes[$name] | family($book)), size: ("sizeof(\($name))" | measure)
-        } + attempted($book; $book.records[$name] | stated($book; $name)) + {
+        } + required($book; $book.records[$name] | stated($book; $name)) + {
             parameters: [.value | to_entries[] | listed($name)],
             presets: ([$book.constants[$name] // {} | to_entries[] | (.key | short($name)) as $look | {name: $look, title: ($look | titled), source: .value.source, values: ([constant_lanes($book; $name; .key; "")] | from_entries)} | present] + ($presets[$name] // []))
         } | present],
         enumerations: ([$book.fields[][] | .enumeration // empty] | unique | map(. as $name | $book.enumerations[$name] | {
             $name, title: ($name | sub("^[a-z]+_"; "") | titled), meaning: .notes.meaning[0], family: ($book.homes[$name] | family($book)), flags: (if .flags then true else null end), cases: (.cases | stated_cases)} | present))
-    } + (($ARGS.named.exports | split(" ")) as $exports | if $exports == [] then {} else interface($book; $exports; [$book.enumerations.field_kind.cases[]?.name | "field_\(.)"]; ["field_kind"]) end) + attempted($book; extended($book));
+    } + (($ARGS.named.exports | split(" ")) as $exports | if $exports == [] then {} else interface($book; $exports; [$book.enumerations.field_kind.cases[]?.name | "field_\(.)"]; ["field_kind"]) end) + required($book; extended($book));
 
 # --- [SCHEMA]
 

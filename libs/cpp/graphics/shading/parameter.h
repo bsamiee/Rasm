@@ -127,6 +127,8 @@ typedef enum parameter_unit : uint32_t {
     parameter_unit_pixel UCUM("{pixel}") MEANING("Pixels of the picture written")
 } parameter_unit;
 
+#undef UCUM
+
 typedef struct metal_step_header {
     uint32_t stride;
     uint32_t reserved[3];
