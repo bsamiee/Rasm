@@ -22,6 +22,7 @@ from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import field_tree, inlet, outlet, prepare_cycles
 from rasm.materials.baking.positions import evaluate_as_rendered, SurfaceDomain
 from rasm.materials.surfaces.closures import closure_lanes, closure_openpbr, closures
+from rasm.materials.surfaces.fields import primaries, REFERENCE_WHITE
 from rasm.materials.surfaces.inputs import product
 from rasm.materials.surfaces.normals import geometry_normal
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, vector_math
@@ -99,11 +100,8 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def read(self, properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
         """Bakes a window with one texel more on each side, as the slopes at its edge read the heights there."""
-        rows, columns = self.domain.shape
-        rooms = (window.left, window.top, columns - window.left - window.width, rows - window.top - window.height)
-        left, top, right, below = (reduction * (room >= reduction) for room in rooms)
-        grown = Window(window.left - left, window.top - top, left + window.width + right, top + window.height + below)
-        middles = tuple(slice(start + reduction // 2, start + extent, reduction) for start, extent in ((grown.top, grown.height), (grown.left, grown.width)))
+        grown, inner = window.grown(self.domain.shape, 1, reduction)
+        middles = grown.texels(reduction)
         slots = numpy.where(self.domain.positions[middles][..., 3] > 0.0, self.domain.slots[middles], 0)
         masks = {worn: numpy.isin(slots, [slot + 1 for slot, held in self.worn.items() if held is worn]) for worn in dict.fromkeys(self.worn.values())}
         texels = {worn: numpy.nonzero(mask) for worn, mask in masks.items() if mask.any()}
@@ -123,7 +121,6 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                             covered[at] &= (found[:, 3] > 0.0) | (lanes.shape[1] == 0)
                 yield (index + 1) / (passes + 1)
         pitch = self.domain.pitch * reduction
-        inner = numpy.s_[top // reduction : (top + window.height) // reduction, left // reduction : (left + window.width) // reduction]
         planes = ((name, plane[inner]) for name, plane in self._joined(texels, samples, covered, pitch).items())
         maps = MaterialMaps.of(self.listing, planes, pitch=pitch, uv_map=self.domain.uv_map)
         yield 1.0
@@ -186,7 +183,7 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 def node_surface(
-    scope: ExitStack, context: bpy.types.Context, domain: SurfaceDomain, materials: Mapping[int, bpy.types.Material], /, *, white_luminance: float = 203.0, listing: Listing | None = None
+    scope: ExitStack, context: bpy.types.Context, domain: SurfaceDomain, materials: Mapping[int, bpy.types.Material], /, *, white_luminance: float = REFERENCE_WHITE, listing: Listing | None = None
 ) -> Outcome[Raster]:
     """Reads the materials of some slots, as they stand in the shader editor, as one surface over the texels of a tile.
 
@@ -385,7 +382,7 @@ def _properties(worn: _Worn, lanes: Plane, listing: Listing, unit: float, white_
     }
     packed = {"conductor": ("conductor_color", "base_metalness"), "haze": ("haze", "haze_share")}
     sources = {name: packed.get(name, channel.inputs or (name,)) for name, channel in listing.stored.items()}
-    linear = numpy.array([Color(axis).from_scene_linear_to_rec709_linear()[:] for axis in numpy.eye(3).tolist()], numpy.float32)
+    linear = primaries(Color.from_scene_linear_to_rec709_linear)
 
     def plane(name: str, /) -> Plane:
         held = beside(*(terms[term].astype(numpy.float32) for term in sources[name]))

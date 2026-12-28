@@ -357,12 +357,8 @@ def _joined(
     domain: SurfaceDomain, parts: tuple[tuple[frozenset[int], Raster], ...], padding: int, properties: Mapping[str, Channel], window: Window, reduction: int, /
 ) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
     """Takes each texel of a window from the surface of its slot, those that go on past the border of a chart included, and any other from the nearest one formed, found across the edge of the window up to `padding` texels away."""
-    (rows, columns), margin = domain.shape, math.ceil(padding / reduction)
-    left, top = (min(margin, start // reduction) for start in (window.left, window.top))
-    right, below = (min(margin, (size - start - span) // reduction) for size, start, span in ((columns, window.left, window.width), (rows, window.top, window.height)))
-    height, width = window.height // reduction, window.width // reduction
-    grown = Window(window.left - left * reduction, window.top - top * reduction, (left + width + right) * reduction, (top + height + below) * reduction)
-    middles = tuple(slice(start + reduction // 2, start + extent, reduction) for start, extent in ((grown.top, grown.height), (grown.left, grown.width)))
+    grown, inner = window.grown(domain.shape, math.ceil(padding / reduction), reduction)
+    middles = grown.texels(reduction)
     slots, points = domain.slots[middles], domain.positions[middles]
     lying = tuple((mask, raster) for held, raster in parts if (mask := numpy.isin(slots, [slot + 1 for slot in held])).any())
     formed: Outcome[tuple[tuple[NDArray[numpy.bool_], MaterialMaps], ...]] = Ok(())
@@ -378,7 +374,6 @@ def _joined(
         whole = held[0][1] if len(held) == 1 else MaterialMaps.composed(held)
         missed = (whole[COVERAGE][..., 0] <= 0.0) & (points[..., 3] > 0.0)
         bare = missed | ~numpy.any([mask for mask, _ in held], axis=0)
-        inner = numpy.s_[top : top + height, left : left + width]
         nearest = tuple(distance_transform_edt(bare, return_distances=False, return_indices=True)[:, *inner]) if bare.any() and not bare.all() else inner
 
         def filled(name: str, plane: Plane, /) -> Plane:
@@ -399,7 +394,7 @@ def _held(maps: MaterialMaps, domain: SurfaceDomain, pitch: float, /) -> Outcome
         def cut(plane: Plane, /) -> Plane:
             if plane.shape[:2] == (1, 1):
                 return plane
-            part = plane[window.top : window.top + window.height, window.left : window.left + window.width]
+            part = plane[window.texels()]
             return part if reduction == 1 else part.reshape(window.height // reduction, reduction, window.width // reduction, reduction, -1).mean(axis=(1, 3))
 
         yield 1.0

@@ -409,7 +409,7 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> dict[str, Plane]
     Returns:
         Planes by field, the share of a haze as a color where its bands differ and the color of a metal apart where a body beside it has another.
     """
-    surface, channels, linear = maps.openpbr(white_luminance=white_luminance), maps.listing.channels, _scene_primaries()
+    surface, channels, linear = maps.openpbr(white_luminance=white_luminance), maps.listing.channels, primaries(Color.from_rec709_linear_to_scene_linear)
     native = numpy.allclose(linear, numpy.eye(3), atol=1e-6)
 
     def converted(color: Plane, /) -> Plane:
@@ -431,9 +431,9 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> dict[str, Plane]
     }
 
 
-def _scene_primaries() -> Plane:
-    """Linear Rec.709 primaries in the working space of the scene, one to a row."""
-    return numpy.array([Color(axis).from_rec709_linear_to_scene_linear()[:] for axis in numpy.eye(3).tolist()], numpy.float32)
+def primaries(convert: Callable[[Color], Color], /) -> Plane:
+    """The three primaries after a conversion of `Color`, one to a row, so one product converts any number of colors."""
+    return numpy.array([convert(Color(axis))[:] for axis in numpy.eye(3).tolist()], numpy.float32)
 
 
 def _packs(limits: dict[str, Plane], listing: Listing, /) -> dict[tuple[str, ...], str]:
@@ -486,7 +486,7 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
         """Tells an image of a tile from any other: the bake, the lanes it holds, the terms they are among and what scales them."""
         shape = tuple((name, plane.shape[-1]) for name, plane in self.limits.items())
         scale = tuple(self.reaches[name].tolist() for name in ("transmission_color", "scattering", "subsurface_radius_scale") if name in self.reaches)
-        return content_hash(SurfaceFields, self.files[tile].identity, pack, self.white_luminance, shape, scale, self.mesh_height is not None, arrays=(_scene_primaries(),)).hex()
+        return content_hash(SurfaceFields, self.files[tile].identity, pack, self.white_luminance, shape, scale, self.mesh_height is not None, arrays=(primaries(Color.from_rec709_linear_to_scene_linear),)).hex()
 
     def restated(self, maps: MaterialMaps, /) -> dict[str, Plane]:
         """Terms of some texels of one tile."""
@@ -516,7 +516,7 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
             outputs, height = held
 
             def laid(maps: MaterialMaps, /) -> Outcome[object]:
-                planes = self.restated(maps) | ({} if height is None else {"mesh_height": height[window.top : window.top + window.height]})
+                planes = self.restated(maps) | ({} if height is None else {"mesh_height": height[window.texels()]})
                 shapes = {pack: (1, 1) if pack in flat else (window.height, columns) for pack in outputs if pack not in flat or window.top == 0}
                 blank = {pack: numpy.zeros((1, 1, int(lanes[pack] == 2)), numpy.float32) for pack in shapes}
                 return completed(
