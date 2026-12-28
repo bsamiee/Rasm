@@ -56,7 +56,7 @@ case ${output} in
     *.h) kind=constants ;;
     *) kind=facts ;;
 esac
-"${filter[@]}" "${facts[@]}" --arg output "${kind}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" "${work}/declarations.json" >"${work}/${kind}"
+"${filter[@]}" "${facts[@]}" --arg output "${kind}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" --arg exports "${LISTING_EXPORTS:-}" "${work}/declarations.json" >"${work}/${kind}"
 case ${kind} in
     schema) cat -- "${work}/schema" >"${output}" ;;
     constants)

@@ -4,8 +4,6 @@ include "declarations";
 
 def claimed: ["chains", "deliveries", "file_names", "packed_letters", "profiles"];
 
-def exported: [];
-
 def joined: .notes.role[0].symbol == "material_role_field";
 
 def stated($book; $name): .notes as $notes | if $notes.role == null then {} else ($notes.role[0].symbol | ltrimstr("material_role_")) as $role | if $role == "part" then {} else {
