@@ -1,6 +1,7 @@
 #import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <array>
@@ -169,6 +170,16 @@ TEST_CASE("A poster takes every ruling whose solved rows fit in one picture, tur
     CHECK(bytes(0, 85.0F) > 0U);
     CHECK(bytes(0, 200.0F) == 0U);
     CHECK(bytes(3, 200.0F) > 0U);
+}
+
+TEST_CASE("Two screens repeat their figure after the size their angle was taken from, on any lattice", "[print]") {
+    const auto lattice = GENERATE(screen_lattice_square, screen_lattice_hexagonal);
+    const auto figure = GENERATE(0.003F, 0.02F);
+    const Print_screen first{.ruling = 85.0F, .angle = 0.3F, .lattice = lattice, .mark = screen_mark_euclidean};
+    auto second = first;
+    const float finest = 85.0F * (lattice.stagger > 0.0F ? 2.0F / std::numbers::sqrt3_v<float> : 1.0F);
+    second.angle += imaging_screen_turn(finest, figure);
+    CHECK_THAT(imaging_screen_figure(first, second), Catch::Matchers::WithinRel(figure, 0.01F));
 }
 
 TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu][print]") {

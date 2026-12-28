@@ -207,6 +207,40 @@ static inline Stripes screen_stripes(const Print_screen screen, const float texe
     return rows;
 }
 
+static inline packed_float2 screen_wave(const Print_screen screen, const uint32_t which) {
+    const float turn = screen.angle + (screen.run != 0 || screen.rise != 0 ? __builtin_atan2f((float)screen.rise, (float)screen.run) : 0.0F);
+    const float marks = screen.ruling / 0.0254F;
+    const float rows = marks / screen.lattice.aspect;
+    const float lean = screen.lattice.stagger * rows;
+    const bool lined = !(screen.mark.growth.x > 0.0F) && !(screen.mark.crossing > 0.0F);
+    const bool hexagonal = marks * marks + (rows - lean) * (rows - lean) < 1.5F * rows * rows;
+    const bool across = lined || which == 1U || (which == 2U && !hexagonal);
+    const float along = across ? 0.0F : marks;
+    const float up = across ? rows : which == 0U ? -lean : rows - lean;
+    const packed_float2 wave = {along * __builtin_cosf(turn) - up * __builtin_sinf(turn), along * __builtin_sinf(turn) + up * __builtin_cosf(turn)};
+    return wave;
+}
+
+static inline float screen_beat(const packed_float2 wave, const packed_float2 other) {
+    return __builtin_fminf(__builtin_hypotf(wave.x - other.x, wave.y - other.y), __builtin_hypotf(wave.x + other.x, wave.y + other.y));
+}
+
+static inline float screen_closest_beat(const packed_float2 wave, const Print_screen other) {
+    return __builtin_fminf(screen_beat(wave, screen_wave(other, 0U)), __builtin_fminf(screen_beat(wave, screen_wave(other, 1U)), screen_beat(wave, screen_wave(other, 2U))));
+}
+
+MEANING("Meters from repeat to repeat of the figure two screens make where both print. Under two pitches the eye finds none, and two screens of one ruling and angle have one without "
+        "end") static inline float
+imaging_screen_figure(const Print_screen first, const Print_screen second) {
+    const float beat =
+        __builtin_fminf(screen_closest_beat(screen_wave(first, 0U), second), __builtin_fminf(screen_closest_beat(screen_wave(first, 1U), second), screen_closest_beat(screen_wave(first, 2U), second)));
+    return 1.0F / beat;
+}
+
+MEANING("Angle between two screens of one ruling whose figure repeats after so many meters") static inline float imaging_screen_turn(const float ruling, const float figure) {
+    return 2.0F * __builtin_asinf(__builtin_fminf(0.0127F / (ruling * figure), 1.0F));
+}
+
 #pragma clang diagnostic pop
 #endif
 
