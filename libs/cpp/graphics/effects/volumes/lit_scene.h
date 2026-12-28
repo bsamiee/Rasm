@@ -78,6 +78,15 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_volume_form : ui
     MEANING("Light of the sprites that stand in the box, which falls on the matter around them, as embers light the smoke they fly in. effect_sprites_plan draws them, and nothing of the box shows")
 } effect_volume_form;
 
+typedef struct SUBJECT(light) effect_steam {
+    float temperature PARAMETER(
+        parameter_unit_kelvin, 0.0F, 2000.0F, "Temperature of moist gas where it leaves its source. Hotter gas stays clear for longer. 0 for a density that is drawn as it is given")
+        USUAL(300.0F, 530.0F);
+    float water PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its mass that is water vapor, 1 for pure steam") USUAL(0.03F, 1.0F);
+    float humidity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Water in the air around it over what that air can hold. Drops last longer in damp air") USUAL(0.3F, 1.0F);
+    float undiluted PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Density given where no air has mixed in yet, over which any density is the share of that gas");
+} effect_steam;
+
 typedef struct SUBJECT(light) effect_volume {
     field_picture density SUPPLIED(
         "Density over the box, in kg/m3 for smoke and as a factor for any other medium. Its slot counts the volumes the caller gives, 0 for none, which leaves the box even");
@@ -117,6 +126,7 @@ typedef struct SUBJECT(light) effect_volume {
     float air PARAMETER(parameter_unit_kelvin, 1.0F, 1000.0F, "Temperature of the air around it") USUAL(250.0F, 310.0F) SUBJECT(light);
     effect_fire fire SUBJECT(light);
     effect_flame flame;
+    effect_steam steam MEANING("Moist gas that mixes with the air around it. The density given says how much of it is left, and what shows is the water that condenses, in kg/m3");
     uint32_t reserved;
 } effect_volume;
 
@@ -155,7 +165,7 @@ typedef struct SUBJECT(light) effect_volume_view {
 } effect_volume_view;
 
 static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && effect_volume_role_whole_depth < 64);
-static_assert(sizeof(effect_volume) == sizeof(field_noise) + 900U && alignof(effect_volume) == 8U);
+static_assert(sizeof(effect_volume) == sizeof(field_noise) + 916U && alignof(effect_volume) == 8U);
 static_assert(__builtin_offsetof(effect_volume, form) == 512U && __builtin_offsetof(effect_volume, noise) == 576U && __builtin_offsetof(effect_volume, medium) == sizeof(field_noise) + 652U
               && __builtin_offsetof(effect_volume, flame) == sizeof(field_noise) + 792U);
 static_assert(sizeof(effect_volume_shade) == 168U && alignof(effect_volume_shade) == 4U);

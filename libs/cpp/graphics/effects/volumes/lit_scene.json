@@ -22,6 +22,18 @@
             "amount": 0.004,
             "medium": { "phase": { "first": { "asymmetry": 0.85 }, "second": { "asymmetry": -0.1 }, "share": 0.05 }, "smoke": { "extinction": 300.0, "exponent": 0.0, "albedo": [1.0, 1.0, 1.0] } }
         },
+        "kettle": {
+            "base": "steam",
+            "title": "Steam of a kettle",
+            "synonyms": ["boiling water", "condensation", "white steam"],
+            "source": "Heat and water of the gas and of the air mix alike, and what the mix cannot hold is drops (vapor pressure after Alduchov and Eskridge 1996). Steam at 100 °C in air of 20 °C and 50 % shows below a share of 0.9, is densest at 0.2 with 10.8 g/m3 and is gone at 0.0085. The size of the drops is estimated",
+            "amount": 1.0,
+            "air": 293.15,
+            "steam": { "temperature": 373.15, "water": 1.0, "humidity": 0.5, "undiluted": 0.001 }
+        },
+        "steam_valve": { "base": "kettle", "title": "Steam from a valve", "synonyms": ["steam leak", "steam jet"], "source": "The same for steam at 150 °C, which stays clear down to a share of 0.3, the gap at a valve", "steam": { "temperature": 423.15 } },
+        "cooling_tower": { "base": "kettle", "title": "Plume of a cooling tower", "synonyms": ["vapor plume"], "source": "The same for saturated air of 35 °C in air of 5 °C and 75 %, a cool, damp day. At most 1.7 g/m3", "air": 278.15, "steam": { "temperature": 308.15, "water": 0.0353, "humidity": 0.75 } },
+        "breath": { "base": "kettle", "title": "Breath in cold air", "synonyms": ["breath fog"], "source": "The same for air of 34 °C and 95 %, assumed for breath, in air of 0 °C and 80 %. At most 2 g/m3", "air": 273.15, "steam": { "temperature": 307.15, "water": 0.0316, "humidity": 0.8 } },
         "dust": {
             "base": "smoke",
             "source": "Dust behind vehicles, 0.32 m2/g at 0.4 to 0.7 µm and 0.29 at 1.06 (COMBIC volume 2, Table B-3, https://archive.org/details/DTIC_ADA383001). Color, amount and phase are estimated for dry soil",

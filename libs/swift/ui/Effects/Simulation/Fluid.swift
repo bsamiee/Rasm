@@ -17,6 +17,7 @@ public import SimulationLayout
 
         public static let smoke = unsafe Self(.smoke)
         public static let ink = unsafe Self(.ink)
+        public static let steam = unsafe Self(.kettle)
     }
 
     private struct Flown {
