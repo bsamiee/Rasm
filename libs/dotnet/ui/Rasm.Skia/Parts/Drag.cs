@@ -212,17 +212,28 @@ public closed partial record Part {
                                from grip in Grips.Read(rest).Find(grip => grip.Key == key)
                                select Pressed(current, DragCursor(frame), (start, _) => Moved(start, [grip], press.Modifiers)))
                     || Some(Dragging(DragCursor(frame), current, current, key, press, aim, frame))).Bind(tracking => tracking.Began(press)),
-                None: () => Value.Default.Filter(_ => press.Clicks >= 2)
-                    .Bind(rest => Pressed(current, Ground.IfNone(DragCursor(frame)), (start, _) => start with { Value = rest }).Began(press))
-                    || (from target in frame.At(press.From)
-                        from place in Grips.Placed.Filter(_ => Marquee.IsNone || press.Clicks >= 2)
-                        from placed in place(current, target, Nearest(Grips.Read(current), target, frame), press.Modifiers)
-                        from reply in Dragging(Ground.IfNone(DragCursor(frame)), current, placed.Value, placed.Key, press, aim, frame).Began(press)
-                        select reply)
-                    || (from marquee in Marquee
-                        where Chosen.Exists(static bound => bound.Settable)
-                        from reply in Enclosing(current, marquee, aim, frame).Began(press)
-                        select reply));
+                None: () => (Marquee, press.Clicks) switch {
+                    ( { IsSome: true }, < 2) => Enclosed(current, press, aim, frame),
+                    ( { IsSome: true }, _) => Placed(current, press, aim, frame) || Restored(current, press, frame) || Enclosed(current, press, aim, frame),
+                    (_, < 2) => Placed(current, press, aim, frame),
+                    _ => Restored(current, press, frame) || Placed(current, press, aim, frame),
+                });
+
+        private Option<Reply> Placed(T current, Gesture.Press press, HitTarget aim, PlotFrame frame)
+            => from target in frame.At(press.From)
+               from place in Grips.Placed
+               from placed in place(current, target, Nearest(Grips.Read(current), target, frame), press.Modifiers)
+               from reply in Dragging(Ground.IfNone(DragCursor(frame)), current, placed.Value, placed.Key, press, aim, frame).Began(press)
+               select reply;
+
+        private Option<Reply> Restored(T current, Gesture.Press press, PlotFrame frame)
+            => Value.Default.Bind(rest => Pressed(current, Ground.IfNone(DragCursor(frame)), (start, _) => start with { Value = rest }).Began(press));
+
+        private Option<Reply> Enclosed(T current, Gesture.Press press, HitTarget aim, PlotFrame frame)
+            => from marquee in Marquee
+               where Chosen.Exists(static bound => bound.Settable)
+               from reply in Enclosing(current, marquee, aim, frame).Began(press)
+               select reply;
 
         private Tracking<DragState> Enclosing(T current, Marquee marquee, HitTarget aim, PlotFrame frame) {
             Seq<Grip> read = Grips.Read(current).Strict();
