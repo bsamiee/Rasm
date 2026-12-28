@@ -57,15 +57,13 @@ internal import simd
     // --- [VIEWS]
 
     private func farthest(_ record: Spans_parameters, in frame: EffectFrame) -> (pixels: SIMD2<Float>, run: Float) {
-        let extent = frame.bounds.size.extent / Float(frame.context.pixelLength)
-        let length = Float(record.length)
         switch path {
-        case .line(let angle):
-            let heading = simd_abs(angle.direction)
-            let along = (heading.y > heading.x ? extent.y : extent.x).rounded(.up)
-            let run = record.length == 0 ? along : min(along, length + 2 * (0.5 * length * record.raggedness).rounded(.up))
-            return (heading / heading.max() * run + 1, run)
-        case .motion: return (SIMD2(repeating: 0.5 * (record.length == 0 ? Float(Spans_parameters.walkTaps) : length) + 1), 0)
+        case .line:
+            let reach: SIMD2<Float> = imaging_sort_reach(record, 0)
+            let extent = (frame.bounds.size.extent / Float(frame.context.pixelLength)).rounded(.up)
+            let run = min(reach.max(), reach.y > reach.x ? extent.y : extent.x)
+            return (reach / reach.max() * run + 1, run)
+        case .motion: return (imaging_sort_reach(record, 1) + 1, 0)
         }
     }
 
