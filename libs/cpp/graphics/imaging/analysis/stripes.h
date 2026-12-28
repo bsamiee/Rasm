@@ -17,7 +17,7 @@ typedef enum Stripes_stage : uint32_t {
     stripes_stage_waves MEANING("Rows and marks per texel, from directions and tone"),
     stripes_stage_descent MEANING("Phases of one level from the level above, or the first texel of all where none is bound"),
     stripes_stage_round MEANING("Each phase moved to what its neighbors expect of it"),
-    stripes_stage_finish MEANING("Where rows begin and end, and how far their ink strays there")
+    stripes_stage_finish MEANING("Adds what each corner holds, 1 where a row begins, -1 where one ends and 0.5 where the directions make a half turn, and how far ink strays there")
 } Stripes_stage;
 
 typedef struct Stripes {
