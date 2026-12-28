@@ -1,4 +1,5 @@
 using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 
 namespace Rasm.Editing.Fields;
 
@@ -143,6 +144,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
 
     private static Seq<Row<TState>> Rowed<T>(Field<TState, T> field, StateShape shape, Seq<Type> path) where T : notnull
         => shape switch {
+            _ when DrivenValues.InnerShape(typeof(T)).IsSome => [field],
             StateShape.Record { Lead: { IsSome: true } lead, Members: var members }
                 => lead.ToSeq().Bind(held => held.Shape.Read(new Opening.Led(field.Member.Key, held.Key, members.Filter(member => member.Key != held.Key), path))),
             StateShape.Record => [Nested(field, shape, path) with { Key = field.Key, Name = field.Name, Help = field.Help, Appearance = field.Appearance }],

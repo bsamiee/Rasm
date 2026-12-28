@@ -155,7 +155,7 @@ internal sealed record Travel<T>(T From, T To, Option<Scale> Scale, Seq<Differen
             .IfNone(() => EqDefault<T>.Equals(value, To) ? 1d : 0d);
 
 private Option<(Numbers<T> Numbers, ScaleCurve Curve, Seq<(double At, double Low, double High)> Lanes, double Share)> Placed(T value) {
-    return (value is Unicolour { Configuration: var shared } && Interpolation.Perceptual.Colors(shared) is Numbers<T> colors ? Some(colors) : Numbers<T>.Derived)
+    return (value is Unicolour { Configuration: var shared } && ResponseBlend.Perceptual.Colors(shared) is Numbers<T> colors ? Some(colors) : Numbers<T>.Derived)
         .Bind(numbers => (Scale.Map(static scale => scale.Curve).ToSeq() + Seq<ScaleCurve>(new ScaleCurve.Linear())).Choose(curve => Laid(numbers, curve)).Head);
 
     Option<(Numbers<T>, ScaleCurve, Seq<(double At, double Low, double High)>, double)> Laid(Numbers<T> numbers, ScaleCurve curve) {

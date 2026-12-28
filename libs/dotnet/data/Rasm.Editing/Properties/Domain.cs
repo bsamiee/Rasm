@@ -106,8 +106,7 @@ public closed record Domain<T> where T : notnull {
             => new Crossing<T>(
                 static held => held is NodaTime.Duration duration ? duration.TotalSeconds : double.NaN,
                 static (_, given) => Guarded(given, () => Typed(NodaTime.Duration.FromSeconds(given)))),
-        { IsConstructedGenericType: true } driven when driven.GetGenericTypeDefinition() == typeof(Driven<>)
-            => StateShape.Of(driven.GenericTypeArguments[0]).Read(new Driving()),
+        var driven when DrivenValues.InnerShape(driven) is { IsSome: true } inner => inner.Bind(static shape => shape.Read(new Driving())),
         _ => (StateShape.KeyedType(typeof(T)).Map(StateShape.Of)
                 || (StateShape.Of<T>() is StateShape.Value { Source: ISurrogateTypeShape { SurrogateType: var surrogate } } && surrogate.Type != typeof(T)
                     ? Some(StateShape.Of(surrogate)) : None))

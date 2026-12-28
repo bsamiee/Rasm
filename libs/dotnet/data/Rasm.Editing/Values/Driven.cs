@@ -181,6 +181,9 @@ public sealed record Driver(Key Key, string Name) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DrivenValues {
+    public static Option<StateShape> InnerShape(Type type)
+        => type is { IsConstructedGenericType: true, GenericTypeArguments: [var inner] } && type.GetGenericTypeDefinition() == typeof(Driven<>) ? Some(StateShape.Of(inner)) : None;
+
     extension<T>(Domain<T> domain) where T : notnull {
         public Domain<Driven<T>> Driven(params Seq<Driver> drivers)
             => domain switch {
