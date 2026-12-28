@@ -315,9 +315,8 @@ inline auto material_zoning::dispersed(const Surface_state& held, const material
                             const auto lodged = [&]() __attribute__((always_inline)) {
                                 const float middle = 0.5F * (span.x + until);
                                 const float2 along = sheet.run + (frame.at.yz - place) + middle * inward.yz;
-                                const auto course = [&](const float2 to) { return sheet.course(float2(to.x, along.y)); };
-                                const auto here = course(along);
-                                const bool reached = !sheet.connected || laid.reaches(set, layer, sheet, float2(place.x, frame.at.z + middle * inward.z), sheet.origin, along.x, sheet.bow, course);
+                                const auto here = sheet.course(along);
+                                const bool reached = laid.reaches(set, layer, sheet, float2(place.x, frame.at.z + middle * inward.z), along);
                                 const float offside = frame.at.x + middle * inward.x - here.center;
                                 const auto near = frame.approached(Fracture_frame::Route::straight(offside), offside, float3(1.0F, -here.climb, -sheet.dip), {});
                                 const Surface_wall met = near.wall.standing(held.stock).raised(middle);
