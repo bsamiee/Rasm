@@ -279,13 +279,13 @@ internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBacke
             && Some(held.Blob.Revision) == receipt.Revision && receipt.Headers.ForAll(headers => headers == held.Blob.Headers))
             .ToFin(Fault.Of(StorageReason.Corrupt, entry.StagedKey))));
 
-    protected override IO<(Seq<FileReceipt> Receipts, Option<Revision> PointerRevision)> Publish(StagedSet manifest)
-        => from recorded in ReadJson(Folder(manifest.StagePrefix, manifest.StageId) + DecisionSuffix, s_decision)
-           from accepted in IO.lift(recorded.Filter(held => held.Claims.Count == manifest.Entries.Count).ToFin(Fault.Of(StorageReason.Corrupt, manifest.StageId)))
-           from outcomes in owner.Bounded(toSeq(manifest.Entries.Zip(manifest.Receipts).Zip(accepted.Claims).AsEnumerable().Index()).Strict(), row =>
-               Copy(manifest.StageId, row.Index, row.Item.First.First, row.Item.First.Second, row.Item.Second).Try().runFin.As())
+    protected override IO<(Seq<FileReceipt> Receipts, Option<Revision> PointerRevision)> Publish(StagedSet committed)
+        => from recorded in ReadJson(Folder(committed.StagePrefix, committed.StageId) + DecisionSuffix, s_decision)
+           from accepted in IO.lift(recorded.Filter(held => held.Claims.Count == committed.Entries.Count).ToFin(Fault.Of(StorageReason.Corrupt, committed.StageId)))
+           from outcomes in owner.Bounded(toSeq(committed.Entries.Zip(committed.Receipts).Zip(accepted.Claims).AsEnumerable().Index()).Strict(), row =>
+               Copy(committed.StageId, row.Index, row.Item.First.First, row.Item.First.Second, row.Item.Second).Try().runFin.As())
            from receipts in Settled(outcomes)
-           from pointer in manifest.Pointer.Traverse(held => Promoted(manifest, held, receipts, accepted.Pointer)).As()
+           from pointer in committed.Pointer.Traverse(held => Promoted(committed, held, receipts, accepted.Pointer)).As()
            select (receipts, pointer);
 
     private static IO<Seq<FileReceipt>> Settled(Seq<Fin<FileReceipt>> outcomes) {
