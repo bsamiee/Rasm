@@ -1,7 +1,6 @@
 using System.Drawing;
 using System.Globalization;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using CommunityToolkit.HighPerformance;
 using Darkroom.Grading;
 using Darkroom.Looks;
@@ -112,10 +111,6 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         CameraView custom = camera.In(LengthUnit.FromCustomUnitSystem("Brick module", 0.25d));
         byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(custom, DictionaryCodec.Info<CameraView>());
         Assert.Equal(custom, JsonSerializer.Deserialize(encoded, DictionaryCodec.Info<CameraView>()));
-
-        JsonObject legacy = Assert.IsType<JsonObject>(JsonNode.Parse(pose.Data));
-        legacy[nameof(CameraView.Unit)] = new JsonObject();
-        Assert.Equal(printed with { Unit = default }, legacy.Deserialize(DictionaryCodec.Info<CameraView>()));
     }
 
     [Fact]

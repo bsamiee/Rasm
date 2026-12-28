@@ -142,7 +142,7 @@ public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<Ar
 
 file sealed record Coordinate(UnitsNet.Angle Latitude, UnitsNet.Angle Longitude);
 
-file sealed record CustomUnit(string? Name = null, double MetersPerUnit = 0d);
+file sealed record CustomUnit(string Name, double MetersPerUnit);
 
 file sealed class ColorJson : JsonConverter<Color> {
     private static readonly ColorConverter s_names = new();
@@ -181,11 +181,10 @@ file sealed class GeoCoordinateJson : JsonConverter<GeoCoordinate> {
 file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
     public override LengthUnit Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         => reader.TokenType is JsonTokenType.StartObject
-            ? JsonSerializer.Deserialize<CustomUnit>(ref reader, options) switch {
-                { Name: { } name, MetersPerUnit: var scale } => Try.lift(() => LengthUnit.FromCustomUnitSystem(name, scale)).Run()
-                    .IfFail(static error => throw new JsonException("Invalid custom length unit", error.ToException())),
-                _ => default,
-            }
+            ? JsonSerializer.Deserialize<CustomUnit>(ref reader, options) is { } custom
+                ? Try.lift(() => LengthUnit.FromCustomUnitSystem(custom.Name, custom.MetersPerUnit)).Run()
+                    .IfFail(static error => throw new JsonException("Invalid custom length unit", error.ToException()))
+                : throw new JsonException($"{nameof(LengthUnit)} holds no name and scale")
             : JsonSerializer.Deserialize<UnitSystem>(ref reader, options) switch {
                 UnitSystem.None => default,
                 UnitSystem.Unset => LengthUnit.Unset,
