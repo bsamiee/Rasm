@@ -84,7 +84,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
             },
         ]) {
             Gap = Gap.Group,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
             Accessibility = new() { Role = AccessibilityRole.Group },
         };
         return (from held in layout

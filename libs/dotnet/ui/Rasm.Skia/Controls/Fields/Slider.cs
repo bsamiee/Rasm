@@ -122,7 +122,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
         bool boxed = track is ValueTrack.Line && style.Band.IsNone;
         View drawn = Tracks(measured, style, track, within && track is ValueTrack.Arc ? Some(measured.Entry) : None);
         View box = track is ValueTrack.Arc ? drawn
-            : Arrowed(new Layers(within ? [drawn, measured.Entry] : [drawn]) { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }) with {
+            : Arrowed(new Layers(within ? [drawn, measured.Entry] : [drawn]) { Width = Sizing.Fill }) with {
                 Style = boxed ? new(StyleRole.Field) { States = Value.States } : ElementStyle.None,
             };
         return place.Beside.Match(
@@ -140,7 +140,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                 return new Flex(beside, place.Leads ? Seq(text, sized.Stretched(track.Along)) : Seq(sized.Stretched(track.Along), text)) {
                     Align = UnitPoint.Leading,
                     Gap = Gap.Inner,
-                    BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                    Width = Sizing.Fill,
                     Accessibility = !place.ShowsName ? AccessibilityProperties.Empty
                         : refusal.IsSome ? new AccessibilityProperties { ErrorMessage = caption }
                         : new AccessibilityProperties { LabelledBy = caption },
@@ -161,7 +161,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
     private View Tracks(Measurement<T> measured, SliderStyle style, ValueTrack track, Option<View> center) {
         Seq<int> indices = toSeq(Range(0, measured.Values.Map(static numbers => numbers.Count).IfNone(1))).Strict();
         return measured.Ordered || indices.Count is 1 ? Tracked(indices)
-            : new Flex(track.Along, indices.Map(index => Tracked([index]))) { Gap = Gap.Row, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
+            : new Flex(track.Along, indices.Map(index => Tracked([index]))) { Gap = Gap.Row, Width = Sizing.Fill };
 
         View Tracked(Seq<int> held) {
             Scale scale = measured.Scale;
@@ -220,7 +220,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
             ladder.Map(View (steps) => new Flex(PhysicalAxis.Vertical,
                 steps.Steps.Rev().Map(View (step) => new Text(measured.Format.Write(scale.Notation, (float)step)) {
                     Role = TypeRole.Value,
-                    BoxSizing = BoxSizing.Content with { Height = new Sizing.Fixed(new StyleLength((float)steps.Spacing)) },
+                    Height = new Sizing.Fixed(new StyleLength((float)steps.Spacing)),
                 })) { Style = StyleRole.Hud }),
             SharedColumns);
     }

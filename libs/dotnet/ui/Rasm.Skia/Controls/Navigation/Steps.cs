@@ -29,7 +29,7 @@ public sealed record Steps(Seq<Destination> Destinations, Bound<Key> Current, IO
                     Ordered = false,
                     Removable = false,
                 },
-                Footer(at)) { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
+                Footer(at)) { Width = Sizing.Fill },
             None: () => new Text(Fault.Of(SkiaReason.Missing, Current.Value.Map(static key => key.Identifier).IfNone(nameof(Steps))).Message) {
                 Role = TypeRole.Note,
                 Style = ElementStyle.None with { States = [StyleState.Refused] },
@@ -44,7 +44,7 @@ public sealed record Steps(Seq<Destination> Destinations, Bound<Key> Current, IO
                 Offered(next.IsSome ? "Next" : "Done", passed.Map(_ => next.Map(step => Current.Write(EditPhase.Commit, step.Key)).IfNone(Finished)), Emphasis.Primary),
             ]) {
                 Align = UnitPoint.Trailing,
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                Width = Sizing.Fill,
             };
         }
 

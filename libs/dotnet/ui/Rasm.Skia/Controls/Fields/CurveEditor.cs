@@ -69,7 +69,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                 Accessibility = new() { Role = AccessibilityRole.Group },
             };
             return Value.Settable
-                ? new Flex(PhysicalAxis.Vertical, canvas, Tooled(held, format, up), Listed(held, format, along, up)) { Gap = Gap.Row, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }
+                ? new Flex(PhysicalAxis.Vertical, canvas, Tooled(held, format, up), Listed(held, format, along, up)) { Gap = Gap.Row, Width = Sizing.Fill }
                 : canvas;
         }
     }
@@ -141,7 +141,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                 + shared.Map(spread => Typed(index, Readout.Words.Write(format.Culture, "Curve.Affects"), Scale.Percent,
                     knot => 1d - spread.ShareBelow(knot.At), (knot, share) => knot with { At = spread.ValueAt(1d - share) })).ToSeq()
                 + Seq(Typed(index, level, up, static knot => knot.Value, static (knot, value) => knot with { Value = value }));
-        })) { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
+        })) { Width = Sizing.Fill };
     }
 
     private View Typed(int index, string name, Scale scale, Func<Knot<double>, double> read, Func<Knot<double>, double, Knot<double>> write)

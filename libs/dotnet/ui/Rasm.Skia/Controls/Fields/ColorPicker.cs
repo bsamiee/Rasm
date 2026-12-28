@@ -202,7 +202,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             TextField.Projected(Value with { Key = new Key.Named(nameof(TextField)).Under(Value.Key) },
                 held => ColorText.Written(held, space), (_, typed) => ColorText.Read(typed, color.Configuration, culture)),
             .. offered.IsEmpty ? [] : Seq<View>(Choices(offered)),
-        ]) { Gap = Gap.Row, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
+        ]) { Gap = Gap.Row, Width = Sizing.Fill };
     }
 
     private Pad<UnitPoint> Plane(ColorChannels model, ControlKind kind, (int X, int Y, bool FlipY) axes, Seq<Paint> ground) {
@@ -251,12 +251,12 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         string label = ColorText.Written(mapped, ColourSpace.Rgb);
         return new(PhysicalAxis.Horizontal,
             new Layers { Style = new(StyleRole.Status) { States = [StyleState.Warning] } },
-            new Text(ColorText.Written(color, ColourSpace.Oklch)) { Role = TypeRole.Note, MaxLines = 1, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
+            new Text(ColorText.Written(color, ColourSpace.Oklch)) { Role = TypeRole.Note, MaxLines = 1, Width = Sizing.Fill },
             Buttons.Pressable([new Text(label) { Role = TypeRole.Code, VerticalAlignment = Fraction.Half }], Value.Settable
                 ? Some<Interaction>(new Interaction.Press(_ => Value.Edited(new Edit<Unicolour>(EditPhase.Commit, held => In(held, color.Configuration).MapToRgbGamut(GamutMapping)))))
                 : None, new AccessibilityProperties { Label = Readout.Words.Write(culture, "Color.MapGamut", ("color", label)) }) with {
                 Key = new Key.Named(nameof(GamutMapping)).Under(Value.Key),
-            }) { Align = UnitPoint.Center, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
+            }) { Align = UnitPoint.Center, Width = Sizing.Fill };
     }
 
     private Slider<double> Channel(string key, string name, Scale scale, Func<Unicolour, double> read, Func<Unicolour, double, Unicolour> write, Paint ground)

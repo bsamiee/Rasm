@@ -297,7 +297,7 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
             new Layers { Style = StyleRole.Overflow }) {
             Key = new Key.Named(nameof(Pick)).Under(Value.Key),
             Align = UnitPoint.Center,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
             Behavior = Behavior.None with {
                 Interaction = Value.Settable
                     ? Some<Interaction>(new Interaction.Press(frame => Pick(frame).Bind(picked => picked.IsSome ? Apply(picked) : unitIO)) {

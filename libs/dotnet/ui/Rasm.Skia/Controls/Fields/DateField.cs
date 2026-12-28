@@ -138,7 +138,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
                 FieldGrips.Chevron(context.RightToLeft),
                 Daily(Endpoint(start: false), interval.Value.Map(held => min.Fold(held.Start, LocalDate.Max)) || min, max)) {
                 Align = UnitPoint.Center,
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                Width = Sizing.Fill,
             }).Showing(interval);
 
             Bound<LocalDate> Endpoint(bool start) => interval.Focused(
@@ -274,7 +274,7 @@ file sealed record Clock<TDate>(
             new View.Flex(PhysicalAxis.Horizontal,
                 Nav(-1, year: true),
                 Nav(-1, year: false),
-                new View.Text(culture.WithDigits(headerPattern.Format(month))) { Role = TypeRole.Title, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
+                new View.Text(culture.WithDigits(headerPattern.Format(month))) { Role = TypeRole.Title, Width = Sizing.Fill },
                 Nav(1, year: false),
                 Nav(1, year: true)) {
                 Align = UnitPoint.Center,

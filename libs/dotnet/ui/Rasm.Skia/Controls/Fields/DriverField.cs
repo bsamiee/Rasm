@@ -31,7 +31,7 @@ public sealed record DriverField<T>(Bound<Driven<T>> Value) : View.Component whe
         return new Flex(PhysicalAxis.Horizontal, Seq(body.Stretched(PhysicalAxis.Horizontal)) + (Value.Settable && !drivers.IsEmpty ? Seq<View>(Source(drivers, context)) : [])) {
             Gap = Gap.Row,
             Align = UnitPoint.Leading,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
             Accessibility = new() { Role = AccessibilityRole.Group },
         }.Showing(Value);
     }

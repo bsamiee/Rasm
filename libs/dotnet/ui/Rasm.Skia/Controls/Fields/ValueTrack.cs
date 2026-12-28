@@ -58,8 +58,8 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
                         Role = TypeRole.Note,
                         MaxLines = 1,
                         Style = new(StyleRole.Caption) { States = part.Segment.States },
-                        BoxSizing = BoxSizing.Content with { Width = new Sizing.Share(part.Share) },
-                    })).Stretched(PhysicalAxis.Horizontal)) { Gap = Gap.Row, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill }, Accessibility = group }
+                        Width = new Sizing.Share(part.Share),
+                    })).Stretched(PhysicalAxis.Horizontal)) { Gap = Gap.Row, Width = Sizing.Fill, Accessibility = group }
             : bar;
     }
 }

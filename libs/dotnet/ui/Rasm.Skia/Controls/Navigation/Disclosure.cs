@@ -70,7 +70,7 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
         ]) {
             Key = Key.IsNone ? Some(key) : None,
             Gap = Gap,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
             Accessibility = Accessibility.Combine(new() { Role = AccessibilityRole.Group, Label = Header.Title, Help = Header.Help, Expanded = Open.Map(_ => open) }),
         };
 
@@ -133,7 +133,7 @@ public sealed record Accordion(Seq<Destination> Destinations, Bound<Selection> O
         })) {
             Key = Open.Key,
             Gap = Gap.Group,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
             Accessibility = new() { Role = AccessibilityRole.Group, Label = Open.Name, Help = Open.Help },
         };
     }
