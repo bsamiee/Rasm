@@ -13,6 +13,10 @@ extern "C" {
 #endif
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { extremum_longest_side = 16384 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_extremum_role : uint32_t { imaging_extremum_role_picture, imaging_extremum_role_extreme } imaging_extremum_role;
