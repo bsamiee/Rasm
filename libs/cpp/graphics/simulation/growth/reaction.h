@@ -39,7 +39,7 @@ typedef struct simulation_reaction_step {
     simulation_reaction_parameters parameters;
     float time PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Moment the frame ends at");
     float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time the frame covers");
-    uint32_t begins MEANING("1 for the first frame of a scene, which lays its start");
+    uint32_t begins MEANING("1 for a frame that lays the start, onto what has grown. A first frame does so by itself");
 } simulation_reaction_step;
 
 typedef struct simulation_reaction_leg {
@@ -53,8 +53,8 @@ typedef struct simulation_reaction_leg {
 } simulation_reaction_leg;
 
 typedef enum simulation_reaction_role : uint32_t {
-    simulation_reaction_role_state MEANING(
-        "Amount that forms the marks, the substance beside it, when the front came in seconds and how far it had traveled in meters, kept from one frame to the next"),
+    simulation_reaction_role_state
+    MEANING("Amount that forms the marks, the substance beside it, when the front came in seconds and how far it had traveled in meters, kept from one frame to the next"),
     simulation_reaction_role_raised MEANING("Where it starts, from 0 to 1, and in a second value the ground a pulse cannot enter yet"),
     simulation_reaction_role_rates MEANING("The two rates at each place"),
     simulation_reaction_role_pace MEANING("Share of the speed at each place, from 0 to 1"),
@@ -64,6 +64,30 @@ typedef enum simulation_reaction_role : uint32_t {
 
 static_assert(sizeof(simulation_reaction_parameters) == 44U && alignof(simulation_reaction_parameters) == 4U && __builtin_offsetof(simulation_reaction_parameters, grain) == 24U);
 static_assert(sizeof(simulation_reaction_leg) == sizeof(simulation_domain) + 64U && __builtin_offsetof(simulation_reaction_leg, unit) == sizeof(simulation_domain) + 44U);
+
+// --- [PRESETS]
+
+PRESET simulation_reaction_parameters simulation_reaction_parameters_maze = {
+    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.033F, 0.0588F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
+};
+PRESET simulation_reaction_parameters simulation_reaction_parameters_stripes = {
+    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.033F, 0.0588F}, .ratio = 0.35F, .grain = {1.0F, 0.0F}, .stretch = 2.0F, .height = 0.002F
+};
+PRESET simulation_reaction_parameters simulation_reaction_parameters_spots = {
+    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.033F, 0.0635F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
+};
+PRESET simulation_reaction_parameters simulation_reaction_parameters_worms = {
+    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.05F, 0.0645F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
+};
+PRESET simulation_reaction_parameters simulation_reaction_parameters_holes = {
+    .model = simulation_reaction_model_gray_scott, .spacing = 0.05F, .speed = 0.05F, .rates = {0.04F, 0.0572F}, .ratio = 0.35F, .stretch = 1.0F, .height = 0.002F
+};
+PRESET simulation_reaction_parameters simulation_reaction_parameters_rings = {
+    .model = simulation_reaction_model_fitzhugh_nagumo, .spacing = 0.25F, .speed = 0.2F, .rates = {0.1F, 0.004F}, .stretch = 1.0F, .height = 0.002F, .period = 1.25F
+};
+PRESET simulation_reaction_parameters simulation_reaction_parameters_spiral = {
+    .model = simulation_reaction_model_fitzhugh_nagumo, .spacing = 0.25F, .speed = 0.2F, .rates = {0.1F, 0.004F}, .stretch = 1.0F, .height = 0.002F
+};
 
 #ifndef __METAL_VERSION__
 
@@ -85,8 +109,8 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_reaction_qua
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING("Divides a frame into steps short enough to be stable, so the same time gives the same pattern at any frame rate") size_t
-    simulation_reaction_plan(const simulation_reaction_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Divides a frame into steps short enough to be stable, so the same time gives the same pattern at any frame rate") size_t simulation_reaction_plan(
+    const simulation_reaction_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

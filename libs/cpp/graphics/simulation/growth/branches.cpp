@@ -158,10 +158,8 @@ private:
     auto turned(simd_float3 heading, std::uint32_t name) const -> simd_float3 {
         const auto angle = asked_.wander * std::sqrt(std::min(asked_.step / std::max(asked_.persistence, asked_.step), 1.0F)) * ((2.0F * draws_(name, std::to_underlying(Use::turn))) - 1.0F);
         const auto around = 2.0F * std::numbers::pi_v<float> * draws_(name, std::to_underlying(Use::side));
-        const auto least = std::abs(heading.x) < 0.6F ? simd_make_float3(1.0F, 0.0F, 0.0F) : simd_make_float3(0.0F, 1.0F, 0.0F);
-        const auto first = ground_.flat() ? simd_make_float3(-heading.y, heading.x, 0.0F) : unit(simd_cross(heading, least));
-        const auto side = ground_.flat() ? first : (std::cos(around) * first) + (std::sin(around) * simd_cross(heading, first));
-        return (std::cos(angle) * heading) + (std::sin(angle) * side);
+        const field_branch_bends bends{.facing = {0.0F, 0.0F, ground_.flat() ? 1.0F : 0.0F}};
+        return placed(field_branch_turned(&bends, {heading.x, heading.y, heading.z}, angle, around));
     }
 
     auto crossed(std::uint32_t number, simd_float3 way) const -> std::optional<float> {
