@@ -19,7 +19,10 @@ internal static class AppleFiles {
             .Filter(static type => type.ConformsTo(UTTypes.Image)).Bind(static type => Optional(type.PreferredFilenameExtension)).Map(static extension => $".{extension}")).Strict();
 
     internal static IO<OpenedImage> Image(ImageBytes bytes, string name)
-        => from original in Opened(bytes)
+        => from original in bytes switch {
+            FileStream file => use(() => NSUrl.FromFilename(file.Name)).Map(static address => new Original(options => CIImage.FromUrl(address, options), () => CGImageSource.FromUrl(address))),
+            ReadOnlyMemory<byte> data => use(() => CoreImageFrames.Copied(data.Span)).Map(static held => new Original(options => CIImage.FromData(held, options), () => CGImageSource.FromData(held))),
+        }
            from metadata in Described(original, name)
            select OpenedImage.Of(metadata, reading => Pixels(original, name).Map(pixels => reading.Values ? pixels.As(new PixelContent.Values()) : pixels));
 
@@ -51,9 +54,4 @@ internal static class AppleFiles {
 
     private static Option<string> Text(NSObject? value) => Optional(value?.ToString());
 
-    private static IO<Original> Opened(ImageBytes bytes)
-        => bytes switch {
-            FileStream file => use(() => NSUrl.FromFilename(file.Name)).Map(static address => new Original(options => CIImage.FromUrl(address, options), () => CGImageSource.FromUrl(address))),
-            ReadOnlyMemory<byte> data => use(() => CoreImageFrames.Copied(data.Span)).Map(static held => new Original(options => CIImage.FromData(held, options), () => CGImageSource.FromData(held))),
-        };
 }
