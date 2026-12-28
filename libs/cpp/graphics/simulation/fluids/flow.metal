@@ -286,7 +286,8 @@ static inline auto capillary(const Grid grid, const metal::texture3d<float, meta
         const float pin = metal::max(1.0F, metal::dot(flow.grid.steepness(), 1.0F)) / FLT_EPSILON;
         const float3 drain = 1.0F / metal::max(metal::select(step.interval * rate, float3(0.0F), closed || blocked), 1.0F / pin);
         source.write(float4(-start * drain, 0.0F), index);
-        drains.write(float4(drain, pin), index);
+        const float plates = safe_div(12.0F, mixture.gap * mixture.gap);
+        drains.write(float4(metal::select(drain + plates, drain, closed || blocked || rate <= 0.0F), pin), index);
         output.write(float4(start, 0.0F), index);
     };
     metal::is_null_texture(source) ? output.write(dithered(float4(speed, 0.0F), uint4(index, 0U), step.turn), index) : viscous();

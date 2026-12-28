@@ -21,6 +21,9 @@ class Solver(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """One solver of a simulation, by the kind its library names it.
 
     It stands in the records of another solver that follows it, as embers follow the fluid whose air carries them.
+    For a thin cell use `injected_ink` in a domain one cell deep. Its `mixture.gap` sets plate separation in meters.
+    The source's `fraction` and `replacement` load ink, `expansion` displaces the bath. Read `mixture` for the volume
+    fraction or `skin` for signed distance in meters, positive in the ink. Set gravity to zero to isolate viscous fingering.
     """
 
     kind: str

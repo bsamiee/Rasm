@@ -72,6 +72,21 @@ TEST_CASE_METHOD(Library, "a projected flow carries as much into every free cell
     CHECK(std::ranges::max(std::views::indices(velocity.size()) | std::views::transform(gained)) < 0.02F * fastest(velocity));
 }
 
+TEST_CASE_METHOD(Library, "plate drag slows each liquid by its viscosity and leaves its volume fraction intact", "[native][gpu][simulation]") {
+    constexpr auto viscosity = 1.0e-6F;
+    const bool ink = GENERATE(false, true);
+    auto setting = Setting::cube(16U, 0.01F, simulation_side_periodic);
+    setting.domain.size.z = std::sqrt(12.0F * viscosity * frame);
+    setting.scene.fluid.viscosity = 3.0F * viscosity;
+    setting.scene.mixture = {.density = setting.scene.air.density, .viscosity = viscosity, .gap = setting.domain.size.z};
+    setting.sources = {{.shape = setting.whole(), .velocity = {0.1F, 0.0F, 0.0F}, .push = at_once, .active = {0.0F, forever}, .fraction = ink ? 1.0F : 0.0F, .replacement = at_once}};
+    const Fluid fluid{*this, setting};
+    const auto velocity = fluid.at(1.0 / 60.0, simulation_quantity_velocity);
+    const auto fraction = fluid.values(simulation_quantity_mixture);
+    CHECK_THAT(fastest(velocity), WithinRel(ink ? 0.05F : 0.025F, 0.02F));
+    CHECK_THAT(summed(fraction), WithinAbs(ink ? static_cast<double>(fraction.size()) : 0.0, 0.01));
+}
+
 TEST_CASE_METHOD(Library, "smoke travels as fast as the air at any number of cells a step", "[native][gpu][simulation]") {
     constexpr auto speed = 1.0F;
     auto setting = Setting::cube(32U, 0.01F, simulation_side_periodic);
