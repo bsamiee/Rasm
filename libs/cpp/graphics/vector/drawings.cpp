@@ -221,9 +221,18 @@ auto same_plate_geometry(const vector_paint& first, const vector_paint& next, co
         };
         return std::ranges::equal(run_of(points, first.first, first.count), run_of(points, next.first, next.count), alike, shape, shape);
     };
-    return first.kind == next.kind && first.count == next.count && first.tint.w == next.tint.w && alike(first.frame, next.frame) && first.across == next.across && first.down == next.down
-           && first.columns == next.columns && first.smoothness == next.smoothness && first.sweep == next.sweep && first.focal_radius == next.focal_radius && first.focal_point.x == next.focal_point.x
-           && first.focal_point.y == next.focal_point.y && (!vector_paint_has_ramp(first.kind) || aligned(rows.stops)) && (first.kind != vector_paint_kind_mesh || aligned(rows.mesh_points));
+    const auto shared = [&](const auto... member) { return (... && alike(first.*member, next.*member)); };
+    return first.kind == next.kind && alike(first.tint.w, next.tint.w)
+           && shared(&vector_paint::count,
+               &vector_paint::frame,
+               &vector_paint::across,
+               &vector_paint::down,
+               &vector_paint::columns,
+               &vector_paint::smoothness,
+               &vector_paint::sweep,
+               &vector_paint::focal_radius,
+               &vector_paint::focal_point)
+           && (!vector_paint_has_ramp(first.kind) || aligned(rows.stops)) && (first.kind != vector_paint_kind_mesh || aligned(rows.mesh_points));
 }
 
 auto checked(const Drawing_rows& rows) -> std::expected<void, scheduling_refusal> {
