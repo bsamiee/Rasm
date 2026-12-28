@@ -21,7 +21,7 @@ public sealed class RemoteStageTests(Fixtures fixtures) : StageTests {
         DirectoryInfo root = await fixtures.TakeAsync(Fixtures.Folder);
         FolderAddress folder = new(FolderPath.From(root.FullName).ThrowIfFail());
         RemoteAddress endpoint = await Wire.ListenAsync(fixtures, async context => {
-            _ = await folder.Use(target => RemoteCatalog.Empty.Handle(target, context.Request.BodyReader, context.Response.BodyWriter), Now)
+            _ = await folder.Use(Now, target => RemoteCatalog.Empty.Handle(target, context.Request.BodyReader, context.Response.BodyWriter))
                 .RunAsync(context.RequestAborted).ConfigureAwait(false);
         }, RemoteCatalog.Empty);
         return (endpoint, (key, bytes) => File.WriteAllBytesAsync(Path.Join(root.FullName, key), bytes, TestContext.Current.CancellationToken));

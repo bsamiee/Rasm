@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Data;
 using System.Data.Common;
 using System.Text.Json;
@@ -76,18 +77,15 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     public PostgresLimits Limits { get; init; } = new();
     public Option<JsonSerializerOptions> JsonOptions { get; init; }
     public Option<TimeProvider> Clock { get; init; }
+    [Description("Judges leases, expiry and the time of an event by the clock of the server, which every machine shares. Off, by the clock the store is opened with")]
+    public bool ServerClock { get; init; } = true;
     internal Option<ILoggerFactory> Loggers { get; init; }
 
     TelemetryPlan IHostedStoreAddress.Telemetry => new([s_events.ActivitySource.Name], [s_events.Meter.Name], Postgres: true);
 
     StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with { Loggers = Optional(provider.GetService<ILoggerFactory>()) };
 
-    protected override IO<StoreInterpreter> Connect(IO<Instant> now) => Connected(now, serverClock: false);
-
-    protected override IO<StoreInterpreter> Connect() => Connected(IO.lift(SystemClock.Instance.GetCurrentInstant), serverClock: true);
-
-    private IO<StoreInterpreter> Connected(IO<Instant> now, bool serverClock)
-        => PostgresSources.Open(this, now).Map(StoreInterpreter (sources) => new PostgresInterpreter(now, sources, None) { ServerClock = serverClock });
+    protected override IO<StoreInterpreter> Connect(IO<Instant> now) => PostgresSources.Open(this, now).Map(StoreInterpreter (sources) => new PostgresInterpreter(now, sources, None));
 
     internal NpgsqlDataSource DataSource(string connection, SqlAccess access) {
         string name = $"{DatabaseSchema} {access}";

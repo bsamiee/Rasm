@@ -156,7 +156,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
         };
 
     private IO<TOut> Run<TOut>(PresetLocation place, Operation<TOut> operation)
-        => IO.lift(() => Address(place)).Bind(address => address.Use(store => store.Run(operation), now));
+        => IO.lift(() => Address(place)).Bind(address => address.Use(now, store => store.Run(operation)));
 
     private IO<Seq<Preset<T>>> Read(PresetLocation place)
         => Live(place).Bind(watched => watched.Match(
@@ -368,7 +368,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
            select unit;
 
     private IO<LiveSnapshot<PresetRecord>> Watch(PresetLocation place)
-        => Scopes.Started<LiveSnapshot<PresetRecord>>(publish => IO.lift(() => Address(place)).Bind(address => address.Use(store =>
+        => Scopes.Started<LiveSnapshot<PresetRecord>>(publish => IO.lift(() => Address(place)).Bind(address => address.Use(now, store =>
             ChangeNotice.Snapshot(store, _files).Using(snapshot =>
                 from changes in snapshot.Subscribe()
                 from started in Serialized(snapshot.Read.Bind(initial => Retained(place, Entries(place, initial.Entries))))
@@ -380,7 +380,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
                     LiveState.Failed { Cause: var cause } => Failed(cause),
                     LiveState.Disposed => unitIO,
                 }).Map(static _ => Reduced.Continue(unit)))
-                select unit), now)));
+                select unit))));
 
     private IO<Unit> Refreshed(Seq<PresetLocation> folders, Guid settled)
         => Serialized(folders.MapM(place => Read(place).Bind(rows => Retained(place, rows, Some(settled)))
