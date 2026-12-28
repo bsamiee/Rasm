@@ -258,7 +258,7 @@ public sealed record Scale(Notation Notation) {
             };
             double left = double.Max(0d, value - double.Max(double.MinValue, low));
             double right = double.Max(0d, double.Min(double.MaxValue, high) - value);
-            double PitchAt(int slot) => double.Min(spacing, double.Min(slot == 0 ? spacing : left / slot, slot == intervals ? spacing : right / (intervals - slot)));
+            double PitchAt(int slot) => double.Min(spacing, double.Min(slot is 0 ? spacing : left / slot, slot == intervals ? spacing : right / (intervals - slot)));
 
             int first = Turn.IsSome ? intervals / 2 : Enumerable.Range(0, count).MaxBy(slot => (PitchAt(slot), -int.Abs(slot - intervals / 2)));
             double step = Turn.Map(period => double.Min(spacing, period / count)).IfNone(() => PitchAt(first));
