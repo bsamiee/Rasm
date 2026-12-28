@@ -114,10 +114,12 @@ public sealed record StyleMetrics {
 
     // --- [MARKS]
 
-    internal DrawingLabel Written(string text, SheetBounds area, UnitsNet.Length y, UnitsNet.Length height)
-        => new Bidi(text, CultureInfo.InvariantCulture).ParagraphDirection(0) is TextDirection.RightToLeft
-            ? new(text, (area.Right - LineThickness * 4, y), height, LabelAnchor.Right)
-            : new(text, (area.Left + LineThickness * 4, y), height, LabelAnchor.Left);
+    internal DrawingLabel Written(string text, SheetBounds area, UnitsNet.Length y, UnitsNet.Length height, Option<LabelAnchor> anchor = default)
+        => anchor.IfNone(() => new Bidi(text, CultureInfo.InvariantCulture).ParagraphDirection(0) is TextDirection.RightToLeft ? LabelAnchor.Right : LabelAnchor.Left) switch {
+            LabelAnchor.Center => new(text, (area.Center.X, y), height, LabelAnchor.Center),
+            LabelAnchor.Right => new(text, (area.Right - LineThickness * 4, y), height, LabelAnchor.Right),
+            LabelAnchor.Left => new(text, (area.Left + LineThickness * 4, y), height, LabelAnchor.Left),
+        };
 
     public SheetBounds Swatch => new(UnitsNet.Length.Zero, UnitsNet.Length.Zero, BaselineSpacing * 4, BaselineSpacing * 2);
 

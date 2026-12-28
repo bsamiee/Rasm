@@ -46,10 +46,11 @@ public sealed record SectionMaterial {
     public DrawingMarks Cut(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline, StyleMetrics style, params Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> holes) {
         Seq<(double Around, double Within)> lines = outline.Cons(holes).Map(HatchFill.Sides).Map(static sides => (
             sides.Sum(static side => Complex.Abs(side.To - side.From)),
-            double.Abs(sides.Sum(static side => side.From.Real * side.To.Imaginary - side.From.Imaginary * side.To.Real)) / 2d)).Strict();
+            double.Abs(sides.Sum(side => (Complex.Conjugate(side.From - sides[0].From) * (side.To - sides[0].From)).Imaginary)) / 2d)).Strict();
         double half = lines.Sum(static line => line.Around) / 2d;
-        double area = 2d * lines[0].Within - lines.Sum(static line => line.Within);
-        UnitsNet.Length thickness = UnitsNet.Length.FromMillimeters((half - double.Sqrt(double.Max(0d, half * half - 4d * area))) / 2d);
+        double area = lines[0].Within - lines.Tail.Sum(static line => line.Within);
+        double discriminant = half * half - 4d * area;
+        UnitsNet.Length thickness = UnitsNet.Length.FromMillimeters(discriminant > 0d ? 2d * area / (half + double.Sqrt(discriminant)) : half / 2d);
         (Option<HatchFill> fill, StrokeStyle edge, _) = Poche(style, thickness);
         return Filled(fill, edge, outline.Cons(holes).Map(line => line.Map(at => (style.Scale.ToPaper(at.X), style.Scale.ToPaper(at.Y))).Strict()).Strict(), style) with { Key = [Key(style)] };
     }

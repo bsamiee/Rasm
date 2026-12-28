@@ -36,18 +36,22 @@ public sealed record RevisionScheme {
     [MethodShape]
     public static Fin<RevisionScheme> Validated(string letters, int minWidth, int maxWidth, int draftDigits, params Seq<string> stages)
         => (Fault.Unless(letters.Length is not 1 && letters.All(char.IsUpper) && stages.ForAll(static stage => stage.All(char.IsLetter)), DraftingReason.Characters, (letters, stages)),
-            Fault.Unless(toSeq(letters).Distinct().Count == letters.Length && stages.Distinct().Count == stages.Count, DraftingReason.Repeated, (letters, stages)),
+            Fault.Unless(toSeq(letters).Distinct().Count == letters.Length && stages.ForAll(prefix => stages.Count(stage =>
+                stage.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && stage.Length - prefix.Length <= maxWidth - minWidth
+                    && stage.Skip(prefix.Length).All(letter => letters.Contains(char.ToUpperInvariant(letter), StringComparison.Ordinal))) is 1), DraftingReason.Repeated, (letters, stages)),
             Fault.Unless(!stages.IsEmpty, DraftingReason.Empty, nameof(Stages)),
-            Fault.Unless(minWidth >= 1 && minWidth <= maxWidth && maxWidth <= (letters.Length > 0 ? 5 : 8) && draftDigits is >= 0 and <= 8, DraftingReason.Range, (minWidth, maxWidth, draftDigits)))
+            Fault.Unless(minWidth >= 1 && minWidth <= maxWidth && maxWidth <= (letters.Length > 0 ? 5 : 8) && draftDigits is >= 0 and <= 8
+                && Names(letters, maxWidth) <= int.MaxValue, DraftingReason.Range, (minWidth, maxWidth, draftDigits)))
             .Apply((_, _, _, _) => new RevisionScheme(letters, minWidth, maxWidth, draftDigits, stages.Strict())).As();
 
     // --- [FORMS]
 
-    internal int Count => Letters.Length > 0 ? Names(MaxWidth) - Names(MinWidth - 1) : PowerOfTen(MaxWidth) - 1;
+    private int Skipped => (int)Names(Letters, MinWidth - 1);
+    internal int Count => Letters.Length > 0 ? (int)Names(Letters, MaxWidth) - Skipped : PowerOfTen(MaxWidth) - 1;
     internal int DraftCount => PowerOfTen(DraftDigits) - 1;
 
     internal string Format(int stage, int ordinal, Option<int> draft)
-        => Stages[stage] + (Letters.Length > 0 ? string.Concat(Digits(ordinal + Names(MinWidth - 1)).Rev()) : Padded(ordinal, MinWidth)) + draft.Map(at => $".{Padded(at, DraftDigits)}").IfNone("");
+        => Stages[stage] + (Letters.Length > 0 ? string.Concat(Digits(ordinal + Skipped).Rev()) : Padded(ordinal, MinWidth)) + draft.Map(at => $".{Padded(at, DraftDigits)}").IfNone("");
 
     internal Option<(int Stage, int Ordinal, Option<int> Draft)> Parse(string text)
         => text.Split('.') switch {
@@ -68,9 +72,9 @@ public sealed record RevisionScheme {
         => Letters.Length is 0
             ? Whole(text)
             : toSeq(text).Map(letter => Some(Letters.IndexOf(char.ToUpperInvariant(letter), StringComparison.Ordinal)).Filter(static at => at >= 0))
-                .Traverse(static digit => digit).As().Map(digits => digits.Fold(0, (total, digit) => total * Letters.Length + digit + 1) - Names(MinWidth - 1));
+                .Traverse(static digit => digit).As().Map(digits => digits.Fold(0, (total, digit) => total * Letters.Length + digit + 1) - Skipped);
 
-    private int Names(int width) => Enumerable.Range(0, width).Aggregate(0, (total, _) => (total + 1) * Letters.Length);
+    private static long Names(string letters, int width) => width is 0 ? 0 : (Names(letters, width - 1) + 1) * letters.Length;
 
     private Seq<char> Digits(int remaining) => remaining <= 0 ? [] : Letters[(remaining - 1) % Letters.Length].Cons(Digits((remaining - 1) / Letters.Length));
 
@@ -168,7 +172,6 @@ public sealed record RevisionTableForm {
                 Area: Cell(lefts[index], column.Width, row + 2), Text: column.Text(revision), column.Anchor))).Flatten();
         return new(
             cells.Map(cell => (thin, cell.Area.Outline)),
-            cells.Choose(cell => cell.Text.Filter(static text => text.Length > 0).Map(text => cell.Anchor is LabelAnchor.Center
-                ? new DrawingLabel(text, cell.Area.Center, height, cell.Anchor) : style.Written(text, cell.Area, cell.Area.Center.Y, height))));
+            cells.Choose(cell => cell.Text.Filter(static text => text.Length > 0).Map(text => style.Written(text, cell.Area, cell.Area.Center.Y, height, cell.Anchor))));
     }
 }
