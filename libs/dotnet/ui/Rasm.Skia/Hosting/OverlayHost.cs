@@ -156,10 +156,8 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
 
     // --- [PRESENTING]
 
-    public IO<Unit> Present(Presentation next) => Acting(() => Changing(() => Presented(next).RunSafe()));
-
-    private IO<Unit> Presented(Presentation next)
-        => IO.lift(() => {
+    public IO<Unit> Present(Presentation next)
+        => Acting(() => Changing(() => IO.lift(() => {
             Presentation prior = Shown;
             Shown = next;
             Seq<IPaneView> gone = toSeq(Panes.Values).Filter(held => !next.Find(held.Pane.Key).Exists(pane => pane.Plane == held.Pane.Plane)).Strict();
@@ -173,7 +171,7 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
                 + Seq(IO.lift(() => Focused(asked)))
                 + gone.Map(static held => held.Closed)
                 + Seq(when(prior.Cursor != next.Cursor, IO.lift(Pointed)).As(), IO.lift(Paced))).RunEvery();
-        }).Flatten();
+        }).Flatten().RunSafe()));
 
     private static (Option<Key> Owner, bool Visible, Option<Key> Field) Typing(Presentation shown)
         => (shown.KeyboardOwner, shown.KeyboardOwner.Bind(shown.Find).Exists(static pane => pane.Visible), shown.Entering.Map(static session => session.Field));
