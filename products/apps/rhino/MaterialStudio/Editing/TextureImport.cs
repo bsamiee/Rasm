@@ -83,17 +83,20 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
         => StockDialog.Files("Choose Texture Maps", new FileRules(FileChoice.Open), state.Document)
             .Bind(files => Choose(state, files, add));
 
-    internal static IO<Unit> Choose(StudioState state, Seq<FilePath> files, bool add = false)
-        => files.Distinct().MapM(file => Images(state.Document, file)).Bind(sources => sources.Bind(identity).Distinct().Strict() switch {
+    internal static IO<Unit> Choose(StudioState state, Seq<FilePath> files, bool add = false) {
+        return files.Distinct().MapM(file => Images(state.Document, file)).Bind(sources => sources.Bind(identity).Distinct().Strict() switch {
             [] => unitIO,
             var images => TextureSet.Match(images.Map(static file => file.To())).Bind(static matches => Converts(matches)
                     ? new TextureSet().Read(matches).Map(static read => read.Head) : IO.pure(Option<MaterialImport>.None)).OffMainThread.Bind(read => read.Match(
-                Some: import => import.AssumedWidth.Match(
-                    Some: width => StudioPanel.Interface.Ask(state.Document, Sized("Size of the images", "Repeat width", width, "The images don't say how wide they are. Their relief grows with the width."), real => IO.lift(() => import.Maps.At(real)).OffMainThread.Bind(maps => Laid(state, import.Name, maps, add))),
-                    None: () => Laid(state, import.Name, import.Maps, add)),
+                Some: Open,
                 None: () => (images is [var only] && !add ? PictureSheet.Read(only) : IO.pure(Option<PictureSheet>.None))
                     .Bind(sheet => StudioPanel.Interface.Ask(state.Document, Plan(images, add, sheet), chosen => chosen.Create(state, add))))),
         });
+
+        IO<Unit> Open(MaterialImport import) => import.AssumedWidth.Match(
+                    Some: width => StudioPanel.Interface.Ask(state.Document, Sized("Size of the images", "Repeat width", width, "The images don't say how wide they are. Their relief grows with the width."), real => IO.lift(() => import.Maps.At(real)).OffMainThread.Bind(maps => Laid(state, import.Name, maps, add))),
+                    None: () => Laid(state, import.Name, import.Maps, add));
+    }
 
     private static IO<Unit> Laid(StudioState state, string name, MaterialMaps maps, bool add)
         => MaterialSampling.Import(maps, Some(state.Document)).Bind(material => add
