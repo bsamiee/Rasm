@@ -7,6 +7,7 @@ from itertools import chain
 import math
 from typing import Final, Self
 
+from expression import option
 import msgspec
 import numpy
 
@@ -50,15 +51,15 @@ class Matching(msgspec.Struct, frozen=True, kw_only=True):
 
         def timed(own: tuple[Frame, ...], other: tuple[Frame, ...], /) -> Iterator[tuple[Frame, Frame]]:
             first, second, colored = own[0], other[0], any(frame.gray is None for frame in other)
-            numbered = not first.is_clip or Factor.CADENCE in first.unknown | second.unknown
-            slower, step = (first.rate, 1) if numbered else (min(first.rate, second.rate), max(1, round(second.rate / first.rate)))
-
-            def moment(frame: Frame, /) -> float:
-                return float(frame.index) if numbered else frame.time * slower
-
-            for frame in sample_clip_frames(tuple(frame for frame in other[::step] if moment(frame) <= moment(own[-1]) + 0.5)):
-                near = min(own, key=lambda held: abs(moment(held) - moment(frame)))
-                if abs(moment(near) - moment(frame)) <= 0.5:
+            if not first.is_clip or Factor.CADENCE in first.unknown | second.unknown:
+                slower = first.rate
+                candidates, reference = (tuple((float(frame.index), frame) for frame in track) for track in (own, other))
+            else:
+                slower, step = min(first.rate, second.rate), max(1, round(second.rate / first.rate))
+                candidates, reference = (tuple((frame.time * slower, frame) for frame in track) for track in (own, other[::step]))
+            for at, frame in sample_clip_frames(tuple(pair for pair in reference if pair[0] <= candidates[-1][0] + 0.5)):
+                time, near = min(candidates, key=lambda pair: abs(pair[0] - at))
+                if abs(time - at) <= 0.5:
                     gray = None if colored else frame.gray
                     yield copy.replace(near, rate=slower, gray=gray), copy.replace(frame, gray=gray)
 
@@ -104,8 +105,7 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
         reasons = grouped((why, item) for shown, held in seen for item, why in held.items() if item not in settled and (item in shown or item is Attribute.COLOR))
         absent = frozenset(Attribute).difference(settled, *reasons.values())
         lone = grouped((medium.uses_physical_scale and Factor.WIDTH in frame.unknown, titled(frame)) for frame in matching.alone)
-        known = tuple(own for own, _ in whole if Factor.WIDTH not in own.unknown)
-        finest = min((pitch for frame in known if (pitch := frame.pitch) is not None), default=None)
+        finest = option.of_optional(min((1000.0 * pitch for frame, _ in whole if (pitch := frame.pitch) is not None), default=None))
         lights = _join_names(own.light for own, other in whole if Factor.LIGHT not in own.uncertain_factors | other.uncertain_factors)
         return cls(
             settled=settled,
@@ -115,7 +115,7 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
                 *(f"{format_attributes(held)} open ({reason})" for reason, held in reasons.items()),
                 *((f"no matched picture shows {format_attributes(absent)}",) if absent else ()),
             ),
-            scope=", ".join(filter(None, (width_range_text(known), "" if finest is None else f"down to {1000.0 * finest:.2g} mm a pixel", lights and f"in {lights}"))),
+            scope=", ".join(filter(None, (width_range_text(frame for frame, _ in whole), finest.map("down to {:.2g} mm a pixel".format).default_value(""), lights and f"in {lights}"))),
         )
 
 
@@ -154,10 +154,9 @@ def align_frame_pair(first: Frame, second: Frame, /) -> tuple[Frame, Frame]:
     def cut(frame: Frame, /) -> Frame:
         density = frame.columns / frame.width
         exact = abs(wide * density / columns - 1.0) < 0.005 and frame.columns >= columns and frame.rows >= rows
-        width, height = (columns, rows) if exact else (min(wide * density, frame.columns), min(high * density, frame.rows))
-        x, y = (frame.columns - width) / 2.0, (frame.rows - height) / 2.0
-        corner = (x // 1.0, y // 1.0) if exact else (x, y)
-        return frame if (width, height) == frame.size == (columns, rows) else frame.cropped((*corner, width, height), (columns, rows))
+        width, height = min(wide * density, frame.columns), min(high * density, frame.rows)
+        region = ((frame.columns - columns) // 2.0, (frame.rows - rows) // 2.0, columns, rows) if exact else ((frame.columns - width) / 2.0, (frame.rows - height) / 2.0, width, height)
+        return frame if region[2:] == frame.size == (columns, rows) else frame.cropped(region, (columns, rows))
 
     first, second = cut(own), cut(other)
     top = min(rows - 1, max(math.ceil(rows * frame.horizon_rows / frame.rows) for frame in (own, other)))

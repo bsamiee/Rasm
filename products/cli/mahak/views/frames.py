@@ -237,27 +237,28 @@ class Frame(_Framing, frozen=True, kw_only=True, omit_defaults=True):
 
     @property
     def description(self) -> str:
-        """Blind caption listing known dimensions and conditions without disclosing producer or sky filename."""
+        """Only certain measurements reach judges. A sky file would reveal its source."""
         light = self.light if self.light in {"", *Light} else "photographed sky"
-        named = (self.view or "", None), (light, Factor.LIGHT), (self.form, Factor.FORM), (self.channel or "", None), (self.setting, None)
-        still = (f"{self.width:.3g} m across", Factor.WIDTH), (f"{self.elevation:.3g}° elevation", Factor.ELEVATION), (f"{self.thickness or 0.0:.3g} m thick", Factor.THICKNESS)
-        slowed = "" if self.slowdown == 1.0 else f"{self.slowdown:.3g} times slower than life"
-        clip = ((f"{self.time:g} s", Factor.CADENCE), (f"{self.rate:g} fps", Factor.CADENCE), (slowed, Factor.SPEED), (f"frame {self.index}", None)) if self.is_clip else ()
-        shown = ("in black and white" if self.gray else "", None), (f"crop {self.crop}" if self.crop else "", None)
-        known = (text for text, factor in (*named, *still, *clip, *shown) if text and factor not in self.uncertain_factors)
-        return ", ".join((f"{self.columns} by {self.rows} px", *known))
+        omitted, moving = self.uncertain_factors, self.is_clip
+        names = (self.view or "", None), (light, Factor.LIGHT), (self.form, Factor.FORM), (self.channel or "", None), (self.setting, None)
+        sizes = (f"{self.width:.3g} m across", Factor.WIDTH), (f"{self.elevation:.3g}° elevation", Factor.ELEVATION), (f"{self.thickness or 0.0:.3g} m thick", Factor.THICKNESS)
+        known = (text for text, factor in (*names, *sizes) if text and factor not in omitted)
+        cadence = moving and Factor.CADENCE not in omitted, f"{self.time:g} s, {self.rate:g} fps"
+        speed = moving and self.slowdown != 1.0 and Factor.SPEED not in omitted, f"{self.slowdown:.3g} times slower than life"
+        details = cadence, speed, (moving, f"frame {self.index}"), (self.gray, "in black and white"), (self.crop, f"crop {self.crop}")
+        return ", ".join((f"{self.columns} by {self.rows} px", *known, *(text for applies, text in details if applies)))
 
     @property
     def attributes(self) -> frozenset[Attribute]:
         """Rubric attributes visible at this frame's geometry, scale, cadence, and color."""
         shot, named, finest = self.shot, self.channel or self.view, self.width * min(1.0, CROP_SIZE / self.columns)
-        own = frozenset(Attribute if named is None else named.attributes)
         flat = shot.is_overhead and self.elevation >= 75.0 and self.form is Form.PANEL and not self.is_clip and Factor.WIDTH not in self.unknown
-        shown = own
         if flat:
             widest = math.inf if named is None and self.origin is not None and not self.crop else SCALE_SPAN * self.width
-            near = (view.attributes for view in View if view.shot.is_overhead and not view.shot.rate and finest / SCALE_SPAN <= view.shot.width <= widest)
-            shown = frozenset(own if shot.sheet_repeats else ()).union(*near)
+            near = (view for view in View if (view is named and shot.sheet_repeats) or (view.shot.is_overhead and not view.shot.rate and finest / SCALE_SPAN <= view.shot.width <= widest))
+            shown = frozenset(item for view in near for item in view.attributes)
+        else:
+            shown = frozenset(Attribute if named is None else named.attributes)
         lost = (Attribute.MOTION, shot.rate > 0.0 and not self.is_clip), (Attribute.COLOR, self.gray is not None)
         return shown.difference(attribute for attribute, gone in lost if gone)
 
@@ -391,7 +392,7 @@ STANDARD_LIGHTS: Final = tuple(Conditions(light=light) for light in Light)
 
 
 def width_range_text(frames: Iterable[Frame], /) -> str:
-    """Human-readable physical width range across frames with known width."""
+    """Unscaled frames contribute neither endpoint."""
     match sorted(frame.width for frame in frames if Factor.WIDTH not in frame.unknown):
         case [least, *_] as widths:
             return f"{' to '.join(dict.fromkeys(f'{width:.3g}' for width in (least, widths[-1])))} m across"
