@@ -68,7 +68,7 @@ public sealed class MaterialOrderTests : IDisposable {
         MaterialPieces given = await Listed(first);
         MaterialPieces own = await Listed(second);
         MaterialPieces taken = await Listed(second with {
-            Choices = given.Pieces.Zip(given.Pieces.Rev()).Map(static row => new LayoutChoice(row.First.Place) { Drawn = Some(new LayoutDraw(row.Second.Place, row.Second.Middle, 1u)) }).Strict(),
+            Choices = given.Pieces.Zip(given.Pieces.Rev()).Map(static row => new LayoutChoice(row.First.Place) { Drawn = Some(new LayoutDraw(row.Second.Place, 1u)) }).Strict(),
         });
 
         Assert.NotEqual(Lots(given), Lots(own));
