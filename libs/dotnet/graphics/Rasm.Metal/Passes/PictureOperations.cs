@@ -260,6 +260,11 @@ internal static class PictureOperations {
             StreamFrame frame => Streams.Stated(frame, size, textures),
             ProceduralField.GroundWeather ground => Grounds.Stated(ground),
             ProceduralField.Sea sea => Waters.Stated(sea),
+            ProceduralField.LightNet net => PlannedOperation.Of(nameof(Planners.effect_light_net_plan), new effect_light_net_scene {
+                net = net.Settings.Parameters(working: Gamut.StandardRgb), seconds = net.Time,
+                margin = net.Window.Map(held => -new Vector4(
+                    held.Origin.X, held.Origin.Y, held.Extent.Width - held.Origin.X - size.Width, held.Extent.Height - held.Origin.Y - size.Height)).IfNone(Vector4.Zero),
+            }, effect_light_net_role.picture, [(effect_light_net_role.scene, net.Scene)]),
             ProceduralField.Volumes volumes => LitVolumes.Stated(volumes),
             ProceduralField.Bolt bolt => Bolts.Stated(bolt),
             ProceduralField.IndirectLight light => PlannedOperation.Of(nameof(Planners.effect_indirect_light_plan),
