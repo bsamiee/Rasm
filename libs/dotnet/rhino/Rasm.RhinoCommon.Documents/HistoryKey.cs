@@ -7,7 +7,7 @@ using Rhino;
 using Rhino.DocObjects;
 using Rhino.Runtime;
 
-namespace Rasm.RhinoCommon.Documents.History;
+namespace Rasm.RhinoCommon.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
