@@ -55,7 +55,7 @@ internal enum GeneratedLayer {
         }
         let data = Data(padded: record, payload: outline)
         try encode(owner, over: source, into: destination, context: context, session: session, graph: &graph) { layer throws(RenderingError) in
-            [Pass("population_layer", bindings: Pass.bindings([layer, palette], buffers: [.bytes(Array(data), accesses: reads)]), library: .rendering)]
+            [Pass("population_layer", bindings: Pass.bindings([layer, palette], buffers: [.bytes(Array(data), accesses: reads)]), library: .bundle(EffectLibrary.bundle))]
         }
     }
 
