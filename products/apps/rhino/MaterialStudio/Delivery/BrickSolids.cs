@@ -2,6 +2,7 @@ using System.Numerics;
 using MaterialStudio.Editing;
 using MaterialStudio.Surfaces;
 using Rasm.Editing.Fields;
+using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
 using Rasm.Materials.Designs;
@@ -14,9 +15,11 @@ using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Materials;
+using Rasm.RhinoCommon.Modeling.Booleans;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.PlugIns.Notices;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino.DocObjects;
 
@@ -26,6 +29,8 @@ namespace MaterialStudio.Delivery;
 
 internal static class BrickSolids {
     private const double Sliver = 0.02;
+    private const double Clear = 0.25;
+    private const int Through = 4096;
 
     private static readonly WallGeometry s_bricks = new("Bricks", "brick-of");
 
@@ -42,25 +47,19 @@ internal static class BrickSolids {
         Shown = static state => state.Finish.Exists(static finish => !UnitLayout.Of(finish.Design).IsEmpty),
     };
 
-    private static IO<Unit> Model(StudioState state, MaterialFinish finish) {
-        FrozenSet<uint> molded = UnitLayout.Of(finish.Design).Bind(static layout => layout.Molded).ToFrozenSet();
-        return (from walls in state.Laid.MapM(held => Read(state, finish, held.Placed))
-                from made in walls.MapM(wall => Scopes.Acquired(Scopes.Transfer(wall.Bricks.Map(brick => brick.Solid.Run(state.Units.Tolerances, brick.Piece.Outline)).Strict()).OffMainThread)
-                    .Map(solids => (wall.Wall, Parts: solids.Zip(wall.Bricks, (solid, brick) => (Shape: (GeometryBase)solid, Drawn: Some(Drawn(state, finish.Design, brick.Piece)))).Strict())))
-                from written in Commits.Commit(state.Document, "Model the Bricks", s_bricks.Replace(state.Document, walls.Map(static wall => wall.Wall), made))
-                from told in Notice.Tell(LocalText.Write(
-                    "{count, plural, =0 {There is no brick to model on these walls.} one {{count, number} brick is on the layer Bricks. Hide the wall to see it alone.} other {{count, number} bricks are on the layer Bricks. Hide the walls to see them alone.}}", ("count", written))
-                    + (walls.Sum(wall => wall.Bricks.Count(brick => brick.Piece.Kind.Exists(kind => molded.Contains(kind.Number)))) switch {
-                        0 => "",
-                        var count => LocalText.Write(" {count, plural, one {One molded brick stands as a plain block, without its section.} other {{count, number} molded bricks stand as plain blocks, without their sections.}}", ("count", count)),
-                    })
-                    + LaidSurface.Told(walls.Sum(static wall => wall.Left), "bricks are modeled on flat faces alone"))
-                select unit).Bracket();
-    }
+    private static IO<Unit> Model(StudioState state, MaterialFinish finish)
+        => (from walls in state.Laid.MapM(held => Read(state, finish, held.Placed))
+            from made in walls.MapM(wall => Scopes.Acquired(Scopes.Transfer(wall.Bricks.Map(brick => brick.Solid(state.Units.Tolerances)).Strict()).OffMainThread)
+                .Map(solids => (wall.Wall, Parts: solids.Zip(wall.Bricks, (solid, brick) => (Shape: (GeometryBase)solid, Drawn: Some(Drawn(state, finish.Design, brick.Piece)))).Strict())))
+            from written in Commits.Commit(state.Document, "Model the Bricks", s_bricks.Replace(state.Document, walls.Map(static wall => wall.Wall), made))
+            from told in Notice.Tell(LocalText.Write(
+                "{count, plural, =0 {There is no brick to model on these walls.} one {{count, number} brick is on the layer Bricks. Hide the wall to see it alone.} other {{count, number} bricks are on the layer Bricks. Hide the walls to see them alone.}}", ("count", written))
+                + LaidSurface.Told(walls.Sum(static wall => wall.Left), "bricks are modeled on flat faces alone"))
+            select unit).Bracket();
 
     // --- [READING]
 
-    private static IO<(string Wall, Seq<(MaterialPiece Piece, OutlineSolid Solid)> Bricks, int Left)> Read(StudioState state, MaterialFinish finish, PlacedObject placed)
+    private static IO<(string Wall, Seq<(MaterialPiece Piece, Func<Conditions, IO<Brep>> Solid)> Bricks, int Left)> Read(StudioState state, MaterialFinish finish, PlacedObject placed)
         => from openings in IO.lift(() => WallArches.Openings(placed.Object)).OnMainThread
            let chosen = state.Selected.Map(static row => row.Target).Filter(target => target.Face.IsSet && placed.Path == Seq(target.Object)).Map(static target => target.Face).Strict()
            from surface in Placement.Surface(state, finish, [new ReachedSurface(placed, chosen)])
@@ -73,15 +72,46 @@ internal static class BrickSolids {
            from bricks in modeled.MapM(row => Laid(finish, row.Face, placed.Placement, row.Openings)).OffMainThread
            select (string.Join('/', placed.Path), bricks.Flatten().Filter(brick => !state.Bench.CutsAlone || brick.Piece.IsCut).Strict(), surface.Left);
 
-    private static IO<Seq<(MaterialPiece Piece, OutlineSolid Solid)>> Laid(MaterialFinish finish, LaidFace laid, Transform placement, Seq<Placed<MasonryOpening>> openings) {
+    private static IO<Seq<(MaterialPiece Piece, Func<Conditions, IO<Brep>> Solid)>> Laid(MaterialFinish finish, LaidFace laid, Transform placement, Seq<Placed<MasonryOpening>> openings) {
         double joint = UnitLayout.Of(finish.Design).Last.Map(static layout => layout.Numbers.Beside).IfNone(0d);
         Seq<ArcPolygon> regions = openings.Map(opening => Lining(laid.Onto * placement * opening.ToModel, opening.Value.Outline).Inflated(joint))
             .Fold(Seq(laid.Outline), (held, ring) => held.Bind(region => region.Difference(ring, laid.Slack)).Strict());
         Plane frame = new(laid.Standing * Point3d.Origin, laid.Standing * Vector3d.XAxis, laid.Standing * Vector3d.YAxis);
         double outward = double.Sign(frame.ZAxis * (placement * laid.Face.Frame.ZAxis)) * laid.PerMeter;
-        return regions.MapM(region => (laid with { Outline = region, Openings = [] }).Laid(finish)).Map(read => read.Bind(static part => part.Pieces)
+        FrozenDictionary<uint, Seq<ArcVertex>> sections = UnitLayout.Of(finish.Design).Last.Map(static layout => layout.Sections).IfNone(FrozenDictionary<uint, Seq<ArcVertex>>.Empty);
+        return regions.MapM(region => (laid with { Outline = region, Openings = [] }).Laid(finish)).Map(read => read.Bind(part => part.Pieces
             .Filter(static piece => piece.Outline.Area > Sliver * piece.Size.Length * piece.Size.Height)
-            .Map(piece => (piece, new OutlineSolid(frame, new Interval(-outward * Inward(piece), outward * piece.Projection)) { Scale = laid.PerMeter })).Strict());
+            .Map(piece => (piece, piece.Kind.Bind(kind => Optional(sections.GetValueOrDefault(kind.Number))).Filter(static section => !section.IsEmpty)
+                .Match(Some: section => Molded(piece, section, Upward(piece, part.Pieces)), None: () => Plain(piece, piece.Projection))))).Strict());
+
+        Func<Conditions, IO<Brep>> Plain(MaterialPiece piece, double front)
+            => conditions => new OutlineSolid(frame, new Interval(-outward * Inward(piece), outward * front)) { Scale = laid.PerMeter }.Run(conditions, piece.Outline);
+
+        Func<Conditions, IO<Brep>> Molded(MaterialPiece piece, Seq<ArcVertex> section, (Complex Middle, Complex Way, double Tall) up) {
+            double most = section.Map(static corner => corner.Position.Imaginary).Max(0d) + Clear;
+            Vector3d outside = double.Sign(outward) * frame.ZAxis;
+            Plane across = new(laid.Standing * new Point3d(up.Middle.Real, up.Middle.Imaginary, 0d) + double.Abs(outward) * piece.Projection * outside,
+                laid.Standing * new Vector3d(up.Way.Real, up.Way.Imaginary, 0d), outside);
+            double beyond = laid.PerMeter * (Complex.Abs(piece.Middle - up.Middle) + piece.Size.Length + piece.Size.Height);
+            ArcPolygon above = new((section + Seq(new ArcVertex(new Complex(section[^1].Position.Real, most + Clear)), new ArcVertex(new Complex(section[0].Position.Real, most + Clear)))).Strict());
+            return conditions => Scopes.Acquired(Plain(piece, piece.Projection + most * up.Tall)(conditions))
+                .Bind(block => new PartwiseDifference(_ => Scopes.Transfer(Seq(new OutlineSolid(across, new Interval(-beyond, beyond)) { Scale = laid.PerMeter * up.Tall }.Run(conditions, above)))).Run(conditions, block)).Bracket();
+        }
+
+        (Complex Middle, Complex Way, double Tall) Upward(MaterialPiece piece, Seq<MaterialPiece> all) {
+            return piece.Place.Leaf < 0 ? Outward() : (piece.Middle, Complex.ImaginaryOne, piece.Extent.Imaginary);
+
+            (Complex Middle, Complex Way, double Tall) Outward() {
+                Seq<MaterialPiece> ring = all.Filter(other => other.Place.Leaf < 0 && other.Place.Zone == piece.Place.Zone && other.Place.Course % Through == piece.Place.Course % Through).Strict();
+                bool upright = toSeq(ring.Filter(other => int.Abs(other.Place.Along - piece.Place.Along) is 2).Map(other => other.Middle - piece.Middle).OrderBy(Complex.Abs)).Head
+                    .ForAll(beside => double.Abs(beside.Dot(piece.Along)) <= double.Abs(beside.Cross(piece.Along)));
+                Complex way = upright ? piece.Along : piece.Along / Complex.ImaginaryOne;
+                Seq<(double Middle, double Half)> bricks = ring.Filter(other => other.Place.Along == piece.Place.Along)
+                    .Map(other => (Middle: other.Middle.Dot(way), Half: (upright ? other.Size.Length : other.Size.Height) / 2d)).Strict();
+                (double low, double high) = (bricks.Map(static brick => brick.Middle - brick.Half).Min(double.PositiveInfinity), bricks.Map(static brick => brick.Middle + brick.Half).Max(double.NegativeInfinity));
+                return (piece.Middle + ((low + high) / 2d - piece.Middle.Dot(way)) * way, way, high - low + joint);
+            }
+        }
 
         static ArcPolygon Lining(Transform onto, ArcPolygon outline) {
             (Point3d middle, Vector3d along) = (onto * Point3d.Origin, onto * Vector3d.XAxis);

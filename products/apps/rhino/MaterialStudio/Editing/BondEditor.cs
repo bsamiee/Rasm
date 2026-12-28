@@ -6,6 +6,8 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
+using Rasm.Geometry.Curves;
+using Rasm.Imaging.Shading;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
@@ -68,9 +70,33 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
         }
     }
 
-    internal Seq<uint> Molded
-        => _bond.Rows(static (ref material_bond bond) => ref bond.kinds).In<material_unit_kind>(Design).Map(static kind => kind.Row)
-            .Filter(static kind => kind.section.corners.count > 1u || (kind.section.corners.count is 1u && kind.section.mirrored is not 0u)).Map(static kind => kind.name).Strict();
+    internal FrozenDictionary<uint, Seq<ArcVertex>> Sections {
+        get {
+            MaterialRows kinds = _bond.Rows(static (ref material_bond bond) => ref bond.kinds);
+            return kinds.In<material_unit_kind>(Design).Map((kind, index) => (kind.Row.name, Profile: Profiled(kinds.Row<material_unit_kind>($"[{index}]")
+                    .Rows(static (ref material_unit_kind held) => ref held.section.corners).In<field_section_corner>(Design).Map(static corner => (new Complex(corner.Row.place, corner.Row.height), (double)corner.Row.radius)).Strict(),
+                    kind.Row.section.mirrored is not 0u))).Filter(static kind => !kind.Profile.IsEmpty).DistinctBy(static kind => kind.name).ToFrozenDictionary(static kind => kind.name, static kind => kind.Profile);
+
+            static Seq<ArcVertex> Profiled(Seq<(Complex At, double Radius)> stated, bool mirrored) {
+                Seq<(Complex At, double Radius)> corners = mirrored
+                    ? (stated.Filter(static corner => corner.At.Real != 0d).Rev().Map(static corner => (-Complex.Conjugate(corner.At), corner.Radius)) + stated).Strict() : stated;
+                return corners.Count < 2 ? [] : Rounded(((corners[0].At - 1d, 0d).Cons(corners) + Seq((corners[^1].At + 1d, 0d))).Strict());
+            }
+
+            static Seq<ArcVertex> Rounded(Seq<(Complex At, double Radius)> path) {
+                const double Same = 1e-4;
+                Seq<Complex> ways = path.Zip(path.Tail, static (from, to) => to.At - from.At).Strict();
+                Seq<double> turns = ways.Zip(ways.Tail, static (come, go) => (go / come).Phase).Strict();
+                Seq<double> backs = 0d.Cons(turns.Zip(path.Tail, static (turn, corner) => corner.Radius * double.Tan(double.Abs(turn) / 2d))).Add(0d).Strict();
+                Seq<double> shares = ways.Map((way, side) => double.Min(1d, Complex.Abs(way) / (backs[side] + backs[side + 1]))).Strict();
+                Seq<ArcVertex> drawn = (new ArcVertex(path[0].At).Cons(turns.Map((turn, side) => (Turn: turn, Back: backs[side + 1] * double.Min(shares[side], shares[side + 1]), path[side + 1].At,
+                        Come: ways[side] / Complex.Abs(ways[side]), Go: ways[side + 1] / Complex.Abs(ways[side + 1])))
+                    .Bind(static corner => corner.Back > 0d ? Seq(new ArcVertex(corner.At - corner.Back * corner.Come, double.Tan(corner.Turn / 4d)), new ArcVertex(corner.At + corner.Back * corner.Go)) : Seq(new ArcVertex(corner.At))))
+                    + new ArcVertex(path[^1].At)).Strict();
+                return (drawn.Zip(drawn.Tail).Filter(static side => Complex.Abs(side.Second.Position - side.First.Position) > Same).Map(static side => side.First) + drawn.Last.ToSeq()).Strict();
+            }
+        }
+    }
 
     internal (Option<(double Low, double High)> Beside, Option<(double Low, double High)> Above) Give {
         get {
