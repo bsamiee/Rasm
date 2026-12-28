@@ -20,13 +20,13 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "engine.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "pixels.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
+#include "rhino/viewport/passes.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::iterate;
@@ -124,20 +124,12 @@ auto triangulated(const std::variant<Render_meshes, Limit_mesh>& source) -> Tria
 }
 
 auto merged(std::vector<rhino_range> ranges) -> std::vector<rhino_range> {
+    std::erase_if(ranges, [](const rhino_range& range) static { return range.count == 0U; });
     std::ranges::sort(ranges, {}, &rhino_range::first);
-    return std::ranges::fold_left(
-        ranges | std::views::filter([](const rhino_range& range) static { return range.count > 0U; }), std::vector<rhino_range>{}, [](std::vector<rhino_range> kept, const rhino_range& next) static {
-            const bool joins = !kept.empty() && kept.back().first + kept.back().count >= next.first;
-            const auto join = [&] {
-                kept.back().count = std::max(kept.back().first + kept.back().count, next.first + next.count) - kept.back().first;
-                return std::move(kept);
-            };
-            const auto add_next = [&] {
-                kept.push_back(next);
-                return std::move(kept);
-            };
-            return joins ? join() : add_next();
-        });
+    return ranges
+           | std::views::chunk_by([](const rhino_range& held, const rhino_range& next) static { return held.first + held.count >= next.first; })
+           | std::views::transform([](const auto& run) static { return rhino_range{.first = run.front().first, .count = run.back().first + run.back().count - run.front().first}; })
+           | std::ranges::to<std::vector>();
 }
 
 // --- [SOURCES]
@@ -177,16 +169,11 @@ auto Piece::of(id<MTLDevice> device, std::variant<Render_meshes, Limit_mesh> sou
     ON_BoundingBox box;
     std::ranges::for_each(made.places, [&](const ON_3dPoint& place) { box.Set(place, 1); });
     const ON_3dPoint origin = box.Center();
-    const auto vertex = [&origin](const ON_3dPoint& place, const ON_3fVector& normal) {
-        const ON_3dVector away = place - origin;
-        return rhino_shading_vertex{
-            .place = {.x = static_cast<float>(away.x), .y = static_cast<float>(away.y), .z = static_cast<float>(away.z)}, .normal = {.x = normal.x, .y = normal.y, .z = normal.z}
-        };
-    };
+    const auto vertex = [&origin](const ON_3dPoint& place, const ON_3fVector& normal) { return rhino_shading_vertex{.place = packed(place - origin), .normal = packed(normal)}; };
     graphics::scheduling::Storing storing{.device = device};
     const auto vertices = storing.copy(std::views::zip_transform(vertex, made.places, made.normals) | std::ranges::to<std::vector>());
     const auto corners = storing.copy(made.corners);
-    return std::move(storing.outcome).transform_error(refusal_of).and_then([&] {
+    return std::move(storing.outcome).transform_error(viewport::refusal_of).and_then([&] {
         return values::require(!made.corners.empty(), values::Rhino_error::missing).transform([&] {
             return std::make_shared<const Piece>(
                 Piece{.source = std::move(source), .origin = origin, .vertices = vertices, .corners = corners, .starts = std::move(made.starts), .labels = std::move(made.labels)});
@@ -233,7 +220,6 @@ auto Piece::triangles(std::span<const ON_COMPONENT_INDEX> faces) const -> std::e
 }
 
 auto Piece::coordinates(const ON_TextureMapping& mapping) const -> std::expected<id<MTLBuffer>, values::Rhino_error> {
-    const auto packed = [](const auto& at) static { return packed_float3{.x = static_cast<float>(at.x), .y = static_cast<float>(at.y), .z = static_cast<float>(at.z)}; };
     const auto of_mesh = [&](const ON_Mesh& mesh) {
         return values::filled(ON_SimpleArray<ON_3fPoint>{}, values::Rhino_error::declined, [&](ON_SimpleArray<ON_3fPoint>& at) {
             return mapping.GetTextureCoordinates(mesh, at) && at.Count() == mesh.VertexCount();
@@ -254,7 +240,7 @@ auto Piece::coordinates(const ON_TextureMapping& mapping) const -> std::expected
         [&](const Limit_mesh& held) { return traverse(fragments_of(held.mesh), [&](const ON_SubDMeshFragment& fragment) { return of_fragment(fragment); }); }
     });
     return laid.and_then([this](const std::vector<std::vector<packed_float3>>& rows) {
-        return graphics::scheduling::buffer(vertices.device, std::as_bytes(std::span{rows | std::views::join | std::ranges::to<std::vector>()})).transform_error(refusal_of);
+        return graphics::scheduling::buffer(vertices.device, std::as_bytes(std::span{rows | std::views::join | std::ranges::to<std::vector>()})).transform_error(viewport::refusal_of);
     });
 }
 
