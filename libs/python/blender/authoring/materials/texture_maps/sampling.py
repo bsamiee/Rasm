@@ -1,8 +1,7 @@
 """Read image data and multilayer channels into shader inputs."""
 
 from collections.abc import Mapping
-from functools import partial
-from itertools import batched, compress
+from itertools import batched, chain
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
@@ -37,10 +36,14 @@ IMAGE_INTERPOLATION: Final[Mapping[str, str]] = MappingProxyType({mode.lower(): 
 
 
 class ImagePlane(msgspec.Struct, frozen=True, eq=False):
-    """A named plane of linear samples for a generated image."""
+    """A named image of linear samples, whose planes are laid lane beside lane when a node takes the image."""
 
     name: str
-    pixels: Plane
+    planes: tuple[Plane, ...]
+
+    def pixels(self) -> Plane:
+        """Lays the lanes of every plane side by side."""
+        return numpy.concatenate(self.planes, axis=-1, dtype=numpy.float32)
 
 
 type ImageSource = Path | bpy.types.Image | NodeSettings | ImagePlane
@@ -57,8 +60,8 @@ def image_texture(source: ImageSource, coordinates: Term | None = None, /, *, ta
             content = None
         case Path():
             content = Loaded(path=source, tag=tag or Tag())
-        case ImagePlane(name, plane):
-            content = Generated(ownership=FIELDS, content=content_hash(Generated, arrays=(plane,)), name=name, plane=partial(Ok, Some(plane)), tag=tag or DATA_TAG)
+        case ImagePlane(name, planes) as held:
+            content = Generated(ownership=FIELDS, content=content_hash(Generated, arrays=planes), name=name, plane=lambda: Ok(Some(held.pixels())), tag=tag or DATA_TAG)
         case Loaded() | Generated() if tag is not None:
             content = msgspec.structs.replace(source, tag=tag)
         case NodeSettings():
@@ -78,8 +81,9 @@ def image_fields(
 ) -> tuple[Expr, Expr | float, Expr | float, Expr | float, Expr | float]:
     """Samples a color and its independent RGBA components, raw by default, each uniform channel of a named plane as its literal value."""
     image = image_texture(source, coordinates, tag=tag, members=members)
-    plane = source.pixels if isinstance(source, ImagePlane) and members.get("extension") != "CLIP" else None
-    literal = dict(compress(enumerate(map(float, plane[0, 0])), numpy.all(plane == plane[0, 0], axis=(0, 1)))) if plane is not None else {}
+    planes = source.planes if isinstance(source, ImagePlane) and members.get("extension") != "CLIP" else ()
+    limits = chain.from_iterable(zip(plane.min(axis=(0, 1)).tolist(), plane.max(axis=(0, 1)).tolist(), strict=True) for plane in planes)
+    literal = {index: least for index, (least, most) in enumerate(limits) if least == most}
     return image, literal.get(0, image["Red"]), literal.get(1, image["Green"]), literal.get(2, image["Blue"]), literal.get(3, image["Alpha"])
 
 
@@ -92,7 +96,7 @@ def exr_fields(file: Multilayer, bindings: Mapping[str, tuple[Layer, str]], /, *
         fields = {
             channel: term
             for pack, plane in zip(packs, planes, strict=True)
-            for channel, term in zip(pack, image_fields(ImagePlane(f"{file.path.stem} {', '.join(name for _, name in pack)}", plane), coordinates=coordinates)[1:])
+            for channel, term in zip(pack, image_fields(ImagePlane(f"{file.path.stem} {', '.join(name for _, name in pack)}", (plane,)), coordinates=coordinates)[1:])
         }
         return {key: fields[channel] for key, channel in keys.items()}
 

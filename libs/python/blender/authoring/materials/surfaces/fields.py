@@ -7,22 +7,21 @@ from itertools import batched, chain, islice, starmap
 from math import inf
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Final, get_args, get_origin, get_type_hints, Self
+from typing import Annotated, Final, get_args, get_origin, get_type_hints, Literal, Self
 
 import bpy
 from expression import Some
 from mathutils import Color
 import msgspec
 import numpy
-from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.materials.surfaces.anisotropy import aspect_fit, geometry_normal, lobe_inputs, Orientation
 from rasm.materials.surfaces.closures import Bsdf, bsdf, bsdf_inputs, bsdf_socket, conductor_bsdf, input_value, mix_shader, openpbr_role, openpbr_term, ports, socket_name, ThinFilm
 from rasm.materials.surfaces.inputs import arithmetic, given, product, unit_factor, value_or
-from rasm.materials.surfaces.layers import layered, mix_fields, mix_terms, phase_areas
+from rasm.materials.surfaces.layers import layered, mix_fields, mix_terms
 from rasm.materials.surfaces.normals import bump, displacement, tangent_normal, uv_frame
-from rasm.materials.texture_maps.sampling import DATA_TAG, image_fields, ImagePlane, ImageSource
+from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_fields, ImagePlane, ImageSource
 from rasm.nodes.expressions.terms import Expr, math, Scalar, Term, vector
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
@@ -37,12 +36,14 @@ from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 REFERENCE_WHITE: Final = 203.0
 _FACING: Final = "facing"
 _COAT_FACING: Final = "coat_facing"
-_SCENE_TAG: Final = msgspec.structs.replace(DATA_TAG, space=Some(PyOpenColorIO.ROLE_SCENE_LINEAR))
+_SIGNED: Final = frozenset({"subsurface_radius_scale", _FACING, _COAT_FACING})
+_WHITE: Final = (1.0, 1.0, 1.0, 1.0)
+_SCENE_SETTINGS: Final = msgspec.structs.replace(DATA_SETTINGS, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Planes = dict[str, NDArray[numpy.float32 | numpy.float64]]
-type _Limits = dict[str, NDArray[numpy.float32 | numpy.float64]]
+type _Planes = dict[str, Plane]
+type _Limits = dict[str, Plane]
 
 
 class _Pack(msgspec.Struct, frozen=True):
@@ -53,7 +54,11 @@ class _Pack(msgspec.Struct, frozen=True):
 
 
 class Coat(msgspec.Struct, frozen=True, kw_only=True):
-    """A dielectric coat with its own relief. Height follows optical weight unless a separate height weight accounts for spatial filtering."""
+    """A dielectric coat with its own relief, or lying on that of the body where `height_m` is missing.
+
+    Height follows optical weight unless a separate height weight accounts for spatial filtering.
+    `bumped` is off for a normal that states all the relief, so no bump adds it a second time.
+    """
 
     weight: Annotated[Scalar | None, "Coat Weight"] = None
     roughness: Annotated[Scalar | None, "Coat Roughness"] = None
@@ -66,13 +71,19 @@ class Coat(msgspec.Struct, frozen=True, kw_only=True):
     height_m: Scalar | None = None
     height_weight: Scalar | None = None
     thickness_m: Scalar | None = None
+    bumped: bool = True
 
 
 class Haze(msgspec.Struct, frozen=True, kw_only=True):
-    """A second reflection lobe, wider than the first and turned on its own, taking `weight` of the highlight."""
+    """A second reflection lobe, wider than the first and turned on its own.
+
+    It takes `weight` times `color` of each band and the first lobe keeps the rest. A measured conductor
+    has no color to divide and shares every band by weight.
+    """
 
     weight: Scalar
     roughness: Scalar
+    color: Term = None
     orientation: Orientation | None = None
 
 
@@ -80,7 +91,9 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
     """Editable unlit fields in a UV chart.
 
     `parameters` hold OpenPBR roles without a field of their own, or replace a field's, in native units.
-    `lengths` hold roles in meters.
+    `lengths` hold roles in meters. `geometry_m` is the height given to the mesh, that of the outermost
+    surface where it is missing, and shading adds what each surface has beside it. `bumped` is off for a
+    normal that states all the relief.
     Element is one uniform number in `[0, 1)` per brick, tile or board, for recoloring or removing single ones.
     """
 
@@ -98,6 +111,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
     controls: Mapping[str, Scalar] = MappingProxyType({})
     substrate_ior: Annotated[Scalar | None, "Specular IOR"] = None
     substrate_normal: Annotated[Term, "Geometry Normal"] = None
+    bumped: bool = True
     slope_variance: Scalar | None = None
     diffuse_roughness: Annotated[Scalar | None, "Base Diffuse Roughness"] = None
     specular_color: Annotated[Term, "Specular Color"] = None
@@ -123,18 +137,22 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         geometry_m: Scalar | Plane | None = None,
         padding: float = inf,
         repeat: tuple[float, float] = (1.0, 1.0),
+        extension: Literal["REPEAT", "EXTEND", "CLIP", "MIRROR"] | None = None,
     ) -> Self:
         """Binds a bake with its chart gutters filled to every OpenPBR input it holds.
 
         Emission of `white_luminance` cd/m² renders as 1.0. Varying single-lane properties without an
         OpenPBR input become controls under their listed names, lengths under an `_m` suffix. A tile
-        repeats `repeat` times over the unit square of its UV map.
+        repeats `repeat` times over the unit square of its UV map. `extension` says what lies past the
+        edge of the maps. A tile repeats and a chart extends its edge, so a window cut from a tile needs
+        `EXTEND` to keep its edges from blending with the opposite ones. Images form one after the other
+        as a material takes them, from maps that stay in memory until then.
 
         Returns:
             Surface terms with uniform properties as literals and lobes of zero weight left out.
         """
-        periodic = maps.uv_map is None
-        planes = _restated(maps.extended(padding, periodic=(periodic, periodic)), white_luminance)
+        beyond = extension or ("REPEAT" if maps.uv_map is None else "EXTEND")
+        planes = _restated(maps.extended(padding, periodic=(beyond == "REPEAT", beyond == "REPEAT")), white_luminance)
         match geometry_m:
             case numpy.ndarray():
                 held, mesh = {**planes, "coarse_m": geometry_m}, None
@@ -142,9 +160,9 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
                 held, mesh = planes, geometry_m
 
         def image(pack: tuple[str, ...], /) -> ImagePlane:
-            return ImagePlane(f"{name} {', '.join(map(label, pack))}", numpy.dstack([held[key] for key in pack]).astype(numpy.float32))
+            return ImagePlane(f"{name} {', '.join(map(label, pack))}", tuple(held[key] for key in pack))
 
-        terms = _sampled(_spanned(held), _whole(maps.listing), image, _scaled(uv_map or maps.uv_map or "", repeat), extension="REPEAT" if periodic else "EXTEND")
+        terms = _sampled(_spanned(held), _whole(maps.listing), image, _scaled(uv_map or maps.uv_map or "", repeat), extension=beyond)
         return cls._bound(maps.listing, terms, uv_map or maps.uv_map or "", mesh)
 
     @classmethod
@@ -215,11 +233,11 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def _bound(cls, listing: Listing, sampled: tuple[dict[str, Term], dict[str, Scalar], frozenset[str]], uv_map: str, geometry_m: Scalar | None, /) -> Self:
-        """Places the sampled terms of a bake on the fields that take them."""
+        """Places the sampled terms of a bake on the fields that take them. The mesh follows a stated coat height even without a clear coat, as loose grains raise it too."""
         tints, terms, varying = sampled
         channels = listing.channels
         fields = tuple(name for name, channel in channels.items() if channel.lanes == 1 and not channel.derived and not channel.inputs)
-        own = {*fields, _FACING, _COAT_FACING, "coarse_m", "element", "haze_roughness", *(f"{lobe}_{axis}" for lobe in ("specular", "coat", "haze") for axis in ("cosine", "sine"))}
+        own = {*fields, _FACING, _COAT_FACING, "coarse_m", "element", "haze_tint", "haze_roughness", *(f"{lobe}_{axis}" for lobe in ("specular", "coat", "haze") for axis in ("cosine", "sine"))}
         thin = terms["geometry_thin_walled"]
         roles: dict[str, Term] = {openpbr_role(term): held for term, held in chain(tints.items(), terms.items()) if term not in own} | {
             "Geometry Thin Walled": thin > 0.5 if isinstance(thin, float) else thin
@@ -230,16 +248,17 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         core, wide, top = (Orientation(*axis) if any(axis := (terms[f"{lobe}_cosine"], terms[f"{lobe}_sine"])) else None for lobe in ("specular", "haze", "coat"))
         mesh = terms.get("coarse_m", geometry_m)
         facing, top_facing = (tangent_normal(tints[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in varying else None for name in (_FACING, _COAT_FACING))
-        level = geometry_normal() if _COAT_FACING in tints else None
+        raised, tint = terms.get("coat_height"), tints["haze_tint"]
+        level = geometry_normal() if _COAT_FACING in tints or (facing is not None and raised is not None) else None
         surface = cls(
             uv_map=uv_map,
-            height_m=terms["height"] if facing is None or mesh is None else mesh,
+            height_m=terms["height"],
             substrate_normal=facing,
+            bumped=facing is None,
             orientation=core,
             coverage=terms[COVERAGE],
             coat=msgspec.structs.replace(
-                Coat(normal=value_or(top_facing, level), orientation=top, height_m=terms["coat_height"] if facing is None else None, height_weight=1.0, thickness_m=terms["coat_thickness"]),
-                **lobes[Coat],
+                Coat(normal=value_or(top_facing, level), orientation=top, height_m=raised, height_weight=1.0, thickness_m=terms["coat_thickness"], bumped=_COAT_FACING not in tints), **lobes[Coat]
             )
             if lobes[Coat]
             else None,
@@ -247,10 +266,10 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
             parameters={role: term for role, term in roles.items() if role not in stated},
             lengths=lengths,
             thickness_m=terms["thickness"] or None,
-            haze=Haze(weight=terms["haze"], roughness=terms["haze_roughness"], orientation=wide) if terms["haze"] != 0.0 else None,
+            haze=Haze(weight=terms["haze"], roughness=terms["haze_roughness"], color=None if tint == _WHITE else tint, orientation=wide) if terms["haze"] != 0.0 else None,
             element=terms["element"] or None,
             controls={f"{key}_m" if channels[key].code == "m" else key: terms[key] for key in fields if key in varying},
-            geometry_m=mesh,
+            geometry_m=value_or(mesh, raised),
         )
         return msgspec.structs.replace(surface, **lobes[SurfaceFields])
 
@@ -289,40 +308,29 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         meters_per_unit: Scalar,
         /,
         *,
-        coarse_bump: Scalar = 0.0,
         filter_width: Term = None,
         kind: Bsdf = bpy.types.ShaderNodeBsdfOpenPBR,
         layers: Iterable[tuple[Scalar, "SurfaceFields"]] = (),
         geometry_m: Scalar | None = None,
-        phase_fields: Iterable[str] = (),
     ) -> dict[str, Term]:
-        """Builds one mesh height and resolves all interface heights relative to it.
+        """Builds one mesh height and shades every surface by the relief the mesh leaves out.
 
-        Layers run bottom to top by lateral area. Named phase fields expose
-        each retained phase and its exclusive area under its original layer index.
+        Layers run bottom to top by lateral area.
 
         Returns:
             Closure, displacement and named material signals in group output order, meters under
             an `_m` suffix and `thickness` in the scene units a material output takes.
         """
-        stack = ((0, 1.0, self), *((index, unit_factor(weight), layer) for index, (weight, layer) in enumerate(layers, 1)))
-        first = max(index for index, weight, _ in stack if weight == 1.0)
-        indices, factors, fields = zip(*((index, weight, layer) for index, weight, layer in stack[first:] if weight != 0.0), strict=True)
+        stack = ((1.0, self), *((unit_factor(weight), layer) for weight, layer in layers))
+        first = max(index for index, (weight, _) in enumerate(stack) if weight == 1.0)
+        factors, fields = zip(*((weight, layer) for weight, layer in stack[first:] if weight != 0.0), strict=True)
 
-        target = geometry_m if geometry_m is not None else layered(mix_terms, factors, tuple(value_or(field.geometry_m, value_or(field.height_m, 0.0)) for field in fields))
-        shifted = product(target, unit_factor(coarse_bump))
-        mesh = arithmetic("SUBTRACT", target, shifted)
+        mesh = geometry_m if geometry_m is not None else layered(mix_terms, factors, tuple(value_or(field.geometry_m, _outermost(field)) for field in fields))
         _, displaced = relief(meters_per_unit, displacement_m=mesh)
         roles = {**{openpbr_term(role): role for field in fields for role in (*field.parameters, *field.lengths) if role not in _PORTS.values()}, **_PORTS}
-        shaders, signals = zip(*(_realized(field, roles, kind, meters_per_unit, target, shifted, filter_width) for field in fields), strict=True)
-        shader = layered(mix_shader, factors, shaders)
+        shaders, signals = zip(*(_realized(field, roles, kind, meters_per_unit, mesh, filter_width) for field in fields), strict=True)
         values = signals[0] if len(signals) == 1 else mix_fields(roles, kind, factors, signals)
-        selected = tuple(phase_fields)
-        areas = phase_areas(factors) if selected else ()
-        phase_signals = {
-            f"phase_{index}_{name}": term for index, area, signal in zip(indices, areas, signals) for name, term in (("area", area), *((name, signal[name]) for name in selected if name in signal))
-        }
-        return {"surface": shader, "displacement": displaced, **values, "coarse_m": mesh, **phase_signals}
+        return {"surface": layered(mix_shader, factors, shaders), "displacement": displaced, **values, "coarse_m": mesh}
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -350,21 +358,27 @@ def relief(
     )
 
 
-def _realized(surface: SurfaceFields, roles: Mapping[str, str], kind: Bsdf, meters_per_unit: Scalar, target: Term, shifted: Term, filter_width: Term, /) -> tuple[Expr, dict[str, Term]]:
-    coarse, detail = value_or(surface.height_m, 0.0), value_or(surface.residual_m, 0.0)
-    height = arithmetic("ADD", coarse, detail)
-    residual = arithmetic("ADD", arithmetic("ADD", arithmetic("SUBTRACT", coarse, target), shifted), detail)
-    base_role, coat_role = (_PORTS[name] for name in ("normal", "coat_normal"))
-    base_frame = surface.parameters.get(base_role, surface.substrate_normal)
-    normal, _ = relief(meters_per_unit, bump_m=residual, normal=base_frame, filter_width=filter_width)
+def _outermost(surface: SurfaceFields, /) -> Term:
+    """Height of the surface light meets first, that of the coat as far as it covers the body."""
+    body, coat = value_or(surface.height_m, 0.0), surface.coat or Coat()
+    if coat.height_m is None:
+        return body
+    covering = value_or(coat.height_weight, value_or(surface.parameters.get(_PORTS["coat_weight"]), value_or(coat.weight, 0.0)))
+    return mix_terms(unit_factor(covering), body, coat.height_m)
+
+
+def _realized(surface: SurfaceFields, roles: Mapping[str, str], kind: Bsdf, meters_per_unit: Scalar, mesh: Term, filter_width: Term, /) -> tuple[Expr, dict[str, Term]]:
     coat = surface.coat or Coat()
-    top_frame = surface.parameters.get(coat_role, coat.normal)
-    top_residual = residual if coat.height_m is None else arithmetic("ADD", arithmetic("SUBTRACT", coat.height_m, target), shifted)
-    top_normal = (
-        normal
-        if top_frame is None and top_residual is residual
-        else relief(meters_per_unit, bump_m=top_residual, normal=value_or(top_frame, value_or(base_frame, geometry_normal())), filter_width=filter_width)[0]
-    )
+    coarse, detail = value_or(surface.height_m, 0.0), value_or(surface.residual_m, 0.0)
+    height, residual = arithmetic("ADD", coarse, detail), arithmetic("ADD", arithmetic("SUBTRACT", coarse, mesh), detail)
+    base_role, coat_role = (_PORTS[name] for name in ("normal", "coat_normal"))
+    base_frame, top_frame = surface.parameters.get(base_role, surface.substrate_normal), surface.parameters.get(coat_role, coat.normal)
+    normal, _ = relief(meters_per_unit, bump_m=residual if surface.bumped else None, normal=base_frame, filter_width=filter_width)
+    if top_frame is None and coat.height_m is None:
+        top_normal = normal
+    else:
+        top_residual = residual if coat.height_m is None else arithmetic("SUBTRACT", coat.height_m, mesh)
+        top_normal, _ = relief(meters_per_unit, bump_m=top_residual if coat.bumped else None, normal=value_or(top_frame, value_or(base_frame, geometry_normal())), filter_width=filter_width)
     explicit_top = top_normal if surface.coat is not None or top_frame is not None else None
     native = surface.inputs(kind=kind, normal=normal, inputs=ports(((socket_name(kind, coat_role), explicit_top),)), meters_per_unit=meters_per_unit)
     resolved = ports((name, native.get(socket)) for name, role in roles.items() if (socket := bsdf_socket(kind, role)) is not None)
@@ -398,13 +412,24 @@ def _realized(surface: SurfaceFields, roles: Mapping[str, str], kind: Bsdf, mete
 
 
 def _closure(surface: SurfaceFields, kind: Bsdf, native: Mapping[str, Term], film: ThinFilm | None, /) -> Expr:
-    core = _reflection(surface, kind, native, film)
     if (haze := surface.haze) is None:
-        return core
+        return _reflection(surface, kind, native, film)
+    weight = unit_factor(haze.weight)
     normal, roughness, *shape = (socket_name(kind, _PORTS[name]) for name in ("normal", "roughness", "anisotropy", "tangent"))
     shared = {name: term for name, term in native.items() if name not in shape} | {roughness: haze.roughness}
     wide = shared | lobe_inputs(_PORTS, kind, shared, surface.uv_map, haze.orientation, surface.slope_variance, native.get(normal), "")
-    return mix_shader(unit_factor(haze.weight), core, _reflection(surface, kind, wide, film))
+    rest = given(lambda color: arithmetic("DIVIDE", arithmetic("SUBTRACT", 1.0, product(weight, color)), arithmetic("SUBTRACT", 1.0, weight)), haze.color)
+    core, second = (_reflection(surface, kind, _tinted(kind, inputs, tint), film) for inputs, tint in ((native, rest), (wide, haze.color)))
+    return mix_shader(weight, core, second)
+
+
+def _tinted(kind: Bsdf, native: Mapping[str, Term], tint: Term, /) -> Mapping[str, Term]:
+    """Colors what a closure reflects by its surface, a metal by its color and a dielectric by that of its highlight."""
+    if tint is None:
+        return native
+    metal = unit_factor(input_value(kind, _PORTS["metalness"], native))
+    tints = {"base_color": mix_terms(metal, _WHITE, tint), "specular_color": mix_terms(metal, tint, _WHITE)}
+    return {**native, **{socket_name(kind, _PORTS[name]): product(input_value(kind, _PORTS[name], native), color) for name, color in tints.items()}}
 
 
 def _reflection(surface: SurfaceFields, kind: Bsdf, native: Mapping[str, Term], film: ThinFilm | None, /) -> Expr:
@@ -443,23 +468,42 @@ def _units_per_meter(meters_per_unit: Scalar, /) -> Scalar:
 def _restated(maps: MaterialMaps, white_luminance: float, /) -> _Planes:
     """States a bake as its OpenPBR terms in the scene's own color space, with its single-lane fields by listed name and each highlight's stretch as double-angle UV axes."""
     surface, channels = maps.openpbr(white_luminance=white_luminance), maps.listing.channels
-    linear = numpy.array([Color(axis).from_rec709_linear_to_scene_linear()[:] for axis in numpy.eye(3).tolist()])
-    facing = {} if maps.sampled("coat_height") is not None else {_FACING: maps.sampled("geometry_normal"), _COAT_FACING: maps.sampled("geometry_coat_normal")}
+    linear = numpy.array([Color(axis).from_rec709_linear_to_scene_linear()[:] for axis in numpy.eye(3).tolist()], numpy.float32)
+    native = numpy.allclose(linear, numpy.eye(3), atol=1e-6)
+
+    def converted(color: Plane, /) -> Plane:
+        return color if native else numpy.maximum(color @ linear, 0.0)
+
+    terms = {term: converted(plane) if plane.shape[-1] == 3 and term not in _SIGNED else plane for term, plane in surface.terms.items()}
+    stated = {"coat_height": "coat_height", _FACING: "geometry_normal", _COAT_FACING: "geometry_coat_normal"}
     return {
-        **{term: numpy.maximum(plane @ linear, 0.0) if _is_color(term, plane) else plane for term, plane in surface.terms.items()},
-        **{name: maps[name] for name, channel in channels.items() if channel.lanes == 1 and not channel.derived and not channel.inputs},
-        "coat_height": maps.outermost,
+        **terms,
+        **{name: maps[name] for name, channel in channels.items() if channel.lanes == 1 and not channel.derived and not channel.inputs and name != "coat_height"},
+        **{name: plane for name, source in stated.items() if (plane := maps.sampled(source)) is not None},
+        **_hazed(converted(surface.haze[..., :3]), terms),
         "coat_thickness": maps.laid,
-        "haze": surface.haze[..., :3].mean(axis=-1, keepdims=True),
         "haze_roughness": surface.haze[..., 3:],
-        "element": maps["element"] @ numpy.array(((2.0**-32,), (2.0**-16,))),
+        "element": (maps["element"] @ numpy.array(((2.0**-32,), (2.0**-16,)))).astype(numpy.float32),
         **{f"{lobe}_{axis}": plane[..., lane : lane + 1] for lobe, plane in surface.axes.items() for lane, axis in enumerate(("cosine", "sine"))},
-        **{name: plane for name, plane in facing.items() if plane is not None},
     }
 
 
-def _is_color(term: str, plane: Plane, /) -> bool:
-    return plane.shape[-1] == 3 and term not in {"subsurface_radius_scale", _FACING, _COAT_FACING}
+def _hazed(share: Plane, terms: Mapping[str, Plane], /) -> _Planes:
+    """Divides the share of each band a second highlight takes into the area of its closure and a tint.
+
+    Cycles cuts a color off at 1. The area leaves both closures under it wherever the shares lean toward
+    the bands the surface itself reflects, as on a metal.
+
+    Returns:
+        The area as `haze`, and the tint, white where every band gives the same share.
+    """
+    if not numpy.ptp(share, axis=-1).any():
+        return {"haze": share[..., :1], "haze_tint": numpy.ones((1, 1, 3), numpy.float32)}
+    body, edge, tiny = terms["base_color"], terms["specular_color"], numpy.finfo(numpy.float32).tiny
+    reflected = edge + terms["base_metalness"] * (body - edge)
+    second, first = ((part * reflected).max(axis=-1, keepdims=True) for part in (share, 1.0 - share))
+    weight = second / numpy.maximum(second + first, tiny)
+    return {"haze": weight, "haze_tint": numpy.where(weight > 0.0, share / numpy.maximum(weight, tiny), numpy.float32(1.0))}
 
 
 def _whole(listing: Listing, /) -> frozenset[str]:
@@ -501,8 +545,8 @@ def _sampled(
 
     def placed(names: tuple[str, ...], interpolation: str, /) -> tuple[Mapping[str, Expr], Mapping[str, Scalar]]:
         wide = limits[names[0]].shape[-1] == 3
-        tag = _SCENE_TAG if wide and names[0] not in {"subsurface_radius_scale", _FACING, _COAT_FACING} else DATA_TAG
-        image, *lanes = image_fields(source(names), coordinates=coordinates, tag=tag, members={"interpolation": interpolation, "extension": extension})
+        settings = _SCENE_SETTINGS if wide and names[0] not in _SIGNED else DATA_SETTINGS
+        image, *lanes = image_fields(source(names), coordinates=coordinates, settings=settings, members={"interpolation": interpolation, "extension": extension})
         return ({names[0]: image}, dict(zip(names[1:], lanes[3:], strict=False))) if wide else ({}, dict(zip(names, lanes, strict=False)))
 
     images, scalars = zip(*(placed(pack.names, pack.interpolation) for pack in packs), strict=True) if packs else ((), ())

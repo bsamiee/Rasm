@@ -231,13 +231,27 @@ def test_coat_color_deepens_with_the_height_laid_on_the_body(listing: Listing) -
     """Absorb by the coat's real depth, and lay a coat of unstated height on the body's own relief."""
     color, reference, pooled = numpy.array((0.8, 0.5, 0.2)), 0.0005, 0.002
     maps = stored(listing, coat_color=(*color, 1.0), coat_thickness=reference, height=0.01, coat_height=0.01 + pooled)
-    coat = SurfaceFields.from_maps(maps, uv_map="Chart", name="Glaze").coat
+    glazed = SurfaceFields.from_maps(maps, uv_map="Chart", name="Glaze")
+    coat = glazed.coat
+    assert glazed.outputs(1.0)["coarse_m"] == pytest.approx(0.01 + pooled, rel=1e-4)
     assert coat is not None
     assert coat.thickness_m == pytest.approx(pooled, rel=1e-4)
     numpy.testing.assert_allclose(numpy.asarray(coat.color)[:3], color ** (pooled / reference), rtol=1e-3)
     level = SurfaceFields.from_maps(stored(listing, coat_color=(*color, 1.0), height=0.01), uv_map="Chart", name="Glaze")
     assert level.coat is not None
-    assert level.coat.height_m == level.height_m
+    assert level.coat.height_m is None
+    assert level.outputs(1.0)["coarse_m"] == pytest.approx(0.01, rel=1e-4)
+
+
+def test_a_colored_haze_takes_its_share_and_no_closure_reflects_more_than_all_light(listing: Listing) -> None:
+    """Divide copper between two highlights that together stay copper, as an input above 1 is cut off."""
+    copper, color, share = numpy.array((0.95, 0.64, 0.54)), numpy.array((1.0, 0.6, 0.4)), 0.5
+    haze = SurfaceFields.from_maps(stored(listing, base_color=copper, base_metalness=1.0, haze=(*color, share), haze_roughness=0.6), uv_map="Chart", name="Copper").haze
+    assert haze is not None
+    tint = numpy.asarray(haze.color)[:3]
+    numpy.testing.assert_allclose(haze.weight * tint, share * color, rtol=1e-5)
+    assert (copper * tint).max() <= 1.0
+    assert (copper * (1.0 - share * color)).max() <= 1.0 - haze.weight
 
 
 def test_element_identity_bakes_to_one_exact_value_per_element(receiver_uv: Receiver, listing: Listing) -> None:
