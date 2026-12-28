@@ -7,13 +7,53 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
-using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Film;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("What a photograph is at one point of its way from the camera film to the screen")]
+public enum FilmRole {
+    [Description("Exposure the layers hold beside the scene, as of the first half of a double exposure. The leaks give it otherwise")] Exposed,
+    [Description("Response, curves and dyes of the process, as FilmProcess.Table gives them")] Table,
+    [Description("Exposure of each layer of the camera film, 1 for the metered middle gray")] Light,
+    [Description("Dye density of the camera film with its grain and wear, neutral density in alpha")] Negative,
+    [Description("Dye density of the print with its grain and wear, neutral density in alpha")] Print,
+    [Description("Light the last film lets through, 1 for no film, with the share of film in alpha")] Transmitted,
+    [Description("Light on the screen, before the lens softens it")] Projected,
+    [Description("Finished picture")] Picture,
+    [Description("Heat, gelatin and hole of film that burns, over the whole frame. That of a small picture of the frame lets any size and any part of it burn alike")] Heat,
+}
+
+[Description("Light a film is exposed to")]
+public closed record FilmLight {
+    [Description("The picture, in linear light")] public sealed record Color : FilmLight;
+    [Description("Exposure of each layer, which the picture holds as FilmRole.Light gives it")] public sealed record Layers : FilmLight;
+    [Description("A spectral render in place of the color of the picture, whose alpha stays")]
+    public sealed record Spectrum(
+        [property: Description("Picture.Of a texture with a slice for each wavelength: the reflectance of what is seen, or where it is radiant the exposure in J/(m² µm)")] Picture Slices,
+        [property: Description("Wavelength of the first slice")] UnitsNet.Length Shortest,
+        [property: Description("Step from one slice to the next")] UnitsNet.Length Interval,
+        bool Radiant = false) : FilmLight;
+}
+
+[Description("Part of a print given more or less printer light than the rest. Less light dodges it, which lightens the print of a negative, and more light burns it in")]
+public sealed record FilmDodge([property: Description("Where the light changes")] Coverage Where) {
+    public static FilmDodge Default { get; } = new(Coverage.Center);
+
+    [Description("Stops of printer light beside what the print gets, below 0 to dodge and above 0 to burn in")][Range(-8d, 8d), Usual(-2d, 2d)] public float Light { get; init; } = -0.5f;
+    [Description("The same of red, green and blue light alone, as a filter over the place gives them")][Range(-8d, 8d), Usual(-1d, 1d)] public Vector3 Filter { get; init; }
+    [Description("Stops of contrast, above 0 as a harder paper gives it")][Range(-4d, 4d), Usual(-1d, 1d)] public float Contrast { get; init; }
+
+    [Description("Stops of red, green and blue printer light at each place, then of contrast")]
+    internal Fin<Field> Stops(Picture input, EffectContext context) {
+        Field whole = new Vector4(new Vector3(Light) + Filter, Contrast);
+        return Where.Plane(input, context).Map(place => place.Map(plane => Field.Of(Some(plane))[field_lane.x] * whole).IfNone(whole));
+    }
+}
 
 public sealed partial record FilmStage {
     [Description("The stock exposed as metered and developed as published")]
@@ -32,15 +72,18 @@ public sealed partial record FilmProcess {
     static Option<string> INamedValues<FilmProcess>.Described(FilmProcess value)
         => Presets.Exists(preset => preset.Value == value) ? None : StateShape.Of<FilmStage>().Named(value.Camera);
 
+    [Description("Whether there is film in the camera")]
+    internal Fin<Unit> Loaded => Fault.Unless(!Camera.Stock.Layers.IsEmpty, ImagingReason.Missing, nameof(Camera));
+
+    [Description("The process as a view of scene light, pixel by pixel. FilmPhotograph adds the grain, the halo and the wear")]
     public Fin<ViewTransform> Developed()
         => Table(Gamut.StandardRgb).Map(static table => new ViewTransform(ColorEncoding.LinearSrgb, [new ColorTransform.Film(table)], ColorEncoding.LinearSrgb));
 
-    public Fin<FilmProcess> Admitted()
-        => Domain.Admitted(this).Bind(static process => Fault.Unless(!process.Camera.Stock.Layers.IsEmpty, ImagingReason.Range, nameof(Camera)).Map(_ => process));
-
-    [Description("Response, curves and dyes of the process, for ColorTransform.Film and FilmProcess.Exposed")]
+    [Description("Response, curves and dyes of the process, for ColorTransform.Film and FilmRole.Table")]
     public Fin<Picture> Table(Gamut working)
-        => Admitted().Map<Picture>(process => new Picture.Generated(s_table, new ProceduralField.FilmTable(process, working)));
+        => from admitted in Domain.Admitted(this)
+           from loaded in Loaded
+           select (Picture)new Picture.Generated(s_table, new ProceduralField.FilmTable(this, working));
 }
 
 [Description("The scene photographed on film, printed and shown")]
@@ -53,6 +96,8 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     public static FilmPhotograph RetroGrainy { get; } = new(FilmProcess.Tungsten with {
         Camera = FilmProcess.Tungsten.Camera with { Stops = -2f, Development = new() { Push = 2f } },
     }) { Gauge = FilmGauge.Super8 };
+    [Description("A silver print with its middle held back and its edges burned in")]
+    public static FilmPhotograph Dodged { get; } = new(FilmProcess.SilverPrint) { Gauge = FilmGauge.Still35, Dodging = [FilmDodge.Default, new(Coverage.Edges) { Light = 0.6f }] };
     public static FilmPhotograph Damaged { get; } = Default with { Camera = FilmWear.Dusty, Print = FilmWear.Damaged };
     public static FilmPhotograph Burning { get; } = AuthenticVintage with { Gauge = FilmGauge.Super8, Burn = FilmBurn.Default };
 
@@ -67,6 +112,8 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     public FilmWear Camera { get; init; } = new();
     [Description("What the print and the gate of the projector or scanner went through. Film shown without a print passes that gate as well")] public FilmWear Print { get; init; } = new();
 
+    [Description("Parts of the print dodged or burned in, each in a place of its own. Read where the process prints")] public Seq<FilmDodge> Dodging { get; init; }
+
     [Description("Light that reached the camera film past the lens")] public Seq<LightLeak> Leaks { get; init; }
     [Description("Deviation of the exposure from frame to frame in stops")][Range(0d, 1d)] public float Flicker { get; init; }
 
@@ -78,7 +125,6 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
 
     [Description("Share of the film's own color and tone, 0 keeps the picture's color and takes the texture of the film alone")][Range(0d, 1d)] public float Color { get; init; } = 1f;
 
-    [Description("Pictures that marks of the shape Picture take, as light that passes. A mark names one by its place, counted from 1")] public Seq<string> Drawings { get; init; }
     [Description("Where scattered marks fall. A mask keeps a face clean of them")] public Coverage Marked { get; init; } = Coverage.Whole;
 
     [Description("Number the first frame of the shot has on the strip")] public int First { get; init; }
@@ -88,24 +134,30 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     [Description("How the film sticks, as its burn says where it has one")]
     public Option<FilmStop> Sticks => Burn.Map(static burn => burn.Stop) || Stop;
 
-    public EffectNeeds Needs => EffectNeeds.FromSettings(this) + Clock.Needs + new EffectNeeds { Images = Drawings, Time = Sticks.IsSome, Shot = Sticks.IsSome || Gauge.Runs };
+    private Seq<string> Drawings => Camera.Drawings + Print.Drawings;
+
+    public EffectNeeds Needs => EffectNeeds.FromSettings(this) + Gauge.Needs(Clock, Sticks) + new EffectNeeds { Images = Drawings };
 
     public Option<EffectReach> Reach(EffectContext context)
-        => context.Reads.Filter(_ => Marked.Layers.IsEmpty && Burns(Seen(context)).Bind(static burn => burn.Behind).IsNone).Bind(reads =>
-            (from scene in Gauge.Scene(new Picture.Frame(), context, Clock, Sticks)
-             from film in Film(context, scene.Context.Number, [], None)
-             from reach in reads(film)
-             select reach).ToOption());
+        => from reads in context.Reads.Filter(_ => Marked.Layers.IsEmpty && Burns(Seen(context)).Bind(static burn => burn.Behind).IsNone)
+           from places in new Coverage(Dodging.Bind(static part => part.Where.Layers)).Reach(context)
+           from passes in (from scene in Gauge.Scene(new Picture.Frame(), context, Clock, Sticks)
+                           from film in Film(context, scene.Context.Number, [], None)
+                           from reach in reads(film)
+                           select reach).ToOption()
+           select passes + places;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from process in Process.Admitted()
+        => from loaded in Process.Loaded
            from scene in Gauge.Scene(input, context, Clock, Sticks)
            from guide in Marked.Plane(scene.Input, scene.Context)
+           from dodging in Dodging.Traverse(part => part.Stops(scene.Input, scene.Context)).As()
            from film in Film(context, scene.Context.Number, Drawings, guide)
            let light = scene.Context.Decoded(scene.Input)
+           let printed = film with { Dodging = Some(dodging).Filter(static parts => !parts.IsEmpty).Map(Picture (parts) => parts.Reduce(static (held, part) => held + part).Measured(context.Extent)) }
            from passed in Burns(film.Run.Time).Filter(static burn => burn.Behind.IsSome)
-               .Traverse(burn => burn.Laid(new Picture.Filtered(light, film with { Wanted = film_role.transmitted }), context)).As()
-           select Some<EffectResult>(context.Encoded(new Picture.Filtered(light, film with { Held = [.. film.Held, .. passed.ToSeq().Map(static held => (film_role.transmitted, held))] })));
+               .Traverse(burn => burn.Laid(new Picture.Filtered(light, printed with { Wanted = FilmRole.Transmitted }), context)).As()
+           select Some<EffectResult>(context.Encoded(new Picture.Filtered(light, printed with { Held = [.. film.Held, .. passed.ToSeq().Map(static held => (FilmRole.Transmitted, held))] })));
 
     public EffectContext After(float mix, EffectContext context) => context with { DisplayReferred = true };
 
@@ -113,8 +165,8 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
 
     private Fin<ImageFilter.Photographed> Film(EffectContext context, int standing, Seq<string> drawings, Option<Picture> guide)
         => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), drawings, guide)
-           from heat in Burns(run.Time).Traverse(_ => FilmBurn.Heat(context, standing, run, small => new ImageFilter.Photographed(this, small, context.Working) { Wanted = film_role.heat })).As()
-           select new ImageFilter.Photographed(this, run, context.Working) { Held = [.. heat.Flatten().ToSeq().Map(static held => (film_role.heat, held))] };
+           from heat in Burns(run.Time).Traverse(_ => FilmBurn.Heat(context, standing, run, small => new ImageFilter.Photographed(this, small, context.Working) { Wanted = FilmRole.Heat })).As()
+           select new ImageFilter.Photographed(this, run, context.Working) { Held = [.. heat.Flatten().ToSeq().Map(static held => (FilmRole.Heat, held))] };
 
     [Description("Time of the film that shows. A still of film that burns shows it burning")]
     private NodaTime.Duration Seen(EffectContext context) => Burn.Filter(_ => context.Time.IsNone).Map(static burn => burn.Stop.Start + burn.Still).IfNone(() => Clock.At(context).Held);
