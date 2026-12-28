@@ -157,7 +157,7 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
         def lowered(_: bytes, /) -> Outcome[bytes]:
             presets = own / "presets.h"
             constants = presets.read_text()
-            unstated = tuple(f"{record} {name}" for record, held in records.items() for name in held if f" {record}_{name} = " not in constants)
+            unstated = tuple(f"{record} {name}" for record, held in records.items() for name in held if not re.search(rf"\b{record}_{name}\b", constants))
             if unstated:
                 return Error(Fault.of(Reason.OUTSIDE, "a design drawn on a processor", f"a control that follows a field, or a picture, in {', '.join(unstated)}", member="stages and chains alone"))
             presets.write_text(re.sub(r"^#(?:ifndef __METAL_VERSION__|endif)\n", "", constants, flags=re.MULTILINE))
