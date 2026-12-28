@@ -26,6 +26,9 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(color) material_dye {
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/random/hash.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

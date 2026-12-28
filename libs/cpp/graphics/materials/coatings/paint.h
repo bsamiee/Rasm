@@ -359,7 +359,7 @@ inline auto material_pigmentation::dissolved(const float reduction) const -> Pig
                                                   : shading::lit_through(veil, shading::Sheet{veil.base.rgb, laid_over(light, shading::sheet_light(bare.surface)).transmitted});
     };
     const auto cover = bare.surface.transmission.a + bare.surface.thin_wall > 0.0F ? lit_behind() : veil;
-    const auto seen_through = [&] {
+    const auto seen_through = [&]() __attribute__((always_inline)) {
         const auto absorbed = layer.pigment.absorption + layer.upper.absorption;
         const float3 passed = metal::max(absorbed.mapped([](const float4 depth) { return metal::exp(-2.0F * depth); }).color(), 0.0F);
         return with<&shading_surface_properties::coat_darkening>(overlaid(bare.surface, cover, passed, clear, film.ior, face.roughness, thickness), bound * (1.0F - closed));
@@ -484,7 +484,7 @@ template <typename Body, typename Top>
         // --- [LOSS]
 
         const Layer_remains remains = dry.left(loss, blisters, bare, whole, {.thickness = whole * (1.0F / total)}, torn, min(crack.edge, laying.margin), branch(seed, 4U));
-        const thread Layer_loss& gone = remains.gone;
+        const Layer_loss& gone = remains.gone;
         const Dual<2> crazed = remains.crazed;
         const Layer_section uncut = Layer_section::remaining(remains.height);
         const Dual<2> slit = metal::isfinite(crack.edge.value) ? saturate(crack.within(crack.opening, metal::sqrt(metal::max(crack.edge.slope_variance(), 0.0F)))) : Dual<2>();
@@ -496,7 +496,7 @@ template <typename Body, typename Top>
 
         // --- [FILM]
 
-        const auto soaked = [&] {
+        const auto soaked = [&]() __attribute__((always_inline)) {
             const Pigment taken = body(sunk * bound).pigment;
             const auto through_the_face = [&] {
                 const auto left = [&](const float4 within) { return saunderson_external(within, bare.color_ior); };
@@ -505,7 +505,7 @@ template <typename Body, typename Top>
             return bare.with<&Surface_state::surface>(recolored(bare.surface, bare.color_ior > 1.0F ? through_the_face() : taken.over(bare.bands())));
         };
         const Surface_state ground = sunk.value > 0.0F ? soaked() : bare;
-        const auto coated = [&] {
+        const auto coated = [&]() __attribute__((always_inline)) {
             const float shaded = metal::saturate(safe_div(bare.site.footprint(), 2.0F * crack.opening.value)) * safe_div(uncut.thickness.value, uncut.thickness.value + crack.opening.value);
             const Surface_state painted = filmed(ground, hand, section, dry.lifted(remains, rolled.share) + wrinkles(crack.stock, whole, branch(seed, 5U)), body, laying.fused);
             const float age = section.area.value > 0.5F && loss.age > 0.0F ? metal::min(loss.age, painted.age) : painted.age;
@@ -515,7 +515,7 @@ template <typename Body, typename Top>
             return top(flakes.over(set, crack.stock, section.area), section.area);
         };
         const Surface_state painted = section.area.value > 0.0F ? coated() : ground;
-        const auto seamed = [&] {
+        const auto seamed = [&]() __attribute__((always_inline)) {
             const Filled seen = dry.shown(crazed * attached);
             const Dual<2> packed = gap * attached * uncut.thickness * (seen.opacity * (1.0F - cracks.pattern.filling.open));
             const auto stained = with<&shading_surface_properties::coat>(painted.surface, painted.surface.coat * float4(seen.kept, 1.0F));
