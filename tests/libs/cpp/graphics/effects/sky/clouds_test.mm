@@ -6,7 +6,6 @@
 #include <span>
 
 #include "graphics/effects/sky/clouds.h"
-#include "graphics/effects/sky/soundings.h"
 #include "graphics/shading/weather.h"
 
 namespace effects {

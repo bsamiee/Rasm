@@ -6,7 +6,10 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifndef __METAL_VERSION__
+#include <stddef.h>
+
 #include "graphics/shading/light/sources.h"
+#include "graphics/shading/weather.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -235,6 +238,21 @@ typedef struct SUBJECT(form) effect_cloud_following {
     uint32_t reserved;
 } effect_cloud_following;
 
+// --- [SOUNDINGS]
+
+typedef enum __attribute__((flag_enum, enum_extensibility(closed))) effect_cloud_derived_flags : uint32_t {
+    effect_cloud_derived_flags_none = 0U,
+    effect_cloud_derived_flags_base MEANING("Where rising air turns to cloud, or where a layer is nearest to saturation") = 1U << 0U,
+    effect_cloud_derived_flags_depth MEANING("Up to where a rising parcel is no warmer than the air around it, or where the moist layer ends") = 1U << 1U,
+    effect_cloud_derived_flags_lean MEANING("Lean of updrafts, bend of streaks and slant of rain, from the change of wind with height") = 1U << 2U,
+    effect_cloud_derived_flags_wind MEANING("Wind that carries the deck, as it blows in the middle of it") = 1U << 3U,
+    effect_cloud_derived_flags_water MEANING("Water gained by the rise, and what the dry air beside takes up") = 1U << 4U,
+    effect_cloud_derived_flags_ice MEANING("Heights at which drops start to freeze and the last has frozen") = 1U << 5U,
+    effect_cloud_derived_flags_all = 63U
+} effect_cloud_derived_flags;
+
+// --- [PICTURE]
+
 typedef struct SUBJECT(form) effect_cloud_drawing {
     const effect_cloud_deck* _Nullable decks MEANING("Decks of the sky, in any order");
     const effect_cloud_following* _Nullable following MEANING("What each deck follows, one for each, null where none follows a field");
@@ -258,6 +276,16 @@ typedef struct SUBJECT(form) effect_cloud_drawing {
 } effect_cloud_drawing;
 
 static_assert(sizeof(effect_cloud_drawing) == 80U && alignof(effect_cloud_drawing) == 8U && sizeof(effect_cloud_following) == 24U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#pragma clang assume_nonnull begin
+
+[[gnu::nothrow]]
+MEANING("The deck the air of a sounding forms. Rows rise, and the first stands on the ground, from which a deck counts its heights. Only what derived names is worked out, so every other number stays "
+        "the author's") effect_cloud_deck effect_cloud_formed(const effect_cloud_deck* deck, const shading_weather_level* levels, size_t count, effect_cloud_derived_flags derived);
+
+#pragma clang assume_nonnull end
 
 #endif
 
