@@ -1,4 +1,5 @@
 {
+    "field_figure": { "torn_tile": { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.6, 0.0], "[1]": [0.0, 0.6] } }, "second": [1.0, 0.0, 1.0, 0.0] } }, "torn_hole": { "base": "oval", "shape": { "frame": { "rows": { "[2]": [0.16, 0.14] } }, "first": [0.095, 0.06, 2.0, 0.0] } } },
     "material_strand_break": {
         "frayed": { "source": "Hemp, manila and cotton pull apart fiber by fiber. The figures are estimates", "strength": 0.6, "recoil": 0.004, "fray": 0.02, "spring": 0.002 },
         "splintered": { "source": "Cane, willow and bamboo snap over a crossing and split along the grain. The figures are estimates", "strength": 0.5, "recoil": 0.0006, "fray": 0.004, "spring": 0.0006 },
@@ -192,6 +193,205 @@
         "tatami_warp": {
             "strand": { "fiber": "flax", "color": [0.36, 0.31, 0.19], "diameter": 0.0009, "plies": 2, "ply_press": 0.3, "ply_twist": -220.0, "twist": 330.0, "unevenness": 0.08, "reach": 0.02, "drift": 5.3, "looseness": 0.1, "shade": 0.04 },
             "breaking": { "base": "frayed", "recoil": 0.0005, "fray": 0.003, "spring": 0.0003 }
+        },
+        "trawl_twine": {
+            "strand": { "fiber": { "base": "polyester", "ior": 1.54, "roughness": 0.28 }, "color": [0.03, 0.12, 0.1], "diameter": 0.000537, "twist": 380.0, "unevenness": 0.03, "reach": 0.03, "drift": 5.3, "looseness": 0.05, "shade": 0.03, "wander": 0.02 },
+            "strands": 3,
+            "turn": 0.0036,
+            "compression": 0.15
+        },
+        "safety_braid": {
+            "strand": { "fiber": { "base": "polyester", "ior": 1.54, "roughness": 0.28 }, "color": [0.02, 0.16, 0.05], "diameter": 0.00092, "twist": 60.0, "unevenness": 0.03, "reach": 0.03, "drift": 5.3, "looseness": 0.05, "shade": 0.03, "wander": 0.02 },
+            "lay": "braided",
+            "strands": 16,
+            "over": 2,
+            "turn": 0.0176,
+            "compression": 0.4
+        },
+        "macrame_cord": {
+            "strand": { "fiber": "cotton", "color": [0.72, 0.66, 0.54], "diameter": 0.00139, "plies": 6, "ply_press": 0.3, "ply_twist": -95.0, "twist": 160.0, "unevenness": 0.04, "reach": 0.02, "drift": 5.3, "looseness": 0.2, "shade": 0.03, "wander": 0.03 },
+            "strands": 3,
+            "turn": 0.0095,
+            "compression": 0.1
+        },
+        "minnow_twine": {
+            "strand": { "fiber": { "base": "polyester", "ior": 1.54, "roughness": 0.28 }, "color": [0.04, 0.05, 0.045], "diameter": 0.00035, "twist": 420.0, "unevenness": 0.03, "reach": 0.03, "drift": 5.3, "looseness": 0.05, "shade": 0.03, "wander": 0.02 },
+            "strands": 2,
+            "turn": 0.0024,
+            "compression": 0.1
+        },
+        "palm_twine": {
+            "source": "Dyed windmill palm twine of a garden fence, two strands of about 3 mm. Sizes and color estimated",
+            "strand": {
+                "fiber": { "diameter": 0.0002, "roughness": 0.45, "ior": 1.55, "disorder": 0.16, "mottle": 0.14, "relief": 0.25, "clumping": 0.85, "tuft": 3.0, "run": 150.0, "roundness": 0.7 },
+                "color": [0.034, 0.027, 0.02],
+                "diameter": 0.0017,
+                "plies": 3,
+                "ply_press": 0.25,
+                "ply_twist": -90.0,
+                "twist": 160.0,
+                "unevenness": 0.06,
+                "reach": 0.03,
+                "drift": 5.3,
+                "looseness": 0.2,
+                "shade": 0.06,
+                "wander": 0.04
+            },
+            "strands": 2,
+            "turn": 0.012,
+            "compression": 0.1
+        },
+        "binding_wire": { "source": "Annealed wire of about 1.6 mm, black with oxide. Color estimated", "strand": { "fiber": { "diameter": 0.001, "roughness": 0.45, "ior": 1.9, "mottle": 0.1, "tuft": 1.0, "run": 2000.0, "roundness": 0.05 }, "color": [0.07, 0.055, 0.045], "diameter": 0.0016, "reach": 1.0 } }
+    },
+    "material_course": {
+        "sheet_bend_bight": { "points": [-3.14, -3.12, 0.12, -2.46, -2.4, 0.14, -1.78, -1.62, 0.3, -1.11, -0.85, 0.5, -0.42, 0.02, 0.89, 0.47, 0.43, 0.47, 0.84, 0.07, -0.51, 0.48, -0.9, -0.62, 1.62, -1.79, -0.32, 2.34, -2.48, -0.16, 3.17, -3.23, -0.13] },
+        "sheet_bend_turn": { "points": [-3.17, 4.44, -0.47, -2.62, 2.63, -0.42, 0.05, 0.58, -0.78, -0.39, -0.85, 0.21, 1.63, -0.53, 0.63, 1.73, -0.46, -1.63, -0.55, -0.67, -1.39, -1.63, 0.12, 0.09, 0.15, 1.53, 0.69, 1.65, 2.39, 0.68, 3.02, 3.59, 0.45] },
+        "square_knot_front": { "points": [-3.45, -3.36, -0.64, -3.03, -1.7, -0.08, -1.83, -0.2, -0.5, -0.95, -0.53, 1.01, 1.16, -1.29, 1.09, 1.85, -1.52, -0.71, 2.28, 0.02, -0.85, 1.88, 1.61, -0.75, 1.18, 1.41, 1.06, -0.91, 0.65, 1.04, -1.82, 0.3, -0.49, -3.01, 1.73, -0.11, -3.41, 3.24, -0.58] },
+        "square_knot_back": { "points": [3.13, -2.99, 0.51, 2.92, -1.45, 0.17, 1.75, -0.21, 0.46, 0.87, -0.55, -1.07, -1.24, -1.31, -1.04, -1.88, -1.51, 0.81, -2.29, 0.16, 0.84, -1.87, 1.57, 0.76, -1.24, 1.44, -1.05, 0.93, 0.63, -1.05, 1.8, 0.3, 0.54, 3.04, 1.71, 0.09, 3.43, 3.48, 0.66] },
+        "filler_left": { "points": [-2.72, -3.94, 0.22, -1.6, -2.71, 0.04, -0.37, -1.64, 0.28, -0.52, 0.07, -0.42, -0.38, 1.74, 0.28, -1.57, 2.74, 0.03, -2.66, 3.9, 0.25] },
+        "filler_right": { "points": [2.66, -3.96, -0.35, 1.6, -2.7, -0.0, 0.37, -1.66, -0.29, 0.49, 0.02, 0.42, 0.37, 1.75, -0.28, 1.56, 2.74, -0.04, 2.65, 3.91, -0.24] }
+    },
+    "material_plaiting": {
+        "randed_willow": {
+            "source": "One rod over and under each stake. Stakes 25 to 38 mm apart, from a summary of a craft guide",
+            "cords": [
+                { "name": "stake", "base": "willow", "strand": { "color": [0.4, 0.23, 0.1], "diameter": 0.0055 } },
+                { "name": "weaver", "base": "willow" }
+            ],
+            "ways": [
+                { "name": "stakes", "cord": "stake", "direction": 1.5708, "pitch": 0.028, "crimp": 0.05 },
+                { "name": "weavers", "cord": "weaver", "pitch": 0.0028, "crimp": 1.0 }
+            ],
+            "crossings": [{ "name": "weave", "first": "weavers", "second": "stakes", "over": 1, "under": 1, "step": 1 }],
+            "seed": 1
+        },
+        "paired_willow": { "source": "Two weavers that change places between the stakes", "base": "randed_willow", "cords": { "weaver": { "strands": 2, "turn": 0.056, "clasp": 0.0055 } }, "ways": { "weavers": { "pitch": 0.0056 } }, "crossings": { "weave": { "over": 0, "under": 0 } } },
+        "waled_willow": { "source": "Three weavers, each over two stakes and behind the third", "base": "randed_willow", "cords": { "weaver": { "strands": 3, "turn": 0.084, "clasp": 0.0055 } }, "ways": { "stakes": { "shift": 0.5 }, "weavers": { "pitch": 0.0061 } }, "crossings": { "weave": { "over": 0, "under": 0 } } },
+        "chair_cane": {
+            "source": "Six way pattern of medium cane over holes 3/4 inch apart, seatweaving.org/chair-caning. Pairs run back to front and across, and each diagonal lies over one pair and under the other",
+            "cords": [{ "name": "cane", "base": "cane" }],
+            "ways": [
+                { "name": "uprights", "cord": "cane", "direction": 1.5708, "pitch": 0.01905, "grouped": 2, "spacing": 0.0045, "crimp": 0.5 },
+                { "name": "crosses", "cord": "cane", "pitch": 0.01905, "grouped": 2, "spacing": 0.0045, "crimp": 0.5 },
+                { "name": "rising", "cord": "cane", "direction": 0.7854, "pitch": 0.01347, "shift": 0.5, "crimp": 0.5 },
+                { "name": "falling", "cord": "cane", "direction": -0.7854, "pitch": 0.01347, "shift": 0.5, "crimp": 0.5 }
+            ],
+            "crossings": [
+                { "name": "pairs", "first": "uprights", "second": "crosses", "over": 1, "under": 1, "step": 1, "phase": 1 },
+                { "name": "rising_under", "first": "crosses", "second": "rising", "over": 1 },
+                { "name": "falling_under", "first": "uprights", "second": "falling", "over": 1 },
+                { "name": "diagonals", "first": "rising", "second": "falling", "over": 1, "under": 1, "step": 1 }
+            ],
+            "seed": 2
+        },
+        "worn_chair_cane": {
+            "source": "The same seat rubbed at its front rail, one upright laid anew in paler cane and one rising cane snapped. The wear is an estimate",
+            "base": "chair_cane",
+            "cords": { "[1]": { "name": "new_cane", "base": "cane", "strand": { "color": [0.78, 0.64, 0.38] } } },
+            "ways": { "uprights": { "stretches": [{ "at": [0.0592, 0.05], "cord": "new_cane" }] }, "rising": { "stretches": [{ "at": [0.0952, 0.0857], "length": 0.006 }] } },
+            "wear": {
+                "depth": {
+                    "field": { "stage": "field_ramp", "end": [0.0, 0.12, 0.0] },
+                    "knots": [
+                        [0.0, 0.0011],
+                        [0.35, 0.0004],
+                        [1.0, 0.0]
+                    ]
+                },
+                "spread": 0.3
+            }
+        },
+        "hexagonal_bamboo": {
+            "source": "Kagome: every way over one of the others and under the third. Strip and opening are estimates",
+            "cords": [{ "name": "strip", "base": "bamboo_strip" }],
+            "ways": [
+                { "name": "level", "cord": "strip", "pitch": 0.022, "crimp": 0.5 },
+                { "name": "rising", "cord": "strip", "direction": 1.0472, "pitch": 0.022, "crimp": 0.5 },
+                { "name": "falling", "cord": "strip", "direction": 2.0944, "pitch": 0.022, "shift": 0.5, "crimp": 0.5 }
+            ],
+            "crossings": [
+                { "name": "level_over", "first": "level", "second": "rising", "over": 1 },
+                { "name": "rising_over", "first": "rising", "second": "falling", "over": 1 }
+            ],
+            "seed": 3
+        },
+        "rattan": {
+            "source": "Flat strips of peel, two over two",
+            "cords": [
+                { "name": "upright", "base": "bamboo_strip" },
+                { "name": "cross", "base": "bamboo_strip" }
+            ],
+            "ways": [
+                { "name": "uprights", "cord": "upright", "direction": 1.5708, "pitch": 0.0056, "crimp": 0.5 },
+                { "name": "crosses", "cord": "cross", "pitch": 0.0056, "crimp": 0.5 }
+            ],
+            "crossings": [{ "name": "twill", "first": "uprights", "second": "crosses", "over": 2, "under": 2, "step": 1 }],
+            "seed": 2
+        },
+        "splint_seat": {
+            "source": "Ash splint in a herringbone of two over two, as on a ladder back chair. The gap is an estimate",
+            "cords": [{ "name": "splint", "base": "ash_splint" }],
+            "ways": [
+                { "name": "uprights", "cord": "splint", "direction": 1.5708, "pitch": 0.0168, "crimp": 0.5 },
+                { "name": "crosses", "cord": "splint", "pitch": 0.0168, "crimp": 0.5 }
+            ],
+            "crossings": [{ "name": "twill", "first": "uprights", "second": "crosses", "over": 2, "under": 2, "step": 1 }],
+            "seed": 5
+        },
+        "tatami": {
+            "source": "4,000 to 5,000 rushes in a mat of 1.91 m, kusaka-tatami.com/knowledge/structure/mat, over warps 7 mm apart, 130 on 910 mm in a grower's table of grades, so two make an eye of 14 mm. Their thickness is an estimate",
+            "cords": [
+                { "name": "warp", "base": "tatami_warp" },
+                { "name": "rush", "base": "rush" }
+            ],
+            "ways": [
+                { "name": "warps", "cord": "warp", "direction": 1.5708, "pitch": 0.014, "grouped": 2, "spacing": 0.007, "crimp": 0.1 },
+                { "name": "rushes", "cord": "rush", "pitch": 0.00042, "crimp": 1.0 }
+            ],
+            "crossings": [{ "name": "mat", "first": "rushes", "second": "warps", "over": 2, "under": 2, "step": 2 }],
+            "seed": 4
         }
+    },
+    "material_netting": {
+        "trawl": {
+            "source": "Sheet bends in twine of 1.13 mm, stretched mesh of 80 mm, a knot three twines high, fao.org/4/ah827e/AH827E03.htm. Drawn tight in a contact model",
+            "cords": [{ "name": "twine", "base": "trawl_twine" }],
+            "knot": ["sheet_bend_bight", "sheet_bend_turn"],
+            "bar": 0.04,
+            "hanging": 0.6,
+            "slack": 0.015,
+            "unevenness": 0.012,
+            "exit": [2.4, 2.45],
+            "seed": 1
+        },
+        "safety": { "source": "Knotless polypropylene of 5 mm with meshes of 100 mm hung square, EN 1263-1 class A2, safetynet365.com. The braid is an estimate", "cords": [{ "name": "twine", "base": "safety_braid" }], "bar": 0.1, "hanging": 0.7071, "heading": 0.7854, "slack": 0.02, "unevenness": 0.008, "seed": 2 },
+        "macrame": {
+            "source": "Alternating square knots, two filler cords inside two working ones. The cord and the mesh are estimates",
+            "cords": [{ "name": "twine", "base": "macrame_cord" }],
+            "knot": ["square_knot_front", "square_knot_back", "filler_left", "filler_right"],
+            "bar": 0.034,
+            "hanging": 0.7071,
+            "unevenness": 0.02,
+            "exit": [2.2, 2.27],
+            "doubled": 2,
+            "parting": 1.5,
+            "seed": 3
+        },
+        "minnow": { "source": "Knotless mesh of six sides. Every size is an estimate", "base": "safety", "cords": [{ "name": "twine", "base": "minnow_twine" }], "bar": 0.0055, "hanging": 0.8, "upright": 0.5, "heading": 0.0, "slack": 0.0, "seed": 4 },
+        "torn_trawl": {
+            "source": "A trawl net after a snag, one bar mended. The tear is an estimate",
+            "base": "trawl",
+            "cords": { "twine": { "breaking": { "base": "frayed", "strength": 0.7, "fray": 0.012, "recoil": 0.002, "spring": 0.0008 } }, "[1]": { "name": "mend", "base": "trawl_twine", "strand": { "color": [0.42, 0.2, 0.03] } } },
+            "stretches": [{ "at": [0.012, 0.048], "length": 0.03, "cord": "mend" }],
+            "tears": { "field": { "stage": "field_shape", "figures": ["torn_tile", "torn_hole"], "depth": 1 } },
+            "seed": 5
+        }
+    },
+    "material_lashing": {
+        "fence_twine": { "cord": "palm_twine", "turns": 3, "spacing": 0.45, "heading": -1.5708, "lean": 0.12, "stray": 0.4, "seed": 1 },
+        "crossed_twine": { "cord": "palm_twine", "turns": 3, "crossed": 1, "spacing": 0.6, "heading": -1.5708, "lean": 0.75, "stray": 0.3, "seed": 2 },
+        "wire": { "source": "Rows about 0.45 m apart: read off Poly Haven bamboo_wall", "cord": "binding_wire", "turns": 2, "spacing": 0.45, "heading": -1.5708, "lean": 0.05, "stray": 1.0, "seed": 3 },
+        "cane": { "cord": "cane", "turns": 8, "spacing": 0.6, "heading": -1.5708, "lean": 0.04, "stray": 0.1, "seed": 4 },
+        "scaffold_rope": { "cord": { "base": "hawser", "strand": { "diameter": 0.0045 }, "turn": 0.032 }, "turns": 4, "crossed": 1, "spacing": 1.2, "heading": -1.5708, "lean": 0.6, "stray": 0.5, "seed": 5 }
     }
 }

@@ -1,160 +1,22 @@
 {
     "field_stroke": {
         "seigaiha": {
-            "waypoints": [
-                { "position": [0.02089, -0.01182, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.01553, -0.0183, 0.0], "from": 0, "smoothness": 1.0 },
-                { "position": [0.00827, -0.02253, 0.0], "from": 1, "smoothness": 1.0 },
-                { "position": [0.0, -0.024, 0.0], "from": 2, "smoothness": 1.0 },
-                { "position": [-0.00827, -0.02253, 0.0], "from": 3, "smoothness": 1.0 },
-                { "position": [-0.01553, -0.0183, 0.0], "from": 4, "smoothness": 1.0 },
-                { "position": [-0.02089, -0.01182, 0.0], "from": 5, "smoothness": 1.0 },
-                { "position": [0.01483, -0.0102, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.00838, -0.01593, 0.0], "from": 7, "smoothness": 1.0 },
-                { "position": [0.0, -0.018, 0.0], "from": 8, "smoothness": 1.0 },
-                { "position": [-0.00838, -0.01593, 0.0], "from": 9, "smoothness": 1.0 },
-                { "position": [-0.01483, -0.0102, 0.0], "from": 10, "smoothness": 1.0 },
-                { "position": [0.0096, -0.00721, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.00536, -0.01073, 0.0], "from": 12, "smoothness": 1.0 },
-                { "position": [0.0, -0.012, 0.0], "from": 13, "smoothness": 1.0 },
-                { "position": [-0.00536, -0.01073, 0.0], "from": 14, "smoothness": 1.0 },
-                { "position": [-0.0096, -0.00721, 0.0], "from": 15, "smoothness": 1.0 },
-                { "position": [0.00522, -0.00295, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.00302, -0.00518, 0.0], "from": 17, "smoothness": 1.0 },
-                { "position": [0.0, -0.006, 0.0], "from": 18, "smoothness": 1.0 },
-                { "position": [-0.00302, -0.00518, 0.0], "from": 19, "smoothness": 1.0 },
-                { "position": [-0.00522, -0.00295, 0.0], "from": 20, "smoothness": 1.0 },
-                { "position": [0.04489, -0.02382, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.03953, -0.0303, 0.0], "from": 22, "smoothness": 1.0 },
-                { "position": [0.03227, -0.03453, 0.0], "from": 23, "smoothness": 1.0 },
-                { "position": [0.024, -0.036, 0.0], "from": 24, "smoothness": 1.0 },
-                { "position": [0.01573, -0.03453, 0.0], "from": 25, "smoothness": 1.0 },
-                { "position": [0.00847, -0.0303, 0.0], "from": 26, "smoothness": 1.0 },
-                { "position": [0.00311, -0.02382, 0.0], "from": 27, "smoothness": 1.0 },
-                { "position": [0.03883, -0.0222, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.03238, -0.02793, 0.0], "from": 29, "smoothness": 1.0 },
-                { "position": [0.024, -0.03, 0.0], "from": 30, "smoothness": 1.0 },
-                { "position": [0.01562, -0.02793, 0.0], "from": 31, "smoothness": 1.0 },
-                { "position": [0.00917, -0.0222, 0.0], "from": 32, "smoothness": 1.0 },
-                { "position": [0.0336, -0.01921, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.02936, -0.02273, 0.0], "from": 34, "smoothness": 1.0 },
-                { "position": [0.024, -0.024, 0.0], "from": 35, "smoothness": 1.0 },
-                { "position": [0.01864, -0.02273, 0.0], "from": 36, "smoothness": 1.0 },
-                { "position": [0.0144, -0.01921, 0.0], "from": 37, "smoothness": 1.0 },
-                { "position": [0.02922, -0.01495, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.02702, -0.01718, 0.0], "from": 39, "smoothness": 1.0 },
-                { "position": [0.024, -0.018, 0.0], "from": 40, "smoothness": 1.0 },
-                { "position": [0.02098, -0.01718, 0.0], "from": 41, "smoothness": 1.0 },
-                { "position": [0.01878, -0.01495, 0.0], "from": 42, "smoothness": 1.0 }
-            ],
+            "waypoints": "M.02089-.01182A.024 .024 0 0 0-.02089-.01182M.01483-.0102A.018 .018 0 0 0-.01483-.0102M.0096-.00721A.012 .012 0 0 0-.0096-.00721M.00522-.00295A.006 .006 0 0 0-.00522-.00295M.04489-.02382A.024 .024 0 0 0 .00311-.02382M.03883-.0222A.018 .018 0 0 0 .00917-.0222M.0336-.01921A.012 .012 0 0 0 .0144-.01921M.02922-.01495A.006 .006 0 0 0 .01878-.01495",
             "corner": 0.4,
             "period": [0.048, 0.024]
         },
-        "shippo": {
-            "waypoints": [
-                { "position": [0.012, 0.0, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.006, 0.01039, 0.0], "from": 0, "smoothness": 1.0 },
-                { "position": [-0.006, 0.01039, 0.0], "from": 1, "smoothness": 1.0 },
-                { "position": [-0.012, 0.0, 0.0], "from": 2, "smoothness": 1.0 },
-                { "position": [-0.006, -0.01039, 0.0], "from": 3, "smoothness": 1.0 },
-                { "position": [0.006, -0.01039, 0.0], "from": 4, "smoothness": 1.0 },
-                { "position": [0.012, 0.0, 0.0], "from": 5, "smoothness": 1.0 },
-                { "position": [0.024, 0.012, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.018, 0.02239, 0.0], "from": 7, "smoothness": 1.0 },
-                { "position": [0.006, 0.02239, 0.0], "from": 8, "smoothness": 1.0 },
-                { "position": [0.0, 0.012, 0.0], "from": 9, "smoothness": 1.0 },
-                { "position": [0.006, 0.00161, 0.0], "from": 10, "smoothness": 1.0 },
-                { "position": [0.018, 0.00161, 0.0], "from": 11, "smoothness": 1.0 },
-                { "position": [0.024, 0.012, 0.0], "from": 12, "smoothness": 1.0 }
-            ],
-            "corner": 0.4,
-            "period": [0.024, 0.024]
-        },
+        "shippo": { "waypoints": "M.012 0A.012 .012 0 0 1-.012 0 .012 .012 0 0 1 .012 0M.024 .012A.012 .012 0 0 1 0 .012 .012 .012 0 0 1 .024 .012", "corner": 0.4, "period": [0.024, 0.024] },
         "asanoha": {
-            "waypoints": [
-                { "position": [0.0, 0.0, 0.0], "from": 4294967295 },
-                { "position": [0.03, 0.0, 0.0], "from": 0 },
-                { "position": [0.015, 0.02598, 0.0], "from": 0 },
-                { "position": [-0.015, 0.02598, 0.0], "from": 0 },
-                { "position": [0.015, 0.00866, 0.0], "from": 0 },
-                { "position": [0.0, 0.01732, 0.0], "from": 0 },
-                { "position": [0.015, 0.00866, 0.0], "from": 1 },
-                { "position": [0.015, 0.00866, 0.0], "from": 2 },
-                { "position": [0.0, 0.01732, 0.0], "from": 2 },
-                { "position": [0.0, 0.01732, 0.0], "from": 3 },
-                { "position": [0.045, 0.02598, 0.0], "from": 2 },
-                { "position": [0.0, 0.05196, 0.0], "from": 2 },
-                { "position": [0.03, 0.03464, 0.0], "from": 2 },
-                { "position": [0.015, 0.0433, 0.0], "from": 2 },
-                { "position": [0.03, 0.03464, 0.0], "from": 10 },
-                { "position": [0.015, 0.0433, 0.0], "from": 11 },
-                { "position": [0.015, 0.02598, 0.0], "from": 4294967295 },
-                { "position": [0.03, 0.05196, 0.0], "from": 16 },
-                { "position": [0.03, 0.03464, 0.0], "from": 17 },
-                { "position": [0.015, 0.0433, 0.0], "from": 17 }
-            ],
+            "waypoints": "M0 0L.03 0M0 0L.015 .02598M0 0L-.015 .02598M0 0L.015 .00866M0 0L0 .01732M.03 0L.015 .00866M.015 .02598L.015 .00866M.015 .02598L0 .01732M-.015 .02598L0 .01732M.015 .02598L.045 .02598M.015 .02598L0 .05196M.015 .02598L.03 .03464M.015 .02598L.015 .0433M.045 .02598L.03 .03464M0 .05196L.015 .0433M.015 .02598L.03 .05196M.03 .05196L.03 .03464M.03 .05196L.015 .0433",
             "corner": 0.4,
             "period": [0.03, 0.05196]
         },
         "scroll": {
-            "waypoints": [
-                { "position": [0.0, 0.0, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.01125, 0.00849, 0.0], "from": 0, "smoothness": 1.0 },
-                { "position": [0.0225, 0.012, 0.0], "from": 1, "smoothness": 1.0 },
-                { "position": [0.03375, 0.00849, 0.0], "from": 2, "smoothness": 1.0 },
-                { "position": [0.045, 0.0, 0.0], "from": 3, "smoothness": 1.0 },
-                { "position": [0.05625, -0.00849, 0.0], "from": 4, "smoothness": 1.0 },
-                { "position": [0.0675, -0.012, 0.0], "from": 5, "smoothness": 1.0 },
-                { "position": [0.07875, -0.00849, 0.0], "from": 6, "smoothness": 1.0 },
-                { "position": [0.09, 0.0, 0.0], "from": 7, "smoothness": 1.0 },
-                { "position": [0.0225, 0.012, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.02244, -0.00364, 0.0], "from": 9, "smoothness": 1.0 },
-                { "position": [0.03211, -0.0001, 0.0], "from": 10, "smoothness": 1.0 },
-                { "position": [0.04032, -0.00466, 0.0], "from": 11, "smoothness": 1.0 },
-                { "position": [0.04205, -0.01298, 0.0], "from": 12, "smoothness": 1.0 },
-                { "position": [0.03741, -0.01899, 0.0], "from": 13, "smoothness": 1.0 },
-                { "position": [0.03071, -0.01931, 0.0], "from": 14, "smoothness": 1.0 },
-                { "position": [0.02677, -0.01504, 0.0], "from": 15, "smoothness": 1.0 },
-                { "position": [0.02743, -0.01017, 0.0], "from": 16, "smoothness": 1.0 },
-                { "position": [0.03088, -0.00808, 0.0], "from": 17, "smoothness": 1.0 },
-                { "position": [0.03383, -0.00925, 0.0], "from": 18, "smoothness": 1.0 },
-                { "position": [0.03434, -0.01152, 0.0], "from": 19, "smoothness": 1.0 },
-                { "position": [0.0675, -0.012, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.06744, 0.00364, 0.0], "from": 21, "smoothness": 1.0 },
-                { "position": [0.07711, 0.0001, 0.0], "from": 22, "smoothness": 1.0 },
-                { "position": [0.08532, 0.00466, 0.0], "from": 23, "smoothness": 1.0 },
-                { "position": [0.08705, 0.01298, 0.0], "from": 24, "smoothness": 1.0 },
-                { "position": [0.08241, 0.01899, 0.0], "from": 25, "smoothness": 1.0 },
-                { "position": [0.07571, 0.01931, 0.0], "from": 26, "smoothness": 1.0 },
-                { "position": [0.07177, 0.01504, 0.0], "from": 27, "smoothness": 1.0 },
-                { "position": [0.07243, 0.01017, 0.0], "from": 28, "smoothness": 1.0 },
-                { "position": [0.07588, 0.00808, 0.0], "from": 29, "smoothness": 1.0 },
-                { "position": [0.07883, 0.00925, 0.0], "from": 30, "smoothness": 1.0 },
-                { "position": [0.07934, 0.01152, 0.0], "from": 31, "smoothness": 1.0 }
-            ],
+            "waypoints": "M0 0C.0086 .0072 .0142 .012 .0225 .012S.0364 .0072 .045 0 .0586-.012 .0675-.012 .0814-.0072 .09 0M.0225 .012A.011 .011 0 0 0 .0225-.01 .008 .008 0 0 0 .0225 .006 .0055 .0055 0 0 0 .0225-.005 .004 .004 0 0 0 .0225 .003 .0026 .0026 0 0 0 .0225-.0022M.0675-.012A.011 .011 0 0 0 .0675 .01 .008 .008 0 0 0 .0675-.006 .0055 .0055 0 0 0 .0675 .005 .004 .004 0 0 0 .0675-.003 .0026 .0026 0 0 0 .0675 .0022",
             "corner": 0.4,
             "period": [0.09, 0.06]
         },
-        "rings": {
-            "waypoints": [
-                { "position": [0.0031, 0.0, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.00155, 0.00268, 0.0], "from": 0, "smoothness": 1.0 },
-                { "position": [-0.00155, 0.00268, 0.0], "from": 1, "smoothness": 1.0 },
-                { "position": [-0.0031, 0.0, 0.0], "from": 2, "smoothness": 1.0 },
-                { "position": [-0.00155, -0.00268, 0.0], "from": 3, "smoothness": 1.0 },
-                { "position": [0.00155, -0.00268, 0.0], "from": 4, "smoothness": 1.0 },
-                { "position": [0.0031, 0.0, 0.0], "from": 5, "smoothness": 1.0 },
-                { "position": [0.0091, 0.012, 0.0], "from": 4294967295, "smoothness": 1.0 },
-                { "position": [0.00755, 0.01468, 0.0], "from": 7, "smoothness": 1.0 },
-                { "position": [0.00445, 0.01468, 0.0], "from": 8, "smoothness": 1.0 },
-                { "position": [0.0029, 0.012, 0.0], "from": 9, "smoothness": 1.0 },
-                { "position": [0.00445, 0.00932, 0.0], "from": 10, "smoothness": 1.0 },
-                { "position": [0.00755, 0.00932, 0.0], "from": 11, "smoothness": 1.0 },
-                { "position": [0.0091, 0.012, 0.0], "from": 12, "smoothness": 1.0 }
-            ],
-            "corner": 0.4,
-            "period": [0.012, 0.024]
-        },
+        "rings": { "waypoints": "M.0031 0A.0031 .0031 0 0 1-.0031 0 .0031 .0031 0 0 1 .0031 0M.0091 .012A.0031 .0031 0 0 1 .0029 .012 .0031 .0031 0 0 1 .0091 .012", "corner": 0.4, "period": [0.012, 0.024] },
         "leaf": {
             "waypoints": [
                 { "position": [-0.016, 0.0, 0.0], "width": 0.00049, "from": 4294967295, "smoothness": 1.0 },
@@ -167,27 +29,8 @@
             "corner": 0.4,
             "period": [0.045, 0.03]
         },
-        "square": {
-            "waypoints": [
-                { "position": [-0.03, -0.03, 0.0], "from": 4294967295 },
-                { "position": [0.03, -0.03, 0.0], "from": 0 },
-                { "position": [0.03, 0.03, 0.0], "from": 1 },
-                { "position": [-0.03, 0.03, 0.0], "from": 2 },
-                { "position": [-0.03, -0.03, 0.0], "from": 3 }
-            ],
-            "corner": 0.4,
-            "period": [0.09, 0.09]
-        },
-        "dashes": {
-            "waypoints": [
-                { "position": [0.0, 0.0, 0.0], "from": 4294967295 },
-                { "position": [0.007, 0.0, 0.0], "from": 0 },
-                { "position": [0.0105, 0.0058, 0.0], "from": 4294967295 },
-                { "position": [0.0175, 0.0058, 0.0], "from": 2 }
-            ],
-            "corner": 0.4,
-            "period": [0.014, 0.0116]
-        }
+        "square": { "waypoints": "M-.03-.03H.03V.03H-.03Z", "corner": 0.4, "period": [0.09, 0.09] },
+        "dashes": { "waypoints": "M0 0H.007M.0105 .0058H.0175", "corner": 0.4, "period": [0.014, 0.0116] }
     },
     "field_figure": {
         "spoke": { "shape": { "operation": "capsule", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } } } },
@@ -239,79 +82,17 @@
         "gold_skin": { "source": "0.222 mm, measured on an embroidery of the 1100s, clevelandart.org/art/1950.533. Its fibers are an estimate", "base": "gold_passing", "strand": { "color": [0.72, 0.44, 0.2], "diameter": 0.00022 }, "turn": 0.0019 }
     },
     "material_course": {
-        "running": { "points": [{ "at": [-0.02, 0.0, -1.6] }, { "at": [0.0, 0.0, -1.2] }, { "at": [0.02, 0.0, 0.3] }, { "at": [0.12, 0.0, 0.5] }, { "at": [0.31, 0.0, 0.5] }, { "at": [0.5, 0.0, 0.5] }, { "at": [0.6, 0.0, 0.3] }, { "at": [0.62, 0.0, -1.2] }, { "at": [0.64, 0.0, -1.6] }] },
-        "even": { "points": [{ "at": [-0.02, 0.0, -1.6] }, { "at": [0.0, 0.0, -1.2] }, { "at": [0.02, 0.0, 0.3] }, { "at": [0.12, 0.0, 0.5] }, { "at": [0.25, 0.0, 0.5] }, { "at": [0.38, 0.0, 0.5] }, { "at": [0.48, 0.0, 0.3] }, { "at": [0.5, 0.0, -1.2] }, { "at": [0.52, 0.0, -1.6] }] },
-        "lockstitch": { "points": [{ "at": [-0.02, 0.0, -1.6] }, { "at": [0.0, 0.0, -1.2] }, { "at": [0.02, 0.0, 0.3] }, { "at": [0.12, 0.0, 0.5] }, { "at": [0.39, 0.0, 0.5] }, { "at": [0.66, 0.0, 0.5] }, { "at": [0.76, 0.0, 0.3] }, { "at": [0.78, 0.0, -1.2] }, { "at": [0.8, 0.0, -1.6] }] },
-        "backstitch": { "points": [{ "at": [-0.02, 0.0, -1.6] }, { "at": [0.0, 0.0, -1.2] }, { "at": [0.02, 0.0, 0.3] }, { "at": [0.12, 0.0, 0.5] }, { "at": [0.5, 0.0, 0.5] }, { "at": [0.88, 0.0, 0.5] }, { "at": [0.98, 0.0, 0.3] }, { "at": [1.0, 0.0, -1.2] }, { "at": [1.02, 0.0, -1.6] }] },
-        "cross": {
-            "points": [
-                { "at": [-0.16, -0.66, -2.59] },
-                { "at": [0.02, -0.48, -0.82] },
-                { "at": [0.04, -0.46, 0.68] },
-                { "at": [0.56, 0.07, 0.34] },
-                { "at": [0.98, 0.45, 0.76] },
-                { "at": [1.01, 0.59, -1.88] },
-                { "at": [0.99, -0.06, -1.86] },
-                { "at": [1.03, -0.61, -1.65] },
-                { "at": [0.94, -0.41, 0.71] },
-                { "at": [0.53, -0.06, 1.41] },
-                { "at": [0.09, 0.43, 0.82] },
-                { "at": [0.01, 0.49, -0.83] },
-                { "at": [-0.14, 0.64, -2.8] }
-            ]
-        },
-        "herringbone": {
-            "points": [
-                { "at": [-0.24, -0.6, -2.71] },
-                { "at": [-0.15, -0.49, -1.03] },
-                { "at": [-0.07, -0.41, 1.58] },
-                { "at": [0.17, -0.11, 0.64] },
-                { "at": [0.43, 0.29, 0.57] },
-                { "at": [0.75, 0.54, -0.3] },
-                { "at": [0.5, 0.47, -2.73] },
-                { "at": [0.26, 0.53, -0.56] },
-                { "at": [0.51, 0.35, 1.67] },
-                { "at": [0.73, -0.01, 0.32] },
-                { "at": [1.09, -0.41, 0.71] },
-                { "at": [1.15, -0.5, -0.9] },
-                { "at": [1.27, -0.66, -2.37] }
-            ]
-        },
-        "chain": {
-            "points": [
-                { "at": [-0.09, 0.08, -2.87] },
-                { "at": [0.03, -0.06, -0.93] },
-                { "at": [0.02, -0.14, 1.81] },
-                { "at": [0.39, -0.53, 0.42] },
-                { "at": [0.94, -0.43, 0.54] },
-                { "at": [1.22, 0.0, 0.46] },
-                { "at": [0.94, 0.44, 0.55] },
-                { "at": [0.39, 0.53, 0.42] },
-                { "at": [0.02, 0.14, 1.82] },
-                { "at": [0.02, 0.07, -0.93] },
-                { "at": [-0.09, -0.08, -2.85] }
-            ]
-        },
-        "stem": { "points": [{ "at": [0.0, 0.25, -1.6] }, { "at": [0.0, 0.25, -1.0] }, { "at": [0.05, 0.22, 0.4] }, { "at": [0.4, 0.1, 0.9] }, { "at": [0.75, 0.0, 0.6] }, { "at": [1.1, -0.1, 0.5] }, { "at": [1.45, -0.22, 0.3] }, { "at": [1.5, -0.25, -1.0] }, { "at": [1.5, -0.25, -1.6] }] },
-        "blanket": { "points": [{ "at": [-0.18, 0.52, -1.89] }, { "at": [0.04, 0.49, 0.46] }, { "at": [0.1, 0.51, 0.51] }, { "at": [0.66, 0.49, 0.62] }, { "at": [1.06, 0.52, 1.63] }, { "at": [0.98, 0.19, 0.43] }, { "at": [1.01, -0.49, 0.56] }, { "at": [1.0, -0.46, -0.87] }, { "at": [1.0, -0.63, -2.34] }] },
-        "satin": { "points": [{ "at": [0.0, -0.5, -1.6] }, { "at": [0.0, -0.5, -1.0] }, { "at": [0.0, -0.47, 0.3] }, { "at": [0.0, -0.2, 0.5] }, { "at": [0.0, 0.2, 0.5] }, { "at": [0.0, 0.47, 0.3] }, { "at": [0.0, 0.5, -1.0] }, { "at": [0.0, 0.5, -1.6] }] },
-        "french_knot": {
-            "points": [
-                { "at": [0.43, -0.02, -1.6] },
-                { "at": [0.5, -0.01, -0.62] },
-                { "at": [0.69, 0.01, 0.66] },
-                { "at": [0.46, 0.2, 0.72] },
-                { "at": [0.31, -0.07, 1.04] },
-                { "at": [0.6, -0.18, 1.31] },
-                { "at": [0.67, 0.12, 1.49] },
-                { "at": [0.32, 0.14, 1.92] },
-                { "at": [0.43, -0.2, 1.96] },
-                { "at": [0.6, 0.0, 2.58] },
-                { "at": [0.47, 0.01, 1.44] },
-                { "at": [0.52, 0.0, -0.06] },
-                { "at": [0.49, 0.0, -1.11] }
-            ]
-        }
+        "running": { "points": [-0.02, 0.0, -1.6, 0.0, 0.0, -1.2, 0.02, 0.0, 0.3, 0.12, 0.0, 0.5, 0.31, 0.0, 0.5, 0.5, 0.0, 0.5, 0.6, 0.0, 0.3, 0.62, 0.0, -1.2, 0.64, 0.0, -1.6] },
+        "even": { "points": [-0.02, 0.0, -1.6, 0.0, 0.0, -1.2, 0.02, 0.0, 0.3, 0.12, 0.0, 0.5, 0.25, 0.0, 0.5, 0.38, 0.0, 0.5, 0.48, 0.0, 0.3, 0.5, 0.0, -1.2, 0.52, 0.0, -1.6] },
+        "lockstitch": { "points": [-0.02, 0.0, -1.6, 0.0, 0.0, -1.2, 0.02, 0.0, 0.3, 0.12, 0.0, 0.5, 0.39, 0.0, 0.5, 0.66, 0.0, 0.5, 0.76, 0.0, 0.3, 0.78, 0.0, -1.2, 0.8, 0.0, -1.6] },
+        "backstitch": { "points": [-0.02, 0.0, -1.6, 0.0, 0.0, -1.2, 0.02, 0.0, 0.3, 0.12, 0.0, 0.5, 0.5, 0.0, 0.5, 0.88, 0.0, 0.5, 0.98, 0.0, 0.3, 1.0, 0.0, -1.2, 1.02, 0.0, -1.6] },
+        "cross": { "points": [-0.16, -0.66, -2.59, 0.02, -0.48, -0.82, 0.04, -0.46, 0.68, 0.56, 0.07, 0.34, 0.98, 0.45, 0.76, 1.01, 0.59, -1.88, 0.99, -0.06, -1.86, 1.03, -0.61, -1.65, 0.94, -0.41, 0.71, 0.53, -0.06, 1.41, 0.09, 0.43, 0.82, 0.01, 0.49, -0.83, -0.14, 0.64, -2.8] },
+        "herringbone": { "points": [-0.24, -0.6, -2.71, -0.15, -0.49, -1.03, -0.07, -0.41, 1.58, 0.17, -0.11, 0.64, 0.43, 0.29, 0.57, 0.75, 0.54, -0.3, 0.5, 0.47, -2.73, 0.26, 0.53, -0.56, 0.51, 0.35, 1.67, 0.73, -0.01, 0.32, 1.09, -0.41, 0.71, 1.15, -0.5, -0.9, 1.27, -0.66, -2.37] },
+        "chain": { "points": [-0.09, 0.08, -2.87, 0.03, -0.06, -0.93, 0.02, -0.14, 1.81, 0.39, -0.53, 0.42, 0.94, -0.43, 0.54, 1.22, 0.0, 0.46, 0.94, 0.44, 0.55, 0.39, 0.53, 0.42, 0.02, 0.14, 1.82, 0.02, 0.07, -0.93, -0.09, -0.08, -2.85] },
+        "stem": { "points": [0.0, 0.25, -1.6, 0.0, 0.25, -1.0, 0.05, 0.22, 0.4, 0.4, 0.1, 0.9, 0.75, 0.0, 0.6, 1.1, -0.1, 0.5, 1.45, -0.22, 0.3, 1.5, -0.25, -1.0, 1.5, -0.25, -1.6] },
+        "blanket": { "points": [-0.18, 0.52, -1.89, 0.04, 0.49, 0.46, 0.1, 0.51, 0.51, 0.66, 0.49, 0.62, 1.06, 0.52, 1.63, 0.98, 0.19, 0.43, 1.01, -0.49, 0.56, 1.0, -0.46, -0.87, 1.0, -0.63, -2.34] },
+        "satin": { "points": [0.0, -0.5, -1.6, 0.0, -0.5, -1.0, 0.0, -0.47, 0.3, 0.0, -0.2, 0.5, 0.0, 0.2, 0.5, 0.0, 0.47, 0.3, 0.0, 0.5, -1.0, 0.0, 0.5, -1.6] },
+        "french_knot": { "points": [0.43, -0.02, -1.6, 0.5, -0.01, -0.62, 0.69, 0.01, 0.66, 0.46, 0.2, 0.72, 0.31, -0.07, 1.04, 0.6, -0.18, 1.31, 0.67, 0.12, 1.49, 0.32, 0.14, 1.92, 0.43, -0.2, 1.96, 0.6, 0.0, 2.58, 0.47, 0.01, 1.44, 0.52, 0.0, -0.06, 0.49, 0.0, -1.11] }
     },
     "material_laid_work": {
         "manila_rope": { "lines": { "pitch": [0.018, 0.0] }, "cords": [{ "name": "rope", "base": "hawser" }], "layers": 2, "seed": 1 },
@@ -373,7 +154,7 @@
         "sashiko_waves": {
             "source": "Seigaiha. Of a 6.5 mm repeat about 4 mm shows above the cloth, within the 3 to 5 mm of flossfield.com. Thread and waves estimated",
             "lines": { "path": "seigaiha", "stitch": 0.0065 },
-            "cord": "sashiko_thread",
+            "cords": ["sashiko_thread"],
             "stitch": "running",
             "sinking": 0.0002,
             "pucker": 0.0001,
@@ -387,19 +168,19 @@
         "sashiko_steps": {
             "source": "Hitomezashi, one stitch to a square, each line starting early or late",
             "lines": { "pitch": [0.0045, 0.0045], "direction": [0.0, 1.5708], "late": [2004318071, 3435973836], "round": [4, 4], "stitch": 0.009 },
-            "cord": "sashiko_thread",
+            "cords": ["sashiko_thread"],
             "stitch": "even",
             "sinking": 0.0002,
             "unevenness": 0.02,
             "seed": 4
         },
-        "cross_stitch": { "source": "14 stitches to the inch", "lines": { "pitch": [0.001814, 0.0], "stitch": 0.001814 }, "cord": "floss", "stitch": "cross", "width": 0.001814, "sinking": 0.0001, "pull": 5e-5, "unevenness": 0.02, "seed": 5 },
-        "chain_scroll": { "source": "Every size is an estimate", "lines": { "path": "scroll", "stitch": 0.0028 }, "cord": "crewel_wool", "stitch": "chain", "width": 0.0019, "sinking": 0.0002, "gather": 0.0015, "pull": 8e-5, "unevenness": 0.04, "seed": 6 },
+        "cross_stitch": { "source": "14 stitches to the inch", "lines": { "pitch": [0.001814, 0.0], "stitch": 0.001814 }, "cords": ["floss"], "stitch": "cross", "width": 0.001814, "sinking": 0.0001, "pull": 5e-5, "unevenness": 0.02, "seed": 5 },
+        "chain_scroll": { "source": "Every size is an estimate", "lines": { "path": "scroll", "stitch": 0.0028 }, "cords": ["crewel_wool"], "stitch": "chain", "width": 0.0019, "sinking": 0.0002, "gather": 0.0015, "pull": 8e-5, "unevenness": 0.04, "seed": 6 },
         "stem_scroll": { "base": "chain_scroll", "lines": { "stitch": 0.003 }, "stitch": "stem", "width": 0.0011, "seed": 7 },
         "satin_leaves": {
             "source": "Threads 0.4 mm apart, stitchtoolbox.com. The column draws its cloth in by 0.25 mm, stitchfile.app",
             "lines": { "path": "leaf", "stitch": 0.0004 },
-            "cord": { "base": "machine_thread", "strand": { "color": [0.05, 0.2, 0.06] } },
+            "cords": [{ "base": "machine_thread", "strand": { "color": [0.05, 0.2, 0.06] } }],
             "stitch": "satin",
             "width": 0.009,
             "loft": 0.0005,
@@ -412,7 +193,7 @@
         "eyelet": {
             "source": "Rings that bind material_stamping/eyelet. Their spacing is an estimate",
             "lines": { "path": "rings", "stitch": 0.00034 },
-            "cord": { "base": "lace_thread", "strand": { "color": [0.8, 0.79, 0.79] }, "compression": 0.3 },
+            "cords": [{ "base": "lace_thread", "strand": { "color": [0.8, 0.79, 0.79] }, "compression": 0.3 }],
             "stitch": "satin",
             "width": 0.0012,
             "loft": 0.0002,
@@ -421,23 +202,23 @@
             "unevenness": 0.2,
             "seed": 10
         },
-        "french_knots": { "source": "Wound twice. The spacing is an estimate", "lines": { "pitch": [0.0032, 0.0], "stagger": [0.5, 0.0], "stitch": 0.0037 }, "cord": "six_floss", "stitch": "french_knot", "width": 0.0037, "sinking": 0.0002, "gather": 0.0012, "unevenness": 0.05, "seed": 11 },
+        "french_knots": { "source": "Wound twice. The spacing is an estimate", "lines": { "pitch": [0.0032, 0.0], "stagger": [0.5, 0.0], "stitch": 0.0037 }, "cords": ["six_floss"], "stitch": "french_knot", "width": 0.0037, "sinking": 0.0002, "gather": 0.0012, "unevenness": 0.05, "seed": 11 },
         "blanket_edge": { "base": "sashiko_waves", "lines": { "path": "square", "stitch": 0.0045 }, "stitch": "blanket", "width": 0.006, "pull": 0.0002, "seed": 12 },
         "gold_ties": {
             "source": "Ties of silk over material_laid_work/passing_scroll. Their thread and spacing are estimates",
             "lines": { "path": "scroll", "stitch": 0.0032 },
-            "cord": { "base": "machine_thread", "strand": { "color": [0.6, 0.36, 0.1], "diameter": 0.00014 }, "compression": 0.2 },
+            "cords": [{ "base": "machine_thread", "strand": { "color": [0.6, 0.36, 0.1], "diameter": 0.00014 }, "compression": 0.2 }],
             "stitch": "satin",
             "width": 0.0014,
             "sinking": 0.0001,
             "seed": 8
         },
-        "diamond": { "source": "Every size is an estimate", "lines": { "pitch": [0.036, 0.036], "direction": [0.96, -0.96], "stitch": 0.0036 }, "cord": "seam_thread", "stitch": "lockstitch", "wadding": { "loft": 0.0042, "fullness": 2.4 }, "pucker": 0.00012, "gather": 0.0025, "seed": 3 },
-        "channel": { "base": "diamond", "lines": { "pitch": [0.045, 0.0], "direction": [1.5708, 0.0], "stitch": 0.004 }, "cord": { "base": "seam_thread", "strand": { "color": [0.55, 0.42, 0.26], "diameter": 0.0007 } }, "wadding": { "loft": 0.006, "fullness": 2.8 }, "pucker": 0.00015, "gather": 0.003 },
+        "diamond": { "source": "Every size is an estimate", "lines": { "pitch": [0.036, 0.036], "direction": [0.96, -0.96], "stitch": 0.0036 }, "cords": ["seam_thread"], "stitch": "lockstitch", "wadding": { "loft": 0.0042, "fullness": 2.4 }, "pucker": 0.00012, "gather": 0.0025, "seed": 3 },
+        "channel": { "base": "diamond", "lines": { "pitch": [0.045, 0.0], "direction": [1.5708, 0.0], "stitch": 0.004 }, "cords": [{ "base": "seam_thread", "strand": { "color": [0.55, 0.42, 0.26], "diameter": 0.0007 } }], "wadding": { "loft": 0.006, "fullness": 2.8 }, "pucker": 0.00015, "gather": 0.003 },
         "kantha": {
             "source": "Rows 3 to 5 mm apart and stitches of 2 to 6 mm, from summaries that disagree. The wadding is an estimate",
             "lines": { "pitch": [0.004, 0.0], "stagger": [0.37, 0.0], "stitch": 0.005 },
-            "cord": { "strand": "indigo_slub", "compression": 0.2 },
+            "cords": [{ "strand": "indigo_slub", "compression": 0.2 }],
             "stitch": "running",
             "wadding": { "loft": 0.00055, "fullness": 2.0 },
             "pucker": 0.00011,
@@ -449,7 +230,7 @@
         "silk_cap": {
             "source": "Cleveland Museum of Art 1950.510 (CC0), 7 by 11.6 mm lozenges with 3.5 to 5 mm stitches. One repeat per side shows about 4.2 mm of thread. Wadding and row ends estimated",
             "lines": { "pitch": [0.005993, 0.005993], "direction": [1.0278, -1.0278], "stagger": [-0.068, 0.068], "path": "dashes", "stitch": 0.006775 },
-            "cord": "silk_thread",
+            "cords": ["silk_thread"],
             "stitch": "running",
             "wadding": { "loft": 0.0013, "fullness": 8.0, "reach": 0.0025 },
             "sinking": 0.0001,
@@ -459,7 +240,7 @@
         "brick_ties": {
             "source": "One tie of flat silk over two threads every 3.7 to 4.1 mm, those of neighboring pairs in between, on the same embroidery",
             "lines": { "pitch": [0.000444, 0.0], "stagger": [0.5, 0.0], "stitch": 0.0039 },
-            "cord": { "base": "silk_thread", "strand": { "color": [0.55, 0.44, 0.28], "diameter": 0.0002, "plies": 1, "twist": 0.0 }, "compression": 0.7 },
+            "cords": [{ "base": "silk_thread", "strand": { "color": [0.55, 0.44, 0.28], "diameter": 0.0002, "plies": 1, "twist": 0.0 }, "compression": 0.7 }],
             "stitch": "satin",
             "width": 0.00044,
             "unevenness": 0.02,
