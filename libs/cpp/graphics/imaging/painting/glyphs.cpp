@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hpp"
 #include "graphics/scheduling/plan.h"
@@ -42,13 +43,6 @@ struct Celled {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto averaged(Plan& plan, Resource picture, const scheduling_request& request, std::uint32_t width, std::uint32_t height) -> Resource {
-    const auto step = [&](Resource read, std::uint32_t across, std::uint32_t down, std::uint32_t taps) {
-        return plan.run({.function = "imaging_area_mean", .weight = static_cast<float>(taps)}, plane(scheduling_format_rgba16_float, across, down), {.resources = {read}});
-    };
-    return step(step(picture, width, request.height, (request.width / width) + 1U), width, height, (request.height / height) + 1U);
-}
 
 auto lined(Plan& plan, const imaging_glyph_page& page, Resource picture, float height) -> Celled {
     const auto whole = plane(scheduling_format_any, page.whole.x, page.whole.y);
@@ -100,7 +94,7 @@ auto planned(const imaging_glyph_page& page, const scheduling_request& request) 
         const auto shorter = static_cast<float>(std::min(page.whole.x, page.whole.y));
         const auto columns = fitted(page.whole.x, shorter * page.size * page.aspect);
         const auto rows = fitted(page.whole.y, shorter * page.size);
-        const auto parts = averaged(plan, picture, request, columns * page.areas, rows * page.areas);
+        const auto parts = resized(plan, picture, image, plane(scheduling_format_rgba16_float, columns * page.areas, rows * page.areas));
         const auto covered = static_cast<float>(page.side * page.side) / static_cast<float>(page.areas * page.areas);
         const auto shapes = plan.run({.function = "imaging_glyph_shapes", .weight = covered},
             plane(scheduling_format_rgba16_float, page.count, ((page.areas * page.areas) + 3U) / 4U),

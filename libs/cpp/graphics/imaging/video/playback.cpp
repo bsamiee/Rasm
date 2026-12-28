@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "displays.h"
+#include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "signals.h"
@@ -473,10 +474,8 @@ auto planned(const imaging_video& video, const scheduling_request& request) -> P
     };
     const auto [light, image] = !transmits(video) || plan.holds(imaging_video_role_shown) ? given() : transmitted(plan, studio_of(video));
     const auto shown = [&](const auto& machine) { machine(plan, room_of(video, request, image), light); };
-    const auto enlarged = [&] {
-        plan.run({.function = "imaging_cubic_upsample"}, as_role(imaging_video_role_seen, plane(scheduling_format_any, request.width, request.height)), {.resources = {light}});
-    };
-    !displays(video) ? enlarged() : video.display.beam.lines > 0U ? shown(scanned_by_beam) : shown(held_by_cells);
+    const auto fitted = [&] { resized(plan, light, image, as_role(imaging_video_role_seen, plan.picture(scheduling_format_any))); };
+    !displays(video) ? fitted() : video.display.beam.lines > 0U ? shown(scanned_by_beam) : shown(held_by_cells);
     return plan;
 }
 
