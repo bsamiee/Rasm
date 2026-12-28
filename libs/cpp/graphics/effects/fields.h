@@ -4,10 +4,15 @@
 
 #include <metal_stdlib>
 
+#include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/surfaces/location.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER), imaging_key> effect_field_types{};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -59,7 +64,12 @@ struct Effect_fields {
 
     template <typename Record>
     [[gnu::always_inline]] auto driven(const device uchar* const chain, const float2 place, const thread Record& plain, const field_reach reach = field_reach_texel) const -> Record {
-        return fields_followed(chain, shared_fields(), located(place), *this, plain, reach);
+        return fields_followed(chain, effect_field_types, located(place), *this, plain, reach);
+    }
+
+    template <uint Most>
+    [[gnu::always_inline]] auto answered(const device uchar* const chain, const float2 place, const uint first) const -> Field_answers<Most> {
+        return fields_answered<Most>(chain, effect_field_types, located(place), *this, first);
     }
 };
 

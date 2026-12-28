@@ -178,6 +178,31 @@ struct Field_reading {
     }
 };
 
+struct Field_answer {
+    float4 level;
+    uint offset;
+    uint lanes;
+    parameter_scalar scalar;
+};
+
+template <uint Most>
+struct Field_answers {
+    metal::array<Field_answer, Most> rows = {};
+    uint count = 0U;
+
+    template <typename Record>
+    [[gnu::always_inline]] auto stated(const Record plain, const uint place = 0U) const -> Record {
+        Record driven = plain;
+        each(Steps<Most>(count), [&](const uint index) {
+            const Field_answer row = rows[index];
+            const uint at = row.offset - place;
+            const auto stored = [&] { field_control{.offset = at, .lanes = row.lanes, .scalar = row.scalar}.store(row.level, reinterpret_cast<thread uchar*>(&driven)); };
+            at < sizeof(Record) ? stored() : void();
+        });
+        return driven;
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CONTROLS]
@@ -255,6 +280,23 @@ template <typename Record, typename Host, typename... Type>
     const bool stated = types.form == field_chain_form_any && chain != nullptr && head->form == field_chain_form_mask;
     (stated || types.form == field_chain_form_mask) ? masked() : walked();
     return driven;
+}
+
+template <uint Most, typename Host, typename... Type>
+[[gnu::always_inline]] static inline auto fields_answered(const device void* const chain, const Field_types<void, Type...> types, const Field_site at, const Host host, const uint first = 0U)
+    -> Field_answers<Most> {
+    return fields_read(chain, types, at, host, Field_answers<Most>{}, [&](const Field_answers<Most> held, const auto read, const Field_sample found) __attribute__((always_inline)) {
+        const device field_follower* const following = read.followers() + read.step().own;
+        return fold(Steps<field_controls_limit>(read.step().followers), held, [&](const uint index, Field_answers<Most> taken) __attribute__((always_inline)) {
+            const device field_follower& row = following[index];
+            const auto kept = [&] {
+                taken.rows[taken.count] = {row.answer(found), row.offset - first, row.lanes, row.scalar};
+                taken.count += 1U;
+            };
+            (row.offset >= first && field_reach(row.reach) == field_reach_texel && taken.count < Most) ? kept() : void();
+            return taken;
+        });
+    });
 }
 
 template <uint Count, typename Host, typename... Type>

@@ -263,10 +263,41 @@ struct Effect_elements {
     Read read;
 
     [[gnu::always_inline]] auto operator()(const float2 at) const { return read(at); }
+
+    template <uint Most>
+    [[gnu::always_inline]] auto rows(const float2 at) const -> Field_answers<Most> {
+        return read.template rows<Most>(at);
+    }
 };
 
 template <typename Read>
 Effect_elements(Read) -> Effect_elements<Read>;
+
+template <typename Effect, bool Varied, typename Fields>
+struct Followed_effect {
+    const thread Fields& fields;
+    const device uchar* chain;
+    const thread effect_placement& placed;
+    const thread Effect& effect;
+
+    [[gnu::always_inline]] auto operator()(const float2 place) const -> Effect {
+        if constexpr (Varied) {
+            return fields.driven(chain, place, Placed_effect<effect_placement, Effect>{placed, effect}, field_reach_element).effect;
+        } else {
+            return effect;
+        }
+    }
+
+    template <uint Most>
+    [[gnu::always_inline]] auto rows(const float2 place) const -> Field_answers<Most> {
+        constexpr uint row = sizeof(metal_step_header);
+        if constexpr (Varied) {
+            return fields.template answered<Most>(chain, place, sizeof(effect_placement) + (sizeof(Effect) + row - 1U) / row * row);
+        } else {
+            return {};
+        }
+    }
+};
 
 struct Altered {
     float4 color;
@@ -537,13 +568,7 @@ template <typename Effect, bool Varied, typename At, typename Pictures>
     };
     const auto laid = [&](const thread effect_placement& here, const thread Effect& effect) __attribute__((always_inline)) {
         const float amount = site.touches(site.position, float2(here.spread)) ? metal::saturate(here.mix) : 0.0F;
-        const auto element = [&](const float2 place) __attribute__((always_inline)) -> Effect {
-            if constexpr (Varied) {
-                return fields.driven(chain, place, Placed_effect<effect_placement, Effect>{placed, effect}, field_reach_element).effect;
-            } else {
-                return effect;
-            }
-        };
+        const Followed_effect<Effect, Varied, decltype(fields)> element{fields, chain, placed, effect};
         return effect_masked(effect, at, Effect_mask{amount, Varied && placed.masked != 0U, share}, Effect_elements{element}, here.blending, placed.keeps_reach != 0U);
     };
     const auto held = [&](const thread Effect& effect) __attribute__((always_inline)) -> float4 {

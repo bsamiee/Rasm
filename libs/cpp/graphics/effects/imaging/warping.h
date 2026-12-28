@@ -137,7 +137,7 @@ struct Layer_strengths {
         return share.least == 1.0F ? share.value : varied(share, place, [&] { return at->clamped(place.position); });
     }
 
-    auto answers(const device uchar* const, const uint, const float2, const float) const -> Warp_answers { return {}; }
+    auto answers(const device uchar* const, const uint, const float2, const float) const -> Field_answers<warp_most_answers> { return {}; }
 };
 
 template <typename Layer>

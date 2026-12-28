@@ -228,28 +228,6 @@ struct Warp_walk {
     Warp_attitude attitude;
 };
 
-struct Warp_answer {
-    float4 level;
-    uint offset;
-    uint lanes;
-    parameter_scalar scalar;
-};
-
-struct Warp_answers {
-    metal::array<Warp_answer, warp_most_answers> rows = {};
-    uint count = 0U;
-
-    template <typename Record>
-    [[gnu::always_inline]] auto stated(const Record plain) const -> Record {
-        Record driven = plain;
-        each(Steps<uint(warp_most_answers)>(count), [&](const uint index) {
-            const Warp_answer row = rows[index];
-            field_control{.offset = row.offset, .lanes = row.lanes, .scalar = row.scalar}.store(row.level, reinterpret_cast<thread uchar*>(&driven));
-        });
-        return driven;
-    }
-};
-
 struct Table_planes {
     auto operator()(const device uchar* const record) const -> metal_table_texture { return parameters_of<Warp_picture>(record).plane; }
 
@@ -259,7 +237,7 @@ struct Table_planes {
 struct Warp_alone {
     auto strength(const device uchar*, const float2) const -> float { return 1.0F; }
 
-    [[gnu::always_inline]] auto answers(const device uchar*, const uint, const float2, const float) const -> Warp_answers { return {}; }
+    [[gnu::always_inline]] auto answers(const device uchar*, const uint, const float2, const float) const -> Field_answers<warp_most_answers> { return {}; }
 };
 
 struct Warp_followed {
@@ -269,24 +247,15 @@ struct Warp_followed {
 
     auto strength(const device uchar*, const float2) const -> float { return 1.0F; }
 
-    [[gnu::always_inline]] auto answers(const device uchar* const record, const uint offset, const float2 at, const float time) const -> Warp_answers {
+    [[gnu::always_inline]] auto answers(const device uchar* const record, const uint offset, const float2 at, const float time) const -> Field_answers<warp_most_answers> {
         const float scale = 1.0F / metal::min(extent.x, extent.y);
         const auto followed = [&]() __attribute__((always_inline)) {
             const device uchar* const chain = record + offset;
             const Field_textures textures = Field_textures::behind(chain, extent * scale);
             const Field_site site(Surface_location{float3(at * scale, 0.0F), float3(pixel.x * scale, 0.0F, 0.0F), float3(0.0F, pixel.y * scale, 0.0F)}, time);
-            return fields_read(chain, shared_fields(), site, textures, Warp_answers{}, [](const Warp_answers held, const auto read, const Field_sample found) __attribute__((always_inline)) {
-                const device field_follower* const following = read.followers() + read.step().own;
-                return fold(Steps<uint(warp_most_answers)>(metal::min(uint(read.step().followers), uint(warp_most_answers) - held.count)),
-                    held,
-                    [&](const uint index, Warp_answers taken) __attribute__((always_inline)) {
-                        taken.rows[taken.count] = {following[index].answer(found), following[index].offset, following[index].lanes, following[index].scalar};
-                        taken.count += 1U;
-                        return taken;
-                    });
-            });
+            return fields_answered<warp_most_answers>(chain, shared_fields(), site, textures);
         };
-        return follows && offset != 0U ? followed() : Warp_answers{};
+        return follows && offset != 0U ? followed() : Field_answers<warp_most_answers>{};
     }
 };
 
@@ -646,7 +615,7 @@ struct Warp_chain {
     uint kinds = ~0U;
     bool posed = false;
 
-    [[gnu::always_inline]] auto moved(const device uchar* const record, const Warp_map map, const thread Warp_answers& answers, const float2 at) const -> Warp_point {
+    [[gnu::always_inline]] auto moved(const device uchar* const record, const Warp_map map, const thread Field_answers<warp_most_answers>& answers, const float2 at) const -> Warp_point {
         const Warp_point still{at, 1.0F, 0.0F};
         const bool known = (kinds >> uint(map.kind) & 1U) != 0U;
         switch (map.kind) {
@@ -681,7 +650,7 @@ struct Warp_chain {
         const bool closes = map.kind == warp_map_code_lens || map.kind == warp_map_code_polar || places;
         const auto reached = fold(Steps<uint(Sites)>(), held.sites, [&](const uint index, metal::array<Warp_point, Sites> sites) __attribute__((always_inline)) {
             const Warp_point still = sites[index];
-            const Warp_answers answers = host.answers(record + sizeof(metal_step_header), map.fields, still.at, time);
+            const auto answers = host.answers(record + sizeof(metal_step_header), map.fields, still.at, time);
             const Warp_map stated = answers.stated(map);
             const float share = stated.share * host.strength(record, still.at);
             const auto shifted = [&]() __attribute__((always_inline)) { return shared_move(still.at, moved(record, stated, answers, still.at), share, closes ? period : float2(0.0F)); };
