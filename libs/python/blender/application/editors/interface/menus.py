@@ -8,7 +8,7 @@ from typing import Self, TYPE_CHECKING
 
 from bl_ui import UI_MT_button_context_menu, UI_MT_list_item_context_menu
 import bpy
-from expression import Ok, option
+from expression import Ok
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -121,7 +121,7 @@ class Menu(Keyed, frozen=True, kw_only=True):
             "bl_description": self.description,
             "bl_owner_id": addon.package,
             "bl_options": {"SEARCH_ON_KEY_PRESS"} if self.search else set(),
-            **polled(option.of_optional(self.condition)),
+            **polled(self.condition),
             "draw": host_draw(searched if self.search else draw, addon),
         }
         return (type(name, (bpy.types.Menu,), members),)

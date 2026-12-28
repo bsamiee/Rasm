@@ -80,7 +80,7 @@ class AssetShelf(Keyed, frozen=True, kw_only=True):
             **({} if active is None else {"get_active_asset": classmethod(active_asset)}),
             **({"draw_context_menu": classmethod(context_menu)} if self.menu else {}),
             **({} if self.preview_size is None else {"bl_default_preview_size": self.preview_size}),
-            **polled(option.of_optional(self.condition)),
+            **polled(self.condition),
         }
         return (type(name, (bpy.types.AssetShelf,), members),)
 

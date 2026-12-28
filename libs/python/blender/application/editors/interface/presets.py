@@ -187,14 +187,18 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
         return _PresetCommands(
             apply=settings_command(f"apply_{key}", PresetForm, self._apply, icon="PRESET", undo=True),
             step=settings_command(f"step_{key}", StepForm, self._step, icon="FORWARD", undo=True),
-            save=settings_command(f"save_{key}", NamedPresetForm, self._save, icon="ADD", invoke=Popup.dialog()),
+            save=settings_command(f"save_{key}", NamedPresetForm, self._save, icon="ADD", invoke=Popup[NamedPresetForm].dialog()),
             replace=settings_command(
-                f"replace_{key}", PresetForm, self._replace, icon="FILE_REFRESH", invoke=Popup.confirm(confirm_text="Replace", message=partial(asked, "Replace preset {} with current values?"))
+                f"replace_{key}",
+                PresetForm,
+                self._replace,
+                icon="FILE_REFRESH",
+                invoke=Popup[PresetForm].confirm(confirm_text="Replace", message=partial(asked, "Replace preset {} with current values?")),
             ),
-            rename=settings_command(f"rename_{key}", NamedPresetForm, self._rename, icon="GREASEPENCIL", invoke=Popup.dialog(), seed=named),
-            delete=settings_command(f"delete_{key}", PresetForm, self._delete, icon="X", invoke=Popup.confirm(confirm_text="Remove", icon="WARNING", message=partial(asked, "Remove {}"))),
+            rename=settings_command(f"rename_{key}", NamedPresetForm, self._rename, icon="GREASEPENCIL", invoke=Popup[NamedPresetForm].dialog(), seed=named),
+            delete=settings_command(f"delete_{key}", PresetForm, self._delete, icon="X", invoke=Popup[PresetForm].confirm(confirm_text="Remove", icon="WARNING", message=partial(asked, "Remove {}"))),
             load=settings_command(f"import_{key}", None, self._import, icon="IMPORT", invoke=OpenFiles(extensions=json)),
-            export=settings_command(f"export_{key}", PresetForm, self._export, icon="EXPORT", invoke=SaveFile(extensions=json)),
+            export=settings_command(f"export_{key}", PresetForm, self._export, icon="EXPORT", invoke=SaveFile[PresetForm](extensions=json)),
         )
 
     def _written(self, addon: Addon, result: Outcome[OperatorResult], /) -> Outcome[OperatorResult]:
@@ -331,7 +335,7 @@ class PresetGallery[T: msgspec.Struct]:
 
     @contextmanager
     def _picking(self, addon: Addon) -> Generator[Mapping[str, PropertyCallbacks[PickedPreset]]]:
-        title = self.presets.commands.apply.title
+        title = self.presets.commands.apply.label
 
         def applied(stem: str) -> Outcome[Option[str]]:
             answer = self.presets.preset.loaded(addon, stem).bind(partial(self.presets.apply, addon, bpy.context))
