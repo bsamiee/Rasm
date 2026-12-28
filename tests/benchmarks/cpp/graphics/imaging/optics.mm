@@ -11,7 +11,6 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <numbers>
 #include <ranges>
 #include <span>
 #include <string>
@@ -38,7 +37,6 @@ extern "C" {
 #include "graphics/imaging/filters/local_tone.h"
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/painting/region_mask.h"
-#include "graphics/imaging/warping/coordinate_maps.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
@@ -68,7 +66,6 @@ constexpr std::array<std::int64_t, 1> timing_bloom_levels{8};
 constexpr std::array<std::int64_t, 3> bokeh_caps{4, 16, 48};
 constexpr std::array<std::int64_t, 2> diffraction_blade_counts{5, 9};
 constexpr std::array<std::int64_t, 3> sector_radii{4, 8, 12};
-constexpr std::array<std::int64_t, 2> warp_sample_counts{1, 4};
 
 constexpr metal_iris_parameters default_iris{.blades = 6, .rotation = 0.0F, .roundness = 0.5F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F};
 
@@ -93,10 +90,6 @@ constexpr std::array<float, 18> scharr_gradients{
     -3.0F / 32.0F
 };
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Warp_kind : std::uint8_t { planar, turbulence, reprojection };
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr auto identity_mat4() noexcept -> metal_packed_float4x4 { return {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}; }
@@ -120,38 +113,6 @@ auto gaussian_of(std::uint32_t reach, float sigma) -> std::vector<float> {
                          | std::ranges::to<std::vector>();
     const float total = std::ranges::fold_left(weights, 0.0F, std::plus{});
     return weights | std::views::transform([total](float weight) { return weight / total; }) | std::ranges::to<std::vector>();
-}
-
-auto map_of(Coordinate_map_code kind) noexcept -> Map_parameters {
-    return Map_parameters{.kind = kind, .sampling = metal_sampling_code_linear, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .reach = 3};
-}
-
-auto warp_maps_of(Warp_kind kind, Extent extent, float phase) -> std::vector<std::byte> {
-    switch (kind) {
-    case Warp_kind::planar:
-        return record_bytes(Planar_map_parameters{
-            .map = map_of(coordinate_map_code_planar),
-            .homography = {.rows = {{0.98F, -0.02F, 0.0F, 0.0F}, {0.02F, 0.98F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {4.0F * phase, 3.0F * phase, 0.0F, 1.0F}}}
-        });
-    case Warp_kind::turbulence:
-        return record_bytes(Displacement_map_parameters{.map = map_of(coordinate_map_code_displacement), .center = {0.5F, 0.5F}, .field = displacement_code_turbulence},
-            record_bytes(Turbulence_parameters{.source = default_noise(), .amount = {0.05F * phase, 0.05F * phase}, .seed = default_seed(0U)}));
-    case Warp_kind::reprojection: {
-        const float half_angle = (phase - 1.0F) * std::numbers::pi_v<float> / 36.0F;
-        return concat_records(std::array{
-            record_bytes(Reprojection_map_parameters{
-                .map = map_of(coordinate_map_code_reprojection),
-                .output = default_projection(extent, metal_projection_code_stereographic),
-                .input = default_projection(extent, metal_projection_code_rectilinear),
-                .turn = {0.0F, std::sin(half_angle), 0.0F, std::cos(half_angle)},
-                .output_window = {},
-                .input_window = {}
-            }),
-            record_bytes(Polar_map_parameters{.map = map_of(coordinate_map_code_polar), .inverse = 1U, .center = {0.5F, 0.5F}, .feather = 0.0F})
-        });
-    }
-    }
-    std::unreachable();
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
@@ -487,65 +448,6 @@ auto local_tone_workload(const Compute_harness& harness, const benchmark::State&
         image_of(harness, extent, 1U));
 }
 
-auto warped_workload(const Compute_harness& harness, const benchmark::State& state, Warp_kind kind) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    const auto samples = static_cast<std::uint32_t>(state.range(2));
-    const auto weight = static_cast<float>(samples);
-    const auto maps = [&](std::uint32_t at) { return warp_maps_of(kind, extent, 1.0F + 0.25F * static_cast<float>(at)); };
-    const auto upload = [&](const auto& record, const auto& steps) {
-        const auto bytes = record_bytes(record, steps);
-        return harness.upload(std::span{bytes}.subspan(sizeof(metal_step_header)));
-    };
-    const auto sampled = [](const auto& chain) { return record_bytes(Warp_sample_parameters{.gains = {1.0F, 1.0F, 1.0F, 1.0F}}, chain); };
-    const auto settings = [&](std::uint32_t count) { return Warped_parameters{.share = uniform_varying(1.0F), .weight = {weight, weight, weight, weight}, .samples = count}; };
-    const auto grouped = [&] {
-        const auto records = std::views::indices(samples) | std::views::transform(maps) | std::views::transform(sampled) | std::ranges::to<std::vector>();
-        return upload(settings(samples), concat_records(records)).and_then([&](id<MTLBuffer> buffer) {
-            return filter_of(harness, extent, {.entry = samples > 1U ? "warped_group" : "warped", .buffers = {{.index = 0, .buffer = buffer}}}, {.alpha = metal_pixel_alpha_premultiplied});
-        });
-    };
-    constexpr std::array offsets{packed_float2{}, packed_float2{-0.5F, 0.0F}, packed_float2{0.5F, 0.0F}, packed_float2{0.0F, -0.5F}, packed_float2{0.0F, 0.5F}};
-    const auto placed = [&] {
-        const auto coordinates = [&](std::size_t index) {
-            const auto section = record_bytes(std::span<const std::byte>{}, maps(static_cast<std::uint32_t>(index / offsets.size())));
-            return upload(St_map_parameters{.open = 1U, .raw = 1U, .offset = offsets[index % offsets.size()]}, section);
-        };
-        const auto planes = [&](std::size_t count) {
-            return data::outcomes::traverse(std::views::indices(count) | std::views::transform([&](std::size_t) { return plane_of(harness, extent, MTLPixelFormatRGBA32Float); }));
-        };
-        return lift(
-            [&](const std::vector<id<MTLTexture>>& points, const std::vector<id<MTLTexture>>& sums, const std::vector<id<MTLBuffer>>& fields) {
-                const auto record = record_bytes(Placed_map_parameters{
-                    .map = map_of(coordinate_map_code_placed),
-                    .center = table_handle(points[0]),
-                    .left = table_handle(points[1]),
-                    .right = table_handle(points[2]),
-                    .top = table_handle(points[3]),
-                    .bottom = table_handle(points[4])
-                });
-                return upload(settings(1U), sampled(record)).and_then([&](id<MTLBuffer> buffer) {
-                    return sampled_workload(harness, extent, sums[(samples - 1U) % sums.size()], {.alpha = metal_pixel_alpha_premultiplied}, [&](id<MTLTexture> source) {
-                        const auto dispatch = [&](std::size_t index) -> Step {
-                            const std::size_t sample = index / (points.size() + 1U);
-                            const std::size_t site = index % (points.size() + 1U);
-                            const auto draw = [&] {
-                                const Dispatch pass{.entry = "warped", .indirect_resources = std::vector<id<MTLAllocation>>(points.begin(), points.end())};
-                                const auto target = sums[sample % sums.size()];
-                                return sample == 0U ? kernel(pass, extent, target, {source}, {buffer}) : kernel(pass, extent, target, {source, sums[(sample - 1U) % sums.size()]}, {buffer});
-                            };
-                            return site == points.size() ? draw() : kernel({.entry = "st_map"}, extent, points[site], {}, {fields[sample * points.size() + site]});
-                        };
-                        return std::views::indices(samples * (points.size() + 1U)) | std::views::transform(dispatch) | std::ranges::to<std::vector>();
-                    });
-                });
-            },
-            planes(offsets.size()),
-            planes(std::min(samples, 2U)),
-            data::outcomes::traverse(std::views::indices(samples * offsets.size()) | std::views::transform(coordinates)));
-    };
-    return kind == Warp_kind::turbulence ? placed() : grouped();
-}
-
 auto lens_program_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const Field_program coverage = field_program_of(3U);
@@ -582,11 +484,6 @@ auto lens_program_workload(const Compute_harness& harness, const benchmark::Stat
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
-    constexpr std::array warp_rows{
-        std::pair{"imaging/optics/warped/planar", Warp_kind::planar},
-        std::pair{"imaging/optics/warped/turbulence", Warp_kind::turbulence},
-        std::pair{"imaging/optics/warped/reprojection", Warp_kind::reprojection}
-    };
     const auto full_hd = [&](std::string_view name, auto build, Parameter parameter) {
         sized(*benchmark::RegisterBenchmark(std::string{name}, [context, build](benchmark::State& state) { workload_case(state, context, build); }), full_hd_only, parameter);
     };
@@ -599,10 +496,6 @@ auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::st
     full_hd("imaging/optics/kuwahara/sectors", kuwahara_sectors_workload, {.name = "radius", .values = sector_radii});
     register_workload(context, "imaging/optics/outlines", outlines_workload);
     register_workload(context, "imaging/optics/local_tone", local_tone_workload);
-    std::ranges::for_each(warp_rows, [&](const auto& row) {
-        const auto [name, kind] = row;
-        register_workload(context, name, std::bind_back(warped_workload, kind), Parameter{.name = "samples", .values = warp_sample_counts});
-    });
     register_workload(context, "imaging/optics/lens_program", lens_program_workload);
 }
 
