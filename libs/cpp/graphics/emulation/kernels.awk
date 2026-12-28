@@ -201,7 +201,7 @@ declaring {
 
 # --- [DECLARATIONS] ---------------------------------------------------------------------
 
-BEGIN { scope[0] = "namespace" }
+BEGIN { scope[nested = 0] = "namespace" }
 
 /^#/ {
     if (size) {
