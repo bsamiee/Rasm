@@ -313,10 +313,11 @@ auto main(int count, char** const words) -> int {
         std::ranges::for_each(refused, [](const std::string& reason) static { std::println(stderr, "{}", reason); });
         return read && library ? EXIT_SUCCESS : EXIT_FAILURE;
     };
-    const auto told = [](const graphics::scheduling::Failure& failure) static noexcept {
-        std::fputs(failure.message.c_str(), stderr);
-        return EXIT_FAILURE;
+    const auto reported = [&] {
+        return graphics::scheduling::contain(run).or_else([](const graphics::scheduling::Failure& failure) static -> std::expected<int, graphics::scheduling::Failure> {
+            std::println(stderr, "{}", failure.message);
+            return EXIT_FAILURE;
+        });
     };
-    const auto ended = graphics::scheduling::contain(run);
-    return ended ? *ended : told(ended.error());
+    return graphics::scheduling::contain(reported).value_or(EXIT_FAILURE);
 }
