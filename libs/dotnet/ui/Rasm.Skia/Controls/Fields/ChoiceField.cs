@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Rasm.Editing;
@@ -23,6 +24,9 @@ namespace Rasm.Skia.Controls.Fields;
 internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func<T, Item<T>> Face, Option<Func<T, Key>> Identity, CultureInfo Culture) where T : notnull {
     private readonly HashMap<Key, T> _items = Keyed.Index(Rows);
     private readonly HashMap<T, Key> _keys = Keyed.Index(Rows.Map(static row => (row.Item, row.Key)));
+
+    [Description("What the domain of the value lists, else every value its type states")]
+    internal static Seq<T> Offered(Bound<T> value) => value.Domain is Domain<T>.Offered { Items: var items } ? items : Stated;
 
     internal static Seq<T> Stated
         => StateShape.Of<T>() switch {
@@ -108,7 +112,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
         CultureInfo culture = held.Formatted(context.Format).Culture;
         bool multiple = Value is not Bound<T>;
         bool typed = Kind == Some(ControlKind.Text) || Kind == Some(ControlKind.Tokens) || (Value is Bound<Seq<T>> && Kind.IsNone && Arrangement.IsNone);
-        Choices<T> stated = Choices<T>.Of(held, Offered.IfNone(() => Value is Bound<T> { Domain: Domain<T>.Offered { Items: var items } } ? items : Choices<T>.Stated),
+        Choices<T> stated = Choices<T>.Of(held, Offered.IfNone(() => Value is Bound<T> single ? Choices<T>.Offered(single) : Choices<T>.Stated),
             Face, culture, Identity);
         Seq<Key> keys = stated.Keys;
         Bound<Selection> selection = Value switch {

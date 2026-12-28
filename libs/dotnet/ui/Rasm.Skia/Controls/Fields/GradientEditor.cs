@@ -25,10 +25,8 @@ public sealed record GradientEditor(Bound<ColorRamp> Value) : View.Component {
     public ColourSpace Space { get; init; } = ColourSpace.Hsb;
 
     public override View Build(BuildContext context) {
-        Seq<(string Name, ColorRamp Value)> offered = toSeq((Presets + Value.Domain switch {
-            Domain<ColorRamp>.Offered { Items: var items } => items.Map(static ramp => (Item.Named(unit, ramp).Name, Value: ramp)),
-            Domain<ColorRamp>.Any or Domain<ColorRamp>.Measured or Domain<ColorRamp>.Text or Domain<ColorRamp>.File => [],
-        }).DistinctBy(static preset => preset.Value)).Strict();
+        Seq<(string Name, ColorRamp Value)> offered = toSeq((Presets + (Value.Domain is Domain<ColorRamp>.Offered { Items: var items }
+            ? items.Map(static ramp => (Item.Named(unit, ramp).Name, Value: ramp)) : [])).DistinctBy(static preset => preset.Value)).Strict();
         HashMap<ColorRamp, string> names = toHashMap(offered.Map(static preset => (preset.Value, preset.Name)));
         QuantityFormat format = Value.Formatted(context.Format);
         ValueTrack track = ValueTrack.Bar;

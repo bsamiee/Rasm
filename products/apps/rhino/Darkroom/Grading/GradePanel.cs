@@ -31,7 +31,7 @@ namespace Darkroom.Grading;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class GradePanel {
-    private static readonly Limits s_graph = new(new StyleLength { Controls = 2f }, new StyleLength { Controls = 3f });
+    private static readonly Sizing s_graph = Sizing.Content with { Min = new StyleLength { Controls = 2f }, Max = new StyleLength { Controls = 3f } };
 
     private static IO<Unit> Saved(Workspace workspace, Looks.Look.Stack draft)
         => LookLibrary.Save(workspace.Document, draft)
@@ -61,7 +61,7 @@ internal static class GradePanel {
             ToneScope.Histogram(levels, light, compact: true, activated: Conversions.Present(!workspace.Walking,
                 workspace.Write(static live => live.Toggled(new PictureTool.Stops())))) with {
                 Behavior = Behavior.None with { Help = new View.Text(Wording.Write(culture, workspace.Walking ? "Picture.ReturnToCamera" : "Picture.Graph")) },
-            }).IfNone(() => ToneScope.Status(workspace.Picture, culture))) with { Width = Sizing.Fill, Height = Sizing.Content with { Limits = s_graph } };
+            }).IfNone(() => ToneScope.Status(workspace.Picture, culture))) with { Width = Sizing.Fill, Height = s_graph };
         Form<Workspace> toneFields = form with {
             Key = None,
             Arrangement = new Arrangement.List(),
@@ -155,7 +155,7 @@ internal static class GradePanel {
             Align = UnitPoint.Leading, Gap = Gap.Float, Width = Sizing.Fill,
         };
         View narrow = Column([identity, tone, effects], Sizing.Fill);
-        Sizing columnWidth = Sizing.Fill with { Limits = new(new StyleLength { Controls = 7f }, None) };
+        Sizing columnWidth = Sizing.Fill with { Min = new StyleLength { Controls = 7f } };
         View sideBySide = new View.Flex(PhysicalAxis.Horizontal, Column([tone], columnWidth), Column([effects], columnWidth)) { Gap = Gap.Group }.Grown();
         View wide = new View.Flex(PhysicalAxis.Vertical, identity, sideBySide) { Gap = Gap.Group }.Grown();
         View content = axis == PhysicalAxis.Vertical ? narrow : new View.Fitted(wide, narrow).Grown();

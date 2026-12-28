@@ -105,7 +105,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
         HashMap<Key, float> widths = Widths;
         Tracks tracks = new((Collection.Numbered ? Seq(Sizing.Content) : [])
             + shown.Map(held => widths.Find(held.Column.Key).Bind(static width => StyleLength.Validated(width).ToOption())
-                .Map<Sizing>(width => new Sizing.Fixed(width) { Limits = held.Column.Width.Limits }).IfNone(held.Column.Width))) {
+                .Map<Sizing>(width => new Sizing.Fixed(width) { Min = held.Column.Width.Min, Max = held.Column.Width.Max }).IfNone(held.Column.Width))) {
             Shared = Collection.Key.Map(s_sharedColumns.Under).IfNone(s_sharedColumns),
         };
         int footer = Rows.Keys.Count + 1;
@@ -218,8 +218,8 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
         => from sized in Sized.Filter(static sized => sized.Settable)
            let rest = column.Width.Definite(context.Theme)
            from width in Widths.Find(column.Key) || rest
-           let least = column.Width.Limits.Clamped(rest.Fold(context.Theme.Control, float.Min), context.Theme)
-           let most = column.Width.Limits.Clamped(float.Max(width, context.Width), context.Theme)
+           let least = column.Width.Clamped(rest.Fold(context.Theme.Control, float.Min), context.Theme)
+           let most = column.Width.Clamped(float.Max(width, context.Width), context.Theme)
            where least < most
            select (View)new ResizeHandle(sized, column.Key, width, (least, most)) {
                Name = Readout.Words.Write(context.Format.Culture, "Item.Resize", ("item", column.Name)),

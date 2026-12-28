@@ -66,7 +66,7 @@ internal static class StudioTools {
         Shown = static state => state.Finish.IsSome,
         Content = static (snapshot, words) => (from state in snapshot.Targets.Head
                                                from finish in state.Finish
-                                               select MaterialEditor.Of(MaterialGrouping.Subject, (field, lane) => state.Measured.Behind(finish.Design, field, lane))
+                                               select MaterialEditor.Of(MaterialGrouping.Subject, state.Measured.Behind)
                                                    .Under(StudioState.Designed).Content(snapshot, words)).IfNone([]),
     };
 
@@ -95,7 +95,7 @@ internal static class StudioPanel {
         Undocked = new(new Place.Floating(UnitPoint.Trailing, UnitPoint.Leading, UnitPoint.TopTrailing, UnitPoint.Start) { Region = Region.Active, Movable = true }) {
             Lines = s_sheet,
             Gap = Gap.Inset,
-            Width = new Sizing.Share(Fraction.Create(0.45f)) { Limits = new Limits(new StyleLength(240f), new StyleLength(300f)) },
+            Width = new Sizing.Share(Fraction.Create(0.45f)) { Min = new StyleLength(240f), Max = new StyleLength(300f) },
             MaxHeight = Fraction.Create(2f / 3f),
         },
         Collapsed = None,

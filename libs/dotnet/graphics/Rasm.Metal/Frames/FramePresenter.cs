@@ -153,9 +153,11 @@ public sealed class FramePresenter {
                ImagingReason.Unsupported, (picture.Texture.PixelFormat, picture.Texture.Usage))
            let tested = view.Filter(_ => pass.Depth is not MTLPixelFormat.Invalid)
            from depth in _pipelines.DepthTest(tested.Map(static held => held.DepthCompare).IfNone(MTLCompareFunction.Always), tested.Exists(static held => held.WritesDepth))
-           from pipeline in _pipelines.Presenting(new PresentKey(pass, placed.Vertex,
-               KernelRecord.Kernel(sections.IsEmpty ? ShaderFunction.ImagingPresentFragment : ShaderFunction.ImagingPresentSectionedFragment).Entry,
-               color.Map(static mapping => mapping.destination.alpha), picture.Blends))
+           let alpha = color.Map(static mapping => mapping.destination.alpha)
+           from pipeline in _pipelines.Drawing(new RenderKey(pass, placed.Vertex,
+               new ProgramKey(KernelRecord.Shaders, KernelRecord.Kernel(sections.IsEmpty ? ShaderFunction.ImagingPresentFragment : ShaderFunction.ImagingPresentSectionedFragment).Entry,
+                   alpha.ToSeq().Map(static stated => (InternalMetalTypes.present_constant_alpha, (uint)stated)).Strict()),
+               picture.Blends ? Some(alpha == Some(metal_pixel_alpha.straight) ? MTLBlendFactor.SourceAlpha : MTLBlendFactor.One) : None))
                .MapFail(error => fun(depth.Dispose)().Return(error))
            select new Drawing(placed.Vertices, [
                placed.Record, Record.Of(MTLRenderStages.Fragment, 0, uniforms),

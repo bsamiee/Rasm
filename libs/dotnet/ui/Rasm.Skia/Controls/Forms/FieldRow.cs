@@ -107,7 +107,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
 
     internal static Tracks Columns(BuildContext context, Option<Key> shared, Option<float> sized)
         => new(sized.Match(Some: static width => new Sizing.Fixed(new StyleLength(width)), None: () => Sizing.Content with {
-            Limits = new Limits(None, StyleLength.Validated(Rest(context)).ToOption().Filter(static width => width.Points > 0f)),
+            Max = StyleLength.Validated(Rest(context)).ToOption().Filter(static width => width.Points > 0f),
         }), Sizing.Fill) { Shared = shared };
 
     internal static float Rest(BuildContext context) => context.Width * (float)context.Theme.Theme.Metrics.Label;

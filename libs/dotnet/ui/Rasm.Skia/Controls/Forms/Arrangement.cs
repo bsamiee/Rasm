@@ -59,7 +59,7 @@ public closed record Arrangement {
         }
     }
 
-    public sealed record Sheets(SKMatrix Tilt, StyleLength Width, Factor Aspect, Limits Pitch) : Arrangement {
+    public sealed record Sheets(SKMatrix Tilt, StyleLength Width, Factor Aspect, Sizing Pitch) : Arrangement {
         public Fraction WidthShare { get; init; } = Fraction.MaxValue;
         public Option<StyleLength> Rise { get; init; }
         public Option<Side> Callout { get; init; }
