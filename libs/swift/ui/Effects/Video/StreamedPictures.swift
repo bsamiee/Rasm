@@ -39,7 +39,7 @@ extension EffectTextures {
     internal func streamed<each Key: Hashable & Sendable>(
         _ owner: Any.Type, for key: (repeat each Key), like picture: any MTLTexture, by clock: SimulationClock, in frame: EffectFrame, into graph: inout PassGraph,
         _ plan: (SimulationStep, any MTLTexture, Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan
-    ) throws(RenderingError) -> any MTLTexture {
+    ) throws(RenderingError) -> (picture: any MTLTexture, last: SimulationStep) {
         let (pictures, last, share) = try session.evolve(
             owner, for: key, over: [picture.width, picture.height], clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in
@@ -52,6 +52,6 @@ extension EffectTextures {
                 return pictures
             }, step: { pictures, step, graph throws(RenderingError) in _ = try graph.encode(plan(step, step.states(in: pictures.shown).after, pictures.stream)) })
         let (before, after) = last.states(in: pictures.shown)
-        return share > 0 ? after : before
+        return (share > 0 ? after : before, last)
     }
 }

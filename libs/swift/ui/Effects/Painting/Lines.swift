@@ -117,7 +117,7 @@ internal import simd
             let drawn = try textures.streamed(Self.self, for: (input.pixelFormat, layers.map(\.spacing)), like: input, by: subject.clock, in: frame, into: &graph) {
                 step, picture, stream throws(RenderingError) in try plan(step, into: picture, on: stream)
             }
-            return try ImagePresentation.copy(drawn, into: output)
+            return try ImagePresentation.copy(drawn.picture, into: output)
         }
     }
 }
