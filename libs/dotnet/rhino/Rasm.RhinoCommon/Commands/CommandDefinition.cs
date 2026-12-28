@@ -13,6 +13,7 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
 using Rhino.Commands;
