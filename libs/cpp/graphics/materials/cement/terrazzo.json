@@ -44,7 +44,7 @@
         "chips_6_8": { "source": "NTMA reference guide 2025, sieve table, numbers 6 to 8, the largest of a Venetian floor. Equal parts estimated", "sieves": [{ "opening": 0.0286, "passing": 1.0 }, { "opening": 0.0254, "passing": 0.67 }, { "opening": 0.0222, "passing": 0.33 }, { "opening": 0.0191 }] }
     },
     "material_particle_shape": {
-        "marble_chip": { "source": "Crushed marble. Breadth over length 0.63 to 0.72 in sawn sections", "base": "crushed", "facets": 0.36, "breakage": 0.88 },
+        "marble_chip": { "source": "Marble as thick and as long as other crushed stone. Its facets and corners are estimated", "base": "crushed", "facets": 0.36, "breakage": 0.88 },
         "broken_glass": { "source": "Estimated", "flatness": 0.5, "flatness_spread": 0.2, "elongation": 0.7, "elongation_spread": 0.2, "roundness": 0.08, "roundness_spread": 0.03, "facets": 0.34, "facets_spread": 0.22, "breakage": 0.72 },
         "shell_flake": { "source": "Estimated for crushed oyster shell", "flatness": 0.22, "flatness_spread": 0.1, "elongation": 0.7, "elongation_spread": 0.2, "roundness": 0.12, "roundness_spread": 0.05, "facets": 0.12, "facets_spread": 0.08, "breakage": 0.5 }
     },
@@ -203,8 +203,8 @@
         },
         "large_marble_mix": {
             "base": "black_resin_mix",
-            "source": "Slabs of black marble veined white, broken larger than number 8 and spread by hand. Size and share estimated",
-            "chips": { "packing": { "grading": { "sieves": [{ "opening": 0.06, "passing": 1.0 }, { "opening": 0.036, "passing": 0.3 }, { "opening": 0.02 }] }, "volume": 0.14 }, "parts": [{ "name": "marquina", "kind": "marquina", "share": 1.0 }] }
+            "source": "Slabs of black marble veined white, broken to between NTMA number 8 and twice that and spread by hand. Size designed, share as the black resin floor",
+            "chips": { "packing": { "grading": { "sieves": [{ "opening": 0.057, "passing": 1.0 }, { "opening": 0.0286 }] } }, "parts": [{ "name": "marquina", "kind": "marquina", "share": 1.0 }] }
         },
         "glass_mix": {
             "source": "Recycled glass and shell in white epoxy, numbers 0 to 2. Share and colors estimated",

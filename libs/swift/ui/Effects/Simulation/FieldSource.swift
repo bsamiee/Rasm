@@ -35,7 +35,7 @@ internal struct FieldReading: PictureSource {
         kind = Kind(source: ObjectIdentifier(Source.self), reading: ConcurrencyExtras.AnyHashableSendable(reading))
         self.cells = cells
         subject = ConcurrencyExtras.AnyHashableSendable(Subject(source: source, reading: reading))
-        solve = { textures, frame, graph throws(RenderingError) in try source.field(reading, of: textures, in: frame, into: &graph) }
+        solve = { textures, frame, graph throws(RenderingError) in try source.looped(reading, of: textures, in: frame, into: &graph) }
     }
 
     var isMoving: Bool { drivers.contains(.clock) }

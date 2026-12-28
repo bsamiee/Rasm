@@ -1,6 +1,5 @@
 internal import CoreGraphics
 internal import EffectsLayout
-internal import Imaging
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
@@ -12,7 +11,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Reaction: RenderedEffect, FieldSource {
+@MemberwiseInit(.public) public struct Reaction: SurfaceEffect, ComputeEffect, FieldSource {
     public enum Reading: Hashable, Sendable {
         case amount
         case second
@@ -76,31 +75,21 @@ public import SwiftUI
 
     // --- [DRAWING]
 
-    public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] {
-        [
-            .surface(.overlay, configuration: .init(drawableAccess: .shaderReadWrite)) { textures, frame, graph throws(RenderingError) in
-                let inks = inks(in: frame.context).map { ink in EffectDraw.stored(ink, in: frame.context, for: textures.destination.pixelFormat) * Float(opacity.unit) }
-                let grown = try grown(from: textures, in: frame, into: &graph)
-                try graph.encode(Self.painted(pigment(of: grown, in: inks), into: textures.destination))
-            }
-        ]
-    }
-
-    public func draw(in _: EffectFrame) -> EffectDraw { .unchanged }
+    public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] { [.drawn(by: self)] }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let space = frame.context.destination.stored(in: source.pixelFormat).linear
+        let space = frame.context.working(for: textures.destination)
+        let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: space.displayEncoding, of: frame, into: &graph).picture }
         let inks = inks(in: frame.context).map { ink in
             let light = EffectContext.convertLinearDisplayP3(ink, to: space)
             return light * SIMD4(light.w, light.w, light.w, 1) * Float(opacity.unit)
         }
-        let grown = try grown(from: textures, in: frame, into: &graph)
-        let layer = try graph.effectTexture(like: source, format: .rgba16Float, label: "Effects.Reaction.Ink")
-        let painted = try Self.painted(pigment(of: grown, in: inks), into: layer)
-        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in try painted + [.plan(ImageComposite.plan([.init(picture: layer)], over: input, into: output))]
-        }
+        let ink = pigment(of: try grown(from: textures, in: frame, into: &graph), in: inks)
+        let behind = light.map { light in Field.picture(.texture(light), sampling: .nearest).combined(.product, with: ink.inverted, lanes: (.each, .w)) }
+        let picture = try graph.effectTexture(like: textures.destination, format: .rgba16Float, label: "Effects.Reaction")
+        let shown = behind.map { behind in ink.combined(.sum, with: behind) } ?? ink
+        try graph.encode(Pass.fields([FieldTarget(shown, into: picture)], over: FieldBox(SIMD2(Float(picture.width), Float(picture.height)))).passes)
+        try textures.present(picture, as: metal_pixel_encoding(encoding: space.displayEncoding, alpha: .premultiplied), in: frame, into: &graph)
     }
 
     private func inks(in context: EffectContext) -> [SIMD4<Float>] { [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.canvas)] }
@@ -114,10 +103,6 @@ public import SwiftUI
         let ground = grown.grid.field(of: grown.states, share: grown.share, lanes: 1..<2, unit: parameter_unit_one, scale: scale, offset: offset).combined(.least, with: .value(1))
         let dye = grown.grid.field(of: grown.states, share: grown.share, lanes: 0..<1, unit: parameter_unit_one, scale: 4).combined(.least, with: .value(1))
         return ground.combined(.product, with: .value(inks[1])).combined(.over, with: .value(inks[0]), within: dye)
-    }
-
-    private static func painted(_ pigment: Field, into layer: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try Pass.fields([FieldTarget(pigment, into: layer)], over: FieldBox(SIMD2(Float(layer.width), Float(layer.height)))).passes
     }
 
     // --- [STEPS]

@@ -20,6 +20,7 @@ public import VectorLayout
         public var positions: (any MTLTexture)? = nil
         public var charts: (any MTLTexture)? = nil
         public var slots: (any MTLTexture)? = nil
+        public var continuations: [imaging_continuation] = []
         public var across: metal_wrap_mode_code = .clamp
         public var down: metal_wrap_mode_code = .clamp
         public var overlap: Float = 0
@@ -28,12 +29,13 @@ public import VectorLayout
         public var padding: Int = 0
         public var slot: UInt32 = 0
 
-        @unsafe func record(in library: MaterialLibrary) throws(RenderingError) -> material_domain {
+        @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_domain {
             var domain = unsafe material_domain()
             unsafe domain.placement = placement
             unsafe domain.positions = try positions.map(library.opaque)
             unsafe domain.charts = try charts.map(library.opaque)
             unsafe domain.slots = try slots.map(library.opaque)
+            unsafe (domain.continuations, domain.continuation_count) = (UnsafePointer(arena.list(continuations)), continuations.count)
             unsafe (domain.width, domain.height, domain.across, domain.down) = (UInt32(clamping: width), UInt32(clamping: height), across, down)
             unsafe (domain.overlap, domain.feather, domain.stretch) = (overlap, feather, stretch)
             unsafe (domain.padding, domain.slot) = (UInt32(clamping: padding), slot)

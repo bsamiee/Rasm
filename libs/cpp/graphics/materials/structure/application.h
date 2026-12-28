@@ -328,7 +328,10 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
         };
         const auto painted = [&](const Application_cover below, const Application_patch patch) __attribute__((always_inline)) -> Application_cover {
             const Surface_location local = patch.path.location();
-            const auto streaked = [&](const float spacing, const uint field) { return rough(local, float3(circling ? spacing : size.x, spacing, spacing), brownian, branch(patch.key, field)); };
+            const auto streaked = [&](const float spacing, const uint field) {
+                const float wave = spacing / patch_distance;
+                return rough(local, float3(circling ? wave : size.x, wave, wave), brownian, branch(patch.key, field));
+            };
             const auto frayed = [&] { return patch.edge + rough(local, 5.7F * fade, brownian, branch(patch.key, 1U)) * (fade / farthest_deviation); };
             const Dual<2> inside = shape_coverage(fade > 0.0F && metal::abs(patch.edge.value) < border ? -frayed() : -patch.edge, fade);
             const Application_lane run = run_at(patch);

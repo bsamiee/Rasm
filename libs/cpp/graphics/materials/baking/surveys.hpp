@@ -64,6 +64,7 @@ struct Relief_forming {
     id<MTLTexture> _Nullable matter;
     id<MTLTexture> _Nullable bed;
     id<MTLTexture> _Nullable grains;
+    id<MTLTexture> _Nullable stance;
 };
 
 // --- [REQUESTS]

@@ -23,6 +23,6 @@ add_custom_command(
     VERBATIM
 )
 add_executable(rasm-stage-limits-tests stages_test.cpp "${cases}")
-target_sources(rasm-stage-limits-tests PRIVATE FILE_SET HEADERS BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/tests/libs/cpp" FILES stages.hpp ../answers.hpp)
+target_sources(rasm-stage-limits-tests PRIVATE FILE_SET HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}/tests/libs/cpp" FILES stages.hpp ../answers.hpp)
 target_link_libraries(rasm-stage-limits-tests PRIVATE rasm-materials-processor)
 discover_cases(rasm-stage-limits-tests TIMEOUT 1200)

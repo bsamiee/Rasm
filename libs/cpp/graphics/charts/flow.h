@@ -45,7 +45,7 @@ typedef struct SUBJECT(form) chart_flow {
     packed_float2 step MEANING("Texels of the field from one pixel of the page to the next");
     packed_float2 axes
         MEANING("Way right on the page for a vector of 1 in x, and down for one of 1 in y. Only their sides and their proportion count, so wind stated northward takes a second one below 0");
-    float reference PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Length of a strong vector. Weaker ones give way to it where two texels meet");
+    float reference PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Length of a strong vector. Weaker ones give way to it where two texels meet");
     float length PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Way a streak runs to each side") USUAL(4.0F, 64.0F);
     float grain PARAMETER(parameter_unit_pixel, 0.5F, INFINITY, "Width of a streak") USUAL(1.0F, 4.0F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Difference between dark and light streaks") USUAL(0.5F, 3.0F);

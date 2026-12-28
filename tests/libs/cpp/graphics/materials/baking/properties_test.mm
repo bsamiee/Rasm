@@ -45,7 +45,7 @@ constexpr Region first_square{.texel = 0x1p-9F, .width = 32U, .height = 32U};
 constexpr Region first_tile{.texel = 0x1p-9F, .width = 32U, .height = 32U, .overlap = 0x1p-6F, .tiles = true};
 
 constexpr Relief_erosion rates{
-    .storm = {.drift = {0.0F, 1.0F}, .rain = 0.02F, .film = 0.1F, .fall = 0.002F, .storms = 4.0F},
+    .storm = {.rain = 0.02F, .film = 0.1F, .fall = 0.002F, .storms = 4.0F},
     .ground = {.travel = 0x1p-5F, .soaking = 1.0F, .repose = 0.6F, .strength = 1.5F, .capacity = 0.1F, .abrasion = 10.0F, .settling = 40.0F}
 };
 

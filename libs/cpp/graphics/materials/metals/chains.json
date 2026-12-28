@@ -55,7 +55,6 @@
         },
         "planished_finish": {
             "synonyms": ["smoothed hammer finish"],
-            "source": "Flats of a raised copper bowl, V&A O107900",
             "width": 0.1,
             "stages": [
                 { "stage": "material_metal_finish", "base": "planish", "name": "hammer" },

@@ -69,7 +69,7 @@ public enum EffectPass: Sendable {
 
 extension EffectPass {
     internal static func drawn(by effect: some ComputeEffect) -> Self {
-        .surface(.overlay, configuration: .init(drawableAccess: .shaderReadWrite)) { textures, frame, graph throws(RenderingError) in try effect.encode(textures, in: frame, into: &graph) }
+        .surface(.overlay, configuration: .init(drawableAccess: .shaderReadWrite)) { textures, frame, graph throws(RenderingError) in try graph.encode(effect, textures, in: frame) }
     }
 }
 
@@ -322,7 +322,7 @@ extension PassGraph {
     public mutating func encode(_ stated: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
         let effect = stated.settled(in: frame.context)
         switch (effect.isEnabled(context: frame.context, budget: frame.budget), textures.source) {
-        case (true, _): try effect.encode(textures, in: frame, into: &self)
+        case (true, _): try looped(effect, textures, in: frame)
         case (false, let source?): try transferEffect(source, into: textures.destination, context: frame.context)
         case (false, nil): try renderPass(descriptor: .color(textures.destination, load: .clear), label: "Effects.Clear") { _ in }
         }

@@ -8,7 +8,7 @@
 #include <functional>
 #include <ranges>
 
-#include "stage.hpp"
+#include "metal/operation.hpp"
 
 extern "C" {
 #include "graphics/imaging/relief/measurement.h"
@@ -24,7 +24,7 @@ TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside a
     constexpr double pitch = 0.01;
     constexpr double radius = 0.093;
     const auto [across, level] = GENERATE(table<double, float>({{0.01, 0.5F}, {0.005, 0.8F}}));
-    const Relief_stage stage{width, height};
+    const test::metal::Operation_stage stage{width, height};
     const auto from = [&](std::uint32_t x, std::uint32_t y) {
         return std::array{std::remainder(x + 0.5 - 4.3, static_cast<double>(width)) * across, std::remainder(y + 0.5 - 38.1, static_cast<double>(height)) * pitch};
     };
@@ -62,7 +62,7 @@ TEST_CASE("The border of a chart is no edge, and an edge in the next chart is no
     constexpr std::array borders{8U, 12U};
     constexpr std::array edges{3.0, 18.0};
     const bool upright = GENERATE(false, true);
-    const Relief_stage stage{upright ? 3U : 24U, upright ? 24U : 3U};
+    const test::metal::Operation_stage stage{upright ? 3U : 24U, upright ? 24U : 3U};
     const auto along = [&](std::uint32_t x, std::uint32_t y) { return upright ? y : x; };
     const auto drawn = stage.plane([&](std::uint32_t x, std::uint32_t y) {
         const auto place = along(x, y);

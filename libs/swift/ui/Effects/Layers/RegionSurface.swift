@@ -78,7 +78,7 @@ public struct RegionSurface: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGRect {
-    fileprivate func strips(around hole: Self) -> [CGRect?] {
+    fileprivate func strips(around hole: Self) -> [CGRect] {
         [
             Self(x: minX, y: minY, width: width, height: hole.minY - minY), Self(x: minX, y: hole.maxY, width: width, height: maxY - hole.maxY),
             Self(x: minX, y: hole.minY, width: hole.minX - minX, height: hole.height), Self(x: hole.maxX, y: hole.minY, width: maxX - hole.maxX, height: hole.height)

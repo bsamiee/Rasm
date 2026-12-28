@@ -350,8 +350,7 @@ TEST_CASE("Colored glass tints what lies within its own extent, by its frame or 
             stack,
             {.role = imaging_layers_role_picture, .object = finished},
             {{imaging_layers_role_laid, stage.plane({2U, 1U}, flat(glow))}, {imaging_layers_role_laid + 1U, stage.plane({2U, 1U}, flat(dye))}});
-        std::array<std::array<float, 4>, 4> drawn{};
-        [finished getBytes:drawn.data() bytesPerRow:sizeof(drawn) fromRegion:MTLRegionMake2D(0U, 0U, drawn.size(), 1U) mipmapLevel:0U];
+        const auto drawn = stage.texels(finished);
         std::ranges::for_each(std::views::indices(drawn.size()), [&](std::size_t x) {
             CAPTURE(x);
             CHECK_THAT(drawn[x], Catch::Matchers::RangeEquals((x >= 2U) == placed ? tinted : beneath, test::Tolerance{1e-6}));

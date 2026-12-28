@@ -14,6 +14,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "following.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
@@ -1122,10 +1123,13 @@ struct Writer {
                 return limited && !is_blank(from) ? numbering.get().field(from, stated) : std::expected<std::uint32_t, Refusal>{0U};
             };
             const auto picture = [&](const Picture& slot) {
-                const auto& text = made.texts.emplace_back(slot.path);
-                put(made.at(own), field_picture_slot{.texture = slot.texture, .path = text.c_str(), .content = slot.content, .slot = 0U});
-                made.pictures.push_back({.place = spot, .at = own});
-                return accepted();
+                const auto bind = [&] {
+                    const auto& text = made.texts.emplace_back(slot.path);
+                    put(made.at(own), field_picture_slot{.texture = slot.texture, .path = text.c_str(), .content = slot.content, .slot = 0U});
+                    made.pictures.push_back({.place = spot, .at = own});
+                    return accepted();
+                };
+                return !slot.path.empty() || slot.texture != nullptr || reads_picture(definition.name, made.at(at)) ? bind() : accepted();
             };
             const auto guide = [&](const Guide& slot) {
                 return field(slot.source, joined(spot, "field")).and_then([&](std::uint32_t number) {

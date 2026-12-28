@@ -62,7 +62,7 @@ typedef struct SUBJECT(tone) Film_printing {
     float timing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the exposure and color error of a gray card that the printer lights correct");
     float tracking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the drift from gray between shadows and highlights that the printer or scanner corrects");
     float grade PARAMETER(parameter_unit_one, 0.2F, 5.0F, "Contrast of the paper against its published grade, about the exposure that prints a middle gray") USUAL(0.6F, 2.8F);
-    float enlargement PARAMETER(parameter_unit_one, 0.1F, 100.0F, "Size of the print over the film it is made from, by which the frame of the print is larger") USUAL(1.0F, 20.0F);
+    float enlargement PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Size of the print over the film it is made from, by which the frame of the print is larger") USUAL(1.0F, 20.0F);
 } Film_printing;
 
 typedef struct SUBJECT(light) Film_projection {

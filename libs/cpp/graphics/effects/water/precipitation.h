@@ -49,7 +49,7 @@ typedef struct SUBJECT(form) effect_precipitation_streak {
     float tail_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of a streak where the exposure begins over that where it ends");
     float tail_opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Cover where the exposure begins");
     float head_opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Cover where it ends");
-    float falloff PARAMETER(parameter_unit_one, 0.01F, 16.0F, "Power by which cover grows from one to the other");
+    float falloff PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Power by which cover grows from one to the other") USUAL(0.01F, 16.0F);
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius over which the rim fades");
 } effect_precipitation_streak;
 
@@ -64,11 +64,11 @@ typedef struct SUBJECT(motion) effect_precipitation {
     float ringing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the light of a drop swings as its shape rings, which beads a streak under a lamp") USUAL(0.0F, 0.6F);
     packed_float3 tint TINT("Factor on the light it sends on");
     float light PARAMETER(parameter_unit_stop, -16.0F, 16.0F, "Light it sends on over what reaches it") USUAL(-1.0F, 3.0F);
-    float nearest PARAMETER(parameter_unit_meter, 0.05F, 10000.0F, "Distance of the first drops") USUAL(0.5F, 5.0F);
+    float nearest PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance of the first drops") USUAL(0.5F, 5.0F);
     float farthest PARAMETER(parameter_unit_meter, 0.05F, 10000.0F, "Distance past which drops are a veil and none is drawn by itself") USUAL(20.0F, 200.0F);
-    float shutter PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time the picture is exposed, over which a drop is drawn as a streak") USUAL(0.001F, 0.04F);
+    float shutter PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time the picture is exposed, over which a drop is drawn as a streak") USUAL(0.001F, 0.04F);
     float aperture PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the opening of the lens, which spreads drops away from the focus into discs. 0 for a pinhole") USUAL(0.0F, 0.05F);
-    float focus PARAMETER(parameter_unit_meter, 0.05F, INFINITY, "Distance the lens is focused at") USUAL(1.0F, 100.0F);
+    float focus PARAMETER(parameter_unit_meter, 0x1p-126F, INFINITY, "Distance the lens is focused at") USUAL(1.0F, 100.0F);
     uint32_t sheets PARAMETER(parameter_unit_one, 1, effect_precipitation_most_sheets, "Sheets that hold the drops of each doubling of the distance") USUAL(2, 4);
 } effect_precipitation;
 

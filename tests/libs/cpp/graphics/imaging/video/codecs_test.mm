@@ -64,13 +64,9 @@ auto decoder() -> Operation_stage {
 auto play(const Operation_stage& stage, const imaging_codec& clip, std::initializer_list<Supplied> given) -> void { stage.run(imaging_codec_plan, clip, std::span<const Supplied>{}, given); }
 
 auto played(const Operation_stage& stage, const imaging_codec& clip, std::initializer_list<Supplied> given) -> std::vector<std::array<float, 4>> {
-    MTLTextureDescriptor* const kept = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:side height:side mipmapped:NO];
-    kept.storageMode = MTLStorageModeShared;
-    const id<MTLTexture> shown = [stage.device newTextureWithDescriptor:kept];
+    const auto shown = stage.target(MTLPixelFormatRGBA16Float);
     stage.run(imaging_codec_plan, clip, {.role = imaging_codec_role_shown, .object = shown}, given);
-    std::vector<std::array<_Float16, 4>> texels(std::size_t{side} * side);
-    [shown getBytes:texels.data() bytesPerRow:side * sizeof(texels.front()) fromRegion:MTLRegionMake2D(0U, 0U, side, side) mipmapLevel:0U];
-    return texels | std::views::transform([](const std::array<_Float16, 4>& texel) static {
+    return stage.texels<std::array<_Float16, 4>>(shown) | std::views::transform([](const std::array<_Float16, 4>& texel) static {
         return std::array{static_cast<float>(texel[0]), static_cast<float>(texel[1]), static_cast<float>(texel[2]), static_cast<float>(texel[3])};
     }) | std::ranges::to<std::vector>();
 }

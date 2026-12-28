@@ -310,7 +310,12 @@
             ]
         },
         "board_formed_concrete_wall": { "synonyms": ["board-marked concrete", "beton brut", "shuttered concrete"], "source": "studies/evidence/masonry/cement.md, Skin at the form", "width": 1.8, "stages": [{ "chain": "sawn_board_form" }, { "stage": "material_concrete", "base": "board_marked" }] },
-        "torn_board_formed_concrete_wall": { "synonyms": ["damaged board-formed concrete"], "source": "studies/evidence/masonry/cement.md, The damaged board wall", "width": 2.5, "stages": [{ "chain": "worn_board_form" }, { "stage": "material_concrete", "base": "torn_board_marked" }] },
+        "torn_board_formed_concrete_wall": {
+            "synonyms": ["damaged board-formed concrete"],
+            "source": "studies/evidence/masonry/cement.md, Skin at the form: boards past the 3 pours they serve at most",
+            "width": 2.0,
+            "stages": [{ "chain": "worn_board_form" }, { "stage": "material_concrete", "base": "torn_board_marked" }]
+        },
         "charred_log_formed_concrete_wall": {
             "synonyms": ["burnt formwork", "tamped concrete"],
             "source": "Concrete tamped by hand in layers of 0.5 m against trunks burnt out of it, as published for the Bruder Klaus chapel. Its paste is open at the foot of a layer, torn between two trunks, and blackest beside the tear. Every other number is an estimate",
@@ -386,7 +391,7 @@
         },
         "weathered_board_formed_wall": {
             "synonyms": ["repaired board-formed concrete", "pointed foot of a concrete wall"],
-            "source": "studies/evidence/masonry/cement.md, The damaged board wall: a foot of 700 mm pointed by hand, a top ground back, joints that leaked and some of the torn places patched. Heights and shares of the work are choices",
+            "source": "The same boards, their wall mended: a foot of half a meter pointed by hand from the ground, a top ground back as far as an arm reaches down, joints that leaked and some of the torn places patched. Heights and shares of the work are designed",
             "width": 2.4,
             "fields": {
                 "down": { "stage": "field_ramp", "start": [0.0, 0.0, 0.0], "end": [0.0, 1.0, 0.0] },
@@ -419,8 +424,8 @@
                         "share": {
                             "field": "down",
                             "knots": [
-                                [1.66, 0.0],
-                                [1.74, 1.0]
+                                [1.86, 0.0],
+                                [1.94, 1.0]
                             ],
                             "blend": "linear"
                         },
@@ -436,8 +441,8 @@
                     "load": {
                         "field": "down",
                         "knots": [
-                            [0.4, 1.0],
-                            [0.5, 0.0]
+                            [0.55, 1.0],
+                            [0.65, 0.0]
                         ],
                         "blend": "linear"
                     }

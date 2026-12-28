@@ -12,7 +12,7 @@
 #include <span>
 #include <vector>
 
-#include "stage.hpp"
+#include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
@@ -61,7 +61,7 @@ TEST_CASE("Values go on past a chart as its surface does, in this tile or the ne
     constexpr packed_float2 corner{16.0F, 8.0F};
     const bool leaves = GENERATE(false, true);
     const packed_float2 beyond{leaves ? corner.x - 32.0F : corner.x, corner.y};
-    const Relief_stage stage{width, height};
+    const test::metal::Operation_stage stage{width, height};
 
     // --- [PLANES]
 

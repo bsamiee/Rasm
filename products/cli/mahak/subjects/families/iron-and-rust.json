@@ -19,9 +19,9 @@
             { "stage": "material_grain_structure", "base": "regular_spangle" }
         ],
         "weathered": [
-            { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "drift": [0.18, 1.0] } }, "run": 0.0 },
+            { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "up": [-0.18, -1.0, 0.0] } }, "run": 0.0 },
             { "stage": "material_corrosion", "base": "pitted_rust", "age": 2, "system": { "attack": { "preference": { "pit": 4.0, "runoff": 3.0, "moisture": 2.0, "reach": 0.025 }, "sites": { "delay": 18 } } } },
-            { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "drift": [0.18, 1.0] } }, "run": 0.23 },
+            { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "up": [-0.18, -1.0, 0.0] } }, "run": 0.23 },
             { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }
         ]
     },

@@ -26,7 +26,8 @@ enum { kuwahara_reach = 64, imaging_kuwahara_pairs = 64 };
 typedef struct SUBJECT(pattern) imaging_kuwahara {
     float radius PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance from the middle of a brush to its rim") USUAL(0.002F, 0.03F);
     float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that radius where the picture of radii is black");
-    float sharpness PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Power by which the calmest side of the brush outweighs the others. High values cut the picture into flat patches") USUAL(1.0F, 16.0F);
+    float sharpness PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Power by which the calmest side of the brush outweighs the others. High values cut the picture into flat patches")
+        USUAL(1.0F, 16.0F);
     float eccentricity PARAMETER(parameter_unit_one, -0.9F, 4.0F, "How far a brush stretches along the form. 0 keeps it round and reads no form, below 0 it lies across") USUAL(0.0F, 1.0F);
     float uniformity PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance over which the direction of form is averaged") USUAL(0.0F, 0.01F);
     float hold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture kept where it changes most");

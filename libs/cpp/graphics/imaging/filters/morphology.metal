@@ -16,7 +16,7 @@ struct Swept_line {
     float reach;
     int radius;
 
-    Swept_line(const Extremum settings, const uint2 size)
+    Swept_line(const imaging_extremum_line settings, const uint2 size)
         : extent(int2(size)),
           axis(settings.down == 0 ? int2(1, 0) : int2(metal::clamp(settings.across, -1, 1) * metal::clamp(settings.down, -1, 1), 1)),
           sign(metal::sign(settings.radius)),
@@ -34,8 +34,9 @@ struct Swept_line {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void imaging_extremum_runs(
-    metal::texture2d_array<float, metal::access::write> runs [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Extremum& parameters [[buffer(0)]]) {
+[[kernel]] void imaging_extremum_runs(metal::texture2d_array<float, metal::access::write> runs [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    constant imaging_extremum_line& parameters [[buffer(0)]]) {
     const uint3 position = grid_index();
     const Swept_line line(parameters, texture_extent(runs));
     const int length = line.along(line.extent);
@@ -57,7 +58,7 @@ struct Swept_line {
 [[host_name("imaging_extremum")]] [[kernel]] void extremum(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d_array<float, metal::access::read> runs [[texture(2)]],
-    constant Extremum& parameters [[buffer(0)]]) {
+    constant imaging_extremum_line& parameters [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const Swept_line line(parameters, texture_extent(runs));
     const int2 position = int2(pixel) + line.centered(texture_extent(output));

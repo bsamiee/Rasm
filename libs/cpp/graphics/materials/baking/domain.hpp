@@ -105,6 +105,9 @@ struct Domain {
     Relief_domain relief{.texel_size = bounds.placement.texel, .across = bounds.across, .down = bounds.down};
     Texels extent{.x = bounds.width, .y = bounds.height};
     MTLSize raster{MTLSizeMake(bounds.width, bounds.height, 1U)};
+    id<MTLBuffer> _Nullable continuations{};
+
+    auto hold(scheduling::Storing& storing) -> void;
 
     auto covers_all() const -> bool { return bounds.positions == nullptr && bounds.slots == nullptr; }
 

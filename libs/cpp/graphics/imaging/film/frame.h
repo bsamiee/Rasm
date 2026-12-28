@@ -11,7 +11,7 @@
 typedef enum __attribute__((enum_extensibility(closed))) film_stage_code : uint32_t { film_stage_code_camera, film_stage_code_print } film_stage_code;
 
 typedef struct SUBJECT(form) Film_gauge {
-    packed_float2 picture PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0e+5F, "Width and height of the picture on the film") LANES("width", "height");
+    packed_float2 picture PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Width and height of the picture on the film") LANES("width", "height") USUAL(1000.0F, 3.0e+5F);
     float pitch PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0e+5F, "Travel of the film from one picture to the next");
     float travel PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction in the picture in which the next frame lies, 0 below it and a quarter turn beside it");
     float rate PARAMETER(parameter_unit_hertz, -1000.0F, 1000.0F, "Frames shown each second, below 0 for film that runs backward") USUAL(12.0F, 60.0F);
@@ -39,7 +39,7 @@ typedef struct SUBJECT(form) Film_frame {
     film_stage_code stage MEANING("Film the frame lies on, the one in the camera or its print");
     int32_t index MEANING("Number of the frame on the strip, which runs on both ways from 0");
     uint32_t reel MEANING("Strip the frame belongs to. Another number gives other marks, grain and motion");
-    float pixel PARAMETER(parameter_unit_micrometer, 0.05F, 500.0F, "Width of a pixel on the film") USUAL(1.0F, 25.0F);
+    float pixel PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Width of a pixel on the film") USUAL(1.0F, 25.0F);
     metal_grid_origin origin MEANING("Pixel of the frame at the first pixel of the picture");
     imaging_film_motion motion SUPPLIED("How the film lies under these pixels where a gate has moved it, 0 for film that lies straight");
 

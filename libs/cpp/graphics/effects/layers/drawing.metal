@@ -9,8 +9,8 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+#include "indicators.h"
 #include "ink.h"
-#include "interface.h"
 #include "tube.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

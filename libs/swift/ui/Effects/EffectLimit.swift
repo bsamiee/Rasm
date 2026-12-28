@@ -102,8 +102,8 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
             limited.destination = try overlaps ? graph.effectTexture(like: textures.destination, label: "Effects.Limited.Destination") : textures.destination
             let isLimiting = base.appliesLimit && !(limit.keepsReach && base is any RenderedEffect)
             try isLimiting
-                ? base.encode(limited, in: frame, into: &graph)
-                : limited.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in try base.encode(textures, in: frame, into: &graph) }
+                ? graph.looped(base, limited, in: frame)
+                : limited.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in try graph.looped(base, textures, in: frame) }
             return limited.destination
         }
         let result = try limit.mix.value == 0 ? source : rendered()

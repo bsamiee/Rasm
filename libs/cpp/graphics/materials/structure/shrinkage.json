@@ -61,13 +61,11 @@
             "base": "gesso",
             "pattern": { "network": { "walls": { "amplitude": 0.0175 }, "seed": 15 } },
             "depth": 0.00038,
-            "spacing": 1.05,
-            "loss": 0.002,
+            "loss": 0.02,
             "drying": 0.0,
             "curl": 1.0,
             "loosened": 50.0,
-            "source": "studies/evidence/masonry/coats.md 5: oil paint and ground 0.38 mm thick, 0.2% apart in shrinkage, rising 0.51 to 0.68 mm at a crack over 20 mm",
-            "closest": 100.0
+            "source": "Oil paint and ground 0.38 mm thick (Getty, Conserving Canvas, 40). Cracks lie 1.8 to 2.5 mm apart along a line and open 0.06 to 0.11 mm on a canvas of 1638 (Cleveland Museum of Art 1948.137, CC0), 1.4 to 2.5 mm and 0.03 to 0.05 mm on one of about 1890 (1941.14, CC0)"
         },
         "alligatored_paint": {
             "base": "aged_paint",

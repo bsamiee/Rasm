@@ -323,7 +323,7 @@ auto performed(const vector_picture& picture, scheduling_commands* _Nullable com
 
 }
 
-// --- [BOUNDARY] ------------------------------------------------------------------------
+// --- [INTERFACE]
 
 auto vector_picture_create(graphics_session* session, const vector_drawing* drawing, vector_picture* _Nullable* _Nonnull picture, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return reported(error, [&] {

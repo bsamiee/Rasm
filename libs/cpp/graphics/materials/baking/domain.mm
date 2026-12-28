@@ -153,6 +153,11 @@ auto parts_of(const Window& window, Texels side) -> std::vector<Window> {
 
 // --- [DOMAIN]
 
+auto Domain::hold(scheduling::Storing& storing) -> void {
+    const auto rows = data::outcomes::borrowed(std::exchange(bounds.continuations, nullptr), bounds.continuation_count);
+    continuations = rows.empty() ? continuations : storing.copy(rows);
+}
+
 auto Domain::at_pitch(float pitch) const -> Domain {
     const auto whole = size();
     const auto texels = [=](float length) { return std::max(1U, static_cast<std::uint32_t>(std::ceil(length / pitch - 1.0e-3F))); };

@@ -122,13 +122,7 @@ TEST_CASE("A stroke follows what identities of any format, creases and silhouett
     CAPTURE(kind, parting, alignment);
     const Operation_stage stage{width, 1U};
     const auto numbered = [&](MTLPixelFormat format) {
-        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:1U mipmapped:NO];
-        descriptor.storageMode = MTLStorageModeShared;
-        const id<MTLTexture> made = [stage.device newTextureWithDescriptor:descriptor];
-        const auto numbers =
-            std::views::indices(width) | std::views::transform([&](std::uint32_t x) { return static_cast<std::int32_t>((x < parting ? before : after)[0]); }) | std::ranges::to<std::vector>();
-        [made replaceRegion:MTLRegionMake2D(0U, 0U, width, 1U) mipmapLevel:0U withBytes:numbers.data() bytesPerRow:width * sizeof(std::int32_t)];
-        return made;
+        return stage.filled(stage.size, format, [&](std::uint32_t x, std::uint32_t) { return static_cast<std::int32_t>((x < parting ? before : after)[0]); });
     };
     const auto pictured = [&] { return stage.plane([&](std::uint32_t x, std::uint32_t) { return x < parting ? before : after; }); };
     const id<MTLTexture> guide = kind == imaging_contour_kind_unsigned ? numbered(MTLPixelFormatR32Uint) : kind == imaging_contour_kind_signed ? numbered(MTLPixelFormatR32Sint) : pictured();

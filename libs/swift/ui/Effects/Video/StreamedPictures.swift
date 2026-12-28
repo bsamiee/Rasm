@@ -30,8 +30,8 @@ extension EffectTextures {
     }
 
     internal func streamed<each Key: Hashable & Sendable>(
-        _ owner: Any.Type, for key: (repeat each Key), like picture: any MTLTexture, by clock: SimulationClock, showing role: imaging_codec_role? = nil, in frame: EffectFrame,
-        into graph: inout PassGraph, _ plan: (SimulationStep, any MTLTexture, Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan
+        _ owner: Any.Type, for key: (repeat each Key), like picture: any MTLTexture, by clock: SimulationClock, showing role: imaging_codec_role? = nil, reading fields: [Field] = [],
+        in frame: EffectFrame, into graph: inout PassGraph, _ plan: (SimulationStep, any MTLTexture, Pass.Plan.Stream, [any MTLTexture]) throws(RenderingError) -> Pass.Plan
     ) throws(RenderingError) -> (picture: any MTLTexture, last: SimulationStep) {
         let (pictures, last, share) = try session.evolve(
             owner, for: key, over: [picture.width, picture.height], clock: clock, to: frame.context.time, retakes: true, into: &graph,
@@ -40,10 +40,15 @@ extension EffectTextures {
                 let made = try (0..<(role == nil ? 2 : 0)).map { _ throws(RenderingError) in
                     try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Streamed")
                 }
-                try stream.allocate(plan(.first, made.first ?? picture, stream), on: allocator.device, reusing: allocator.earlier)
+                try stream.allocate(plan(.first, made.first ?? picture, stream, []), on: allocator.device, reusing: allocator.earlier)
                 allocator.track(stream.allocations)
                 return (stream: stream, shown: role.map { role in (0..<2).compactMap { step in stream.states(of: role, at: step).current?.texture } } ?? made)
-            }, step: { pictures, step, graph throws(RenderingError) in _ = try graph.encode(plan(step, step.states(in: pictures.shown).after, pictures.stream)) })
+            },
+            step: { pictures, step, graph throws(RenderingError) in
+                let moment = frame.at(frame.context.looped(step.time))
+                let read = try fields.map { field throws(RenderingError) in try graph.picture(of: field, over: self, format: .rgba16Float, in: moment) }
+                _ = try graph.encode(plan(step, step.states(in: pictures.shown).after, pictures.stream, read))
+            })
         let (before, after) = last.states(in: pictures.shown)
         return (share > 0 ? after : before, last)
     }

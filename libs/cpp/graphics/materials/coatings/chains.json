@@ -182,15 +182,15 @@
         },
         "aerosol_paint": {
             "synonyms": ["graffiti", "spray can", "sprayed edge", "dripping paint"],
-            "source": "Scans of aerosol paint: an edge of drops, runs from a funnel and tongues that hang from its lower border. Load along the stroke is an estimate",
+            "source": "studies/evidence/masonry/coats.md 4, Spray cans: a cap for lines of 4 to 6 cm, drawn back from the wall in the middle of the stroke. Three times the paint in the middle of the line, 0.43 mm wet, sags where 0.18 to 0.61 mm is the most a coat holds. That load is designed",
             "width": 0.6,
             "fields": {
                 "stroke": {
                     "stage": "field_stroke",
                     "waypoints": [
-                        { "name": "start", "position": [0.12, 0.2, 0.0], "width": 0.04, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 4294967295 },
-                        { "name": "middle", "position": [0.3, 0.26, 0.0], "width": 0.045, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 0 },
-                        { "name": "end", "position": [0.48, 0.18, 0.0], "width": 0.04, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 1 }
+                        { "name": "start", "position": [0.12, 0.2, 0.0], "width": 0.0125, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 4294967295 },
+                        { "name": "middle", "position": [0.3, 0.26, 0.0], "width": 0.0185, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 0 },
+                        { "name": "end", "position": [0.48, 0.18, 0.0], "width": 0.0125, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 1 }
                     ],
                     "width": 1.0,
                     "reach": 0.4,
@@ -218,7 +218,7 @@
                             "load": {
                                 "field": "stroke",
                                 "knots": [
-                                    [-0.03, 3.0],
+                                    [-0.012, 3.0],
                                     [0.0, 1.0]
                                 ],
                                 "blend": "linear"

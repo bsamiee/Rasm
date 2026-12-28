@@ -18,7 +18,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Tone_curve_white : uint
 typedef struct Tone_curve_parameters {
     float preserve_hue MEANING("Share of the hue of the light a curve on each channel keeps");
     float peak MEANING("Brightest light of the display, where 1 is paper white");
-    float middle_gray MEANING("Scene light of middle gray, which a brighter display shows as paper white does");
+    float middle_gray MEANING("Scene light of middle gray, which a brighter display shows as paper white does. The logarithmic curve lifts it with the peak");
     uint32_t mirrored MEANING("1 to bend light below zero as light above it, 0 to show it as black");
     uint32_t inverted MEANING("1 to return the light a curve took");
 } Tone_curve_parameters;

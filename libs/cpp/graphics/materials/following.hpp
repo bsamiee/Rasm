@@ -6,6 +6,7 @@
 #include <expected>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "catalog.hpp"
@@ -58,6 +59,8 @@ struct Field_plan {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto field_nodes(std::span<const material_node> fields) -> std::vector<field_node>;
+
+auto reads_picture(std::string_view stage, std::span<const std::byte> record) -> bool;
 
 auto graph_of(std::span<const field_node> fields, std::span<const field_measurement> measurements = {}) -> field_graph;
 

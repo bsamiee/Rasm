@@ -36,9 +36,9 @@ typedef struct SUBJECT(pattern) Spans_parameters {
     uint32_t length MEANING("Pixels after which a run ends and the next begins, 0 for no limit");
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that length by which the ends of runs stray");
     float angle PARAMETER(parameter_unit_radian,
-        -6.2831853F,
-        6.2831853F,
-        "Heading of the lines, 0 to the right and a quarter turn down. A line steps aside by whole pixels, so each pixel lies on one line and keeps its color");
+        -__FLT_MAX__,
+        __FLT_MAX__,
+        "Heading of the lines, 0 to the right and a quarter turn down. A line steps aside by whole pixels, so each pixel lies on one line and keeps its color") USUAL(-6.2831853F, 6.2831853F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its way each pixel goes");
     metal_seed_parameters seed;
 } Spans_parameters;
