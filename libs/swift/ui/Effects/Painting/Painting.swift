@@ -52,7 +52,9 @@ internal import ShadingLayout
         switch layers.count {
         case 1: return try layer.plan(of: input, reading: pictures, along: drawings, wet: depth, into: [.shown: output])
         default:
-            let made = try graph.encode(layer.plan(of: input, reading: pictures, along: drawings, wet: depth, into: [:], making: [.painting, .ground]))
+            var dried = layer
+            dried.steps.append(.glazed)
+            let made = try graph.encode(dried.plan(of: input, reading: pictures, along: drawings, wet: depth, into: [:], making: [.painting, .ground]))
             let dry: [imaging_paint_role: (any MTLTexture)?] = [.painted_before: made[imaging_paint_role.painting]?.texture, .ground_before: made[imaging_paint_role.ground]?.texture]
             return try laid(layers.dropFirst(), over: pictures.merging(dry.compactMapValues(\.self)) { _, dry in dry }, of: input, into: output, by: &graph)
         }
