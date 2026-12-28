@@ -408,4 +408,4 @@ def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ImportedMaterial", "import_materialx", "write_materialx"]
+__all__ = ["import_materialx", "write_materialx"]
