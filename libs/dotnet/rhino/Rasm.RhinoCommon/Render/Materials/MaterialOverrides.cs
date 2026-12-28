@@ -90,7 +90,7 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
         .Rows(Strokes, static (rows, row) => rows.Text(row.Field).Rows(row.Stroke.Points, static (numbers, point) => Seq(
             point.At.X, point.At.Y, point.At.Z, point.Normal.X, point.Normal.Y, point.Normal.Z, point.Width, point.Pressure, point.Corner ? 1d : 0d).Fold(numbers, static (sum, number) => sum.Number(number)))));
 
-    private static XxHash128 Placed(XxHash128 hash, LayoutPlace place) => hash.Integer(place.Along).Integer(place.Course).Integer(place.Leaf);
+    private static XxHash128 Placed(XxHash128 hash, LayoutPlace place) => hash.Integer(place.Along).Integer(place.Course).Integer(place.Leaf).Integer(place.Zone);
 
     // --- [UNITS]
 
