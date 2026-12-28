@@ -1,3 +1,1 @@
-{
-    "material_pilling": { "worn": { "share": 0.025, "size": 0.0022, "least": 0.25, "raggedness": 0.35, "height": 0.4, "fiber": 2e-5, "pale": 0.15, "seed": 1 } }
-}
+{ "material_pilling": { "worn": { "pills": { "share": 0.017, "size": 0.0018, "least": 0.25, "abundance": 1.0, "depth": -0.4, "easing": 0.55, "seed": 1 }, "raggedness": 0.35, "fiber": 2e-5, "pale": 0.15 } } }
