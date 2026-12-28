@@ -54,7 +54,7 @@ public sealed class MaterialPreview {
     private readonly EnvIO _scope;
     private readonly Option<ISurfacePainter> _painter;
     private readonly Atom<Option<Request>> _requested = Atom(Option<Request>.None);
-    private readonly Ref<Option<Owned<ForkIO<Unit>>>> _work = Ref(Option<Owned<ForkIO<Unit>>>.None);
+    private readonly Ref<Option<Owned<Func<Guid, bool>>>> _work = Ref(Option<Owned<Func<Guid, bool>>>.None);
     private readonly Ref<Option<Owned<Laying>>> _laid = Ref(Option<Owned<Laying>>.None);
     private readonly Atom<Option<(Atom<ViewLine> Line, bool Opposite)>> _side = Atom(Option<(Atom<ViewLine> Line, bool Opposite)>.None);
     private readonly Ref<Option<Owned<Dressing>>> _dressed = Ref(Option<Owned<Dressing>>.None);
@@ -73,11 +73,10 @@ public sealed class MaterialPreview {
            from changed in (DocumentEvents.AttributesChanged.In(document).Signal() + DocumentEvents.LayersChanged.In(document).Signal()
                    + DocumentEvents.MappingChanged.In(document).Signal() + DocumentEvents.ObjectMappingChanged.In(document).Signal()
                    + DocumentEvents.ObjectAdded.In(document).Signal() + DocumentEvents.ObjectUndeleted.In(document).Signal()
-                   + Contents.Changes.In(document).Choose(preview.Shows))
+                   + DocumentEvents.UnitsChanged.In(document).Signal() + Contents.Changes.In(document).Choose(preview.Shows))
                .PerTurn().Within(_ => Scopes.Clear(preview._laid) >> preview._requested.ValueIO.Bind(preview.Follow))
            from left in (DocumentEvents.ObjectReplacing.In(document).Choose(args => preview.Covers(args.ObjectId))
-                   + DocumentEvents.ObjectDeleted.In(document).Choose(args => preview.Covers(args.ObjectId)) + DocumentEvents.UnitsChanged.In(document).Signal()
-                   + DocumentEvents.BlocksChanged.In(document).Signal())
+                   + DocumentEvents.ObjectDeleted.In(document).Choose(args => preview.Covers(args.ObjectId)) + DocumentEvents.BlocksChanged.In(document).Signal())
                .Within(_ => preview.Clear)
            from released in Scopes.Released(preview.Follow(None))
            select preview;
@@ -90,7 +89,8 @@ public sealed class MaterialPreview {
     private IO<Unit> Requested(Option<Request> next)
         => _requested.SwapMaybeIO(prior => Conversions.Present(prior != next, next)).Map(unit).OnMainThread;
 
-    private Option<Unit> Covers(Guid owner) => Conversions.Present(_dressed.Value.Exists(held => held.Value.Covered.Contains(owner)), unit);
+    private Option<Unit> Covers(Guid owner)
+        => Conversions.Present(_work.Value.Exists(held => held.Value(owner)) || _dressed.Value.Exists(held => held.Value.Covered.Contains(owner)), unit);
 
     private Option<Unit> Shows(ContentChange change)
         => _requested.Value.Bind(request => request.Appearance switch {
@@ -102,26 +102,31 @@ public sealed class MaterialPreview {
 
     private IO<Unit> Follow(Option<Request> request)
         => request.Match(
-            Some: next => Scopes.Replace(_work, Scopes.Forked(Formed(next) | @catch(static error => !error.Is(Errors.Cancelled),
-                error => Blank.OnMainThread >> IO.fail<Unit>(error)))).Map(unit),
-            None: () => Scopes.Clear(_work) >> Blank).Scoped(Some(_scope));
+            Some: next => Scopes.Replace(_work,
+                from pending in atomIO(HashSet<Guid>())
+                from started in Scopes.Forked(Formed(next, pending) | @catch(static error => !error.IsCancellation,
+                    error => IO.fail<Unit>(error).Ensuring(when(IO.lift(() => _requested.Value == Some(next)), Blank).As().OnMainThread)))
+                select fun((Guid owner) => pending.Value.Contains(owner))).Map(unit),
+            None: () => Scopes.Clear(_work).Ensuring(Blank)).Scoped(Some(_scope));
 
-    private IO<Unit> Blank => (_painter.Traverse(static painter => painter.Clear).As() >> Scopes.Clear(_shown) >> Scopes.Clear(_dressed) >> Scopes.Clear(_laid)).Scoped(Some(_scope));
+    private IO<Unit> Blank
+        => Seq(_painter.Traverse(static painter => painter.Clear).As().Map(unit), Scopes.Clear(_shown), Scopes.Clear(_dressed), Scopes.Clear(_laid))
+            .RunEvery().Uninterrupted.Scoped(Some(_scope));
 
     private IO<Unit> Drawn(Dressing dressing)
         => Scopes.Replace(_shown, dressing.Conduit.Traverse(conduit => (conduit with { Side = _side.Value }).Enable()).As().Map(unit))
             .Scoped(Some(_scope)).OnMainThread;
 
-    private IO<Unit> Formed(Request request)
+    private IO<Unit> Formed(Request request, Atom<HashSet<Guid>> pending)
         => from content in IO.lift(() => request.Appearance is StoredMaterial { Content: IAppearanceContent stored } ? Some(stored) : None)
            from stated in content.Match(Some: static stored => stored.Appearance, None: () => IO.pure(request.Appearance))
            let placement = request.Placement.Map(static place => place.OnMesh())
            let shown = placement.Map(place => place.Applied(stated, channel: 1)).IfNone(stated)
            let relief = shown.OnDisplacedMesh()
            from laid in Laid(request.Target, placement, shown.Repeat, relief.IsSome)
+           from covered in IO.lift(() => toHashSet(laid.Surfaces.Bind(static row => row.Placed.Path))).Bind(paths => pending.SwapIO(_ => paths)).OnMainThread
            let appearance = relief.Map(static held => held.Appearance).IfNone(shown)
            from left in Painted(request, appearance, laid, relief.IsSome)
-           from covered in IO.lift(() => toHashSet(laid.Surfaces.Bind(static row => row.Placed.Path))).OnMainThread
            from drawn in left.IsEmpty
                ? Replaced(request, IO.pure(new Dressing(covered, None)))
                : IO.lift(() => content.Match(Some: stored => stored.Simulated(_document, appearance), None: () => appearance.Simulated(_document))).OnMainThread
@@ -146,8 +151,12 @@ public sealed class MaterialPreview {
 
     private IO<Unit> Replaced(Request request, IO<Dressing> dressed)
         => IO.env.Bind(worker => when(IO.lift(() => _requested.Value == Some(request)),
-            Scopes.Replace(_dressed, dressed.Bind(dressing => IO.lift(() => !worker.Token.IsCancellationRequested && _requested.Value == Some(request)
-                ? Fin.Succ(dressing) : Fin.Fail<Dressing>(Errors.Cancelled)).Bind(current => Drawn(current).Map(_ => current)).OnMainThread))
+            Scopes.Replace(_dressed,
+                from display in IO.env
+                from dressing in dressed.Scoped(display.Resources).Scoped(Some(worker))
+                from current in IO.lift(() => !worker.Token.IsCancellationRequested && _requested.Value == Some(request)
+                    ? Fin.Succ(dressing) : Fin.Fail<Dressing>(Errors.Cancelled)).Bind(active => Drawn(active).Map(_ => active)).OnMainThread
+                select current)
                 .Map(unit).Scoped(Some(_scope))).As().OnMainThread);
 
     private IO<ViewConduit> Dressed(Seq<ReachedSurface> rows, HashMap<Guid, TexturePlacement> laid, Material simulated, Option<TextureProjection> projection)
@@ -223,7 +232,7 @@ public sealed class MaterialPreview {
     }
 
     private static IO<Seq<GeometryBase>> Drawable(ReachedSurface row, Option<TexturePlacement> mapping, Option<Relief> relief)
-        => from geometry in IO.lift(() => row.Placed.Object.Geometry)
+        => from geometry in Calls.Of(() => row.Placed.Object.Geometry)
            from shape in geometry.DuplicateFaces(row.Faces)
            from placed in mapping.IsSome || relief.IsNone ? IO.pure(mapping) : relief.Traverse(value => value.Mapping(row.Placed)).As()
            from drawn in placed.Match(
