@@ -173,11 +173,11 @@ public final class VectorScene: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTLBuffer {
-    func rows<Row: BitwiseCopyable>(of _: Row.Type) -> [Row] { unsafe Array(UnsafeRawBufferPointer(start: contents(), count: length).bindMemory(to: Row.self)) }
+    package func rows<Row: BitwiseCopyable>(of _: Row.Type) -> [Row] { unsafe Array(UnsafeRawBufferPointer(start: contents(), count: length).bindMemory(to: Row.self)) }
 }
 
 extension Pass.Plan {
-    func run(label: String, on ring: FrameRing) async throws(RenderingError) -> Results? {
+    package func run(label: String, on ring: FrameRing) async throws(RenderingError) -> Results? {
         var results: Results?
         _ = try await ring.submit(label: label) { graph throws(RenderingError) in results = try graph.encode(self) }.completion()
         return results

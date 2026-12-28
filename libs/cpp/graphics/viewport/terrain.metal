@@ -6,6 +6,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+#include "graphics/vector/ribbons.h"
 #include "terrain.h"
 #include "view.h"
 #include "visibility.h"
@@ -141,6 +142,72 @@ struct Terrain {
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[kernel]] void viewport_water_lines_numbered(const metal::texture2d<float, metal::access::write> field [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> distances [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> heights [[texture(2)]],
+    const constant viewport_water_lines& water [[buffer(0)]]) {
+    const uint2 pixel = grid_position();
+    const float distance = distances.read(pixel).r;
+    const float past = metal::max(0.0F, distance - water.first);
+    const float rate = water.first + 0.5F * water.growth;
+    const float number = distance <= water.first ? distance / water.first : 1.0F + 2.0F * past / (rate + metal::sqrt(rate * rate + 2.0F * water.growth * past));
+    field.write(float4(metal::isfinite(heights.read(pixel).r) ? number : NAN), pixel);
+}
+
+[[kernel]] void viewport_terrain_hachures(const metal::texture2d<float, metal::access::read> heights [[texture(0)]],
+    device vector_ribbon_path* const paths [[buffer(0)]],
+    device vector_joint* const joints [[buffer(1)]],
+    const device viewport_hachure* const starts [[buffer(2)]],
+    const constant viewport_hachures& settings [[buffer(3)]]) {
+    struct Station {
+        float2 point;
+        float3 ground;
+        float length;
+        uint count;
+        bool running;
+    };
+
+    const uint row = grid_index().x;
+    const uint first = row * (settings.steps + 1U);
+    const viewport_hachure start = starts[row];
+    const float2 cell(settings.cell);
+    const float2 extent(texture_extent(heights));
+    const float3 light = safe_normalize(float3(settings.light));
+    const auto sampled = [&](const float2 point) {
+        const auto inside = [&] { return Height_cell::read(heights, uint2(point)).at(point); };
+        return metal::all(point >= 0.0F && point < extent) ? inside() : float3(NAN);
+    };
+    const float3 top = sampled(float2(start.place));
+    const float foot = (metal::isfinite(start.level) ? start.level : top.x) - start.fall;
+    const auto placed = [&](const float2 point, const float3 ground, const float length, const uint count) {
+        const float2 slope = settings.rise * ground.yz / cell;
+        const float sun = metal::saturate(metal::dot(safe_normalize(float3(-slope, 1.0F)), light));
+        const float width = metal::mix(1.0F, settings.minimum, sun);
+        joints[first + count] = {packed_float3(point, 0.0F), width, packed_float4(length, ground.x, slope)};
+        return Station{point, ground, length, count + 1U, ground.x > foot};
+    };
+    const float2 tangent = cell * float2(start.tangent);
+    const float2 across = safe_normalize(float2(tangent.y, -tangent.x) / cell);
+    const auto descended = [&](const uint index, const Station held) {
+        const float2 slope = held.ground.yz;
+        const float2 way = index == 0U ? -metal::copysign(1.0F, metal::dot(across, slope)) * across : -safe_normalize(slope / cell / cell);
+        const float2 ahead = held.point + settings.step * way;
+        const float3 next = sampled(ahead);
+        const Station stopped{held.point, held.ground, held.length, held.count, false};
+        const auto ended = [&] {
+            const auto before = [&](const float at) { return sampled(metal::mix(held.point, ahead, at)).x > foot; };
+            const float share = bisected<10U>(Bisection<float>{0.0F, 1.0F}, before).middle();
+            const float2 point = metal::mix(held.point, ahead, share);
+            const float length = held.length + metal::distance(held.point, point);
+            return length > held.length ? placed(point, float3(foot, sampled(point).yz), length, held.count) : stopped;
+        };
+        return !(next.x < held.ground.x) ? stopped : next.x <= foot ? ended() : placed(ahead, next, held.length + metal::distance(held.point, ahead), held.count);
+    };
+    const auto initial = placed(float2(start.place), top, 0.0F, 0U);
+    const auto last = fold(Steps<viewport_terrain_most_steps>(settings.steps), initial, descended, [](const Station held) { return held.running; });
+    paths[row] = {first, last.count > 1U ? last.count : 0U, 0U};
+}
 
 [[kernel]] void viewport_terrain_ceiling(const metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float, metal::access::read> heights [[texture(1)]]) {
     const uint2 pixel = grid_position();

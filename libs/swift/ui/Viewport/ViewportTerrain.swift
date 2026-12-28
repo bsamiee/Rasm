@@ -1,11 +1,32 @@
 public import Effects
 internal import Imaging
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ParametersLayout
 public import Rendering
 internal import ShadingLayout
+public import Vector
+internal import VectorLayout
 internal import ViewportLayout
 internal import simd
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct TerrainLines: Sendable {
+    @MemberwiseInit(.public) public struct Hachures: Sendable {
+        public var spacing: Float
+        public var stroke: VectorStroke
+        public var color: SIMD4<Float>
+        public var light: SIMD3<Float>
+        public var minimum: Float = 0
+        public var step: Float = 1
+        public var steps: UInt32 = 64
+    }
+
+    public var heights: any MTLTexture
+    public var cell: SIMD2<Float>
+    public var rise: Float = 1
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -54,5 +75,59 @@ extension ViewportSurfaces {
         let light = try Self.plane(.rg32Float, SIMD2(picture.width, picture.height), label: "Viewport.Shade", graph: &graph)
         return [.plan(try measured(shade, under: lamps, into: light))]
             + (try colored(by: .standard, in: colors, lit: (picture: light, levels: SIMD2(1 - depth, level)), into: picture, resolving: context, graph: &graph))
+    }
+}
+
+// --- [CONTOURS]
+
+extension TerrainLines {
+    public func water(below shore: Float, first: Float, growth: Float, count: Int, on ring: FrameRing) async throws(RenderingError) -> [(level: Int, path: VectorPath)] {
+        try RenderingError.require(count > 0 && count <= Int(vector_level_limit), .parameters)
+        let water = viewport_water_lines(cell: cell, shore: shore, first: first, growth: growth)
+        let plan = Pass.Plan(unsafe viewport_water_lines_plan, water, reading: [viewport_water_role.heights: .texture(heights)], making: [.field], library: ViewportSurfaces.library)
+        let result = try await plan.run(label: "Viewport.Water", on: ring)
+        switch result?[viewport_water_role.field]?.texture {
+        case nil: throw .unmet(.parameters)
+        case let field?:
+            let lines = try await VectorContours(levels: (1...count).map { Float($0) }).traced(in: field, on: ring)
+            return lines.map { level, path in (level + 1, path) }
+        }
+    }
+
+    public func hachures(_ pen: Hachures, from levels: [Float], rings: Int, on ring: FrameRing) async throws(RenderingError) -> [VectorLine] {
+        let ordered = Set(levels).sorted()
+        try RenderingError.require(rings > 0 && rings < ordered.count, .parameters)
+        let contours = try await VectorContours(levels: Array(ordered.dropFirst(rings))).traced(in: heights, on: ring)
+        let starts = contours.flatMap { index, path in
+            let top = ordered[index + rings]
+            return pen.starts(on: path, level: top, fall: top - ordered[index])
+        }
+        return try await drawn(starts, by: pen, on: ring)
+    }
+
+    public func hachures(_ pen: Hachures, across ledges: [VectorPath], fall: Float, on ring: FrameRing) async throws(RenderingError) -> [VectorLine] {
+        try RenderingError.require(fall > 0 && fall.isFinite, .parameters)
+        return try await drawn(ledges.flatMap { path in pen.starts(on: path, level: .nan, fall: fall) }, by: pen, on: ring)
+    }
+
+    private func drawn(_ starts: [viewport_hachure], by pen: Hachures, on ring: FrameRing) async throws(RenderingError) -> [VectorLine] {
+        let settings = viewport_hachures(cell: cell, light: packed_float3(pen.light), rise: rise, minimum: pen.minimum, step: pen.step, steps: pen.steps, count: UInt32(clamping: starts.count))
+        let reading: [viewport_hachure_role: Pass.Plan.Resource?] = [.heights: .texture(heights), .starts: .array(starts)]
+        let plan = Pass.Plan(unsafe viewport_hachures_plan, settings, reading: reading, making: [.paths, .joints], library: ViewportSurfaces.library)
+        let results = try await starts.isEmpty ? nil : plan.run(label: "Viewport.Hachures", on: ring)
+        let joints = results?[viewport_hachure_role.joints]?.buffer?.rows(of: vector_joint.self) ?? []
+        let paths = results?[viewport_hachure_role.paths]?.buffer?.rows(of: vector_ribbon_path.self) ?? []
+        return paths.prefix(starts.count).filter { $0.joint_count > 1 }.map { path in
+            let points = joints[Int(path.first_joint)..<Int(path.first_joint + path.joint_count)].map { joint in
+                VectorLine.Point(SIMD2(joint.position.x, joint.position.y), width: joint.width)
+            }
+            return VectorLine(points, stroke: pen.stroke, color: pen.color)
+        }
+    }
+}
+
+extension TerrainLines.Hachures {
+    fileprivate func starts(on path: VectorPath, level: Float, fall: Float) -> [viewport_hachure] {
+        path.placements(every: spacing).map { mark in viewport_hachure(place: mark.place, tangent: mark.tangent, level: level, fall: fall) }
     }
 }
