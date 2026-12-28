@@ -21,7 +21,6 @@ using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Reconstruction;
 using Rasm.Metal.Textures;
-using Rasm.Metal.Vectors;
 using Rasm.Storage.Digests;
 using TinyEXR;
 
@@ -160,7 +159,7 @@ internal sealed class PictureGraph {
                 KernelOutput.Volume or KernelOutput.Rows => [],
             })).Filter(static read => read is Picture or KernelRows.Written or KernelVolume.Written).Map(static read => new GraphItem(read)),
             Picture.Kernel kernel => [kernel.Run],
-            Picture.Generated { Field: DrawnVectors } => [],
+            Picture.Generated { Field: VectorView } => [],
             Picture.Pattern pattern => pattern.Field.Pictures.Map(static read => new GraphItem(read)),
             KernelRows.Written rows => [rows.Run],
             KernelVolume.Written volume => [volume.Run],
@@ -459,7 +458,7 @@ internal sealed class PictureGraph {
             Matching match => ColorMatching.Encode(match, generated.Extent),
             Printing print => Impressions.Encode(print, generated.Extent),
             Tiling tiles => Tilings.Encode(tiles, generated.Extent),
-            DrawnVectors drawn => VectorPicture.Lowered(drawn),
+            VectorView view => VectorPicture.Lowered(view),
             ProceduralField.Starfield stars => Starfields.Encode(stars, generated.Extent),
             ProceduralField.FilmTable film => Films.Table(film, generated.Extent),
             ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), generated.Extent, Populations.Relaxed),

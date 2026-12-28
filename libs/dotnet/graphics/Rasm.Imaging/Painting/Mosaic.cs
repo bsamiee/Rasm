@@ -105,7 +105,7 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
 
     private static Fin<uint> Greatest(Picture regions)
         => regions switch {
-            Picture.Generated { Field: DrawnVectors { Reading: VectorReading.Shape, Drawing: var drawing } }
+            Picture.Generated { Field: VectorView { Reading: VectorReading.Shape, Drawing: var drawing } }
                 => drawing.Shapes().Map(static (shape, index) => shape.Number.IfNone((uint)index + 1u)).Max(0u),
             Picture.Image { Source: ImageSource.Frame { Data: { Content: PixelContent.Values { Whole: true }, UInt32Samples: var samples } } }
                 => samples.Map(static held => Enumerable.Range(0, held.Height).Max(row => TensorPrimitives.Max(held.Span.GetRowSpan(row))))
