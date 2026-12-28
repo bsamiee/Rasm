@@ -108,7 +108,7 @@ public closed record GradingPrimary : IEffect<GradingPrimary> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this switch {
-            Linear => Fin.Succ(EffectResult.Graded(input, Graded(context.Working))),
+            Linear => EffectResult.Graded(input, Graded(context.Working)),
             Log { Input: var signal } => Graded(input, context, signal),
             Video { Input: var signal } => Graded(input, context, signal),
         };

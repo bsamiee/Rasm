@@ -41,7 +41,7 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
     protected override Option<Func<RhinoDoc, int, bool>> Restore => Some<Func<RhinoDoc, int, bool>>(static (doc, index) => doc.PageViewGroups.Undelete(index));
 
     protected override Option<Func<RhinoDoc, Seq<int>, Fin<Unit>>> Sort
-        => Conversions.Present<Func<RhinoDoc, Seq<int>, Fin<Unit>>>(Native.Available, Reordered);
+        => Conversions.Present(Native.Available, Reordered);
 
     private static unsafe Fin<Unit> Reordered(RhinoDoc doc, Seq<int> indices)
         => Native.Refusing(refused => Native.Pinned(indices, order => Native.Value<byte>(

@@ -17,8 +17,7 @@ namespace Rasm.Skia.Controls.Collections;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows<T> Rows, Arrangement.Frames Frames) where T : notnull {
-    private sealed record Frame(CollectionRows<T> Rows, Seq<float> Weights, Interaction.Choose Choose, Option<int> Lead, Option<int> Over, BuildContext Context) {
-    }
+    private sealed record Frame(CollectionRows<T> Rows, Seq<float> Weights, Interaction.Choose Choose, Option<int> Lead, Option<int> Over, BuildContext Context);
 
     private static readonly Key s_cancel = new Key.Named(nameof(InputAction.Cancel));
 

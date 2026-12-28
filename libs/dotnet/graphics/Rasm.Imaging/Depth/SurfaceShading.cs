@@ -28,8 +28,8 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
     [Description("Thickness assigned to a surface along the view ray")]
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public UnitsNet.Length Thickness { get; init; } = UnitsNet.Length.FromMeters(0.35m);
 
-    [Range(1, (int)ShadingTypes.shading_occlusion_most_slices), Usual(1d, 8d)] public int Slices { get; init; } = 3;
-    [Range(1, (int)ShadingTypes.shading_occlusion_most_steps), Usual(4d, 32d)] public int Steps { get; init; } = 8;
+    [Range(1, ShadingTypes.shading_occlusion_most_slices), Usual(1d, 8d)] public int Slices { get; init; } = 3;
+    [Range(1, ShadingTypes.shading_occlusion_most_steps), Usual(4d, 32d)] public int Steps { get; init; } = 8;
     public int Seed { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
@@ -82,7 +82,7 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
     [Description("Cosine to the sun below which shade fades on its own surface")]
     [Range(0f, 1f)] public float Grazing { get; init; } = 0.15f;
 
-    [Range(1, (int)ShadingTypes.shading_shadow_most_steps), Usual(8d, 64d)] public int Steps { get; init; } = 24;
+    [Range(1, ShadingTypes.shading_shadow_most_steps), Usual(8d, 64d)] public int Steps { get; init; } = 24;
 
     [Description("Power by which steps grow with the distance. 1 keeps them even")]
     [Range(0.125f, 8f), Usual(1d, 3d)] public float Growth { get; init; } = 1f;

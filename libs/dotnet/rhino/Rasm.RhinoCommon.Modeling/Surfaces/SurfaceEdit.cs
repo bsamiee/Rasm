@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Bindings;
-using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Units;
 using Rhino.Runtime;
 

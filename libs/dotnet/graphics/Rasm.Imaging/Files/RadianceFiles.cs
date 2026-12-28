@@ -43,9 +43,9 @@ internal static class RadianceFiles {
 
         public Fin<PixelContent> Content
             => Find(Primaries).Match(
-                None: static () => Fin.Succ(Gamut.StandardRgb),
                 Some: static text => LutText.Numbers(text).Bind(static held => Gamut.Of(toSeq(held).Map(static at => (double)at)).ToOption())
-                    .ToFin(Fault.Of(ImagingReason.Malformed, (Primaries, text))))
+                    .ToFin(Fault.Of(ImagingReason.Malformed, (Primaries, text))),
+                None: static () => Gamut.StandardRgb)
                 .Map<PixelContent>(static gamut => new PixelContent.Colors(AlphaConvention.Opaque, ColorEncoding.Linear(gamut)));
 
         public Fin<Vector3> Gain
@@ -152,9 +152,9 @@ internal static class RadianceFiles {
 
     private static bool Scanline(Stream stream, Span<byte> planes, int width) {
         Span<byte> opening = stackalloc byte[4];
-        if (stream.ReadAtLeast(opening, opening.Length, throwOnEndOfStream: false) < opening.Length) return false;
-
-        return opening is [2, 2, < 128, _] && width >= 8 ? (opening[2] << 8 | opening[3]) == width && Components(stream, planes, width) : Pixels(stream, planes, width, opening);
+        return stream.ReadAtLeast(opening, opening.Length, throwOnEndOfStream: false) < opening.Length
+            ? false
+            : opening is [2, 2, < 128, _] && width >= 8 ? (opening[2] << 8 | opening[3]) == width && Components(stream, planes, width) : Pixels(stream, planes, width, opening);
     }
 
     private static bool Components(Stream stream, Span<byte> planes, int width) {

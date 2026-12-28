@@ -9,7 +9,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Analysis;

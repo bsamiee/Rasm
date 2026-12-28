@@ -210,7 +210,7 @@ public closed record SubDEdit : GeometryEdit {
 
     // --- [APPLICATION]
 
-    internal override Option<Func<SubDStage, IO<EditShapes>>> OnSubD => Some<Func<SubDStage, IO<EditShapes>>>(Staged);
+    internal override Option<Func<SubDStage, IO<EditShapes>>> OnSubD => Some(Staged);
 
     private IO<EditShapes> Staged(SubDStage stage)
         => this switch {
@@ -310,7 +310,7 @@ public sealed record SubDSymmetry {
                 ModelingNative.rhino_subd_symmetry_read((ON_Geometry*)Interop.NativeGeometryConstPointer(subd), state), subd)
             .Found
             .Bind(static found => found.Traverse(static state => Conversions.Known(state.symmetry.kind).Map(kind => (Symmetry: new SubDSymmetry {
-                Mirror = Conversions.Present<Plane>(kind is not rhino_subd_symmetry_kind.rotate, state.symmetry.mirror),
+                Mirror = Conversions.Present(kind is not rhino_subd_symmetry_kind.rotate, state.symmetry.mirror),
                 Turns = Conversions.Present<(Line Axis, uint Count)>(kind is not rhino_subd_symmetry_kind.reflect, (state.symmetry.axis, state.symmetry.rotations)),
                 World = state.symmetry.world,
             }, Holds: state.holds))).As())));

@@ -186,7 +186,7 @@ public sealed partial record SensorCapture : IEffect<SensorCapture> {
     [Description("Rendered plane of what a flickering lamp lights. Without one all of the light flickers")]
     public Option<PlaneRole> LampPlane { get; init; }
 
-    private bool Flickers => Flicker.Depth != Vector3.Zero && Flicker.Frequency > UnitsNet.Frequency.Zero;
+    private bool Flickers => Flicker.Depth != Vector3.Zero && Flicker.Frequency > Frequency.Zero;
 
     public EffectNeeds Needs => (Flickers ? Clock.Needs : Clock.Reseeding) with { Guides = InfraredPlane.ToSeq() + LampPlane.ToSeq() };
 

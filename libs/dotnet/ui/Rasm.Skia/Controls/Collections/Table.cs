@@ -182,7 +182,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
         T row = item.Row.Item.Item;
         return (column.Cell.Map(cell => cell(row))
             || column.Field.Map(field => Form.Control(field, item.Held))
-            || column.Text.Map<View>(text => {
+            || column.Text.Map(text => {
                 string value = text(row);
                 View written = new Text(Collection.Asked.Marked(value, culture)) { MaxLines = 1 };
                 return column.Renamed.Map(renamed => TextField.Inline(written, new Bound<string>(column.Key, column.Name, Some(value), edit => renamed(row, edit)) {
@@ -227,7 +227,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
                Face = new Layers(new Layers { Style = StyleRole.Grip }) {
                    Style = ElementStyle.Styled(StyleRole.Handle, ViewStyle.Unpainted with { States = [(StyleState.Changed, ViewStyle.Unpainted)] }),
                }.Grown(),
-               Key = View.Handle.Under(column.Key),
+               Key = Handle.Under(column.Key),
                BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Icons = 1f }), Sizing.Fill),
            };
 

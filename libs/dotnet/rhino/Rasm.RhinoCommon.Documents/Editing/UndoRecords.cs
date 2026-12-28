@@ -127,8 +127,8 @@ public static class UndoRecords {
                 .Bind(_ => Calls.Each(found.Payloads.Map(static payload => IO.lift(payload.Dispose))).Map(unit))).OnMainThread;
     }
 
-    private static readonly System.Threading.AsyncLocal<uint> s_replaying = new();
-    private static readonly System.Threading.AsyncLocal<Atom<Seq<Error>>?> s_refusals = new();
+    private static readonly AsyncLocal<uint> s_replaying = new();
+    private static readonly AsyncLocal<Atom<Seq<Error>>?> s_refusals = new();
     private static readonly Atom<uint> s_changed = Atom(0u);
 
     // --- [READS]
@@ -139,7 +139,7 @@ public static class UndoRecords {
         => IO.lift(() => (doc.IsLive && Native.Available
                 ? Native.Value<rhino_undo_records>(doc.RuntimeSerialNumber, records => DocumentNative.rhino_undo_records_cull(doc.RuntimeSerialNumber, int.MaxValue, nuint.MaxValue, records))
                     .Map(static records => Some(records.bytes))
-                : Fin.Succ(Option<ulong>.None))
+                : Option<ulong>.None)
             .Map(bytes => new UndoState(
                 toSeq(doc.GetUndoRecords()),
                 toSeq(doc.GetRedoRecords()),

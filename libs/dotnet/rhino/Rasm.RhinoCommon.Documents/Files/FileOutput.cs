@@ -172,7 +172,7 @@ public static partial class FileViewer {
             if (shown is 0 || SHOpenFolderAndSelectItems(shown, (uint)items.Length, System.Array.ConvertAll(items, ILFindLastID), 0u) < 0)
                 Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = false, ArgumentList = { "/select,", files[0] } })?.Dispose();
         } finally {
-            System.Array.ForEach<nint>([.. items, shown], ILFree);
+            System.Array.ForEach([.. items, shown], ILFree);
         }
     }
 

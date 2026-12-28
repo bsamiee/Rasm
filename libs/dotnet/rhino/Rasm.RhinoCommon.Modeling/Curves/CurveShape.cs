@@ -41,7 +41,7 @@ public readonly union CurveShape(
         using Curve? local = curve.DuplicateCurve();
         return from held in Conversions.Required(local)
                from placed in Fault.Unless(held.Transform(Transform.PlaneToPlane(frame.IfNone(Plane.WorldXY), Plane.WorldXY)), RhinoReason.Declined, frame)
-               from shape in Recognized(tolerances, held).Match(Some: static closed => Fin.Succ(closed), None: () => held.ToParametric(tolerances.Absolute).Map(static CurveShape (exact) => exact))
+               from shape in Recognized(tolerances, held).Match(Some: static closed => closed, None: () => held.ToParametric(tolerances.Absolute).Map(static CurveShape (exact) => exact))
                select shape;
     }
 
@@ -53,7 +53,7 @@ public readonly union CurveShape(
             _ when curve.TryGetPolyline(out Polyline polygon) => Some<CurveShape>(polygon),
             _ when curve.TryGetCircle(out Circle circle, tolerance) => Some<CurveShape>(circle),
             _ when curve.TryGetArc(out Arc arc, tolerance) => Some<CurveShape>(arc),
-            _ when curve.TryGetEllipse(out Ellipse ellipse, tolerance) => Some<CurveShape>(curve.IsClosed ? ellipse : Swept(curve, ellipse)),
+            _ when curve.TryGetEllipse(out Ellipse ellipse, tolerance) => Some(curve.IsClosed ? ellipse : Swept(curve, ellipse)),
             _ => curve.GetConicSectionType(out Point3d first, out Point3d second, out _) switch {
                 ConicSectionType.Parabola => Some<CurveShape>(new Parabola(first, curve.PointAtStart, curve.PointAtEnd)),
                 ConicSectionType.Hyperbola => Some<CurveShape>(new Hyperbola(first, second, curve.PointAtStart, curve.PointAtEnd)),
@@ -106,7 +106,7 @@ public readonly union CurveShape(
                 () => NurbsCurve.CreateFromArc(new Arc(new Circle(ellipse.Plane, 1d), angles))),
             Parabola { Focus: var focus, Start: var start, End: var end } => Moved(place, () => NurbsCurve.CreateParabolaFromFocus(focus, start, end)),
             Hyperbola hyperbola => IO.lift(hyperbola.Spline).Bind(spline => Drawn(conditions, spline, place)),
-            ArcChain { Arcs: var arcs } => Placed(place, CurveCombination.Appended(arcs.Map(arc => Calls.Of<Curve>(() => Piece(arc, place, conditions.Tolerances.Absolute))))),
+            ArcChain { Arcs: var arcs } => Placed(place, CurveCombination.Appended(arcs.Map(arc => Calls.Of(() => Piece(arc, place, conditions.Tolerances.Absolute))))),
             ParametricCurve curve => Drawn(conditions, curve, place),
             null => IO.fail<Curve>(Fault.Of(RhinoReason.Missing, nameof(CurveShape))),
         };

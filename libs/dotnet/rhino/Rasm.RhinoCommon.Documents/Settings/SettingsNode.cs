@@ -7,7 +7,6 @@ using LanguageExt.ClassInstances;
 using Microsoft.Extensions.Configuration;
 using NodaTime;
 using Rasm.Editing;
-using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Events;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Serialization;
@@ -24,7 +23,7 @@ namespace Rasm.RhinoCommon.Documents.Settings;
 internal sealed record SettingAccess<T>(
     Type NativeType, Func<SettingValue, bool, Fin<Option<T>>> Read,
     Action<SettingValue, bool, T> Write, Action<PersistentSettings, string, Func<T, bool>> Guard) where T : notnull {
-    internal Func<SettingValue, Fin<Seq<(Key Setting, Error Reason)>>> Refused { get; init; } = static _ => Fin.Succ(Seq<(Key Setting, Error Reason)>());
+    internal Func<SettingValue, Fin<Seq<(Key Setting, Error Reason)>>> Refused { get; init; } = static _ => Seq<(Key Setting, Error Reason)>();
 
     internal SettingValue? Find(PersistentSettings settings, string name) => settings.TryGetSettingsValue(NativeType, name, legacyKeyList: null);
 

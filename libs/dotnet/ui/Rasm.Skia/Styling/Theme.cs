@@ -63,7 +63,7 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
             Fault.Unless(Seq(floors.Strong, floors.Soft, floors.Mark).ForAll(Ratio) && Seq(ColorScheme.Ground, ColorScheme.Ink, ColorScheme.Accent).ForAll(FiniteColor)
                 && (ColorScheme.Changed.ToSeq() + Seq(ColorScheme.Good, ColorScheme.Warning, ColorScheme.Failed)).ForAll(static angle => double.IsFinite(angle.Degrees))
                 && double.IsFinite(ColorScheme.Distinction) && Extent(Elevation.Drop) && Extent(Elevation.Spread) && Elevation.Strength is >= 0f and <= 1f, SkiaReason.Range, (ColorScheme, Elevation)),
-            Fault.Unless(Seq<double>(TypeScale.Size, TypeScale.Ratio, Metrics.Control, Metrics.Ratio).ForAll(static size => size is > 0d and < double.PositiveInfinity) && Extent(Rounding.Share),
+            Fault.Unless(Seq(TypeScale.Size, TypeScale.Ratio, Metrics.Control, Metrics.Ratio).ForAll(static size => size is > 0d and < double.PositiveInfinity) && Extent(Rounding.Share),
                 SkiaReason.Range, (TypeScale.Size, TypeScale.Ratio, Metrics.Control, Metrics.Ratio, Rounding.Share)),
             Fault.Unless(types.Values.All(static style => style.Size is > 0f and < float.PositiveInfinity && float.IsFinite(style.Tracking)
                 && style.TextStyle.LetterSpacing.ForAll(float.IsFinite) && style.TextStyle.LineHeight.ForAll(static height => height is > 0f and < float.PositiveInfinity)),

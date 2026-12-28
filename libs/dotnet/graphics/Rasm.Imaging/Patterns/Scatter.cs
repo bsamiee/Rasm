@@ -140,7 +140,7 @@ public sealed record ScatterSites(uint Seed, Relaxation Relaxation) : PictureGen
 [Description("Elements scattered over nothing, each a soft disc or a shape, sharp or spread by a lens, still or swayed by wind. Linear light in the primaries of its colors")]
 public sealed record PopulationLayer(PointPopulation Points, RampTable Colors) : PictureGenerator {
     [Description("Middle of the field in short sides from that of the picture, up")] public Vector2 Center { get; init; }
-    [Description("Turn of the field about that middle")] public UnitsNet.Angle Turn { get; init; }
+    [Description("Turn of the field about that middle")] public Angle Turn { get; init; }
     [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     [Description("Shape of an element with its radius in its own units. None draws discs")] public Option<(DistanceField Field, float Radius)> Outline { get; init; }
     [Description("Feather, outline and rough edge, with the width over which an edge blends")] public Option<(ShapeStyle Style, float Band)> Style { get; init; }

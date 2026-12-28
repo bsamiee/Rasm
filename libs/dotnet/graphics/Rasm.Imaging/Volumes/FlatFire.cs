@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
-using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
@@ -74,7 +73,7 @@ public sealed record FlatFire : IEffect<FlatFire> {
                air, context.Seeded(air.Seed), air.Noise.Animated ? air.Clock.At(context).Held.TotalSeconds : 0d) { Share = new VaryingNumber(1f, Coverage: Some(heat)) }) { Sampler = air.Sampler }))
            from colors in Colors.Traverse(context.Ramp).As()
            from burning in colors.Match(
-               Some: ramp => Fin.Succ(toSeq(Flames.OrderByDescending(static flame => flame.Floor.Y)).Fold(behind, (under, flame) => BlendingMode.Normal.Composite(under, Painted(flame, ramp, frame, context), 1f, []))),
+               Some: ramp => toSeq(Flames.OrderByDescending(static flame => flame.Floor.Y)).Fold(behind, (under, flame) => BlendingMode.Normal.Composite(under, Painted(flame, ramp, frame, context), 1f, [])),
                None: () => Scene.Seen(behind, camera, None, context))
            from sparks in Sparks.Traverse(scatter => Thrown(scatter, input, heat, colors, context)).As()
            select Some<EffectResult>(sparks.Fold(burning, (under, thrown) => BlendingMode.Normal.Layered(under, thrown, 1f, [], context.Blending, addsLight: true)));
@@ -96,7 +95,7 @@ public sealed record FlatFire : IEffect<FlatFire> {
 
     private Fin<Picture> Thrown(Scatter scatter, Picture input, Picture heat, Option<RampTable> colors, EffectContext context)
         => from placed in context.Scattered(input, scatter, Scene.Clock.At(context).Held)
-           from glow in colors.Match(Some: static ramp => Fin.Succ(ramp), None: () => Embers.Glow(context.Working, radiance: 4f))
+           from glow in colors.Match(Some: static ramp => ramp, None: () => Embers.Glow(context.Working, radiance: 4f))
            let risen = Share(UnitsNet.Length.FromMeters(Flames.Map(static flame => flame.Rise).Fold(0f, float.Max))) * placed.Time
            select context.Drawn(new PopulationLayer(new PointPopulation(placed with {
                Travel = placed.Travel + new Vector2(0f, (float)risen),

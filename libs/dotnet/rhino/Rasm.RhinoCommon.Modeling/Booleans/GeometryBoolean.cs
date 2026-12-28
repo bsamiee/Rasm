@@ -123,7 +123,7 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
 
         Option<string> Unsupported(bool solids, bool meshes)
             => Seq<(bool Set, string Name)>(
-                (!solids && prior.IsSome, nameof(BooleanShapes<T>.Updated)),
+                (!solids && prior.IsSome, nameof(BooleanShapes<>.Updated)),
                 (!solids && !ManifoldOnly, nameof(ManifoldOnly)),
                 (!solids && Prepare, nameof(Prepare)),
                 (!solids && Planar.IsSome, nameof(Planar)),
@@ -137,7 +137,7 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
             => Unsupported(solids: false, meshes: mesh).Match(
                 Some: static setting => IO.fail<BooleanShapes<T>>(Fault.Of(RhinoReason.Unsupported, setting)),
                 None: () => Scopes.Transfer(pieces, made => IO.lift(
-                    from complete in (attempt ? Fin.Succ(unit) : made.Complete)
+                    from complete in attempt ? Fin.Succ(unit) : made.Complete
                     from values in Shapes<T>.Typed([.. made.Values])
                     select new BooleanShapes<T>(values, made.Sources) { Refused = made.Refused, Findings = made.Findings })));
     }
@@ -158,8 +158,8 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
                 None: () => made[row.First.Inputs[0]])).Strict()
             from values in IO.lift(Shapes<T>.Typed([.. ordered.Bind(static solid => solid.Pieces.Map(static piece => piece.Brep))]))
             let whole = new BooleanShapes<T>(this, ordered, values)
-            from complete in IO.lift(attempt ? Fin.Succ(unit) : whole.Complete)
-            from replaced in IO.lift(() => prior.Match(Some: old => old.Released(values.AsEnumerable()), None: static () => Fin.Succ(unit))
+            from complete in IO.lift(attempt ? unit : whole.Complete)
+            from replaced in IO.lift(() => prior.Match(Some: old => old.Released(values.AsEnumerable()), None: static () => unit)
                 .Bind(_ => fresh.Released(values.AsEnumerable())))
             select whole).BracketFail();
 
@@ -388,7 +388,7 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
         };
 
         IO<Shapes<Mesh>> Untouched()
-            => Scopes.Transfer(Operation.Map<Seq<Mesh>>(union: subjects + cutters, intersection: [], difference: subjects, split: subjects).Map(static mesh => Calls.Copied(mesh)))
+            => Scopes.Transfer(Operation.Map(union: subjects + cutters, intersection: [], difference: subjects, split: subjects).Map(static mesh => Calls.Copied(mesh)))
                 .Map(Shapes<Mesh>.Corresponding);
 
         IO<Shapes<Mesh>> Settled(MeshAnswer answer) {

@@ -11,7 +11,6 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using UnitsNet;
 using Wacton.Unicolour;
 

@@ -38,9 +38,7 @@ public sealed class Markups : Table<Markup> {
 
     public static IO<Markup> Duplicate(RhinoDoc doc, ComponentRef<Markup> address)
         => Commits.Write(doc,
-            from source in Table.Find(doc, address)
-            from added in Table.Inserted(doc, IO.lift(() => Conversions.Present(doc.Markups.Duplicate(source.Index)).ToFin(Fault.Of(RhinoReason.Declined, source.Id))))
-            select added);
+            Table.Find(doc, address).Bind(source => Table.Inserted(doc, IO.lift(() => Conversions.Present(doc.Markups.Duplicate(source.Index)).ToFin(Fault.Of(RhinoReason.Declined, source.Id))))));
 
     public static IO<Markup> Create(RhinoDoc doc, RhinoView view, Seq<GeometryPair> members)
         => Commits.Write(doc, GeometryPair.WithAttributes(doc.CreateDefaultAttributes, members, (geometries, attributes) =>

@@ -91,7 +91,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
                let lens = new DefocusFilter(Pupil, 0d) { Glass = Glass, Highlights = Highlights, Opening = opening.Map(static frame => Picture.Of(frame)) }
                from radius in context.Varied(input, Radius)
                from blurred in this switch {
-                   Uniform => Fin.Succ(lens.Blurring(radius)),
+                   Uniform => lens.Blurring(radius),
                    Depth depth => from guide in context.Required(PlaneRole.Depth)
                                   from camera in context.WholeView
                                   from gathered in Bokeh.Depth(guide, lens, camera, radius, depth.FocusDistance, depth.Lens, depth.FocusNormal)

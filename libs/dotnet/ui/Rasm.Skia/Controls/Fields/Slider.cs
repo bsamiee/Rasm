@@ -59,9 +59,9 @@ public sealed record SliderStyle : Monoid<SliderStyle> {
 }
 
 internal interface ISlider {
-    bool ShowsName(BuildContext context);
+    public bool ShowsName(BuildContext context);
 
-    View Placed(Option<View> label = default, Seq<View> behind = default, Option<Key> columns = default);
+    public View Placed(Option<View> label = default, Seq<View> behind = default, Option<Key> columns = default);
 }
 
 public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T : notnull {
@@ -113,9 +113,9 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
         View face = Kind.SwitchPartially(
             (Slider: this, Measured: measured, Style: style, Track: track, Context: context),
             @default: static (held, _) => held.Slider.Captioned(held.Measured, held.Style, held.Track, held.Context),
-            meter: static held => held.Slider.Captioned(held.Measured, held.Style with { Caption = CaptionPlace.Hidden }, held.Track, held.Context),
-            stepper: static held => held.Slider.Between(held.Measured, ValueTrack.Bar, held.Measured.Entry.Stretched(PhysicalAxis.Horizontal), held.Context) with { Style = StyleRole.Field },
             scrub: static held => held.Slider.Scrubbed(held.Measured) with { Style = StyleRole.Field },
+            stepper: static held => held.Slider.Between(held.Measured, ValueTrack.Bar, held.Measured.Entry.Stretched(PhysicalAxis.Horizontal), held.Context) with { Style = StyleRole.Field },
+            meter: static held => held.Slider.Captioned(held.Measured, held.Style with { Caption = CaptionPlace.Hidden }, held.Track, held.Context),
             text: static held => new Layers(held.Measured.Entry));
         return (face with {
             Behavior = face.Behavior with { Help = Kind == ControlKind.Meter ? Some(measured.Reading) : face.Behavior.Help },
@@ -182,7 +182,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
             AxisRange band = style.Band.IfNone(track.Band);
             Seq<double> shares = measured.Values.Map(numbers => held.Choose(index => numbers.At(index)).Map<double>(number => (float)scale.Share(number))).IfNone([]).Strict();
             Seq<View> ground = track is ValueTrack.Arc ? Behind + track.Between(0d, 1d, band).Map(static View (ring) => new Mark(ring) { Style = StyleRole.Track }).ToSeq()
-                : style.Band.Map(stated => Seq<View>(new Plotted(track.Plane, new Positioned(track.At(0d, stated.From), new Layers(Behind) { Style = StyleRole.Track }) {
+                : style.Band.Map(stated => Seq(new Plotted(track.Plane, new Positioned(track.At(0d, stated.From), new Layers(Behind) { Style = StyleRole.Track }) {
                     Span = track.Along.With(new Vector2(stated.Span), 1f),
                 }).Grown())).IfNone(Behind);
             Seq<View> marks = Filled().ToSeq()
@@ -215,7 +215,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
 
     // --- [LABELS]
 
-    private View.Grid Scrubbed(Measurement<T> measured) {
+    private Grid Scrubbed(Measurement<T> measured) {
         Scale scale = measured.Scale;
         ValueTrack track = ValueTrack.Bar;
         int index = Primary.Filter(static held => held >= 0).Filter(held => measured.Values.ForAll(numbers => held < numbers.Count)).IfNone(0);

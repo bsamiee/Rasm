@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.ComponentModel;
-using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Units;
@@ -84,7 +83,7 @@ public sealed record DrawingSubject(GeometryBase Geometry) {
                InstanceReferenceGeometry nested => Members(at with { Definition = nested.ParentIdefId }).Map(inside => inside.Map(row => (row.Shape, nested.Xform * row.Xform)).Strict()),
                var shape when shape is Brep or Mesh or SubD or Curve or Point or PointCloud or TextDot or TextEntity or Dimension or (Surface and not ClippingPlaneSurface) =>
                    Fin.Succ(Seq((shape, Transform.Identity))),
-               _ => Fin.Succ(Seq<(GeometryBase, Transform)>()),
+               _ => Seq<(GeometryBase, Transform)>(),
            })
            select parts.Flatten().Strict();
 
@@ -172,7 +171,6 @@ public sealed record HiddenLineShapes : Shapes<Curve> {
         double tolerance = conditions.Tolerances.Absolute;
         Seq<Option<int>> held = Matched(_placed.Map(static row => row.Content).Strict(), placed.Map(static row => row.Content).Strict());
         return IO.lift(() => Changed(placed, held, tolerance)).Bind(changed => changed.Match(
-            None: () => Scopes.Acquired(_drawing.Drawn(conditions, placed)).Map(whole => new Func<Fin<HiddenLineShapes>>(() => Joined(placed, [], whole.Points, Some(whole), basis: whole))),
             Some: local =>
                 from found in local.Region.Areas.IsEmpty ? IO.pure(Seq<Seq<int>>()) : SpatialSearch.Within(local.Standing, local.Region.Areas.Map(static Operand (area) => area))
                 let seen = toSeq(found.Flatten().Distinct().Order()).Strict()
@@ -188,7 +186,8 @@ public sealed record HiddenLineShapes : Shapes<Curve> {
                     : IO.pure(Option<HiddenLineShapes>.None)
                 let points = (Points.Filter(point => now.ContainsKey(point.Subject) && !local.Region.Holds(local.Region.ToDrawing * point.Location)).Map(point => point with { Subject = now[point.Subject] })
                     + drawn.ToSeq().Bind(static made => made.Points).Filter(point => local.Region.Holds(local.Region.ToDrawing * point.Location)).Map(point => point with { Subject = seen[point.Subject] })).Strict()
-                select new Func<Fin<HiddenLineShapes>>(() => Joined(placed, old.Filter(static row => !row.Crossed).Map(static row => row.Line).Strict(), points, drawn, basis: this))));
+                select new Func<Fin<HiddenLineShapes>>(() => Joined(placed, old.Filter(static row => !row.Crossed).Map(static row => row.Line).Strict(), points, drawn, basis: this)),
+            None: () => Scopes.Acquired(_drawing.Drawn(conditions, placed)).Map(whole => new Func<Fin<HiddenLineShapes>>(() => Joined(placed, [], whole.Points, Some(whole), basis: whole)))));
     }
 
     private Option<(Region Region, Seq<BoundingBox> Standing)> Changed(Seq<PlacedSubject> placed, Seq<Option<int>> held, double tolerance) {

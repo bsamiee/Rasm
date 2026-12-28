@@ -6,7 +6,6 @@ using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
 using MathNet.Numerics;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
 using SuperLinq;

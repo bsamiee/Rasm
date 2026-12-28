@@ -145,7 +145,7 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
             int coordinates = header.IsTiled ? 4 : 1;
             ReadOnlySpan<byte> sizes = MemoryMarshal.AsBytes(place[coordinates..]);
             long size = header.IsDeep ? BinaryPrimitives.ReadInt64LittleEndian(sizes) + BinaryPrimitives.ReadInt64LittleEndian(sizes[sizeof(long)..]) : place[coordinates];
-            next = at + (sizeof(int) * (lead + coordinates + (header.IsDeep ? 6 : 1))) + size;
+            next = at + sizeof(int) * (lead + coordinates + (header.IsDeep ? 6 : 1)) + size;
             if (size <= 0L || next > length
                 || !places.TryGetValue(header.IsTiled ? (part, place[0], place[1], place[2], place[3]) : (part, 0, place[0], 0, 0), out int index)) break;
             if (table[index] is 0L) table[index] = at;
@@ -186,11 +186,11 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
             writer.Write(Magic);
             writer.Write(Version | LongNames | (block.IsTiled ? Tiled : 0));
             Attribute("channels", "chlist", [.. header.Channels.SelectMany(static channel => (byte[])[
-                .. Encoding.UTF8.GetBytes(channel.Name), 0, .. MemoryMarshal.AsBytes<int>([(int)channel.PixelType, channel.PerceptuallyLinear ? 1 : 0, channel.XSampling, channel.YSampling])]), 0]);
+                .. Encoding.UTF8.GetBytes(channel.Name), 0, .. MemoryMarshal.AsBytes([(int)channel.PixelType, channel.PerceptuallyLinear ? 1 : 0, channel.XSampling, channel.YSampling])]), 0]);
             Attribute("compression", "compression", [(byte)header.Compression]);
             foreach (string window in (string[])["dataWindow", "displayWindow"])
-                Attribute(window, "box2i", MemoryMarshal.AsBytes<int>([region.MinX, region.MinY, region.MaxX, region.MaxY]));
-            if (block.IsTiled) Attribute("tiles", "tiledesc", [.. MemoryMarshal.AsBytes<int>([(int)region.Width, (int)region.Height]), 0]);
+                Attribute(window, "box2i", MemoryMarshal.AsBytes([region.MinX, region.MinY, region.MaxX, region.MaxY]));
+            if (block.IsTiled) Attribute("tiles", "tiledesc", [.. MemoryMarshal.AsBytes([(int)region.Width, (int)region.Height]), 0]);
             writer.Write((byte)0);
             writer.Write(file.Position + sizeof(long));
             writer.Write(MemoryMarshal.AsBytes(corner.AsSpan()));
@@ -225,6 +225,7 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
             foreach (Raster<GrayF32>? plane in planes)
                 plane?.Dispose();
         }
+
         return unit;
 
         static void Stored(PixelType type, ReadOnlySpan<float> values, Span<byte> row) {
@@ -237,6 +238,8 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
                 case PixelType.UInt:
                     TensorPrimitives.ConvertSaturating(values, MemoryMarshal.Cast<byte, uint>(row));
                     return;
+                case PixelType.Float:
+                    break;
                 default:
                     values.CopyTo(MemoryMarshal.Cast<byte, float>(row));
                     return;

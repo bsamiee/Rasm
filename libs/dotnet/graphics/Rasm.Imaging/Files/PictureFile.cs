@@ -73,7 +73,7 @@ public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, 
     internal static OpenedImage Of(FileMetadata metadata, Func<ImageReading, IO<PixelReader>> pixels, Option<IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>>> layers = default) {
         IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> held = layers.IfNone(IO.pure(Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>.None));
         return new(metadata, held.Map(static found => found.ToSeq().Bind(static row => row.Layers).Bind(static layer => layer.Names()).Strict()), reading => reading.Layer.Match(
-            Some: name => held.Bind(found => IO.lift(found.ToSeq().Bind(static row => row.Layers).Bind(static layer => layer.Rasters()).Find(row => row.Layer.Name == name)
+            Some: name => held.Bind(found => IO.lift(found.ToSeq().Bind(static row => row.Layers).Bind(static layer => layer.Rasters()).Find(row => string.Equals(row.Layer.Name, name, StringComparison.Ordinal))
                 .ToFin(Fault.Of(ImagingReason.NoSamples, name)))).Map(row => reading.Values ? row.Layer.Pixels.As(new PixelContent.Values()) : row.Layer.Pixels),
             None: () => pixels(reading))) {
             Document = held.Bind(found => found.Traverse(row => pixels(new()).Map(merged => new PictureFile.Document(row.Depth, row.Layers, merged))).As()),

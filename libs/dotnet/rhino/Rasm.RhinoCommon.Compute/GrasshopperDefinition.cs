@@ -154,7 +154,7 @@ public sealed record GrasshopperDefinition {
                 })
                 .As().Bind(wire => ComputeJson.Written(wire, version)).Map(json => (json, release))) {
                 Shortens = _source.Algo is not null && _cacheKey.IsSome,
-                Explained = static reply => reply.Json.Bind(json => Solved(json, reply.Timing)).Match<Option<Error>>(
+                Explained = static reply => reply.Json.Bind(json => Solved(json, reply.Timing)).Match(
                     Succ: static _ => None, Fail: static error => error.HasReason(RhinoReason.Raised) ? Some(error) : None),
             },
             Solved);

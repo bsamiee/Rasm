@@ -56,7 +56,7 @@ public sealed record Retiming : IEffect<Retiming> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Shot.Filter(shot => !shot.Unstated && context.Time.IsSome).Match(
-            Some: shot => Played(shot, context), None: static () => Fin.Succ(Option<EffectResult>.None));
+            Some: shot => Played(shot, context), None: static () => Option<EffectResult>.None);
 
     private Fin<Option<EffectResult>> Played(Shot shot, EffectContext context) {
         NodaTime.Duration time = NodaTime.Duration.Max(Start + context.Time.IfNone(NodaTime.Duration.Zero) * Speed, NodaTime.Duration.Zero);
@@ -65,7 +65,7 @@ public sealed record Retiming : IEffect<Retiming> {
         float moment = first >= last ? 0f : (float)(time.TotalSeconds * shot.Rate - first);
         return from source in context.At(first > last ? NodaTime.Duration.FromSeconds(last / shot.Rate) : time)
                let light = source.Input.Converted(source.Context.Encoding, context.Encoding)
-               from next in moment > 0f ? context.Neighbor(first + 1) : Fin.Succ(Option<(IEffect State, Picture Input, EffectContext Context)>.None)
+               from next in moment > 0f ? context.Neighbor(first + 1) : Option<(IEffect State, Picture Input, EffectContext Context)>.None
                select Some<EffectResult>(next.Fold(light, (picture, other) => context.Generated(new PictureBetween(
                    picture, other.Input.Converted(other.Context.Encoding, context.Encoding), Flow, moment) { Interval = (float)(1d / shot.Rate) })));
     }

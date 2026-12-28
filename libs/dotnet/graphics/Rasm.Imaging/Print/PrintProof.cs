@@ -5,7 +5,6 @@ using System.Numerics;
 using Rasm.Editing.Fields;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;

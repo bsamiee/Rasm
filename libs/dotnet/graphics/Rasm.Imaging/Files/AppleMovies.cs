@@ -52,7 +52,7 @@ internal static class AppleMovies {
         HdrMetadata levels = content.Length < 2 * sizeof(ushort) ? new() : new() {
             MaxContentLightLevel = BinaryPrimitives.ReadUInt16BigEndian(content), MaxFrameAverageLightLevel = BinaryPrimitives.ReadUInt16BigEndian(content[sizeof(ushort)..]),
         };
-        return display.Length < (8 * sizeof(ushort)) + (2 * sizeof(uint)) ? levels : levels with {
+        return display.Length < 8 * sizeof(ushort) + 2 * sizeof(uint) ? levels : levels with {
             MasteringPrimaries = new(Point(display[8..]), Point(display), Point(display[4..]), Point(display[12..])),
             MasteringMaxLuminance = BinaryPrimitives.ReadUInt32BigEndian(display[16..]) / 10_000d,
             MasteringMinLuminance = BinaryPrimitives.ReadUInt32BigEndian(display[20..]) / 10_000d,

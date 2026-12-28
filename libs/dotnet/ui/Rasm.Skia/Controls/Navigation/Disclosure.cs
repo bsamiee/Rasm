@@ -25,7 +25,7 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
 
     public override View Build(BuildContext context) {
         bool open = Open.ForAll(static bound => bound.Value.IfNone(noneValue: false));
-        Key key = (Key || Open.Map(static bound => bound.Key) || Header.Key || Header.Title.Map(static Key (name) => new Key.Named(name))).IfNone(View.Handle);
+        Key key = (Key || Open.Map(static bound => bound.Key) || Header.Key || Header.Title.Map(static Key (name) => new Key.Named(name))).IfNone(Handle);
         Key toggleKey = new Key.Named(nameof(Open)).Under(key);
         Key bodyKey = new Key.Named(nameof(Content)).Under(key);
         bool titled = Header.Title.IsSome || Header.Summary.IsSome || Header.Icon.IsSome;
@@ -37,7 +37,7 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
         return new Flex(PhysicalAxis.Vertical, [
             .. Divided ? Seq(Divider(PhysicalAxis.Vertical)) : [],
             .. titled || !heading.Actions.IsEmpty ? Seq<View>(heading) : [],
-            .. open ? Seq(Open.Match<View>(
+            .. open ? Seq(Open.Match(
                 Some: _ => new Layers(Content()) {
                     Key = bodyKey,
                     Accessibility = new() { Role = AccessibilityRole.Group, LabelledBy = toggleKey },

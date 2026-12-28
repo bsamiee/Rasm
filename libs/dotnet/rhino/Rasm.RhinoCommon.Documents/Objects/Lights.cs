@@ -304,7 +304,7 @@ public static class Lights {
             .OnMainThread;
 
     public static StateSource<Seq<LightState>> State(RhinoDoc doc)
-        => StateSource.Of<Seq<LightState>>(Read(doc),
+        => StateSource.Of(Read(doc),
             (DocumentEvents.LightsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()
                 + DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.Stepped, unit))).PerTurn().Signal().Feed,
             commit => from before in Read(doc)
@@ -370,9 +370,7 @@ public static class Lights {
 
     public static IO<Unit> Undelete(RhinoDoc doc, Guid id)
         => Commits.Write(doc,
-            from index in IO.lift(() => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: false)).ToFin(Fault.Of(RhinoReason.Missing, id)))
-            from restored in EditTransaction.Recorded(Calls.Accepted(() => doc.Lights.Undelete(index)), _ => Calls.Accepted(() => doc.Lights.Delete(index, quiet: true)))
-            select restored);
+            IO.lift(() => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: false)).ToFin(Fault.Of(RhinoReason.Missing, id))).Bind(index => EditTransaction.Recorded(Calls.Accepted(() => doc.Lights.Undelete(index)), _ => Calls.Accepted(() => doc.Lights.Delete(index, quiet: true)))));
 
     public static IO<Guid> Put(RhinoDoc doc, Option<Guid> id, LightSpec spec, Option<ObjectAttributes> attributes = default)
         => Commits.Write(doc,

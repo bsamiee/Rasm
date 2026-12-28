@@ -123,7 +123,7 @@ public sealed partial record FieldText {
     private static Fin<Option<object>> Value(Expression node)
         => Try.lift(() => Optional(Expression.Lambda<Func<object?>>(Expression.Convert(node, typeof(object))).Compile(preferInterpretation: true)())).Run();
 
-    private static string Quoted(string text) => $"u\"{s_escaped.Replace(text, static found => $"\\{Convert.ToString((int)found.Value[0], 8).PadLeft(3, '0')}")}\"";
+    private static string Quoted(string text) => $"u\"{s_escaped.Replace(text, static found => $"\\{Convert.ToString(found.Value[0], 8).PadLeft(3, '0')}")}\"";
 
     [GeneratedRegex(@"(?<!\{)(?:\{\{)*\{\d+,", RegexOptions.CultureInvariant)]
     private static partial Regex Padding { get; }

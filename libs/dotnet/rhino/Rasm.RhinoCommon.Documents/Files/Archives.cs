@@ -34,7 +34,7 @@ public sealed record ArchiveHeader(FilePath Path) {
                 : Fault.Of(RhinoReason.Declined, path));
 
     public IO<Option<EarthAnchor>> EarthAnchor
-        => use(Read<EarthAnchorPoint>(static path => Optional(File3dm.ReadEarthAnchorPoint(path)).ToFin(Fault.Of(RhinoReason.Unreadable, path))))
+        => use(Read(static path => Optional(File3dm.ReadEarthAnchorPoint(path)).ToFin(Fault.Of(RhinoReason.Unreadable, path))))
             .Bind(static anchor => IO.lift(() => Units.EarthAnchor.Of(anchor))).Bracket();
 
     public IO<T> PageViews<T>(Func<Seq<ViewInfo>, IO<T>> read)
@@ -47,7 +47,7 @@ public sealed record ArchiveHeader(FilePath Path) {
         => Scopes.Acquired(Read<Option<Bitmap>>(static path => Optional(File3dm.ReadPreviewImage(path)))).Bind(read).Bracket();
 
     public IO<T> Settings<T>(Func<File3dmSettings, IO<T>> read)
-        => use(Read<File3dm>(static path => Optional(File3dm.ReadSettings(path)).ToFin(Fault.Of(RhinoReason.Unreadable, path)))).Bind(model => read(model.Settings)).Bracket();
+        => use(Read(static path => Optional(File3dm.ReadSettings(path)).ToFin(Fault.Of(RhinoReason.Unreadable, path)))).Bind(model => read(model.Settings)).Bracket();
 
     public IO<Seq<File3dmPlugInDetails>> LoadedPlugIns => Settings(static settings => IO.lift(() => Conversions.Rows(settings.LoadedPlugIns())));
 

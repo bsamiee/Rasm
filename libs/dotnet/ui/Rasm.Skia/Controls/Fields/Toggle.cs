@@ -1,5 +1,4 @@
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
@@ -23,7 +22,7 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
     public override View Build(BuildContext context) {
         bool momentary = Kind == ControlKind.Momentary;
         HashSet<StyleState> states = Marked(Value.Value).Union(Value.States).Union(Value.Settable ? [] : [StyleState.Disabled]);
-        (Seq<View> Face, StyleRole Role, AccessibilityRole Spoken) shown = (momentary ? ControlKind.Button : Kind).SwitchPartially(
+        (Seq<View> Face, StyleRole Role, AccessibilityRole Spoken) = (momentary ? ControlKind.Button : Kind).SwitchPartially(
             (Toggle: this, States: states),
             @default: static (held, _) => (held.Toggle.Content.Add(new Layers(
                 new Flex(PhysicalAxis.Horizontal, s_spacer, s_spacer),
@@ -38,11 +37,11 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
                 Style = new(StyleRole.Toggle) { States = held.States },
             }) + held.Toggle.Content, StyleRole.Label, AccessibilityRole.CheckBox),
             button: static held => (held.Toggle.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq() + held.Toggle.Content, StyleRole.Button, AccessibilityRole.CheckBox));
-        return new Flex(PhysicalAxis.Horizontal, shown.Face) {
+        return new Flex(PhysicalAxis.Horizontal, Face) {
             Align = UnitPoint.Center,
-            Style = new(shown.Role) { States = states },
+            Style = new(Role) { States = states },
             Behavior = Behavior.None with { Interaction = Flipped(Value, Kind) },
-            Accessibility = new() { Role = momentary ? AccessibilityRole.Button : shown.Spoken },
+            Accessibility = new() { Role = momentary ? AccessibilityRole.Button : Spoken },
         }.Showing(Value);
     }
 

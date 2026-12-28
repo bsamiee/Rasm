@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Masks;
 

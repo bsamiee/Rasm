@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Events;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.DocObjects;

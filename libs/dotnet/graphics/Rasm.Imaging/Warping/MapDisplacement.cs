@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 using System.Text.Json;
-using Rasm.Editing.Properties;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
@@ -63,7 +62,7 @@ public sealed record MapDisplacement(
                 coordinates: () => Source.ToFin(Fault.Of(ImagingReason.Missing, Reading)).Bind(context.Image)
                     .Map(static frame => new Warp(new WarpMap.Places(Picture.Of(frame.As(new PixelContent.Values())), Upward: true))),
                 motion: () => Clip.ToFin(Fault.Of(ImagingReason.Missing, Reading)).Bind(clip => context.Clip(clip).Bind(held =>
-                    clip.At(context, held).Match(Some: shown => Followed(held, shown.Index, (float)shown.Pace), None: static () => Fin.Succ(Warp.Unmoved)))),
+                    clip.At(context, held).Match(Some: shown => Followed(held, shown.Index, (float)shown.Pace), None: static () => Warp.Unmoved))),
                 delay: Delayed)
             .Map(warp => (warp with { Sampler = Sampler }).Result);
 

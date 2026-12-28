@@ -153,8 +153,7 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
 
     [Description("Closes the openings of a cutter, or all of a solid. Refuses an object that has none")]
     public IO<Unit> Close(RhinoDoc doc, Guid target)
-        => from found in Found(doc, target)
-           from closed in cutters.OwnerOf(found).Match(
+        => Found(doc, target).Bind(found => cutters.OwnerOf(found).Match(
                Some: owner =>
                    from state in IO.lift(() => cutters.State(owner))
                    from cut in IO.lift(() => Fault.Unless(!CutBy(doc, owner.Id, state).IsEmpty, RhinoReason.Missing, owner.Id))
@@ -165,8 +164,7 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
                            from rows in Linked(doc, target)
                            from freed in rows.IterM(row => Link(doc, row.Owner, ids => ids.Filter(id => id != target)))
                            from whole in Written(doc, found, _ => held.Whole, None)
-                           select whole)
-           select closed;
+                           select whole));
 
     [Description("Brings solids up to what cuts them now. With again, one that is up to date is cut anew from its uncut shape")]
     public IO<Unit> Update(RhinoDoc doc, Seq<Guid> solids, bool again = false)

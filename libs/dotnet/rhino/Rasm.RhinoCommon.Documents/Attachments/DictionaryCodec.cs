@@ -43,8 +43,8 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
     public Error Refusal(ArchivableDictionary stored) => Fault.Of(RhinoReason.Unreadable, (Name, Stored: stored.Version, Current: Version));
 
     internal Fin<Option<T>> Read(ArchivableDictionary source, Transform placement)
-        => source.Find<ArchivableDictionary>(Name).Bind(found => found.Match<Fin<Option<T>>>(
-            Some: stored => FromDictionary(stored).Bind<Option<T>>(record => record switch {
+        => source.Find<ArchivableDictionary>(Name).Bind(found => found.Match(
+            Some: stored => FromDictionary(stored).Bind(record => record switch {
                 Envelope<T, ArchivableDictionary>.Decoded { Value: var value } =>
                     stored.Find<Transform>(Placement).Bind(saved => Followed(value, saved.IfNone(Transform.Identity), placement)).Map(Some),
                 Envelope<T, ArchivableDictionary>.Absent => Option<T>.None,
@@ -64,7 +64,7 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
            select written;
 
     private Fin<T> Followed(T value, Transform saved, Transform current)
-        => Transformed.Filter(_ => saved != current).Match<Fin<T>>(
+        => Transformed.Filter(_ => saved != current).Match(
             Some: follow => Fault.Unless(saved.TryGetInverse(out Transform back), RhinoReason.Unsupported, (Name, saved)).Bind(_ => follow(value, current * back)),
             None: () => value);
 
@@ -225,7 +225,7 @@ public static class AttachedData {
                 Size held => dictionary.Set(key, held),
                 SizeF held => dictionary.Set(key, held),
                 System.Drawing.Font held => dictionary.Set(key, held),
-                Rhino.Geometry.Interval held => dictionary.Set(key, held),
+                Interval held => dictionary.Set(key, held),
                 Point2d held => dictionary.Set(key, held),
                 Point3d held => dictionary.Set(key, held),
                 Point4d held => dictionary.Set(key, held),

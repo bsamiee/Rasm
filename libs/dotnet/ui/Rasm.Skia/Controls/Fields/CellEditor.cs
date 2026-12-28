@@ -131,7 +131,7 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
         PlotPlane plane = Navigation.Bind(static navigate => navigate.Plane.Value).IfNone(fit);
         Option<CellPen<T>> pen = Pen.Value.Filter(_ => Value.Settable);
         ImageSource cells = context.Remembered(new CellColors(grid, Color, Ground, context.Theme.Over(context.Tier, None).Inked(Ink.Strong)), CellColors.Drawn);
-        Seq<Positioned> ground = Seq<Positioned>(
+        Seq<Positioned> ground = Seq(
                 new Positioned(Vector2.Zero, new Image(cells) { Rules = ImageRules.Default with { Rendering = ImageRendering.Pixelated } }) { Span = new Vector2(grid.Columns, grid.Rows) })
             + toSeq(PhysicalAxis.Items).Bind(static axis => Seq<Positioned>(
                 new Mark(new Figure.Grid(axis) { Major = false }) { Style = StyleRole.GridFine, Inspect = false },

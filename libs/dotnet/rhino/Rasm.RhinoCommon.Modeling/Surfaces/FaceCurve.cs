@@ -65,7 +65,7 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
     }
 
     public sealed record Spline(Seq<(Point2d At, double Parameter, bool Fixed)> Nodes, params Seq<double> Refinements) : FaceCurve {
-        private unsafe delegate rhino_status SolveEntry(rhino_rows samples, ON_Geometry** curve);
+        private delegate rhino_status SolveEntry(rhino_rows samples, ON_Geometry** curve);
 
         public bool Periodic { get; init; }
 

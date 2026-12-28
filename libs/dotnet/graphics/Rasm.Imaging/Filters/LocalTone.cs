@@ -100,7 +100,7 @@ public sealed record LocalToneFilter(
         => context.Window.Match(
             Some: held => SurveysWholePicture ? context.Entire(input).Map(whole => this with { Whole = Some((held.Extent, held.Origin, whole.Input, whole.Context.Extent)) })
                 : this with { Whole = Some((held.Extent, held.Origin, input, context.Extent)) },
-            None: () => Fin.Succ(this));
+            None: () => this);
 }
 
 public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) {

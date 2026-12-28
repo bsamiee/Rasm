@@ -71,7 +71,7 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
         => _dragged.Bind(drag => Dropping(drag.Held, input)).Match(
             Some: drop => {
                 _dragged = drop.Phase == EditPhase.Commit || drop.Phase == EditPhase.Cancel ? None : _dragged.Map(drag => drag with { At = drop.At });
-                return (Event: (InputEvent)drop, Dropping: true);
+                return (Event: drop, Dropping: true);
             },
             None: () => (Event: input, Dropping: false));
 

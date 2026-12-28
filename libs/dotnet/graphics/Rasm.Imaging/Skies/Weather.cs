@@ -164,7 +164,7 @@ public sealed record WetPane : IEffect<WetPane> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from whole in context.Surveyed()
-           from pane in context.Playback.Filter(_ => Runs).Match<Fin<PaneFrame>>(
+           from pane in context.Playback.Filter(_ => Runs).Match(
                Some: shot => Streamed(shot.Rate, context),
                None: () => new PaneFrame(this, input) { Time = Clock.At(context).Time, Runs = Runs && context.Time.IsSome })
            select Some<EffectResult>(context.Generated(pane with {

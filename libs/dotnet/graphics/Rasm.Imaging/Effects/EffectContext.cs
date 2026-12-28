@@ -48,7 +48,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Option<(Picture Input, EffectContext Context)> Overview { get; init; }
 
     [Description("That picture as the effect drawn finds it")]
-    internal Func<Fin<Option<(Picture Input, EffectContext Context)>>> Surveyed { get; init; } = static () => Fin.Succ(Option<(Picture Input, EffectContext Context)>.None);
+    internal Func<Fin<Option<(Picture Input, EffectContext Context)>>> Surveyed { get; init; } = static () => Option<(Picture Input, EffectContext Context)>.None;
 
     [Description("Draws what a step makes of all of the picture a window is cut from, as far as the graph has led, under a name of its own")]
     internal Option<Func<EffectGraph, UInt128, EffectSweep, Seq<Picture>>> Sweeps { get; init; }
@@ -271,7 +271,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Light of all of the picture beside a window and the depth of its scene, for what mirrors them. They are made of its own pixels at half its size, or at the first smaller one a window can hold, so a mirrored front stays sharp. Where nothing is drawn ahead they come from the overview. None where the picture is not drawn in windows")]
     internal Fin<(Option<Picture> Light, Option<Picture> Depth)> Mirrored(ColorEncoding light) {
         int times = 1 << Enumerable.Range(1, 31).First(halvings => (long)(Canvas.Width >> halvings) * (Canvas.Height >> halvings) <= WindowedPicture.DrawnPixels
-            && int.Max(Canvas.Width, Canvas.Height) >> halvings <= (int)ShadingTypes.shading_grid_longest_side);
+            && int.Max(Canvas.Width, Canvas.Height) >> halvings <= ShadingTypes.shading_grid_longest_side);
         return Window.Bind(_ => Gathered(new EffectSweep(times, Guide(PlaneRole.Depth).IsSome ? 2 : 1, new EffectReach(2 * times, times), Reduced))).Match(
             Some: static drawn => Fin.Succ((drawn.Head, drawn.At(1))),
             None: () => Surveyed().Map(whole => (whole.Map(held => held.Input.Converted(held.Context.Encoding, light)), whole.Bind(static held => held.Context.Guide(PlaneRole.Depth)))));
@@ -331,7 +331,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Colors of a field over this picture, softened over a width in pixels. The softer they are, the smaller they are drawn before they are laid back")]
     internal Picture Painted(Field colors, double seconds = 0d, double softness = 0d) {
-        const int Longest = (int)ShadingTypes.shading_grid_longest_side;
+        const int Longest = ShadingTypes.shading_grid_longest_side;
         (PixelExtent canvas, UnitRect part) = Whole;
         return new Picture.Pattern(Extent, softness > 1d ? Softened() : colors) { Whole = Some((canvas, part)), Seconds = seconds }.Converted(ColorEncoding.LinearSrgb, Encoding);
 
@@ -342,7 +342,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             UnitRect around = new(UnitPoint.Clamped(part.Low.Vector - margin), UnitPoint.Clamped(part.High.Vector + margin));
             Vector2 size = Vector2.Clamp((around.High.Vector - around.Low.Vector) * whole / (float)step, Vector2.One, new Vector2(Longest));
             Picture drawn = new Picture.Pattern(PixelExtent.Validated((int)float.Ceiling(size.X), (int)float.Ceiling(size.Y)).ThrowIfFail(), colors) { Whole = Some((canvas, around)), Seconds = seconds };
-            return Patterns.Field.Of(new Picture.Filtered(drawn, new ImageFilter.Gaussian(double.Sqrt((softness * softness - step * step) / 12d) / step, WrapMode.Clamp)), Sampling.Cubic, area: around);
+            return Field.Of(new Picture.Filtered(drawn, new ImageFilter.Gaussian(double.Sqrt((softness * softness - step * step) / 12d) / step, WrapMode.Clamp)), Sampling.Cubic, area: around);
         }
     }
 

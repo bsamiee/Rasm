@@ -116,10 +116,7 @@ public readonly union WriteFormat(
             ModelFormat model => ([ModelFormat.Extension], Stated(model.Apply)),
             PlugInFormat plugIn => ([plugIn.Extension], Stated(options => Filled(options, plugIn.Options))),
             FilePdf pdf => (FileTypeRow.Named(".pdf"), (doc, path, file) => IO.lift(() => pdf.Write(path)).Map(_ => DocumentSave.Succeeded(doc, path, file))),
-            FileObjWriteOptions options => (FileTypeRow.Named(".obj"), (doc, path, file) => (
-                from beside in Scopes.Changed(() => options.ActualFilePathOnMac, held => options.ActualFilePathOnMac = held, path.To())
-                from written in Direct(options.WriteOptions, doc, path, file, () => FileObj.Write(path, doc, options))
-                select written).Bracket()),
+            FileObjWriteOptions options => (FileTypeRow.Named(".obj"), (doc, path, file) => Scopes.Changed(() => options.ActualFilePathOnMac, held => options.ActualFilePathOnMac = held, path.To()).Bind(beside => Direct(options.WriteOptions, doc, path, file, () => FileObj.Write(path, doc, options))).Bracket()),
             FilePlyWriteOptions options => (FileTypeRow.Named(".ply"), (doc, path, file) => Direct(options.WriteOptions, doc, path, file, () => FilePly.Write(path, doc, options))),
             FileSlcWriteOptions options => (FileTypeRow.Named(".slc"), (doc, path, file) =>
                 IO.lift(() => Fault.Unless(FileSlc.Write(path, doc, options), RhinoReason.Declined, path).Map(_ => DocumentSave.Succeeded(doc, path, file)))),

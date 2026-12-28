@@ -430,7 +430,7 @@ public closed record Axis : IInterpolated<Axis> {
            from _ in Fault.Unless(Contains(band, parsed), SkiaReason.Range, parsed)
            select parsed;
 
-    private protected virtual Fin<double> Read(string text, float current, QuantityFormat format) => format.Read(Notation.IfNone(() => Scale.Free.Notation), current, text);
+    private protected virtual Fin<double> Read(string text, float current, QuantityFormat format) => format.Read(Notation.IfNone(static () => Scale.Free.Notation), current, text);
 
     [Description("Writes a value as precisely as ticks this share of the axis apart need, or as a readout with no share stated")]
     public abstract Func<float, string> Formatter(QuantityFormat format, Option<float> least = default);

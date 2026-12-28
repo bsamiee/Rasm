@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;

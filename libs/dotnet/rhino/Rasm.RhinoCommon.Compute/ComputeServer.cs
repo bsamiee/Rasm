@@ -254,7 +254,7 @@ public sealed class ComputeServer(Uri endpoint) {
     [Description("Starts or stops the Rhino processes of the server, all of them or the one at a port, and answers the ports it touched with how many are ready")]
     public IO<(Seq<int> Shutdown, Seq<int> Spawned, Option<int> Active)> Children(ChildPoolAction action, Option<int> port = default)
         => IO.lift(Fault.Unless(port.IsNone || action != ChildPoolAction.Fill, RhinoReason.Unsupported, (action, port)))
-            .Bind(_ => Exchanged(HttpMethod.Post, $"{action.Key}{port.Map(static held => string.Create(CultureInfo.InvariantCulture, $"?port={held}")).IfNone("")}"))
+            .Bind(_ => Exchanged(HttpMethod.Post, action.Key + port.Map(static held => string.Create(CultureInfo.InvariantCulture, $"?port={held}")).IfNone("")))
             .Bind(static reply => IO.lift(reply.Answer<PoolReply>()))
             .Map(static held => (toSeq(held.Shutdown ?? []), toSeq(held.Spawned ?? []), Optional(held.Active)));
 

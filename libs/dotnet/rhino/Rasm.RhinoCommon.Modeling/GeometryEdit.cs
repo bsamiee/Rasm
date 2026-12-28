@@ -122,7 +122,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
     [Description("Prepares the edit once for every shape")]
     public virtual IO<Shapes<T>> Run<T>(Conditions conditions, Seq<T> subjects) where T : GeometryBase
-        => Prepared(conditions).Bind(steps => Operations.Copies<GeometryBase>([.. subjects], [steps])).Bind(static made => made.Cast<T>()).Bracket();
+        => Prepared(conditions).Bind(steps => Operations.Copies([.. subjects], [steps])).Bind(static made => made.Cast<T>()).Bracket();
 
     [Description("Answers what Rhino tells of the edit beside the shape: the parts it added, and where each other one went")]
     public IO<EditShapes> Tracked(Conditions conditions, GeometryBase subject) {
@@ -257,7 +257,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
             };
 
         private Fin<Seq<IsoStatus>> Sides(Surface surface)
-            => At.Match<Fin<Seq<IsoStatus>>>(
+            => At.Match(
                 Some: side => side switch {
                     IsoStatus stated => Seq(stated),
                     Point3d near => surface.Parameter(near).Map(at => (U: surface.Domain(0).NormalizedParameterAt(at.X), V: surface.Domain(1).NormalizedParameterAt(at.Y)))
@@ -597,7 +597,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
             => Calls.Each(Changes, (row, index) => read(row.At).ToFin(Fault.Of(RhinoReason.Mismatched, (row.At, subject.ObjectType), index)).Map(at => (At: at, row.Change)));
 
         internal override Option<Step<Curve>> OnCurve(Conditions conditions)
-            => Step.Then<Curve>(curve => IO.lift(() => Read<int>(curve, static at => at is int point ? Some(point) : None))
+            => Step.Then<Curve>(curve => IO.lift(() => Read(curve, static at => at is int point ? Some(point) : None))
                 .Bind(changes => curve.Nurbs.Bind(nurbs => ControlChange.Edited(changes,
                     at => Conversions.Within(at, nurbs.Points.Count).Map(_ => nurbs.Points[at]),
                     at => Conversions.Present(nurbs.Points.UVNDirectionsAt(at, out Vector3d u, out Vector3d v, out Vector3d n), (u, v, n)),
@@ -613,7 +613,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
         internal override Option<Step<Mesh>> OnMesh(Conditions conditions)
             => Step.Write<Mesh>(mesh =>
-                from changes in IO.lift(() => Read<ComponentIndex>(mesh, static at => at switch {
+                from changes in IO.lift(() => Read(mesh, static at => at switch {
                     int vertex => Some(new ComponentIndex(ComponentIndexType.MeshVertex, vertex)),
                     ComponentIndex { ComponentIndexType: ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex } vertex => Some(vertex),
                     _ => None,
@@ -626,7 +626,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 select unit);
 
         internal override Option<Step<PointCloud>> OnCloud(Conditions conditions)
-            => Step.Write<PointCloud>(cloud => IO.lift(() => Read<int>(cloud, static at => at switch {
+            => Step.Write<PointCloud>(cloud => IO.lift(() => Read(cloud, static at => at switch {
                 int point => Some(point),
                 ComponentIndex { ComponentIndexType: ComponentIndexType.PointCloudPoint, Index: var point } => Some(point),
                 _ => None,
@@ -635,7 +635,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
         internal override Option<Func<SubDStage, IO<EditShapes>>> OnSubD
             => Some<Func<SubDStage, IO<EditShapes>>>(stage =>
-                from changes in IO.lift(() => Read<uint>(stage.Staged, static at => at switch {
+                from changes in IO.lift(() => Read(stage.Staged, static at => at switch {
                     int vertex => Some(unchecked((uint)vertex)),
                     ComponentIndex { ComponentIndexType: ComponentIndexType.SubdVertex, Index: var vertex } => Some(unchecked((uint)vertex)),
                     ValueTuple<int, int> or ComponentIndex or null => None,

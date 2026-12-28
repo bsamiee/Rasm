@@ -62,12 +62,12 @@ public closed class KernelRows(int count, int stride) : KernelResource {
 
     [Description("Rows whose texture fields come from the function each is handed, as for a record")]
     public static KernelRows Of<TRow, T>(Seq<TRow> rows, Func<Func<KernelResource, KernelHandle>, TRow, T> stated) where T : unmanaged
-        => new Stated(BoundRecord.Stacked(rows.Map(row => BoundRecord.Of<T>(bind => stated(bind, row)))), Unsafe.SizeOf<T>());
+        => new Stated(BoundRecord.Stacked(rows.Map(row => BoundRecord.Of(bind => stated(bind, row)))), Unsafe.SizeOf<T>());
 
     [Description("Their values, once what writes them has run. A renderer reads them in one pass with the measurements they are combined with")]
     public Reading<ReadOnlyMemory<T>> Read<T>() where T : unmanaged
         => new(this is Stated ? [] : [this], found => Fault.Unless(Stride == Unsafe.SizeOf<T>(), ImagingReason.Mismatch, (typeof(T), Stride))
-            .Bind(_ => this is Stated stated ? Fin.Succ<object>(stated.Record.Bytes) : found(this))
+            .Bind(_ => this is Stated stated ? stated.Record.Bytes : found(this))
             .Bind(Fin<ReadOnlyMemory<T>> (bytes) => bytes is ReadOnlyMemory<byte> held ? held.Cast<byte, T>() : Fault.Of(ImagingReason.Mismatch, (typeof(T), Count))));
 }
 
@@ -123,7 +123,7 @@ public sealed record BoundRecord(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, Ke
     [Description("Record whose texture fields come from the function it is handed, which takes a picture or a volume and answers a handle for the field")]
     public static BoundRecord Of<T>(Func<Func<KernelResource, KernelHandle>, T> record) where T : unmanaged {
         List<KernelResource> sources = [with(Slots<T>.s_offsets.Count)];
-        BoundRecord stated = Of<T>(record(source => {
+        BoundRecord stated = Of(record(source => {
             sources.Add(source);
             return new KernelHandle { Place = (ulong)sources.Count };
         }));
@@ -138,7 +138,7 @@ public sealed record BoundRecord(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, Ke
     [Description("Records one after another with nothing between, as the rows of an array")]
     public static BoundRecord Stacked(Seq<BoundRecord> rows) {
         Seq<BoundRecord> stated = rows.Strict();
-        byte[] bytes = new byte[stated.Fold(0, static (size, row) => checked(size + row.Bytes.Length))];
+        byte[] bytes = new byte[stated.Sum(static row => row.Bytes.Length)];
         return new(bytes, stated.Fold((Offset: 0, Handles: Seq<(int Offset, KernelResource Source)>()), (held, row) => {
             row.Bytes.Span.CopyTo(bytes.AsSpan(held.Offset));
             return (held.Offset + row.Bytes.Length, held.Handles + row.Handles.Map(handle => (Offset: held.Offset + handle.Offset, handle.Source)));
@@ -202,10 +202,10 @@ public sealed record PixelKernel(Assembly Library, string Entry) {
     // --- [RECORDS]
 
     [Description("Kernel named after its record in snake case, from the library beside the record")]
-    public static PixelKernel Of<T>(T record) where T : unmanaged => new(typeof(T).Assembly, Named(typeof(T))) { Record = BoundRecord.Of<T>(record) };
+    public static PixelKernel Of<T>(T record) where T : unmanaged => new(typeof(T).Assembly, Named(typeof(T))) { Record = BoundRecord.Of(record) };
 
     public static PixelKernel Of<T>(Func<Func<KernelResource, KernelHandle>, T> record) where T : unmanaged
-        => new(typeof(T).Assembly, Named(typeof(T))) { Record = BoundRecord.Of<T>(record) };
+        => new(typeof(T).Assembly, Named(typeof(T))) { Record = BoundRecord.Of(record) };
 
     public PixelKernel Followed(params Seq<PixelKernel> steps) => this with { Record = Record.Followed(steps.Map(static step => step.Record)) };
 

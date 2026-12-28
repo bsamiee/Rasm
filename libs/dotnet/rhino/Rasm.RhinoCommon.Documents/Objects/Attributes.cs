@@ -212,7 +212,7 @@ public static unsafe class Attributes {
     }
 }
 
-public static unsafe class AttributeSteps {
+public static class AttributeSteps {
 
     // --- [STYLING]
 

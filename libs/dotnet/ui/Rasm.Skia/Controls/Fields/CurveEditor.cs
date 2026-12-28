@@ -113,7 +113,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                let label = Readout.Words.Write(format.Culture, "Curve.Fit")
                select (View)(Buttons.Pressable([new Text(label) { Role = TypeRole.Label, MaxLines = 1 }],
                    Some<Interaction>(new Interaction.Press(_ => Value.Edited(new Edit<Response<double>>(EditPhase.Commit, response => response.Fitted(spread.Least, spread.Most))))),
-                   new AccessibilityProperties { Label = label }) with { Key = new Key.Named(nameof(Response<double>.Fitted)).Under(Value.Key) })).ToSeq()
+                   new AccessibilityProperties { Label = label }) with { Key = new Key.Named(nameof(Response<>.Fitted)).Under(Value.Key) })).ToSeq()
             + Distribution.Map(spread => (View)new Text(Readout.Words.Write(format.Culture, "Curve.Acts", ("share", format.Write(Scale.Percent.Notation, Acting(held, spread, up))))) {
                 Role = TypeRole.Note, MaxLines = 1, Style = StyleRole.Caption,
             }).ToSeq()) { Gap = Gap.Row, Align = UnitPoint.Center, Wraps = true, Width = Sizing.Fill };
@@ -128,7 +128,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
         string placed = AlongName.IfNone(() => Readout.Words.Write(format.Culture, "Curve.Input"));
         string level = UpName.IfNone(() => Readout.Words.Write(format.Culture, "Curve.Output"));
         Option<EmpiricalDistribution> shared = Distribution.Filter(_ => held.Measure == ResponseMeasure.Value);
-        return new Grid(new Tracks(toSeq(Enumerable.Repeat<Sizing>(Sizing.Fill, shared.IsSome ? 3 : 2))), held.Knots.Map((_, index) => {
+        return new Grid(new Tracks(toSeq(Enumerable.Repeat(Sizing.Fill, shared.IsSome ? 3 : 2))), held.Knots.Map((_, index) => {
             Scale between = along.Within(index > 0 ? held.Knots[index - 1].At : along.Low.At, index + 1 < held.Knots.Count ? held.Knots[index + 1].At : along.High.At);
             return Seq(Typed(index, placed, between, static knot => knot.At, static (knot, at) => knot with { At = at }))
                 + shared.Map(spread => Typed(index, Readout.Words.Write(format.Culture, "Curve.Affects"), Scale.Percent,

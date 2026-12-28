@@ -36,7 +36,7 @@ file sealed class ColorJson : JsonConverter<Color> {
     }
 
     public override void Write(Utf8JsonWriter writer, Color value, JsonSerializerOptions options)
-        => writer.WriteStringValue(value.IsEmpty ? "" : string.Create(CultureInfo.InvariantCulture, $"#{value.ToArgb():X8}"));
+        => writer.WriteStringValue(value.IsEmpty ? "" : $"#{value.ToArgb():X8}");
 }
 
 file sealed class LengthUnitJson : JsonConverter<LengthUnit> {

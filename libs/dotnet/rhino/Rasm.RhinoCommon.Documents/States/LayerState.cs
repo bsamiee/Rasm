@@ -25,7 +25,7 @@ public sealed record LayerState(string Name) : NamedState(Table, Name) {
 
     public static NamedTable Table { get; } = new(StringComparer.Ordinal, static doc => IO.lift(() => Names(doc).Map<NamedState>(static name => new LayerState(name)).Strict())) {
         Hold = Current,
-        Importing = Some<Func<RhinoDoc, FilePath, Option<Seq<string>>, IO<Unit>>>(Imported),
+        Importing = Some(Imported),
     };
 
     public Option<Guid> Viewport { get; init; }

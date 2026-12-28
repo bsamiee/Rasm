@@ -160,7 +160,7 @@ public sealed record EffectVariation {
         => from evened in Differs ? Elements.FoldM(Effect, static (current, field) => field.Written(current, 0f)).As() : Effect
            let still = this with { Effect = evened with { Motions = evened.Motions.Filter(motion => motion.Setting != Setting.Key).Strict() } }
            from whole in still.WithLayers([]).Bind(clear => _slots.Least.Written(clear, 0f))
-           from varied in axis.Match<Fin<Effect>>(
+           from varied in axis.Match(
                Some: chosen => chosen switch {
                    VariationAxis.Place { Source: var source } =>
                        still.WithLayers(still.Layers.Head.Map(layer => layer with { Source = source }).IfNone(source).Cons(still.Layers.Skip(1))),

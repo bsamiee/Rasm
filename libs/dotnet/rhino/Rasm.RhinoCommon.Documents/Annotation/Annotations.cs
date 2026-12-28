@@ -263,7 +263,7 @@ public static class Annotations {
                         apply_kerning = run.ApplyKerning,
                         list_ordered = run.ListOrdered,
                     };
-                    return run.Stack.Match(None: () => row, Some: stack => stack switch {
+                    return run.Stack.Match(Some: stack => stack switch {
                         { Bottom: "" } => row with { stacked = (uint)StackRole.Top, superscript = true },
                         { Top: "" } => row with { stacked = (uint)StackRole.Bottom, subscript = true },
                         _ => row with {
@@ -272,7 +272,7 @@ public static class Annotations {
                             stacked_bottom = Held(stack.Bottom),
                             stacked_separator = stack.Separator.Map(static rune => (uint)rune.Value).IfNone(0u),
                         },
-                    });
+                    }, None: () => row);
                 }
             });
         }).OnMainThread;

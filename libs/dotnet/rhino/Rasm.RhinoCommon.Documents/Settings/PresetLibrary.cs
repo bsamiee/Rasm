@@ -13,7 +13,6 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Events;
-using Rasm.Storage;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
@@ -141,11 +140,9 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
             .Bind(node => RhinoJson.Decoded(name, () => node.Deserialize(json)));
 
     private Fin<PresetRecord> Encoded(PresetEntry<T> preset)
-        => from title in Conversions.Present(preset.Name.Trim()).ToFin(Fault.Of(RhinoReason.Unqualified, preset.Name))
-           from record in preset.Value.Match<Fin<PresetRecord>>(
+        => Conversions.Present(preset.Name.Trim()).ToFin(Fault.Of(RhinoReason.Unqualified, preset.Name)).Bind(title => preset.Value.Match(
                Succ: value => new PresetRecord(preset.Id, title, JsonSerializer.SerializeToElement(value, json), Migrations.Count + 1),
-               Fail: error => preset.Origin.Bind(static origin => origin.Record).Map(record => record with { Name = title }).ToFin(error))
-           select record;
+               Fail: error => preset.Origin.Bind(static origin => origin.Record).Map(record => record with { Name = title }).ToFin(error)));
 
     private IO<Seq<PresetRecord>> Rows(DictionaryOwner owner) => owner.Load(_rows).Map(static found => found.IfNone([]));
 

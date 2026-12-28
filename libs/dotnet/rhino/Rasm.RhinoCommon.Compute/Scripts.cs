@@ -33,7 +33,7 @@ public sealed partial class ScriptLanguage {
                 }),
             },
             static (answer, _) => ComputeJson.Read<ScriptReply>(answer).Map(static held => new ScriptResult(
-                toMap((held.Outputs ?? []).Select(static output => (output.Key, output.Value))),
+                toMap((held.Outputs ?? [with(StringComparer.Ordinal)]).Select(static output => (output.Key, output.Value))),
                 Conversions.Present(held.Stdout),
                 Conversions.Present(held.Stderr),
                 Optional(held.ElapsedMs).Map(static span => NodaTime.Duration.FromMilliseconds(span)))));

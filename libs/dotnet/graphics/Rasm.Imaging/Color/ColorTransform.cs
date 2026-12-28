@@ -99,7 +99,7 @@ public sealed record LogCurve(
         => new(logBase, logSideSlope, logSideOffset, linSideSlope, linSideOffset,
             Some((linSideBreak, linearSlope.IfNone(() => logSideSlope * linSideSlope / ((linSideSlope * linSideBreak + linSideOffset) * float.Log(logBase))))));
 
-    internal static LogCurve Default { get; } = Of(default(shading_log_curve));
+    internal static LogCurve Default { get; } = Of(default);
 
     internal static LogCurve Of(shading_log_curve stated)
         => new(2f, stated.log2_slope, stated.log_side_offset, stated.linear_side_slope, stated.linear_side_offset,
@@ -225,7 +225,7 @@ public closed record ColorTransform {
     public sealed record HueCurve(GradingStyle Style, Gamut Working, HashMap<HueCurveKind, Arr<Vector3>> Curves) : ColorTransform;
 
     [Description("Grades the colors of a range")]
-    public sealed record HueRange(Color.Grading.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform {
+    public sealed record HueRange(Grading.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform {
         [Description("Turns the hue moves")] public float Shift { get; init; }
         public float Saturation { get; init; } = 1f;
         public float Gain { get; init; } = 1f;

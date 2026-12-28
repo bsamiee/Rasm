@@ -363,11 +363,8 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
             from met in IO.lift(Fin<CrossingShapes> () => {
                 double tolerance = conditions.Tolerances.MeshIntersection;
                 IProgress<double>? progress = conditions.Progress.ValueUnsafe();
-                Polyline[] crossed;
-                Polyline[] shared;
-                Mesh merged;
                 bool accepted = second.ToSeq() is [var against]
-                    ? Intersection.MeshMeshTwoSets([first], [against], tolerance, out crossed, Overlaps, out shared, OverlapMesh, out merged, log, token, progress)
+                    ? Intersection.MeshMeshTwoSets([first], [against], tolerance, out Polyline[] crossed, Overlaps, out Polyline[] shared, OverlapMesh, out Mesh merged, log, token, progress)
                     : first.GetSelfIntersections(tolerance, out crossed, Overlaps, out shared, OverlapMesh, out merged, log, token, progress);
                 Option<string> message = Conversions.Present(log.ToString());
                 CrossingShapes made = new(Traced(ContactKind.Transverse, crossed) + Traced(ContactKind.Overlap, shared)) {

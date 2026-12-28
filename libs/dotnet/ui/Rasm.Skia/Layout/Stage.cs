@@ -29,7 +29,7 @@ public sealed record Stage(SKRect Bounds, float Scale) {
 
     public Option<PhysicalAxis> PanelAxis => Panel.Map(static panel => panel.Edge == UnitPoint.Top || panel.Edge == UnitPoint.Bottom ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical);
 
-    public Option<UnitPoint> DockEdge => Panel.Map(static panel => panel.Edge).Filter(static edge => (edge.X == Fraction.Half) != (edge.Y == Fraction.Half));
+    public Option<UnitPoint> DockEdge => Panel.Map(static panel => panel.Edge).Filter(static edge => edge.X == Fraction.Half != (edge.Y == Fraction.Half));
 
     public Option<StageRegion> Active => ActiveRegion.Bind(key => Regions.Find(held => held.Key == key)) || Regions.Head;
 

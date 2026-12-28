@@ -96,7 +96,7 @@ public sealed record Deflicker : IEffect<Deflicker> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Playback.Match(
-            Some: shot => Restored(input, context, shot), None: static () => Fin.Succ(Option<EffectResult>.None));
+            Some: shot => Restored(input, context, shot), None: static () => Option<EffectResult>.None);
 
     private Fin<Option<EffectResult>> Restored(Picture input, EffectContext context, Shot shot) {
         Measurement.Luminance reading = new(FrameStatistic.LogMean) { Working = context.Working };
@@ -147,7 +147,7 @@ public closed record Dehaze : IEffect<Dehaze> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this is { Strength: 0f } or Depth { Density: 0f } ? Option<EffectResult>.None
-            : from veil in this is Depth depth ? context.Required(PlaneRole.Depth).Map(distances => Some(context.Generated(new DepthVeil(distances, depth.Density)))) : Fin.Succ(Option<Picture>.None)
+            : from veil in this is Depth depth ? context.Required(PlaneRole.Depth).Map(distances => Some(context.Generated(new DepthVeil(distances, depth.Density)))) : Option<Picture>.None
               let refined = veil.Map(plane => Refining(input, context).Fold(plane, static (held, filter) => new Picture.Filtered(held, filter)))
               from clearing in Clearing(refined, context).In(input, context)
               select Some<EffectResult>(new Picture.Filtered(input, clearing));
@@ -294,7 +294,7 @@ public closed record Healing : IEffect<Healing> {
 
     private Option<NoiseProfile> Known => Noise.Filter(static held => !held.Sizes.IsEmpty);
 
-    Option<Func<PixelReader, IRenderer, IO<Healing>>> IEffect<Healing>.Measuring()
+    public Option<Func<PixelReader, IRenderer, IO<Healing>>> Measuring()
         => Grain is 0f || Known.IsSome ? None : Some<Func<PixelReader, IRenderer, IO<Healing>>>((picture, renderer) =>
             NoiseProfile.Found(picture, renderer).Map(found => this with { Noise = found || Noise }));
 
@@ -303,7 +303,7 @@ public closed record Healing : IEffect<Healing> {
     [Description("A look that states a way to fill leaves the place a person chose")]
     public Healing Over(Healing held) => Holes == s_spot ? this with { Holes = held.Holes, Widest = held.Widest } : this;
 
-    Option<EffectReach> IEffect<Healing>.Reach(EffectContext context)
+    public Option<EffectReach> Reach(EffectContext context)
         => from reads in context.Reads.Filter(_ => this is not Recorded)
            from holes in Holes.Reach(context)
            from source in Patches.Reach(context)
@@ -582,8 +582,8 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
     [Description("The subject alone or before a scene, given a drawing of each of its parts")]
     private Fin<Picture> Shown(Picture input, ForegroundFilter settings, Func<ForegroundFilter, Picture> drawn, Option<Picture> scene, EffectContext context)
         => from lit in Light.Traverse(light => light.Over(drawn(settings with { Part = ForegroundPart.Subject }), context).Map(subject => drawn(settings).Recolored(subject.Opaque))).As()
-           select scene.Match<Picture>(
-               Some: behind => lit.Match<Picture>(
+           select scene.Match(
+               Some: behind => lit.Match(
                    Some: cutout => new Picture.Filtered(input, settings with {
                        Part = ForegroundPart.Composed,
                        Scene = Some(behind),
@@ -613,7 +613,7 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
 }
 
 [Description("Parts a picture into a subject and what lies behind it, from a matte of any size")]
-public sealed record ForegroundFilter(Picture Matte, Masks.Foreground Edge) : ImageFilter {
+public sealed record ForegroundFilter(Picture Matte, Foreground Edge) : ImageFilter {
     public ForegroundPart Part { get; init; } = ForegroundPart.Cutout;
     [Description("Premultiplied picture of any size that takes the place of what lay behind, for the composed part")] public Option<Picture> Scene { get; init; }
     [Description("The premultiplied subject once it is lit again, with the colors of what lay behind it. The picture gives both where none are stated")]

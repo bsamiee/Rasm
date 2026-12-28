@@ -51,10 +51,8 @@ public sealed record PlacedRecord<T>(
 
     private Fin<Option<T>> Kept(PlacedObject piece, Keeper keeper)
         => Stored(keeper.Object, keeper.Place).Bind(found => Transformed.Filter(_ => found.IsSome).Match(
-            Some: follow => from motion in Stand(keeper.Place).Match(Some: stand => PlacedRecord.Motion(piece, keeper, stand), None: () => Fin.Succ(keeper.Placement))
-                            from value in motion.IsIdentity ? Fin.Succ(found) : found.Traverse(held => follow(held, motion)).As()
-                            select value,
-            None: () => Fin.Succ(found)));
+            Some: follow => Stand(keeper.Place).Match(Some: stand => PlacedRecord.Motion(piece, keeper, stand), None: () => keeper.Placement).Bind(motion => motion.IsIdentity ? found : found.Traverse(held => follow(held, motion)).As()),
+            None: () => found));
 
     private Option<DictionaryCodec<Seq<Placed<Point3d>>>> Stand(string place)
         => Name.Filter(_ => place.Length > 0 && Transformed.IsSome).Map(name => DictionaryCodec.Placed<Point3d>($"{name}{place} Stand", 1));
@@ -83,7 +81,7 @@ public sealed record PlacedRecord<T>(
         => new(answer, held.Value.Placed.Owner.Id, Steps(held.Value.Placed, held.Way[0].Place, kept), inner.Strict());
 
     private Seq<Step<ObjectAttributes>> Steps(PlacedObject piece, string place, Option<T> value)
-        => Seq(Store(place, value)) + Stand(place).Map(stand => stand.Edit<ObjectAttributes>(_ => Fin.Succ(value.Map(_ => Seq(PlacedRecord.Standing(piece)))))).ToSeq();
+        => Seq(Store(place, value)) + Stand(place).Map(stand => stand.Edit<ObjectAttributes>(_ => value.Map(_ => Seq(PlacedRecord.Standing(piece))))).ToSeq();
 
     private IO<Seq<PlacedValue<T>>> Written(RhinoDoc doc, Seq<PlacedObject> placed, Option<ObjectModes> modes, Func<Held, Fin<Change>> change)
         => from rows in Found(placed.Filter(static piece => !piece.Owner.IsReference).Strict())
@@ -120,7 +118,7 @@ public static class PlacedRecord {
     // --- [STORES]
 
     public static PlacedRecord<T> Of<T>(DictionaryCodec<T> codec, Func<Seq<Guid>, T> usual) {
-        return new((holder, place) => At(place).Read(holder), (place, value) => At(place).Edit<ObjectAttributes>(_ => Fin.Succ(value)), usual) {
+        return new((holder, place) => At(place).Read(holder), (place, value) => At(place).Edit<ObjectAttributes>(_ => value), usual) {
             Transformed = codec.Transformed,
             Name = codec.Name,
         };
@@ -176,7 +174,7 @@ public static class PlacedRecord {
         static Seq<(Guid Member, Guid Name)> Matched(File3dm model, InstanceDefinition block, Seq<File3dmObject> stored) {
             Seq<RhinoObject> members = Conversions.Rows(block.GetObjects());
             Func<File3dmObject, bool> modeled = static item => item.Attributes.Space is not ActiveSpace.PageSpace;
-            return Seq<Func<File3dmObject, bool>>(static _ => true, modeled, item => modeled(item) && Inner(item).ForAll(static inner => !inner.IsLinkedType))
+            return Seq(static _ => true, modeled, item => modeled(item) && Inner(item).ForAll(static inner => !inner.IsLinkedType))
                 .Map(rule => stored.Filter(rule).Strict()).Find(rows => rows.Count == members.Count).IfNone([])
                 .Zip(members).Bind(pair => Seq((Member: pair.Second.Id, Name: pair.First.Id)) + (pair.Second is InstanceObject { InstanceDefinition: { IsLinkedType: false } inner }
                     ? Matched(model, inner, Inner(pair.First).ToSeq().Bind(static found => toSeq(found.GetObjectIds())).Choose(id => Optional(model.Objects.FindId(id))).Strict())
@@ -189,7 +187,7 @@ public static class PlacedRecord {
 
     [Description("An object's id, or the id of a piece in one instance through copies and edits of the definition")]
     public static IO<Seq<Guid>> Ids(Seq<PlacedObject> pieces)
-        => Ways<Guid>(pieces, way => pieces.Traverse(piece => way(piece).Map(static path => path is [var single] ? single.Name
+        => Ways(pieces, way => pieces.Traverse(piece => way(piece).Map(static path => path is [var single] ? single.Name
             : ContentKeys.Of("PlacedObject", hash => path.Fold(hash, static (held, member) => held.Id(member.Name))).Id)).As());
 
     internal static IO<Seq<T>> Ways<T>(Seq<PlacedObject> placed, Func<Func<PlacedObject, Fin<Seq<Keeper>>>, Fin<Seq<T>>> read) {
@@ -229,7 +227,7 @@ public static class PlacedRecord {
         return stand.Read(keeper.Object).Bind(found => found.Bind(static rows => rows.Head)
             .Filter(prior => (keeper.Placement * (prior.ToModel * prior.Value)).DistanceTo(now.ToModel * now.Value) > piece.Owner.Document.ModelAbsoluteTolerance).Match(
                 Some: prior => Fault.Unless(prior.ToModel.TryGetInverse(out Transform back), RhinoReason.Unsupported, (stand.Name, prior)).Map(_ => now.ToModel * back),
-                None: () => Fin.Succ(keeper.Placement)));
+                None: () => keeper.Placement));
     }
 
     // --- [WRITES]

@@ -46,7 +46,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
         View Selection(Bound<Key> selected) {
             HashSet<Key> offered = toHashSet(matching.Map(static exhibit => exhibit.Key));
             Tabs tabs = new(matching.Map(exhibit => new Destination(exhibit.Key, exhibit.Item) {
-                Content = offersMatrix ? Some<Func<View>>(() => Matrix([exhibit])) : None,
+                Content = offersMatrix ? Some(() => Matrix([exhibit])) : None,
             }), selected with {
                 Value = selected.Value.Filter(offered.Contains) || matching.Head.Map(static exhibit => exhibit.Key),
             }) {
@@ -72,7 +72,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                     .. states.Map((held, col) => Cell(Label(held.Name, StyleRole.Header, TypeRole.Label), held.Key, held.Name, PhysicalAxis.Horizontal, col + 1)),
                 ])) : None;
             return new Scroll(PhysicalAxis.Horizontal, new Flex(PhysicalAxis.Vertical, [
-                .. heading.ToSeq(), .. Headers ? Seq<View>(Divider(PhysicalAxis.Vertical)) : [], new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, tiers.Map(TierRow)) { Gap = Gap.Group, Width = Sizing.Fill }).Grown(),
+                .. heading.ToSeq(), .. Headers ? Seq(Divider(PhysicalAxis.Vertical)) : [], new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, tiers.Map(TierRow)) { Gap = Gap.Group, Width = Sizing.Fill }).Grown(),
             ]) {
                 Accessibility = new() {
                     Role = AccessibilityRole.Grid,

@@ -155,9 +155,9 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
                 TextPress pressed = new(press, TextGeometry.Of(Aim.Tree, node, laid).ToSeq(), state.Selection);
                 return pressed.To(pressed.Texts, press.From).Map(selection => {
                     TextEditorState picked = state.Select(selection);
-                    return Session(picked, Previewed(current, picked), laid: Some(laid), selecting: Some<Func<HitTarget, SKPoint, Option<TextSelection>>>((target, point) =>
+                    return Session(picked, Previewed(current, picked), selecting: Some<Func<HitTarget, SKPoint, Option<TextSelection>>>((target, point) =>
                         pressed.To(ReferenceEquals(target.Tree, Aim.Tree) ? pressed.Texts : target.Owner.Layout.TextNode
-                            .Bind(text => TextGeometry.Of(target.Tree, text, Drafted(text, state.Selection))).ToSeq(), point)));
+                            .Bind(text => TextGeometry.Of(target.Tree, text, Drafted(text, state.Selection))).ToSeq(), point)), laid: Some(laid));
                 });
             }, None: () => Some(Session(state, Previewed(current, state))));
     }

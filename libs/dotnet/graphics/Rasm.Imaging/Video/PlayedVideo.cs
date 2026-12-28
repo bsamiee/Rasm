@@ -131,7 +131,7 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
                 return Built(last).Map(Filmed);
 
                 Fin<PlayedFrame> Built(int number)
-                    => from held in context.Ahead(context.Numbered(Moment(number)), context.Window.Map(_ => known.Extent)).BindFail(error => number == last ? (State: (IEffect)this, Input: picture, Context: known) : error)
+                    => from held in context.Ahead(context.Numbered(Moment(number)), context.Window.Map(_ => known.Extent)).BindFail(error => number == last ? (State: this, Input: picture, Context: known) : error)
                        let state = (PlayedVideo)held.State
                        from frame in state.Frame(held.Input, held.Context with { Time = Some(Moment(number)) }, context)
                        select frame with {
@@ -188,7 +188,7 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
             from now in context.Time
             let then = context.Numbered(now + raster.Line * ((double)raster.Lines / raster.Active.Fields / (Clock.Pace is 0f ? 1d : double.Abs(Clock.Pace))))
             where then != context.Number
-            select then).Traverse(then => context.Neighbor(then)).As().Map(found => found.Flatten().Map(next => next.Input.Converted(next.Context.Encoding, light)));
+            select then).Traverse(context.Neighbor).As().Map(found => found.Flatten().Map(next => next.Input.Converted(next.Context.Encoding, light)));
 }
 
 [Description("A picture on its way through a video, in linear Rec.709, with what plays beside it. Phosphor, slow cells, the locks of the set and links that feed on the display go on from the one before")]

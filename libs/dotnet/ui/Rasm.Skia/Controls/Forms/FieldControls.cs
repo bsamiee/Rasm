@@ -218,7 +218,7 @@ internal sealed record FieldControls {
         Fin<IO<Unit>> Held(Option<T> found) => found.Map(value => bound.Write(EditPhase.Commit, value)).ToFin(Fault.Of(SkiaReason.Unfit, transfer));
 
         Fin<IO<Unit>> Read(string typed)
-            => (Own(typed) || offered.Find(item => string.Equals(bound.Domain.Written(bound.Format, item), typed, StringComparison.OrdinalIgnoreCase))).Match<Fin<IO<Unit>>>(
+            => (Own(typed) || offered.Find(item => string.Equals(bound.Domain.Written(bound.Format, item), typed, StringComparison.OrdinalIgnoreCase))).Match(
                 Some: value => bound.Write(EditPhase.Commit, value),
                 None: () => from measured in bound.Measured().ToFin(Fault.Of(SkiaReason.Unreadable, typed))
                             from basis in (bound.Value || bound.Reference).ToFin(Fault.Of(SkiaReason.Missing, bound.Key))
@@ -238,7 +238,7 @@ internal sealed record FieldControls {
             _ when DrivenValues.InnerShape(typeof(T)) is { IsSome: true } inner => inner.Bind(shape => shape.Read(new Driving<T>(this, bound, kind, arrangement, samples)))
                 .IfNone(() => new Readout<T>(bound)),
             Bound<bool> flag => new Toggle(flag) { Kind = kind.IfNone(ControlKind.ToggleSwitch) },
-            { Domain: Domain<T>.Offered } => Offered<T>(bound, bound, kind, arrangement, face),
+            { Domain: Domain<T>.Offered } => Offered(bound, bound, kind, arrangement, face),
             Bound<Unicolour> color => new ColorPicker(color) { Kind = kind.IfNone(ControlKind.Bar) },
             Bound<ColorRamp> ramp => new GradientEditor(ramp),
             Bound<ResponseCurve> curve => new CurveEditor(curve) { Kind = kind.IfNone(ControlKind.Bar) },
@@ -256,7 +256,7 @@ internal sealed record FieldControls {
                 => new DateField<T>(bound) { Kind = kind.IfNone(ControlKind.Text) },
             Bound<Shortcut> chord => new ShortcutField(chord),
             _ => StateShape.Of<T>() switch {
-                StateShape.Choice => Offered<T>(bound, bound, kind, arrangement, face),
+                StateShape.Choice => Offered(bound, bound, kind, arrangement, face),
                 StateShape.Sequence { Element: StateShape.Choice item, Set: true }
                     => item.Read(new Many<T>(this, bound, kind, arrangement)),
                 StateShape.Maybe maybe => maybe.Inner.Read(new Present<T>(bound, kind.IfNone(ControlKind.ToggleSwitch), maybe.Instance)),

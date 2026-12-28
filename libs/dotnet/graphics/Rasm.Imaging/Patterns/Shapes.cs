@@ -93,8 +93,8 @@ public closed record DistanceField {
                place = placement.Laid(extent), depth = (uint)program.Depth,
                picture = new field_picture_slot { form = program.Distances.Exists(static held => held.Layered) ? field_picture_form.layers : field_picture_form.single },
            })
-               .Listing(static (ref field_shape held) => ref held.figures, [.. program.Steps.Map(static step => new field_figure { shape = step })])
-           select (Field)program.Distances.Fold(drawn, static (shape, distances) => shape.Showing(static (ref field_shape held) => ref held.picture, Some<KernelResource>(distances.Picture)));
+               .Listing(static (ref held) => ref held.figures, [.. program.Steps.Map(static step => new field_figure { shape = step })])
+           select (Field)program.Distances.Fold(drawn, static (shape, distances) => shape.Showing(static (ref held) => ref held.picture, Some<KernelResource>(distances.Picture)));
 
     // --- [FRAMES]
 
@@ -299,7 +299,7 @@ public sealed record Shapes(ShapePrimitive First, ShapeStyle Style, int Seed = 0
             + Join.Bind(static join => join.Smoothing).Share;
         return from valid in Fault.Unless(float.IsFinite(radius) && radius > 0f, ImagingReason.Range, radius)
                from elements in context.Scattered(input, copies with { Seed = copies.Seed ^ Seed }, Clock.At(context).Held)
-               from fill in RampTable.From([Style.Fill.Map(color => context.Working.Linear(color)).IfNone(Vector4.Zero)])
+               from fill in RampTable.From([Style.Fill.Map(context.Working.Linear).IfNone(Vector4.Zero)])
                select new PopulationLayer(new PointPopulation(elements), fill) {
                    Outline = Some(((DistanceField)new DistanceField.Placed(field, -center, Angle.Zero), radius)), Style = Some((Style, Style.Band(context.Canvas))), Ink = context.Working.Linear(Style.Outline), Thinness = (float)CopyThinness,
                };

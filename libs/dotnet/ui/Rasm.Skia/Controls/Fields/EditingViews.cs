@@ -122,7 +122,7 @@ public static class EditingViews {
 
         public View Entry
             => measured.Value.Settable ? new View.Opening(measured.Reading, () => new TextField(measured.Typed) {
-                Confirm = Some<Func<string, Option<string>, Fin<string>>>(measured.Confirmed),
+                Confirm = Some(measured.Confirmed),
             }) {
                 Key = new Key.Named("Edit").Under(measured.Value.Key),
                 Trigger = new Trigger.Typed { Scope = measured.Value.Key },

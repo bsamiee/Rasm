@@ -70,7 +70,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
                 + run.Entry.Fields.ToSeq().Map(static field => $"{field.Key}={field.Value}"))))),
             Estimate = estimate,
         }.Grown();
-        return Levels.Map<View>(levels => new Flex(PhysicalAxis.Vertical, Bar(levels, counts, culture), listed).Grown()).IfNone(listed);
+        return Levels.Map(levels => new Flex(PhysicalAxis.Vertical, Bar(levels, counts, culture), listed).Grown()).IfNone(listed);
     }
 
     private Option<string> Stamped(Option<LocalTimePattern> stamp, LogEntry entry) => stamp.Map(pattern => pattern.Format(entry.At.InZone(Zone).TimeOfDay));

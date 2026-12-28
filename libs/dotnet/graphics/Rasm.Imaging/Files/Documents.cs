@@ -58,7 +58,7 @@ internal static class Documents {
     private const int MaximumRecords = 8000;
     private const short MaskChannel = -2;
     private const short JoinedMaskChannel = -3;
-    private const int MaskFields = (4 * sizeof(int)) + (2 * sizeof(byte));
+    private const int MaskFields = 4 * sizeof(int) + 2 * sizeof(byte);
     private static readonly uint s_signature = BinaryPrimitives.ReadUInt32BigEndian("8BIM"u8);
     private static readonly uint s_unicode = BinaryPrimitives.ReadUInt32BigEndian("luni"u8);
     private static readonly uint s_section = BinaryPrimitives.ReadUInt32BigEndian("lsct"u8);
@@ -209,7 +209,7 @@ internal static class Documents {
                from outside in Word<byte>()
                from flags in Word<byte>()
                from _ in Take(joined && _remaining.Length >= MaskFields ? MaskFields : 0)
-               from stated in (flags & 16) is 0 ? (byte)0 : Word<byte>()
+               from stated in (flags & 16) is 0 ? 0 : Word<byte>()
                from density in (stated & 1) is 0 ? byte.MaxValue : Word<byte>()
                select new LayerMask(window, outside / (float)byte.MaxValue, density / (float)byte.MaxValue, (flags & 2) is not 0);
 
@@ -489,10 +489,10 @@ internal static class Documents {
                        block.Write(new byte[s_colorChannels.Count * sizeof(ushort)]);
                        return s_colorChannels.Map(static _ => (uint)sizeof(ushort));
                    })).Bind(color => record.Mask.Match(Some: mask => Coded(file.Depth, mask, [3], block).Map(coverage => color + coverage), None: () => IO.pure(color))))
-               let layered = (block.Length - DataBlock.Length - (6L * sizeof(uint)) + 1L) & ~1L
+               let layered = (block.Length - DataBlock.Length - 6L * sizeof(uint) + 1L) & ~1L
                from fits in IO.lift(Fault.Unless(layered <= uint.MaxValue, ImagingReason.Oversize, layered))
                from stated in IO.lift(() => {
-                   block.SetLength((DataBlock.Length + (6L * sizeof(uint)) + layered + 3L) & ~3L);
+                   block.SetLength((DataBlock.Length + 6L * sizeof(uint) + layered + 3L) & ~3L);
                    return Lead(layered, records.Zip(lengths).Map(static row => row.First.Fields(row.Second)));
                })
                select unit;
@@ -539,7 +539,7 @@ internal static class Documents {
     // --- [RECORDS]
 
     private static Seq<LayerRecord> Records(Seq<DocumentLayer> held)
-        => held.Bind(layer => layer switch {
+        => held.Bind(static layer => layer switch {
             DocumentLayer.Raster raster => Seq(new LayerRecord(raster.Name, raster.Mode.BlendModeKey, raster.Opacity, raster.Visible, []) {
                 Color = Some(raster.Pixels), Fill = raster.Fill, Mask = raster.Mask, Clipped = raster.Clipped,
             }),

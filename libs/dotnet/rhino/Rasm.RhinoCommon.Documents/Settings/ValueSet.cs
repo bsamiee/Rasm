@@ -40,7 +40,7 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
             .Filter(entry => entry.Key.Target == target && string.Equals(entry.Key.Owner, owner, StringComparison.Ordinal) && entry.Key.Path.Take(prefix.Count) == prefix)
             .Map(entry => (entry.Key.Path.Skip(prefix.Count), entry.Value))
             .Strict() switch {
-                [] => Fin.Succ<(T State, Seq<(Key Setting, Error Reason)> Refused)>((current, [])),
+                [] => (current, []),
                 var rows => RhinoJson.Decoded(owner, () => RhinoJson.Options.Restored(Merged(JsonSerializer.SerializeToNode(current, RhinoJson.Options), Grown(rows)), current))
                     .Map(static read => (read.State, read.Refused)),
             };

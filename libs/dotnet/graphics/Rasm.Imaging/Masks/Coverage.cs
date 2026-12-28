@@ -11,7 +11,6 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Relief;
-using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Imaging.Masks;
@@ -181,7 +180,7 @@ public closed record CoverageSource {
         public Seq<uint> Keys { get; init; }
 
         internal Field Share(RegionMap found, HashSeed seed) {
-            LanguageExt.HashSet<uint> chosen = toHashSet(Keys);
+            HashSet<uint> chosen = toHashSet(Keys);
             return found.Number(region => (chosen.IsEmpty || chosen.Contains(region.key), Trait.Map(trait => trait.Of(region)).IfNone(() => seed.Use(region.key).Share)) switch {
                 (false, _) => 0f,
                 (true, var level) when Low == High => level >= Low ? 1f : 0f,
@@ -429,7 +428,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
     public Fin<Option<Picture>> Plane(Picture input, EffectContext context) => Masks(input, context).Bind(masks => Plane(masks, context.Extent));
 
     internal Fin<Picture> Share(Picture input, EffectContext context)
-        => Plane(input, context).Bind(static plane => plane.Match(Some: static held => Fin.Succ(held), None: static () => Picture.Table([Vector4.One])));
+        => Plane(input, context).Bind(static plane => plane.Match(Some: static held => held, None: static () => Picture.Table([Vector4.One])));
 
     internal static Fin<Option<Picture>> Plane(Seq<Mask> masks, PixelExtent extent)
         => masks switch {

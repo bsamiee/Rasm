@@ -259,7 +259,7 @@ file sealed record EffectSubstitution(EffectPair Pair) : Difference<EffectChain>
 
     protected override Func<EffectChain, Fin<EffectChain>> Moved(EffectChain state, double by) {
         Effect next = by > 0d ? Pair.After : Pair.Before;
-        return chain => Pair.In(chain).Filter(held => held.Kind != next.Kind).Match<Fin<EffectChain>>(
+        return chain => Pair.In(chain).Filter(held => held.Kind != next.Kind).Match(
             Some: held => chain.Applied(new EffectEdit.Replace(next with {
                 Id = held.Id,
                 On = held.On,
@@ -318,7 +318,7 @@ file sealed record EffectPresence : Difference<EffectChain> {
         bool kept = _adds && Divides && state.Find(_placed.Id).Exists(held => (held with { Mix = held.Mix.Map(_ => _placed.Mix.Value) }) != _placed);
         float mix = Divides ? float.Clamp((float)(_placed.Mix.Value * present), 0f, 1f) : _placed.Mix.Value;
         return chain => (chain.Find(_placed.Id), present > 0d || kept) switch {
-            ( { IsSome: true } held, true) => Divides ? held.Filter(effect => effect.Mix.Value != mix).Match<Fin<EffectChain>>(
+            ( { IsSome: true } held, true) => Divides ? held.Filter(effect => effect.Mix.Value != mix).Match(
                 Some: effect => chain.Applied(new EffectEdit.Replace(effect with { Mix = effect.Mix.Map(_ => mix) })), None: () => chain) : chain,
             ( { IsSome: true }, false) => chain.Applied(new EffectEdit.Remove(_placed.Id)),
             (_, true) => chain.Applied(new EffectEdit.Insert(_placed with { Mix = _placed.Mix.Map(_ => mix) }, _place(chain))),

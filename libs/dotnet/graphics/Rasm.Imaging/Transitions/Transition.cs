@@ -28,7 +28,7 @@ public sealed partial record Transition {
         => Seq<(TransitionGuide Guide, bool Needed)>(
                 (TransitionGuide.Motion, Scene.Flow.Carried is not 0f),
                 (TransitionGuide.Depths, Scene.Camera.ParallaxX != UnitsNet.Length.Zero || Scene.Camera.ParallaxY != UnitsNet.Length.Zero),
-                (TransitionGuide.Order, Geometry.Exists(static sheet => sheet is TransitionContainer { Drawn: true }) || Scene.Wipe is { Influence: > 0f, Light: var light } && light.X.Equals(light.Y)))
+                (TransitionGuide.Order, Geometry.Exists(static sheet => sheet is TransitionContainer { Drawn: true }) || (Scene.Wipe is { Influence: > 0f, Light: var light } && light.X.Equals(light.Y))))
             .Filter(static row => row.Needed).Map(static row => row.Guide).Strict();
 
     [Description("What it needs and this moment does not bring")]

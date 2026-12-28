@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -105,7 +104,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
 
     public override View Build(BuildContext context) {
         Seq<Tool<TState>> tools = Declared.Shown(State).Strict();
-        return Interface<TState>.Current(tools, Open.Value).Map<View>(tool => new Drawing(this, tool, tools, context).Panel()).IfNone(() => new Layers { Style = Declared.Style(State) });
+        return Interface<TState>.Current(tools, Open.Value).Map(tool => new Drawing(this, tool, tools, context).Panel()).IfNone(() => new Layers { Style = Declared.Style(State) });
     }
 
     private sealed record Drawing(ToolPanel<TState> Owner, Tool<TState> Tool, Seq<Tool<TState>> Tools, BuildContext Context) {
@@ -158,7 +157,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
         }
 
         private Option<View> Stated(PanelPart part, bool alone)
-            => part.Switch<(Drawing Drawing, bool Alone), Option<View>>(
+            => part.Switch(
                 (Drawing: this, Alone: alone),
                 switcher: static held => held.Drawing.Owner.Layout.SwitcherSide.IsSome ? None
                     : held.Drawing.Switched(PhysicalAxis.Horizontal).Map(static tools => tools.Stretched(PhysicalAxis.Horizontal)),
@@ -191,7 +190,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
                 Collapses = collapses,
                 Closed = from state in Owner.State.Targets.Head from close in Tool.Search.Closed select close(state),
                 Submitted = (from state in Owner.State.Targets.Head from submit in Tool.Search.Submitted select (Func<string, IO<Unit>>)(words => submit(state, query, words)))
-                    || Owner.Declared.SearchArrangement.Filter(static results => results is Arrangement.Gallery).Map<Func<string, IO<Unit>>>(results => First(results)),
+                    || Owner.Declared.SearchArrangement.Filter(static results => results is Arrangement.Gallery).Map(results => First(results)),
                 Accessibility = new() { Shortcut = Tool.Search.Keys },
             });
 
@@ -207,7 +206,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
 
         private Option<View> Docking
             => Context.Layout.Map<View>(layout => {
-                Bound<PanelState> panel = layout.Setting<PanelState>(new Key.Named(nameof(PanelPart.Dock)).Under(Tool.Key), nameof(SessionLayout.Panel),
+                Bound<PanelState> panel = layout.Setting(new Key.Named(nameof(PanelPart.Dock)).Under(Tool.Key), nameof(SessionLayout.Panel),
                     static held => Some(held.Panel), static (held, state) => held with { Panel = state });
                 bool docked = panel.Value == Some(PanelState.Docked);
                 return Buttons.Pressable([new Layers { Style = new(StyleRole.Pin) { States = docked ? [StyleState.Chosen] : [] } }],

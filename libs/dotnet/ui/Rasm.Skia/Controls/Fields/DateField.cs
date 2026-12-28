@@ -57,13 +57,13 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             CalendarSystem calendar = (interval.Value || interval.Reference || interval.Default).Map(static held => held.Start.Calendar).IfNone(system);
             Option<LocalDate> min = In(Min, calendar);
             Option<LocalDate> max = In(Max, calendar);
-            return (new Flex(PhysicalAxis.Horizontal,
+            return new Flex(PhysicalAxis.Horizontal,
                 Dated(Endpoint(start: true), Clock.Dates, min, interval.Value.Map(held => max.Fold(held.End, LocalDate.Min)) || max),
                 CommandAppearance.Chevron(UnitPoint.Trailing),
                 Dated(Endpoint(start: false), Clock.Dates, interval.Value.Map(held => min.Fold(held.Start, LocalDate.Max)) || min, max)) {
                 Align = UnitPoint.Center,
                 Width = Sizing.Fill,
-            }).Showing(interval);
+            }.Showing(interval);
 
             Bound<LocalDate> Endpoint(bool start) => interval.Focused(
                 held => Some(start ? held.Start : held.End), (held, day) => {

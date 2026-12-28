@@ -232,7 +232,7 @@ public closed record Morph {
         => Scopes.Acquired(IO.lift(create)).Bind(morph => IO.lift(() => Fault.Unless(valid(morph), RhinoReason.Declined, this).Map(_ => Lent(native, morph))));
 
     private static unsafe Part Lent(bool native, SpaceMorph morph)
-        => Conversions.Present(native, morph.GetType()).Bind(s_address).Bind(field => Optional(field.GetValue(morph) as nint?)).Filter(static address => address is not 0).Match<Part>(
+        => Conversions.Present(native, morph.GetType()).Bind(s_address).Bind(field => Optional(field.GetValue(morph) as nint?)).Filter(static address => address is not 0).Match(
             Some: static address => new rhino_morph_definition { kind = rhino_morph_kind.host, source = new() { host = (ON_SpaceMorph*)address } },
             None: () => PointsMap(morph.MorphPoint));
 
@@ -280,7 +280,7 @@ public closed record Morph {
             => new() { kind = rhino_morph_kind.function, source = new() { function = new() { context = (void*)GCHandle<PointMap>.ToIntPtr(held), place = &Placed } } };
 
         [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-        private static unsafe Point3d Placed(void* context, Point3d point) => GCHandle<PointMap>.FromIntPtr((nint)context).Target.At(point).IfNone(Point3d.Unset);
+        private static Point3d Placed(void* context, Point3d point) => GCHandle<PointMap>.FromIntPtr((nint)context).Target.At(point).IfNone(Point3d.Unset);
     }
 }
 
@@ -310,7 +310,7 @@ public sealed class PreparedMorph {
     // --- [POINTS]
 
     public IO<Seq<Point3d>> Points(Seq<Point3d> points)
-        => Calls.OnGeometry(_guides, Using(() => Checked(points).Bind(valid => _lattice.Match<Fin<Seq<Point3d>>>(
+        => Calls.OnGeometry(_guides, Using(() => Checked(points).Bind(valid => _lattice.Match(
             Some: lattice => lattice.At(valid),
             None: () => _built switch {
                 Morph.NativeMorph native => Moved(native, valid),

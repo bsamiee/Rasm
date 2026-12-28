@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Numerics;
@@ -88,7 +87,7 @@ public class Field {
 
     [Description("A field with pictures and volumes in the texture slots of its record")]
     public static RecordField<TRecord> Of<TRecord>(Func<Func<KernelResource, KernelHandle>, TRecord> record) where TRecord : unmanaged {
-        BoundRecord bound = BoundRecord.Of<TRecord>(record);
+        BoundRecord bound = BoundRecord.Of(record);
         return new(MemoryMarshal.Read<TRecord>(bound.Bytes.Span), bound.Handles.Map(static FieldPart (slot) => new FieldPart.Showing(slot.Offset, Some(slot.Source))).Strict());
     }
 
@@ -112,7 +111,7 @@ public class Field {
     public static implicit operator Field(Picture picture) => Of(Some(picture));
 
     public static implicit operator Field(VolumeGrid grid)
-        => Of(grid.Reading with { picture = grid.Reading.picture with { form = field_picture_form.volume } }).Showing(static (ref field_picture held) => ref held.picture, Some<KernelResource>(grid.Cells));
+        => Of(grid.Reading with { picture = grid.Reading.picture with { form = field_picture_form.volume } }).Showing(static (ref held) => ref held.picture, Some<KernelResource>(grid.Cells));
 
     [Description("Linear Rec.709 light of a color, times its alpha")]
     internal static Vector4 Light(Unicolour color) {
@@ -128,7 +127,7 @@ public class Field {
                 Sampling.Linear => field_sampling.linear,
                 Sampling.Cubic or Sampling.Lanczos => field_sampling.smooth,
             }).IfNone(field_sampling.linear),
-        }).Showing(static (ref field_picture held) => ref held.picture, picture.Map(static held => (KernelResource)held));
+        }).Showing(static (ref held) => ref held.picture, picture.Map(static held => (KernelResource)held));
 
     // --- [NUMBERS]
 
@@ -149,7 +148,7 @@ public class Field {
     public Field Luminance => new(Worked, FieldLane.Luminance);
 
     [Description("This field as a record of its own that holds what it shows, for a reader of all four numbers")]
-    public Field Shown => field ??= Lane is FieldLane.Each && Response.IsNone ? this : Of(new field_value()).Following(static (ref field_value held) => ref held.value, this);
+    public Field Shown => field ??= Lane is FieldLane.Each && Response.IsNone ? this : Of(new field_value()).Following(static (ref held) => ref held.value, this);
 
     [Description("One number of it, which of a color is its light")]
     internal Field Single => Lane is FieldLane.Each ? new(this, FieldLane.Luminance) { Response = Response } : this;
@@ -197,7 +196,7 @@ public class Field {
 
     internal static Fin<Response<Vector4>> Ramped(ColorRamp ramp)
         => from _ in Fault.Unless(!ramp.Stops.IsEmpty, ImagingReason.NoSamples, ramp)
-           from stops in ramp.Dense<Vector4>(Light, Near, linear: static (_, space) => space == ColourSpace.RgbLinear).ToFin(Fault.Of(ImagingReason.Unsupported, ramp))
+           from stops in ramp.Dense(Light, Near, linear: static (_, space) => space == ColourSpace.RgbLinear).ToFin(Fault.Of(ImagingReason.Unsupported, ramp))
            let colors = stops.Map(static stop => new Knot<Vector4>((float)stop.At, stop.Color)).Strict()
            let under = ramp.Under.ToSeq().Bind(color => Seq(new Knot<Vector4>(0d, Light(color)), colors[0] with { At = 0d }))
            let over = ramp.Over.ToSeq().Bind(color => Seq(colors[^1] with { At = 1d }, new Knot<Vector4>(1d, Light(color))))
@@ -254,7 +253,7 @@ public class Field {
 
     [Description("Its number started over after every length, or run back and forth. X is then the length since the last start and Y its share")]
     public Field Repeated(float length, bool mirrored = false)
-        => Of(new field_ramp { past = mirrored ? field_repeat.mirrored : field_repeat.repeated, end = new Vector3(length, 0f, 0f) }).Reading(static (ref field_ramp held) => ref held.along, this);
+        => Of(new field_ramp { past = mirrored ? field_repeat.mirrored : field_repeat.repeated, end = new Vector3(length, 0f, 0f) }).Reading(static (ref held) => ref held.along, this);
 
     [Description("Two fields in one step. A curve joined to a number that is the same everywhere stays a curve and takes none")]
     private static Field Joined(
@@ -270,9 +269,9 @@ public class Field {
             RecordField<field_combination> started = Of(new field_combination {
                 operation = operation, first_lane = left.Lane, second_lane = right.Lane, mask_lane = mask.Map(static read => read.Lane).IfNone(FieldLane.X),
                 other = plain.IfNone(Vector4.Zero), share = share, softness = softness,
-            }).Reading(static (ref field_combination joined) => ref joined.first, left.Source);
-            RecordField<field_combination> both = plain.IsSome ? started : started.Reading(static (ref field_combination joined) => ref joined.second, right.Source);
-            return mask.Fold(both, static (joined, read) => joined.Reading(static (ref field_combination combination) => ref combination.mask, read.Source));
+            }).Reading(static (ref joined) => ref joined.first, left.Source);
+            RecordField<field_combination> both = plain.IsSome ? started : started.Reading(static (ref joined) => ref joined.second, right.Source);
+            return mask.Fold(both, static (joined, read) => joined.Reading(static (ref combination) => ref combination.mask, read.Source));
         }
     }
 
@@ -318,8 +317,6 @@ public class Field {
                 case FieldPart.Listing list:
                     MemoryMarshal.Write(bytes.AsSpan(part.Offset), rows(list.Rows));
                     MemoryMarshal.Write(bytes.AsSpan(part.Offset + Unsafe.SizeOf<nint>()), (uint)list.Count);
-                    break;
-                case FieldPart.Following:
                     break;
             }
         });

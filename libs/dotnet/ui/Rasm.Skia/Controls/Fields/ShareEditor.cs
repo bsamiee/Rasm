@@ -45,7 +45,7 @@ public sealed record ShareEditor(Bound<Shares> Value) : View.Component {
 
     private View Listed(Shares held, Seq<TrackSegment> segments, QuantityFormat format) {
         Seq<Seq<View>> rows = segments.Map((segment, index) => Seq<View>(Typed(held, segment, index)) + Counted(segment) + Seq<View>(Locked(segment, index, format)) + Details(index)).Strict();
-        return new Grid(new Tracks(Seq<Sizing>(Sizing.Fill) + toSeq(Enumerable.Repeat<Sizing>(Sizing.Content, rows.Map(static row => row.Count).Max(1) - 1))), rows) {
+        return new Grid(new Tracks(Seq(Sizing.Fill) + toSeq(Enumerable.Repeat(Sizing.Content, rows.Map(static row => row.Count).Max(1) - 1))), rows) {
             Align = UnitPoint.Leading,
             Width = Sizing.Fill,
         };

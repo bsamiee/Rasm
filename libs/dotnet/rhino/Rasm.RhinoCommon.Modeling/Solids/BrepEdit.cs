@@ -14,9 +14,9 @@ namespace Rasm.RhinoCommon.Modeling.Solids;
 public enum FaceBreaks {
     None = 0,
     Kinks = 1,
-    Tangents = 2,
-    Closed = 4,
-    Poles = 8,
+    Tangents = 1 << 1,
+    Closed = 1 << 2,
+    Poles = 1 << 3,
 }
 
 [Description("What only a solid or a sheet of joined faces has. Every other change is a GeometryEdit")]
@@ -127,7 +127,7 @@ public closed record BrepEdit : GeometryEdit {
             double tolerance = conditions.Tolerances.Absolute;
             return from held in IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [Face]))
                    let face = brep.Faces[Face]
-                   from inside in IO.lift(() => face.InteriorPoint())
+                   from inside in IO.lift(face.InteriorPoint)
                    from normal in IO.lift(() => Fault.Unless(face.ClosestPoint(inside, out double u, out double v), RhinoReason.Declined, Face).Map(_ => face.OrientedNormalAt(u, v)))
                    from pushed in !ExtendNeighbors ? Extruded(conditions, brep, face, inside, normal) : (
                        from flat in IO.lift(() => Face.Cons(toSeq(face.AdjacentFaces())).Filter(at => !brep.Faces[at].IsPlanar(tolerance)).Strict() is { IsEmpty: false } curved

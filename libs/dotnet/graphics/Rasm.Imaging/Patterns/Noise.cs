@@ -193,8 +193,8 @@ public sealed record NoiseSource(
             Vector2 way = Vector2.Transform(new Vector2(drift.X, drift.Y), Matrix3x2.CreateRotation(noise.place.turn.X));
             Field travel = Patterns.Field.Of(new field_time { pace = 1f, period = noise.period }).Through(at => (float)Travel(at, noise.period), noise.period);
             return Patterns.Field.Of(noise with { drift = Vector3.Zero })
-                .Following(static (ref field_noise held) => ref held.place.origin.X, travel * way.X + noise.place.origin.X)
-                .Following(static (ref field_noise held) => ref held.place.origin.Y, travel * way.Y + noise.place.origin.Y);
+                .Following(static (ref held) => ref held.place.origin.X, travel * way.X + noise.place.origin.X)
+                .Following(static (ref held) => ref held.place.origin.Y, travel * way.Y + noise.place.origin.Y);
         }
     }
 

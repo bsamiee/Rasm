@@ -73,7 +73,7 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
            from cover in Cover.Traverse(held => held.Plane(input, context)).As()
            select new GroundWeatherView(this, input.Converted(context.Encoding, s_light), camera, (Start + Clock.At(context).Time).TotalSeconds) {
                Depth = context.Guide(PlaneRole.Depth), SunlightShare = context.Above.Map(sky => context.Sunlight(sky, Level)), Cover = cover.Flatten(), Surroundings = context.Surroundings, Window = context.Window,
-               Whole = whole.Light, WholeDepth = whole.Depth, Shelter = Sights(context).Choose(sight => context.Sights.Find(sight)).Head,
+               Whole = whole.Light, WholeDepth = whole.Depth, Shelter = Sights(context).Choose(context.Sights.Find).Head,
            };
 }
 

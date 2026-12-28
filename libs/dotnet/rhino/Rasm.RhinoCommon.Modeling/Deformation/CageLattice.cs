@@ -130,7 +130,7 @@ public sealed record CageLattice {
 
     // --- [MARSHALING]
 
-    internal unsafe rhino_cage Lowered {
+    internal rhino_cage Lowered {
         get {
             rhino_cage cage = new() { world_to_parameter = ToParameters };
             (cage.order[0], cage.order[1], cage.order[2]) = (Net.Axes[0].Degree + 1, Net.Axes[1].Degree + 1, Net.Axes[2].Degree + 1);
@@ -139,7 +139,7 @@ public sealed record CageLattice {
         }
     }
 
-    internal static unsafe Fin<CageLattice> Raised(rhino_cage cage, double[] points, double[] knots) {
+    internal static Fin<CageLattice> Raised(rhino_cage cage, double[] points, double[] knots) {
         int s = cage.order[0] + cage.cv_count[0] - 2;
         int t = s + cage.order[1] + cage.cv_count[1] - 2;
         Transform toParameters = cage.world_to_parameter;
@@ -150,7 +150,7 @@ public sealed record CageLattice {
             .Bind(net => Validated(toParameters, net));
 
         static Fin<KnotVector> Axis(int order, double[] held)
-            => KnotVector.Validated(order - 1, toSeq((double[])[held[0], .. held, held[^1]])).MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, order));
+            => KnotVector.Validated(order - 1, toSeq([held[0], .. held, held[^1]])).MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, order));
     }
 }
 
@@ -304,7 +304,7 @@ internal static unsafe class MorphControls {
         => from kind in Conversions.Known(definition.kind)
            from localizers in Calls.Each(
                LanguageExt.Seq.createRange(new ReadOnlySpan<rhino_localizer>(definition.localizers, checked((int)definition.localizer_count))), static (row, _) => CageLocalizer.Raised(row))
-           from shape in kind is rhino_control_kind.cage ? Lattice(definition.shape.cage) : Fin.Succ(default(CageShape))
+           from shape in kind is rhino_control_kind.cage ? Lattice(definition.shape.cage) : default(CageShape)
            select (kind, new Morph.Cage(shape) {
                Localizers = localizers,
                Within = kind is rhino_control_kind.cage

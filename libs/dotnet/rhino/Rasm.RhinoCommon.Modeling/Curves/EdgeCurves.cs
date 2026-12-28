@@ -71,7 +71,7 @@ public sealed record EdgeCurves : IOperation<GeometryBase, Shapes<Curve>> {
            from edges in Around.Match(
                Some: component => source.Within([component])
                    .Bind(_ => around(component).ToFin(Fault.Of(RhinoReason.Mismatched, (component.ComponentIndexType, source.ObjectType)))),
-               None: () => Fin.Succ(all.Map(static edge => (Edge: edge, Reversed: false))))
+               None: () => all.Map(static edge => (Edge: edge, Reversed: false)))
            select adjacency.Match(Some: wanted => edges.Filter(row => valence(row.Edge) == wanted).Strict(), None: () => edges);
 
     private static EdgeAdjacency Adjacent(int faces)

@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Figures;

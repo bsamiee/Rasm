@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using Rasm.RhinoCommon.Units;
-using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Booleans;
 

@@ -56,7 +56,7 @@ public abstract record DocumentData {
     private static IO<Unit> Opened(RhinoDoc doc, Guid plugIn, FileReadOptions options, ArchivableDictionary root, string name, Option<DocumentData> known)
         => when(known.Match(Some: row => row.Reads(options), None: () => options.OpenMode || options.NewMode),
                 from stored in IO.lift(() => root.Required<ArchivableDictionary>(name))
-                from restore in IO.lift(() => known.Match<Fin<Option<IO<Unit>>>>(Some: row => row.Restored(doc, stored), None: static () => Option<IO<Unit>>.None))
+                from restore in IO.lift(() => known.Match(Some: row => row.Restored(doc, stored), None: static () => Option<IO<Unit>>.None))
                 from restored in restore.IfNone(unitIO)
                 from kept in Kept(doc, plugIn).SwapIO(held => restore.IsSome ? held.Remove(name) : held.AddOrUpdate(name, stored))
                 select unit).As()
@@ -80,7 +80,7 @@ public sealed record DocumentData<T>(
             .Bind(roots => IO.lift(() => roots.Traverse(root => Codec.Read(root, Transform.Identity)).As().Map(static found => found.Somes().Head)));
 
     internal override IO<Option<Func<Fin<ArchivableDictionary>>>> Pending(RhinoDoc doc, FileWriteOptions options)
-        => Held(doc, options).Map(held => Conversions.Present<Func<Fin<ArchivableDictionary>>>(!held.Equals(Default), () => Codec.ToDictionary(held)));
+        => Held(doc, options).Map(held => Conversions.Present(!held.Equals(Default), () => Codec.ToDictionary(held)));
 
     internal override Fin<Option<IO<Unit>>> Restored(RhinoDoc doc, ArchivableDictionary stored)
         => Codec.FromDictionary(stored).Map(record => record switch {

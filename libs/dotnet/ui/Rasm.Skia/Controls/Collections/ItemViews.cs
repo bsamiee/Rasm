@@ -27,7 +27,7 @@ internal sealed record ItemViews<T>(CollectionView<T> Collection, CollectionRows
 
     internal Key Label { get; } = Row.Key.Caption();
 
-    internal Option<View> Picture => Face.Picture.Map(picture => LivePicture.Pictured(picture));
+    internal Option<View> Picture => Face.Picture.Map(static picture => LivePicture.Pictured(picture));
 
     internal Option<View> Toggle => Face.On.Map(on => Form.Control(on, Held).LabelledBy(Label));
 

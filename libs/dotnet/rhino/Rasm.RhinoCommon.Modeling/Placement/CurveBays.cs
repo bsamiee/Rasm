@@ -24,7 +24,7 @@ public sealed record CurveBays(Seq<Option<double>> Widths, Seq<double> Piers) {
                 RhinoReason.OutOfRange, ends.Length).Map(_ => Seq(ends)),
             _ when curve.TryGetArc(out Arc circle) => Around(circle),
             _ => from shared in Sharing > 0
-                     ? Shared((curve.GetLength() - Stated.Sum(static length => length)) / Sharing).Bind(widest => Fitted(curve, widest)) : Fin.Succ(0d)
+                     ? Shared((curve.GetLength() - Stated.Sum(static length => length)) / Sharing).Bind(widest => Fitted(curve, widest)) : 0d
                  let steps = Steps(shared)
                  from stations in Walked(curve, steps, 4d * steps.Count * RhinoMath.SqrtEpsilon)
                  from opened in Opened(steps, stations.Map(curve.PointAt).Strict())
@@ -47,7 +47,7 @@ public sealed record CurveBays(Seq<Option<double>> Widths, Seq<double> Piers) {
     private Fin<Seq<Line>> Around(Arc circle) {
         return from stated in Stated.Traverse(Turn).As()
                from shared in Sharing > 0
-                   ? Shared(2d * circle.Radius * double.Sin((circle.Angle - stated.Sum(static turn => turn)) / (2d * Sharing))) : Fin.Succ(0d)
+                   ? Shared(2d * circle.Radius * double.Sin((circle.Angle - stated.Sum(static turn => turn)) / (2d * Sharing))) : 0d
                let steps = Steps(shared)
                from turns in steps.Traverse(step => Turn(step.Length)).As()
                let edges = turns.Scan(0d, static (at, turn) => at + turn).Strict()

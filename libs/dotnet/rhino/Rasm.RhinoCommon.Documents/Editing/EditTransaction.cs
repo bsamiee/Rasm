@@ -41,7 +41,7 @@ public sealed class EditTransaction {
         internal void Share(bool elsewhere) => Shared |= elsewhere;
     }
 
-    private static readonly System.Threading.AsyncLocal<EditTransaction?> s_running = new();
+    private static readonly AsyncLocal<EditTransaction?> s_running = new();
 
     private readonly Stack<Restoration> _restorations = new();
     private readonly Dictionary<Guid, Option<Prior>> _objects = [];

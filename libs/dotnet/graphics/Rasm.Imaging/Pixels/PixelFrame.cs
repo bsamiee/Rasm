@@ -347,7 +347,7 @@ public sealed class PixelFrame {
                 (int row, int column) = (held.Y - Origin.Y, held.X - Origin.X);
                 PixelFrame frame = new(held.Location, size, Extent, Content);
                 View.Span.Slice(row, column, held.Height, held.Width).CopyTo(frame._pixels);
-                return (UInt32Samples.Match(Some: samples => frame.WithUInt32Samples(samples.Slice(row, column, held.Height, held.Width)), None: () => frame))
+                return UInt32Samples.Match(Some: samples => frame.WithUInt32Samples(samples.Slice(row, column, held.Height, held.Width)), None: () => frame)
                     .Marked(Damage.Filter(part => part.Area.IntersectsWith(held)));
             }),
         };

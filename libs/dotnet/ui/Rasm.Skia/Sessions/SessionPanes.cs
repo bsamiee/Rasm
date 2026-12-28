@@ -161,7 +161,7 @@ internal sealed class SessionPanes<TState>(
         Sizing Covering(PanelArrangement arranged) {
             float most = (float)arranged.MaxHeight * mount.Stage.Active.Map(static region => region.Frame.Height).IfNone(mount.Stage.Bounds.Height);
             return arranged.MaxHeight == Fraction.MaxValue ? arranged.Height
-                : arranged.Height with { Max = StyleLength.Validated(arranged.Height.Max.Map(length => mount.Theme.Points(length)).Fold(most, float.Min)).ToOption() };
+                : arranged.Height with { Max = StyleLength.Validated(arranged.Height.Max.Map(mount.Theme.Points).Fold(most, float.Min)).ToOption() };
         }
 
         Option<PaneContent> Collapsed()

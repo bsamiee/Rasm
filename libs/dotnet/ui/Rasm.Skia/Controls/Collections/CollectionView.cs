@@ -173,7 +173,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(item.Face.Name) },
             }),
             Arrangement.Line or Arrangement.Sentence => Segmented(rows, culture, static item => item.Faced()),
-            Arrangement.Tabs => Chosen.Match<View>(
+            Arrangement.Tabs => Chosen.Match(
                 Some: chosen => new Tabs(rows.Rows.Map(row => {
                     ItemViews<T> item = new(this, rows, row, culture);
                     return new Destination(row.Key, new Item<Key>(item.Face.Name) {
@@ -244,7 +244,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     // --- [LINES]
 
-    internal View.List Windowed(CollectionRows<T> rows, CultureInfo culture, Func<OutlineRow<CollectionItem<T>>, bool, View> draw,
+    internal List Windowed(CollectionRows<T> rows, CultureInfo culture, Func<OutlineRow<CollectionItem<T>>, bool, View> draw,
         Func<OutlineRow<CollectionItem<T>>, bool, float> estimate, float fallback) {
         HashSet<Key> ends = toHashSet(rows.Sections.Choose(static section => section.Rows.Last).Map(static row => row.Key));
         return Lined(rows.Sections.Map(static section => (section, section.Rows.Map(static row => row.Key))), culture,
@@ -252,12 +252,12 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             key => rows.ByKey.Find(key).Map(entry => Estimate.Map(read => read(entry.Row.Item.Item)).IfNone(() => estimate(entry.Row, ends.Contains(key)))), fallback);
     }
 
-    internal View.List Lined(Seq<(CollectionSection<T> Section, Seq<Key> Lines)> sections, CultureInfo culture,
+    internal List Lined(Seq<(CollectionSection<T> Section, Seq<Key> Lines)> sections, CultureInfo culture,
         Func<Key, Option<View>> draw, Func<Key, Option<float>> estimate, float fallback) {
         Option<View> addition = Addition(culture);
         Seq<(Option<View> Heading, Seq<Key> Lines)> headed = sections.Map(held => (Heading(held.Section, culture), held.Lines)).Strict();
         HashMap<Key, View> extras = Keyed.Index((headed.Choose(static section => section.Heading) + addition.ToSeq()).Choose(static view => view.Key.Map(key => (key, view))));
-        return new View.List(PhysicalAxis.Vertical,
+        return new List(PhysicalAxis.Vertical,
             (headed.Bind(static section => section.Heading.Bind(static view => view.Key).ToSeq() + section.Lines) + addition.Bind(static view => view.Key).ToSeq()).Strict(),
             key => (draw(key) || extras.Find(key)).IfNone(Empty)) {
             Estimate = Some<Func<Key, float>>(key => estimate(key).IfNone(fallback)),

@@ -10,7 +10,7 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal interface IDefinedObject {
-    Fin<RhinoObject> Renewed(GeometryBase geometry);
+    public Fin<RhinoObject> Renewed(GeometryBase geometry);
 }
 
 public abstract class DefinedCurveObject<TSelf, T> : CustomCurveObject, IDefinedObject

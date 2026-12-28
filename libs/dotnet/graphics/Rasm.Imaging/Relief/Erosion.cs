@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Pixels;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Relief;

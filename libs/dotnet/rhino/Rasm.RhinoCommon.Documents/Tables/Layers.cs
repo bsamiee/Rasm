@@ -196,7 +196,7 @@ public sealed class Layers : CurrentTable<Layer> {
             from definitions in Definitions.Live(doc).Map(rows => rows.Filter(row => row is { IsReference: false, IsLinkedType: false }
                 && Conversions.Rows(row.GetObjects()).Exists(part => indices.Contains(part.Attributes.LayerIndex))).Map(static row => row.Id).Strict()).Bracket()
             from parts in definitions.IterM(id => Definitions.EditMembers(doc, id, part => indices.Contains(part.Attributes.LayerIndex) ? moves : []))
-            from clippers in ObjectEdits.Edit<ClippingPlaneSurface>(
+            from clippers in ObjectEdits.Edit(
                 doc,
                 new ObjectTarget.Where(ObjectTarget.All.InSpace(ActiveSpace.None, ObjectType.ClipPlane), static found => !found.IsReference),
                 found => Optional(found as ClippingPlaneObject).Bind(plane => ClipParticipation.Of(plane.ClippingPlaneGeometry).Moved(indices, kept.Index))

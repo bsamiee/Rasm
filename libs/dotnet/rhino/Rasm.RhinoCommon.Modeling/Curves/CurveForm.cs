@@ -258,9 +258,9 @@ public closed record CurveFit : ISingleOperation<Seq<Point3d>, Curve> {
                 from merged in polygon.MergeAngle.Traverse(angle => IO.lift(() => line.MergeColinearSegments(angle, polygon.Closed))).As()
                 from curve in Calls.Of<Curve>(() => new PolylineCurve(line))
                 select curve,
-            (Interpolated fit, _) => Calls.Of<Curve>(() => Curve.CreateInterpolatedCurve(points, fit.Degree, fit.Knots,
+            (Interpolated fit, _) => Calls.Of(() => Curve.CreateInterpolatedCurve(points, fit.Degree, fit.Knots,
                 Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
-            (Controlled fit, _) => Calls.Of<Curve>(() => fit.Periodic ? NurbsCurve.Create(periodic: true, fit.Degree, points) : Curve.CreateControlPointCurve(points, fit.Degree)),
+            (Controlled fit, _) => Calls.Of(() => fit.Periodic ? NurbsCurve.Create(periodic: true, fit.Degree, points) : Curve.CreateControlPointCurve(points, fit.Degree)),
             (Approximated fit, _) => Calls.Of<Curve>(() => NurbsCurve.CreateFromFitPoints(points, fit.Accuracy.IfNone(conditions.Tolerances.Absolute), fit.Degree, fit.Periodic,
                 Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
             (Hermite fit, _) => Calls.Of<Curve>(() => NurbsCurve.CreateHSpline(points, Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),

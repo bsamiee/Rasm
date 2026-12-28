@@ -96,7 +96,7 @@ internal static class Marks {
                                 SKPoint.Empty, new SKPoint(1f, 0f), [color.WithAlpha(0f), color], SkiaColors.Srgb, SKShaderTileMode.Clamp))))
                             .Bind(ramp => ramp.Using(colors => Gridded(colors, field, geometry.Frame, geometry.Traced(pass, interior: true))));
 
-                    Seq<Option<SKColorF>> stops = Stops(scale.Match<Func<Fraction, Option<SKColorF>>>(
+                    Seq<Option<SKColorF>> stops = Stops(scale.Match(
                         Some: ramp => Resolved(layout, ramp),
                         None: () => fraction => lead.Map(color => color.WithAlpha(color.Alpha * (float)fraction))));
                     return Levelled(pass, stops, pass.Cache.Levels.GetOrAdd(pass.Resources, geometry, () => Levels(field, geometry.Frame)));

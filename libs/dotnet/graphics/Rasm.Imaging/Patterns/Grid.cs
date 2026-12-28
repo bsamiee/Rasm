@@ -114,9 +114,9 @@ public sealed record Grid(
                 place = place, size = Cell, reading = reading,
             });
             ornament = pull.Fold(ornament, (held, move) => held
-                .Following(static (ref field_ornament grid) => ref grid.place.origin.X, move.Across + place.origin.X)
-                .Following(static (ref field_ornament grid) => ref grid.place.origin.Y, place.origin.Y - move.Up));
-            ornament = widths.Fold(ornament, (held, width) => held.Following(static (ref field_ornament grid) => ref grid.strap.width, Field.Min(width * scale, whole)));
+                .Following(static (ref grid) => ref grid.place.origin.X, move.Across + place.origin.X)
+                .Following(static (ref grid) => ref grid.place.origin.Y, place.origin.Y - move.Up));
+            ornament = widths.Fold(ornament, (held, width) => held.Following(static (ref grid) => ref grid.strap.width, Field.Min(width * scale, whole)));
             return Pattern == GridPattern.Hexagon ? Celled(new Vector2(1.5f, Rise), new Vector2(0f, 2f * Rise), Even(6, Vector2.Zero, 0d))
                 : Pattern == GridPattern.Triangle ? Celled(
                     Vector2.UnitX, new Vector2(0.5f, Rise), Even(3, new Vector2(0.5f, Rise / 3f), 7d / 6d), Even(3, new Vector2(1f, Rise * 2f / 3f), 1d / 6d))
@@ -124,8 +124,8 @@ public sealed record Grid(
 
             RecordField<field_ornament> Celled(Vector2 along, Vector2 up, params Seq<Seq<shading_ornament_corner>> cells)
                 => ornament.With(held => held with { design = new shading_ornament_design { along = along, up = up, form = held.design.form } })
-                    .Listing(static (ref field_ornament held) => ref held.design.corners, [.. cells.Flatten()])
-                    .Listing(static (ref field_ornament held) => ref held.design.tiles, [.. cells.Map(static (cell, kind) => new shading_ornament_tile { corners = (uint)cell.Count, kind = (uint)kind })]);
+                    .Listing(static (ref held) => ref held.design.corners, [.. cells.Flatten()])
+                    .Listing(static (ref held) => ref held.design.tiles, [.. cells.Map(static (cell, kind) => new shading_ornament_tile { corners = (uint)cell.Count, kind = (uint)kind })]);
         }
 
         static Seq<shading_ornament_corner> Even(int sides, Vector2 middle, double first)

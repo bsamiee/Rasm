@@ -94,7 +94,7 @@ internal closed record Profile {
     internal double Reach => this switch { Straight line => double.Max(line.From.X, line.To.X), Round round => round.Center.X + round.Radius };
 
     internal Option<double> Crossing
-        => this is Straight { From.X: var start, To.X: var end } && start < 0d != end < 0d ? Some(start / (start - end)) : None;
+        => this is Straight { From.X: var start, To.X: var end } && (start < 0d) != (end < 0d) ? Some(start / (start - end)) : None;
 
     internal (double Start, double End) Extent
         => (this, Crossing.ToSeq()) switch {

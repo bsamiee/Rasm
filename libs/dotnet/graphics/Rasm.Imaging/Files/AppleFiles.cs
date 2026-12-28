@@ -41,15 +41,15 @@ internal static class AppleFiles {
         => (from source in use(IO.lift(() => Optional(original.Source()).ToFin(Fault.Of(ImagingReason.Unreadable, name))))
             from held in IO.lift(Fault.Unless(source.ImageCount > 0, ImagingReason.UnknownFormat, name))
             from properties in use(IO.lift(() => Optional(source.CopyProperties(dict: null, (int)source.GetPrimaryImageIndex())).ToFin(Fault.Of(ImagingReason.Unreadable, name))))
-            let tiff = properties[ImageIO.CGImageProperties.TIFFDictionary] as NSDictionary
-            let exif = properties[ImageIO.CGImageProperties.ExifDictionary] as NSDictionary
+            let tiff = properties[CGImageProperties.TIFFDictionary] as NSDictionary
+            let exif = properties[CGImageProperties.ExifDictionary] as NSDictionary
             select FileMetadata.Of(
-                Text(tiff?[ImageIO.CGImageProperties.TIFFSoftware]),
-                [(Text(exif?[ImageIO.CGImageProperties.ExifDateTimeOriginal]), Text(exif?[ImageIO.CGImageProperties.ExifOffsetTimeOriginal]).Bind(FileMetadata.Zoned)),
-                    (Text(tiff?[ImageIO.CGImageProperties.TIFFDateTime]), Text(exif?[ImageIO.CGImageProperties.ExifOffsetTime]).Bind(FileMetadata.Zoned))],
-                Optional(properties[ImageIO.CGImageProperties.DPIWidth] as NSNumber).Map(static width => width.DoubleValue),
-                Text(tiff?[ImageIO.CGImageProperties.TIFFImageDescription]).ToSeq().Bind(FileMetadata.Fielded)) with {
-                FocalLengthIn35mmFilm = Optional(exif?[ImageIO.CGImageProperties.ExifFocalLenIn35mmFilm] as NSNumber).Map(static length => length.UInt16Value),
+                Text(tiff?[CGImageProperties.TIFFSoftware]),
+                [(Text(exif?[CGImageProperties.ExifDateTimeOriginal]), Text(exif?[CGImageProperties.ExifOffsetTimeOriginal]).Bind(FileMetadata.Zoned)),
+                    (Text(tiff?[CGImageProperties.TIFFDateTime]), Text(exif?[CGImageProperties.ExifOffsetTime]).Bind(FileMetadata.Zoned))],
+                Optional(properties[CGImageProperties.DPIWidth] as NSNumber).Map(static width => width.DoubleValue),
+                Text(tiff?[CGImageProperties.TIFFImageDescription]).ToSeq().Bind(FileMetadata.Fielded)) with {
+                FocalLengthIn35mmFilm = Optional(exif?[CGImageProperties.ExifFocalLenIn35mmFilm] as NSNumber).Map(static length => length.UInt16Value),
             }).Bracket();
 
     private static Option<string> Text(NSObject? value) => Optional(value?.ToString());

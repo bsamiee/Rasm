@@ -333,8 +333,8 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
             Placed = Timeline.Inserted.Map<Func<Seq<T>, Vector2, Option<Key>, KeyModifiers, Option<(Seq<T> Value, Key Key)>>>(insert => (current, at, _, modifiers) =>
                 insert(_lane, Frame.Domain.Quantize(Frame.Along.Of(at), Frame.Display, Frame.Total, modifiers.StepSize != StepSize.Fine))
                     .Map(item => (current.Add(item), Timeline.Identity(item)))),
-            Removed = Some<Func<Seq<T>, Seq<Key>, Option<GripEdit<Seq<T>>>>>(Removed).Filter(_ => Timeline.Removable),
-            Adjusted = Some<Func<Seq<T>, Key, Adjustment, Option<Seq<T>>>>(Adjusted),
+            Removed = Some(Removed).Filter(_ => Timeline.Removable),
+            Adjusted = Some(Adjusted),
         }) {
             Chosen = Timeline.Chosen.Map(chosen => chosen.Focused(static value => Some(value), (_, next) => next.Renamed(owners))),
             Marquee = Marquee.Box,

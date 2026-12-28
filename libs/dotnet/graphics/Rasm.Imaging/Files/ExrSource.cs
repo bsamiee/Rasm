@@ -95,10 +95,10 @@ public sealed class ExrSource {
            from plain in Some(header).Filter(static held => held is { Compression: TinyEXR.Compression.None, IsTiled: false, IsDeep: false }
                && held.Channels.All(static channel => channel is { PixelType: PixelType.Float, XSampling: 1, YSampling: 1 }))
            let blocks = Blocks(plane.Part, 0, plain.DataWindow, reach: 0).ToArray()
-           from whole in Some(_bytes.Length).Filter(length => System.Array.TrueForAll(blocks, block => !block.IsMissing && block.FileOffset + block.ChunkHeaderByteCount + (block.Region.Height * width) <= length))
+           from whole in Some(_bytes.Length).Filter(length => System.Array.TrueForAll(blocks, block => !block.IsMissing && block.FileOffset + block.ChunkHeaderByteCount + block.Region.Height * width <= length))
            select plane.Channels.Map(name => {
                long lane = row * plain.Channels.TakeWhile(channel => !string.Equals(channel.Name, name, StringComparison.Ordinal)).Count();
-               return (ImmutableArray<long>)[.. blocks.SelectMany(block => Enumerable.Range(0, (int)block.Region.Height).Select(at => block.FileOffset + block.ChunkHeaderByteCount + (at * width) + lane))];
+               return (ImmutableArray<long>)[.. blocks.SelectMany(block => Enumerable.Range(0, (int)block.Region.Height).Select(at => block.FileOffset + block.ChunkHeaderByteCount + at * width + lane))];
            }).Strict();
 
     private Fin<PixelReader> Streamed((int Part, ExrLayout Layout) view, int level, bool partial)
@@ -197,7 +197,7 @@ public sealed class ExrSource {
     [Description("A region widened to the samples its first and last pixels lie between, where channels hold fewer than one a pixel")]
     private static Rectangle Sampled(Header header, Rectangle window, Rectangle region) {
         (int across, int down) = (header.Channels.Max(static channel => channel.XSampling), header.Channels.Max(static channel => channel.YSampling));
-        return Rectangle.FromLTRB(region.Left - ((region.Left - window.Left) % across), region.Top - ((region.Top - window.Top) % down), region.Right + across, region.Bottom + down);
+        return Rectangle.FromLTRB(region.Left - (region.Left - window.Left) % across, region.Top - (region.Top - window.Top) % down, region.Right + across, region.Bottom + down);
     }
 
     private IO<Seq<PixelDamage>> Painted(int part, int level, Seq<Decoding> decodings, Box2i wanted, Point corner, bool partial) {
@@ -241,7 +241,7 @@ public sealed class ExrSource {
         Grid grid = Laid(part, level);
         (long left, long right) = ((wanted.MinX - (long)data.MinX) / grid.Width, (wanted.MaxX - (long)data.MinX) / grid.Width);
         (long top, long bottom) = (long.Max(0L, wanted.MinY - (long)data.MinY - reach) / grid.Height, (wanted.MaxY - (long)data.MinY) / grid.Height);
-        return Enumerable.Sequence(top, bottom, 1L).SelectMany(_ => Enumerable.Sequence(left, right, 1L), (row, column) => _reader.GetBlockInfo(part, checked((int)(grid.First + (row * grid.Across) + column))));
+        return Enumerable.Sequence(top, bottom, 1L).SelectMany(_ => Enumerable.Sequence(left, right, 1L), (row, column) => _reader.GetBlockInfo(part, checked((int)(grid.First + row * grid.Across + column))));
     }
 
     private Grid Laid(int part, int level) {
@@ -323,15 +323,15 @@ public sealed class ExrSource {
         Part stored = new(
             new Header(PartType.Scanline, read, channels.Map(static channel => new Channel(ExrPlane.LocalName(channel.Source.Name), PixelType.Float, channel.Source.XSampling, channel.Source.YSampling)),
                 chromaticities: header.Chromaticities),
-            [new FlatLevel(0, 0, read, channels.Map(channel => new ChannelBuffer(ExrPlane.LocalName(channel.Source.Name), PixelType.Float, MemoryMarshal.AsBytes<float>(Picked(channel.Source, channel.Component)))))],
+            [new FlatLevel(0, 0, read, channels.Map(channel => new ChannelBuffer(ExrPlane.LocalName(channel.Source.Name), PixelType.Float, MemoryMarshal.AsBytes(Picked(channel.Source, channel.Component)))))],
             isComplete: true);
         MemoryMarshal.Cast<float, Vector4>(PartConversion.LuminanceChromaToRgbaFloat(stored).Data).CopyTo(decoding.Samples);
 
         float[] Picked(Channel channel, int component) {
-            (int across, int down) = (1 + ((decoding.Size.Width - 1) / channel.XSampling), 1 + ((decoding.Size.Height - 1) / channel.YSampling));
+            (int across, int down) = (1 + (decoding.Size.Width - 1) / channel.XSampling, 1 + (decoding.Size.Height - 1) / channel.YSampling);
             float[] picked = GC.AllocateUninitializedArray<float>(across * down);
             for (int at = 0; at < picked.Length; at++)
-                picked[at] = decoding.Samples[(at / across * channel.YSampling * decoding.Size.Width) + (at % across * channel.XSampling)][component];
+                picked[at] = decoding.Samples[at / across * channel.YSampling * decoding.Size.Width + at % across * channel.XSampling][component];
             return picked;
         }
     }

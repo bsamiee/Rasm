@@ -64,7 +64,7 @@ internal sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Life
         return new(PhysicalAxis.Horizontal,
             toast.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Track = ValueTrack.Ring }).ToSeq()
             + Seq(new Text(toast.Text).Stretched(PhysicalAxis.Horizontal))
-            + toast.Action.Map<View>(action => Row.Run<Unit>(action.Name, _ => action.Run).Button() with {
+            + toast.Action.Map(action => Row.Run<Unit>(action.Name, _ => action.Run).Button() with {
                 Key = new Key.Named(nameof(Toast.Action)).Under(key),
             }).ToSeq()
             + Seq<View>(Buttons.Dismiss(new Key.Named(nameof(Buttons.Dismiss)).Under(key), Readout.Words.Write(culture, "Dismiss"), dismiss))) {

@@ -169,6 +169,7 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
                     line[x] += across * down;
                 }
             }
+
             foreach (ref Vector4 pixel in line)
                 pixel /= (float)full.Width * full.Height;
         }

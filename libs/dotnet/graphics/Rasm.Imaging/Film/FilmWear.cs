@@ -107,7 +107,7 @@ public sealed record FilmRun(
     [Description("Share of the scattered marks that stay at each place of the frame, in red")] public Option<Picture> Guide { get; init; }
 
     internal static Fin<FilmRun> Of(EffectContext context, NodaTime.Duration time, HashSeed seed, Seq<string> drawings, Option<Picture> guide)
-        => from files in drawings.Traverse(path => context.Image(path)).As()
+        => from files in drawings.Traverse(context.Image).As()
            select new FilmRun(context.Canvas, time) {
                Reel = unchecked((uint)seed.Seed) ^ seed.Stream,
                Origin = context.Origin,

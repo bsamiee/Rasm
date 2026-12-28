@@ -77,7 +77,7 @@ public sealed record SurfaceEdges : IOperation<GeometryBase, EdgeLines> {
             Vector3d across = Vector3d.CrossProduct(up, side.Normal);
             double[] reaches = [.. rims[smooth.FindSet(side.Face)]
                 .Select(rim => (Rim: rim, From: (rim.From - beside) * up, To: (rim.To - beside) * up))
-                .Where(static row => row.From < 0d != row.To < 0d)
+                .Where(static row => (row.From < 0d) != (row.To < 0d))
                 .Select(row => (row.Rim.PointAt(row.From / (row.From - row.To)) - beside) * across)];
             return reaches.Any(static reach => reach < 0d) && reaches.Any(static reach => reach > 0d);
         }

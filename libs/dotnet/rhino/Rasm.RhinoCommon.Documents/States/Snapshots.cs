@@ -28,7 +28,7 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
         Accepts = static name => !char.IsWhiteSpace(name[0]) && !char.IsWhiteSpace(name[^1]) && !s_leadingBrackets.Contains(name[0])
             && !name.AsSpan().ContainsAny(s_forbidden) && !name.Any(char.IsControl),
         Hold = static (doc, _) => IO.lift(static () => Native.Available).Bind(native => native ? Temporary(doc.RuntimeSerialNumber) : Copied(doc)),
-        Importing = Some<Func<RhinoDoc, FilePath, Option<Seq<string>>, IO<Unit>>>(Imported),
+        Importing = Some(Imported),
     };
 
     [Description("Saves or restores these clients, or every one when none are named")]
@@ -138,7 +138,7 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
         => Native.Available
             ? Native.Sent(Name, title => Native.Sent(stated, partial => Native.Value<bool>(client, held =>
                 DocumentNative.rhino_snapshot_client_partial_restore_set(doc.RuntimeSerialNumber, title, client, partial, held)))).Map(Some)
-            : Fin.Succ(Option<bool>.None);
+            : Option<bool>.None;
 
     [Description("Reads what one client stored with the snapshot, in the client's own form")]
     public IO<ReadOnlyMemory<byte>> ReadData(RhinoDoc doc, Guid client) => IO.lift(() => Stored(doc, Name, client)).OnMainThread;

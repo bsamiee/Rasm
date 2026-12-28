@@ -7,7 +7,6 @@ using Rasm.Editing.Values;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -135,7 +134,7 @@ public closed record VectorDrawing {
         List<VectorVerb> verbs = [];
         List<Vector2> points = [];
         List<float> weights = [];
-        vector_path[] counts = paths.Map(path => {
+        vector_path[] counts = [.. paths.Map(path => {
             int first = verbs.Count;
             ignore(path.Subpaths.Iter(subpath => {
                 ignore(Added(VectorVerb.Move, subpath.Start));
@@ -143,7 +142,7 @@ public closed record VectorDrawing {
                 ignore(subpath.Closed ? Added(VectorVerb.Close) : unit);
             }));
             return new vector_path { verb_count = (uint)(verbs.Count - first) };
-        }).ToArray();
+        })];
         return (counts, [.. verbs], [.. points], [.. weights]);
 
         Unit Added(VectorVerb verb, params ReadOnlySpan<Complex> places) {

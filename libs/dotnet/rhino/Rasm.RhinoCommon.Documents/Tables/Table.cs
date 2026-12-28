@@ -59,7 +59,7 @@ public abstract class Table<T> where T : ModelComponent, new() {
 
     protected static (Func<T, object?> Read, Func<T, Step<T>> Take) Texts(Func<T, NameValueCollection> read, Func<T, TextOwner> owner)
         => (row => UserText.Of(read(row)),
-            prior => Step.Then<T>(row => UserText.Staged<T>(UserText.Replacing(UserText.Of(read(row)), UserText.Of(read(prior))), owner).Run(row), nameof(Texts)));
+            prior => Step.Then<T>(row => UserText.Staged(UserText.Replacing(UserText.Of(read(row)), UserText.Of(read(prior))), owner).Run(row), nameof(Texts)));
 
     protected static (Func<T, object?> Read, Func<T, Step<T>> Take) Nested<TNested>(Func<T, TNested?> read, Action<T, TNested?> write) where TNested : ModelComponent
         => (row => {
@@ -119,7 +119,7 @@ public abstract class Table<T> where T : ModelComponent, new() {
         => new(source.Name, [CopyFrom(IO.pure(source)), Step.Write<T>(staged => unless(staged.HasId, IO.lift(() => { staged.Id = source.Id; })).As(), nameof(Copied))]);
 
     private IO<Func<RhinoDoc, T, int>> Insertion(bool reference)
-        => IO.lift(() => reference ? Reference.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Reference), typeof(T)))) : Fin.Succ<Func<RhinoDoc, T, int>>(Insert));
+        => IO.lift(() => reference ? Reference.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Reference), typeof(T)))) : Fin.Succ(Insert));
 
     private IO<(Guid Parent, string Name)> Placed(RhinoDoc doc, string key) {
         (Option<string> above, string name) = Place(key);
@@ -292,7 +292,7 @@ public abstract class Table<T> where T : ModelComponent, new() {
                        Some: static row => IO.pure((Row: row, Complete: true)),
                        None: () => Staged(steps).Map(static row => (Row: row, Complete: true))
                            | @catch(static error => error.Only(RhinoReason.Missing), _ => Staged(place).Map(static row => (Row: row, Complete: false))))
-                   from step in IO.lift(() => live.Match<Option<RowPlan<T, RowSpec<T>>>>(
+                   from step in IO.lift(() => live.Match(
                        Some: row => Conversions.Present<RowPlan<T, RowSpec<T>>>(!draft.Complete || !Same(row, draft.Row), new RowPlan<T, RowSpec<T>>.Change(row, spec)),
                        None: () => new RowPlan<T, RowSpec<T>>.Create(spec)))
                    select new Drafts(held.Rows.SetItem(spec.Key, draft), held.Steps + step.ToSeq());
@@ -327,7 +327,7 @@ public abstract class Table<T> where T : ModelComponent, new() {
             .GroupBy(row => Conversions.Unset(Parent(row))).ToFrozenDictionary(static rows => rows.Key, static rows => toSeq(rows).Strict());
         return siblings.Values.Any(rows => Refilled(rows).Map(static row => row.Id) != rows.Map(static row => row.Id))
             ? Some<RowPlan<T, RowSpec<T>>>(new RowPlan<T, RowSpec<T>>.Order(toSeq(SuperEnumerable.TraverseDepthFirst((Id: Guid.Empty, Key: ""), node => siblings.TryGetValue(node.Id, out Seq<T> rows)
-                    ? Refilled(rows).Map(row => (row.Id, node.Key.Length is 0 ? row.Name : $"{node.Key}{ModelComponent.NamePathSeparator}{row.Name}"))
+                    ? Refilled(rows).Map(row => (row.Id, node.Key.Length is 0 ? row.Name : node.Key + ModelComponent.NamePathSeparator + row.Name))
                     : []).Skip(1)).Map(static node => node.Key).Strict()))
             : None;
 

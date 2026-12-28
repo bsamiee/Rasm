@@ -53,7 +53,7 @@ public closed record AccessibilityNotice {
             static (held, change) => held | (change.Details & AccessibilityChangeKind.Geometry));
         return changes.Map(static change => new Changed(change.Element, change.Details & ~AccessibilityChangeKind.Geometry)).Add(new Changed(None, pane))
                 .Filter(static change => change.Details is not AccessibilityChangeKind.None).Map<AccessibilityNotice>(static change => change)
-            + toSeq(changes.Choose(static change => change.Said).DistinctBy(static said => said.Text)).Map<AccessibilityNotice>(static said => said);
+            + toSeq(changes.Choose(static change => change.Said).DistinctBy(static said => said.Text, StringComparer.Ordinal)).Map<AccessibilityNotice>(static said => said);
     }
 
     private static AccessibilityChangeKind Changes(AccessibilityNode prior, AccessibilityNode next, bool spoken, bool reformatted) {

@@ -86,17 +86,17 @@ public closed record ColorBinding {
             floor));
 
     internal Seq<ThemeKey> Sources(bool dark)
-        => (this switch {
+        => this switch {
             Set => Seq<ThemeKey>(),
             Inherit { Source: var source } => Seq(source),
             Pair pair => (dark ? pair.Dark : pair.Light).Sources(dark),
             Contrasting { Test: var test, Passing: var passing, Failing: var failing } =>
                 new ThemeKey.Ground().Cons(test.Sources(dark) + passing.Sources(dark) + failing.Sources(dark)),
-        }) + Modifiers.Bind(modifier => modifier.Sources(dark));
+        } + Modifiers.Bind(modifier => modifier.Sources(dark));
 
     internal Fin<Unicolour> Resolved(Func<ThemeKey, Fin<Unicolour>> value, bool dark, double floor)
         => (this switch {
-            Set { Value: var color } => Fin.Succ(color),
+            Set { Value: var color } => color,
             Inherit { Source: var source } => value(source),
             Pair pair => (dark ? pair.Dark : pair.Light).Resolved(value, dark, floor),
             Contrasting { Test: var test, Ratio: var ratio, Passing: var passing, Failing: var failing } =>

@@ -137,7 +137,7 @@ public closed record MeshEdit : GeometryEdit {
 
         internal IO<Mesh> Applied(Mesh mesh)
             => (from valid in IO.lift(Fault.Unless(Diameter is >= 0d and < double.PositiveInfinity && Faces >= 0, RhinoReason.OutOfRange, this))
-                from shells in Scopes.Acquired(Calls.Many(() => mesh.SplitDisjointPieces()))
+                from shells in Scopes.Acquired(Calls.Many(mesh.SplitDisjointPieces))
                 let kept = shells.Filter(shell => shell.Faces.Count >= Faces && shell.GetBoundingBox(accurate: false).Diagonal.Length >= Diameter).Strict()
                 from present in IO.lift(Fault.Unless(!kept.IsEmpty, RhinoReason.Missing, this))
                 from joined in kept.Count == shells.Count ? IO.pure(mesh) : MeshCombination.Appended(kept)
@@ -334,7 +334,7 @@ public closed record MeshEdit : GeometryEdit {
     private static Fin<Seq<ComponentIndex>> Picked(Mesh mesh, Seq<ComponentIndex> corners, bool edges = false)
         => Calls.Each(corners, (corner, index) => Fault.Ensure(corner,
             held => held.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
-                || (edges && held.ComponentIndexType is ComponentIndexType.MeshTopologyEdge), RhinoReason.Mismatched, index)).Bind(held => mesh.Within(held));
+                || (edges && held.ComponentIndexType is ComponentIndexType.MeshTopologyEdge), RhinoReason.Mismatched, index)).Bind(mesh.Within);
 
     private static long Dropped(Mesh? extracted) {
         using (extracted) return extracted?.Faces.Count ?? 0L;

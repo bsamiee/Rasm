@@ -71,8 +71,8 @@ public sealed record FormGuides : IDomains<FormGuides> {
 
     private Fin<(Printing.Form Form, Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion)> Read(Picture seen, ColorEncoding encoding, float smoothing, EffectContext context)
         => from normals in Normals.Traverse(context.Image).As()
-           from surface in Surface ? context.Surface.Map(static held => Some(held.Positions)) : Fin.Succ(Option<Picture>.None)
-           from outlines in Outlines ? Parted(context).Map(Some) : Fin.Succ(Option<Picture>.None)
+           from surface in Surface ? context.Surface.Map(static held => Some(held.Positions)) : Option<Picture>.None
+           from outlines in Outlines ? Parted(context).Map(Some) : Option<Picture>.None
            from motion in Carried ? context.Since(seen, encoding) : Option<(Picture Vectors, shading_motion_field Field, float Seconds)>.None
            from strokes in Strokes.Traverse(stroke => Within(stroke, context)).As()
            select (new Printing.Form(seen, smoothing) {

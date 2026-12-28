@@ -5,7 +5,6 @@ using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 
@@ -170,7 +169,7 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     [Description("A picture seen through the scene by a camera")]
     internal Fin<Picture> Seen(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
         => from given in Given(context.Supply.Volumes.Count)
-           from embers in Volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? context.Supply.Embers.ToFin(Fault.Of(ImagingReason.Missing, nameof(Volume.Embers))).Map(Some) : Fin.Succ(Option<Func<VolumeScene, Picture, EffectContext, Fin<Picture>>>.None)
+           from embers in Volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? context.Supply.Embers.ToFin(Fault.Of(ImagingReason.Missing, nameof(Volume.Embers))).Map(Some) : Option<Func<VolumeScene, Picture, EffectContext, Fin<Picture>>>.None
            from drawn in embers.Match(
                Some: draw => draw(this, input.Converted(context.Encoding, s_light), context with { Camera = camera }),
                None: () => Lit(input, camera, depth, context).Map(lit => context.Generated(lit)))

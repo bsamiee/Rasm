@@ -94,6 +94,7 @@ public closed record CloudEdit : GeometryEdit {
             bool inward = Aligned(far) * (points[far] - center) < 0d;
             foreach (int at in patch) normals[at] = inward ? -Aligned(at) : Aligned(at);
         }
+
         return normals;
 
         int Bend(int slot) => int.Clamp((int)(Bends * (1d - double.Abs(normals[slot / count] * normals[near[slot]]))), 0, Bends - 1);
@@ -115,6 +116,7 @@ public closed record CloudEdit : GeometryEdit {
                 opposed ^= turned[at];
                 at = parent[at];
             }
+
             return (at, opposed);
         }
     }

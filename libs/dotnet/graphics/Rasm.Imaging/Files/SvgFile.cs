@@ -88,7 +88,7 @@ public static partial class SvgFile {
             from picture in IO.lift(() => Optional(scene.CreateModel()).ToFin(Fault.Of(ImagingReason.Unreadable, name)))
             let user = UnitsNet.Length.FromInches(QuantityValue.FromTerms(1, document.Ppi))
             let names = toSeq(scene.Traverse()).Choose(static node => Optional(node.ElementAddressKey).Bind(key => Named(node.Element).Map(name => (Key: key, Name: name))))
-                .DistinctBy(static row => row.Key).ToFrozenDictionary(static row => row.Key, static row => row.Name, StringComparer.Ordinal)
+                .DistinctBy(static row => row.Key, StringComparer.Ordinal).ToFrozenDictionary(static row => row.Key, static row => row.Name, StringComparer.Ordinal)
             from drawn in Drawn(picture, user, names)
             select drawn with { Unit = Some(user) })
             | @catch(PictureFile.Thrown, error => IO.fail<VectorDrawing>(Fault.Of(ImagingReason.Unreadable, name, inner: error)));

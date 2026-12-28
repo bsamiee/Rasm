@@ -37,7 +37,7 @@ public sealed class TextGeometry {
 
     public Option<TextCaret> CaretAt(SKPoint at) => ToText(at).Map(point => Placed(Set.Caret(point)));
 
-    public Option<int> CharacterAt(SKPoint at) => ToText(at).Bind(point => Set.CharacterAt(point)).Map(index => Start + index);
+    public Option<int> CharacterAt(SKPoint at) => ToText(at).Bind(Set.CharacterAt).Map(index => Start + index);
 
     private Option<SKPoint> ToText(SKPoint at) => _place.Local(at).Map(point => point - _origin).Filter(static point => Figure.Placeable(point));
 

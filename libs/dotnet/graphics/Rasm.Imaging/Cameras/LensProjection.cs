@@ -1,7 +1,5 @@
 using System.Numerics;
 using Rasm.Imaging.Pixels;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Processing;
 using UnitsNet;
 
 namespace Rasm.Imaging.Cameras;

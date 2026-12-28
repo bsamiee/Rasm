@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
@@ -73,7 +72,7 @@ public sealed record ColorMatch(
         Fin<(MatchedPart Part, Picture.Generated Changes, Option<Picture> Matte)> Region(MatchedPart part, Option<PixelFrame> measured)
             => from frames in part.Pictures.Traverse(context.Image).As()
                from matte in part.Where.Plane(input, context)
-               from counted in measured.Match(Some: frame => part.Where.Plane(Picture.Of(frame, context.Encoding), context), None: () => Fin.Succ(matte))
+               from counted in measured.Match(Some: frame => part.Where.Plane(Picture.Of(frame, context.Encoding), context), None: () => matte)
                from table in Matching.Lattice.Extent(Fit)
                select (part, new Picture.Generated(table, new Matching.Lattice(
                    measured.Map(frame => Picture.Of(frame, linear)).IfNone(source), frames.Map(frame => Picture.Of(frame, linear)), Fit) { Matte = counted }), matte);

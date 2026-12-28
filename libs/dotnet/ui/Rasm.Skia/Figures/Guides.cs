@@ -122,7 +122,7 @@ public sealed record Legend(params Seq<LegendEntry> Entries) : View.Component {
 
     private static View Ramp(ColorAxis color) {
         PlotPlane.Track plane = new(PhysicalAxis.Horizontal, color.Axis);
-        return new Plotted(plane, color.Filter.Match<View>(
+        return new Plotted(plane, color.Filter.Match(
             Some: filter => new Interaction.Drag<AxisRange>(filter, s_filter).Drawn(plane, s_strip),
             None: static () => s_strip)) {
             Guides = [new AxisGuide(plane.Along)],

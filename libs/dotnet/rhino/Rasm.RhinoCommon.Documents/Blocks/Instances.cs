@@ -173,14 +173,14 @@ public static partial class Instances {
         ObjectTarget objects = new ObjectTarget.Ids(standing.Map(static piece => piece.Object.Id).Distinct().Strict());
         Editing edit = new(attributes, geometry, AtomHashMap<Variation, Guid>());
         return Commits.Write(doc,
-            (from shaped in geometry.Traverse(steps => ObjectEdits.Edit(doc, objects, steps)).As()
+            from shaped in geometry.Traverse(steps => ObjectEdits.Edit(doc, objects, steps)).As()
              from styled in ObjectEdits.Attributes(doc, objects, attributes)
              from varied in toSeq(parts.GroupBy(static piece => piece.Owner.Id)
                      .Select(static owned => (Owner: owned.Key, Variation: Variation.Of(toSeq(owned).Map(static piece => (piece.Within, piece.Object.Id)).Strict())))
                      .GroupBy(static row => row.Variation, static row => row.Owner))
                  .IterM(alike => Varied(doc, alike.Key, alike.Count(), edit).Bracket().Bind(definition =>
                      unless(definition == alike.Key.Definition, ReplaceDefinition(doc, new ObjectTarget.Ids(toSeq(alike).Strict()), definition).Map(unit)).As()))
-             select varied));
+             select varied);
     }
 
     private sealed record Editing(
@@ -231,9 +231,9 @@ public static partial class Instances {
                 (_, _, false) => BlockEntry.None,
             })
             from baked in Commits.Write(doc,
-                (from added in pieces.Map(static (piece, index) => (Piece: piece, Index: index)).Strict().MapM(row => Baked(doc, row.Piece, row.Index, attributes ?? (static _ => Seq<Step<ObjectAttributes>>())).Bracket())
+                from added in pieces.Map(static (piece, index) => (Piece: piece, Index: index)).Strict().MapM(row => Baked(doc, row.Piece, row.Index, attributes ?? (static _ => Seq<Step<ObjectAttributes>>())).Bracket())
                  from removed in when(deleteInstances, ObjectEdits.Remove(doc, new ObjectTarget.Ids(found.Map(static item => item.Id).Strict()), Prune.Delete).Map(unit)).As()
-                 select added))
+                 select added)
             select baked).OnMainThread;
 
     private static IO<Guid> Baked(RhinoDoc doc, PlacedObject piece, int index, Func<PlacedObject, Fin<Seq<Step<ObjectAttributes>>>> edits)

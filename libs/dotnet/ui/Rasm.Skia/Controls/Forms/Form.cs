@@ -50,7 +50,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
         CultureInfo culture = context.Format.Culture;
         bool root = Within.Count is 1;
         Option<Bound<SessionLayout>> layout = context.Layout.Filter(static held => held.Settable);
-        SessionLayout saved = layout.Bind(static held => held.Value).IfNone(static () => new SessionLayout(View.Handle));
+        SessionLayout saved = layout.Bind(static held => held.Value).IfNone(static () => new SessionLayout(Handle));
         Option<Key> shared = SharedColumns || Key;
         Option<(float Least, float Most)> reach = FieldRow.Reach(context);
         Option<float> sized = from key in shared from limits in reach from width in saved.Sized.Find(key) select float.Clamp(width, limits.Least, limits.Most);
@@ -65,7 +65,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
         Seq<(Group<TState> Group, Key Key)> groups = Groups.Map((group, index) => (Group: group, Key: group.Key.IfNone(() => new Key.Position((uint)index))))
             .Filter(held => Shown(held.Group)).Strict();
         Seq<Seq<View>> pinned = drawing.Cells(drawing.Lines(PinnedFields(groups.Map(static held => held.Group), saved.Pinned)
-            .Map(static Row<TState> (field) => field), View.Handle)).Strict();
+            .Map(static Row<TState> (field) => field), Handle)).Strict();
         Seq<(Key Key, string Name, View Section)> sections = groups.Choose(held => drawing.Section(held.Group, held.Key)
             .Map(section => (held.Key, Name: held.Group.Name.IfNone(held.Key.Identifier), Section: section))).Strict();
         View body = new Flex(PhysicalAxis.Vertical, [
@@ -297,7 +297,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
             private CollectionView<(Key Key, T Value)> Offered<T>(Command<TState>.Choose<T> offer, Arrangement layout,
                 Seq<(T Value, Key Key, Item<T> Face, CommandState<TState>.Executable Action)> choices, Search find) where T : notnull {
                 Snapshot<TState> state = Drawing.Owner.State;
-                Key key = offer.Key.IfNone(View.Handle);
+                Key key = offer.Key.IfNone(Handle);
                 StateScope<(Key Key, T Value), T> scope = new(static item => Some(item.Value));
                 HashMap<Key, (Item<T> Face, CommandState<TState>.Executable Action)> byKey = toHashMap(choices.Map(static entry => (entry.Key, (entry.Face, entry.Action))));
                 return new CollectionView<(Key Key, T Value)>(Bound.ReadOnly(key, offer.Name.IfNone(key.Identifier), choices.Map(static entry => (entry.Key, entry.Value))) with { Format = state.Format },

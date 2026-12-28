@@ -49,7 +49,7 @@ public closed record Vignette : IEffect<Vignette> {
     [Description("Share of highlight detail protected from the vignette")]
     [Range(0d, 1d)] public float Highlights { get; init; }
 
-    Option<EffectReach> IEffect<Vignette>.Reach(EffectContext context) => new EffectReach(0);
+    public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from pull in this switch {

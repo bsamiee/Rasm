@@ -73,7 +73,7 @@ internal static class ExrOutput {
                 : [];
 
         internal int First(int level)
-            => Enumerable.Range(0, level).Select(Size).Sum(size => (1 + ((size.Width - 1) / (int)(Header.Tiles?.TileSizeX ?? 1u))) * (1 + ((size.Height - 1) / Lines)));
+            => Enumerable.Range(0, level).Select(Size).Sum(size => (1 + (size.Width - 1) / (int)(Header.Tiles?.TileSizeX ?? 1u)) * (1 + (size.Height - 1) / Lines));
 
         private (int Width, int Height) Size(int level) => ((int)long.Max(1L, Header.DataWindow.Width >> level), (int)long.Max(1L, Header.DataWindow.Height >> level));
     }
@@ -88,7 +88,7 @@ internal static class ExrOutput {
             if (_table[entry] is not 0L) return Fault.Of(ImagingReason.Repeated, (part, block));
 
             _table[entry] = stream.Position - origin;
-            await stream.WriteAsync(MemoryMarshal.AsBytes<int>([.. multipart ? [part] : System.Array.Empty<int>(), .. place]).ToArray(), token).ConfigureAwait(false);
+            await stream.WriteAsync(MemoryMarshal.AsBytes([.. multipart ? [part] : System.Array.Empty<int>(), .. place]).ToArray(), token).ConfigureAwait(false);
             await stream.WriteAsync(chunk, token).ConfigureAwait(false);
             return unit;
         }
@@ -96,7 +96,7 @@ internal static class ExrOutput {
         internal IO<Unit> Ended
             => IO.lift(Fault.Unless(!_table.Contains(0L), ImagingReason.Refused, _table.Count(static offset => offset is 0L))).Bind(_ => IO.liftVAsync(async environment => {
                 long after = stream.Position;
-                byte[] table = MemoryMarshal.AsBytes<long>(_table).ToArray();
+                byte[] table = MemoryMarshal.AsBytes(_table).ToArray();
                 stream.Position = _end - table.Length;
                 await stream.WriteAsync(table, environment.Token).ConfigureAwait(false);
                 stream.Position = after;
@@ -120,7 +120,7 @@ internal static class ExrOutput {
             _ = writer.AddPart(new Header(PartType.Tiled, new Box2i(0, 0, block.Width - 1, block.Height - 1), header.Channels, header.Compression,
                 tiles: new TileDescription((uint)block.Width, (uint)block.Height)));
             Chunk = from begun in Succeeded(writer.Begin())
-                    let start = (int)_file.Length + (4 * sizeof(int))
+                    let start = (int)_file.Length + 4 * sizeof(int)
                     from written in Succeeded(writer.WriteTile(0, 0, 0, 0, 0, Channels))
                     select (ReadOnlyMemory<byte>)_file.GetBuffer().AsMemory(start..(int)_file.Length);
         }
@@ -170,7 +170,7 @@ internal static class ExrOutput {
         }
 
         private void Picked(int top, ReadOnlySpan2D<uint> source, int first, ArrayPoolBufferWriter<uint> integers) {
-            for (int y = first + (integers.WrittenCount / half.Width); y < half.Height && (long)y * full.Height / half.Height < (long)top + source.Height; y++) {
+            for (int y = first + integers.WrittenCount / half.Width; y < half.Height && (long)y * full.Height / half.Height < (long)top + source.Height; y++) {
                 ReadOnlySpan<uint> row = source.GetRowSpan((int)((long)y * full.Height / half.Height) - top);
                 Span<uint> picked = integers.GetSpan(half.Width)[..half.Width];
                 for (int x = 0; x < picked.Length; x++)
@@ -256,7 +256,7 @@ internal static class ExrOutput {
                 from reductions in part.Plan.Reductions().MapM(static reduction => use(() => reduction))
                 let window = part.Pixels[0].Window
                 select (part.Plan, part.Pixels, Window: window, Reductions: reductions, Rows: PixelReader.Rows(window.Width, streams, part.Plan.Lines)))
-            .Bind(sources => Enumerable.Range(0, sources.Map(static source => 1 + ((source.Window.Height - 1) / source.Rows)).Max(0))
+            .Bind(sources => Enumerable.Range(0, sources.Map(static source => 1 + (source.Window.Height - 1) / source.Rows).Max(0))
                 .SelectMany(_ => sources, static (band, source) => (Source: source, Top: (long)band * source.Rows)).Where(static row => row.Top < row.Source.Window.Height)
                 .IterM(row => {
                     (int top, Rectangle window) = ((int)row.Top, row.Source.Window);
@@ -277,8 +277,8 @@ internal static class ExrOutput {
     private static IO<Unit> Blocks(Chunks chunks, PartPlan part, int level, int top, Seq<Rows> rows) {
         Rectangle area = rows[0].Area;
         int width = (int)(part.Header.Tiles?.TileSizeX ?? (uint)area.Width);
-        int across = 1 + ((area.Width - 1) / width);
-        return Kernels.Ordered(across * (1 + ((area.Height - 1) / part.Lines)), use(static () => new Lane()),
+        int across = 1 + (area.Width - 1) / width;
+        return Kernels.Ordered(across * (1 + (area.Height - 1) / part.Lines), use(static () => new Lane()),
             (index, lane) => {
                 lane.Channels.Clear();
                 Rectangle block = Rectangle.Intersect(area, new Rectangle(index % across * width, index / across * part.Lines, width, part.Lines));
@@ -288,9 +288,9 @@ internal static class ExrOutput {
             },
             (index, lane, token) => lane.Chunk.Match(
                 Succ: chunk => {
-                    (int column, int row) = (index % across, (top / part.Lines) + (index / across));
-                    return chunks.Stored(part.Index, part.First(level) + (row * across) + column,
-                        part.Header.IsTiled ? [column, row, level, level] : [part.Header.DataWindow.MinY + (row * part.Lines)], chunk, token);
+                    (int column, int row) = (index % across, top / part.Lines + index / across);
+                    return chunks.Stored(part.Index, part.First(level) + row * across + column,
+                        part.Header.IsTiled ? [column, row, level, level] : [part.Header.DataWindow.MinY + row * part.Lines], chunk, token);
                 },
                 Fail: static error => new ValueTask<Fin<Unit>>(error)));
     }

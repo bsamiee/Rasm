@@ -271,7 +271,7 @@ public static class UserText {
         };
 
     internal static IO<bool> Apply(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section)
-        => Hosted(owner, (
+        => Hosted(owner, 
             from entries in IO.lift(() => Opened(owner, section))
             from held in IO.lift(entries.Read)
             let changes = Changed(held, edits)
@@ -279,7 +279,7 @@ public static class UserText {
             from written in unless(changes.IsEmpty, owner is RhinoDoc
                 ? EditTransaction.Recorded(write, _ => entries.Write(changes.Map(edit => (edit.Key, held.Find(edit.Key))).Strict()))
                 : write).As()
-            select !changes.IsEmpty));
+            select !changes.IsEmpty);
 
     private static Seq<(string Key, Option<string> Value)> Changed(
         HashMap<EqStringOrdinalIgnoreCase, string, string> held, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)

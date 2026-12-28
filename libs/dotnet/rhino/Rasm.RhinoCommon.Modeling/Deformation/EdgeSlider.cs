@@ -56,7 +56,7 @@ public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase 
     public IO<TGeometry> Apply(EdgeSlide slide) => IO.lift(() => Slid(slide, None).Map(static made => made.Geometry)).OnMainThread;
 
     private Fin<(TGeometry Geometry, EdgeSlide Slide, Point3d Point)> Slid(EdgeSlide slide, Option<Point3d> toward)
-        => Native.Value<rhino_edge_slide_result>(slide, result => Native.Sent<Point3d, rhino_status>(toward, point =>
+        => Native.Value<rhino_edge_slide_result>(slide, result => Native.Sent(toward, point =>
                 Held(slider => ModelingNative.rhino_edge_slider_slide((rhino_edge_slider*)slider, slide.Lowered, point, result))))
             .Bind(made => {
                 GeometryBase? adopted = Native.AdoptedGeometry((nint)made.geometry);

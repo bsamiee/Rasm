@@ -69,7 +69,7 @@ internal static class RasterFiles {
 
     private static readonly FrozenDictionary<ImageFormat, Coder> s_coders = new Dictionary<ImageFormat, Coder> {
         [ImageFormat.Png] = new(PngFormat.Info, static (_, _) => new PngWriterOptions { ParallelCompression = true }, Coded),
-        [ImageFormat.Jpeg] = new(Egami.Formats.Jpeg.JpegFormat.Info, static (file, _) => new JpegWriterOptions { Quality = file.Quality }, Profiled) { Whole = true },
+        [ImageFormat.Jpeg] = new(JpegFormat.Info, static (file, _) => new JpegWriterOptions { Quality = file.Quality }, Profiled) { Whole = true },
         [ImageFormat.Heic] = new(HeicFormat.Info, static (file, _) => new HeicWriterOptions { Quality = file.Quality, BitDepth = file.Depth.Bits }, Coded) { Whole = true },
         [ImageFormat.Avif] = new(AvifFormat.Info, static (file, _) => new AvifWriterOptions { Quality = file.Quality, BitDepth = file.Depth.Bits }, Coded) { Whole = true },
         [ImageFormat.Radiance] = new(RadianceFormat.Info, static (_, _) => RadianceWriterOptions.Default, static (_, _) => Option<IccProfile>.None),
@@ -204,7 +204,7 @@ internal static class RasterFiles {
            };
 
     private static IO<PixelReader> Pixels(Source source, ImageReading reading)
-        => from stated in IO.lift(reading.Values ? Fin.Succ(Option<ColorEncoding>.None) : EncodingOf(source))
+        => from stated in IO.lift(reading.Values ? Option<ColorEncoding>.None : EncodingOf(source))
            from extent in IO.lift(PixelExtent.Validated(source.Info.Width, source.Info.Height))
            let converts = !reading.Values && stated.IsNone
            let basis = reading.Values && source.Basis is DpxReaderOptions film ? film with { Linearize = false } : source.Basis
@@ -331,7 +331,7 @@ internal static class RasterFiles {
     [Description("Layers of a PSD or a PSB with their pixels and masks. Those of inks and of Lab come in sRGB. Effects, adjustments, vector masks and soft edges of a mask show in the merged picture alone")]
     private static IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> Layered(Source source, PsdDetails details) {
         return from depth in IO.lift(PictureFile.Document.Depths.Find(held => held.Bits == details.BitsPerChannel).ToFin(Fault.Of(ImagingReason.Unsupported, details.BitsPerChannel)))
-               from stated in IO.lift(details.ColorMode is PsdColorMode.Cmyk or PsdColorMode.Lab ? Fin.Succ(Some(ColorEncoding.Srgb)) : EncodingOf(source))
+               from stated in IO.lift(details.ColorMode is PsdColorMode.Cmyk or PsdColorMode.Lab ? Some(ColorEncoding.Srgb) : EncodingOf(source))
                from encoding in IO.lift(stated.ToFin(Fault.Of(ImagingReason.Unsupported, details.ColorMode)))
                from canvas in IO.lift(PixelExtent.Validated(source.Info.Width, source.Info.Height))
                from layers in depth.Levels.IsNone ? Read<RgbaF32>(canvas, encoding) : Read<Rgba16>(canvas, encoding)
@@ -500,7 +500,7 @@ internal static class RasterFiles {
     private static void Restated(Stream stream, long start, HdrMetadata levels) {
         const int Lead = 2 * sizeof(uint);
         const int Signature = 8;
-        Span<byte> chunk = stackalloc byte[Lead + (3 * sizeof(uint))];
+        Span<byte> chunk = stackalloc byte[Lead + 3 * sizeof(uint)];
         long end = stream.Position;
         long at = start + Signature;
         while (true) {

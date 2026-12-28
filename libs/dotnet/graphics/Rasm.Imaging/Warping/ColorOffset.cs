@@ -12,7 +12,7 @@ namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed partial record ColorOffset : IEffect<ColorOffset> {
+public sealed record ColorOffset : IEffect<ColorOffset> {
     [Description("Blur of a distant point. With a measured lens this limits the blur its focus gives")]
     public ShortSideLength Radius { get; init; } = Defocus.Portrait.Radius.Value;
     [Description("Distance where the colors meet. Uses the focus of the lens or camera when omitted")]
@@ -24,7 +24,7 @@ public sealed partial record ColorOffset : IEffect<ColorOffset> {
     public Coverage Share { get; init; } = Coverage.Whole;
 
     private bool Focused => Focus is not 0f && (float)Radius is not 0f;
-    private bool Moving => Trail != NodaTime.Duration.Zero;
+    private static bool Moving => Trail != NodaTime.Duration.Zero;
 
     public bool Idle => (float)Limit is 0f || (!Focused && !Moving) || this is { OffsetsRed: 0f, OffsetsGreen: 0f, OffsetsBlue: 0f };
 
@@ -43,9 +43,9 @@ public sealed partial record ColorOffset : IEffect<ColorOffset> {
 
     private Fin<SeparatedColors> Separated(Picture input, EffectContext context)
         => from share in Share.Plane(input, context)
-           from lens in Focused ? Blur(context) : Fin.Succ(Option<DefocusFilter>.None)
+           from lens in Focused ? Blur(context) : Option<DefocusFilter>.None
            from motion in Moving ? context.Since(input, context.Encoding).Map(static found => found.Map(static held => (held.Vectors, Span: -held.Seconds)))
-               : Fin.Succ(Option<(Picture Vectors, float Span)>.None)
+               : Option<(Picture Vectors, float Span)>.None
            select new SeparatedColors(this) { Blur = lens, Motion = motion, Share = share, Window = context.Window };
 
     private Fin<Option<DefocusFilter>> Blur(EffectContext context)

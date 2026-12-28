@@ -47,7 +47,7 @@ internal sealed record CollectionContents<T>(Func<T, Item<T>> Face, Func<T, Key>
     internal CollectionRows<T> Rowed() {
         Seq<Func<T, CellValue>> cells = Columns.Choose(column => column.Values(Format)).Strict();
         Seq<Func<System.Collections.Generic.IEnumerable<CollectionItem<T>>, IOrderedEnumerable<CollectionItem<T>>>> orders = Sorts.Choose(sort =>
-            sort.Column.Order.Map(order => By<T>(static held => held.Item, sort.Direction is ListSortDirection.Descending ? (left, right) => order(right, left) : order))
+            sort.Column.Order.Map(order => By(static held => held.Item, sort.Direction is ListSortDirection.Descending ? (left, right) => order(right, left) : order))
                 || sort.Column.Values(Format).Map(read => By(held => read(held.Item), CellValue.By(sort.Direction, Format.Culture.CompareInfo)))).Strict();
         Seq<OutlineRow<CollectionItem<T>>> rows = Children.Match(
             Some: children => toSeq(OutlineRow<CollectionItem<T>>.Flatten(Ordered(Paired(Items.Filter(Holds))), held => Ordered(Paired(children(held.Item))), held => Identity(held.Item),

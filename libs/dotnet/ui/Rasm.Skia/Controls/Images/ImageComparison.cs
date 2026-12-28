@@ -126,7 +126,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
     }
 
     internal static BoxSizing Framed(Option<Factor> aspect)
-        => aspect.Map(held => BoxSizing.Content with { Width = Sizing.Fill, Aspect = held }).IfNone(new BoxSizing(Sizing.Fill, Sizing.Fill));
+        => aspect.Map(static held => BoxSizing.Content with { Width = Sizing.Fill, Aspect = held }).IfNone(new BoxSizing(Sizing.Fill, Sizing.Fill));
 
     // --- [MODES]
 
@@ -160,7 +160,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
                 Divided(wipe, partition), Captioned(pictures.Map(static held => held.Picture.Name)));
 
             Seq<View> Revealed(Seq<(Key Key, ComparedPicture Picture, float Start, float End)> shown, Option<ImageRendering> rendering)
-                => shown.Filter(static span => span.End > span.Start).Map<View>(span => new Layers(place(span.Picture, rendering).Grown()) {
+                => shown.Filter(static span => span.End > span.Start).Map(span => new Layers(place(span.Picture, rendering).Grown()) {
                     Key = span.Key,
                     Style = ElementStyle.Styled(s_revealed, ImageRegistration.Viewport with {
                         Blend = wipe.Blend,

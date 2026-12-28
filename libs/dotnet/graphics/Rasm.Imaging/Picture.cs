@@ -270,7 +270,7 @@ public closed class Picture : KernelResource {
 
     public Picture Recolored(Picture color) => new Positional(color.WithAlpha(this), new PositionalOperation.AlphaConversion(AlphaConvention.Associated));
 
-    public Picture Drawn(PixelKernel kernel) => new KernelRun(kernel with { Reads = ((KernelResource)this).Cons(kernel.Reads) }, new KernelOutput.Picture()).Picture();
+    public Picture Drawn(PixelKernel kernel) => new KernelRun(kernel with { Reads = this.Cons(kernel.Reads) }, new KernelOutput.Picture()).Picture();
 
     public Picture Through(Warp warp, Option<PlaneRole> role = default)
         => warp.Still ? this
@@ -300,8 +300,8 @@ public sealed record PictureSequence(PixelExtent Extent, [property: Description(
         Picture whole = Picture(index);
         Picture cut = kept == new Size(Extent.Width, Extent.Height)
             ? whole
-            : new Rasm.Imaging.Picture.Filtered(whole, new ImageFilter.Crop(new Rectangle(new Point((Extent.Width - kept.Width) / 2, (Extent.Height - kept.Height) / 2), kept)));
-        return kept == new Size(extent.Width, extent.Height) ? cut : new Rasm.Imaging.Picture.Filtered(cut, new ImageFilter.Scale(extent, Resampling.Lanczos));
+            : new Picture.Filtered(whole, new ImageFilter.Crop(new Rectangle(new Point((Extent.Width - kept.Width) / 2, (Extent.Height - kept.Height) / 2), kept)));
+        return kept == new Size(extent.Width, extent.Height) ? cut : new Picture.Filtered(cut, new ImageFilter.Scale(extent, Resampling.Lanczos));
     }
 
     [Description("Names a picture without reading it")]

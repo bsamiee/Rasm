@@ -48,7 +48,7 @@ public sealed record DriverField<T>(Bound<Driven<T>> Value) : View.Component whe
         return new(source) {
             Kind = ControlKind.Menu,
             Offered = Option<Key>.None.Cons(drivers.Map(static driver => Some(driver.Key))),
-            Identity = Some<Func<Option<Key>, Key>>(static chosen => chosen.IfNone(static () => new Key.Slot(nameof(Driven<T>.Value)))),
+            Identity = Some<Func<Option<Key>, Key>>(static chosen => chosen.IfNone(static () => new Key.Slot(nameof(Driven<>.Value)))),
             Face = chosen => chosen.Bind(key => drivers.Find(driver => driver.Key == key)).Map(static driver => new Item<Option<Key>>(driver.Name) { Section = driver.Section, Note = driver.Help })
                 .IfNone(() => new Item<Option<Key>>(number)),
         };

@@ -154,7 +154,7 @@ public static class Links {
                 made => Definitions.Remove(doc, made, Prune.Delete, deleteReferences: true)))
             : IO.fail<Guid>(Native.Unavailable);
 
-    public static unsafe IO<Unit> Keep(RhinoDoc doc, Guid definition, Option<string> name = default)
+    public static IO<Unit> Keep(RhinoDoc doc, Guid definition, Option<string> name = default)
         => Native.Available
             ? Commits.Write(doc,
                 IO.lift(() => Native.Value<Unit>(definition, _ => Native.Sent(name, text =>

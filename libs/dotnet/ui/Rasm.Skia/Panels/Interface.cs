@@ -92,7 +92,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     internal PanelState Afloat => Icons.IsSome ? PanelState.Flyout : PanelState.Undocked;
 
     internal Option<PanelArrangement> Arranged(PanelState state)
-        => state.Switch<Interface<TState>, Option<PanelArrangement>>(
+        => state.Switch(
             this,
             docked: static held => Some(held.Docked),
             undocked: static held => Some(held.Undocked),
