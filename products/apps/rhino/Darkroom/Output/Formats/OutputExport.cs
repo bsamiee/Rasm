@@ -92,7 +92,7 @@ internal closed record OutputExport {
     internal sealed record StMap : OutputExport;
     internal sealed record Reference(string Name, LightingSetup Setup) : OutputExport {
         internal IO<PixelFrame> Rendered(PixelExtent extent)
-            => MetalRenderer.Default.Bind(renderer => renderer.Rendered(new Picture.Generated(extent, new ProceduralField.ReferencePicture(Setup.Picture)), extent))
+            => MetalRenderer.Default.Bind(renderer => renderer.Rendered(new Picture.Generated(extent, new ProceduralField.ReferencePicture(Setup)), extent))
                 .Map(static frame => frame.As(frame.Content.Encoded(ColorEncoding.LinearSrgb)));
 
         internal FileMetadata Described(FileMetadata metadata)

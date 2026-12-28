@@ -29,7 +29,7 @@ internal enum ShaderFunction {
     ImagingEdgeMatte, ImagingFilmDamage, ImagingFilmGate, ImagingFlickerRemoved, ImagingFringesRemoved, ImagingGainMapped,
     ImagingGamutCheck, ImagingGamutFit, ImagingLightLeak, ImagingNegativeDesaturation, ImagingNormals, ImagingOpaque, ImagingOverlaid, ImagingPictureGrain,
     ImagingPremultiplied, ImagingPresentConvert, ImagingPresentConvertArray, ImagingPresentCopy, ImagingPresentCopyArray, ImagingPresentFragment, ImagingPresentPlacedVertex,
-    ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentStep, ImagingPresentVertex, ImagingQuantized, ImagingReciprocal, ImagingReferencePicture,
+    ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentStep, ImagingPresentVertex, ImagingQuantized, ImagingReciprocal,
     ImagingResidualRestored, ImagingSelectiveGrade, ImagingSharpen, ImagingToneCurveLogarithmic, ImagingToneCurveNeutral, ImagingToneCurveRational, ImagingToneCurveSegmented,
     ImagingToneCurveSigmoid, ImagingTransfer, ImagingUnpremultiplied, ImagingWarp, ImagingWarpPlaces, PopulationRelax,
 }

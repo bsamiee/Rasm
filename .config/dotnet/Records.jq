@@ -66,7 +66,7 @@ def shape: quantity as $quantity | (.part // .enumeration) as $stated
     | if seeded then {type: "int", form: "seed"}
       elif $stated != null then {type: ($stated | typed), form: (if .kind == "part" and $types[$stated] != null then "stated" else .kind end)}
       elif .kind == "color" then {type: "Wacton.Unicolour.Unicolour", form: "color"}
-      elif .scalar == "float32" and .lanes > 1 and .lane_names == null and $quantity == null then {type: "System.Numerics.Vector\(.lanes)", form: "vector"}
+      elif .scalar == "float32" and .lanes > 1 and .lane_names == null and ($quantity == null or .count != null) then {type: "System.Numerics.Vector\(.lanes)", form: "vector"}
       elif $quantity != null then {type: $quantity.type, form: "quantity", $quantity}
       elif .code == "{short_side}" and .least >= 0 then {type: "Rasm.Imaging.Pixels.ShortSideLength", form: "share"}
       elif .scalar == "float32" then {type: "float", form: "float"}

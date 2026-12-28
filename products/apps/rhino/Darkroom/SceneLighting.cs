@@ -123,12 +123,12 @@ internal static class SceneLighting {
                 from after in Lights.Read(doc)
                 from focused in Focus(doc, after.Map(static light => light.Id).Find(id => !before.Exists(held => held.Id == id)))
                 select unit)).Strict())),
-        ("Setup", static doc => LightingSetups.Offered(doc).Map(setups => setups.Choose(row => row.Setup.Rig.Lights.ToOption().Map(lights => (row.Title, Add: Rigged(doc, lights)))).Strict())),
-        ("Match", static doc => IO.pure(RigMatch.Presets.Map(match => (match.Title, Add:
+        ("Setup", static doc => LightingSetups.Offered(doc).Map(setups => setups.Choose(row => row.Setup.Lights.ToOption().Map(lights => (row.Title, Add: Rigged(doc, lights)))).Strict())),
+        ("Match", static doc => LightingSetups.Offered(doc).Map(setups => setups.Filter(static row => row.Setup.Cards.IsEmpty && (row.Own || row.Setup.KeepsColor is not 0f || row.Setup.KeepsFill is not 0f)).Map(row => (row.Title, Add:
             from file in Prompt.Of(Word("Match"), new FileRequest(new FileRules(FileChoice.Open) { Kinds = [(Word("Match"), toSeq(PictureFile.Extensions))] })).Ask(doc)
             from photograph in PictureFile.Read(file.To())
             from renderer in MetalRenderer.Default
-            from rig in renderer.Measured(match.Value.Arranged(photograph))
+            from rig in renderer.Measured(row.Setup.Following(photograph))
             from lights in IO.lift(rig.Lights)
             from placed in Rigged(doc, lights)
             select placed)).Strict())),
@@ -154,7 +154,7 @@ internal static class SceneLighting {
            from lights in LightRig.Standing(doc, stood.Subject, stood.Facing)
            from shining in IO.lift(Fault.Unless(!lights.IsEmpty, RhinoReason.Missing, nameof(LightRig)))
            from gamma in Lights.PreProcessGamma(doc)
-           from kept in LightingSetups.Added(doc, Word("Setup"), StudioRig.Of(lights, gamma))
+           from kept in LightingSetups.Added(doc, Word("Setup"), LightingSetup.Around(lights, gamma))
            select kept;
 
     // --- [EDITS]

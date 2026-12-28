@@ -26,6 +26,8 @@ public closed record EffectLamp {
         [Description("Power of the cosine off its axis. 0 shines evenly, as a softbox does, more gathers the light into a beam"), Range(0d, 1024d), Usual(0d, 16d)] public float Focus { get; init; }
         [Description("Light at its rim over that in its middle, less 1, at the same power: -0.6 as a softbox fades toward its rim, 0.3 as tubes around a frame"), Range(-1d, 0.5d)] public float Edge { get; init; }
         [Description("How much its light rises toward the end across points to and falls toward the other, as a share of its mean, at the same power"), Range(-1d, 1d)] public float Fade { get; init; }
+        [Description("Whole angle of the cone it shines within about its axis, as a spotlight does. None to shine to every side")] public Option<Angle> Beam { get; init; }
+        [Description("Share of that cone, inward from its rim, over which its light fades out"), Range(0d, 1d)] public float Blend { get; init; } = 0.15f;
     }
 
     public sealed record Tube(Vector3 Start, Vector3 End, UnitsNet.Length Radius, Vector3 Radiance) : EffectLamp;
@@ -65,7 +67,10 @@ public closed record EffectLamp {
             metal_light_shape.distant => new Distant(light.center, light.radiance) { Radius = Angle.FromRadians(light.angular_radius) },
             metal_light_shape.sphere => new Sphere(light.center, UnitsNet.Length.FromMeters(light.across.Length()), light.radiance),
             metal_light_shape.tube => new Tube(light.center - light.across, light.center + light.across, UnitsNet.Length.FromMeters(light.up.Length()), light.radiance),
-            _ => new Face(light.center, light.across, light.up, light.radiance) { Round = light.shape is metal_light_shape.ellipse, Focus = light.focus, Edge = light.edge, Fade = light.fade },
+            _ => new Face(light.center, light.across, light.up, light.radiance) {
+                Round = light.shape is metal_light_shape.ellipse, Focus = light.focus, Edge = light.edge, Fade = light.fade,
+                Beam = light.beam > 0f ? Some(Angle.FromRadians(light.beam)) : None, Blend = light.blend,
+            },
         };
 
     [Description("The lamp as every shader of the library reads one")]
@@ -75,7 +80,7 @@ public closed record EffectLamp {
             Sphere globe => new() { shape = metal_light_shape.sphere, center = globe.Center, across = (float)globe.Radius.Meters * Vector3.UnitX, radiance = globe.Radiance },
             Face face => new() {
                 shape = face.Round ? metal_light_shape.ellipse : metal_light_shape.rectangle, center = face.Center, across = face.Across, up = face.Up,
-                focus = face.Focus, edge = face.Edge, fade = face.Fade, radiance = face.Radiance,
+                focus = face.Focus, edge = face.Edge, fade = face.Fade, radiance = face.Radiance, beam = face.Beam.Map(static beam => (float)beam.Radians).IfNone(0f), blend = face.Blend,
             },
             Tube { End: var end, Start: var start } tube => new() {
                 shape = metal_light_shape.tube, center = (start + end) / 2f, across = (end - start) / 2f, radiance = tube.Radiance,

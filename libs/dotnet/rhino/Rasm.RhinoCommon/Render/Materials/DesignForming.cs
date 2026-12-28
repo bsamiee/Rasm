@@ -61,7 +61,7 @@ public class DesignForming {
             select lit).Bracket();
 
     private static Fin<PixelFrame> Lit(MaterialMaps maps) {
-        StudioRig rig = StudioRig.Default;
+        LightingSetup rig = LightingSetup.ThreePoint;
         Vector3 sky = rig.Sky.Light;
         (Vector3 Toward, Vector3 Light)[] lamps = [.. rig.Lamps.Map(static lamp => (lamp.Toward, lamp.Light))];
         Vector3 facing = Falling(Vector3.UnitZ);
