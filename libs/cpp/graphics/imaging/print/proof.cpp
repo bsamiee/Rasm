@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/imaging/analysis/sorting.hpp"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hpp"
 #include "graphics/imaging/analysis/structure_tensor.hpp"
@@ -210,19 +211,20 @@ auto screen_tile(Plan& plan, const Shop& shop, std::uint32_t index, Resource thr
     const auto tile = plane(scheduling_format_rgba32_float, side, side);
     const auto& screen = shop.plates[index].screen;
     const Record record{Print_screen{.lattice = screen.lattice, .mark = screen.mark, .sequence = screen.sequence, .grain = screen.grain}};
-    const auto sorted = [&](Resource order) { return plan.run({.function = "imaging_order_rows"}, tile, {.resources = {order}}); };
     const auto spread = [&](Resource ranks) {
-        const auto along = plan.run({.function = "imaging_grain_rows"}, tile, {.resources = {ranks}, .records = {record}});
-        return plan.run({.function = "imaging_grain_order"}, tile, {.resources = {along}, .records = {record}});
+        return std::ranges::fold_left(std::views::indices(2U), ranks, [&](Resource held, std::uint32_t upright) {
+            const scheduling_constant axis{.index = screen_constant_upright, .value = upright, .type = scheduling_constant_type_bool};
+            return plan.run({.function = "imaging_grain_spread", .constants = &axis, .constant_count = 1U}, tile, {.resources = {held}, .records = {record}});
+        });
     };
     const auto apart = [&] {
         return std::ranges::fold_left(std::views::iota(1U, screen.grain.rounds), spread(Resource::none), [&](Resource order, std::uint32_t) {
-            const auto rows = sorted(order);
+            const auto rows = sorted_rows(plan, order, order, {.channel = 1}, tile);
             return spread(plan.run({.function = "imaging_screen_thresholds"}, tile, {.resources = {order, rows}}));
         });
     };
     const auto order = screen.grain.dot > 0.0F ? apart() : plan.run({.function = "imaging_screen_order"}, tile, {.resources = {mark}, .records = {record}});
-    const auto rows = sorted(order);
+    const auto rows = sorted_rows(plan, order, order, {.channel = 1}, tile);
     plan.update({.function = "imaging_screen_thresholds", .grid = {side, side, 1U}, .origin = {0U, side * index, 0U}, .cut = scheduling_axis_flags_all},
         thresholds,
         {.resources = {order, rows}},

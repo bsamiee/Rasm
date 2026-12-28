@@ -4,9 +4,8 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/random/sequences.h"
 #endif
 
@@ -23,6 +22,8 @@ typedef enum __attribute__((enum_extensibility(closed))) Diffusion_tile {
 } Diffusion_tile;
 
 typedef enum __attribute__((enum_extensibility(closed))) Screen_tile { screen_tile_side = 256U, screen_tile_fields = 8U } Screen_tile;
+
+enum { screen_constant_upright = 1 };
 
 #ifdef __METAL_VERSION__
 constexpr constant float meters_per_inch = 0.0254F;

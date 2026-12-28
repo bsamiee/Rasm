@@ -12,6 +12,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constant bool grain_upright [[function_constant(screen_constant_upright)]];
 constant uint exposure [[function_constant(plate_constant_exposure)]];
 
 namespace {
@@ -63,14 +64,6 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
     return source.read(uint2((at + extent) % extent));
 }
 
-template <typename Source>
-inline auto rank_in_row(const Source orders, const uint2 position, const float level) -> uint {
-    return fold(Steps<screen_tile_side>(texture_extent(orders).x), 0U, [&](const uint column, const uint held) {
-        const float other = orders.read(uint2(column, position.y)).x;
-        return held + uint(other < level || (other == level && column < position.x));
-    });
-}
-
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -91,27 +84,16 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
     output.write(float4(order), position);
 }
 
-[[kernel]] void imaging_grain_rows(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> thresholds [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
+[[kernel]] void imaging_grain_spread(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> held [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
     const Grain_filter_axes passes = grain_filter_axes(screen.grain);
-    const auto threshold = [&](const int2 at) { return wrapped(thresholds, at).xx; };
-    const float2 spread = metal::is_null_texture(thresholds) ? unit_draws(int4(int2(position), 0, 0), screen.grain.seed).xy : filter_grain_axis(threshold, position, float2(1.0F, 0.0F), passes.row);
-    output.write(float4(spread, 0.0F, 1.0F), position);
-}
-
-[[kernel]] void imaging_grain_order(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> rows [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const Grain_filter_axes passes = grain_filter_axes(screen.grain);
-    const float2 spread = filter_grain_axis([&](const int2 at) { return wrapped(rows, at).xy; }, position, float2(passes.shear, 1.0F), passes.column);
-    output.write(float4(spread.x - spread.y), position);
-}
-
-[[kernel]] void imaging_order_rows(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> orders [[texture(1)]]) {
-    const uint2 position = grid_position();
-    const float level = orders.read(position).x;
-    output.write(float4(level), uint2(rank_in_row(orders, position, level), position.y));
+    const auto filtered = [&] {
+        return filter_grain_axis(
+            [&](const int2 at) { return wrapped(held, at).xy; }, position, grain_upright ? float2(passes.shear, 1.0F) : float2(1.0F, 0.0F), grain_upright ? passes.column : passes.row);
+    };
+    const float2 spread = metal::is_null_texture(held) ? unit_draws(int4(int2(position), 0, 0), screen.grain.seed).xy : filtered();
+    output.write(grain_upright ? float4(spread.x - spread.y) : float4(spread, 0.0F, 1.0F), position);
 }
 
 [[kernel]] void imaging_screen_thresholds(metal::texture2d<float, metal::access::write> output [[texture(0)]],
