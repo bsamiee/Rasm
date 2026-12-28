@@ -80,7 +80,9 @@ internal sealed record DrawnAppearance : RowAppearance {
     public Option<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>> Presentation { get; init; }
     public Option<Shortcut> Keys { get; init; }
     public Option<Arrangement> Arrangement { get; init; }
-    public Option<FieldControl> Control { get; init; }
+    public Option<ControlKind> Kind { get; init; }
+    [Description("Draws the value of a field, in place of a control of this package")]
+    public Option<Delegate> Drawing { get; init; }
     public Option<(int Count, StateProjection<ItemPicture> Picture)> Samples { get; init; }
     [Description("What a button of the row shows, in place of its icon and name")]
     public Option<StateProjection<View>> Face { get; init; }
@@ -99,14 +101,6 @@ internal sealed record DrawnAppearance : RowAppearance {
             Lists = Lists.Map(held => held.Under(scope)).Strict(),
         };
 }
-
-internal abstract record FieldControl {
-    private protected FieldControl() { }
-}
-
-internal sealed record StandardControl(ControlKind Kind) : FieldControl;
-
-internal sealed record DrawnControl<T>(Func<Bound<T>, View> Draw) : FieldControl where T : notnull;
 
 [Description("What a row draws from its state, followed into the state its row is placed in")]
 internal abstract record StateProjection<TResult> where TResult : notnull {
@@ -138,7 +132,7 @@ public static class Appearances {
 
         public Option<Shortcut> Keys => DrawnAppearance.Of(row.Appearance).Keys;
         public Option<Arrangement> Arrangement => DrawnAppearance.Of(row.Appearance).Arrangement;
-        public Option<ControlKind> Kind => DrawnAppearance.Of(row.Appearance).Control.Bind(static control => control is StandardControl { Kind: var kind } ? Some(kind) : None);
+        public Option<ControlKind> Kind => DrawnAppearance.Of(row.Appearance).Kind;
         internal Option<ItemPicture> Picture => DrawnAppearance.Of(row.Appearance).Picture;
         internal Option<(int Count, StateProjection<ItemPicture> Picture)> Samples => DrawnAppearance.Of(row.Appearance).Samples;
     }
@@ -152,7 +146,8 @@ public static class Appearances {
                     Icon = icon.IsSome ? Some(icon) : held.Icon,
                     Keys = keys || held.Keys,
                     Arrangement = arrangement || held.Arrangement,
-                    Control = control.Map<FieldControl>(static kind => new StandardControl(kind)) || held.Control,
+                    Kind = control || held.Kind,
+                    Drawing = control.IsSome ? None : held.Drawing,
                     Rows = held.Rows + Optional(row).ToSeq(),
                 },
             };
@@ -161,10 +156,10 @@ public static class Appearances {
 
     extension<TState, T>(Field<TState, T> row) where TState : notnull where T : notnull {
         internal Option<Func<Bound<T>, View>> Drawing
-            => DrawnAppearance.Of(row.Appearance).Control.Bind(static control => control is DrawnControl<T> { Draw: var draw } ? Some(draw) : None);
+            => DrawnAppearance.Of(row.Appearance).Drawing.Bind(static draw => draw is Func<Bound<T>, View> own ? Some(own) : None);
 
         public Field<TState, T> Drawn(Func<Bound<T>, View> draw)
-            => row with { Appearance = DrawnAppearance.Of(row.Appearance) with { Control = Some<FieldControl>(new DrawnControl<T>(draw)) } };
+            => row with { Appearance = DrawnAppearance.Of(row.Appearance) with { Kind = None, Drawing = Some<Delegate>(draw) } };
     }
 
     extension<TRow, TState>(TRow row) where TRow : Field<TState> where TState : notnull {
