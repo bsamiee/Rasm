@@ -18,7 +18,8 @@ typedef struct Hatch_layer {
     float spacing PARAMETER(parameter_unit_one, 1.0F, 4096.0F, "Pixels between rows");
     float pitch PARAMETER(parameter_unit_one, 0.05F, 256.0F, "Distance between strokes along a row, in spacings. Below their length strokes overlap");
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in strokes");
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows from the form, 0 along it and a quarter turn around it");
+    float angle PARAMETER(
+        parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows from the form, 0 along it and a quarter turn around it. Half a turn more starts every stroke at its other end");
     packed_float2 crowding MEANING("Share of the tone rows and strokes take by moving closer, 0 for an even distance");
     float phase PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of the rows in spacings. At 0.5 they lie in the gaps of a layer with the same rows");
     uint32_t counted PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Layer whose rows count the strokes, from 1, so each lies in the middle of a gap of that layer. 0 counts them by the pitch");
@@ -72,8 +73,9 @@ PRESET Hatch_layer hatch_layer_sketched = {
 };
 PRESET Hatch_layer hatch_layer_dotted = {.marks = {.width = 0.8F, .full = 1.0F, .breaking = 0.6F, .taper = {0.15F, 0.15F}}, .spacing = 6.0F, .pitch = 2.0F, .stagger = 0.5F};
 
+PRESET Hatch_layer hatch_layer_engraved_between = {.marks = {.width = 0.35F, .onset = 0.25F, .full = 1.0F}, .spacing = 6.0F, .pitch = 1.0F, .angle = -0.9599311F, .phase = 0.5F};
 PRESET Hatch_layer hatch_layer_engraved_dots = {
-    .marks = {.length = 0.4F, .width = 0.4F, .full = 0.4F, .pressure = {0.0F, 1.0F}, .taper = {1.0F, 0.0F}}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.4363323F, .phase = 0.5F, .counted = 1U
+    .marks = {.length = 0.45F, .width = 0.2F, .full = 0.4F, .pressure = {0.0F, 1.0F}, .taper = {1.0F, 0.0F}}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.4363323F, .phase = 0.5F, .counted = 1U
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -123,7 +125,8 @@ static inline auto hatched(const Hatching record, const Layers layers, const Row
             const uint other = layer.counted - 1U;
             const Hatch_layer by = layers(other);
             const Ruled_place crossed = placed(by, rows(other, by).rows.place);
-            return Ruled_place{float2(crossed.cell.y + 0.5F, own.cell.y), crossed.across, own.across};
+            const float sense = wedge(own.across, crossed.across) > 0.0F ? -1.0F : 1.0F;
+            return Ruled_place{float2(sense * (crossed.cell.y + 0.5F), own.cell.y), sense * crossed.across, own.across};
         };
         return crosses(index, layer) ? gaps() : own;
     };
