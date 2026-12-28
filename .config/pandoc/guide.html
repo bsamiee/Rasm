@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>$title$</title>
+        <link rel="stylesheet" href="guide.css">
+    </head>
+    <body id="top">
+        <header>
+            <div class="bar">
+                <button type="button" class="menu" aria-controls="contents" aria-expanded="false">Topics</button>
+                <h1><a href="#top">$title$</a></h1>
+                <button type="button" id="find" aria-haspopup="dialog">Search <kbd>/</kbd></button>
+                <button type="button" id="terms" aria-haspopup="dialog">Index</button>
+            </div>
+        </header>
+        <div class="frame">
+            <nav id="contents" aria-label="Contents">$table-of-contents$</nav>
+            <main>$body$</main>
+        </div>
+        <dialog aria-labelledby="mode">
+            <div class="query">
+                <label for="query" id="mode">Search</label>
+                <input id="query" type="search" autocomplete="off" spellcheck="false">
+                <button type="button" class="close">Close</button>
+            </div>
+            <div id="hits"></div>
+        </dialog>
+        <script src="guide.js"></script>
+    </body>
+</html>
