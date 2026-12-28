@@ -63,7 +63,7 @@ inline auto material_crumpling::operator()(const Surface_state held) const -> Su
     const float steepness = tilt * (1.0F - opening);
     const auto crushed = [&](const uint generation, const Crumple_relief sheet) -> Crumple_relief {
         const uint field = branch(seed, generation);
-        const float4 whole = unit_draws(pcg(uint4(field, 0U, 0U, 0U)));
+        const float4 whole = unit_draws(field);
         const float2 heading = bearing(math_golden_angle * float(generation) + whole.x);
         const float span = size * metal::powr(ratio, float(generation));
         const Dual<2> along = sheet.along * heading.x + sheet.across * heading.y;

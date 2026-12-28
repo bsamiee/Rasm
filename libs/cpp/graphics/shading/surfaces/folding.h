@@ -259,7 +259,7 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
             const float reached = metal::mix(1.0F, crushing.evenness, float(generation) / float(metal::max(steps.count, 2U) - 1U));
             const uint field = branch(crushing.seed, 3U + generation);
             const auto mirrored = [&]() -> Crumpled {
-                const float4 draw = unit_draws(pcg(uint4(field, 0U, 0U, 1U)));
+                const float4 draw = unit_draws(field, 0U, 0U, 1U);
                 const float breadth = 0.5F * metal::max(crushing.width + stiffness.softness * metal::powr(stiffness.thickness * span * span, 1.0F / 3.0F), pixel);
                 const Repeating_lattice lattice = triangles(span, math_golden_angle * float(generation) + math_tau * draw.x);
                 const Dual<2> guide = faceted(lattice, moved, draw.yz, metal::min(breadth / (height_of_triangle * span), widest), field).pulled_back(stretch) * (grade * span / drawn_slope);

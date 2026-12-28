@@ -112,7 +112,7 @@ static inline auto particle_coverage(const float distance, const float softness)
         const uint back = (births.head + system.primaries - 1U - id) % system.primaries;
         const uint number = uint(births.count) - 1U - back;
         const bool due = back < births.count && (state.size == 0.0F || number != state.number);
-        const float2 draw = unit_draws(pcg(uint3(number, branch(system.seed, 1U), 0U))).xy;
+        const float2 draw = unit_draws(number, branch(system.seed, 1U)).xy;
         const float2 origin = system.emitter.xy + system.emitter.zw * particle_placement(draw, system.shape);
         const float age = !due ? 0.0F : births.per_burst != 0U ? burst_ages[back / births.per_burst] : particle_flow_age(births, back);
         return Particle_birth{due, number, pcg(uint3(number, system.seed, 2U)).x, age, origin, float2(0.0F)};

@@ -381,7 +381,7 @@ static inline auto stained(const Paper_age age, const float2 point, const float 
 }
 
 [[gnu::always_inline]] static inline auto sheet_form(const Paper_sheet sheet, const float relaxation, const float tooth_size, const float2 point, const float texel) -> Sheet_form {
-    const uint field = pcg(uint3(sheet.seed, 1U, 0U)).x;
+    const uint field = branch(sheet.seed, 1U);
     const float fibers = gradient_noise(point / tooth_size, branch(field, 0U)) / noise_deviation * frequency_clamp(texel / tooth_size);
     const float strands = roughened(point, 12.0F * tooth_size, texel, branch(field, 1U));
     const float torn_strands = fibers + strands;

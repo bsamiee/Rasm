@@ -254,7 +254,7 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
         const Surface_location stock = panel.state.stock;
         const Surface_location face{float3(panel.within.point.xy, stock.point.z), float3(panel.within.dx.xy, stock.dx.z), float3(panel.within.dy.xy, stock.dy.z)};
         const uint key = panel.state.element;
-        const float standard = normal_quantile(unit_draws(pcg(uint3(key, 3U, 5U))).x);
+        const float standard = normal_quantile(unit_draws(key, 3U, 5U).x);
         const auto lined = [&] {
             const Surface_state liner = unformed(held.stock).with<&Surface_state::element>(held.element);
             const Dual<2> profile = divided ? mold.height - mold.bed : Dual<2>();

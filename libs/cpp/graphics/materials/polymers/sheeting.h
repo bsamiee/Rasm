@@ -145,7 +145,7 @@ inline auto material_strip::edge(const Surface_location own, const material_scri
     const auto frayed = [&] {
         const float gap = scrim.pitch.y;
         const float thread = metal::floor(across.value / gap);
-        const float left = fray * unit_draws(pcg(uint4(as_type<uint>(int(thread)), uint(along.value > 0.0F), seed, 7U))).x;
+        const float left = fray * unit_draws(as_type<uint>(int(thread)), uint(along.value > 0.0F), seed, 7U).x;
         return min(end, max(abs(across - (thread + 0.5F) * gap) - 0.5F * scrim.width * gap, end - left));
     };
     return length > 0.0F ? max(beside, fray * scrim.pitch.y > 0.0F ? frayed() : end) : beside;
@@ -162,7 +162,7 @@ inline auto material_lapping::wound(const Surface_location at, const uint seed) 
         const Steps<most> turns(metal::ceil((width + 2.0F * stray) / advance) + 1.0F);
         const Lapped_sheet found = fold(turns, Lapped_sheet{0.0F}, [&](const uint index, const Lapped_sheet held) -> Lapped_sheet {
             const float number = first + float(index);
-            const float2 draw = stray * (2.0F * unit_draws(pcg(uint3(as_type<uint>(int(number)), seed, 0U))).xy - 1.0F);
+            const float2 draw = stray * (2.0F * unit_draws(as_type<uint>(int(number)), seed).xy - 1.0F);
             const Dual<2> above = climb - (number * advance + draw.x);
             const Dual<2> inside = min(above, width + draw.y - draw.x - above);
             return {held.layers + coverage(-inside), held.ridge + mound(inside, Dual<2>(3.0F * bead), Dual<2>(at.footprint())) * bead, min(held.edge, abs(inside))};

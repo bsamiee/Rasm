@@ -200,7 +200,7 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
 [[gnu::always_inline]] static inline auto tool_path(const material_lay lay, const Surface_location at, const uint field) -> Tool_path {
     const Strand_guide feed = straight_guide(at, lay.angle);
     const auto leaning = [&](const float2 middle, const uint key) -> Dual<2> {
-        const float4 draw = unit_draws(pcg(uint4(key, field, 0U, 1U)));
+        const float4 draw = unit_draws(key, field, 0U, 1U);
         const float2 heading = bearing(math_tau * draw.x);
         return (plane_axis(at, heading) - metal::dot(middle, heading)) * (lay.tilt * metal::sqrt(draw.y));
     };
@@ -229,7 +229,7 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
         const float lane = lay.pitch > 0.0F ? metal::floor(feed.across.value / lay.pitch) : 0.0F;
         const uint key = branch(field, as_type<uint>(int(lane)));
         const float2 heading = bearing(lay.angle);
-        const float2 middle = lay.sweep * unit_draws(pcg(uint3(key, 0U, 0U))).x * heading + lay.pitch * (lane + 0.5F) * float2(-heading.y, heading.x);
+        const float2 middle = lay.sweep * unit_draws(key).x * heading + lay.pitch * (lane + 0.5F) * float2(-heading.y, heading.x);
         const Surface_location local{at.point - float3(middle, 0.0F), at.dx, at.dy};
         return {swept_guide(local, lay.angle - M_PI_2_F, lay.sweep), swept_guide(local, lay.angle + M_PI_2_F, lay.sweep), lay.tilt > 0.0F ? leaning(middle, key) : Dual<2>(), key};
     };
@@ -278,13 +278,13 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
         const auto edged = [&](const Dual<2> beside) { return (sqrt(squared(beside) + tip * tip) - tip) * cut.flank; };
         const auto toothed = [&] {
             const auto turned = [&](const float count) { return count > 0.0F ? line - count * metal::floor(line / count) : line; };
-            const float runout = cut.runout > 0.0F ? cut.runout * unit_draws(pcg(uint4(as_type<uint>(int(turned(teeth))), set, path.key, 0U))).x : 0.0F;
+            const float runout = cut.runout > 0.0F ? cut.runout * unit_draws(as_type<uint>(int(turned(teeth))), set, path.key).x : 0.0F;
             return edged(side) + (runout - (cut.interval > 0U && turned(float(cut.interval)) < 0.5F ? cut.proud : 0.0F));
         };
         const auto stroked = [&] {
-            const Dual<2> run = guide.along / cut.stroke + unit_draws(pcg(uint4(own, set, path.key, 1U))).x;
+            const Dual<2> run = guide.along / cut.stroke + unit_draws(own, set, path.key, 1U).x;
             const float nearest = metal::floor(run.value - 0.5F) + float(index % runs);
-            const float4 draw = unit_draws(pcg(uint4(own, as_type<uint>(int(nearest)), path.key, 2U + set)));
+            const float4 draw = unit_draws(own, as_type<uint>(int(nearest)), path.key, 2U + set);
             const Dual<2> place = 2.0F * (run - nearest) - 1.0F;
             const float2 stray = cut.stray * cut.feed * (2.0F * draw.xy - 1.0F);
             return edged(side + place * stray.y + stray.x) + squared(place) * cut.lift + cut.runout * draw.z;
@@ -352,7 +352,7 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
         const Dual<2> visible = frequency_clamp(sqrt(place.without_unresolved_variance().slope_energy()));
         const auto stripped = [&] {
             const Dual<2> blend = coverage(join - place, pattern.lap);
-            const auto strip = [&](const float index) { return Dual<2>(triangular_quantile(unit_draws(pcg(uint3(as_type<uint>(int(index)), path.key, 3U))).x)); };
+            const auto strip = [&](const float index) { return Dual<2>(triangular_quantile(unit_draws(as_type<uint>(int(index)), path.key, 3U).x)); };
             return mix(strip(join - 1.0F), strip(join), blend) * visible;
         };
         const float unseen = triangular_variance * (1.0F - overlap * pattern.lap) * (1.0F - visible.value * visible.value);
@@ -366,7 +366,7 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
     };
     const auto lifted = [&] {
         const float ease = metal::max(pattern.lap * pattern.pass, grit.width);
-        const float start = unit_draws(pcg(uint3(as_type<uint>(int(metal::floor(place.value))), path.key, 5U))).x;
+        const float start = unit_draws(as_type<uint>(int(metal::floor(place.value))), path.key, 5U).x;
         const Dual<2> run = path.guide.along / pattern.stroke + start;
         const Dual<2> visible = frequency_clamp(sqrt(run.without_unresolved_variance().slope_energy()));
         const Dual<2> landed = smoothstep(0.0F, ease, abs(run - metal::rint(run.value)) * pattern.stroke);

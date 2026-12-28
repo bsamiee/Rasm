@@ -50,7 +50,7 @@ inline auto Light_leak::operator()(const float2 uv, const float aspect) const ->
     const float inside = metal::max(point.x + 0.5F * metal::dot(metal::abs(turn), frame), 0.0F);
     const float away = inside + distance;
     const auto gap = [&](const uint index, const float held) {
-        const float3 draw = unit_draws(pcg(uint3(seed, index, 0U)));
+        const float3 draw = unit_draws(seed, index).xyz;
         const float3 share = 1.0F - variation * draw;
         const float along = point.y - place - scatter * (draw.x - 0.5F) - drift * metal::sin(time * share.z + math_tau * draw.x);
         const float half_width = 0.5F * width * share.y;

@@ -127,7 +127,7 @@ struct Yarn_section {
 inline auto Yarn_irregularity::along(const material_yarn yarn, const uint key, const float length) -> Yarn_irregularity {
     const float phase = length / yarn.reach;
     const Yarn_irregularity near = drawn(key, phase);
-    const Yarn_irregularity far = drawn(pcg(uint3(key, 1U, 0U)).x, phase / yarn.drift);
+    const Yarn_irregularity far = drawn(branch(key, 1U), phase / yarn.drift);
     return {
         M_SQRT1_2_F * (near.value + far.value),
         (M_SQRT1_2_F / yarn.reach) * (near.slope + far.slope / yarn.drift),
@@ -154,7 +154,7 @@ static inline auto yarn_slub(const material_yarn yarn, const uint key, const Dua
     const float first = metal::floor(safe_div(along.value, cell)) - 1.0F;
     return fold(Steps<3U>(yarn.slubs * yarn.slub_length > 0.0F ? 3U : 0U), Yarn_slub{}, [&](const uint index, const Yarn_slub held) {
         const float site = first + float(index);
-        const float4 draw = unit_draws(pcg(uint4(key, as_type<uint>(int(site)), 0U, 2U)));
+        const float4 draw = unit_draws(key, as_type<uint>(int(site)), 0U, 2U);
         const float reach = 0.5F * yarn.slub_length * (0.5F + draw.z);
         const Dual<2> t = (along - (site + draw.x) * cell) / reach;
         const Dual<2> s = max(0.0F, 1.0F - squared(t));
@@ -204,7 +204,7 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
             const float plies = float(metal::min(yarn.plies, uint(material_yarn_plies)));
             const float sector = math_tau / plies;
             const float width = ply_radius(yarn);
-            const Dual<2> rotated = angle + math_tau * unit_draws(pcg(uint3(path.key, 2U, 0U))).x;
+            const Dual<2> rotated = angle + math_tau * unit_draws(path.key, 2U).x;
             const float strand = metal::round(rotated.value / sector);
             const Dual<2> turn = rotated - sector * strand;
             const float2 lobe = (1.0F - width) * bearing(turn.value);

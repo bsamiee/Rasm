@@ -66,7 +66,7 @@ auto sample_property_field(const device material_field& field, const device Surf
         const float4 value = field.property < material_property_height ? property_value(surface, field.property) : whole();
         return metal::dot(metal::select(float4(0.0F), value, uint4(0U, 1U, 2U, 3U) == field.lane), float4(1.0F));
     };
-    const auto identity = [&](const uint key) -> Dual<2> { return field.kind == material_field_kind_identity ? Dual<2>(unit_draws(pcg(uint3(key, field.seed, uint(field.property)))).x) : measured(); };
+    const auto identity = [&](const uint key) -> Dual<2> { return field.kind == material_field_kind_identity ? Dual<2>(unit_draws(key, field.seed, uint(field.property)).x) : measured(); };
     switch (uint(field.property)) {
     case material_property_height:
         return held.height;

@@ -48,7 +48,7 @@ inline auto material_granules::operator()(const Surface_state held) const -> Sur
 
     const auto pressed = [&] {
         const Crease_relief found = sample_creases(bed, held.stock);
-        const float4 draw = unit_draws(pcg(uint4(found.element, seed, 0U, 0U)));
+        const float4 draw = unit_draws(found.element, seed);
         const float3 bare = held.surface.base.rgb;
         const Picked picked = fold(Steps<material_granule_colors>(), Picked{bare, float3(0.0F), 0.0F, draw.x}, [&](const uint index, const Picked before) {
             const material_granule kind = kinds[index];

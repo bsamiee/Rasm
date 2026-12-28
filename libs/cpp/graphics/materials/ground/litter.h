@@ -126,7 +126,7 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
         const float half_width = 0.5F * width * extent;
         const float far = metal::max(metal::abs(point.y) - half_width - bow * extent, metal::max(-point.x, point.x - extent));
         const auto outlined = [&]() __attribute__((always_inline)) {
-            const float4 draw = unit_draws(pcg(uint4(name, seed, 1U, 0U)));
+            const float4 draw = unit_draws(name, seed, 1U);
             const Blade_shape blade = profile({point.x, axes[0] * screen}, {point.y, axes[1] * screen}, extent, bow * extent * (2.0F * draw.x - 1.0F));
             const Dual<2> area = blade.area(half_width);
             const auto formed = [&]() __attribute__((always_inline)) {
@@ -134,7 +134,7 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
                 const float tip = lift * extent * draw.y;
                 const Dual<2> across = squared(blade.beside / half_width);
                 const Dual<2> bent = tip * blade.run * (2.0F - blade.run) + across * (2.0F * cup * half_width);
-                const float4 shade = unit_draws(pcg(uint4(name, seed, 5U, 0U)));
+                const float4 shade = unit_draws(name, seed, 5U);
                 const Dual<2> fade = saturate(turning * (2.0F * shade.w + 0.5F * (strayed - 1.0F) + across));
                 const Dual<2> withered = fade * (fade * (3.0F - 2.0F * fade));
                 const uint first = kind(shade.x);

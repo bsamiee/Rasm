@@ -87,7 +87,7 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         const auto unresolved = [&](const Dual<2> offset, const float spacing, const float gap, const float level) {
             return hidden(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), frequency_clamp(pixel / spacing));
         };
-        const Branch trunk{along, across, ridged(across, pitch, 1.0F - taper), unresolved(across, pitch, pitch, 1.0F), extent, pitch, pcg(uint3(front.parent, as_type<uint>(int(stem)), 0U)).x};
+        const Branch trunk{along, across, ridged(across, pitch, 1.0F - taper), unresolved(across, pitch, pitch, 1.0F), extent, pitch, branch(front.parent, as_type<uint>(int(stem)))};
         const Branch grown = fold(Steps<material_frost_orders - 1>(metal::max(orders, 1U) - 1U), trunk, [&](const uint step, const Branch parent) {
             const float2 lesser = metal::powr(float2(slimming, lowering), float(step + 1U));
             const float hand = metal::copysign(1.0F, parent.across.value);

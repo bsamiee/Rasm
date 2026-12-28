@@ -73,7 +73,7 @@ inline auto material_netting::operator()(const Surface_state held) const -> Surf
                     {.along = along + unit_draws(key).x * cord.turn,
                         .across = Dual<2>(local.y - lane * parting * thickness, along_bar[1]) - sag,
                         .heading = along_bar[0],
-                        .key = pcg(uint3(key.y, index, 0U)).x},
+                        .key = branch(key.y, index)},
                     footprint);
                 return stacked(stack, seen * smoothstep(-0.5F * pixel, 0.5F * pixel, min(along, length - along)), footprint);
             };

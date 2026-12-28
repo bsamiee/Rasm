@@ -68,7 +68,7 @@ inline auto material_strand_board::operator()(const Surface_state held) const ->
         const Strand_guide guide = straight_guide(at, heading);
         const Strand_sample flake = strands(guide);
         const auto exposed = [&] {
-            const float4 draw = unit_draws(pcg(uint4(flake.element, wood.seed, 0U, 0U)));
+            const float4 draw = unit_draws(flake.element, wood.seed);
             const Dual<2> along = flake.half_length > 0.0F ? flake.run() * flake.half_length : guide.along;
             const Dual<2> across = flake.half_length > 0.0F ? flake.offset() : guide.across;
             const auto lean = rotation(slicing * (2.0F * draw.x - 1.0F));

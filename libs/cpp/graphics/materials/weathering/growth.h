@@ -198,15 +198,15 @@ inline auto material_lobes::operator()(const Front front, const uint seed) const
         const Steps<nucleation_generations> splits(metal::max(doublings, 0.0F));
         const float opened = metal::saturate(doublings + 1.0F);
         const float opening = metal::saturate(doublings - float(splits.count));
-        const Dual<2> heading = turn(front.offset[0], front.offset[1]).without_unresolved_variance() + unit_draws(pcg(uint3(front.parent, seed, 0U))).x;
+        const Dual<2> heading = turn(front.offset[0], front.offset[1]).without_unresolved_variance() + unit_draws(front.parent, seed).x;
         const Dual<2> place = heading - metal::floor(heading.value);
-        const auto cut = [&](const Arc held) { return metal::mix(held.low, held.high, 0.5F + uneven * variety * (unit_draws(pcg(uint3(held.name, seed, 1U))).x - 0.5F)); };
+        const auto cut = [&](const Arc held) { return metal::mix(held.low, held.high, 0.5F + uneven * variety * (unit_draws(held.name, seed, 1U).x - 0.5F)); };
         const auto halved = [&](const uint step, const Arc held) {
             const float middle = cut(held);
             const bool after = place.value >= middle;
             return Arc{after ? middle : held.low, after ? held.high : middle, pcg(uint3(held.name, step, uint(after))).x};
         };
-        const auto shortened = [&](const Arc held) { return unit_draws(pcg(uint3(held.name, seed, 2U))).x; };
+        const auto shortened = [&](const Arc held) { return unit_draws(held.name, seed, 2U).x; };
         const Arc lobe = fold(splits, Arc{0.0F, 1.0F, front.parent}, halved);
         const Dual<2> beside = min(place - lobe.low, lobe.high - place) * round;
         const Dual<2> nearest = min(beside, abs(place - cut(lobe)) * round + (1.0F - opening) * width) + (1.0F - opened) * width;

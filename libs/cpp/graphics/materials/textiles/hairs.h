@@ -75,7 +75,7 @@ inline auto material_hair_color::operator()(const float place, const uint hair, 
             return Walk{held.color + (float3(next.color) - float3(held.last.color)) * reached, next};
         }).color;
     };
-    const float4 draw = unit_draws(pcg(uint4(hair, 0U, 0U, 1U)));
+    const float4 draw = unit_draws(hair, 0U, 0U, 1U);
     const float bleached = metal::mix(grizzle, float(draw.y < grizzle), seen);
     const float tone = seen * shade > 0.0F ? metal::mix(1.0F, lognormal(shade, normal_quantile(draw.x)), seen) : 1.0F;
     return metal::mix(sections.count > 0U ? dyed() : float3(1.0F), float3(white), bleached) * tone;

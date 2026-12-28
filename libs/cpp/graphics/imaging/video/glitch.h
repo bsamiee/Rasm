@@ -82,7 +82,7 @@ template <typename Read, typename Tap, typename Drag>
     const auto drawn = [&](const float height, const uint stream) {
         const float place = line / height;
         const float cell = metal::floor(place);
-        const auto draw = [&](const float index, const uint lane) { return unit_draws(pcg(uint3(as_type<uint>(int(index)), branch(field, stream), lane))).x; };
+        const auto draw = [&](const float index, const uint lane) { return unit_draws(as_type<uint>(int(index)), branch(field, stream), lane).x; };
         return draw(cell - float(place - cell < draw(cell, 0U)), 1U);
     };
     const auto sawtooth = [](const float at, const float length) { return at + 0.5F * length - 0.5F; };

@@ -202,7 +202,7 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
     const auto stalled = [&](const Surface_state so) {
         const Dual<2> front = melt.first.time / surge + undulation(at, float3(straying * surge), branch(seed, 1U));
         const Dual<2> seen = frequency_clamp(length(gradient(front.without_unresolved_variance())));
-        const float strength = unit_draws(pcg(uint3(as_type<uint>(int(metal::rint(front.value))), seed, 2U))).x;
+        const float strength = unit_draws(as_type<uint>(int(metal::rint(front.value))), seed, 2U).x;
         const Dual<2> stall = (cospi(front * 2.0F) + 1.0F) * (0.5F * strength);
         const Dual<2> relief = mix(Dual<2>(0.25F), stall, seen) + hidden(front, M_PI_F * M_PI_F / 6.0F, seen.value);
         return so.with<&Surface_state::surface>(refaced(so.surface, 1.0F, dulling * metal::mix(0.125F, stall.value * stall.value, seen.value))).raised(relief * ripple);

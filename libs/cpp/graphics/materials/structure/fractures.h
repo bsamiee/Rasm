@@ -454,7 +454,7 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
         return ((1.0F - swell * swell * (3.0F - 2.0F * swell)) * seen + mean_gap * (1.0F - seen)) * filling.beading;
     };
     const uint met = set.arrest > 0.0F ? ground.pieces.met(cracks.wall()) : 0U;
-    const float3 aside = met != 0U && set.arrest < 1.0F ? set.arrest * set.size() * (unit_draws(pcg(uint3(met, set.seed, arrests))) - 0.5F) : float3(0.0F);
+    const float3 aside = met != 0U && set.arrest < 1.0F ? set.arrest * set.size() * (unit_draws(met, set.seed, arrests).xyz - 0.5F) : float3(0.0F);
     const float faded = metal::max3(filling.alteration_reach, filling.clarity, cracks.motion.curl_reach * float(cracks.motion.curl * scale.value != 0.0F));
     const auto span = metal::float2x3(stock.dx, stock.dy) * set.walls.amplitude;
     const auto bend = [&](const int axis) { return strayed.relief(axis).curvature * span; };
@@ -897,7 +897,7 @@ template <typename State, typename Step>
     const float3 variances = piece.variances();
     const float breadth = metal::sqrt(set.across * set.along * metal::sqrt(144.0F * variances.x * variances.y));
     const auto rested = [&] {
-        const float4 draw = normal_quantile(unit_draws(pcg(uint4(piece.identity, frame.seed, settles, 0U))));
+        const float4 draw = normal_quantile(unit_draws(piece.identity, frame.seed, settles));
         const float grown = metal::sqrt(safe_div(metal::sqrt(set.across * set.along), breadth, 1.0F)) * frequency_clamp(safe_div(frame.blur, breadth));
         const float3 lean = frame.axes * float3(draw.yz, 0.0F) * (M_SQRT1_2_F * cracks.motion.tilt * grown);
         return Dual<2>(draw.x * cracks.motion.rise * grown + metal::dot(frame.stock.point - center, lean), frame.stock.differential(lean));

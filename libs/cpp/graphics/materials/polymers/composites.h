@@ -161,7 +161,7 @@ inline auto material_chips::pressed(const Surface_state held) const -> Cloth_lay
     const Strand_sample sample = chips.drawn<material_strand_tooled / 2U>(straight_guide(held.stock, 0.0F), fiber);
     const float cover = sample.coverage();
     const float resolved = sample.order > 0.0F ? frequency_clamp(metal::length(sample.offset().slope) / chips.width) : 0.0F;
-    const float2 draw = normal_quantile(unit_draws(pcg(uint3(sample.element, 1U, 0U)))).xy;
+    const float2 draw = normal_quantile(unit_draws(sample.element, 1U).xyz).xy;
     const auto towed = [&] {
         const Dual<2> phase = sample.offset() / tow_pitch;
         const Dual<2> seen = sample.order > 0.0F ? frequency_clamp(length(gradient(phase))) : 0.0F;
@@ -363,7 +363,7 @@ static inline auto corner_holes(const Surface_location at, const Lattice_repeat 
     const auto oriented = [&](const float turn, const uint index) -> Surface_location {
         const auto axis = rotation(-turn);
         const auto into = [&](const float3 value) { return float3(axis * value.xy, value.z); };
-        const float2 repeat = index > 0U ? (tows + float2(chopped.chips.length, chopped.chips.width)) * unit_draws(pcg(uint3(held.element ^ seed, index, 4U))).xy : float2(0.0F);
+        const float2 repeat = index > 0U ? (tows + float2(chopped.chips.length, chopped.chips.width)) * unit_draws(held.element ^ seed, index, 4U).xy : float2(0.0F);
         return {into(at.point) + float3(repeat, 0.0F), into(at.dx), into(at.dy)};
     };
     const auto reinforce = [&](thread Cloth_layer& laid, const bool woven, const uint key) __attribute__((noinline)) {

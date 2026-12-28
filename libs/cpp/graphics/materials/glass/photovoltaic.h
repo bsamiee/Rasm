@@ -137,7 +137,7 @@ inline auto material_wafer::etched(const Surface_location at, const uint cell) c
     const material_crystals block{.confluent = 1U, .seed = branch(seed, cell)};
     const auto lying = [&](const float draw) { return metal::saturate(texture + crystal_spread * normal_quantile(draw)); };
     const auto share = [&](const Crystallite grain) {
-        const float4 draw = unit_draws(pcg(uint4(grain.key, 1U, 0U, 0U)));
+        const float4 draw = unit_draws(grain.key, 1U);
         const auto banded = [&] {
             const Lamella band = grain.lamella(float3(bearing(M_PI_F * draw.x), 0.0F) * grain.frame, twin, uneven_bands, 0.0F, at);
             const float2 pair(lying(draw.z), lying(draw.w));
@@ -191,11 +191,11 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
     const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F));
     const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F));
     const Dual<2> on_cell = present ? unit_coverage(bare.edge) : Dual<2>();
-    const float2 draw = unit_draws(pcg(uint3(cell, wafer.seed, 3U))).xy;
+    const float2 draw = unit_draws(cell, wafer.seed, 3U).xy;
 
     const auto broken = [&] {
         const uint key = branch(wear.seed, cell);
-        const float2 strayed = 0.7F * extent * (unit_draws(pcg(uint3(key, 1U, 0U))).xy - 0.5F);
+        const float2 strayed = 0.7F * extent * (unit_draws(key, 1U).xy - 0.5F);
         return wear.cracks.at(wear.load, key, {at.point - float3(strayed, 0.0F), at.dx, at.dy});
     };
     const bool cracked = present && wear.load.radials > 0U && wear.cracks.active() && draw.x < wear.cracked;

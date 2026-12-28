@@ -227,7 +227,7 @@ struct Scan_reveal {
             const auto wake = [&] {
                 const float region = float(at.image.sample(nearest, uv).g);
                 const uint key = as_type<uint>(region);
-                const float tint = key != 0U ? unit_draws(pcg(uint3(key, 0U, 0U))).x : 0.0F;
+                const float tint = key != 0U ? unit_draws(key).x : 0.0F;
                 const float2 coordinate = (at.position - at.bounds.xy) / record.grid;
                 const float2 fraction = metal::fract(coordinate);
                 const float2 grid = metal::min(fraction, 1.0F - fraction) * record.grid;

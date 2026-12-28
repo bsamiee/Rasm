@@ -186,7 +186,7 @@ inline auto material_ribs::operator()(const Surface_location at) const -> Dual<2
         const auto hung = [&] {
             const Dual<2> run = path.across * (1.0F / drop_spacing) + unit_draws(uint2(filament)).x;
             const float place = metal::floor(run.value);
-            const float2 draw = unit_draws(pcg(uint3(as_type<uint>(int(place)), filament, 2U))).xy;
+            const float2 draw = unit_draws(as_type<uint>(int(place)), filament, 2U).xy;
             const float room = 1.0F - metal::min(2.0F * drop / drop_spacing, 1.0F);
             const Dual<2> from = (run - place - 0.5F - room * (draw.x - 0.5F)) * drop_spacing;
             return mound<2>(length(from, beside), drop * (0.5F + 0.5F * draw.y), pixel) * drop_height;

@@ -215,7 +215,7 @@ inline auto material_pelage::dyed(const material_hair_section (&along)[material_
 }
 
 inline auto material_pelage::grown(const float3 body, const uint name, const float seen) const -> float3 {
-    const float4 draw = unit_draws(pcg(uint4(name, 0U, 0U, 1U)));
+    const float4 draw = unit_draws(name, 0U, 0U, 1U);
     const float unpigmented = metal::mix(paling, float(draw.y < paling), seen);
     return metal::mix(body, float3(pale), unpigmented) * metal::mix(1.0F, lognormal(shade, normal_quantile(draw.x)), seen);
 }
@@ -253,7 +253,7 @@ inline auto material_fur_locks::placed(const Surface_location at, const Fur_lock
     const float open = 0.5F * width * lock.size;
     const Dual<2> along = plane_axis(at, lock.heading) - metal::dot(lock.center, lock.heading);
     const Dual<2> run = along * (1.0F / (extent() * lock.size)) + 0.5F;
-    const Dual<2> phase = 2.0F * turns * run + 2.0F * unit_draws(pcg(uint3(lock.name, 3U, 0U))).x;
+    const Dual<2> phase = 2.0F * turns * run + 2.0F * unit_draws(lock.name, 3U).x;
     const float sine = metal::sinpi(phase.value);
     const Dual<2> swing = phase.mapped(sine, M_PI_F * metal::cospi(phase.value), -M_PI_F * M_PI_F * sine) * run * (curl * open);
     const Dual<2> across = plane_axis(at, aside) - metal::dot(lock.center, aside) - swing;
@@ -349,8 +349,8 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
                 const float run = metal::saturate(place.run.value);
                 const Dual<2> row = place.beside * (open / (guard.fiber.diameter * guard.fiber.tuft));
                 const float seen = frequency_clamp(metal::length(row.slope));
-                const uint hair = pcg(uint3(lock.name, as_type<uint>(int(metal::floor(row.value))), 0U)).x;
-                const float2 draw = unit_draws(pcg(uint3(hair, 1U, 0U))).xy;
+                const uint hair = branch(lock.name, as_type<uint>(int(metal::floor(row.value))));
+                const float2 draw = unit_draws(hair, 1U).xy;
                 const float end = 1.0F - 0.5F * coat.raggedness * (draw.x * draw.x + beside * beside);
                 const float left = coat.raggedness > 0.0F ? metal::sqrt(metal::saturate(2.0F * (1.0F - run) / coat.raggedness - beside * beside)) : 1.0F;
                 const Dual<2> area = place.area() * mix(Dual<2>(left), coverage(place.run - end), seen);
@@ -359,7 +359,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
                 const float marking = marked(root);
                 const auto reached = [&](const float place_end) { return guard.reached(grown, place_end); };
                 const float3 body = metal::mix(guard.dyed(guard.sections, reached), guard.dyed(markings.sections, reached), metal::mix(marking, float(draw.y < marking), seen));
-                const float tone = lognormal(0.5F * guard.shade, normal_quantile(unit_draws(pcg(uint3(lock.name, 4U, 0U))).x));
+                const float tone = lognormal(0.5F * guard.shade, normal_quantile(unit_draws(lock.name, 4U).x));
                 const Strand_texture finish = guard.fiber(place.beside * open, place.along, 2.0F * open, lock.name);
                 const float3 shown = guard.grown(body, hair, seen) * (tone * metal::exp(finish.tone));
                 return over.over(area, shown, place.direction(at), 1.0F - guard.hollow * (1.0F - run) * (1.0F - run), lock.name, finish);

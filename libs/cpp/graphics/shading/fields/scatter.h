@@ -436,8 +436,8 @@ static inline auto scatter_stream(const metal_scatter_parameters, const Read, co
 }
 
 [[gnu::always_inline]] static inline auto scatter_attitude(const metal_scatter_parameters scatter, const Scattered element, const float2 stream) -> float4 {
-    const float3 draw = unit_draws(pcg(uint3(element.key, 0U, 1U)));
-    const float3 pace = unit_draws(pcg(uint3(element.key, 0U, 2U)));
+    const float3 draw = unit_draws(element.key, 0U, 1U).xyz;
+    const float3 pace = unit_draws(element.key, 0U, 2U).xyz;
     const float2 still = float3(scatter.attitude.turn).yz + (2.0F * draw.yz - 1.0F) * float3(scatter.attitude.spread).yz;
     const float3 half_turn = 0.5F * (float3(scatter_heading(scatter, stream, draw.x), still) + scatter.time * (2.0F * pace - 1.0F) * float3(scatter.attitude.rate));
     const float2 tilt = bearing(half_turn.y);
@@ -521,7 +521,7 @@ template <typename Read, typename Keep = Scatter_everywhere, typename Place = Sc
     const auto moved = [&] {
         const float2 placed = place(raw);
         const metal::float2x2 driven = scatter_drive(scatter, read, placed);
-        const auto flown = [&] { return (scatter.launch * age) * bearing(scatter_heading(scatter, driven[1], unit_draws(pcg(uint3(words.x, 0U, 1U))).x)) + age * age * float2(scatter.fall); };
+        const auto flown = [&] { return (scatter.launch * age) * bearing(scatter_heading(scatter, driven[1], unit_draws(words.x, 0U, 1U).x)) + age * age * float2(scatter.fall); };
         const float2 wandered = scatter.wander > 0.0F ? scatter.wander * wander_offset(scatter.time, scatter.wander_rate, words.x) : float2(0.0F);
         return placed + driven[0] + lattice.scale * ((living ? flown() : float2(0.0F)) + wandered);
     };
@@ -716,7 +716,7 @@ struct Cluster {
     [[gnu::always_inline]] auto lattice(const Scatter_population drawn, const uint level) const -> Scatter_lattice {
         const float strata = (1.0F - metal::exp2(-2.0F * float(drawn.scatter.levels))) / (1.0F - metal::exp2(-2.0F));
         const float cell = metal::sqrt(M_PI_F * drawn.density * strata / members) * metal::exp2(float(level));
-        const float2 shift = unit_draws(pcg(uint3(key, level, 1U))).xy;
+        const float2 shift = unit_draws(key, level, 1U).xy;
         return Scatter_lattice{-shift * cell, int2(0), cell, float(level), presence, int(level), scale, scale * scatter_margin(drawn.scatter), cell * slimmest() / stretch(0.0F)};
     }
 

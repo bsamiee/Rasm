@@ -48,7 +48,7 @@ inline auto material_etching::operator()(const Surface_state held) const -> Surf
 
 inline auto material_bosses::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state pressed = shapes(held);
-    const float2 draw = unit_draws(pcg(uint3(pressed.element, 1U, 0U))).xy;
+    const float2 draw = unit_draws(pressed.element, 1U).xy;
     const auto sunken = [&] {
         const Dual<2> rise = pressed.height - held.height;
         const Dual<2> given = crumple > 0.0F ? coverage(-undulation(held.stock, float3(crumple), pressed.element), farthest_deviation) : Dual<2>(draw.y);

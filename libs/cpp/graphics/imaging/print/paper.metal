@@ -50,7 +50,7 @@ static inline auto sample_printed_surface(const uint2 position,
     const float2 center(process.center);
     const uint groups = print_groups(process);
     const float2 point = Sheet_window{center, float2(extent) * texel}.place(position, texel);
-    const uint field = pcg(uint3(sheet.seed, 2U, 0U)).x;
+    const uint field = branch(sheet.seed, 2U);
     const Sheet_form form = sheet_form(sheet, stock.relaxation, stock.tooth_size, point, texel);
     const float kept = 1.0F - form.bare;
 

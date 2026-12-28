@@ -203,7 +203,7 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
         const auto run_at = [&](const Application_patch patch) -> Application_lane {
             const Dual<2> from = circling ? patch.path.across : patch.path.across * ((patch.key & 1U) == 0U ? 1.0F : -1.0F) + half_size.y;
             const float lane = metal::clamp(metal::floor(from.value / step), 0.0F, lanes - 1.0F);
-            const auto drawn = [&](const float index) { return unit_draws(pcg(uint3(patch.key, 2U, uint(index)))); };
+            const auto drawn = [&](const float index) { return unit_draws(patch.key, 2U, uint(index)).xyz; };
             const auto carried = [&](const float3 draws) {
                 const Dual<2> travel = circling ? Dual<2>() : patch.path.along * (metal::copysign(1.0F, draws.x - 0.5F) / size.x);
                 return max(1.0F + (load * (2.0F * draws.y - 1.0F) - travel * spending) * seen, 0.0F);

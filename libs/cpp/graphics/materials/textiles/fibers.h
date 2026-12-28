@@ -45,7 +45,7 @@ struct Yarn_irregularity {
         const float whole = metal::floor(at);
         const float local = at - whole;
         const uint cell = as_type<uint>(int(whole));
-        const auto draw = [&](const uint corner) { return (2.0F * unit_draws(pcg(uint4(key, cell + corner, 0U, 1U))) - 1.0F) / deviation; };
+        const auto draw = [&](const uint corner) { return (2.0F * unit_draws(key, cell + corner, 0U, 1U) - 1.0F) / deviation; };
         const float4 first = draw(0U);
         const float4 rise = draw(1U) - first;
         const float rest = local * (1.0F - local);
@@ -107,7 +107,7 @@ static inline auto sample_resolved_fibers(const material_fiber fiber, const Fibe
         const Dual<2> place = (section.across + side * fiber.disorder * section.along) / fiber.diameter + bend * fiber.run * sway.at(run, 0U);
         const float whole = metal::floor(place.value);
         const Dual<2> local = 2.0F * (place - whole) - 1.0F;
-        const auto draw = [&](const float cell) { return unit_draws(pcg(uint4(section.key, as_type<uint>(int(cell)), layer, 5U))).xyz; };
+        const auto draw = [&](const float cell) { return unit_draws(section.key, as_type<uint>(int(cell)), layer, 5U).xyz; };
         const float3 here = draw(whole);
         const Dual<2> gap = 1.0F - abs(local);
         const Dual<2> blend = gap.value < width.value ? smoothstep(0.0F, 1.0F, 0.5F - 0.5F * gap / width) : Dual<2>();

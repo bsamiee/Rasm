@@ -120,7 +120,7 @@ inline auto material_impact::struck_at(const Surface_state held, const Surface_l
                 const Embedded_body first = low > 0.0F ? broken_face(over, star.low.value, low, around, top, star.sector.low.key) : over;
                 return high < 0.0F ? broken_face(first, star.high.value, high, around, top, star.sector.high.key) : first;
             };
-            const float2 slope = tilt * star.fading * normal_quantile(unit_draws(pcg(uint3(star.shard, 4U, 0U))).xy);
+            const float2 slope = tilt * star.fading * normal_quantile(unit_draws(star.shard, 4U).xy);
             return laid(united(united(radial, concentric), bounded), (plane_axis(at, slope) - metal::dot(star.hub, slope)) * star.free, star.parts() ? star.shard : 0U, faces);
         };
         const auto dice = [&] {
@@ -129,7 +129,7 @@ inline auto material_impact::struck_at(const Surface_state held, const Surface_l
             const Place<2, 2, true> place{{{{axis(float2(1.0F, 0.0F)), axis(float2(0.0F, 1.0F))}}}, metal::float2x2(1.0F), int2(0), branch(key, 5U), 0U};
             const auto die = Cells<>{{}, cracks.unevenness, 0.0F}(place);
             const Dual<2> wall = die.border() * size;
-            const float4 draw = unit_draws(pcg(uint4(die.identity(), key, 6U, 0U)));
+            const float4 draw = unit_draws(die.identity(), key, 6U);
             const float2 slope = tilt * normal_quantile(draw.xy);
             const auto faces = [&](const Embedded_body over) { return broken_face(over, wall.value, lean * normal_quantile(draw.z), at.point.x + at.point.y, top, die.identity()); };
             const Dual<2> rise(-size * metal::dot(die.first.from, slope), at.differential(float3(slope, 0.0F)));
@@ -210,7 +210,7 @@ inline auto material_impact::struck_at(const Surface_state held, const Surface_l
 inline auto material_impact::operator()(const Surface_state held) const -> Surface_state {
     const uint element = held.unit.own.element;
     const auto shot = [&] {
-        const float4 draw = unit_draws(pcg(uint4(element, seed, 11U, 0U)));
+        const float4 draw = unit_draws(element, seed, 11U);
         const float2 strayed = scatter * float3(held.unit.half_extent).xy * (2.0F * draw.yz - 1.0F);
         const Surface_location within{held.unit.within.point - float3(strayed, 0.0F), held.unit.within.dx, held.unit.within.dy};
         const auto own = with<&material_impact::seed>(*this, branch(seed, element));

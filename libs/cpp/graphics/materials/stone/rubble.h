@@ -30,7 +30,7 @@ typedef struct ROLE(substance, 2.0F) material_rubble {
 inline auto material_rubble::operator()(const Surface_state held) const -> Surface_state {
     const Laid_unit laid = units.laid(held);
     const Surface_state block = laid.state;
-    const float tone = lognormal(variety, normal_quantile(unit_draws(pcg(uint4(block.element, rind.loss.seed, 1U, 0U))).x));
+    const float tone = lognormal(variety, normal_quantile(unit_draws(block.element, rind.loss.seed, 1U).x));
     const Surface_state split = block >> stone >> rind;
     const Surface_state faced = split.with<&Surface_state::surface, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent>(
         recolored(split.surface, split.surface.base.rgb * tone), block.element, block.edge, 0U);

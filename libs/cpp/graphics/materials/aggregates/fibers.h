@@ -39,7 +39,7 @@ inline auto material_embedded_fibers::bared(const Surface_state held, const Stra
     const auto lying = [&] {
         const Strand_sample fiber = strands.drawn<material_strand_tooled>(path);
         const auto shown = [&] {
-            const float4 draw = unit_draws(pcg(uint4(fiber.element, strands.seed, 0U, 0U)));
+            const float4 draw = unit_draws(fiber.element, strands.seed);
             const bool resolved = fiber.element != 0U;
             const Dual<2> hidden = cover * exp(max(depth, 0.0F) * safe_div(-1.0F, strands.width));
             const Dual<2> open = resolved ? saturate(0.5F + sharpness * (draw.x - hidden)) : 1.0F - hidden;

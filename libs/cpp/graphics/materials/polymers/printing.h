@@ -118,7 +118,7 @@ inline auto material_printing::operator()(const Surface_state held) const -> Sur
             const Surface_location track{float3(path.along.value, unrelated * line * reach, 0.0F), float3(path.along.slope.x, 0.0F, 0.0F), float3(path.along.slope.y, 0.0F, 0.0F)};
             const Dual<2> wandered = wobble * reach > 0.0F ? undulation(track, float3(reach), branch(seed, 1U)) * wobble : Dual<2>();
             const auto dropped = [&] {
-                const float start = scatter * normal_quantile(unit_draws(pcg(uint3(as_type<uint>(int(line)), seed, 2U))).x);
+                const float start = scatter * normal_quantile(unit_draws(as_type<uint>(int(line)), seed, 2U).x);
                 return mound(path.along - start - metal::rint((path.along.value - start) / loop) * loop, metal::max(layer, 0.5F * width), pixel) * seam;
             };
             return seam * loop > 0.0F ? wandered + dropped() : wandered;

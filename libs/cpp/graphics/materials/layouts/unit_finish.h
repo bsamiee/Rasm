@@ -54,7 +54,7 @@ inline auto material_bevel::operator()(const Surface_state held) const -> Surfac
 inline auto material_unit_variety::operator()(const Surface_state held) const -> Surface_state {
     const uint unit = held.element != 0U ? held.element : held.surroundings.region;
     const auto varied = [&] {
-        const float4 draw = normal_quantile(unit_draws(pcg(uint4(unit, seed, 0U, 0U))));
+        const float4 draw = normal_quantile(unit_draws(unit, seed));
         const Dual<2> inside = unit_coverage(held.edge);
         const auto toned =
             recolored(held.surface, held.surface.base.rgb * metal::exp(inside.value * (float3(density) * draw.x + float3(shade[metal::min(held.part, uint(material_unit_kinds) - 1U)]))));
