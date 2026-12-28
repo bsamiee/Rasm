@@ -35,8 +35,6 @@ namespace Darkroom.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record KeptCamera(KeptGeneration Source, CameraView Camera);
-
 internal sealed record PictureReading(Option<GradedFrame> Frame) {
     private sealed class Exposure(Guid id, Option<KeptGeneration> kept, Option<GradedFrame> frame,
         DocumentMark mark, Option<Guid> session, bool final) {
@@ -132,7 +130,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     internal (long Model, long Cameras) PlanRevision { get; init; }
     internal HashMap<Guid, long> PlanPorts { get; init; }
     public Option<Tolerances> Tolerance { get; init; }
-    public HashMap<Guid, KeptCamera> Prints { get; init; }
+    public HashMap<Guid, (KeptGeneration Source, CameraView Camera)> Prints { get; init; }
     public Option<float> HighlightStops { get; init; }
     public Option<Angle> Accent { get; init; }
     public HashMap<Guid, PictureDifference> Reaches { get; init; }
@@ -209,30 +207,29 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         IO<long> changed = revisions.SwapIO(static value => value + 1);
         Conduit<Unit, Unit> arrived = Conduit.make(Buffer<Unit>.Newest(1));
 
-        IO<Exposure> Open(Guid id, Option<KeptGeneration> kept,
-            Func<DocumentMark, IO<Option<GradedFrame>>> frame, Option<RenderSession> session = default, bool final = false)
-            => Scopes.Replace(slot,
-                from mark in DocumentMark.Since(doc)
-                from current in Scopes.Acquired(frame(mark))
-                from rebased in current.Bind(static graded => graded.Stamp).Traverse(mark.Rebase).As()
-                from revision in changed
-                let exposure = new Exposure(id, kept, current, mark, session.Map(static found => found.Id), final)
-                from edited in mark.Changed.Within(_ => arrived.Post(unit))
-                from observed in session.Traverse(found => found.Events.Of<RenderWindowEvent.SessionStateChanged>()
-                    .Within(_ => arrived.Post(unit), Delivery.Posted)).As()
-                from watched in current.Traverse(graded => Scopes.Forked(graded.Changed.ReduceIO(unit, (_, _) =>
-                    changed.Bind(_ => arrived.Post(unit)).Map(static _ => Reduced.Continue(unit))))).As()
-                from measured in current.Traverse(graded => Scopes.Forked(exposure.Measure(graded, arrived.Post(unit)))).As()
-                select exposure).Scoped(Some(cache.Lifetime));
+        IO<Exposure> Open(Guid id, Option<KeptGeneration> kept, Option<RenderSession> session, EffectChain stack, bool final, bool completed)
+            => from mark in DocumentMark.Since(doc)
+               from current in Scopes.Acquired(kept.Match(Some: held => KeptFrames.Find(doc, held, KeptSize.Picture),
+                   None: () => session.Traverse(found => OpenLive(mark, found, stack, final, completed)).As()))
+               from rebased in current.Bind(static graded => graded.Stamp).Traverse(mark.Rebase).As()
+               from revision in changed
+               let exposure = new Exposure(id, kept, current, mark, session.Map(static found => found.Id), final)
+               from edited in mark.Changed.Within(_ => arrived.Post(unit))
+               from observed in session.Traverse(found => found.Events.Of<RenderWindowEvent.SessionStateChanged>()
+                   .Within(_ => arrived.Post(unit), Delivery.Posted)).As()
+               from watched in current.Traverse(graded => Scopes.Forked(graded.Changed.ReduceIO(unit, (_, _) =>
+                   changed.Bind(_ => arrived.Post(unit)).Map(static _ => Reduced.Continue(unit))))).As()
+               from measured in current.Traverse(graded => Scopes.Forked(exposure.Measure(graded, arrived.Post(unit)))).As()
+               select exposure;
 
-        IO<Option<GradedFrame>> OpenLive(DocumentMark mark, RenderSession session, EffectChain stack, bool final, bool completed)
+        IO<GradedFrame> OpenLive(DocumentMark mark, RenderSession session, EffectChain stack, bool final, bool completed)
             => from source in IO.lift(() => session.Document.IfNone(doc)).OnMainThread
                from stamp in source.Equals(doc) ? mark.Stamp : DocumentStamp.Of(source)
                from run in GradeEffect.Run(Some(source), stack)
                from camera in session.Camera
                from opened in GradedFrame.Open(run with { Rendering = !final, SourceDenoise = completed ? run.SourceDenoise : None },
                    session, camera, Some(stamp))
-               select Some(opened);
+               select opened;
 
         IO<Option<T>> Held<TKey, T>(Ref<Option<Owned<T>>> resource, Option<TKey> requested, Func<T, TKey, bool> matches, Func<TKey, IO<T>> acquire)
             where TKey : notnull
@@ -247,9 +244,10 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 Scopes.Acquired(KeptFrames.Find(doc, kept, KeptSize.Picture)).Map(frame => (Kept: kept, Frame: frame)))
                 .Map(static found => found.Bind(static prior => prior.Frame));
 
-        IO<Option<(Guid Viewport, CameraView Camera)>> Viewing(Option<(Guid Viewport, CameraView Camera)> active, Option<ViewportComparison> styles, Option<GradedFrame> frame, Tolerances tolerances) {
+        IO<Option<(Guid Viewport, CameraView Camera)>> Viewing(Option<(Guid Viewport, CameraView Camera)> active,
+            Option<ViewportComparison> compared, Option<GradedFrame> frame, Tolerances tolerances) {
             bool Shows((Guid Viewport, CameraView Camera) viewer)
-                => styles.Match(Some: held => viewer.Viewport == held.ViewportId,
+                => compared.Match(Some: held => viewer.Viewport == held.ViewportId,
                     None: () => frame.ForAll(graded => viewer.Camera.Pose.Matches(graded.Camera.Pose, tolerances)));
             return active.ForAll(Shows) ? IO.pure(active)
                 : CameraSource.Read(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true)).Map(seen => seen.Find(Shows) || active);
@@ -278,26 +276,19 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 || stopped.Exists(item => shown.DismissedStop != Some(item.Id) && held.Exists(opened => opened.Id == item.Id))
             let browsing = shown.Entry.Filter(_ => !inProgress)
             from saved in browsing.Traverse(entry => {
-                IO<(Option<KeptGeneration> Current, Option<KeptGeneration> Previous)> empty = IO.pure(
-                    (Current: Option<KeptGeneration>.None, Previous: Option<KeptGeneration>.None));
-                return shown.PinnedPrints.Values.Take(1).Any(kept => kept.Entry == entry)
-                    ? shown.PinnedPrints.Find(shown.Moment).Match(
-                        Some: kept => KeptFrames.Pair(entry, shown.Moment, Some(kept)),
-                        None: () => empty)
-                    : ViewList.Contains(doc, entry).Bind(present => present ? KeptFrames.Pair(entry, shown.Moment) : empty);
+                bool pinned = shown.PinnedPrints.Values.Take(1).Any(kept => kept.Entry == entry);
+                Option<KeptGeneration> pin = shown.PinnedPrints.Find(shown.Moment).Filter(_ => pinned);
+                return (pinned ? IO.pure(pin.IsSome) : ViewList.Contains(doc, entry)).Bind(present => present ? KeptFrames.Pair(entry, shown.Moment, pin)
+                    : IO.pure((Current: Option<KeptGeneration>.None, Previous: Option<KeptGeneration>.None)));
             }).As()
-            from selected in saved.Match(
-                Some: pair => pair.Current.Match(
-                    Some: kept => held.Filter(prior => prior.Kept == Some(kept))
-                        .Map(static value => IO.pure(value)).IfNone(() => Open(kept.Entry, Some(kept),
-                            _ => KeptFrames.Find(doc, kept, KeptSize.Picture))).Map(Some),
-                    None: () => Scopes.Clear(slot).Map(static _ => Option<Exposure>.None)),
+            let requested = saved.Match(
+                Some: static pair => pair.Current.Map(static kept => (Id: kept.Entry, Kept: Some(kept), Session: Option<RenderSession>.None, Final: false)),
                 None: () => session.Filter(found => shown.DismissedStop != Some(found.Id)
                         && state.Exists(static item => item.State.Valuable || item.State.Status is RenderStatus.Rendering or RenderStatus.Completed))
-                    .Match(Some: found => held.Filter(prior => prior.SessionId == Some(found.Id) && prior.Final == final)
-                        .Map(static value => IO.pure(value)).IfNone(() => Open(found.Id, None,
-                            mark => OpenLive(mark, found, stack, final, completed), Some(found), final)).Map(Some),
-                        None: () => IO.pure(held.Filter(static prior => prior.SessionId.IsSome))))
+                    .Map(found => (found.Id, Kept: Option<KeptGeneration>.None, Session: Some(found), Final: final)))
+            from selected in saved.IsNone && requested.IsNone ? IO.pure(held.Filter(static prior => prior.SessionId.IsSome))
+                : Held(slot, requested, static (opened, asked) => (opened.Kept, opened.SessionId, opened.Final) == (asked.Kept, asked.Session.Map(static found => found.Id), asked.Final),
+                    asked => Open(asked.Id, asked.Kept, asked.Session, stack, asked.Final, completed))
             from previous in Compared(saved.Filter(_ => shown.Held<PictureTool.Compare>().IsSome).Bind(static pair => pair.Previous))
             from papered in selected.Traverse(exposure => exposure.Paper(doc)).As()
             from revision in revisions.ValueIO
@@ -305,11 +296,11 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from sceneMark in Held(scene, Conversions.Present(shown.ViewportComparison.IsSome || shown.ComparedModel.IsSome, unit),
                 static (_, _) => true, _ => watchScene)
             from stamp in sceneMark.Traverse(static mark => mark.Stamp).As()
-            from followed in cache.Follow(stamp)
             from tolerances in Tolerances.Read(doc)
             from active in live.Read
             let result = picture.IfNone(static () => new PictureReading(None))
             from viewer in Viewing(active, shown.ViewportComparison, result.Frame, tolerances)
+            from followed in cache.Follow(stamp.Bind(now => viewer.Map(seen => (now, seen.Camera.Pose))))
             from projection in IO.lift(() => (
                 Sheets: result.Frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>()),
                 Live: Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport).Filter(port => active.Exists(current => current.Viewport == port.Id)).Map(static port => {
