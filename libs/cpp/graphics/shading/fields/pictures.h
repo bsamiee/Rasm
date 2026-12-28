@@ -6,6 +6,7 @@
 #include "graphics/shading/textures.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,7 +29,7 @@ typedef struct SLOT(picture) field_picture_slot {
     uint64_t texture;
     uint64_t path;
 #else
-    void* _Nullable texture MEANING("Texture on the device of the caller, who keeps it alive");
+    void* _Nullable texture MEANING("Texture on the device of the caller, who keeps it alive. Where its mip levels end before the width of a pixel, up to 16 places over the pixel are averaged");
     const char* _Nullable path MEANING("Path a design names the picture by");
 #endif
     field_picture_content content;
@@ -94,6 +95,36 @@ static_assert(sizeof(field_picture) == 128U && alignof(field_picture) == 8U && _
 struct Picture_place {
     float2 at MEANING("Share of its width and height");
     metal::float2x2 steps;
+};
+
+struct Picture_mean {
+    Field_sample sample;
+    float4 square = 0.0F;
+
+    auto joined(const Field_sample own, const float weight) const -> Picture_mean {
+        const Field_sample sum(sample.value + weight * own.value, sample.slope + own.slope * weight);
+        return {with<&Field_sample::curvature>(sum, sample.curvature + own.curvature * weight), square + weight * own.value * own.value};
+    }
+
+    auto variance() const -> float4 { return metal::max(square - sample.value * sample.value, 0.0F); }
+};
+
+struct Picture_spread {
+    static constexpr constant uint most = 4U;
+
+    metal::float2x2 steps MEANING("Way across a pixel less what a texel spans itself");
+    uint2 count;
+
+    static auto over(const metal::float2x2 steps, const float2 size, const bool wide) -> Picture_spread {
+        const float2 squared(metal::length_squared(steps[0] * size), metal::length_squared(steps[1] * size));
+        const float2 kept = metal::sqrt(1.0F - 1.0F / metal::max(squared, 1.0F));
+        const float2 texels = metal::clamp(metal::ceil(metal::sqrt(squared) - 0x1p-6F), 1.0F, float(most));
+        return wide ? Picture_spread{metal::float2x2(steps[0] * kept.x, steps[1] * kept.y), uint2(texels)} : Picture_spread{metal::float2x2(0.0F), uint2(1U)};
+    }
+
+    auto places() const -> Steps<most * most> { return Steps<most * most>(count.x * count.y); }
+
+    auto operator[](const uint index) const -> float2 { return steps * ((float2(uint2(index % count.x, index / count.x)) + 0.5F) / float2(count) - 0.5F); }
 };
 
 struct Texture_picture {
@@ -200,17 +231,24 @@ template <typename Texture>
     const Texture texture, const float2 at, const metal::float2x2 steps, const field_sampling sampling, const metal_wrap_mode_code across, const metal_wrap_mode_code down) -> Field_sample {
     const float2 size = float2(texture_extent(texture));
     const float widest = footprint_axes(metal::float2x2(steps[0] * size, steps[1] * size)).x;
-    const float level = sampling == field_sampling_nearest ? 0.0F : metal::min(metal::log2(metal::max(widest, 1.0F)), float(texture.get_num_mip_levels() - 1U));
+    const float wanted = sampling == field_sampling_nearest ? 0.0F : metal::log2(metal::max(widest, 1.0F));
+    const float level = metal::min(wanted, float(texture.get_num_mip_levels() - 1U));
     const uint lower = uint(level);
     const float share = level - float(lower);
-    const auto seen_at = [&](const uint wanted) __attribute__((always_inline)) { return picture_level(Texture_level{texture, wanted}, at, steps, sampling, across, down); };
-    const Field_sample fine = seen_at(lower);
+    const Texture_level nearer{texture, lower};
+    const Picture_spread spread = Picture_spread::over(steps, float2(texture_extent(nearer)), wanted > level);
+    const auto places = spread.places();
+    const float weight = 1.0F / float(places.count);
+    const Picture_mean mean = fold(places, Picture_mean{}, [&](const uint index, const Picture_mean held) __attribute__((always_inline)) {
+        return held.joined(picture_level(nearer, at + spread[index], steps, sampling, across, down), weight);
+    });
+    const Field_sample fine = mean.sample;
     const auto between = [&] {
-        const Field_sample coarse = seen_at(lower + 1U);
+        const Field_sample coarse = picture_level(Texture_level{texture, lower + 1U}, at, steps, sampling, across, down);
         const Field_sample mixed(metal::mix(fine.value, coarse.value, share), fine.slope * (1.0F - share) + coarse.slope * share);
         return with<&Field_sample::curvature>(mixed, fine.curvature * (1.0F - share) + coarse.curvature * share);
     };
-    return beyond_slope(with<&Field_sample::variance>(share > 0.0F ? between() : fine, picture_hidden(texture, uint(metal::ceil(level)), at, steps, across, down)));
+    return beyond_slope(with<&Field_sample::variance>(share > 0.0F ? between() : fine, picture_hidden(texture, uint(metal::ceil(level)), at, steps, across, down) + mean.variance()));
 }
 
 // --- [VOLUMES]
@@ -275,8 +313,12 @@ template <typename Host>
     const Picture_place seen = laid(at, host, size);
     const auto read = [&] {
         const float widest = footprint_axes(metal::float2x2(seen.steps[0] * size, seen.steps[1] * size)).x;
-        const Texture_level nearest{source, metal::min(uint(metal::log2(metal::max(widest, 1.0F)) + 0.5F), source.get_num_mip_levels() - 1U)};
-        return bilinear(nearest, seen.at * float2(texture_extent(nearest)), sides[0], sides[1]);
+        const uint wanted = uint(metal::log2(metal::max(widest, 1.0F)) + 0.5F);
+        const Texture_level nearest{source, metal::min(wanted, source.get_num_mip_levels() - 1U)};
+        const float2 whole = float2(texture_extent(nearest));
+        const Picture_spread spread = Picture_spread::over(seen.steps, whole, wanted > nearest.level);
+        const auto places = spread.places();
+        return fold(places, float4(0.0F), [&](const uint index, const float4 held) { return held + bilinear(nearest, (seen.at + spread[index]) * whole, sides[0], sides[1]); }) / float(places.count);
     };
     return quantity(Field_sample(metal::all(size > 0.0F) && present(seen.at) ? read() : float4(0.0F))).value;
 }
