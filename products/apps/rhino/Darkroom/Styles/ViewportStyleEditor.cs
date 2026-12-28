@@ -378,14 +378,13 @@ internal static class ViewportStyleEditor {
     private static IO<Unit> Asked(Workspace workspace, ViewportComparison styles, ViewportStyleChoice choice) {
         RhinoDoc doc = workspace.Document;
         return (from opened in styles.Opened(workspace, choice)
-                from style in new Stages<StyleStep, StyleVariation>(new(opened.Draft, s_sections[0].Name), static step =>
-                    Prompt.Choose(Wording.Write(LocalText.Culture, "Command.Set"), IO.pure<StageStep<StyleStep, StyleVariation>>(new StageStep<StyleStep, StyleVariation>.Done(step.Style)))) {
+                from style in (Prompt.Edit(Wording.Write(LocalText.Culture, "Command.Set"), new StyleStep(opened.Draft, s_sections[0].Name), static step => step.Style) with {
                     Properties = Settings,
                     Changed = (step, commit) =>
                         from next in IO.lift(commit.Change(step))
                         from drawn in Workspace.Write(doc, view => view with { StyleVariations = next.Style.In(view.StyleVariations) })
-                        select (StageStep<StyleStep, StyleVariation>)new StageStep<StyleStep, StyleVariation>.Next(next) { Undoable = false },
-                }.Ask(doc)
+                        select Next.Loop<StyleStep, StyleVariation>(next),
+                }).Ask(doc)
                 from kept in opened.Comparison.Save(workspace, style)
                 select kept).Ensuring(ended => ended.IsFail
                     ? Workspace.Write(doc, view => view with { ViewportComparison = workspace.View.ViewportComparison, StyleVariations = workspace.View.StyleVariations }) : unitIO);

@@ -96,6 +96,7 @@ public sealed class HostingTests {
                 using IDisposable lifetime = Assert.IsType<IDisposable>(page, exactMatch: false);
                 Assert.True(page.OnActivate(active: true));
                 page.OnDefaults();
+                Assert.Equal(23, value.Value);
                 page.OnCancel();
                 _ = value.Swap(static _ => 41);
                 Assert.True(page.OnApply());

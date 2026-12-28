@@ -216,7 +216,7 @@ internal closed record OutputExport {
         Preference<ExportEdit> stored = Preference.Of(SettingsNode.Of(run.Command), type.Cons(toSeq(ExportKind.Items).Bind(static kind => kind.Settings())),
             new ExportEdit(ExportKind.Lut, Lut.Default.Table, new LegendChoice()));
         return from held in stored.Read
-               from chosen in (Stages.Edit(held, Wording.Write(LocalText.Culture, "Export.Prompt"), static edit => edit) with {
+               from chosen in (Prompt.Edit(Wording.Write(LocalText.Culture, "Export.Prompt"), held, static edit => edit) with {
                    Properties = edit => type.Cons(edit.Type.Settings()),
                }).Ask(run.Document)
                from kept in stored.Write(chosen)

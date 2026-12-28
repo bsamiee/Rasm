@@ -56,6 +56,8 @@ public static class RenderEnvironments {
 
     // --- [INTENSITY]
 
+    private static readonly Seq<string> s_gains = ["intensity", "multiplier", "rdk-texture-adjust-multiplier"];
+
     public static Preference<double> Intensity(RenderEnvironment environment, Option<Seq<string>> parameters = default)
         => Preference.Of(
             Gain(environment, parameters).Map(static gain => gain.Value),
@@ -68,8 +70,10 @@ public static class RenderEnvironments {
 
     private static IO<(RenderContent Texture, string Parameter, double Value)> Gain(RenderEnvironment environment, Option<Seq<string>> named)
         => from texture in IO.lift(() => Texture(environment).ToFin(Fault.Of(RhinoReason.Missing, environment.Id)))
-           from gain in Contents.Gain(texture, named)
-           select (texture, gain.Parameter, gain.Value);
+           let parameters = named.IfNone(s_gains)
+           from held in parameters.MapM(parameter => texture.ReadParameter<double>(parameter).Map(value => value.Map(found => (Texture: texture, Parameter: parameter, Value: found))))
+           from gain in IO.lift(Conversions.Required(held.Somes().Head, subject: (texture.Id, parameters)))
+           select gain;
 
     private static Option<RenderContent> Texture(RenderEnvironment environment)
         => Optional(environment.FindChild(environment.TextureChildSlotName));

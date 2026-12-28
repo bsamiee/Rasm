@@ -54,14 +54,14 @@ public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
         await File.WriteAllBytesAsync(page, [2], token);
         File.SetLastWriteTimeUtc(page, written);
 
-        _ = await Expect.FailReasonAsync(store.Run((drafts with { Schema = new SchemaRange(Maximum: 1) }).Read("page").MapFin(static entry => entry.Envelope())), StorageReason.Contended);
+        _ = await Expect.FailReasonAsync(store.Run((drafts with { Schema = new SchemaRange(Maximum: 1) }).Read("page")), StorageReason.Contended);
 
         string replacement = Path.Join(address.Root.To(), "replacement");
         await File.WriteAllBytesAsync(replacement, [3], token);
         File.SetLastWriteTimeUtc(replacement, written);
         File.Move(replacement, page, overwrite: true);
 
-        Stored<int> current = Assert.Single((await store.Run(drafts.Read("page").MapFin(static entry => entry.Envelope())).RunAsync(token)).Present.ToSeq());
+        Stored<int> current = Assert.Single((await store.Run(drafts.Read("page")).RunAsync(token)).Bind(static entry => entry.Present).ToSeq());
         Assert.Equal((3, Option<int>.None), (current.Value, current.SchemaVersion));
         Assert.NotEqual(previous, current.Revision);
     }
@@ -93,16 +93,15 @@ public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
         await File.WriteAllTextAsync(first, "1", token);
         await File.WriteAllTextAsync(Path.Join(drafts.FullName, "b.json"), "2", token);
         await using Store store = await address.Open(Now).RunAsync(token);
-        await using LiveView<Stored<Unit>> view = await ChangeNotice.Bind(store, Document.List("drafts"), "drafts", static row => row.Key,
-            static row => Document.Put("drafts", row.Key, new EncodedBytes(CodecKind.Json, "3"u8.ToArray()), schemaVersion: row.SchemaVersion)
-                .Map(static _ => unit)).RunAsync(token);
+        await using LiveView<Seq<Stored<Unit>>> view = await ChangeNotice.Live(store, Document.List("drafts"), "drafts").RunAsync(token);
 
-        _ = await Expect.FailReasonAsync(view.Apply(static row => row.Key is "b"
-            ? Fault.Of(StorageReason.Invalid, row.Key)
-            : row with { SchemaVersion = 2 }), StorageReason.Invalid);
+        _ = await Expect.FailReasonAsync(view.Apply(static rows => rows
+            .Traverse(static Fin<Stored<Unit>> (row) => row.Key is "b" ? Fault.Of(StorageReason.Invalid, row.Key) : row with { SchemaVersion = 2 }).As()
+            .Map(static edits => Operation.Traverse(edits, static row =>
+                Document.Put("drafts", row.Key, new EncodedBytes(CodecKind.Json, "3"u8.ToArray()), schemaVersion: row.SchemaVersion)).Map(static _ => unit))), StorageReason.Invalid);
         Assert.Equal("1", await File.ReadAllTextAsync(first, token));
         Assert.Equal("2", await File.ReadAllTextAsync(Path.Join(drafts.FullName, "b.json"), token));
-        Assert.Equal(Seq(("a", Option<int>.None), ("b", Option<int>.None)), (await view.Read.RunAsync(token)).Map(static row => (row.Key, row.SchemaVersion)));
+        Assert.Equal(Seq(("a", Option<int>.None), ("b", Option<int>.None)), (await view.Read.RunAsync(token)).Value.Map(static row => (row.Key, row.SchemaVersion)));
     }
 }
 

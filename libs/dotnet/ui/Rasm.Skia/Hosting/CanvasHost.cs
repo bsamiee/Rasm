@@ -32,6 +32,8 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
 
     public bool Dragging => _dragged.IsSome;
 
+    [Description("Runs each time something new stands on the canvas, for its cursor and the text input of its system")]
+    public Action<Presentation> Presented { get; init; } = static _ => { };
     [Description("Asks for the next Draw")]
     public Action Invalidated { get; init; } = static () => { };
     public Action<Error> Faulted { get; init; } = static _ => { };
@@ -114,6 +116,7 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
             Seq<Painting> fresh = next.Panes.Filter(pane => !Shown.Find(pane.Key).Exists(held => ReferenceEquals(held.Painting, pane.Painting))).Map(static pane => pane.Painting).Strict();
             Shown = next;
             _dragged = _dragged.Filter(drag => next.Find(drag.Held.Pane).IsSome);
+            Presented(next);
             if (_disposed) return;
             fresh.Iter(painting => Renderer.Prefetch(painting, _stage.Scale, () => Post(Invalidated), Faulted, _prefetching.Token));
             if (!_drawing) Invalidated();

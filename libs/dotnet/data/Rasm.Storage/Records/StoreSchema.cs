@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
 using LinqToDB;
@@ -82,6 +83,7 @@ public closed record SchemaSpec<T>(string Name) where T : class {
 
     public sealed record Traffic(Workload Workload) : SchemaSpec<T>(nameof(Traffic));
 
+    [Description("Raises a notice for each change in a database that can tell others. Watching a store that cannot is refused")]
     public sealed record Notices(NoticeChannel<T> Channel, Seq<ColumnRef<T>> Of = default) : SchemaSpec<T>(nameof(Notices));
 
     public sealed record Partitioned(ColumnRef<T> Column, PeriodUnits Period, int Ahead, int Keep) : SchemaSpec<T>(nameof(Partitioned));
@@ -90,8 +92,9 @@ public closed record SchemaSpec<T>(string Name) where T : class {
 
     public sealed record Bm25(string Name, Seq<(ColumnRef<T> Column, double Weight)> Columns, string Config) : SchemaSpec<T>(Name);
 
-    public sealed record Vector(string Name, ColumnRef<T> Column, int Dimensions, VectorMetric Metric, VectorIndexKind Kind, VectorQuantization Quantization)
-        : SchemaSpec<T>(Name);
+    [Description("An index over vectors. Without a kind and a quantization each database takes the ones it has for many rows, so one schema serves them all")]
+    public sealed record Vector(string Name, ColumnRef<T> Column, int Dimensions, VectorMetric Metric = VectorMetric.Cosine, Option<VectorIndexKind> Kind = default,
+        Option<VectorQuantization> Quantization = default) : SchemaSpec<T>(Name);
 
     public sealed record Check(string Name, Filter<T> Condition) : SchemaSpec<T>(Name);
 

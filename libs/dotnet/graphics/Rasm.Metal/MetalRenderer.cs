@@ -157,11 +157,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     public Fin<EffectReach> Reach(GuidePrefilter prefilter) => Denoiser.Bind(held => held.Reach(prefilter));
 
-    public Fin<EffectReach> Reach(PictureStep step)
-        => step switch {
-            ImageFilter filter => Filtering.Reach(filter),
-            QuantizationScheme scheme => QuantizationKernels.Reach(scheme),
-        };
+    public Fin<EffectReach> Reach(PictureStep step, PixelExtent whole) => Filtering.Reach(step, whole);
 
     private MetalRenderer(
         IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {

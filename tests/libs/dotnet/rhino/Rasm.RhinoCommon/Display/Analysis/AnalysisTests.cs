@@ -13,17 +13,13 @@ public sealed class AnalysisTests {
     private static readonly ColorRamp s_ramp = new ColorRamp.Stepped([
         new RampStop(Css.Red, Fraction.MinValue),
         new RampStop(Css.Blue, Fraction.Clamped(0.5f)),
-    ]) { Over = Some(Css.White) };
+    ]);
 
     [Fact]
-    public void AScaleColorsBothSidesOfItsRangeAndLeavesMissingValuesTransparent() {
-        Func<double, Color> color = new ColorScale.Continuous(Scale.Free.Within(-3d, 7d), s_ramp).Colors.ThrowIfFail();
+    public void ADescendingAnalysisScaleClampsAtTheCorrectEndAndLeavesMissingSamplesTransparent() {
+        Func<double, Color> color = new ColorScale.Continuous(Scale.Free.Within(7d, -3d), s_ramp).Colors.ThrowIfFail();
 
-        Assert.Equal(Seq(Color.Red, Color.Red, Color.Blue, Color.White, Color.Transparent).Map(static shown => shown.ToArgb()),
-            Seq(-4d, 1.9d, 7d, 7.1d, double.NaN).Map(at => color(at).ToArgb()));
+        Assert.Equal(Seq(Color.Red, Color.Red, Color.Blue, Color.Blue, Color.Transparent).Map(static shown => shown.ToArgb()),
+            Seq(8d, 2.1d, 1.9d, -4d, double.NaN).Map(at => color(at).ToArgb()));
     }
-
-    [Fact]
-    public void AMeasureEqualEverywhereStillGetsAColor()
-        => Assert.Equal(Color.Blue.ToArgb(), new ColorScale.Continuous(Scale.Free, s_ramp).Fitted(new Interval(4d, 4d)).Colors.ThrowIfFail()(4.1d).ToArgb());
 }

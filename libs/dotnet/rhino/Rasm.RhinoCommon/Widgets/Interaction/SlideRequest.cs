@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rhino;
+using Rhino.Input;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;
 
@@ -18,23 +19,16 @@ public sealed record SlideRequest<TValue, TShape>(
     public PointRequest Point { get; init; } = new();
 
     public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<(Seq<TShape> Shapes, TValue Value), IO<T>> answered)
-        => new Stages<TValue, T>(Start, value => Staged(prompt.Bind(static answer => Done(answer)), value, answered)) { Properties = static _ => Property.Derived<TValue>() }.Ask(doc);
+        => new Stages<TValue, T>(Start, value => Staged(prompt.Bind(static answer => IO.pure(Next.Done<TValue, T>(answer))), value,
+            (at, made) => Slide(made, at).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Declined, at)))).Bind(answered).Map(Next.Done<TValue, T>))) {
+            Properties = static _ => Property.Derived<TValue>(),
+        }.Ask(doc);
 
-    private Prompt<StageStep<TValue, T>> Staged<T>(Prompt<StageStep<TValue, T>> prompt, TValue value, Func<(Seq<TShape> Shapes, TValue Value), IO<T>> answered) {
-        return Prompt.Of(prompt.Text, Point.Previewed(move => new Widget(new WidgetPart(new Primitive.Built((move.At, value), _ => Slide(value, Some(move.At))
-                .Map(static found => found.Map(static made => made.Shapes.Map<GeometryBase>(static shape => shape).Strict()).IfNone([])))))), pick => Taken(value, Some(pick.Point))) with {
-            Options = prompt.Options,
-            Accepts = prompt.Accepts with {
-                Nothing = prompt.Accepts.Nothing || Some(new NothingEntry<StageStep<TValue, T>>(
-                    Amount.Read(value).Map(static held => string.Create(LocalText.Culture, $"{held}")), Taken(value, None))),
-                Values = prompt.Accepts.Values.Add(AcceptedValue.Of(Amount.Domain(value), typed => IO.lift(Amount.Written(value, typed)).Bind(next => Taken(next, None)))),
-            },
-            TransparentCommands = prompt.TransparentCommands,
-        };
-
-        IO<StageStep<TValue, T>> Taken(TValue held, Option<Point3d> at)
-            => Slide(held, at).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Declined, at)))).Bind(answered).Bind(static answer => Done(answer));
+    private Prompt<TStep> Staged<TStep>(Prompt<TStep> prompt, TValue value, Func<Option<Point3d>, TValue, IO<TStep>> taken) {
+        Prompt<TStep> typed = prompt.Through(Point.Previewed(pick => new Widget(new WidgetPart(new Primitive.Built((pick.Point, value), _ => Slide(value, Some(pick.Point))
+                .Map(static found => found.Map(static made => made.Shapes.Map<GeometryBase>(static shape => shape).Strict()).IfNone([])))))), pick => taken(Some(pick.Point), value))
+            .OnTyped(Amount.Domain(value), entered => IO.lift(Amount.Written(value, entered)).Bind(next => taken(None, next)));
+        return typed.Accepts(GetResult.Nothing) ? typed
+            : typed.OnEnter(taken(None, value), Amount.Read(value).Map(static held => string.Create(LocalText.Culture, $"{held}")));
     }
-
-    private static IO<StageStep<TValue, T>> Done<T>(T answer) => IO.pure<StageStep<TValue, T>>(new StageStep<TValue, T>.Done(answer));
 }

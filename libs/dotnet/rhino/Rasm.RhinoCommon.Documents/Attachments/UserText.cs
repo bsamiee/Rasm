@@ -59,7 +59,7 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
 
     protected override StoreCapabilities Capabilities
         => StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values
-            | (owner is RhinoDoc or RhinoObject ? StoreCapabilities.Watch | StoreCapabilities.ReadyWatch : StoreCapabilities.None);
+            | (owner is RhinoDoc or RhinoObject ? StoreCapabilities.Watch : StoreCapabilities.None);
 
     protected virtual IO<T> Access<T>(IO<T> work) => work;
 

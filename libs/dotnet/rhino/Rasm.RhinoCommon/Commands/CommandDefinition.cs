@@ -137,8 +137,8 @@ public sealed record CommandDefinition {
 public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command) {
     internal CommandOptions Options { get; init; } = CommandOptions.Empty;
 
-    [Description("Answer to a prompt that also offers the command's settings. A script that sets what the command refuses ends there")]
-    public IO<T> Ask<T>(Prompt<T> prompt) => Options.Ask(this, prompt);
+    [Description("Answer to a prompt, or to several one after another, which also offer the command's settings. A script that sets what the command refuses ends there")]
+    public IO<T> Ask<T>(Prompt<T> prompt) => Options.Checked(prompt).In(this).Ask(Document);
 
     public IO<TAnswer> Ask<TAnswer>(string text, Request<TAnswer> request) => Ask(Prompt.Of(text, request));
 
@@ -151,9 +151,9 @@ public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command
     public IO<Unit> Edit<TState>(string prompt, StateSource<TState> source, Func<TState, Seq<Property<TState>>> properties, Seq<Row<TState>> rows = default)
         where TState : notnull {
         IO<TState> read = source.Read.Bind(static targets => IO.lift(Conversions.Required(targets.Head, subject: typeof(TState))));
-        IO<StageStep<TState, Unit>> resume = read.Map(static StageStep<TState, Unit> (next) => new StageStep<TState, Unit>.Next(next) { Undoable = false });
+        IO<Next<TState, Unit>> resume = read.Map(Next.Loop<TState, Unit>);
         return read.Bind(first => IO.lift(() => new CommandOptions<TState>(properties(first), Some(first), None)
-            .Validate(rows.Bind(static row => row.Preorder()).Choose(static row => row is Field<TState> or Command<TState> ? row.Name : None).Strict())) >> (Stages.Edit(first, prompt, static _ => unit) with {
+            .Validate(rows.Bind(static row => row.Preorder()).Choose(static row => row is Field<TState> or Command<TState> ? row.Name : None).Strict())) >> (Prompt.Edit(prompt, first, static _ => unit) with {
                 Properties = properties,
                 Rows = rows,
                 Changed = (_, commit) => Commit(commit.Name, source.Write(commit)) >> Notice.Tell(commit.Name) >> resume,
@@ -171,7 +171,14 @@ internal abstract record CommandOptions {
 
     internal abstract Option<Error> Refusal(Seq<MacroStep> steps);
 
-    internal abstract IO<T> Ask<T>(CommandRun run, Prompt<T> prompt);
+    [Description("Whether prompts of the run offer settings")]
+    internal abstract bool Offers { get; }
+
+    [Description("The settings as options of a prompt, each of which asks again once it is written")]
+    internal abstract IO<Seq<PromptRoute<T>>> Offered<T>(IO<T> again);
+
+    [Description("The prompt with an answer taken only while the settings are accepted")]
+    internal abstract Prompt<T> Checked<T>(Prompt<T> prompt);
 }
 
 internal sealed record CommandOptions<TState>(Seq<Property<TState>> Properties, Option<TState> Start, Option<Func<TState, Fin<Unit>>> Ready) : CommandOptions where TState : notnull {
@@ -241,22 +248,15 @@ internal sealed record CommandOptions<TState>(Seq<Property<TState>> Properties, 
            from kept in when(run.Mode is RunMode.Interactive, held.ValueIO.Bind(stored.Write)).As()
            select unit;
 
-    internal override IO<T> Ask<T>(CommandRun run, Prompt<T> prompt)
-        => Settings.Match(
-            Some: settings => settings.Read.Bind(start => new Stages<TState, T>(start, _ => Checked(run.Mode, settings, prompt)) {
-                Properties = _ => Properties,
-                Changed = (state, commit) => IO.lift(commit.Change(state)).Bind(next => settings.Write(next)
-                    .Map(StageStep<TState, T> (_) => new StageStep<TState, T>.Next(next) { Undoable = false })),
-            }.Ask(run.Document)),
-            None: () => prompt.Ask(run.Document));
+    internal override bool Offers => Settings.IsSome;
 
-    private Prompt<StageStep<TState, T>> Checked<T>(RunMode mode, Preference<TState> settings, Prompt<T> prompt) {
-        Prompt<StageStep<TState, T>> asked = prompt.Bind(answer => settings.Read.Bind(state => IO.lift(Ready.Map(rule => rule(state)).IfNone(unit)))
-            .Map(StageStep<TState, T> (_) => new StageStep<TState, T>.Done(answer)));
-        return mode is RunMode.Interactive ? asked : asked with {
-            Accepts = asked.Accepts with {
-                Refused = asked.Accepts.Refused || Some<Func<Error, IO<StageStep<TState, T>>>>(static error => IO.fail<StageStep<TState, T>>(error)),
-            },
-        };
-    }
+    internal override IO<Seq<PromptRoute<T>>> Offered<T>(IO<T> again)
+        => Settings.Match(
+            Some: settings => settings.Read.Map(state => PromptOptions.Of(Properties, state, commit => IO.lift(commit.Change(state)).Bind(settings.Write).Bind(_ => again), [], None)),
+            None: static () => IO.pure(Seq<PromptRoute<T>>()));
+
+    internal override Prompt<T> Checked<T>(Prompt<T> prompt)
+        => (from settings in Settings from rule in Ready select (Settings: settings, Rule: rule)).Match(
+            Some: held => prompt.Bind(answer => held.Settings.Read.Bind(state => IO.lift(held.Rule(state))).Map(_ => answer)),
+            None: () => prompt);
 }

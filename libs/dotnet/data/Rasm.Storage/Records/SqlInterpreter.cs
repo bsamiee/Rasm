@@ -281,7 +281,7 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
 
     // --- [SEARCH]
 
-    protected Fin<Execution<Seq<Hit<TRow>>>> Searched<TRow, TId>(SearchMode mode, int limit, string rowId, Seq<ColumnDescriptor> fields,
+    protected Fin<Execution<Seq<Hit<TRow>>>> Searched<TRow, TId>(SearchRequest request, int limit, string rowId, Seq<ColumnDescriptor> fields,
         Option<Expression<Func<TRow, bool>>> predicate,
         Func<Expression<Func<TRow, TId>>, Seq<(string Text, bool IsPhrase, bool IsExcluded)>, int, Fin<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>>> lexical,
         Func<Expression<Func<TRow, TId>>, ReadOnlyMemory<float>, int, Fin<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>>> nearest,
@@ -290,18 +290,18 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
         where TRow : class where TId : notnull {
         EntityDescriptor entity = Mapping.GetEntityDescriptor(typeof(TRow));
         Expression<Func<TRow, TId>> id = entity.Column<TRow, TId>(rowId);
-        Option<Seq<(string Text, bool IsPhrase, bool IsExcluded)>> words = mode.Words.Map(static query => query.Lexemes.Strict());
+        Option<Seq<(string Text, bool IsPhrase, bool IsExcluded)>> words = request.Words.Map(static query => query.Lexemes.Strict());
         bool fieldOnly = words.Exists(static lexemes => lexemes.IsEmpty);
-        int depth = mode.CandidateDepth(limit);
+        int depth = request.Depth(limit);
         Option<Seq<(string Text, bool IsPhrase, bool IsExcluded)>> active = words.Filter(static lexemes => !lexemes.IsEmpty);
-        return from enabled in Fault.Unless(!fieldOnly || !fields.IsEmpty, StorageReason.Unsupported, (Row: typeof(TRow), Mode: mode.GetType()))
-               from valid in SearchIndex.ValidateFusion(mode, vectorMetric)
-               from run in mode is SearchMode.Lexical && fieldOnly
-                   ? predicate.ToFin(Fault.Of(StorageReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Lexical))))
+        return from enabled in Fault.Unless(!fieldOnly || !fields.IsEmpty, StorageReason.Unsupported, (Row: typeof(TRow), request.IsHybrid))
+               from valid in request.Fused(vectorMetric)
+               from run in fieldOnly && request.Nearest.IsNone
+                   ? predicate.ToFin(Fault.Of(StorageReason.Unsupported, (Row: typeof(TRow), Words: words)))
                        .Map<Func<DataConnection, IO<Seq<Hit<TRow>>>>>(filter => db => IO.liftAsync(env => Ordered(
                                db.GetTable<TRow>().TagQuery(nameof(QueryIndex)).Where(filter), entity, id).Take(limit).ToArrayAsync(env.Token))
                            .Map(static rows => toSeq(rows).Map(static row => new Hit<TRow>(row, 0d, [])).Strict()))
-                   : (active.Traverse(terms => lexical(id, terms, depth)).As(), mode.Nearest.Traverse(embedding => nearest(id, embedding, depth)).As())
+                   : (active.Traverse(terms => lexical(id, terms, depth)).As(), request.Nearest.Traverse(embedding => nearest(id, embedding, depth)).As())
                        .Apply(Ranked).As()
                from plan in Session(SqlAccess.Read, run, Some(IsolationLevel.RepeatableRead))
                select plan;
@@ -313,7 +313,7 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
             return db =>
                 from matches in text.Match(Some: run => run(db), None: static () => IO.pure(Seq<(TId Row, double Score)>()))
                 from nearestHits in vectors.Match(Some: run => run(db), None: static () => IO.pure(Seq<(TId Row, double Score)>()))
-                from ranked in IO.lift(SearchIndex.Fuse(mode, matches, nearestHits, limit, vectorMetric, tieBreaker))
+                from ranked in IO.lift(SearchIndex.Fuse(request, matches, nearestHits, limit, vectorMetric, tieBreaker))
                 from found in Read(db, highlight, id, fields, ranked)
                 select found;
         }

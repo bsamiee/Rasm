@@ -2,6 +2,7 @@ using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -54,7 +55,7 @@ public sealed class AttributesTests {
 
     [Fact]
     public async Task RemovingTheWiderDecalByCrcPreservesTheNarrowOneWithTheSameTexture() {
-        DecalState survivor = Assert.Single(await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+        (int Crc, Interval Horizontal, Interval Vertical) survivor = Assert.Single(await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from attributes in use(doc.CreateDefaultAttributes)
             let settings = new DecalCreateParams {
                 TextureInstanceId = Guid.NewGuid(),
@@ -74,13 +75,21 @@ public sealed class AttributesTests {
                 attributes.Decals.Add(wide);
                 return doc.Objects.AddPoint(Point3d.Origin, attributes);
             })
-            from placed in DecalState.Read(Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes)
+            from placed in Swept(doc, id)
             let removed = Assert.Single(placed, static decal => decal.Horizontal.Length > Math.PI / 2)
             from changed in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [AttributeSteps.Decals(new DecalEdit.Remove(removed.Crc))])
-            from left in DecalState.Read(Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes)
+            from left in Swept(doc, id)
             select left)));
 
         Assert.Equal((new Interval(0, Math.PI / 4), new Interval(-0.5, 0.5)), (survivor.Horizontal, survivor.Vertical));
+
+        static IO<Seq<(int Crc, Interval Horizontal, Interval Vertical)>> Swept(RhinoDoc doc, Guid id)
+            => IO.lift(() => toSeq(Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Decals).Map(static decal => {
+                using Decal held = decal;
+                held.HorzSweep(out double left, out double right);
+                held.VertSweep(out double low, out double high);
+                return (held.CRC, new Interval(left, right), new Interval(low, high));
+            }).Strict());
     }
 
     // --- [VIEWPORT_OVERRIDES]

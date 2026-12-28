@@ -374,17 +374,11 @@ public sealed class CustomObjectDefinition<T>(
                 .Filter(held => GroupMembers(doc, held.Index).Exists(member => member.Id == owner)))
             from joined in existing.Match(
                 Some: held => Calls.Accepted(() => doc.Groups.AddToGroup(held.Index, ids)),
-                None: () => AddGroup(doc, Some(name), owner.Cons(ids)))
+                None: () => Tables.Groups.Created(doc, owner.Cons(ids), Some(name)).Map(unit))
             from members in IO.lift(() => (existing || Optional(doc.Groups.FindName(name)))
                 .Map(held => GroupMembers(doc, held.Index)).IfNone([]).Select(static member => member.Id).ToFrozenSet())
             from intact in IO.lift(() => Fault.Unless(members.Contains(owner) && ids.ForAll(members.Contains), RhinoReason.Mismatched, owner))
             select intact;
-
-    private static IO<Unit> AddGroup(RhinoDoc doc, Option<string> name, Seq<Guid> ids)
-        => EditTransaction.Keep(doc, ids)
-            >> EditTransaction.Created(
-                IO.lift(() => Conversions.Present(name.Match(Some: label => doc.Groups.Add(label, ids), None: () => doc.Groups.Add(ids))).ToFin(Fault.Of(RhinoReason.Declined, ids))),
-                index => Calls.Accepted(() => doc.Groups.IsDeleted(index) || doc.Groups.Delete(index))).Map(unit);
 
     public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change)
         => Commits.Commit(doc, Description.Singular,
@@ -629,7 +623,7 @@ public sealed class CustomObjectDefinition<T>(
                 from members in Complete(root, stored, ungrouped)
                 let ids = members.Map(static member => member.Id)
                 let name = GroupName(root.Id)
-                select AddGroup(doc, Conversions.Present(doc.Groups.FindName(name) is null, name), ids))
+                select Tables.Groups.Created(doc, ids, Conversions.Present(doc.Groups.FindName(name) is null, name)).Map(unit))
             .IfNone(unitIO);
     }
 

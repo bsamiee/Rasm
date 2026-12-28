@@ -32,7 +32,7 @@ internal static class Videos {
            select drawn;
 
     internal static PlannedOperation Asked(PlayedFrame played, PixelExtent extent)
-        => PlannedOperation.Asked(nameof(Planners.imaging_video_plan), Stated(played, extent, Interval(played)), extent, imaging_video_role.seen, [
+        => PlannedOperation.Asked(nameof(Planners.imaging_video_plan), _ => Stated(played, extent, Interval(played)), extent, imaging_video_role.seen, [
             Given(played), .. played.Drives.Map(static (_, index) => imaging_video_role.first_drive + (uint)index),
         ]);
 
@@ -68,7 +68,7 @@ internal static class Videos {
             select placed).Bracket();
 
     internal static PlannedOperation Asked(CodedFrame coded, PixelExtent extent)
-        => PlannedOperation.Asked(nameof(Planners.imaging_codec_plan), Stated(coded), extent, imaging_codec_role.shown, [imaging_codec_role.picture]);
+        => PlannedOperation.Asked(nameof(Planners.imaging_codec_plan), _ => Stated(coded), extent, imaging_codec_role.shown, [imaging_codec_role.picture]);
 
     private static imaging_codec Stated(CodedFrame coded)
         => new() {

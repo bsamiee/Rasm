@@ -43,7 +43,7 @@ public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, Option<Guid>, IO<Unit>
             from _ in Writable(field)
             let basis = field.InBaseCoordinates()
             from entered in Prompt.Of(field.Name, new ValueRequest<T>(basis.Domain) { Default = basis.Value }).Ask(document)
-            from written in entered.GotDefault ? unitIO : basis.Write(EditPhase.Commit, entered.Value)
+            from written in basis.Value.Exists(held => EqualityComparer<T>.Default.Equals(held, entered)) ? unitIO : basis.Write(EditPhase.Commit, entered)
             select written);
 
     public static StateEdit Gumball<T>(RhinoDoc document, Bound<T> field, Func<T, IO<GumballRequest>> request, Func<T, GumballMove, Fin<T>> change) where T : notnull
@@ -67,7 +67,7 @@ public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, Option<Guid>, IO<Unit>
             from grips in addresses.MapM(address => address.Find(document))
             let origins = grips.Map(static grip => grip.CurrentLocation).Strict()
             let grip = grips[0]
-            from asked in request.Match(Some: prepare => prepare(grip), None: () => GumballRequest.ForGrip(grip))
+            from asked in request.Match(Some: prepare => prepare(grip), None: () => GumballRequest.On(grip))
             from move in Prompt.Of(name, InViewport(asked, viewport)).Ask(document)
             from transform in IO.lift(() => move switch { { Resting: true } or { Relocating: true } => Fin.Succ(Option<Transform>.None),
                 {
@@ -419,9 +419,9 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
            let accept = new Func<IO<Unit>, IO<Option<T>>>(edit => edit >> store.Now.Bind(next =>
                next.Refused.Find(value.Key).Match(Some: IO.fail<Option<T>>, None: static () => IO.pure(Option<T>.None))))
            let routes = held.Typed(prompt.Bind(static result => IO.pure(Some(result))), accept)
-           from run in held.Requested(doc, PickMoment.Press).Map(asked => asked.Request.Ask(doc, routes, pick => accept(asked.Commit(pick))))
+           from run in held.Requested(doc, onMouseUp: false).Map(asked => asked.Request.Ask(doc, routes, pick => accept(asked.Commit(pick))))
                | @catch(error => error.Only(RhinoReason.Invalid, RhinoReason.Unavailable, RhinoReason.Unsupported, RhinoReason.Declined, RhinoReason.Missing)
-                   && routes.Accepts.Values.Exists(static input => input.Result is GetResult.Number), _ =>
+                   && routes.Accepts(GetResult.Number), _ =>
                        IO.pure(routes.Run(doc, static () => new GetNumber(), static (getter, _) => IO.lift(getter.Get), static _ => [])))
            from routed in Holds.While(doc, held.Started >> shown.Edits.Together(held.Moved(held.Anchor, EditPhase.Begin)) >> run)
                .Ensuring(outcome => outcome is Fin<Option<T>>.Succ({ IsNone: true }) ? held.Released : held.Cancelled)
@@ -434,17 +434,16 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
         => Monad.recur(unit, _ => Awaiting(doc, prompt, answered, shown)).As();
 
     private IO<Next<Unit, T>> Awaiting<T>(RhinoDoc doc, Prompt<T> prompt, Func<TState, IO<T>> answered, ShownWidget shown) {
-        Prompt<IO<Next<Unit, T>>> routes = prompt.Bind(static result => IO.pure(IO.pure(Next.Done<Unit, T>(result))));
-        return new WindowRequest(WindowShape.Point) { Point = new PointRequest { On = PickMoment.Release } }.Ask(doc, routes with {
-            Accepts = routes.Accepts with { Nothing = new NothingEntry<IO<Next<Unit, T>>>(None, IO.pure(prompt.Answer(Now.Bind(answered)).Map(Next.Done<Unit, T>))) },
-        }, pick => IO.pure(Pressed(doc, shown, pick).Map(static _ => Next.Loop<Unit, T>(unit)))).Bind(identity);
+        Prompt<IO<Next<Unit, T>>> routes = prompt.Bind(static result => IO.pure(IO.pure(Next.Done<Unit, T>(result))))
+            .OnEnter(IO.pure(prompt.Answer(Now.Bind(answered)).Map(Next.Done<Unit, T>)));
+        return new PointRequest { OnMouseUp = true }.InWindow
+            .Ask(doc, routes, pick => IO.pure(pick.View.Map(frame => Pressed(doc, shown, pick.At, frame)).IfNone(unitIO).Map(static _ => Next.Loop<Unit, T>(unit)))).Bind(identity);
     }
 
-    private static IO<Unit> Pressed(RhinoDoc doc, ShownWidget shown, WindowPick pick)
-        => pick.At.Match(Left: window => pick.View.Map(frame => Viewports.With(doc, frame.Viewport, active => {
+    private static IO<Unit> Pressed(RhinoDoc doc, ShownWidget shown, System.Drawing.Point window, ViewFrame frame)
+        => Viewports.With(doc, frame.Viewport, active => {
             System.Drawing.Rectangle port = active.Viewport.Bounds;
             Point2d local = Viewports.ToLocal(port, new Point2d(window.X, window.Y));
             return when(port.Contains(window), shown.Pressed(doc, active.Viewport, new System.Drawing.Point((int)local.X, (int)local.Y))).As();
-        })).IfNone(unitIO),
-            Right: static _ => unitIO);
+        });
 }

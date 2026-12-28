@@ -62,7 +62,7 @@ public sealed record StoredMaterial(RenderMaterial Content) : MaterialAppearance
             : Contents.Create(doc, new ContentSource.Xml(Content.Xml), name || Some(Content.Name))
                 .Bind(copy => IO.lift(() => Conversions.Cast<RenderMaterial>(copy, Content.Id)));
 
-    public override IO<Unit> Write(RenderMaterial material) => Contents.Replace(material, new ContentReplacement.With(Content)).Map(static _ => unit);
+    public override IO<Unit> Write(RenderMaterial material) => Contents.Replace(material, Content).Map(static _ => unit);
 
     public override MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width) => this;
 

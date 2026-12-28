@@ -87,9 +87,8 @@ internal static class QuantizationKernels {
             QuantizationScheme.Uniform or QuantizationScheme.Palettized or QuantizationScheme.Jpeg => Fault.Of(ImagingReason.Unsupported, scheme.GetType()),
         };
 
-    private static unsafe Fin<EffectReach> Planned(Quantized rounding, DitherPattern pattern, params Seq<imaging_dither_role> filled)
-        => new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.imaging_dither_plan)), pins => (nint)pins.Of<imaging_dither>(new[] { Stated(rounding, pattern) }), PixelExtent.Reference,
-            filled.Map(static role => new PlannedResource((uint)role, None, Filled: true)).Strict()) { Wanted = 1UL << (int)imaging_dither_role.picture }.Reach(pattern.GetType());
+    private static Fin<EffectReach> Planned(Quantized rounding, DitherPattern pattern, params Seq<imaging_dither_role> filled)
+        => PlannedOperation.Asked(nameof(Planners.imaging_dither_plan), _ => Stated(rounding, pattern), PixelExtent.Reference, imaging_dither_role.picture, filled).Reach(pattern.GetType());
 
     // --- [RECORDS]
 

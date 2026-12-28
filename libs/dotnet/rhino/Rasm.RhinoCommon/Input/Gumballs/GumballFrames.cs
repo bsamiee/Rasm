@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -13,80 +14,50 @@ namespace Rasm.RhinoCommon.Input.Gumballs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly union GumballShape(Line, Plane, Arc, Circle, Ellipse, Curve, Extrusion, Light, Hatch, BoundingBox, Box);
+[Description("What turns a gumball: one of Rhino's alignments, or a plane")]
+public readonly union GumballBasis(GumballAlignment, Plane);
 
-public sealed record GumballSubject(Guid ObjectId, Option<ComponentIndex> Component = default) {
-    public Option<uint> RuntimeSerial { get; init; }
-
-    public static GumballSubject Of(ObjRef reference)
-        => new(reference.ObjectId, Conversions.Present(reference.GeometryComponentIndex)) { RuntimeSerial = Conversions.Present(reference.RuntimeSerialNumber) };
-
-    internal rhino_object_reference Lowered(uint document)
-        => new() {
-            component = new() { @object = new() { id = ObjectId, document = document }, component = Conversions.Unset(Component) },
-            runtime_serial = RuntimeSerial.IfNone(0u),
-        };
-}
-
-public readonly union GumballBasis(GumballAlignment, Plane, GumballBasis.Geometry) {
-    public sealed record Geometry;
-}
-
+[Description("Where a gumball stands on what it moves. What is left out stays as Rhino has it")]
 public sealed record GumballPlacement {
     public Option<ViewportTarget> Viewport { get; init; }
     public Option<GumballBasis> Basis { get; init; }
+
+    [Description("Turns with the shape of an object, as along a curve, in place of with its own frame")]
+    public bool FollowsShape { get; init; }
+
     public Option<Point3d> Pivot { get; init; }
     public bool CentersOnBounds { get; init; }
+
+    [Description("Which of the objects turns the gumball for all of them")]
     public Option<int> ReferenceIndex { get; init; }
-    public GumballScale Scale { get; init; } = new();
-}
 
-public sealed record GumballScale(Option<double> X = default, Option<double> Y = default, Option<double> Z = default, Option<GumballScaleMode> Mode = default) {
-    internal uint Specified => X.Map(static _ => Axes.X.Mask).IfNone(0u) | Y.Map(static _ => Axes.Y.Mask).IfNone(0u) | Z.Map(static _ => Axes.Z.Mask).IfNone(0u);
+    [Description("How far each scale handle stands from the middle, measured on the objects where it is left out")]
+    public (Option<double> X, Option<double> Y, Option<double> Z) ScaleGrips { get; init; }
 
-    internal Vector3d Sized(Vector3d measured) => new(X.IfNone(measured.X), Y.IfNone(measured.Y), Z.IfNone(measured.Z));
-}
+    public Option<GumballScaleMode> ScaleMode { get; init; }
 
-public sealed record GumballPlacedFrame(GumballFrame Frame, Option<BoundingBox> LocalBounds) {
-    public Seq<GumballSubject> Subjects { get; init; }
-    public Option<Guid> Viewport { get; init; }
-    public Option<Axes> Extend { get; init; }
-    internal uint DerivedScaleAxes { get; init; }
+    internal uint StatedGrips => ScaleGrips.X.Map(static _ => Axes.X.Mask).IfNone(0u) | ScaleGrips.Y.Map(static _ => Axes.Y.Mask).IfNone(0u) | ScaleGrips.Z.Map(static _ => Axes.Z.Mask).IfNone(0u);
+
+    internal Vector3d Gripped(Vector3d measured) => new(ScaleGrips.X.IfNone(measured.X), ScaleGrips.Y.IfNone(measured.Y), ScaleGrips.Z.IfNone(measured.Z));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class GumballFrames {
+internal static class GumballFrames {
 
     // --- [PLACEMENT]
 
-    public static IO<Option<Plane>> Live(RhinoDoc document)
-        => IO.lift(() => Conversions.Present(document.GetGumballPlane(out Plane plane), plane)).OnMainThread;
-
-    public static IO<GumballFrame> Of(GumballShape shape) => IO.lift(() => FromShape(shape)).OnMainThread;
-
-    public static IO<GumballPlacedFrame> Of(
-        Seq<GeometryBase> geometry, Plane basis, Option<Point3d> pivot = default, bool centersOnBounds = false, Option<GumballScale> scale = default)
-        => IO.lift(() => Measure(basis, pivot, centersOnBounds, scale.IfNone(static () => new GumballScale()), geometry, static (shape, plane) =>
-            Conversions.Present(shape.GetBoundingBox(plane)).ToFin(Fault.Of(RhinoReason.Declined, shape.ObjectType)), None)).OnMainThread;
-
-    public static IO<GumballPlacedFrame> Resolve(RhinoDoc document, Seq<GumballSubject> subjects, Option<GumballPlacement> placement = default)
-        => Layout(document, subjects, placement.IfNone(static () => new GumballPlacement()), individual: false).Bind(rows => IO.lift(Conversions.Required(rows.Head, subject: subjects)));
-
-    public static IO<Seq<GumballPlacedFrame>> Each(RhinoDoc document, Seq<GumballSubject> subjects, Option<GumballPlacement> placement = default)
-        => Layout(document, subjects, placement.IfNone(static () => new GumballPlacement()), individual: true);
-
-    private static IO<Seq<GumballPlacedFrame>> Layout(RhinoDoc doc, Seq<GumballSubject> subjects, GumballPlacement placement, bool individual)
+    internal static IO<Seq<GumballRequest>> Placed(RhinoDoc doc, Seq<ObjectReference> subjects, GumballPlacement placement, bool individual)
         => InViewport(doc, placement.Viewport, viewport => IO.lift(() =>
             from targets in Subjects(doc, subjects)
             let objects = targets.Map(static target => target.Object)
             from space in InSpace(viewport, SpaceOf(doc, viewport, objects), objects)
             from referenced in Fault.Unless(placement.ReferenceIndex.ForAll(index => index >= 0 && index < targets.Count), RhinoReason.OutOfRange, placement.ReferenceIndex)
             let reference = placement.ReferenceIndex.Map(index => targets[index])
-            let basis = placement.Basis.IfNone(static () => GumballSettings.AutoGumballAlignment)
+            let basis = placement.Basis.IfNone(() => placement.FollowsShape ? GumballAlignment.ObjectPlane : GumballSettings.AutoGumballAlignment)
             from positioned in Fault.Unless(individual || !targets.IsEmpty || basis is Plane, RhinoReason.Missing, subjects)
             let groups = individual ? targets.Map(static target => Seq(target)) : Seq(targets)
-            let current = placement.Basis.IsNone && reference.IsNone && (individual || targets.Count is 1)
+            let current = placement.Basis.IsNone && !placement.FollowsShape && reference.IsNone && (individual || targets.Count is 1)
                 && viewport.ForAll(port => doc.Views.ActiveView?.ActiveViewportID == port.Id)
                 && basis is GumballAlignment.WorldPlane or GumballAlignment.ConstructionPlane or GumballAlignment.ObjectPlane
             from resolved in !current && Native.Available
@@ -95,13 +66,13 @@ public static class GumballFrames {
                 : Calls.Each(groups, (members, _) => Place(doc, viewport, members, reference, basis, placement, current))
             select resolved.Zip(groups, (frame, members) => frame with {
                 Subjects = members.Map(static target => target.Subject),
-                Viewport = viewport.Map(static port => port.Id),
+                Viewport = viewport.Map<ViewportTarget>(static port => port.Id),
             }).Strict()));
 
-    private static Fin<GumballPlacedFrame> Place(RhinoDoc doc, Option<RhinoViewport> viewport, Seq<(GumballSubject Subject, RhinoObject Object)> group,
-        Option<(GumballSubject Subject, RhinoObject Object)> reference, GumballBasis basis, GumballPlacement placement, bool current) {
+    private static Fin<GumballRequest> Place(RhinoDoc doc, Option<RhinoViewport> viewport, Seq<(ObjectReference Subject, RhinoObject Object)> group,
+        Option<(ObjectReference Subject, RhinoObject Object)> reference, GumballBasis basis, GumballPlacement placement, bool current) {
         Option<GumballFrame> aligned = current ? group.Head.Filter(static item => item.Subject.Component.IsNone).Bind(static item => item.Object.AlignedGumballFrame) : None;
-        return aligned.Match(Some: captured => Measure(captured.Plane, placement.Pivot, placement.CentersOnBounds, placement.Scale, group, (target, plane) => Bounds(doc, target, plane),
+        return aligned.Match(Some: captured => Measure(captured.Plane, placement, placement.CentersOnBounds, group, (target, plane) => Bounds(doc, target, plane),
                 placement.Pivot.IsNone && !placement.CentersOnBounds ? Some(captured) : None),
             None: () => Native.Available ? ReadNative(doc, viewport, group.Map(static target => target.Subject), basis, placement, individual: false)
                 .Bind(rows => Conversions.Required(rows.Head, subject: group.Count))
@@ -109,9 +80,9 @@ public static class GumballFrames {
                 : PlaceManaged(doc, viewport, group, reference, basis, placement));
     }
 
-    private static Fin<GumballPlacedFrame> PlaceManaged(RhinoDoc doc, Option<RhinoViewport> viewport, Seq<(GumballSubject Subject, RhinoObject Object)> group,
-        Option<(GumballSubject Subject, RhinoObject Object)> reference, GumballBasis basis, GumballPlacement placement) {
-        Option<(GumballSubject Subject, RhinoObject Object)> anchor = reference || (group.Count is 1 ? group.Head : None);
+    private static Fin<GumballRequest> PlaceManaged(RhinoDoc doc, Option<RhinoViewport> viewport, Seq<(ObjectReference Subject, RhinoObject Object)> group,
+        Option<(ObjectReference Subject, RhinoObject Object)> reference, GumballBasis basis, GumballPlacement placement) {
+        Option<(ObjectReference Subject, RhinoObject Object)> anchor = reference || (group.Count is 1 ? group.Head : None);
         Fin<(Plane Plane, Option<GumballFrame> Seed)> orientation = basis switch {
             Plane plane => (plane, None),
             GumballAlignment.WorldPlane => (Plane.WorldXY, None),
@@ -119,30 +90,22 @@ public static class GumballFrames {
                 .ToFin(Fault.Of(RhinoReason.Missing, GumballAlignment.ConstructionPlane)).Map(static plane => (plane, Option<GumballFrame>.None)),
             GumballAlignment.ViewPlane => viewport.Bind(static port => Conversions.Present(port.GetCameraFrame(out Plane plane), plane))
                 .ToFin(Fault.Of(RhinoReason.Declined, GumballAlignment.ViewPlane)).Map(static plane => (plane, Option<GumballFrame>.None)),
-            GumballAlignment.ObjectPlane or GumballAlignment.ControlPolygon => ObjectBasis(anchor),
-            GumballBasis.Geometry => anchor.Bind(static held => held.Subject.Component.IsNone ? ShapeOf(held.Object.Geometry) : None)
-                .Match(Some: shape => FromShape(shape).Map(static frame => (frame.Plane, Some(frame))), None: () => ObjectBasis(anchor)),
+            GumballAlignment.ObjectPlane or GumballAlignment.ControlPolygon => anchor.Filter(held => placement.FollowsShape && held.Subject.Component.IsNone)
+                .Bind(static held => Shaped(held.Object.Geometry)).Match(Some: static shaped => shaped.Map(static frame => (frame.Plane, Some(frame))), None: () => ObjectBasis(anchor)),
             GumballAlignment or null => Fault.Of(RhinoReason.Invalid, placement),
         };
         bool ownOrigin = group.Count is 1 && (reference.IsNone || group.Head == reference);
         bool centered = placement.CentersOnBounds
             || (basis is not Plane && (!ownOrigin || basis is GumballAlignment.WorldPlane or GumballAlignment.ConstructionPlane or GumballAlignment.ViewPlane));
-        return orientation.Bind(resolved => Measure(resolved.Plane, placement.Pivot, centered, placement.Scale, group, (target, plane) => Bounds(doc, target, plane),
+        return orientation.Bind(resolved => Measure(resolved.Plane, placement, centered, group, (target, plane) => Bounds(doc, target, plane),
             ownOrigin && placement.Pivot.IsNone && !placement.CentersOnBounds ? resolved.Seed : None));
     }
 
-    private static Fin<(Plane Plane, Option<GumballFrame> Seed)> ObjectBasis(Option<(GumballSubject Subject, RhinoObject Object)> anchor)
+    private static Fin<(Plane Plane, Option<GumballFrame> Seed)> ObjectBasis(Option<(ObjectReference Subject, RhinoObject Object)> anchor)
         => anchor.Match<Fin<(Plane, Option<GumballFrame>)>>(Some: static held => held.Subject.Component.IsSome ? Fault.Of(RhinoReason.Unavailable, held.Subject) : (held.Object.ObjectFrame(), None),
             None: static () => (Plane.WorldXY, None));
 
     // --- [FRAMES]
-
-    public static unsafe IO<Transform> Between(GumballFrame from, GumballFrame to, GumballScaleMode mode)
-        => IO.lift(() => Native.Available ? Native.Value<Transform>(mode, transform => {
-            rhino_gumball_frame first = Lowered(from);
-            rhino_gumball_frame last = Lowered(to);
-            return HostNative.rhino_gumball_frame_xform_read(&first, &last, mode, transform);
-        }) : Fault.Of(RhinoReason.Unavailable, mode)).OnMainThread;
 
     internal static GumballFrame Raised(rhino_gumball_frame frame) => new() { Plane = frame.plane, ScaleGripDistance = frame.scale_grip_distance, ScaleMode = frame.scale_mode };
 
@@ -150,6 +113,12 @@ public static class GumballFrames {
         => new() {
             plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode,
             extend_axes = extend.Filter(static axis => axis.Single).Map(static axis => axis.Mask).IfNone(0u),
+        };
+
+    internal static rhino_object_reference Lowered(ObjectReference subject, uint document)
+        => new() {
+            component = new() { @object = new() { id = subject.ObjectId, document = document }, component = Conversions.Unset(subject.Component) },
+            runtime_serial = subject.RuntimeSerial.IfNone(0u),
         };
 
     internal static Option<Axes> Extension(rhino_gumball_frame frame) => Seq(Axes.X, Axes.Y, Axes.Z).Find(axis => axis.Mask == frame.extend_axes);
@@ -160,7 +129,7 @@ public static class GumballFrames {
         => target.Match(Some: viewport => Viewports.With(document, viewport, held => read(Some(held.Viewport))),
             None: () => IO.lift(() => Optional(document.Views.ActiveView?.ActiveViewport)).Bind(read)).OnMainThread;
 
-    internal static Fin<Seq<(GumballSubject Subject, RhinoObject Object)>> Subjects(RhinoDoc document, Seq<GumballSubject> subjects)
+    internal static Fin<Seq<(ObjectReference Subject, RhinoObject Object)>> Subjects(RhinoDoc document, Seq<ObjectReference> subjects)
         => Calls.Each(subjects, (subject, index) =>
             from found in Conversions.Required(document.Objects.FindId(subject.ObjectId), subject: (subject, index))
             from live in Fault.Unless(!found.IsDeleted && subject.RuntimeSerial.ForAll(serial => serial == found.RuntimeSerialNumber), RhinoReason.Missing, subject)
@@ -177,14 +146,17 @@ public static class GumballFrames {
     // --- [MEASUREMENT]
 
     internal static Fin<GumballFrame> Sized(GumballFrame frame, Seq<RhinoObject> objects, uint axes)
-        => Measure(frame.Plane, None, centersOnBounds: false, new GumballScale {
-            Mode = Some(frame.ScaleMode),
-            X = Conversions.Present((axes & Axes.X.Mask) is 0u, frame.ScaleGripDistance.X),
-            Y = Conversions.Present((axes & Axes.Y.Mask) is 0u, frame.ScaleGripDistance.Y),
-            Z = Conversions.Present((axes & Axes.Z.Mask) is 0u, frame.ScaleGripDistance.Z),
-        }, objects, ObjectBounds, None).Map(static placed => placed.Frame);
+        => Measure(frame.Plane, new GumballPlacement {
+            ScaleMode = frame.ScaleMode,
+            ScaleGrips = (Conversions.Present((axes & Axes.X.Mask) is 0u, frame.ScaleGripDistance.X), Conversions.Present((axes & Axes.Y.Mask) is 0u, frame.ScaleGripDistance.Y),
+                Conversions.Present((axes & Axes.Z.Mask) is 0u, frame.ScaleGripDistance.Z)),
+        }, centered: false, objects, ObjectBounds, None).Map(static placed => placed.Frame);
 
-    private static Fin<BoundingBox> Bounds(RhinoDoc doc, (GumballSubject Subject, RhinoObject Object) target, Plane basis)
+    internal static Fin<GumballRequest> Measured(Seq<GeometryBase> geometry, Plane basis, GumballPlacement placement)
+        => Measure(basis, placement, placement.CentersOnBounds, geometry, static (shape, plane) =>
+            Conversions.Present(shape.GetBoundingBox(plane)).ToFin(Fault.Of(RhinoReason.Declined, shape.ObjectType)), None);
+
+    private static Fin<BoundingBox> Bounds(RhinoDoc doc, (ObjectReference Subject, RhinoObject Object) target, Plane basis)
         => target.Subject.Component.Match(Some: component => {
             using ObjRef reference = new(doc, target.Subject.ObjectId, component);
             using GeometryBase? geometry = reference.Geometry();
@@ -196,69 +168,56 @@ public static class GumballFrames {
     private static Fin<BoundingBox> ObjectBounds(RhinoObject item, Plane basis)
         => RhinoObject.GetTightBoundingBox([item], basis, out BoundingBox box) && box.IsValid ? box : Fault.Of(RhinoReason.Declined, item.Id);
 
-    private static Fin<GumballPlacedFrame> Measure<T>(
-        Plane basis, Option<Point3d> pivot, bool centersOnBounds, GumballScale scale, Seq<T> geometry, Func<T, Plane, Fin<BoundingBox>> boundsOf, Option<GumballFrame> seed)
-        => from valid in Fault.Unless(basis.IsValid && scale.Mode.ForAll(Enum.IsDefined) && scale.Sized(Vector3d.Zero).IsValid, RhinoReason.Invalid, (basis, scale))
+    private static Fin<GumballRequest> Measure<T>(
+        Plane basis, GumballPlacement placement, bool centered, Seq<T> geometry, Func<T, Plane, Fin<BoundingBox>> boundsOf, Option<GumballFrame> seed)
+        => from valid in Fault.Unless(basis.IsValid && placement.ScaleMode.ForAll(Enum.IsDefined) && placement.Gripped(Vector3d.Zero).IsValid, RhinoReason.Invalid, (basis, placement))
            from measured in Calls.Each(geometry, (shape, _) => boundsOf(shape, basis))
            let bounds = measured.Fold(BoundingBox.Empty, BoundingBox.Union)
            let middle = bounds.IsValid ? bounds.Center : Point3d.Origin
-           let at = pivot.IfNone(() => centersOnBounds ? basis.PointAt(middle.X, middle.Y, middle.Z) : basis.Origin)
+           let at = placement.Pivot.IfNone(() => centered ? basis.PointAt(middle.X, middle.Y, middle.Z) : basis.Origin)
            from origin in Conversions.Present(at).ToFin(Fault.Of(RhinoReason.Invalid, at))
            let plane = new Plane(origin, basis.XAxis, basis.YAxis)
            let offset = origin - basis.Origin
            let local = new Vector3d(offset * basis.XAxis, offset * basis.YAxis, offset * basis.ZAxis)
            let box = Conversions.Present(bounds.IsValid, new BoundingBox(bounds.Min - local, bounds.Max - local))
-           from initialized in seed.Match(Some: Fin.Succ, None: () => box.Match(
-               Some: measuredBox => FromShape(new Box(plane, measuredBox)), None: () => FromShape(plane)))
-           select Placed(initialized, plane, box, scale);
+           from frame in seed.Match(Some: Fin.Succ, None: () => Framed(gumball => box.Match(
+               Some: measuredBox => gumball.SetFromBoundingBox(plane, measuredBox), None: () => gumball.SetFromPlane(plane)), plane))
+           select Standing(frame, plane, box, placement);
 
-    private static GumballPlacedFrame Placed(GumballFrame frame, Plane plane, Option<BoundingBox> box, GumballScale scale) {
+    private static GumballRequest Standing(GumballFrame frame, Plane plane, Option<BoundingBox> box, GumballPlacement placement) {
         frame.Plane = plane;
-        frame.ScaleGripDistance = scale.Sized(frame.ScaleGripDistance);
-        frame.ScaleMode = scale.Mode.IfNone(frame.ScaleMode);
-        return new(frame, box) { DerivedScaleAxes = Axes.XYZ.Mask & ~scale.Specified };
+        frame.ScaleGripDistance = placement.Gripped(frame.ScaleGripDistance);
+        frame.ScaleMode = placement.ScaleMode.IfNone(frame.ScaleMode);
+        return new(frame) { LocalBounds = box, MeasureScale = false, DerivedScaleAxes = Axes.XYZ.Mask & ~placement.StatedGrips };
     }
 
-    private static Option<GumballShape> ShapeOf(GeometryBase geometry)
+    private static Option<Fin<GumballFrame>> Shaped(GeometryBase geometry)
         => geometry switch {
-            Curve curve => Some<GumballShape>(curve),
-            Extrusion extrusion => Some<GumballShape>(extrusion),
-            Light light => Some<GumballShape>(light),
-            Hatch hatch => Some<GumballShape>(hatch),
+            Curve curve => Some(Framed(gumball => gumball.SetFromCurve(curve), geometry.ObjectType)),
+            Extrusion extrusion => Some(Framed(gumball => gumball.SetFromExtrusion(extrusion), geometry.ObjectType)),
+            Light light => Some(Framed(gumball => gumball.SetFromLight(light), geometry.ObjectType)),
+            Hatch hatch => Some(Framed(gumball => gumball.SetFromHatch(hatch), geometry.ObjectType)),
             _ => None,
         };
 
-    private static Fin<GumballFrame> FromShape(GumballShape shape) {
+    private static Fin<GumballFrame> Framed(Func<GumballObject, bool> set, object subject) {
         using GumballObject gumball = new();
-        return (shape switch {
-            Line line => gumball.SetFromLine(line),
-            Plane plane => gumball.SetFromPlane(plane),
-            Arc arc => gumball.SetFromArc(arc),
-            Circle circle => gumball.SetFromCircle(circle),
-            Ellipse ellipse => gumball.SetFromEllipse(ellipse),
-            Curve curve => gumball.SetFromCurve(curve),
-            Extrusion extrusion => gumball.SetFromExtrusion(extrusion),
-            Light light => gumball.SetFromLight(light),
-            Hatch hatch => gumball.SetFromHatch(hatch),
-            BoundingBox box => gumball.SetFromBoundingBox(box),
-            Box box => gumball.SetFromBoundingBox(box.Plane, new BoundingBox(box.X.Min, box.Y.Min, box.Z.Min, box.X.Max, box.Y.Max, box.Z.Max)),
-            null => false,
-        }) ? gumball.Frame : Fault.Of(RhinoReason.Declined, shape);
+        return set(gumball) ? gumball.Frame : Fault.Of(RhinoReason.Declined, subject);
     }
 
     // --- [NATIVE]
 
-    private static unsafe Fin<Seq<GumballPlacedFrame>> ReadNative(RhinoDoc doc, Option<RhinoViewport> viewport, Seq<GumballSubject> subjects,
+    private static unsafe Fin<Seq<GumballRequest>> ReadNative(RhinoDoc doc, Option<RhinoViewport> viewport, Seq<ObjectReference> subjects,
         GumballBasis basis, GumballPlacement options, bool individual)
-        => from alignment in Alignment(basis)
+        => from alignment in Alignment(basis, options.FollowsShape)
            from rows in Native.Rows<rhino_gumball_placed_frame, rhino_gumball_placed_frame>(subjects, static value => value,
                sink => Send(doc.RuntimeSerialNumber, viewport.Map(static port => port.Id), subjects, basis, alignment, options, individual, *sink), doc)
-           select rows.Map(row => new GumballPlacedFrame(Raised(row.frame), Conversions.Present(row.local_bounds)) {
-               Extend = Extension(row.frame), DerivedScaleAxes = Axes.XYZ.Mask & ~options.Scale.Specified,
+           select rows.Map(row => new GumballRequest(Raised(row.frame)) {
+               LocalBounds = Conversions.Present(row.local_bounds), Extend = Extension(row.frame), MeasureScale = false, DerivedScaleAxes = Axes.XYZ.Mask & ~options.StatedGrips,
            }).Strict();
 
-    private static Fin<rhino_gumball_basis> Alignment(GumballBasis basis) => basis switch {
-        GumballBasis.Geometry => rhino_gumball_basis.geometry,
+    private static Fin<rhino_gumball_basis> Alignment(GumballBasis basis, bool shaped) => basis switch {
+        GumballAlignment.ObjectPlane or GumballAlignment.ControlPolygon when shaped => rhino_gumball_basis.geometry,
         Plane or GumballAlignment.ObjectPlane or GumballAlignment.ControlPolygon => rhino_gumball_basis.@object,
         GumballAlignment.WorldPlane => rhino_gumball_basis.world,
         GumballAlignment.ConstructionPlane => rhino_gumball_basis.construction,
@@ -266,19 +225,19 @@ public static class GumballFrames {
         GumballAlignment or null => Fault.Of(RhinoReason.Invalid, nameof(GumballPlacement.Basis)),
     };
 
-    private static unsafe rhino_status Send(uint document, Option<Guid> viewport, Seq<GumballSubject> subjects,
+    private static unsafe rhino_status Send(uint document, Option<Guid> viewport, Seq<ObjectReference> subjects,
         GumballBasis basis, rhino_gumball_basis alignment, GumballPlacement options, bool individual, rhino_rows rows) {
         Plane plane = basis is Plane given ? given : default;
         Point3d at = Conversions.Unset(options.Pivot);
-        GumballScaleMode scaleMode = options.Scale.Mode.IfNone(GumballScaleMode.Independent);
+        GumballScaleMode scaleMode = options.ScaleMode.IfNone(GumballScaleMode.Independent);
         nuint index = (nuint)options.ReferenceIndex.IfNone(0);
-        ReadOnlySpan<rhino_object_reference> targets = subjects.Map(held => held.Lowered(document)).AsSpan();
+        ReadOnlySpan<rhino_object_reference> targets = subjects.Map(held => Lowered(held, document)).AsSpan();
         fixed (rhino_object_reference* pinned = targets) {
             rhino_gumball_placement placement = new() {
                 subjects = pinned, subject_count = (nuint)targets.Length, reference_index = options.ReferenceIndex.IsSome ? &index : null,
                 basis = alignment, plane = basis is Plane ? &plane : null, pivot = options.Pivot.IsSome ? &at : null,
                 viewport = Conversions.Unset(viewport), document = document, center_on_bounds = options.CentersOnBounds,
-                scale_mode = options.Scale.Mode.IsSome ? &scaleMode : null, scale_distance = options.Scale.Sized(Vector3d.Zero), scale_axes = options.Scale.Specified,
+                scale_mode = options.ScaleMode.IsSome ? &scaleMode : null, scale_distance = options.Gripped(Vector3d.Zero), scale_axes = options.StatedGrips,
                 individual = individual,
             };
             return HostNative.rhino_gumball_frames_read(&placement, rows);

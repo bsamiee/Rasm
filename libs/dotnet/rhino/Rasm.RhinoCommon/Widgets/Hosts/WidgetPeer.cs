@@ -439,8 +439,8 @@ internal sealed unsafe class WidgetPeer<TState>(
                       from client in screen.Project(point)
                       let at = Viewports.ToParent(screen.Port, client)
                       select Picks.Within(row.Viewport,
-                          new PickRequest(new PickRegion.At(new System.Drawing.Point(
-                              (int)double.Round(at.X, MidpointRounding.ToEven), (int)double.Round(at.Y, MidpointRounding.ToEven)))) {
+                          new PickRequest(new System.Drawing.Point(
+                              (int)double.Round(at.X, MidpointRounding.ToEven), (int)double.Round(at.Y, MidpointRounding.ToEven))) {
                               SubObjectSelectionEnabled = true,
                           }, context => Offered(doc, first, onto, context))).IfNone(() => Invoke([first]))))
                     .IfNone(() => Invoke([first]))

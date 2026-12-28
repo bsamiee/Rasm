@@ -1,11 +1,9 @@
 using CsCheck;
-using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Motion;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -64,6 +62,18 @@ public sealed class MotionTests(Fixtures fixtures) {
         RhinoHost.PointsClose(eye, location, s_close.Absolute);
         RhinoHost.PointsClose(target, aimed, s_close.Absolute);
     }
+
+    [Fact]
+    public void AnUpTurningToItsOppositeStaysUnitAndClosesTheHalfTurnEvenly()
+        => ModelGrid.Frame.Select(ModelGrid.Fraction).Sample(static (frame, share) => {
+            CameraView near = new(frame, frame.Origin - 10d * frame.ZAxis, new CameraLens.Perspective(double.Pi / 4d) { TwoPoint = true },
+                new FrustumWindow(-1d, 1d, -1d, 1d, 1d, 100d), new System.Drawing.Size(200, 200), default);
+            Vector3d shown = near.Toward(near with { Frame = new Plane(frame.Origin, -frame.XAxis, -frame.YAxis) })(share).ThrowIfFail().Frame.YAxis;
+            double traveled = double.Atan2(Vector3d.CrossProduct(frame.YAxis, shown).Length, frame.YAxis * shown);
+
+            Assert.Equal(1d, shown.Length, s_close.Angle);
+            Assert.Equal(share * double.Pi, traveled, s_close.Angle);
+        });
 
     [Fact]
     public void ParallelZoomScalesTheExtentGeometricallySoHalfwayIsTheMeanRatio() {
@@ -126,59 +136,26 @@ public sealed class MotionTests(Fixtures fixtures) {
         bool Tick(int run, double seconds) => ticks.Value[run](NodaTime.Duration.FromSeconds(seconds));
     }
 
-    [Fact(Timeout = 30_000)]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task AViewTakenMidwayStaysWithThePersonAndRejoinsTheTrackWhereItWaited() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Vector3d stride = new(8, -4, 0);
-        await RhinoHost.RunAsync(RhinoHost.Bound(
-            from staged in Staged(doc, stride, seconds: 4d)
-            let opening = staged.Camera.Frame.Origin
-            let taken = opening + new Vector3d(-3, -5, 6)
-            from motion in (staged.Move with {
-                Rejoin = Some<TimingCurve>(new TimingCurve.Eased(NodaTime.Duration.FromSeconds(1), Easing.EaseInOut)),
-                Frames = Some<Func<Func<NodaTime.Duration, bool>, IO<Unit>>>(tick => IO.lift(() => {
-                    Assert.True(Tick(0d));
-                    Assert.True(Tick(1d));
-                    staged.Viewport.SetCameraLocations(staged.Viewport.CameraTarget, taken);
-                    Assert.True(Tick(1.5d));
-                    Assert.True(Tick(1.9d));
-                    RhinoHost.PointsClose(taken, staged.Viewport.CameraLocation, s_close.Absolute);
-                    Assert.True(Tick(2.9d));
-                    RhinoHost.PointsClose(opening + 0.625d * stride, staged.Viewport.CameraLocation, s_close.Absolute);
-                    Assert.False(Tick(4.4d));
-                    RhinoHost.PointsClose(opening + stride, staged.Viewport.CameraLocation, s_close.Absolute);
-
-                    bool Tick(double seconds) => tick(NodaTime.Duration.FromSeconds(seconds));
-                })),
-            }).Drive(doc)
-            from completed in motion.Completed
-            select unit)).WaitAsync(TestContext.Current.CancellationToken);
-    }
-
     [Theory(Timeout = 30_000)]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    [InlineData(1d, new[] { 0d, 0.25d, 0.5d, 0.75d, 1d })]
-    [InlineData(-1d, new[] { 1d, 0.75d, 0.5d, 0.25d, 0d })]
-    [InlineData(2d, new[] { 0d, 0.5d, 1d })]
-    public async Task PlaybackShowsWholeFramesFromTheFirstTickInEitherDirectionAndGivesTheOpeningViewBack(double speed, double[] expected) {
+    [InlineData(4d, new[] { 5d, 6d, 7d, 11d }, new[] { 0d, 1d, 2d, 4d })]
+    [InlineData(0d, new[] { 3d }, new[] { 0d })]
+    public async Task ADelayedFirstTickStartsTheClockAndTheLastTickShowsTheEndOfTheTrack(double seconds, double[] ticks, double[] expected) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Vector3d offset = new(10, -4, 3);
         Atom<Seq<double>> shown = Atom(Seq<double>());
-        (Point3d opening, Point3d closing) = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from staged in Staged(doc, new Vector3d(10, -4, 3), seconds: 1d)
+        (CameraView opening, Point3d eye, Point3d target) = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from staged in Staged(doc, offset, seconds)
             from motion in (staged.Move with {
-                Speed = speed,
-                FrameRate = Some(4d),
-                Returns = true,
                 Shown = time => shown.SwapIO(held => held.Add(time.TotalSeconds)).Map(unit),
-                Frames = Some<Func<Func<NodaTime.Duration, bool>, IO<Unit>>>(static tick => IO.lift(() =>
-                    toSeq(new[] { 5d, 5.1d, 5.26d, 5.6d, 5.99d, 6.26d }).Iter(at => ignore(tick(NodaTime.Duration.FromSeconds(at)))))),
+                Frames = Some<Func<Func<NodaTime.Duration, bool>, IO<Unit>>>(tick => IO.lift(() => toSeq(ticks).Iter(at => ignore(tick(NodaTime.Duration.FromSeconds(at)))))),
             }).Drive(doc)
             from completed in motion.Completed
-            select (staged.Camera.Frame.Origin, staged.Viewport.CameraLocation))).WaitAsync(TestContext.Current.CancellationToken);
+            select (staged.Camera, staged.Viewport.CameraLocation, staged.Viewport.CameraTarget))).WaitAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(expected, shown.Value);
-        RhinoHost.PointsClose(opening, closing, s_close.Absolute);
+        RhinoHost.PointsClose(opening.Frame.Origin + offset, eye, s_close.Absolute);
+        RhinoHost.PointsClose(opening.Target + offset, target, s_close.Absolute);
     }
 
     // --- [TRACKS]
@@ -200,6 +177,7 @@ public sealed class MotionTests(Fixtures fixtures) {
         Seq<CameraView> frames = CameraTrack.Through(keys, NodaTime.Duration.FromSeconds(30), CameraInterpolation.Spline)
             .Bind(static track => track.Sequence(1d)).Bind(static sequence => sequence.Frames()).ThrowIfFail();
 
+        Assert.Equal(31, frames.Count);
         frames.Iter(frame => {
             RhinoHost.PointsClose(target, frame.Target, s_close.Absolute);
             Assert.InRange(Vector3d.VectorAngle(frame.Frame.ZAxis, frame.Frame.Origin - frame.Target), 0d, s_close.Angle);
@@ -209,43 +187,17 @@ public sealed class MotionTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void AWalkKeepsEyeHeightOverSlopingGroundUnderARoofWithVerticalsUpright() {
-        const double Height = 1.6d;
-        using Mesh slope = new();
-        slope.Vertices.AddVertices([new Point3d(0, 0, 0), new Point3d(20, 0, 2), new Point3d(20, 10, 2), new Point3d(0, 10, 0)]);
-        _ = slope.Faces.AddFace(0, 1, 2, 3);
-        using Brep roof = new Box(Plane.WorldXY, new Interval(8, 12), new Interval(0, 10), new Interval(6, 7)).ToBrep();
+    public void AStationPinsItsKeyToAFrameAndHoldWaitsOnTheDepartingKeyUntilThen() {
+        CameraKeyframe first = new(Keyed(Point3d.Origin, 0d)) { Departure = None };
+        CameraKeyframe second = new(Keyed(Point3d.Origin, double.Pi / 2d)) { Station = Some(0.3d) };
+        CameraKeyframe third = new(Keyed(Point3d.Origin, double.Pi));
 
-        CameraTrack walk = (from opening in Keyed(new Point3d(5, 5, 4), RhinoMath.ToRadians(200d)).Upright(Vector3d.ZAxis)
-                            from plan in CameraRail.Through([new Point3d(1, 5, 0), new Point3d(19, 5, 0)])
-                            from eye in plan.Above([slope, roof], Height, stride: 0.8d, s_close.Absolute)
-                            from track in CameraTrack.Along(opening, eye, eye.Ahead(3d), NodaTime.Duration.FromSeconds(12))
-                            select track).ThrowIfFail();
+        Seq<Point3d> eyes = CameraTrack.Through(Seq(first, second, third), NodaTime.Duration.FromSeconds(10))
+            .Bind(static track => track.Sequence(1d)).Bind(static sequence => sequence.Frames()).ThrowIfFail()
+            .Map(static frame => frame.Frame.Origin).Strict();
 
-        Gen.Double[0.05d, 0.95d].Sample(share => {
-            Plane frame = walk.At(share).ThrowIfFail().Frame;
-            RhinoHost.PointsClose(new Point3d(1d + 18d * share, 5d, (1d + 18d * share) / 10d + Height), frame.Origin, 1e-3);
-            Assert.InRange(Vector3d.VectorAngle(Vector3d.ZAxis, frame.YAxis), 0d, s_close.Angle);
-        });
-    }
-
-    [Fact]
-    public void APauseSlowsToTheMarkWaitsAndLeavesAtTheSamePace() {
-        CameraView start = Keyed(Point3d.Origin, 0d);
-        CameraTrack paused = Shifted(start, start, new Vector3d(8, 0, 0), seconds: 8d)
-            .Bind(static track => track.Paused(0.5d, NodaTime.Duration.FromSeconds(3), NodaTime.Duration.FromSeconds(2))).ThrowIfFail();
-
-        Assert.Equal(NodaTime.Duration.FromSeconds(13), paused.Length);
-        Seq((3d, 3d), (4d, 3.75d), (5d, 4d), (8d, 4d), (9d, 4.25d), (10d, 5d), (13d, 8d)).Iter(at =>
-            Assert.Equal(at.Item2, paused.At(at.Item1 / 13d).ThrowIfFail().Frame.Origin.X - start.Frame.Origin.X, s_close.Absolute));
-    }
-
-    [Fact]
-    public void AFullTurnStopsOneFrameBeforeTheViewItStartedFrom() {
-        CameraSequence turn = CameraTrack.Orbit(Keyed(Point3d.Origin, 0d), Point3d.Origin, Vector3d.ZAxis, double.Tau, NodaTime.Duration.FromSeconds(2))
-            .Bind(static track => track.Sequence(24d)).ThrowIfFail();
-
-        Assert.Equal(48, turn.Count);
-        RhinoHost.PointsClose(Keyed(Point3d.Origin, -double.Tau / 48d).Frame.Origin, turn.Frame(47).ThrowIfFail().Frame.Origin, s_close.Absolute);
+        eyes.Take(3).Iter(eye => RhinoHost.PointsClose(first.View.Frame.Origin, eye, s_close.Absolute));
+        RhinoHost.PointsClose(second.View.Frame.Origin, eyes[3], s_close.Absolute);
+        RhinoHost.PointsClose(third.View.Frame.Origin, eyes[10], s_close.Absolute);
     }
 }

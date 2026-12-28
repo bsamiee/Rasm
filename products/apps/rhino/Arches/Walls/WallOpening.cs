@@ -331,17 +331,16 @@ internal static class WallOpening {
     private const string CommandName = "ArchOpening";
 
     public static CommandDefinition Definition { get; } = new(CommandName, static run =>
-        (Pick("Wall to open", Walls, IsWall, wall => Opened(run, wall, ArchObjects.Definition.States(run.Document).Read.Map(static rows => rows.Map(static row => row.Owner.Id).Strict()))) with {
-            Options = PromptOptions.Choose([
+        Pick("Wall to open", Walls, IsWall, wall => Opened(run, wall, ArchObjects.Definition.States(run.Document).Read.Map(static rows => rows.Map(static row => row.Owner.Id).Strict())))
+            .Offering(
                 (nameof(Arch), doc => Pick("Arch to cut the wall with", ObjectType.Curve | Walls, IsArch, arch => CutWith(run, arch)).Ask(doc)),
                 (RestoreWall, doc => Pick("Arch or cut wall to restore", ObjectType.Curve | Walls,
                     static found => IsArch(found) || CutWall.Of(found).IsSome, id => run.Commit("Restore wall", Restore(doc, id))).Ask(doc)),
                 ("RemoveArch", doc => Pick("Arch to remove", ObjectType.Curve | Walls, IsArch,
                     id => run.Commit("Remove arch", Restore(doc, id, remove: true))).Ask(doc)),
                 ("Update", doc => Pick("Cut wall to update", Walls, static found => CutWall.Of(found).IsSome,
-                    id => run.Commit("Update wall", Update(doc, [id], again: true))).Ask(doc)),
-            ]),
-        }).Ask(run.Document).Flatten()) {
+                    id => run.Commit("Update wall", Update(doc, [id], again: true))).Ask(doc)))
+            .Ask(run.Document).Flatten()) {
         Presentation = new(CommandName) { Caption = "Opening", Help = "Cut or restore a wall around its arches", Icon = ArchesPlugIn.Icon("Opening") },
     };
 
@@ -354,12 +353,9 @@ internal static class WallOpening {
 
     private static Prompt<IO<T>> Pick<T>(string prompt, ObjectType types, Func<RhinoObject, bool> offered, Func<Guid, IO<T>> then)
         => Prompt.Of(prompt, new ObjectRequest(types) { Filter = Some<GetObjectGeometryFilter>((found, _, _) => offered(found)) },
-            picks => IO.pure(then(picks[0].ObjectId))) with {
-            Accepts = new() {
-                Values = [AcceptedValue.Of(new Domain<string>.Any(), entered => IO.lift(() => Conversions.Present(Guid.TryParse(entered, out Guid id), id)
-                    .ToFin(Fault.Of(RhinoReason.Unreadable, entered))).Map(then))],
-            },
-        };
+            picks => IO.pure(then(picks[0].ObjectId)))
+            .OnTyped(new Domain<string>.Any(), entered => IO.lift(() => Conversions.Present(Guid.TryParse(entered, out Guid id), id)
+                .ToFin(Fault.Of(RhinoReason.Unreadable, entered))).Map(then));
 
     public static IO<ObjectRevision> AskWall(RhinoDoc doc)
         => Pick("Wall to place the arch in", Walls, IsWall, id => Found(doc, id).Bind(wall =>

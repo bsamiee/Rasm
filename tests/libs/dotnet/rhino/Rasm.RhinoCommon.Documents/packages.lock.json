@@ -414,6 +414,7 @@
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Geometry": "[0.1.0, )",
           "Rasm.Geometry.Meshes": "[0.1.0, )",
           "Rasm.Imaging": "[0.1.0, )",
           "Rasm.Materials": "[0.1.0, )",
@@ -2162,6 +2163,7 @@
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Geometry": "[0.1.0, )",
           "Rasm.Geometry.Meshes": "[0.1.0, )",
           "Rasm.Imaging": "[0.1.0, )",
           "Rasm.Materials": "[0.1.0, )",

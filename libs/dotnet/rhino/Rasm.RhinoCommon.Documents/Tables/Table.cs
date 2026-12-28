@@ -13,7 +13,7 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public abstract class Table<T> where T : ModelComponent {
+public abstract class Table<T> where T : ModelComponent, new() {
     private sealed record Drafts(ImmutableDictionary<string, (T Row, bool Complete)> Rows, Seq<RowPlan<T, RowSpec<T>>> Steps);
 
     private readonly Lazy<Seq<(Func<T, object?> Read, Func<T, Step<T>> Take)>> _settings;
@@ -88,7 +88,7 @@ public abstract class Table<T> where T : ModelComponent {
 
     // --- [WRITES]
 
-    protected abstract T Fresh();
+    protected virtual T Fresh() => new();
 
     protected abstract T Copy(T live);
 
@@ -179,6 +179,8 @@ public abstract class Table<T> where T : ModelComponent {
 
     protected virtual Option<Func<RhinoDoc, T, bool>> Purge => None;
 
+    protected internal virtual bool Stays(RhinoDoc doc, T row) => false;
+
     protected internal virtual Func<T, bool> InUse(RhinoDoc doc) => static _ => false;
 
     protected virtual bool Delete(RhinoDoc doc, T row) => Host(doc).Delete(row);
@@ -242,6 +244,7 @@ public abstract class Table<T> where T : ModelComponent {
     // --- [PLANS]
 
     public IO<Seq<RowPlan<T, RowSpec<T>>>> Plan(RhinoDoc doc, Seq<RowSpec<T>> rows, Option<Prune> prune = default) {
+        Func<T, bool> used = prune.Map(mode => Used(doc, mode)).IfNone(static () => static _ => true);
         return (from removal in IO.lift(() => prune.Traverse(Removal).As())
                 from arranged in IO.lift(() => Arranged(rows))
                 from named in arranged.ChooseM(spec => spec.Row.Traverse(address => Find(doc, address).Map(row => (spec.Key, Row: row))).As())
@@ -266,7 +269,6 @@ public abstract class Table<T> where T : ModelComponent {
                     FrozenSet<Guid> kept = drafted.Map(static row => row.Id).ToFrozenSet();
                     Seq<RowPlan<T, RowSpec<T>>.Remove> removed = prune.ToSeq().Bind(mode => {
                         Seq<T> stale = live.Filter(row => !row.IsReference && !kept.Contains(row.Id)).Strict();
-                        Func<T, bool> used = stale.IsEmpty ? static _ => false : Used(doc, mode);
                         return ChildrenFirst(stale).Map(row => new RowPlan<T, RowSpec<T>>.Remove(row, mode) { InUse = used(row) });
                     }).Strict();
                     FrozenSet<Guid> gone = removed.Filter(static step => !step.InUse).Map(static step => step.Row.Id).ToFrozenSet();
@@ -286,7 +288,7 @@ public abstract class Table<T> where T : ModelComponent {
                     .Map(key => held.Rows[key]).Match(Some: static draft => Conversions.Present(draft.Complete, draft.Row), None: () => basis.Row)
                     .ToFin(Fault.Of(RhinoReason.Missing, spec.Key))))).ToSeq() + spec.Edits;
             return from free in IO.lift(() => Fault.Unless(
-                       given.IsNone || here.IsEmpty || prune.Exists(mode => !here.Exists(Used(doc, mode))), RhinoReason.Taken, spec.Key))
+                       given.IsNone || !here.Exists(used), RhinoReason.Taken, spec.Key))
                    from draft in live.Filter(row => EditStage.Held(row, steps)).Match(
                        Some: static row => IO.pure((Row: row, Complete: true)),
                        None: () => +(Staged(steps).Map(static row => (Row: row, Complete: true))
@@ -350,7 +352,7 @@ public abstract class Table<T> where T : ModelComponent {
             RowPlan<T, RowSpec<T>>.Remove remove => Some(remove.Row.Id),
             RowPlan<T, RowSpec<T>>.Create or RowPlan<T, RowSpec<T>>.Order => None,
         }).ToFrozenSet();
-        Lazy<Func<T, bool>> used = new(() => InUse(doc));
+        Func<T, bool> used = InUse(doc);
         (Seq<RowPlan<T, RowSpec<T>>> removals, Seq<RowPlan<T, RowSpec<T>>> writes) = plan.Partition(static step => step is RowPlan<T, RowSpec<T>>.Remove);
         return (Run(writes), Run(removals));
 
@@ -364,7 +366,7 @@ public abstract class Table<T> where T : ModelComponent {
                     select Conversions.Present(edited, ComponentIdentity.Of(live)),
                 remove: (row, prune) =>
                     from live in Find(doc, row.Id)
-                    from kept in IO.lift(() => prune != Prune.Purge && used.Value(live))
+                    from kept in IO.lift(() => prune != Prune.Purge && used(live))
                     from free in IO.lift(() => Fault.Unless(!kept || !failInUse, RhinoReason.Taken, Key(live)))
                     from removed in kept ? IO.pure(Option<ComponentIdentity>.None) : Removed(doc, live, prune).Map(static identity => Some(identity))
                     select removed,
@@ -382,8 +384,15 @@ public abstract class Table<T> where T : ModelComponent {
         => Plan(doc, rows, prune).Bind(plan => Apply(doc, plan, failInUse));
 }
 
-public abstract class CurrentTable<T> : Table<T> where T : ModelComponent {
+public abstract class CurrentTable<T> : Table<T> where T : ModelComponent, new() {
     protected abstract int CurrentIndex(RhinoDoc doc);
+
+    protected internal override bool Stays(RhinoDoc doc, T row) => row.Index == CurrentIndex(doc);
+
+    protected internal override Func<T, bool> InUse(RhinoDoc doc) {
+        Func<ModelComponent, bool> used = UnusedRows.Used(doc, ComponentRef<T>.Kind);
+        return row => Stays(doc, row) || used(row);
+    }
 
     protected abstract bool Activate(RhinoDoc doc, int index);
 

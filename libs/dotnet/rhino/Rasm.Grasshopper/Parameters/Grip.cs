@@ -18,6 +18,7 @@ using Rasm.RhinoCommon.Widgets;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
+using Rhino.Input.Custom;
 
 namespace Rasm.Grasshopper.Parameters;
 
@@ -161,7 +162,7 @@ internal sealed class GripDrag<T>(
 
     public IO<bool> Edit(RhinoDoc model, Guid viewport)
         => IO.lift(edit.Request).Bind(request => GripTool.Move(model, viewport, anchor, request,
-            edit.Preview.Map<Func<PointMove, Widget>>(draw => move => Current ? ValueAt(move.At).Match(Succ: draw, Fail: static _ => Widget.Empty) : Widget.Empty),
+            edit.Preview.Map<Func<PointPick, Widget>>(draw => pick => Current ? ValueAt(pick.Point).Match(Succ: draw, Fail: static _ => Widget.Empty) : Widget.Empty),
             at => owner.Edit(current => ReferenceEquals(current, _pressed) && Current
                 ? Proposed(current, at) : Fault.Of(RhinoReason.Declined, (owner.InstanceId, site)), new VerbNoun("Move", owner.Nomen.Name))));
 }
@@ -181,42 +182,38 @@ public static class GripTool {
     private static IO<(Guid Viewport, IGripDrag Drag)> Select(RhinoDoc model, Document document, AbstractParameter parameter)
         => from scope in IO.env
            from hovered in atomIO(Option<(Guid Viewport, uint Projection, DragHit Hit)>.None)
-           let point = new PointRequest {
-               Guide = new Guide { Permits = GuidePermits.None },
-               Handlers = [
-                   PointHandler.MouseMove(args => IO.lift(() => Hit(args.Viewport, args.WindowPoint, document, parameter, scope.Token)
-                       .Map(hit => (args.Viewport.Id, args.Viewport.ChangeCounter, hit))).Bind(hit => hovered.SwapIO(_ => hit)).Map(unit)),
-                   PointHandler.DynamicDraw(args => IO.lift(() => hovered.Value
-                       .Filter(held => held.Viewport == args.Viewport.Id && held.Projection == args.Viewport.ChangeCounter
-                           && held.Hit.Tag is IGripDrag { Current: true })
-                       .Iter(held => Draw(args.Display, held.Hit)))),
-               ],
-           }
+           let window = new PointRequest { Guide = new Guide { Permits = GuidePermits.None } }
+               .OnMouseMove((GetPointMouseEventArgs args) => IO.lift(() => Hit(args.Viewport, args.WindowPoint, document, parameter, scope.Token)
+                   .Map(hit => (args.Viewport.Id, args.Viewport.ChangeCounter, hit))).Bind(hit => hovered.SwapIO(_ => hit)).Map(unit))
+               .OnDynamicDraw(args => IO.lift(() => hovered.Value
+                   .Filter(held => held.Viewport == args.Viewport.Id && held.Projection == args.Viewport.ChangeCounter
+                       && held.Hit.Tag is IGripDrag { Current: true })
+                   .Iter(held => Draw(args.Display, held.Hit))))
+               .InWindow
            from picked in Monad.recur(unit, _ =>
                from ready in IO.lift(() => Fault.Unless(Visible(document, parameter) && Active(model), RhinoReason.Unavailable, parameter.InstanceId))
                from cleared in hovered.SwapIO(static _ => None)
-               from selected in (Prompt.Of("Choose a grip", new WindowRequest(WindowShape.Point) { Point = point }, pick => Picked(model, document, parameter, pick, scope.Token)) with { TransparentCommands = false }).Ask(model)
+               from selected in (Prompt.Of("Choose a grip", window, pick => Picked(model, document, parameter, pick.At, pick.View, scope.Token)) with { TransparentCommands = false }).Ask(model)
                select selected.Match(
                    Some: Next.Done<Unit, (Guid Viewport, IGripDrag Drag)>,
                    None: static () => Next.Loop<Unit, (Guid Viewport, IGripDrag Drag)>(unit))).As()
            select picked;
 
-    private static IO<Option<(Guid Viewport, IGripDrag Drag)>> Picked(RhinoDoc model, Document document, AbstractParameter parameter, WindowPick pick, CancellationToken token)
-        => pick.At.Match(
-            Left: client => pick.View.Match(
-                Some: view => Viewports.With(model, view.Viewport, row => IO.lift(() => Hit(row.Viewport, client, document, parameter, token)
-                    .Bind(hit => Optional(hit.Tag as IGripDrag)).Map(drag => (Viewport: row.Viewport.Id, Drag: drag)))),
-                None: static () => IO.pure(Option<(Guid Viewport, IGripDrag Drag)>.None)),
-            Right: static _ => IO.pure(Option<(Guid Viewport, IGripDrag Drag)>.None));
+    private static IO<Option<(Guid Viewport, IGripDrag Drag)>> Picked(
+        RhinoDoc model, Document document, AbstractParameter parameter, System.Drawing.Point at, Option<ViewFrame> view, CancellationToken token)
+        => view.Match(
+            Some: frame => Viewports.With(model, frame.Viewport, row => IO.lift(() => Hit(row.Viewport, at, document, parameter, token)
+                .Bind(hit => Optional(hit.Tag as IGripDrag)).Map(drag => (Viewport: row.Viewport.Id, Drag: drag)))),
+            None: static () => IO.pure(Option<(Guid Viewport, IGripDrag Drag)>.None));
 
     private static Option<DragHit> Hit(RhinoViewport viewport, System.Drawing.Point point, Document document, AbstractParameter owner, CancellationToken token)
         => viewport.GetFrustumLine(point.X, point.Y, out Line line)
             && document.Objects.ShootRay(new DragRay(viewport, line, DragPickingMode.SubObject), token, out DragHit? hit)
             && hit is { Tag: IGripDrag { Current: true } } && ReferenceEquals(hit.Object, owner) ? Some(hit) : None;
 
-    internal static IO<bool> Move(RhinoDoc model, Guid viewport, Point3d anchor, PointRequest request, Option<Func<PointMove, Widget>> preview, Func<Point3d, IO<bool>> accept) {
+    internal static IO<bool> Move(RhinoDoc model, Guid viewport, Point3d anchor, PointRequest request, Option<Func<PointPick, Widget>> preview, Func<Point3d, IO<bool>> accept) {
         PointRequest asked = request with { Base = Some(anchor) };
-        return (Prompt.Of("Move grip", preview.Map(draw => asked.Previewed(sample => sample.View.Viewport == viewport ? draw(sample) : Widget.Empty)).IfNone(asked), pick => IO.lift(() => Fault.Unless(Active(model) && pick.View.Exists(view => view.Viewport == viewport), RhinoReason.Mismatched, viewport))
+        return (Prompt.Of("Move grip", preview.Map(draw => asked.Previewed(sample => sample.View.Exists(view => view.Viewport == viewport) ? draw(sample) : Widget.Empty)).IfNone(asked), pick => IO.lift(() => Fault.Unless(Active(model) && pick.View.Exists(view => view.Viewport == viewport), RhinoReason.Mismatched, viewport))
             .Bind(_ => accept(pick.Point).OnMainThread)) with { TransparentCommands = false }).Ask(model);
     }
 

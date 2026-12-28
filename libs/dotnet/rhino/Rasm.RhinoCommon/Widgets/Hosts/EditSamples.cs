@@ -94,23 +94,19 @@ internal sealed record PartHold(WidgetPart Part, ScalarScope Scope, Point3d Anch
     internal Fin<Seq<StagedEdit>> Prepared(Point3d to)
         => Part.Input is PartInput.Hold ? Drag.Prepared(this, to) : Fault.Of(RhinoReason.Mismatched, Part.StableTarget);
 
-    internal IO<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Requested(RhinoDoc doc, PickMoment moment)
-        => Part.Input is PartInput.Hold ? Drag.Requested(this, doc, moment) : IO.fail<(PointRequest, Func<PointPick, IO<Unit>>)>(Fault.Of(RhinoReason.Missing, Value.Map(static value => value.Key)));
+    internal IO<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Requested(RhinoDoc doc, bool onMouseUp)
+        => Part.Input is PartInput.Hold ? Drag.Requested(this, doc, onMouseUp) : IO.fail<(PointRequest, Func<PointPick, IO<Unit>>)>(Fault.Of(RhinoReason.Missing, Value.Map(static value => value.Key)));
 
     internal Prompt<T> Typed<T>(Prompt<T> prompt, Func<IO<Unit>, IO<T>> accept)
-        => prompt.Accepts.Values.Exists(static taken => taken.Result is GetResult.Number) ? prompt : prompt with {
-            Accepts = prompt.Accepts with {
-                Values = prompt.Accepts.Values + Value.ToSeq().Bind(value => value.Read(new TypedNumber<T>(value,
-                    number => accept(Samples.Together(Drag.Entered(this, value, number)))))),
-            },
-        };
+        => prompt.Accepts(GetResult.Number) ? prompt : Value.Map(value => value.Read(new TypedNumber<T>(value, prompt,
+            number => accept(Samples.Together(Drag.Entered(this, value, number)))))).IfNone(prompt);
 
-    private sealed record TypedNumber<T>(Bound Value, Func<double, IO<T>> Accept) : IShapeReader<Seq<AcceptedValue<T>>> {
-        public Seq<AcceptedValue<T>> Read<TValue>() where TValue : notnull
+    private sealed record TypedNumber<T>(Bound Value, Prompt<T> Prompt, Func<double, IO<T>> Accept) : IShapeReader<Prompt<T>> {
+        public Prompt<T> Read<TValue>() where TValue : notnull
             => Value is Bound<TValue> { Settable: true } typed && typed.InBaseCoordinates() is { Domain: Domain<TValue>.Measured domain } basis
                 && BoundComponents.For(typed).ToOption().Exists(static codec => codec.Count is 1)
-                ? [AcceptedValue.Of(domain, value => IO.lift(() => typed.FromBaseCoordinates(value).Bind(number =>
-                    Domain.Number(number).ToFin(Fault.Of(RhinoReason.Unsupported, Value.Key)))).Bind(Accept), basis.Value)]
-                : [];
+                ? Prompt.OnTyped(domain, value => IO.lift(() => typed.FromBaseCoordinates(value).Bind(number =>
+                    Domain.Number(number).ToFin(Fault.Of(RhinoReason.Unsupported, Value.Key)))).Bind(Accept), basis.Value)
+                : Prompt;
     }
 }

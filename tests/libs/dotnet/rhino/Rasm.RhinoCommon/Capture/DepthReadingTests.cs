@@ -81,10 +81,11 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task ThePixelPastTheCropIsRefusedWithItsPlaceInTheList() {
+    public async Task ACroppedReadRejectsTheFirstPixelOutsideTheCropEvenInsideTheFrame() {
         System.Drawing.Point outside = new(s_crop.Right, s_crop.Top);
 
-        Fault<RhinoReason> refusal = await Expect.FailReasonAsync(Computed(reading => IO.lift(() => reading.Samples(s_crop.Location, outside))), RhinoReason.OutOfRange);
+        Fault<RhinoReason> refusal = await Expect.FailReasonAsync(
+            Computed(reading => IO.lift(() => reading.Samples(s_crop.Location, outside, System.Drawing.Point.Empty))), RhinoReason.OutOfRange);
 
         Assert.Equal(Some(1), refusal.Index);
         Assert.Equal(outside, refusal.Subject);

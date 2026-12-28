@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using Grasshopper2.Bake;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
@@ -7,9 +5,6 @@ using Grasshopper2.Parameters.Special;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents.Tables;
-using Rasm.RhinoCommon.Render.Materials;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
@@ -20,8 +15,6 @@ namespace Rasm.Grasshopper.Tests.Solutions;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class BakeTests(Fixtures fixtures) {
-    private static readonly ComponentIndex s_top = new(ComponentIndexType.BrepFace, 5);
-
     // --- [SLOTS]
 
     [Fact]
@@ -157,67 +150,7 @@ public sealed class BakeTests(Fixtures fixtures) {
             })
             select unit).Bracket().OnMainThread);
 
-    // --- [PARTS]
-
-    [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task ADeletedBrickStaysDeletedAndAMaterialNothingNamesAnyMoreReturnsWithOneUndo()
-        => RhinoHost.RunAsync(RhinoHost.Headless(static target =>
-            from process in IO.lift(Guid.NewGuid)
-            from first in Wall(process, "Clay", 0, 1, 2).Into(target)
-            from deleted in ObjectEdits.Remove(target, new ObjectTarget.Ids([first.Objects[1]]), Prune.Delete)
-            from glazed in Wall(process, "Glaze", 0, 1.5, 2).Into(target)
-            from changed in IO.lift(() => {
-                Assert.Equal((Seq(first.Objects[0], first.Objects[2]), Seq(first.Objects[1]), 0), (glazed.Objects, glazed.Deleted, glazed.Created.Count));
-                Assert.Equal(["Glaze", "Sill"], Materials(target));
-            })
-            from undone in UndoRecords.Move(target, -1)
-            from restored in IO.lift(() => Assert.Equal(["Clay", "Sill"], Materials(target)))
-            from again in Wall(process, "Clay", 0, 1, 2).Into(target)
-            from whole in (Wall(process, "Clay", 0, 1, 2) with { Edited = StashOverwriteMode.Overwrite }).Into(target)
-            from observed in IO.lift(() => {
-                Assert.Equal((Seq(first.Objects[1]), 0), (again.Deleted, again.Created.Count));
-                Assert.Equal((3, 1), (whole.Objects.Count, whole.Created.Count));
-            })
-            select unit));
-
-    [Fact]
-    public Task AFileHoldsTheBlockOfAWallWithItsPaintedFaceAndLetsGoOfWhatTheNextBakeNoLongerNames()
-        => RhinoHost.RunAsync((
-            from file in use(static () => new File3dm())
-            let process = Guid.NewGuid()
-            from first in Wall(process, "Clay", 0, 1, 2).Into(file)
-            from read in use(() => Assert.IsType<File3dm>(File3dm.FromByteArray(file.ToByteArray())))
-            from wall in IO.lift(() => Assert.Equal(["Clay", "Sill", "Stretcher Clay"], Shown(read, first.Objects[0])))
-            from next in Wall(process, "Glaze", 0, 1).Into(read)
-            from reopened in use(() => Assert.IsType<File3dm>(File3dm.FromByteArray(read.ToByteArray())))
-            from observed in IO.lift(() => {
-                Assert.Equal(["Glaze", "Sill", "Stretcher Glaze"], Shown(reopened, next.Objects[0]));
-                Assert.Equal((2, 1), (reopened.AllMaterials.Count, reopened.AllInstanceDefinitions.Count));
-                Assert.Equal(Seq(first.Objects[2]), next.Removed);
-            })
-            select unit).Bracket().OnMainThread);
-
     // --- [SETUP]
-
-    private static Bake Wall(Guid process, string body, params double[] xs) {
-        PartBlock brick = new(new("Stretcher"), [new ModelPart(Assert.IsType<Brep>(Brep.CreateFromBox(new BoundingBox(0, 0, 0, 0.215, 0.1025, 0.065)))) {
-            Faces = [(s_top, new PartMaterial("Sill", new PhysicalMaterial { Roughness = 0.2 }))],
-        }]);
-        PartMaterial worn = new(body, new PhysicalMaterial { Roughness = 0.8 });
-        return new Bake("wall", process, Points(xs)).Of<Point3d>((_, pear) => [brick.At(Transform.Translation(new Vector3d(pear.Item))) with { Material = Some(worn) }]);
-    }
-
-    private static Seq<string> Materials(RhinoDoc document) => toSeq(document.RenderMaterials.Select(static material => material.Name).Order(StringComparer.Ordinal)).Strict();
-
-    private static Seq<string> Shown(File3dm file, Guid brick) {
-        InstanceReferenceGeometry placed = Assert.IsType<InstanceReferenceGeometry>(Found(file, brick).Geometry);
-        InstanceDefinitionGeometry block = Assert.IsType<InstanceDefinitionGeometry>(file.AllInstanceDefinitions.FindId(placed.ParentIdefId));
-        File3dmObject member = Found(file, Assert.Single(block.GetObjectIds()));
-        Material body = Assert.IsType<Material>(file.AllMaterials.FindIndex(member.Attributes.MaterialIndex));
-        int channel = Assert.IsType<Brep>(member.Geometry).Faces[s_top.Index].MaterialChannelIndex;
-        return [body.Name, Assert.IsType<Material>(file.AllMaterials.FindId(body.MaterialChannelIdFromIndex(channel))).Name, block.Name];
-    }
 
     private static Tree<Point3d> Points(params double[] xs) => Garden.TreeFromList(xs.Select(static x => new Point3d(x, 0, 0)));
 

@@ -323,12 +323,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         WidgetPart part = contact.Part;
         string prompt = (part.Tooltip | part.Input.Held.Map(static bound => bound.Name)).IfNone(typeof(TState).Name);
         Point3d at = (contact.Image || contact.Surface).IfNone(contact.Anchor);
-        IO<Unit> Asked(Capture capture, Prompt<Unit> asking) => (asking with {
-            Accepts = asking.Accepts with {
-                Changed = Some(new ChangedEntry<Unit>(HostEvent.Of(_pressed).Choose(held => Conversions.Present(
-                    !held.Exists(active => ReferenceEquals(active, capture)), unit)), IO.fail<Unit>(Errors.Cancelled))),
-            },
-        }).Ask(doc);
+        IO<Unit> Asked(Capture capture, Prompt<Unit> asking) => asking.OnChange(HostEvent.Of(_pressed).Choose(held => Conversions.Present(
+            !held.Exists(active => ReferenceEquals(active, capture)), unit)), IO.fail<Unit>(Errors.Cancelled)).Ask(doc);
 
         IO<Unit> Perform(Capture capture) => (activation switch { Activation.Alternate => part.Secondary, Activation.Click => part.Click, Activation.Gesture => None }).Match(
             Some: edit => Commit(capture, () => edit.Invoke([], at, Some(contact.Site.Id))),
@@ -336,17 +332,14 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 PartInput.Press { Run: var edit } => Commit(capture, () => edit.Invoke([], at, Some(contact.Site.Id))),
                 PartInput.Choose { Of: var bound, Value: var value } => Commit(capture, () => _source.Together(IO.lift(BoundComponents.For(bound)
                     .Bind(codec => codec.Written([value], EditPhase.Commit))).Bind(static write => write))),
-                PartInput.Hold => capture.Hold.Requested(doc, PickMoment.Release).Bind(asked => Asked(capture, capture.Hold.Typed(
+                PartInput.Hold => capture.Hold.Requested(doc, onMouseUp: true).Bind(asked => Asked(capture, capture.Hold.Typed(
                     Prompt.Of(prompt, asked.Request, pick => Commit(capture, () => asked.Commit(pick))), edit => Commit(capture, () => edit)))).Bracket(),
-                PartInput.Enclose { Members: var members } => Asked(capture, Prompt.Of(prompt, new WindowRequest(WindowShape.Rectangle), IO<Unit> (WindowPick pick) =>
-                    Commit(capture, () => pick.At.Match(
-                        Left: static IO<Unit> (System.Drawing.Point _) => unitIO,
-                        Right: IO<Unit> (Rectangle area) => pick.View.Filter(view => view.ParentView == Some(contact.Site.View))
-                        .Map(_ => Viewports.With(doc, contact.Site.Id, held => _source.Together(members
-                            .Map(member => (Member: member, Client: held.Viewport.WorldToClient(member.At.Value(contact.Scope))))
-                            .Filter(row => area.Contains(System.Drawing.Point.Round(new PointF((float)row.Client.X, (float)row.Client.Y))))
-                            .IterM(row => row.Member.Flag.Write(EditPhase.Commit, value: true))))).IfNone(unitIO))))),
-                PartInput.Carry { Drop: var drop, Onto: var onto } => Asked(capture, Prompt.Of(prompt, new ObjectRequest(onto) { End = new SelectionEnd.OnEnter() }, picked =>
+                PartInput.Enclose { Members: var members } => Asked(capture, Prompt.Of(prompt, StockRequest.Window(), window =>
+                    Commit(capture, () => when(window.View.ParentView == Some(contact.Site.View), Viewports.With(doc, contact.Site.Id, held => _source.Together(members
+                        .Map(member => (Member: member, Client: held.Viewport.WorldToClient(member.At.Value(contact.Scope))))
+                        .Filter(row => window.Area.Contains(System.Drawing.Point.Round(new PointF((float)row.Client.X, (float)row.Client.Y))))
+                        .IterM(row => row.Member.Flag.Write(EditPhase.Commit, value: true))))).As()))),
+                PartInput.Carry { Drop: var drop, Onto: var onto } => Asked(capture, Prompt.Of(prompt, new ObjectRequest(onto) { Maximum = None }, picked =>
                     Commit(capture, () => picked.Head.Map(target => drop.Invoke(picked, target.SelectionPoint(), Some(contact.Site.Id))).IfNone(unitIO)))),
                 PartInput.Passive => unitIO,
             });

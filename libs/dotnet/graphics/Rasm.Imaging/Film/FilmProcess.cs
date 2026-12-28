@@ -26,6 +26,8 @@ public enum FilmRole {
     [Description("Light on the screen, before the lens softens it")] Projected,
     [Description("Finished picture")] Picture,
     [Description("Heat, gelatin and hole of film that burns, over the whole frame. That of a small picture of the frame lets any size and any part of it burn alike")] Heat,
+    [Description("Light the base of the camera film returns to its layers, over the whole frame. That of a small picture of the frame leaves a part of it to read what is near alone")] Returned,
+    [Description("The same light in the print")] PrintReturned,
 }
 
 [Description("Light a film is exposed to")]
@@ -136,35 +138,54 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
 
     private Seq<string> Drawings => Camera.Drawings + Print.Drawings;
 
+    [Description("Light the base of each film returns")]
+    private Seq<FilmRole> Halos => Process.Print.Stock.Layers.IsEmpty ? [FilmRole.Returned] : [FilmRole.Returned, FilmRole.PrintReturned];
+
     public EffectNeeds Needs => EffectNeeds.FromSettings(this) + Gauge.Needs(Clock, Sticks) + new EffectNeeds { Images = Drawings };
 
     public Option<EffectReach> Reach(EffectContext context)
-        => from reads in context.Reads.Filter(_ => Marked.Layers.IsEmpty && Burns(Seen(context)).Bind(static burn => burn.Behind).IsNone)
-           from places in new Coverage(Dodging.Bind(static part => part.Where.Layers)).Reach(context)
+        => from reads in context.Reads.Filter(_ => Burns(Seen(context)).Bind(static burn => burn.Behind).IsNone)
+           from places in new Coverage(Marked.Layers + Dodging.Bind(static part => part.Where.Layers)).Reach(context)
            from passes in (from scene in Gauge.Scene(new Picture.Frame(), context, Clock, Sticks)
-                           from film in Film(context, scene.Context.Number, [], None)
-                           from reach in reads(film)
+                           from film in Film(context, scene.Context.Number, [])
+                           from reach in reads(film with { Held = [.. film.Held, .. Halos.Map(static role => (role, (Picture)new Picture.Frame()))] })
                            select reach).ToOption()
            select passes + places;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from loaded in Process.Loaded
            from scene in Gauge.Scene(input, context, Clock, Sticks)
-           from guide in Marked.Plane(scene.Input, scene.Context)
-           from dodging in Dodging.Traverse(part => part.Stops(scene.Input, scene.Context)).As()
-           from film in Film(context, scene.Context.Number, Drawings, guide)
-           let light = scene.Context.Decoded(scene.Input)
-           let printed = film with { Dodging = Some(dodging).Filter(static parts => !parts.IsEmpty).Map(Picture (parts) => parts.Reduce(static (held, part) => held + part).Measured(context.Extent)) }
+           from film in Film(context, scene.Context.Number, Drawings)
+           from taken in Exposed(scene, film)
+           from halos in context.Window.Traverse(_ => Halo(scene, film)).As()
+           let light = taken.Light
+           let printed = taken.Film with { Held = [.. film.Held, .. halos.IfNone([])] }
            from passed in Burns(film.Run.Time).Filter(static burn => burn.Behind.IsSome)
                .Traverse(burn => burn.Laid(new Picture.Filtered(light, printed with { Wanted = FilmRole.Transmitted }), context)).As()
-           select Some<EffectResult>(context.Encoded(new Picture.Filtered(light, printed with { Held = [.. film.Held, .. passed.ToSeq().Map(static held => (FilmRole.Transmitted, held))] })));
+           select Some<EffectResult>(context.Encoded(new Picture.Filtered(light, printed with { Held = [.. printed.Held, .. passed.ToSeq().Map(static held => (FilmRole.Transmitted, held))] })));
 
     public EffectContext After(float mix, EffectContext context) => context with { DisplayReferred = true };
 
+    [Description("Light of a scene, and the film it falls on with its marks and its dodged places")]
+    private Fin<(Picture Light, ImageFilter.Photographed Film)> Exposed((Picture Input, EffectContext Context) scene, ImageFilter.Photographed film)
+        => from guide in Marked.Plane(scene.Input, scene.Context)
+           from dodging in Dodging.Traverse(part => part.Stops(scene.Input, scene.Context)).As()
+           select (scene.Context.Decoded(scene.Input), film with {
+               Run = film.Run with { Guide = guide },
+               Dodging = Some(dodging).Filter(static parts => !parts.IsEmpty).Map(Picture (parts) => parts.Reduce(static (held, part) => held + part).Measured(scene.Context.Extent)),
+           });
+
+    [Description("Light the base of each film returns, from a small picture of the whole frame")]
+    private Fin<HashMap<FilmRole, Picture>> Halo((Picture Input, EffectContext Context) scene, ImageFilter.Photographed film)
+        => from whole in scene.Context.Entire(scene.Input)
+           from small in Exposed((whole.Input, whole.Context), film with { Run = film.Run with { Extent = whole.Context.Extent, Origin = System.Drawing.Point.Empty } })
+           select Halos.Fold(HashMap<FilmRole, Picture>(), (held, role) =>
+               held.Add(role, new Picture.Filtered(small.Light, small.Film with { Wanted = role, Held = [.. film.Held, .. held] })));
+
     private Option<FilmBurn> Burns(NodaTime.Duration time) => Burn.Filter(burn => burn.Stop.Stood(time) > NodaTime.Duration.Zero);
 
-    private Fin<ImageFilter.Photographed> Film(EffectContext context, int standing, Seq<string> drawings, Option<Picture> guide)
-        => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), drawings, guide)
+    private Fin<ImageFilter.Photographed> Film(EffectContext context, int standing, Seq<string> drawings)
+        => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), drawings, None)
            from heat in Burns(run.Time).Traverse(_ => FilmBurn.Heat(context, standing, run, small => new ImageFilter.Photographed(this, small, context.Working) { Wanted = FilmRole.Heat })).As()
            select new ImageFilter.Photographed(this, run, context.Working) { Held = [.. heat.Flatten().ToSeq().Map(static held => (FilmRole.Heat, held))] };
 

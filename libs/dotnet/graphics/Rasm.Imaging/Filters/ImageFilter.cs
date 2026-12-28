@@ -101,6 +101,23 @@ public closed record ImageFilter {
         [Description("Most pixels from the middle of a blur to its rim")] public float Detail { get; init; } = 8f;
         [Description("The same for a light so bright that its blur shows by itself")] public float HighlightDetail { get; init; } = 32f;
         public WrapMode Border { get; init; } = WrapMode.Clamp;
+        [Description("Size of the whole picture and the first pixel of this part in it. The radius and the view of the lens are those of the whole")]
+        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Light that spreads wide on either side of the focus and the blur of it, as this filter gives them of the whole picture. A part then reads what is near to it alone")]
+        public HashMap<(bool Front, bool Radius), Picture> Far { get; init; }
+        [Description("Times the whole picture was halved to that light")] public int Halvings { get; init; }
+        [Description("Gives one of those pictures in place of the blurred one")] public Option<(bool Front, bool Radius)> Gives { get; init; }
+
+        [Description("Every picture of far light it reads")]
+        internal Seq<(bool Front, bool Radius)> Spreading {
+            get {
+                bool stated = Depth.IsSome || Radii.IsSome;
+                bool before = stated ? Radii.IsSome || Strength.X > 0f : Radius < 0d;
+                bool behind = stated || Share.IsSome || !before;
+                return Seq((Front: true, Blurs: before), (Front: false, Blurs: behind)).Filter(static side => side.Blurs)
+                    .Bind(static side => Seq((side.Front, Radius: false), (side.Front, Radius: true))).Strict();
+            }
+        }
     }
     [Description("Light smeared along a path through each place, in pixels from its middle to its end: one way everywhere, away from a center, around it, or along a picture of motion")]
     public sealed record Smeared(Vector2 Travel, Gamut Working) : ImageFilter {
@@ -143,6 +160,9 @@ public closed record ImageFilter {
         public Option<Picture> Infrared { get; init; }
         [Description("Part of the light a flickering lamp gives")]
         public Option<Picture> Lamp { get; init; }
+        [Description("Mean light of each column of the whole picture, which a smear lays over it, as this filter gives it of a small copy")]
+        public Option<Picture> Columns { get; init; }
+        [Description("Gives those means in place of the picture")] public bool Smears { get; init; }
     }
     public sealed record LocalTone(
         [property: Description("Gains on detail by its width as a share of the short side, narrowest first. A width between two takes a gain between theirs, one past the ends the nearest")]

@@ -21,11 +21,6 @@ public sealed class RemoteCatalog {
             => command switch {
                 Command.SelectRows select => Lift((
                         FilterExpression.Bind<T>(select.Where),
-                        select.Order.Traverse(Order).As())
-                    .Apply((bound, ordered) => Encoded(Tables.Select(new RowQuery<T>(bound, ordered, Limit: select.Limit))))
-                    .As()),
-                Command.SelectRowsSeek select => Lift((
-                        FilterExpression.Bind<T>(select.Where),
                         select.Order.Traverse(static item => ColumnRef<T>.Named(item.Column).Map(column => new RowSort<T>(column, item.Order, item.Nulls))).As(),
                         select.After.Traverse(static cursor => cursor
                             .Traverse(static item => ColumnRef<T>.Named(item.Column).Map(column => (Column: column, item.Value)))
@@ -43,15 +38,13 @@ public sealed class RemoteCatalog {
                     .Map(decoded => Events.Append(append.Stream, decoded, append.When, append.Tags).Map<Reply>(static receipt => new Reply.Receipt(receipt)))),
                 Command.ReadEvents read => Events.Read<T>(read.Stream, read.Tags, read.FromSequence, read.Limit)
                     .MapFin(events => events.Traverse(recorded => Reply.Convert(recorded, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Events(encoded))),
-                Command.QueryIndex query => Lift(FilterExpression.Bind<T>(query.Filter).Map(bound => SearchIndex.Query(query.Mode, query.Limit, bound)
+                Command.QueryIndex query => Lift(FilterExpression.Bind<T>(query.Filter).Map(bound => SearchIndex.Query(query.Request, query.Limit, bound)
                     .MapFin(hits => hits.Traverse(hit => Reply.Convert(hit, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Hits(encoded))))),
                 Command.RebuildIndex => SearchIndex.Rebuild<T>().Map<Reply>(static _ => new Reply.Void()),
                 _ => Lift(Fault.Of(StorageReason.Unsupported, command.GetType())),
             };
 
         private Operation<Reply> Encoded(Operation<Seq<T>> rows) => rows.MapFin(items => items.Traverse(Codec.Encode).As().Map<Reply>(static payloads => new Reply.Encoded(payloads)));
-
-        private static Fin<RowSort<T>> Order((string Column, SortOrder Order) item) => ColumnRef<T>.Named(item.Column).Map(column => new RowSort<T>(column, item.Order, NullOrder.ProviderDefault));
 
         private static Fin<FieldUpdate<T>> Field((string Column, Option<FilterValue> Value) item) => ColumnRef<T>.Named(item.Column).Map(column => new FieldUpdate<T>(column, item.Value));
 
@@ -62,7 +55,7 @@ public sealed class RemoteCatalog {
         | StoreCapabilities.Batch | StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values | StoreCapabilities.Rows
         | StoreCapabilities.MutateRows | StoreCapabilities.Maintain | StoreCapabilities.Events | StoreCapabilities.Queues | StoreCapabilities.Blobs
         | StoreCapabilities.PresignBlob | StoreCapabilities.Stages | StoreCapabilities.Search | StoreCapabilities.Cache | StoreCapabilities.Watch
-        | StoreCapabilities.Follow | StoreCapabilities.Publish | StoreCapabilities.BatchMatching | StoreCapabilities.ReadyWatch;
+        | StoreCapabilities.Follow | StoreCapabilities.Publish | StoreCapabilities.BatchMatching | StoreCapabilities.DocumentBatchMatching;
 
     private readonly HashMap<string, Entry> _entries;
     private readonly RemoteLimits _limits;
@@ -84,12 +77,12 @@ public sealed class RemoteCatalog {
     public IO<Unit> Handle(Store target, PipeReader input, PipeWriter output)
         => Frame.Read(input, _limits)
             .Bind(frame => {
-                RemoteLimits receiving = (frame switch {
+                RemoteLimits receiving = frame switch {
                     Frame.Hello hello => hello.Receiving,
                     Frame.Run run => run.Receiving,
                     Frame.Open open => open.Receiving,
-                    Frame.Welcome or Frame.Ran or Frame.Chunk or Frame.Noticed or Frame.Closed or Frame.UploadCommitted => null,
-                }) ?? RemoteLimits.Default;
+                    Frame.Welcome or Frame.Ran or Frame.Chunk or Frame.Noticed or Frame.Closed or Frame.UploadCommitted => RemoteLimits.Default,
+                };
                 return IO.lift(receiving.Validated()).Map(peer => (Frame: frame, Sending: _limits.SendingTo(peer)));
             })
             .Map(exchange => Dispatch(target, input, output, exchange.Frame, exchange.Sending)
@@ -103,13 +96,8 @@ public sealed class RemoteCatalog {
             ? unitIO
             : Frame.Ended(input))
             .Bind(_ => frame switch {
-                Frame.Hello { Version: Frame.Protocol, Features: var requested } => new Frame.Welcome(
-                    target.Interpreter.Capabilities & Forwarded,
-                    toSeq(_entries.Keys).Strict(),
-                    requested & (target.Interpreter.AcceptsDocumentBatchMatching
-                        ? Frame.SupportedFeatures
-                        : Frame.SupportedFeatures & ~WireFeatures.DocumentBatchMatching),
-                    _limits).Written(output, sending),
+                Frame.Hello { Version: Frame.Protocol } => new Frame.Welcome(target.Interpreter.Capabilities & Forwarded, toSeq(_entries.Keys).Strict(), _limits)
+                    .Written(output, sending),
                 Frame.Run run => IO.lift(run.Validated(_limits))
                     .Bind(commands => target.Run(run.Scope.Fold(commands.Traverse(Planned).As(), static (operations, scope) => operations.In(scope))))
                     .Bind(values => new Frame.Ran(values).Written(output, sending)),
@@ -117,20 +105,16 @@ public sealed class RemoteCatalog {
                         read.Key, (meta, content) => Ack(new Reply.Blobs([meta])).Streamed(output, sending,
                             () => Frame.Pump(content, output, sending).Map(static pumped => pumped.Open)), read.Read, read.Revision))
                     .Bind(found => found.Match(Some: IO.pure, None: () => Ack(new Reply.Blobs([])).Written(output, sending))),
-                Frame.Open { Stream: StreamRequest.WriteBlob { RequireTerminator: false } write } => IO.fail<bool>(
-                    Fault.Of(StorageReason.Unsupported, (Stream: nameof(StreamRequest.WriteBlob), Feature: nameof(WireFeatures.UploadTerminator), write.Target))),
-                Frame.Open { Stream: StreamRequest.WriteBlob { RequireTerminator: true } write } => target.Run(Blob.Write(
+                Frame.Open { Stream: StreamRequest.WriteBlob write } => target.Run(Blob.Write(
                         write.Target,
                         new BlobSource.Writer(destination => Frame.ReceiveUpload(input, destination, _limits)),
                         Some(write.Headers), write.When))
                     .Bind(outcome => Ack(new Reply.File(outcome)).Written(output, sending)),
                 Frame.Open { Stream: StreamRequest.ScanBlobs scan } => Ack(new Reply.Void()).Streamed(output, sending,
                     () => target.Run(Blob.Scan(scan.Page, blob => Ack(new Reply.Blobs([blob])).Written(output, sending))).Map(static _ => true)),
-                Frame.Open { Stream: StreamRequest.Watch watch } => target.Run(ChangeNotice.Watch(watch.Channel, watch.Prefix))
-                    .Bind(source => Notices(source, output, sending)),
                 Frame.Open { Stream: StreamRequest.Follow follow } => target.Run(ChangeNotice.Follow(follow.Subscriber, follow.Channels))
                     .Bind(source => Notices(source, output, sending)),
-                Frame.Open { Stream: StreamRequest.Subscribe watch } => target.Run(ChangeNotice.Subscribe(watch.Channel, watch.Prefix))
+                Frame.Open { Stream: StreamRequest.Watch watch } => target.Run(ChangeNotice.Subscribe(watch.Channel, watch.Prefix))
                     .Using(subscription => Notices(subscription.Notices, output, sending)),
                 Frame.Hello or Frame.Welcome or Frame.Ran or Frame.Chunk or Frame.Noticed or Frame.Closed or Frame.UploadCommitted
                     => IO.fail<bool>(Fault.Of(StorageReason.Unsupported, frame.GetType())),
@@ -188,38 +172,10 @@ public sealed class RemoteCatalog {
             Command.DeleteBlob delete => Blob.Delete(delete.Key, delete.When).Map<Reply>(static deleted => new Reply.Flag(deleted)),
             Command.ListBlobs list => Blob.List(Some(list.Page)).Map<Reply>(static blobs => new Reply.Blobs(blobs)),
             Command.PresignBlob presign => Blob.Presign(presign.Key, presign.Method, presign.Expiry).Map<Reply>(static link => new Reply.Link(link)),
-            Command.PrepareStage prepare => StagedSet.Prepare(prepare.StageId, prepare.Prefix, prepare.Entries)
-                .Map<Reply>(static manifest => new Reply.Manifests([manifest])),
-            Command.SealStage seal => Operation.Write(Replay.Idempotent, target => target.SealStage(seal.StageId, seal.Prefix, seal.Digest))
-                .Map<Reply>(static manifest => new Reply.Manifests([manifest])),
-            Command.CommitStage commit => Operation.Write(Replay.Idempotent, target => target.CommitStage(commit.StageId, commit.Prefix, commit.When))
-                .Map<Reply>(static manifest => new Reply.Manifests([Legacy(manifest)])),
-            Command.PreparePublication prepare => StagedSet.Prepare(prepare.StageId, prepare.Prefix, prepare.Entries, Some(prepare.Pointer))
-                .Map<Reply>(static manifest => new Reply.Manifests([manifest])),
-            Command.CommitPublication commit => Operation.Write(Replay.Idempotent, target => target.CommitStage(commit.StageId, commit.Prefix, commit.When))
-                .Map<Reply>(static manifest => new Reply.Manifests([manifest])),
-            Command.LookupStage lookup => StagedSet.Lookup(lookup.StageId, lookup.Prefix).Map<Reply>(static found => new Reply.Manifests(found.ToSeq())),
-            Command.DiscardStage discard => Operation.Write(Replay.Idempotent, target => target.DiscardStage(discard.StageId, discard.Prefix))
-                .Map<Reply>(static _ => new Reply.Void()),
-            Command.RecoverStages recover => StagedSet.Recover(recover.Prefix, recover.StaleAfter, recover.When, recover.Stage)
-                .Map<Reply>(static manifests => new Reply.Manifests(manifests.Map(Legacy))),
-            Command.RecoverPublications recover => StagedSet.Recover(recover.Prefix, recover.StaleAfter, recover.When, recover.Stage)
-                .Map<Reply>(static manifests => new Reply.Manifests(manifests)),
-            Command.EvictKey evict => Cache.Evict(evict.Region, evict.Key).Map<Reply>(static _ => new Reply.Void()),
-            Command.RemoveCacheKey remove => !Enum.IsDefined(remove.Mode)
-                ? Lift(Fault.Of(StorageReason.Invalid, (Command: typeof(Command.RemoveCacheKey), remove.Region, remove.Key, remove.Mode)))
-                : remove.Mode switch {
-                    CacheRemoval.Evict => Cache.Evict(remove.Region, remove.Key).Map<Reply>(static _ => new Reply.Void()),
-                    CacheRemoval.Expire => Cache.Expire(remove.Region, remove.Key).Map<Reply>(static _ => new Reply.Void()),
-                    CacheRemoval.Remove => Cache.Remove(remove.Region, remove.Key).Map<Reply>(static _ => new Reply.Void()),
-                },
-            Command.EvictTag evict => Cache.EvictTag(evict.Region, evict.Tag).Map<Reply>(static _ => new Reply.Void()),
+            Command.Stage stage => stage.Request.Every.Map<Reply>(static sets => new Reply.Stages(sets)),
+            Command.RemoveCache remove => Lift(Fault.Unless(Enum.IsDefined(remove.Mode), StorageReason.Invalid, (remove.Region, remove.Key, remove.Mode))
+                .Map(_ => Cache.Remove(remove.Region, remove.Key, remove.Mode).Map<Reply>(static _ => new Reply.Void()))),
             Command.EvictTags evict => Cache.EvictTags(evict.Region, evict.Tags).Map<Reply>(static _ => new Reply.Void()),
             Command.Publish publish => ChangeNotice.Publish(publish.Channel, publish.Message).Map<Reply>(static count => new Reply.Count(count)),
         };
-
-    private static StageManifest Legacy(StageManifest manifest)
-        => manifest.State is StageState.Published published
-            ? manifest with { State = new StageState.Committed(published.Receipts) { Condition = published.Condition }, Pointer = None }
-            : manifest;
 }

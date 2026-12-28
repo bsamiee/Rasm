@@ -160,7 +160,7 @@ public sealed class ValkeyTests(DurableValkey durable, EvictingValkey evicting) 
             release.SetResult(unit);
             int[] results = await Task.WhenAll(loading, waiting);
             Assert.Equal([1, 1], results);
-            _ = await second.Run(Cache.EvictTag("parts", "estimate").In(new Scope.Batch())).RunAsync(token);
+            _ = await second.Run(Cache.EvictTags("parts", "estimate").In(new Scope.Batch())).RunAsync(token);
         }
 
         await using Store reopened = await address.Open(s_now).RunAsync(token);
@@ -191,7 +191,7 @@ public sealed class ValkeyTests(DurableValkey durable, EvictingValkey evicting) 
         await using (Store neighbor = await other.Open(s_now).RunAsync(token)) {
             _ = await first.Run(read).RunAsync(token);
             _ = await neighbor.Run(read).RunAsync(token);
-            _ = await first.Run(Cache.EvictTag("part:one", "default")).RunAsync(token);
+            _ = await first.Run(Cache.EvictTags("part:one", "default")).RunAsync(token);
         }
 
         await using Store reopened = await address.Open(s_now).RunAsync(token);

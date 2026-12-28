@@ -96,8 +96,7 @@ internal static class LightingSetups {
            select place;
 
     private static IO<int> Counted(RhinoDoc doc, string prompt, int most, int usual)
-        => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new ValueRequest<int>(new Domain<int>.Measured(Scale.Count.Within(0d, most))) { Default = Some(usual) })
-            .Ask(doc).Map(static entered => entered.Value);
+        => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new ValueRequest<int>(new Domain<int>.Measured(Scale.Count.Within(0d, most))) { Default = Some(usual) }).Ask(doc);
 
     private static IO<FilePath> Setup(RhinoDoc doc, FileChoice choice, string prompt) => GradeCommands.Filed(doc, choice, prompt, prompt, CodecKind.Json.Key);
 

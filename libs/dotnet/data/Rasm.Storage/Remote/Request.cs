@@ -1,7 +1,6 @@
 using System.Globalization;
 using Nerdbank.MessagePack;
 using Rasm.Storage.Caching;
-using Rasm.Storage.Digests;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
@@ -31,13 +30,11 @@ internal interface IRegisteredCommand {
 internal closed record StreamRequest {
     internal sealed record ReadBlob(string Key, BlobRead Read, Option<Revision> Revision = default) : StreamRequest;
 
-    internal sealed record WriteBlob(BlobTarget Target, BlobHeaders Headers, Option<Precondition> When, bool RequireTerminator = false) : StreamRequest;
+    internal sealed record WriteBlob(BlobTarget Target, BlobHeaders Headers, Option<Precondition> When) : StreamRequest;
 
     internal sealed record Watch(string Channel, Option<string> Prefix) : StreamRequest;
 
     internal sealed record Follow(string Subscriber, Seq<string> Channels) : StreamRequest;
-
-    internal sealed record Subscribe(string Channel, Option<string> Prefix) : StreamRequest;
 
     internal sealed record ScanBlobs(Page Page) : StreamRequest;
 }
@@ -60,7 +57,12 @@ internal closed record Command {
 
     internal sealed record ScanValues(string Keyspace, Page Page) : Command, ICommand<Reply.Strings>;
 
-    internal sealed record SelectRows(string Type, Option<FilterExpression> Where, Seq<(string Column, SortOrder Order)> Order, Option<int> Limit) : Command, ICommand<Reply.Encoded>, IRegisteredCommand;
+    internal sealed record SelectRows(
+        string Type,
+        Option<FilterExpression> Where,
+        Seq<(string Column, SortOrder Order, NullOrder Nulls)> Order,
+        Option<Seq<(string Column, Option<FilterValue> Value)>> After,
+        Option<int> Limit) : Command, ICommand<Reply.Encoded>, IRegisteredCommand;
 
     internal sealed record WriteRows(string Type, WriteMode Mode, Seq<EncodedBytes> Rows) : Command, ICommand<Reply.Count>, IRegisteredCommand;
 
@@ -101,80 +103,49 @@ internal closed record Command {
 
     internal sealed record PresignBlob(string Key, PresignMethod Method, NodaTime.Duration Expiry) : Command, ICommand<Reply.Link>;
 
-    internal sealed record PrepareStage(Guid StageId, string Prefix, Seq<(string RelativeName, string DestinationKey)> Entries) : Command, ICommand<Reply.Manifests>;
+    internal sealed record Stage(StageRequest Request) : Command, ICommand<Reply.Stages>;
 
-    internal sealed record SealStage(Guid StageId, string Prefix, DigestKind Digest) : Command, ICommand<Reply.Manifests>;
-
-    internal sealed record CommitStage(Guid StageId, string Prefix, Option<Precondition> When) : Command, ICommand<Reply.Manifests>;
-
-    internal sealed record DiscardStage(Guid StageId, string Prefix) : Command, ICommand<Reply.Void>;
-
-    internal sealed record RecoverStages(string Prefix, NodaTime.Duration StaleAfter, Option<Precondition> When, Option<Guid> Stage) : Command, ICommand<Reply.Manifests>;
-
-    internal sealed record QueryIndex(string Type, SearchMode Mode, Option<FilterExpression> Filter, int Limit) : Command, ICommand<Reply.Hits>, IRegisteredCommand;
+    internal sealed record QueryIndex(string Type, SearchRequest Request, Option<FilterExpression> Filter, int Limit) : Command, ICommand<Reply.Hits>, IRegisteredCommand;
 
     internal sealed record RebuildIndex(string Type) : Command, ICommand<Reply.Void>, IRegisteredCommand;
-
-    internal sealed record EvictKey(string Region, string Key) : Command, ICommand<Reply.Void>;
-
-    internal sealed record EvictTag(string Region, string Tag) : Command, ICommand<Reply.Void>;
 
     internal sealed record Publish(string Channel, string Message) : Command, ICommand<Reply.Count>;
 
     internal sealed record ListDocumentValues(string Collection, Page Page) : Command, ICommand<Reply.DocumentValues>;
 
-    internal sealed record SelectRowsSeek(
-        string Type,
-        Option<FilterExpression> Where,
-        Seq<(string Column, SortOrder Order, NullOrder Nulls)> Order,
-        Option<Seq<(string Column, Option<FilterValue> Value)>> After,
-        Option<int> Limit) : Command, ICommand<Reply.Encoded>, IRegisteredCommand;
-
     internal sealed record CountRows(string Type, Option<FilterExpression> Where) : Command, ICommand<Reply.Count>, IRegisteredCommand;
 
     internal sealed record ExistsRows(string Type, Option<FilterExpression> Where) : Command, ICommand<Reply.Flag>, IRegisteredCommand;
 
-    internal sealed record RemoveCacheKey(string Region, string Key, CacheRemoval Mode) : Command, ICommand<Reply.Void>;
+    internal sealed record RemoveCache(string Region, string Key, CacheRemoval Mode) : Command, ICommand<Reply.Void>;
 
     internal sealed record EvictTags(string Region, Seq<string> Tags) : Command, ICommand<Reply.Void>;
 
-    internal sealed record PreparePublication(Guid StageId, string Prefix, Seq<(string RelativeName, string DestinationKey)> Entries, StagePointer Pointer) : Command, ICommand<Reply.Manifests>;
-
-    internal sealed record CommitPublication(Guid StageId, string Prefix, Option<Precondition> When) : Command, ICommand<Reply.Manifests>;
-
-    internal sealed record RecoverPublications(string Prefix, NodaTime.Duration StaleAfter, Option<Precondition> When, Option<Guid> Stage) : Command, ICommand<Reply.Manifests>;
-
-    internal sealed record LookupStage(Guid StageId, string Prefix) : Command, ICommand<Reply.Manifests>;
-
-    internal (StoreCapabilities Capability, WireFeatures Feature, Option<FilterExpression> Filter) Requirements => this switch {
-        GetDocument or PutDocument or ListDocuments => (StoreCapabilities.Documents, WireFeatures.None, None),
-        ListDocumentValues => (StoreCapabilities.Documents, WireFeatures.ListDocumentValues, None),
-        DeleteDocument => (StoreCapabilities.DeleteDocument, WireFeatures.None, None),
-        GetValue or SetValue or RemoveValue or ScanValues => (StoreCapabilities.Values, WireFeatures.None, None),
-        SelectRows { Where: var where } => (StoreCapabilities.Rows, WireFeatures.None, where),
-        SelectRowsSeek { Where: var where } => (StoreCapabilities.Rows, WireFeatures.RecordQueries, where),
-        CountRows { Where: var where } => (StoreCapabilities.Rows, WireFeatures.RecordQueries, where),
-        ExistsRows { Where: var where } => (StoreCapabilities.Rows, WireFeatures.RecordQueries, where),
-        WriteRows or Reconcile => (StoreCapabilities.Rows, WireFeatures.None, None),
-        UpdateRows { Where: var where } => (StoreCapabilities.MutateRows, WireFeatures.None, Some(where)),
-        DeleteRows { Where: var where } => (StoreCapabilities.MutateRows, WireFeatures.None, Some(where)),
-        Maintain => (StoreCapabilities.Maintain, WireFeatures.None, None),
-        AppendEvents or ReadEvents => (StoreCapabilities.Events, WireFeatures.None, None),
-        Enqueue or Lease or ApplyLease or Release or Inspect or InspectSummary => (StoreCapabilities.Queues, WireFeatures.None, None),
-        HeadBlob or WriteBlob or CopyBlob or DeleteBlob or ListBlobs => (StoreCapabilities.Blobs, WireFeatures.None, None),
-        PresignBlob => (StoreCapabilities.PresignBlob, WireFeatures.None, None),
-        PreparePublication or LookupStage or CommitPublication or RecoverPublications => (StoreCapabilities.Stages, WireFeatures.StagePublication, None),
-        PrepareStage or SealStage or CommitStage or DiscardStage or RecoverStages => (StoreCapabilities.Stages, WireFeatures.None, None),
-        QueryIndex { Filter: var where } => (StoreCapabilities.Search, WireFeatures.None, where),
-        RebuildIndex => (StoreCapabilities.Search, WireFeatures.None, None),
-        RemoveCacheKey or EvictTags => (StoreCapabilities.Cache, WireFeatures.CacheControl, None),
-        EvictKey or EvictTag => (StoreCapabilities.Cache, WireFeatures.None, None),
-        Publish => (StoreCapabilities.Publish, WireFeatures.None, None),
+    internal (StoreCapabilities Capability, Option<FilterExpression> Filter) Requirements => this switch {
+        GetDocument or PutDocument or ListDocuments or ListDocumentValues => (StoreCapabilities.Documents, None),
+        DeleteDocument => (StoreCapabilities.DeleteDocument, None),
+        GetValue or SetValue or RemoveValue or ScanValues => (StoreCapabilities.Values, None),
+        SelectRows { Where: var where } => (StoreCapabilities.Rows, where),
+        CountRows { Where: var where } => (StoreCapabilities.Rows, where),
+        ExistsRows { Where: var where } => (StoreCapabilities.Rows, where),
+        WriteRows or Reconcile => (StoreCapabilities.Rows, None),
+        UpdateRows { Where: var where } => (StoreCapabilities.MutateRows, Some(where)),
+        DeleteRows { Where: var where } => (StoreCapabilities.MutateRows, Some(where)),
+        Maintain => (StoreCapabilities.Maintain, None),
+        AppendEvents or ReadEvents => (StoreCapabilities.Events, None),
+        Enqueue or Lease or ApplyLease or Release or Inspect or InspectSummary => (StoreCapabilities.Queues, None),
+        HeadBlob or WriteBlob or CopyBlob or DeleteBlob or ListBlobs => (StoreCapabilities.Blobs, None),
+        PresignBlob => (StoreCapabilities.PresignBlob, None),
+        Stage => (StoreCapabilities.Stages, None),
+        QueryIndex { Filter: var where } => (StoreCapabilities.Search, where),
+        RebuildIndex => (StoreCapabilities.Search, None),
+        RemoveCache or EvictTags => (StoreCapabilities.Cache, None),
+        Publish => (StoreCapabilities.Publish, None),
     };
 
     internal bool Writes => this is not (GetDocument or ListDocuments or ListDocumentValues or GetValue or ScanValues
-        or SelectRows or SelectRowsSeek or CountRows or ExistsRows or ReadEvents or Inspect or InspectSummary or HeadBlob or ListBlobs
-        or PresignBlob or LookupStage or QueryIndex or Reconcile { Mode: SchemaMode.PlanOnly } or Maintain { Mode: MaintenanceMode.Inspect });
+        or SelectRows or CountRows or ExistsRows or ReadEvents or Inspect or InspectSummary or HeadBlob or ListBlobs
+        or PresignBlob or Stage { Request: StageRequest.Lookup } or QueryIndex or Reconcile { Mode: SchemaMode.PlanOnly } or Maintain { Mode: MaintenanceMode.Inspect });
 
     internal Fin<Command> Validate(RemoteLimits limits)
         => Requirements.Filter.Match(Some: filter => filter.Validate(limits).Map(_ => this), None: () => this);
@@ -280,7 +251,7 @@ internal closed record Reply {
 
     internal sealed record Link(Uri Value) : Reply, IValueReply<Uri>;
 
-    internal sealed record Manifests(Seq<StageManifest> Value) : Reply, IValueReply<Seq<StageManifest>>;
+    internal sealed record Stages(Seq<StagedSet> Value) : Reply, IValueReply<Seq<StagedSet>>;
 
     internal sealed record Hits(Seq<Hit<EncodedBytes>> Value) : Reply, IValueReply<Seq<Hit<EncodedBytes>>>;
 

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO.Pipelines;
 using Microsoft.Win32.SafeHandles;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 
@@ -86,17 +87,6 @@ internal static class DurabilityFlushes {
     }
 }
 
-public static class FileWriteModes {
-    extension(FileWriteMode mode) {
-        [Description("Condition a staged write carries, so a new file never takes the place of one that stands")]
-        public Option<Precondition> Condition
-            => mode switch {
-                FileWriteMode.CreateNew => Some<Precondition>(new Precondition.Absent()),
-                FileWriteMode.Overwrite => None,
-            };
-    }
-}
-
 public static class FilePublication {
 
     // --- [READS]
@@ -133,6 +123,42 @@ public static class FilePublication {
             from prepared in ready.IfNone(unitIO)
             from published in Together(siblings + staged, mode, durability)
             select published);
+
+    [Description("Writes a new folder of files, which appears with all of them or not at all")]
+    public static IO<Seq<FileReceipt>> WriteDirectory(FolderPath target, Seq<(string Key, BlobSource Source)> files, Option<DigestKind> digest = default,
+        Durability durability = Durability.ContentAndDirectory) {
+        return from parsed in IO.lift(
+                   from nonEmpty in Fault.Unless(!files.IsEmpty, StorageReason.Invalid, target)
+                   from keys in files.Traverse(static file => FolderAddress.Parts(file.Key).Map(parts => (Parts: parts, file.Key, file.Source))).As()
+                   let names = files.Map(static file => file.Key).ToFrozenSet(StringComparer.OrdinalIgnoreCase)
+                   from unique in Fault.Unless(names.Count == files.Count, StorageReason.Invalid, target)
+                   from noAncestors in files.Traverse(file => Fault.Unless(!FolderAddress.HasPrefixParent(file.Key, names), StorageReason.Invalid, file.Key)).As()
+                   select keys)
+               from parent in IO.lift(FolderPath.From(Path.GetDirectoryName(target.To()) ?? target.To()))
+               from created in NativeFiles.OffUi(NativeFiles.Answered(parent, IO.lift(() => Directory.CreateDirectory(parent))))
+               from receipts in FileStage.Reserved(parent).Using(
+                   scratch =>
+                       from staged in parsed.MapM(file => Written(scratch, file.Parts, file.Key, file.Source))
+                       from distinct in DistinctDestinations(staged.Map(static row => row.Path))
+                       from synced in durability.Flush(staged.Bind(row => Within(row.Path.Folder, scratch)))
+                       from published in PublishDirectory(scratch, target, durability)
+                       select staged.Map(static row => row.Receipt),
+                   FileStage.Removed)
+               select receipts;
+
+        IO<(FilePath Path, FileReceipt Receipt)> Written(FolderPath scratch, Seq<NamePart> parts, string key, BlobSource source)
+            => from path in IO.lift(scratch.File(parts))
+               from written in Together([(path, source)], FileWriteMode.CreateNew, durability is Durability.Atomic ? Durability.Atomic : Durability.Content)
+               from receipt in (
+                   from stream in use(path.OpenRead)
+                   from fileId in Identity(stream.SafeFileHandle, path)
+                   from hashed in FolderEntries.HashedStream(stream, digest.IfNone(DigestKind.Xxh128))
+                   select new FileReceipt(key, hashed.ByteCount, hashed.Digest, fileId)).Bracket()
+               select (Path: path, Receipt: receipt);
+
+        static Seq<FolderPath> Within(FolderPath folder, FolderPath root)
+            => folder == root || Path.GetDirectoryName(folder.To()) is not { Length: > 0 } parent ? [] : folder.Cons(Within(FolderPath.Of(parent), root));
+    }
 
     // --- [PUBLICATION]
 

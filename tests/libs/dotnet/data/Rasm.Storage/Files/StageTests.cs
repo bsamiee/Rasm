@@ -36,7 +36,7 @@ public abstract class StageTests {
         await using Store store = await address.Open(Now).RunAsync(token);
         Guid id = Guid.NewGuid();
         _ = await Expect.FailReasonAsync(store.Run(StagedSet.Prepare(id, "jobs", entries)), StorageReason.Invalid);
-        StageManifest prepared = await store.Run(StagedSet.Prepare(id, "jobs", [("fixed", "repaired")])).RunAsync(token);
+        StagedSet prepared = await store.Run(StagedSet.Prepare(id, "jobs", [("fixed", "repaired")])).RunAsync(token);
         _ = await store.Run(prepared.Discard()).RunAsync(token);
         _ = await Expect.FailReasonAsync(store.Run(prepared.Seal(DigestKind.Sha256)), StorageReason.NotFound);
     }
@@ -45,20 +45,21 @@ public abstract class StageTests {
     public async Task ARepeatedSealCannotBlessBytesChangedAfterTheOriginalSeal() {
         CancellationToken token = TestContext.Current.CancellationToken;
         (StoreAddress address, Func<string, byte[], Task> write) = await WorkspaceAsync();
-        Operation<StageManifest> prepare = StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "cover"), ("b", "back")]);
-        StageManifest stage;
+        Operation<StagedSet> prepare = StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "cover"), ("b", "back")]);
+        StagedSet stage;
         await using (Store writer = await address.Open(Now).RunAsync(token)) {
             stage = await writer.Run(prepare).RunAsync(token);
             await write(stage.Entries[0].StagedKey, "left"u8.ToArray());
         }
 
         await using Store reopened = await address.Open(Now).RunAsync(token);
-        StageManifest resumed = await reopened.Run(prepare).RunAsync(token);
+        StagedSet resumed = await reopened.Run(prepare).RunAsync(token);
         await write(resumed.Entries[1].StagedKey, "right"u8.ToArray());
         _ = await reopened.Run(resumed.Seal(DigestKind.Sha256)).RunAsync(token);
         await write(resumed.Entries[1].StagedKey, "wrong"u8.ToArray());
-        StageManifest replayed = await reopened.Run(stage.Seal(DigestKind.Sha256)).RunAsync(token);
-        Seq<FileReceipt> receipts = Assert.IsType<StageState.Sealed>(replayed.State).Receipts;
+        StagedSet replayed = await reopened.Run(stage.Seal(DigestKind.Sha256)).RunAsync(token);
+        Assert.Equal(StagePhase.Sealed, replayed.State.Phase);
+        Seq<FileReceipt> receipts = replayed.Receipts;
         Assert.Equal(SHA256.HashData("right"u8), receipts[1].Digest.Bytes.ToArray());
         _ = await Expect.FailReasonAsync(reopened.Run(stage.Commit()), StorageReason.Corrupt);
         Assert.Equal(None, await reopened.Run(Blob.Head("cover")).RunAsync(token));
@@ -71,7 +72,7 @@ public abstract class StageTests {
         CancellationToken token = TestContext.Current.CancellationToken;
         (StoreAddress address, Func<string, byte[], Task> write) = await WorkspaceAsync();
         await using Store store = await address.Open(Now).RunAsync(token);
-        StageManifest stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "first"), ("b", "last")])).RunAsync(token);
+        StagedSet stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "first"), ("b", "last")])).RunAsync(token);
         await write(stage.Entries[0].StagedKey, "one"u8.ToArray());
         await write(stage.Entries[1].StagedKey, "two"u8.ToArray());
         _ = await store.Run(stage.Seal(DigestKind.Sha256)).RunAsync(token);
@@ -90,12 +91,12 @@ public abstract class StageTests {
     public async Task RecoveryDiscardsUnsealedWorkAndFinishesGoodSetsWhileReportingEveryCorruptSeal() {
         CancellationToken token = TestContext.Current.CancellationToken;
         (StoreAddress address, Func<string, byte[], Task> write) = await WorkspaceAsync();
-        StageManifest pending;
+        StagedSet pending;
         await using (Store store = await address.Open(Now).RunAsync(token)) {
             pending = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "partial")])).RunAsync(token);
-            StageManifest bad = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("b", "broken")])).RunAsync(token);
-            StageManifest good = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("c", "ready")])).RunAsync(token);
-            StageManifest other = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("d", "damaged")])).RunAsync(token);
+            StagedSet bad = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("b", "broken")])).RunAsync(token);
+            StagedSet good = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("c", "ready")])).RunAsync(token);
+            StagedSet other = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("d", "damaged")])).RunAsync(token);
             await write(other.Entries[0].StagedKey, "once"u8.ToArray());
             _ = await store.Run(other.Seal(DigestKind.Sha256)).RunAsync(token);
             await write(other.Entries[0].StagedKey, "lost"u8.ToArray());
@@ -123,14 +124,15 @@ public abstract class StageTests {
         CancellationToken token = TestContext.Current.CancellationToken;
         (StoreAddress address, Func<string, byte[], Task> write) = await WorkspaceAsync();
         await using Store store = await address.Open(Now).RunAsync(token);
-        StageManifest stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "first")])).RunAsync(token);
+        StagedSet stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "first")])).RunAsync(token);
         _ = await Expect.FailReasonAsync(store.Run(StagedSet.Prepare(stage.StageId, "jobs", [("a", "other")])), StorageReason.PreconditionFailed);
         _ = await Expect.FailReasonAsync(store.Run(stage.Commit()), StorageReason.PreconditionFailed);
         await write(stage.Entries[0].StagedKey, "one"u8.ToArray());
         _ = await store.Run(stage.Seal(DigestKind.Sha256)).RunAsync(token);
         _ = await Expect.FailReasonAsync(store.Run(stage.Seal(DigestKind.Xxh128)), StorageReason.PreconditionFailed);
-        StageManifest committed = await store.Run(stage.Commit()).RunAsync(token);
-        FileReceipt receipt = Assert.Single(Assert.IsType<StageState.Published>(committed.State).Receipts);
+        StagedSet committed = await store.Run(stage.Commit()).RunAsync(token);
+        Assert.Equal(StagePhase.Published, committed.State.Phase);
+        FileReceipt receipt = Assert.Single(committed.Receipts);
         BlobMeta published = Assert.Single((await store.Run(Blob.Head("first")).RunAsync(token)).ToSeq());
         Assert.Equal(("first", Some(published.Revision)), (receipt.Key, receipt.Revision));
         Assert.Equal(SHA256.HashData("one"u8), receipt.Digest.Bytes.ToArray());
@@ -151,7 +153,7 @@ public sealed class FolderStageTests(Fixtures fixtures) : StageTests {
         (StoreAddress address, Func<string, byte[], Task> write) = await WorkspaceAsync();
         string root = Assert.IsType<FolderAddress>(address).Root.To();
         await using Store store = await address.Open(Now).RunAsync(token);
-        StageManifest stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "destination")])).RunAsync(token);
+        StagedSet stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "destination")])).RunAsync(token);
         string key = Assert.Single(stage.Entries).StagedKey;
         await write(key, "original"u8.ToArray());
         _ = await store.Run(stage.Seal(DigestKind.Sha256)).RunAsync(token);
@@ -172,7 +174,7 @@ public sealed class FolderStageTests(Fixtures fixtures) : StageTests {
         (StoreAddress address, Func<string, byte[], Task> write) = await WorkspaceAsync();
         string root = Assert.IsType<FolderAddress>(address).Root.To();
         await using (Store store = await address.Open(Now).RunAsync(token)) {
-            StageManifest stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "sheet")])).RunAsync(token);
+            StagedSet stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "sheet")])).RunAsync(token);
             await write(stage.Entries[0].StagedKey, "plan"u8.ToArray());
             _ = await store.Run(stage.Seal(DigestKind.Sha256)).RunAsync(token);
         }
@@ -197,7 +199,7 @@ public sealed class FolderStageTests(Fixtures fixtures) : StageTests {
         string last = Path.Join(root, "last");
         _ = Directory.CreateDirectory(last);
         await using (Store store = await address.Open(Now).RunAsync(token)) {
-            StageManifest stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "first"), ("b", "last")])).RunAsync(token);
+            StagedSet stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "first"), ("b", "last")])).RunAsync(token);
             await write(stage.Entries[0].StagedKey, "one"u8.ToArray());
             await write(stage.Entries[1].StagedKey, "two"u8.ToArray());
             _ = await store.Run(stage.Seal(DigestKind.Sha256)).RunAsync(token);
@@ -211,8 +213,9 @@ public sealed class FolderStageTests(Fixtures fixtures) : StageTests {
         File.SetLastWriteTimeUtc(first, sentinel);
         Directory.Delete(last);
         await using Store reopened = await address.Open(Now).RunAsync(token);
-        StageManifest recovered = Assert.Single(await reopened.Run(StagedSet.Recover("jobs", NodaTime.Duration.Zero, new Precondition.Absent())).RunAsync(token));
-        Seq<FileReceipt> receipts = Assert.IsType<StageState.Published>(recovered.State).Receipts;
+        StagedSet recovered = Assert.Single(await reopened.Run(StagedSet.Recover("jobs", NodaTime.Duration.Zero, new Precondition.Absent())).RunAsync(token));
+        Assert.Equal(StagePhase.Published, recovered.State.Phase);
+        Seq<FileReceipt> receipts = recovered.Receipts;
         Assert.Equal(Seq("first", "last"), receipts.Map(static receipt => receipt.Key));
         Assert.Equal("one", await File.ReadAllTextAsync(first, token));
         Assert.Equal(sentinel, File.GetLastWriteTimeUtc(first));
@@ -230,7 +233,7 @@ public sealed class FolderStageTests(Fixtures fixtures) : StageTests {
         await using Store recovery = await address.Open(IO.pure(cutoff + age)).RunAsync(token);
         string staged;
         await using (Store owner = await address.Open(Now).RunAsync(token)) {
-            StageManifest stage = await owner.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "frame")])).RunAsync(token);
+            StagedSet stage = await owner.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "frame")])).RunAsync(token);
             await write(stage.Entries[0].StagedKey, "image"u8.ToArray());
             _ = await owner.Run(stage.Seal(DigestKind.Sha256)).RunAsync(token);
             staged = new FileInfo(Path.Join(root, stage.Entries[0].StagedKey)).DirectoryName ?? throw new DirectoryNotFoundException();
