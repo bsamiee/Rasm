@@ -34,6 +34,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.entries import is_staged, placed_effects, PlacedEffect, Toward
 from rasm.compositing.effects.graphs import FRAME_READS
 from rasm.compositing.operations.blending import Blend
+from rasm.compositing.panels.fields import FieldEditor
 from rasm.compositing.stacks.layers import OWNERSHIP
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
 from rasm.compositing.strips import StripEffects
@@ -170,6 +171,11 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def resetting(self) -> Operator[EffectForm]:
         """Command that gives an effect its first values back."""
         return Operator.of(EffectForm, icon="LOOP_BACK")(self.reset_effect)
+
+    @cached_property
+    def fields(self) -> FieldEditor:
+        """Buttons and commands for the fields of an effect that take no socket."""
+        return FieldEditor(catalog=self.catalog)
 
     @cached_property
     def saving(self) -> Operator[Saving]:
@@ -326,6 +332,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 self.duplicating,
                 self.removing,
                 self.resetting,
+                self.fields,
                 self.saving,
                 self.adding,
                 self.menu,

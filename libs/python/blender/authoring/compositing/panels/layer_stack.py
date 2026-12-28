@@ -344,8 +344,14 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 place = blends[key]
                 Button(OperatorCall(operators["add_mask"], {"layer": place.layer, "effect": place.effect or ""}), text="", icon="MOD_MASK").draw(title, context, addon)
 
+        effects = {effect.key: effect for found in stack.entries().to_option().to_list() for effect in found}
+
+        def leading(body: bpy.types.UILayout, key: Identifier) -> None:
+            if key in effects:
+                self.commands.fields.draw(effects[key], body, context, addon)
+
         for panel in keys.item(layer.key, bpy.types.NodeTreeInterfacePanel).to_option().to_list():
-            draw_inputs(layout, context, keys, stack.owner, panel.interface_items, header=header)
+            draw_inputs(layout, context, keys, stack.owner, panel.interface_items, header=header, leading=leading)
 
     # --- [REGISTRATION]
 
