@@ -151,14 +151,11 @@ struct Foam_cover {
     [[gnu::always_inline]] static auto of(const effect_water_look look, const float fresh, const float2 origin, const float footprint, const float tile) -> Foam_cover {
         const auto bubbled = [&] {
             constexpr float unlike = 0.8F;
-            constexpr float closing = 0.05F;
             const auto place = placed(origin, footprint);
             const Cells<Euclidean_norm, 1U> holes{{}, 1.0F, unlike};
             const Cell_walls walls = Cell_walls{0.0F, 0.4F, 0.26F}.covering(fresh, unlike);
             const auto lace = tile > 0.0F ? walled(holes, walls, place.repeating(float2(tile), float2(look.foam_scale))) : walled(holes, walls, place.scaled(float2(1.0F / look.foam_scale)));
-            const float closed = metal::fdim(fresh, 1.0F - closing) / closing;
-            const float covered = metal::mix(lace.covered.value, 1.0F, closed * closed);
-            return Foam_cover{covered, -covered * fresh * look.foam_relief * lace.face.slope.xy};
+            return Foam_cover{lace.covered.value, -lace.covered.value * fresh * look.foam_relief * lace.face.slope.xy};
         };
         return fresh > 0.0F ? bubbled() : Foam_cover{0.0F, float2(0.0F)};
     }

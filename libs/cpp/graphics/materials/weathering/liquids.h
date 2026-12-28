@@ -205,12 +205,9 @@ inline auto material_foam::operator()(const Surface_state wet, const Dual<2> dep
     const auto floating = [&] {
         const Dual<2> dense = min(amount * uneven(wet.site, patch, unevenness, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), 1.0F);
         const auto laced = [&]() -> Dual<2> {
-            constexpr float closing = 0.05F;
             const Cells<Euclidean_norm, 1U> holes{{}, 1.0F, sizes};
             const Place<2, 2, true> level{in_plane(wet.site), metal::float2x2(1.0F), int2(0), branch(seed, 2U), 0U};
-            const Dual<2> walls = walled(holes, Cell_walls{0.0F, spread, corner}.covering(dense.value, sizes), level.repeating(wet.site.tile(), float2(hole))).covered;
-            const float closed = metal::fdim(dense.value, 1.0F - closing) / closing;
-            return mix(walls, Dual<2>(1.0F), Dual<2>(closed * closed));
+            return walled(holes, Cell_walls{0.0F, spread, corner}.covering(dense.value, sizes), level.repeating(wet.site.tile(), float2(hole))).covered;
         };
         const Dual<2> lace = hole > 0.0F ? laced() : dense;
         const float packed = -metal::log(1.0F - 0.5F * M_PI_F * metal::rsqrt(3.0F));
