@@ -114,19 +114,28 @@ test('reads as dependencies the members uv export lists, and none project.json a
     expect(dependencies.map(({ target }) => graph.nodes[target]?.data.root)).toStrictEqual(exported.split('\n').flatMap((row) => (row.startsWith('-e ') ? [normalize(row.slice('-e '.length))] : [])));
 });
 
-test.for([
-    { index: 'serving a release candidate', releases: ['1.2.3rc1'], current: '1.2.3-rc.1' },
-    { index: 'serving nothing', releases: [], current: null },
-])('reads the registry version from the index the lock folder configures, $index', async ({ releases, current }, { workspace, write, lock, member }) => {
-    write({ 'nested/proj/wheels/.keep': '' });
-    releases.forEach((version) => {
-        execFileSync(...write(member('released', { project: { name: 'my-lib', version } })).spawned('uv', ['build', '--wheel', '--quiet', '--out-dir', join(workspace.root, 'nested/proj/wheels')], { cwd: join(workspace.root, 'released') }));
-    });
-    lock({ 'nested/proj/pyproject.toml': { tool: { uv: { workspace: { members: ['packages/my-lib'] }, 'no-index': true, 'find-links': ['wheels'] } } }, ...member('nested/proj/packages/my-lib', { project: { name: 'My_Lib', version: '1.0.0' } }) }, 'nested/proj');
+test('distinguishes each release file from the latest version in the index configured beside the lock', async ({ workspace, write, lock, member }) => {
+    const build = (version: string) => write(member('released', { project: { name: 'my-lib', version } })).run('uv', ['build', '--quiet', '--out-dir', join(workspace.root, 'nested/proj/wheels')], { cwd: join(workspace.root, 'released') });
+    lock({ 'nested/proj/wheels/.keep': '', 'nested/proj/pyproject.toml': { tool: { uv: { workspace: { members: ['packages/my-lib'] }, 'no-index': true, 'find-links': ['wheels'] } } }, ...member('nested/proj/packages/my-lib', { project: { name: 'My_Lib', version: '1.2.3rc1' } }) }, 'nested/proj');
     const tree = new FsTree(workspace.root, false);
     const actions = await Workspace.versionActions(PythonVersionActions, { tree, graph: await workspace.graph(python), project: 'my-lib' });
+    const current = async (file?: string) => {
+        const result = await actions.readCurrentVersionFromRegistry(tree, { file });
+        return result?.currentVersion;
+    };
 
-    await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toHaveProperty('currentVersion', current);
+    await expect(current()).resolves.toBeNull();
+
+    await build('1.2.3rc1');
+
+    await expect(current()).resolves.toBe('1.2.3-rc.1');
+    await expect(current('dist/my_lib-1.2.3rc1-py3-none-manylinux_2_34_x86_64.whl')).resolves.toBeNull();
+
+    await build('1.2.3');
+
+    await expect(current()).resolves.toBe('1.2.3');
+    await expect(current('dist/my_lib-1.2.3rc1-py3-none-any.whl')).resolves.toBe('1.2.3-rc.1');
+    await expect(current('dist/my_lib-1.2.3rc1.tar.gz')).resolves.toBe('1.2.3-rc.1');
 });
 
 test('writes the lock of a moved version where UV_FROZEN and UV_LOCKED forbid it', async ({ workspace, write, lock, member }) => {
