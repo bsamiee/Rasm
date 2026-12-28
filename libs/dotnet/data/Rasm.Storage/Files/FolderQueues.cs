@@ -146,7 +146,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
 
     private IO<Unit> Written(FolderPath folder, WorkRow row, Option<Durability> durability = default)
         => FilePublication.Write(Located(folder, row.Id), row, s_codec, durability: durability.IfNone(address.Durability))
-            .MapFail(error => error is not StorageFailure && StorageReason.Contended.IsCauseOf(error) ? new StorageFailure(WriteDisposition.NotStarted, row.Id, error) : error);
+            .MapFail(error => !error.IsType<StorageFailure>() && StorageReason.Contended.IsCauseOf(error) ? new StorageFailure(WriteDisposition.NotStarted, row.Id, error) : error);
 
     private Fin<Execution<T>> Exclusive<T>(string queue, Func<FolderPath, Instant, IO<T>> body)
         => address.ResolvedFolder(queue).Map(folder => Execution.Direct(NativeFiles.Answered(queue,
