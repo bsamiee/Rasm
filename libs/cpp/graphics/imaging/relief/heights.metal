@@ -4,36 +4,13 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "heights.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace {
-
-struct Height_fit {
-    float3 metric;
-    float2 response;
-
-    auto determinant() const -> float { return metal::fma(metric.x, metric.z, -metric.y * metric.y); }
-
-    auto full_rank() const -> bool { return determinant() > FLT_EPSILON * (metric.x + metric.z) * (metric.x + metric.z); }
-
-    auto added(const float2 offset, const float rise, const float coverage) const -> Height_fit {
-        const float reach = metal::max(metal::abs(offset.x), metal::abs(offset.y));
-        const float speed = rise / reach;
-        const float2 axis = offset / reach;
-        const float weight = coverage / metal::length_squared(axis);
-        return present(speed) ? Height_fit{metric + weight * float3(axis.x * axis, axis.y * axis.y), response + weight * speed * axis} : *this;
-    }
-
-    auto slope() const -> float2 {
-        const auto [xx, xy, yy] = metric;
-        const float2 solved = float2(yy, xx) * response - xy * response.yx;
-        const float2 projected = float2(xx, yy) * response + xy * response.yx;
-        return full_rank() ? solved / determinant() : safe_div(projected, float2((xx + yy) * (xx + yy)));
-    }
-};
 
 struct Block_rise {
     float2 within;
@@ -92,29 +69,23 @@ struct Block_rise {
     const uint2 pixel = grid_position();
     const float4 point = positions.read(pixel);
     const float4 frame = tangents.read(pixel);
-    const float height = heights.read(pixel).r;
     const float3 normal = safe_normalize(normals.read(pixel).xyz);
     const float3 along = safe_normalize(frame.xyz);
     const float3 aligned = along - normal * metal::dot(along, normal);
     const bool framed = present(frame) && frame.w != 0.0F && metal::any(normal != 0.0F) && metal::length_squared(aligned) > FLT_EPSILON;
     const auto solved = [&] {
-        const float3 tangent = safe_normalize(aligned);
-        const metal::float3x2 axes = metal::transpose(metal::float2x3(tangent, metal::sign(frame.w) * metal::cross(normal, tangent)));
+        const Surface_location here = surface_steps(positions, charts, pixel);
         const auto connected = same_chart(charts, pixel);
-        const uint2 extent = texture_extent(positions);
-        const auto around = [&](const int2 first, const Height_fit start) {
-            const int2 aside(-first.y, first.x);
-            return fold(Steps<4U>(), start, [&](const uint quarters, const Height_fit fit) {
-                const uint2 at = uint2(int2(pixel) + (1 - int(quarters & 2U)) * metal::select(first, aside, (quarters & 1U) != 0U));
-                const float4 other = metal::all(at < extent) && connected(at) ? positions.read(at) : float4(0.0F);
-                return other.w > 0.0F && present(other) ? fit.added(axes * (other.xyz - point.xyz), heights.read(at).r - height, metal::saturate(other.w)) : fit;
-            });
-        };
-        const Height_fit beside = around(int2(1, 0), Height_fit{});
-        const Height_fit fit = beside.full_rank() ? beside : around(int2(1, 1), beside);
-        return float4(slope_normal(fit.slope()), metal::saturate(point.w));
+        const float2 rise = height_slope([&](const int2 step) {
+            const uint2 at = uint2(int2(pixel) + step);
+            return metal::all(at < texture_extent(positions)) && connected(at) && positions.read(at).w > 0.0F ? heights.read(at).r : NAN;
+        });
+        const float3 tangent = safe_normalize(aligned);
+        const float2 right = here.differential(tangent);
+        const float2 up = here.differential(metal::sign(frame.w) * metal::cross(normal, tangent));
+        return float4(slope_normal(safe_div(float2(wedge(rise, up), wedge(right, rise)), float2(wedge(right, up)))), metal::saturate(point.w));
     };
-    output.write(point.w > 0.0F && present(point) && present(height) && framed ? solved() : float4(0.0F, 0.0F, 1.0F, 0.0F), pixel);
+    output.write(point.w > 0.0F && present(point) && present(heights.read(pixel).r) && framed ? solved() : float4(0.0F, 0.0F, 1.0F, 0.0F), pixel);
 }
 
 [[kernel]] void relief_curvature(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -225,7 +196,7 @@ struct Block_rise {
     constant Relief_downslope& settings [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const float2 pull = float2(settings.drift) - relief_slope(heights, domain, shading::sample_position(pixel), settings.radius);
+    const float2 pull = float2(settings.drift) - relief_dual(heights, domain, shading::sample_position(pixel), settings.radius).slope / float2(domain.texel_size);
     output.write(float4(safe_div(pull, float2(metal::length(pull) + settings.steepness)), 0.0F, 1.0F), pixel);
 }
 

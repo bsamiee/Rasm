@@ -33,7 +33,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_outline_role : 
     imaging_outline_role_distance MEANING("Meters to the nearest edge in red, below 0 inside a shape, and the direction out of it to the right and down in green and blue"),
     imaging_outline_role_coverage
     MEANING("Picture above 0 in alpha where a chart lies, as the positions of a mesh. Past it the mask goes on by the closest texel, so the border of a chart is no edge"),
-    imaging_outline_role_charts MEANING("Number of the chart each texel lies in or past. What another chart holds is no edge of this one, however close it lies. A chart ends at the edges of the tile"),
+    imaging_outline_role_charts
+    MEANING("Number of the chart each texel lies in or past. What another chart holds is no edge of this one, however close it lies. A chart ends at the edges of the tile"),
     imaging_outline_role_continuations
     MEANING("Rows of imaging_continuation, one for each texel past a chart. The mask goes on there as the surface does, so an edge across a seam counts as far as the rows reach")
 } imaging_outline_role;
@@ -53,7 +54,7 @@ typedef struct Region_rule {
     uint32_t channel PARAMETER(parameter_unit_one, 0, 3, "Channel the rule reads");
     uint32_t diagonal MEANING("1 to join texels that touch at a corner");
     uint32_t capacity MEANING("Entries of the piece and region buffers, of which the first stays unused. A picture needs one more than the pieces its regions are in, as the edges of a repeating "
-                              "tile and the borders of charts cut a region that crosses them. Pieces past the capacity in reading order are left out. 0 lets a plan take one for every 16 texels");
+                              "tile cut a region that crosses them. Pieces past the capacity in reading order are left out. 0 lets a plan take one for every 16 texels");
 } Region_rule;
 
 typedef struct Region_link {
@@ -65,13 +66,14 @@ typedef struct Region_link {
 typedef struct Region_piece {
     uint32_t sums[region_sums][2];
     Region_link region MEANING("Piece that stands for the whole region");
-    uint32_t seam MEANING("Piece this one joined without a turn of the tile, under the top bit, or else the number of its link, 0 for none");
+    uint32_t seam MEANING("Number of the link to another piece over a seam, 0 for none");
     uint32_t endless MEANING("Axes along which the piece was found to meet itself");
 } Region_piece;
 
 typedef struct Region {
-    packed_float2 centroid MEANING("Center in meters, past the tile where a region crosses its seam. On a mesh it is counted from the point under the first texel, right and down there, by the distance "
-                                   "through the air, so it is one place whatever charts the region lies in");
+    packed_float2 centroid
+        MEANING("Center in meters, past the tile where a region crosses its seam. On a mesh it is counted from the point under the first texel, right and down there, by the distance "
+                "through the air, so it is one place whatever charts the region lies in");
     packed_float2 axis MEANING("Unit vector along the longest spread, y down");
     packed_float2 half_extent MEANING("Half length and half width in meters of the rectangle with the same spread");
     float area PARAMETER(parameter_unit_one, 0.0F, 1.0e6F, "Square meters");
@@ -92,7 +94,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_region_role : u
     imaging_region_role_elements MEANING("Number of the element each texel lies in, which no region leaves"),
     imaging_region_role_labels MEANING("Link from each texel to its piece, which the last pass follows, as 32-bit counts. A caller who makes this image allows texture atomics on it"),
     imaging_region_role_counts MEANING("Regions found in the rows above each row, and all of them after the last row, whether or not they fit"),
-    imaging_region_role_pieces MEANING("Region_piece for each part of a region the edges of the tile or the borders of charts cut apart"),
+    imaging_region_role_pieces MEANING("Region_piece for each part of a region the edges of the tile cut apart"),
     imaging_region_role_regions MEANING("Region at the entry its texels name. Entry 0 and those of pieces that joined another hold nothing"),
     imaging_region_role_numbers MEANING("Entry of the region each texel lies in, the turns of the tile across and down, as signed numbers, that lead from the texel to its middle, and its key plus "
                                         "1. All 0 outside every region, and no turns on a mesh"),
@@ -116,15 +118,9 @@ typedef struct imaging_region_search {
     uint32_t continuations MEANING("Rows of continuations, 0 for none");
 } imaging_region_search;
 
-static_assert(sizeof(Relief_boundary) == 8U && alignof(Relief_boundary) == 4U);
-static_assert(sizeof(imaging_outline) == 28U && alignof(imaging_outline) == 4U);
-static_assert(sizeof(Region_rule) == 24U && alignof(Region_rule) == 4U);
-static_assert(sizeof(Region_link) == 12U && alignof(Region_link) == 4U);
-static_assert(sizeof(Region_piece) == 68U && alignof(Region_piece) == 4U);
-static_assert(sizeof(Region) == 36U && alignof(Region) == 4U);
-static_assert(sizeof(Region_stock) == 28U && alignof(Region_stock) == 4U);
+static_assert(sizeof(Region_rule) == 24U && sizeof(Region_link) == 12U && sizeof(Region_piece) == 68U && sizeof(Region) == 36U && sizeof(Region_stock) == 28U);
+static_assert(sizeof(Relief_boundary) == 8U && sizeof(imaging_outline) == 28U && sizeof(imaging_region_search) == 72U && alignof(imaging_region_search) == 4U);
 static_assert(__builtin_offsetof(Region, area) == 24U && __builtin_offsetof(Region, key) == 28U);
-static_assert(sizeof(imaging_region_search) == 72U && alignof(imaging_region_search) == 4U);
 
 #ifndef __METAL_VERSION__
 

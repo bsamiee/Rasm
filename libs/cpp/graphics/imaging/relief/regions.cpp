@@ -7,7 +7,6 @@
 #include <expected>
 #include <initializer_list>
 #include <limits>
-#include <optional>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -29,7 +28,6 @@ using graphics::scheduling::every;
 using graphics::scheduling::greatest_finite;
 using graphics::scheduling::least_normal;
 using graphics::scheduling::Plan;
-using graphics::scheduling::plane;
 using graphics::scheduling::Reads;
 using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
@@ -42,13 +40,6 @@ using graphics::scheduling::within;
 using graphics::scheduling::within_limits;
 
 namespace {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Followed_charts {
-    Resource sites;
-    Resource rows;
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -75,17 +66,17 @@ auto accepted(const imaging_region_search& asked, const scheduling_request& requ
 
 // --- [CHARTS]
 
-auto followed(Plan& plan, Resource coverage, std::uint32_t role, std::uint32_t count, const scheduling_request& request) -> Followed_charts {
+auto continued(Plan& plan, std::uint32_t role, std::uint32_t count) -> Resource {
+    return count > 0U ? plan.required(role, buffer(std::uint64_t{count} * sizeof(imaging_continuation))) : Resource::none;
+}
+
+auto followed(Plan& plan, Resource coverage, Resource rows, std::uint32_t count, const scheduling_request& request) -> Resource {
     constexpr imaging_distance_transform covered{.first = 1U << 3U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}};
     const auto sites = coverage != Resource::none ? Nearest_sites::of(plan, covered, coverage, request.width, request.height).storage : Resource::none;
-    const auto lead = [&](std::uint32_t rows) {
-        const auto held = plan.required(role, buffer(std::uint64_t{rows} * sizeof(imaging_continuation)));
-        plan.update({.function = "imaging_chart_sites", .grid = {rows, 1U, 1U}, .cut = scheduling_axis_flags_x},
-            sites,
-            {.resources = {held}, .records = {Record{std::array{request.width, request.height}}}});
-        return held;
-    };
-    return {.sites = sites, .rows = count > 0U ? lead(count) : Resource::none};
+    const Reads leads{.resources = {rows}, .records = {Record{std::array{request.width, request.height}}}};
+    std::ranges::for_each(
+        std::views::indices(std::min(count, 1U)), [&](std::uint32_t) { plan.update({.function = "imaging_chart_sites", .grid = {count, 1U, 1U}, .cut = scheduling_axis_flags_x}, sites, leads); });
+    return sites;
 }
 
 // --- [OUTLINES]
@@ -101,7 +92,8 @@ auto drawn(const imaging_outline& asked, const scheduling_request& request) -> P
     const auto edges = plan.scratch(buffer(texels * sizeof(std::uint32_t)));
     const auto distance = plan.result(imaging_outline_role_distance, plan.picture(scheduling_format_rgba32_float));
     const auto charts = texture(2U, plan.supplied(imaging_outline_role_charts));
-    const auto nearest = storage(5U, followed(plan, plan.supplied(imaging_outline_role_coverage), imaging_outline_role_continuations, asked.continuations, request).sites);
+    const auto rows = continued(plan, imaging_outline_role_continuations, asked.continuations);
+    const auto nearest = storage(5U, followed(plan, plan.supplied(imaging_outline_role_coverage), rows, asked.continuations, request));
     const Reads boundary{.records = {Record{asked.boundary}, Record{asked.domain}}};
     plan.add({.function = "boundary_edges", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
         {texture(0U, mask), charts, storage(4U, edges, scheduling_access_written), nearest},
@@ -129,16 +121,15 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
     rule.capacity = std::min(texels + 1U, rule.capacity > 0U ? rule.capacity : texels / texels_a_region + 2U);
     const auto sides = std::max(width, height);
     const auto lines = rule.diagonal != 0U ? std::uint32_t{region_seam_lines} : straight_lines;
-    const auto image = [&](scheduling_format format) { return plane(format, width, height); };
     const auto pass = [](const char* function, std::uint32_t across, std::uint32_t down = 1U, std::uint32_t weight = 1U) {
         return scheduling_pass{.function = function, .grid = {across, down, 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(weight)};
     };
     const auto held = [&](imaging_region_role role, const scheduling_resource& content, Resource made) { return plan.holds(role) ? plan.required(role, content) : made; };
 
-    const auto linked = image(scheduling_format_r32_uint);
+    const auto linked = plan.picture(scheduling_format_r32_uint);
     const auto pieced = buffer(rule.capacity * sizeof(Region_piece));
     const auto shaped = buffer(rule.capacity * sizeof(Region));
-    const auto values = texture(0U, plan.required(imaging_region_role_values, image(scheduling_format_any)));
+    const auto values = texture(0U, plan.required(imaging_region_role_values, plan.picture(scheduling_format_any)));
     const auto elements = texture(1U, plan.supplied(imaging_region_role_elements));
     const auto labels = plan.result(imaging_region_role_labels, linked);
     const auto counts = plan.result(imaging_region_role_counts, graphics::scheduling::counts(height));
@@ -149,7 +140,8 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
     const auto coverage = plan.holds(imaging_region_role_coverage) ? plan.supplied(imaging_region_role_coverage) : positions;
     const auto placed_charts = texture(4U, plan.supplied(imaging_region_role_charts));
     const auto placed_points = texture(5U, positions);
-    const auto [sites, rows] = followed(plan, coverage, imaging_region_role_continuations, asked.continuations, request);
+    const auto rows = continued(plan, imaging_region_role_continuations, asked.continuations);
+    const auto sites = followed(plan, coverage, rows, asked.continuations, request);
     const Reads search{.records = {Record{rule}, Record{asked.domain}}};
     const auto ruled = [&](const scheduling_pass& over, scheduling_access access, std::initializer_list<scheduling_argument> others) {
         std::vector arguments{values, elements, texture(2U, labels, access), texture(3U, coverage), placed_charts};
@@ -161,6 +153,8 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
 
     ruled(pass("region_runs", height, 1U, width), scheduling_access_written, {storage(2U, counts, scheduling_access_written)});
     ruled(pass("region_joins", width, height), scheduling_access_updated, {});
+    std::ranges::for_each(std::views::indices(std::min(asked.continuations, 1U)),
+        [&](std::uint32_t) { ruled(pass("region_continuations", asked.continuations, around), scheduling_access_updated, {storage(2U, sites), storage(3U, rows)}); });
     plan.add(pass("region_roots", width, height), {texture(2U, labels, scheduling_access_updated), storage(2U, counts, scheduling_access_updated)}, search);
     const auto above = graphics::scheduling::summed(plan, counts, height);
     const auto found = storage(2U, above, scheduling_access_read, std::uint64_t{height} * sizeof(std::uint32_t));
@@ -171,41 +165,36 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
     // --- [SEAMS]
 
     ruled(pass("region_seams", sides, lines), scheduling_access_read, {placed_points, storage(3U, pieces, scheduling_access_updated), storage(4U, links, scheduling_access_written)});
-    std::ranges::for_each(rows != Resource::none ? std::optional{asked.continuations} : std::nullopt, [&](std::uint32_t count) {
-        ruled(pass("region_continuations", count, around),
-            scheduling_access_read,
-            {storage(3U, pieces, scheduling_access_updated), storage(4U, links, scheduling_access_updated), storage(5U, sites), storage(6U, rows)});
-    });
     plan.add(pass("region_places", rule.capacity), {found, storage(3U, pieces, scheduling_access_updated), storage(4U, links), storage(5U, regions, scheduling_access_updated)}, search);
 
     // --- [MEASURES]
 
     plan.add(pass("region_measures", height, 1U, width), {texture(2U, labels), placed_charts, placed_points, storage(3U, pieces, scheduling_access_updated), storage(5U, regions)}, search);
-    plan.add(pass("region_shapes", rule.capacity), {placed_points, found, storage(3U, pieces), storage(5U, regions, scheduling_access_updated)}, search);
+    plan.add(pass("region_shapes", rule.capacity), {texture(2U, labels), placed_points, found, storage(3U, pieces), storage(5U, regions, scheduling_access_updated)}, search);
 
     // --- [TEXELS]
 
     const auto measured_regions = held(imaging_region_role_regions, shaped, regions);
     const auto followed_labels = held(imaging_region_role_labels, linked, labels);
     const auto placed = held(imaging_region_role_pieces, pieced, pieces);
-    const auto numbered = plan.result(imaging_region_role_numbers, image(scheduling_format_rgba32_uint));
+    const auto numbered = plan.result(imaging_region_role_numbers, plan.picture(scheduling_format_rgba32_uint));
     const auto name = [&](Resource target, Resource shapes) {
-        plan.add(pass("imaging_region_texels", width, height),
-            {texture(0U, target, scheduling_access_written), texture(2U, followed_labels), storage(3U, placed), storage(5U, shapes), storage(6U, sites)});
+        plan.add(
+            pass("imaging_region_texels", width, height), {texture(0U, target, scheduling_access_written), texture(2U, followed_labels), storage(3U, placed), storage(5U, shapes), storage(6U, sites)});
     };
     name(numbered, measured_regions);
-    name(plan.result(imaging_region_role_entries, image(scheduling_format_r32_uint)), Resource::none);
-    const auto framed = [&](imaging_region_role role) { return plan.wants(role) ? as_role(role, image(scheduling_format_rgba32_float)) : scheduling_resource{}; };
+    name(plan.result(imaging_region_role_entries, plan.picture(scheduling_format_r32_uint)), Resource::none);
+    const auto framed = [&](imaging_region_role role) { return plan.wants(role) ? as_role(role, plan.picture(scheduling_format_rgba32_float)) : scheduling_resource{}; };
     plan.output(pass("region_frames", width, height),
         std::array{framed(imaging_region_role_places), framed(imaging_region_role_cuts), framed(imaging_region_role_lifts)},
-        {.resources = {held(imaging_region_role_numbers, image(scheduling_format_any), numbered), plan.supplied(imaging_region_role_charts), positions, measured_regions},
+        {.resources = {held(imaging_region_role_numbers, plan.picture(scheduling_format_any), numbered), plan.supplied(imaging_region_role_charts), positions, measured_regions},
             .records = {Record{asked.stock}, Record{asked.domain}}});
     return plan;
 }
 
 }
 
-// --- [EXPORTS] -------------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_outline_plan(const imaging_outline* outline, const scheduling_request* request, void* _Nullable room, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
