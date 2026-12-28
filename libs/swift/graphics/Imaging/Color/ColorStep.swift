@@ -20,7 +20,7 @@ public struct ColorTable: Equatable, Sendable {
 
     public init(_ rows: [[SIMD4<Float>]]) {
         let width = rows.lazy.map(\.count).max() ?? 0
-        self.init(width: width, texels: rows.flatMap { row in row + repeatElement(.zero, count: width - row.count) })
+        self.init(width: width, texels: rows.flatMap { row in row + repeatElement(SIMD4<Float>.zero, count: width - row.count) })
     }
 
     public init(_ table: FilmTable) { self.init(width: FilmTable.extent.width, bytes: table.texels) }
@@ -43,15 +43,18 @@ public struct ColorTable: Equatable, Sendable {
 
     fileprivate init(knots curves: [[SIMD3<Float>]], periods: [Float?]) {
         self.init(
-            zip(curves, periods).map { points, period in
+            zip(curves, periods).map { points, period -> [SIMD4<Float>] in
                 let knots = points.lazy.filter(\.isFinite).uniqued(on: \.x).sorted { left, right in left.x < right.x }
-                return [SIMD4(Float(knots.count), period ?? 0, period == nil ? 0 : 1, 0)] + knots.map { SIMD4($0, 0) }
+                let head = SIMD4<Float>(Float(knots.count), period ?? 0, period == nil ? 0 : 1, 0)
+                return [head] + knots.map { knot in SIMD4(knot, 0) }
             })
     }
 
     package var bytes: Data {
         let stride = MemoryLayout<Step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride
-        return RecordRows([Step_table(stride: UInt32(stride), width: UInt32(width), height: UInt32(width == 0 ? 0 : texels.count / width), reserved: 0)]).bytes + RecordRows(texels).bytes
+        let height = width == 0 ? 0 : texels.count / width
+        let head = RecordRows([Step_table(stride: UInt32(stride), width: UInt32(width), height: UInt32(height), reserved: 0)])
+        return head.bytes + RecordRows(texels).bytes
     }
 }
 
@@ -113,7 +116,11 @@ extension ColorStep {
         _ members: FieldMember<Primary_parameters>...
     ) -> Self {
         let power = simd_max(gamma, SIMD3(repeating: .leastNormalMagnitude))
-        let scale = SIMD3<Float>((0..<3).map { index in pow(max(gain[index], 0), 1 / power[index]) })
+        let scale = SIMD3<Float>(
+            (0..<3).map { index -> Float in
+                let exponent: Float = 1 / power[index]
+                return pow(max(gain[index], 0), exponent)
+            })
         let record = Primary_parameters(
             offset: .init(.zero), anchor: 0, scale: .init(scale), black: 0, white: 1, power: .init(power), luminance: .luminance, saturation: saturation, vibrance: vibrance, clamp_black: -.infinity,
             clamp_white: .infinity, lift: .init(lift), preserve_hue: preserveHue)
@@ -291,8 +298,11 @@ extension ColorStep {
     }
 
     public static func gamut(compressing share: Float = 0.25, from onset: Float = 0.65, _ members: FieldMember<Gamut_compression_parameters>...) -> Self {
-        let threshold = 1 + (min(max(onset, 0), 0.999) - 1) * min(max(share, 0), 1)
-        return Self(Gamut_compression_parameters(threshold: .init(SIMD3(repeating: threshold)), scale: .init(SIMD3(repeating: 1 - threshold)), power: 1, inverted: 0), members).share(share > 0 ? 1 : 0)
+        let (start, amount): (Float, Float) = (min(max(onset, 0), 0.999), min(max(share, 0), 1))
+        let threshold: Float = 1 + (start - 1) * amount
+        let rest: Float = 1 - threshold
+        let parameters = Gamut_compression_parameters(threshold: .init(SIMD3(repeating: threshold)), scale: .init(SIMD3(repeating: rest)), power: 1, inverted: 0)
+        return Self(parameters, members).share(share > 0 ? 1 : 0)
     }
 
     public static func gamut(from source: Gamut, to target: Gamut, onset: Float = 0.8, peak: Float = 1, inverted: Bool = false, _ members: FieldMember<Imaging_gamut_fit>...) -> Self {
@@ -411,8 +421,9 @@ extension ColorStep: Codable {
         let start = record.map { record in behind(record) } ?? body.bytes.count
         let tables = code == .color_moves ? [] : ColorTable.listed(in: body.bytes, from: start)
         let moves = code == .color_moves ? Self.moves(in: body.bytes.dropFirst(start)) : []
+        let (isLight, isWhole) = (space == .light, mix == 1)
         let around: [String: JSONValue?] = try [
-            "step": .string(code.function), "working_space": space == .light ? nil : parts.encoded(space), "mix": mix == 1 ? nil : parts.encoded(mix),
+            "step": .string(code.function), "working_space": isLight ? nil : parts.encoded(space), "mix": isWhole ? nil : parts.encoded(mix),
             "tables": tables.isEmpty ? nil : parts.encoded(tables), "moves": moves.isEmpty ? nil : parts.encoded(moves)
         ]
         let own = try record.map { _ throws(RenderingError) in try body.stated(by: parts) } ?? [:]

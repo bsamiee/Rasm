@@ -38,7 +38,7 @@
         "greaseproof": { "base": "bleached", "color": [0.73, 0.72, 0.66], "grade": { "weight": 0.09, "density": 1154.0, "scattering": 3.1, "formation": 0.057, "floc": 0.012 }, "mottle": 0.03, "contrast": 0.3 },
         "bible_stock": { "base": "bleached", "color": [0.885, 0.86, 0.8], "grade": { "weight": 0.0405, "density": 736.0, "scattering": 49.0, "formation": 0.085 } },
         "soft_cotton": { "base": "cotton", "color": [0.87, 0.86, 0.83], "grade": { "weight": 0.23, "density": 407.0, "scattering": 33.0, "formation": 0.036 }, "contrast": 0.02 },
-        "gampi": { "base": "kozo", "fibers": "gampi_fiber", "color": [0.78, 0.72, 0.58], "grade": { "weight": 0.012, "density": 600.0, "scattering": 14.0, "formation": 0.12 } },
+        "gampi": { "base": "kozo", "fibers": "gampi_fiber", "color": [0.78, 0.72, 0.58], "grade": { "weight": 0.012, "density": 600.0, "scattering": 14.0, "formation": 0.12, "pressed": 0.65 } },
         "vegetable_parchment": { "base": "bleached", "color": [0.77, 0.73, 0.62], "grade": { "weight": 0.06, "density": 920.0, "scattering": 12.0, "formation": 0.09, "floc": 0.006 }, "mottle": 0.08, "contrast": 0.15 },
         "coating_base": { "base": "bleached", "grade": { "weight": 0.075, "density": 820.0, "scattering": 45.0 } },
         "thick_rag": { "base": "rag", "color": [0.84, 0.82, 0.76], "grade": { "weight": 0.13 } }
@@ -57,16 +57,17 @@
             "kept": 0.034
         },
         "bamboo_screen": {
-            "source": "Splints tied with silk or horsehair, estimated",
+            "source": "Splints 17.0 to the sun of 30.3 mm, the mean of 124 mulberry documents, and threads 25 to 35 mm apart (Tomita, Historiographical Institute Kiyo 27, 2017). Splints, threads and depth estimated, the threads standing over the splints as their lines read more plainly there",
             "wires": {
                 "ways": [
-                    { "name": "splints", "section": "wire", "width": 0.00045, "thickness": 0.00045, "pitch": 0.0008, "tolerance": 3e-5 },
-                    { "name": "threads", "section": "wire", "width": 0.00015, "thickness": 0.00015, "pitch": 0.03, "tolerance": 0.0006, "direction": 1.5708 }
+                    { "name": "splints", "section": "wire", "width": 0.001, "thickness": 0.001, "pitch": 0.0018, "tolerance": 7e-5 },
+                    { "name": "threads", "section": "wire", "width": 0.0003, "thickness": 0.0013, "pitch": 0.03, "tolerance": 0.0006, "direction": 1.5708 }
                 ],
                 "seed": 1
             },
-            "kept": 0.011
+            "kept": 0.01
         },
+        "fine_bamboo_screen": { "source": "Finer than any of those screens, for short fibers. Estimated", "base": "bamboo_screen", "wires": { "ways": { "splints": { "width": 0.0006, "thickness": 0.0006, "pitch": 0.0011 }, "threads": { "thickness": 0.0008 } } }, "kept": 0.004 },
         "forming_wire": {
             "wires": {
                 "ways": [
@@ -135,7 +136,7 @@
         "bible": { "source": "Maker's listing: 40.5 g/m2 at 55 um and opacity 76 %, which the scattering fits. Color assumed", "pulp": "bible_stock", "mold": "forming_wire", "tooth": { "base": "felted", "amplitude": 1.6e-6, "wavelength": 0.0004 }, "sizing": 0.5, "roughness": 0.5, "diffuse_roughness": 0.35, "seed": 6 },
         "blotting": { "source": "230 g/m2 at 540 to 590 um (PITA test guide). Scattering that of bleached chemical pulp", "pulp": "soft_cotton", "tooth": { "base": "felted", "amplitude": 1.2e-5, "wavelength": 0.001 }, "roughness": 0.95, "diffuse_roughness": 0.9, "seed": 7 },
         "washi": { "source": "Kozo fiber lengths from Morikiya. Bark estimated", "pulp": "kozo", "mold": "bamboo_screen", "inclusions": [{ "name": "bark", "base": "bark" }], "tooth": { "base": "felted", "amplitude": 6e-6, "wavelength": 0.002 }, "roughness": 0.7, "diffuse_roughness": 0.5, "seed": 8 },
-        "gampi": { "source": "Fibers from Morikiya. Scattering fits 20 % opacity (AIC Book and Paper Annual 37, 2018) at 12 g/m2", "pulp": "gampi", "mold": "bamboo_screen", "tooth": { "base": "felted", "amplitude": 2e-6, "wavelength": 0.001 }, "sizing": 0.3, "roughness": 0.4, "diffuse_roughness": 0.2, "seed": 9 },
+        "gampi": { "source": "Fibers from Morikiya. Scattering fits 20 % opacity (AIC Book and Paper Annual 37, 2018) at 12 g/m2", "pulp": "gampi", "mold": "fine_bamboo_screen", "tooth": { "base": "felted", "amplitude": 2e-6, "wavelength": 0.001 }, "sizing": 0.3, "roughness": 0.4, "diffuse_roughness": 0.2, "seed": 9 },
         "parchment": { "source": "Between tracing paper and unfilled chemical pulp, estimated", "pulp": "vegetable_parchment", "tooth": { "base": "felted", "amplitude": 4e-6, "wavelength": 0.002 }, "sizing": 0.95, "roughness": 0.45, "diffuse_roughness": 0.2, "seed": 10 },
         "coating_base": { "source": "Weight and scattering of the base estimated", "pulp": "coating_base", "mold": "forming_wire", "tooth": { "base": "felted", "amplitude": 2.5e-6, "wavelength": 0.0004 }, "sizing": 0.6, "roughness": 0.6, "diffuse_roughness": 0.2, "seed": 11 },
         "flecked": {

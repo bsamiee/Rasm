@@ -8,7 +8,6 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/visits.hpp"
 
 namespace graphics::imaging {
@@ -24,6 +23,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::texture;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -40,12 +40,9 @@ auto fitted(const Glitch& glitch, std::uint32_t width, std::uint32_t height) -> 
 auto accepted(const imaging_glitch& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double most_pictures = std::numeric_limits<std::uint64_t>::digits - imaging_glitch_role_followed;
     const auto& glitch = asked.glitch;
-    return every(within("fields", chain_of(asked.fields).pictures, 0.0, most_pictures),
-        within("aspect", glitch.aspect, 0.001F, 1000.0F),
-        within("blocks.levels", glitch.blocks.levels, 0U, metal_scatter_levels),
-        within("stops", glitch.stops, 0.0F, 16.0F),
-        within("smear", glitch.smear, 0.0F, 1.0F))
-        .and_then([&] { return fitted(glitch, request.width, request.height); });
+    return every(within("fields", chain_of(asked.fields).pictures, 0.0, most_pictures), within_limits(glitch, glitch.aspect, glitch.blocks.levels, glitch.stops, glitch.smear)).and_then([&] {
+        return fitted(glitch, request.width, request.height);
+    });
 }
 
 auto planned(const imaging_glitch& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

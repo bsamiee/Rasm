@@ -791,20 +791,11 @@ auto missing_census(CRhinoDoc& doc) -> Missing_fonts {
 }
 
 extern "C" rhino_status rhino_missing_fonts_read(uint32_t document, uint32_t* missing, rhino_rows names) noexcept {
-    return values::boundary(
-        borrowed(missing),
-        [document](const rhino_rows& receiver) {
-            return values::document_of(document).and_then([&receiver](CRhinoDoc& found) {
-                const auto census = missing_census(found);
-                values::Text_rows texts;
-                return traverse(census.names, [&texts](const std::wstring& name) {
-                    return texts.try_view(name);
-                }).and_then([&receiver](const auto& encoded) {
-                      return values::answer(receiver, encoded);
-                  }).transform([&census] { return census.count; });
-            });
-        },
-        values::receiver_of(names));
+    return values::boundary(borrowed(missing), [document, &names] {
+        return values::document_of(document).transform(missing_census).and_then([&names](const Missing_fonts& census) {
+            return values::answer_texts(names, census.names).transform([&census] { return census.count; });
+        });
+    });
 }
 
 // --- [DIMENSIONS]

@@ -22,7 +22,7 @@ public struct FilmTable: Equatable, Sendable {
     }
 
     public static func developed(_ process: Film_process, into table: any MTLTexture) -> Pass {
-        .plan(Pass.Plan(unsafe imaging_film_table_plan, process, writing: [film_role.table: .texture(table)], library: .imaging))
+        .plan(Pass.Plan(unsafe imaging_film_table_plan, process, writing: [imaging_film_role.table: .texture(table)], library: .imaging))
     }
 
     static func requireTable(_ table: any MTLTexture) throws(RenderingError) {

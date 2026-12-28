@@ -116,7 +116,7 @@ public import SwiftUI
         }
     }
 
-    private struct Drawn: DrawnEffect {
+    private struct Drawn: DrawnEffect, UnkeptEffect {
         let outline: AlphaOutline
         let distance: FieldPicture
         let range: Float

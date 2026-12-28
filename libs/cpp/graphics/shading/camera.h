@@ -414,7 +414,7 @@ shading_camera_look_at(const packed_float3 eye, const packed_float3 target, cons
     const float along = back.x * level.x + back.y * level.y + back.z * level.z;
     const packed_float3 east = {1.0F, 0.0F, 0.0F};
     const packed_float3 north = {0.0F, 1.0F, 0.0F};
-    const packed_float3 other = back.x * back.x < 0.5F ? east : north;
+    const packed_float3 other = back.y * back.y < 0.5F ? north : east;
     const packed_float3 held = along * along < 0.999999F ? level : other;
     const packed_float3 right = shading_camera_unit(held.y * back.z - held.z * back.y, held.z * back.x - held.x * back.z, held.x * back.y - held.y * back.x);
     const shading_camera_pose pose = {

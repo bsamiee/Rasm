@@ -73,7 +73,7 @@ internal import simd
     }
 }
 
-@MemberwiseInit(.public) public struct HatchedLines: RenderedEffect {
+@MemberwiseInit(.public) public struct HatchedLines: RenderedEffect, Simulated {
     public var layers: [Hatch_layer]
     public var ink: EffectColor = .black
     public var paper: EffectColor = .white
@@ -86,6 +86,7 @@ internal import simd
     public var toning: Float = 0
     public var seed: UInt32 = 0
 
+    public var clock: SimulationClock { guides.clock }
     public var drivers: EffectDriver { guides.drivers }
     public var authoredColors: [EffectColor] { [ink, paper] }
 

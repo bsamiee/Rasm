@@ -1,14 +1,16 @@
 #pragma once
 
-#include <embree4/rtcore.h>
+#include <embree4/rtcore_scene.h>
 
 #include <Eigen/Core>
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -34,21 +36,18 @@ struct Nearest {
 struct Lines {
     std::vector<mesh_segment> segments;
     std::vector<std::array<Eigen::Vector3f, 2>> facings;
-    std::unique_ptr<RTCDeviceTy, std::constant_wrapper<rtcReleaseDevice>> device;
     std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>> tree;
-
-    explicit Lines(const std::vector<Piece>& pieces);
-    Lines(Lines&&) = delete;
-    auto operator=(Lines&&) -> Lines& = delete;
 
     auto from(std::uint32_t segment, const Eigen::Vector3f& point) const -> Nearest;
     auto near(const Eigen::Vector3f& point, float reach, const std::function<float(const Nearest&, float)>& visit) const -> void;
-    auto nearest(const Eigen::Vector3f& point, const Eigen::Vector3f& facing, float reach) const -> std::optional<Nearest>;
+    auto nearest(const Eigen::Vector3f& point, const Eigen::Vector3f& facing, float reach, std::uint32_t guess) const -> std::optional<Nearest>;
     auto place(const Nearest& found) const -> Eigen::Vector3f;
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto strung(std::span<const Piece> pieces, const Progress& progress) -> std::expected<std::unique_ptr<mesh_lines>, mesh_status>;
+
 }
 
-struct mesh_lines : geometry::meshes::Lines {
-    using Lines::Lines;
-};
+struct mesh_lines : geometry::meshes::Lines {};

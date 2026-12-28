@@ -15,7 +15,6 @@
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/kernel.h"
 
 namespace graphics::imaging {
 
@@ -58,29 +57,19 @@ auto passes_of(std::span<const imaging_neural_layer> layers) {
 auto shaped(const imaging_neural_layer& layer, std::uint32_t before, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
     const bool weighs = layer.weighs != 0U;
     const auto width = layer.width <= 32U ? 32U : 64U;
-    const auto positive = [row](scheduling::Control_name control, float value) { return within(control, value, 0.0, greatest_finite, row); };
-    return every(within("layers.width", layer.width, width, width, row),
-        within("layers.hidden", layer.hidden, 0U, neural_products - 1U, row),
+    return every(entry_within_limits<&imaging_neural_network::layers>(layer, row),
+        within("layers.width", layer.width, width, width, row),
         within("layers.targets", layer.targets, 1U, weighs ? 1U : std::min(std::uint32_t{neural_pictures}, width / 4U), row),
         within("layers.guides", layer.guides, before == 0U ? 1U : 0U, neural_pictures - before, row),
-        within("layers.side", layer.side, layer.side | 1U, weighs ? std::sqrt(width) : 9.0, row),
-        positive("layers.slope", layer.slope),
-        positive("layers.spacing", layer.spacing),
-        positive("layers.narrowing", layer.narrowing),
-        positive("layers.widening", layer.widening),
-        positive("layers.kept", layer.kept))
+        within("layers.side", layer.side, layer.side | 1U, weighs ? std::sqrt(width) : 9.0, row))
         .and_then([&] { return within("layers.guides", neural_pass_after(before, layer).inputs, width, neural_inputs, row); });
 }
 
 auto gridded(const imaging_neural_grade& grade, std::uint32_t slices, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     return every(supplies(request, imaging_neural_role_picture, "picture"),
         within("layers.targets", slices, std::max(4U, (slices + 1U) / 2U * 2U), neural_pictures),
-        within("grade.across", grade.across, 1.0, grid_longest_side),
-        within("grade.down", grade.down, 1.0, grid_longest_side),
         within("grade.range", std::abs(double{grade.range.y} - double{grade.range.x}), least_normal, greatest_finite),
-        within("grade.stops.x", grade.stops.x, -greatest_finite, greatest_finite),
-        within("grade.stops.y", grade.stops.y, -greatest_finite, greatest_finite),
-        entry_within_limits<&imaging_neural_network::grade>(grade, 0U, grade.strength));
+        entry_within_limits<&imaging_neural_network::grade>(grade, 0U));
 }
 
 auto carried(const imaging_neural_network& network, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {

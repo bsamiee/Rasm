@@ -1,6 +1,7 @@
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreImage
 public import Foundation
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -23,7 +24,8 @@ extension Design {
         let (folder, stem) = (url.deletingLastPathComponent(), url.deletingPathExtension().lastPathComponent)
         let shown = Dictionary(pictures.map { shown in (shown.path, shown.picture) }) { first, _ in first }
         let named = clips.mapValues { clip in FieldPicture.file(clip) }.merging(shown) { _, picture in picture }.sorted { one, other in one.key < other.key }
-        let paths = try await named.enumerated().map { index, file in (path: file.key, picture: file.value, name: "\(stem)_\(index + 1)") }.concurrentMap { file async throws(RenderingError) in
+        let files = named.enumerated().map { index, file in (path: file.key, picture: file.value, name: "\(stem)_\(index + 1)") }
+        let paths = try await files.concurrentMap { file async throws(RenderingError) -> (String, String) in
             (file.path, try await file.picture.saved(in: folder, named: file.name, copies: gathers, by: queue.ciContext))
         }
         let design = try naming(Dictionary(uniqueKeysWithValues: paths), relativeTo: folder)
@@ -60,12 +62,15 @@ extension URL {
     fileprivate func placed(in folder: URL, named name: String, copies: Bool) async throws(RenderingError) -> String {
         let (parts, home) = (standardizedFileURL.pathComponents, folder.standardizedFileURL.pathComponents)
         let shared = zip(parts, home).prefix { one, other in one == other }.count
-        let path = (Array(repeating: "..", count: home.count - shared) + parts.dropFirst(shared)).joined(separator: "/")
-        return try await !copies || shared == home.count
-            ? path
-            : deliver(to: folder) { staging throws(RenderingError) in
+        let steps: [String] = Array(repeating: "..", count: home.count - shared) + parts.dropFirst(shared)
+        switch copies && shared < home.count {
+        case false: return steps.joined(separator: "/")
+        case true:
+            _ = try await deliver(to: folder) { staging throws(RenderingError) in
                 try RenderingError.bridging(as: RenderingError.unwritten) { try FileManager.default.copyItem(at: self, to: staging.appending(component: name)) }
                 return [name]
-            }.first?.lastPathComponent ?? name
+            }
+            return name
+        }
     }
 }

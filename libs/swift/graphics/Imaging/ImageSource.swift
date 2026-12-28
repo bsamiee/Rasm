@@ -80,7 +80,8 @@ public enum ImageSource: Hashable, Sendable {
         try RenderingError.require((0..<CGImageSourceGetCount(source)).contains(index), .parameters)
         let file = (CGImageSourceCopyProperties(source, nil) as? [CFString: Any])?[kCGImagePropertyFileContentsDictionary] as? [CFString: Any]
         let images = file?[kCGImagePropertyImages] as? [[CFString: Any]] ?? []
-        let contents = images.enumerated().first { position, image in (image[kCGImagePropertyImageIndex] as? Int ?? position) == index }?.element ?? [:]
+        let places = images.enumerated().map { position, image in image[kCGImagePropertyImageIndex] as? Int ?? position }
+        let contents = places.firstIndex(of: index).map { place in images[place] } ?? [:]
         return SourceFrame(source: source, index: index, properties: try read(CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]), contents: contents)
     }
 

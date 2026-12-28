@@ -107,7 +107,8 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_marks {
     float size PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Length of the largest") USUAL(0.0001F, 0.1F);
     float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shortest of one grade over its longest");
     float abundance PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Area under the next grade, half as long, over that of this one");
-    float depth PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Depth over the width, below 0 for a lump, a blister or a raised grain. Deeper than its body is thick, a mark goes through it")
+    float depth PARAMETER(
+        parameter_unit_one, -1.0F, 20.0F, "Depth over the width, as a pin goes far past 1, below 0 for a lump, a blister or a raised grain. Deeper than its body is thick, a mark goes through it")
         USUAL(-0.15F, 0.15F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that depth that differs from one to the next");
     float easing PARAMETER(parameter_unit_one, 0.55F, 4.0F, "Section of one: near 0.55 a ball's with an upright rim, 1 a bowl's, 2 a dish that eases into the face") USUAL(0.6F, 2.0F);
@@ -386,18 +387,21 @@ template <typename Rich>
 }
 
 [[gnu::always_inline]] inline auto material_marks::operator()(const Surface_state held) const -> Surface_state {
-    const float thickness = held.surface.thickness;
-    const bool deeper = thickness > 0.0F && depth * size > thickness;
-    const Impression marks = landed(held.site, 0.0F, Even_content{}, 1.0F, deeper ? thickness : INFINITY, deeper ? 0.5F * size : 0.0F);
-    const Dual<2> rise = thickness > 0.0F ? max(marks.rise, -thickness) : marks.rise;
-    const Dual<2> sunk = min(rise, 0.0F);
-    const float2 extent = metal::exp2(-stretch) * size * float2(metal::max(depth, 0.0F), 1.0F);
-    const Dual<2> loose = held.surroundings.loose;
-    return pierced(held, marks)
-        .with<&Surface_state::recess, &Surface_state::recess_extent, &Surface_state::surroundings>(held.recess - sunk,
-            extent.x > held.recess_extent.x ? extent : held.recess_extent,
-            with<&Surface_surroundings::loose>(held.surroundings, extent.x > 0.0F && loose.value > extent.x ? max(loose + sunk, 0.0F) : loose))
-        .raised(rise);
+    const auto struck = [&] {
+        const float thickness = held.surface.thickness;
+        const bool deeper = thickness > 0.0F && depth * size > thickness;
+        const Impression marks = landed(held.site, 0.0F, Even_content{}, 1.0F, deeper ? thickness : INFINITY, deeper ? 0.5F * size : 0.0F);
+        const Dual<2> rise = thickness > 0.0F ? max(marks.rise, -thickness) : marks.rise;
+        const Dual<2> sunk = min(rise, 0.0F);
+        const float2 extent = metal::exp2(-stretch) * size * float2(metal::max(depth, 0.0F), 1.0F);
+        const Dual<2> loose = held.surroundings.loose;
+        return pierced(held, marks)
+            .with<&Surface_state::recess, &Surface_state::recess_extent, &Surface_state::surroundings>(held.recess - sunk,
+                extent.x > held.recess_extent.x ? extent : held.recess_extent,
+                with<&Surface_surroundings::loose>(held.surroundings, extent.x > 0.0F && loose.value > extent.x ? max(loose + sunk, 0.0F) : loose))
+            .raised(rise);
+    };
+    return held.ice.value >= 0.0F ? struck() : held;
 }
 
 [[gnu::always_inline]] static inline auto landed(const material_marks_rows causes, const Surface_location at, const float lay = 0.0F) -> Impression {

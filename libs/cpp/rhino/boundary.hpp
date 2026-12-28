@@ -23,6 +23,7 @@
 #include "arguments.hpp"
 #include "buffers.h"
 #include "data/outcomes/requirements.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "errors.h"
 #include "errors.hpp"
 #include "sdk.h"
@@ -150,6 +151,11 @@ auto answer(const rhino_rows& receiver, Geometry_rows<Row, Geometry> made) -> st
 template <std::derived_from<ON_Geometry> Geometry>
 auto answer(const rhino_rows& receiver, std::vector<std::unique_ptr<Geometry>> made) -> std::expected<void, Rhino_error> {
     return answer(receiver, Geometry_rows<std::byte, Geometry>{.geometry = std::move(made)});
+}
+
+auto answer_texts(const rhino_rows& receiver, const std::ranges::input_range auto& texts) -> std::expected<void, Rhino_error> {
+    Text_rows units;
+    return data::outcomes::traverse(texts, [&units](const auto& text) { return units.try_view(text); }).and_then([&receiver](const std::vector<rhino_text>& rows) { return answer(receiver, rows); });
 }
 
 template <typename... Lent, std::invocable<Text_rows&, Lent&...> Work>

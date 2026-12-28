@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
@@ -52,6 +53,7 @@ using data::outcomes::borrowed;
 using data::outcomes::build_from;
 using data::outcomes::each;
 using data::outcomes::filled;
+using data::outcomes::find;
 using data::outcomes::One_of;
 using data::outcomes::present;
 using data::outcomes::require;
@@ -94,8 +96,7 @@ public:
 
     auto LoadProfileString(const wchar_t* section, const wchar_t* key, ON_wString& value) const -> bool override {
         const auto name = key_of(section == nullptr ? std::wstring_view{} : section, key == nullptr ? std::nullopt : std::optional{std::wstring_view{key}});
-        const auto found = name ? rows_.find(*name) : rows_.end();
-        const auto held = borrowed(found == rows_.end() ? nullptr : &found->second);
+        const auto held = name.and_then([this](const Key& wanted) { return find(rows_, wanted); });
         std::ranges::for_each(held, [&value](const ON_wString& text) { value = text; });
         return held.has_value();
     }

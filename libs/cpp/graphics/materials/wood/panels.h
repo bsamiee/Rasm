@@ -3,7 +3,7 @@
 #include "graphics/materials/cement/terrazzo.h" // IWYU pragma: keep
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/layup.h"
+#include "graphics/materials/structure/layering.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/fields/field.h"

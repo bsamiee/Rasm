@@ -447,7 +447,7 @@ inline auto material_layer::operator()(const Surface_state held, const Surface_s
     const auto lying = [&] {
         const auto around = with<&Surface_surroundings::loose, &Surface_surroundings::matter>(second.surroundings, held.surroundings.loose, held.surroundings.matter);
         return whole.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden>(
-            around, held.ice.value > 0.0F ? held.bed : second.bed, held.ice, held.overburden);
+            around, held.ice.value != 0.0F ? held.bed : second.bed, held.ice, held.overburden);
     };
     const Surface_state over = second.surroundings.loose.value > 0.0F ? whole : lying();
     return gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift) : covered(held, over.raised(lift), covering, carried);

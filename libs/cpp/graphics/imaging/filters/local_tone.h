@@ -22,20 +22,20 @@ enum : uint32_t { local_tone_references = 64U, local_tone_levels = 14U, local_to
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Tone_equalization {
-    float darkest MEANING("Stops from the pivot where the histogram starts");
-    float range MEANING("Stops the histogram spans");
-    float limit MEANING("Greatest gain in contrast");
-    float amount MEANING("Share of the equalized level taken, where 0 leaves the picture alone");
-    uint32_t columns MEANING("Areas across, each with a curve of its own");
-    uint32_t rows MEANING("Areas down");
+    float darkest PARAMETER(parameter_unit_stop, -__FLT_MAX__, __FLT_MAX__, "Stops from the pivot where the histogram starts") USUAL(-10.0F, -4.0F);
+    float range PARAMETER(parameter_unit_stop, 0x1p-126F, __FLT_MAX__, "Stops the histogram spans") USUAL(8.0F, 16.0F);
+    float limit PARAMETER(parameter_unit_one, 1.0F, __FLT_MAX__, "Greatest gain in contrast") USUAL(1.0F, 8.0F);
+    float amount PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Share of the equalized level taken, where 0 leaves the picture alone") USUAL(0.0F, 1.0F);
+    uint32_t columns PARAMETER(parameter_unit_one, 1, 64, "Areas across, each with a curve of its own") USUAL(4, 16);
+    uint32_t rows PARAMETER(parameter_unit_one, 1, 64, "Areas down") USUAL(4, 16);
 } Tone_equalization;
 
 typedef struct Haze {
     packed_float3 air MEANING("Light of the air, where none is measured");
-    float strength PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the haze removed, where negative values add haze") USUAL(0.0F, 1.0F);
-    float minimum_transmission PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least share of a surface's light that counts as seen, which holds noise back") USUAL(0.05F, 0.3F);
+    float strength PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Share of the haze removed, where negative values add haze") USUAL(0.0F, 1.0F);
+    float minimum_transmission PARAMETER(parameter_unit_one, 0x1p-126F, 1.0F, "Least share of a surface's light that counts as seen, which holds noise back") USUAL(0.05F, 0.3F);
     float air_tolerance MEANING("Difference from the air below which a texel is sky and keeps its light");
-    float veil_power MEANING("Exponent of the mean that finds the clearest texel, where 1 is the plain mean");
+    float veil_power PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Exponent of the mean that finds the clearest texel, where 1 is the plain mean") USUAL(1.0F, 16.0F);
     float spread MEANING("Share of the short side over which measured air keeps its color");
     float selectivity MEANING("How strongly the brightest, clearest air sets the color");
     float smoothness MEANING("Stops of texture at which a cell counts as a surface and not as air");
@@ -44,11 +44,11 @@ typedef struct Haze {
 
 typedef struct Local_tone {
     Light_weights light;
-    float pivot MEANING("Middle gray as the logarithm of light, where shadows end and highlights start");
-    packed_float2 contrast MEANING("Contrast of areas in shadows and in highlights, where 1 leaves it alone");
-    packed_float2 lift MEANING("Stops added to shadows and to highlights");
-    float reach MEANING("Stops from the pivot to half of the lift");
-    packed_float2 detail PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the gain on detail that the deepest shadows and the brightest highlights take");
+    float pivot PARAMETER(parameter_unit_stop, -__FLT_MAX__, __FLT_MAX__, "Middle gray as the logarithm of light, where shadows end and highlights start") USUAL(-4.0F, 0.0F);
+    packed_float2 contrast PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Contrast of areas, where 1 leaves it alone") LANES("shadows", "highlights") USUAL(0.0F, 2.0F);
+    packed_float2 lift PARAMETER(parameter_unit_stop, -__FLT_MAX__, __FLT_MAX__, "Stops added") LANES("shadows", "highlights") USUAL(-4.0F, 4.0F);
+    float reach PARAMETER(parameter_unit_stop, 0x1p-126F, __FLT_MAX__, "Stops from the pivot to half of the lift") USUAL(1.0F, 4.0F);
+    packed_float2 detail PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Share of the gain on detail the ends of the scale take") LANES("shadows", "highlights") USUAL(0.0F, 1.0F);
     float edge PARAMETER(parameter_unit_stop, 0x1p-23F, __FLT_MAX__, "Stops of contrast above which a change of light is an edge and stays") USUAL(0.25F, 2.0F);
     float noise PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Contrast of grain at the pivot in stops, which gets no gain") USUAL(0.0F, 0.1F);
     float darkest MEANING("Stops from the pivot to the darkest light told apart. What is darker is treated as this");
@@ -107,9 +107,9 @@ typedef struct Tone_by_area {
     Local_tone tone;
     const Detail_gain* _Nullable gains MEANING("Narrowest first. A width between two takes a gain between theirs, and one past the ends the gain of the nearest");
     size_t gain_count;
-    float area MEANING("Width of the area that shares one tone, as a share of the short side, 0 for each pixel alone");
-    float veil MEANING("Width over which like light shares one haze, as a share of the short side, 0 to take a given veil as it is");
-    float density MEANING("Extinction for each unit of distance, where distances are given");
+    float area PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Width of the area that shares one tone, 0 for each pixel alone") USUAL(0.0F, 0.2F);
+    float veil PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Width over which like light shares one haze, 0 to take a given veil as it is") USUAL(0.0F, 0.1F);
+    float density PARAMETER(parameter_unit_per_meter, 0.0F, __FLT_MAX__, "Extinction for each unit of distance, where distances are given") USUAL(0.0F, 0.1F);
     uint32_t measures_air MEANING("1 finds the light of the air in the picture, 0 takes the one stated");
 } Tone_by_area;
 

@@ -21,8 +21,9 @@ private func strokes(_ count: Int) -> [Warp_stroke] {
     (0..<count).map { index in
         let turn = 2.399_963_2 * Float(index)
         let away = 0.42 * ((Float(index) + 0.5) / Float(count)).squareRoot()
+        let way = SIMD2<Float>(cos(turn), sin(turn))
         return Warp_stroke(
-            center: SIMD2(0.5 + away * cos(turn), 0.5 + away * sin(turn)), travel: 0.03 * SIMD2(sin(turn), cos(turn)), radius: 0.11, pressure: index % 3 == 0 ? 0.25 : 0,
+            center: 0.5 + away * way, travel: SIMD2(0.03 * way.y, 0.03 * way.x), radius: 0.11, pressure: index % 3 == 0 ? 0.25 : 0,
             turn: index % 3 == 1 ? 0.2 : 0, falloff: 2, restored: 0, frozen: 0, resting: 0, reserved: 0)
     }
 }
@@ -105,8 +106,11 @@ extension Workload {
         Self(Grade([.primary(lift: SIMD3(repeating: 0.05), gamma: SIMD3(repeating: 1.1))]), "primary").shows(light: 0.95...0.99, detail: 0.95...0.99)
         Self(Grade([.curves(master: [SIMD3(0, 0, 1), SIMD3(0.5, 0.58, 1.1), SIMD3(1, 1, 1)])]), "curves").shows(light: 1.02...1.4, changed: 0.9...1)
         Self("cube") { _ in
-            let entries = (0..<(17 * 17 * 17)).map { index in SIMD3(Float(index % 17), Float(index / 17 % 17), Float(index / 289)) / 16 }
-            let warmed = entries.map { color in simd_clamp(color * SIMD3(1.08, 1, 0.9) + SIMD3(0.02, 0, -0.02), .zero, .one) }
+            let (gain, lift) = (SIMD3<Float>(1.08, 1, 0.9), SIMD3<Float>(0.02, 0, -0.02))
+            let warmed = (0..<(17 * 17 * 17)).map { index -> SIMD3<Float> in
+                let color = SIMD3<Float>(Float(index % 17), Float(index / 17 % 17), Float(index / 289)) / 16
+                return (color * gain + lift).clamped(lowerBound: .zero, upperBound: .one)
+            }
             return Grade([.cube(try ColorCube(size: 17, samples: warmed), in: .light)])
         }.shows(light: 0.96...1.03, detail: 0.96...1.03)
         Self(Grade([.fill(PerceptualColor(gamut: .sRGB, linear: SIMD3(0.9, 0.3, 0.05), alpha: 0.5))]), "fill").shows(light: 0.89...0.92, detail: 0.49...0.51)

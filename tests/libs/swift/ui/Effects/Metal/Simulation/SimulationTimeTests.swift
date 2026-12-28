@@ -67,7 +67,7 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
     private static let plume: Fluid = {
         var vent = simulation_fluid_source.plain
         (vent.matter.smoke, vent.matter.temperature, vent.rates.smoke, vent.rates.temperature) = (0.05, 340, 20, 20)
-        return Fluid(sources: [Shaped(in: CGRect(x: 0.35, y: 0.6, width: 0.3, height: 0.3), vent)], space: SimulationSpace(cells: 32, across: .open, down: .open))
+        return Fluid(sources: [SimulationRow(in: CGRect(x: 0.35, y: 0.6, width: 0.3, height: 0.3), vent)], space: SimulationSpace(cells: 32, across: .open, down: .open))
     }()
 
     // --- [FRAMES]

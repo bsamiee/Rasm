@@ -2,7 +2,7 @@ include "declarations";
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-def claimed: ["chains", "deliveries", "file_names", "packed_letters", "profiles"];
+def claimed: ["chains", "deliveries", "file_names", "packed_letters", "profiles", "weights"];
 
 def role($name; $enumerations): .role // (if any($enumerations.field_kind.cases[]?; .notes.record[0] == $name) then [{symbol: "material_role_field"}, {value: 1}] else null end);
 
@@ -34,6 +34,10 @@ def deliveries($book): $book.claims.deliveries[0].value // {} | . as $deliveries
     | ([.[].properties[][] | .conversion | strings] | unique - $book.operations) as $unknown
     | if $strangers != [] then refused("deliveries"; "name \($strangers | join(", ")), no material_property") elif $unknown != [] then refused("deliveries"; "convert by \($unknown | join(", ")), no function of a header") else $deliveries end;
 
+def weights($book): $book.claims.weights[0].value // {} | . as $weights
+    | ([(keys_unsorted[] | split(".")[0]), .[][][]] | unique - [$book.enumerations.material_property.cases[]?.name]) as $strangers
+    | if $strangers != [] then refused("weights"; "name \($strangers | join(", ")), no material_property") else $weights end;
+
 def pictures($book): ["profiles", "file_names", "packed_letters"] | map(. as $key | {$key: ($book.claims[$key][0].value // {})}) | add | . as $pictures
     | ([$book.enumerations.material_property.cases[]? | .notes.channel[1].value as $lanes | (.name, (.notes.exchange[0]? | strings)) | {key: ., value: $lanes}] | from_entries) as $lanes
     | ([(.profiles[][], .file_names[] | .channels[], .assumed[]?), .packed_letters[]] | unique | map(select(capture("^-?(?<name>\\w+)(\\.(?<lane>\\d+))?$") | ($lanes[.name] // 0) <= (.lane // "0" | tonumber)))) as $strangers
@@ -51,5 +55,5 @@ def chains($book): ([$book.claims.chains[]?.value] | add) as $laid
     )) catch {refused: located($book; "chains.\($name)")}]
     | accepted($book.own; .[].refused | values) | map(select(.refused == null)) | from_entries;
 
-def extended($book): (if $book.enumerations.material_property == null then {} else {state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), colors: colors($book), deliveries: deliveries($book)} + pictures($book) end)
+def extended($book): (if $book.enumerations.material_property == null then {} else {state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), colors: colors($book), deliveries: deliveries($book), weights: weights($book)} + pictures($book) end)
     + {chains: chains($book)} + interface($book; ["material_"]; ["texture_memory"]; ["material_role", "material_transform", "parameter_scalar", "parameter_unit"]);

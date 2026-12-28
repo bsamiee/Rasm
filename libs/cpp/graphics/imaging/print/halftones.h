@@ -338,9 +338,9 @@ static inline auto marks_order(const Print_screen screen, const float2 cell, con
     const Screen_lattice lattice = screen.lattice;
     const Screen_mark shape = screen.mark;
     const Screen_sequence sequence = screen.sequence;
-    const int columns = int(lattice.columns);
+    const int columns = int(metal::max(lattice.columns, 1U));
     const uint doublings = lattice.columns > 1U ? 32U - metal::clz(lattice.columns - 1U) : 0U;
-    const float grown = metal::mix(1.0F / float(lattice.columns * lattice.columns), 1.0F, 1.0F - sequence.dispersion);
+    const float grown = metal::mix(1.0F / float(columns * columns), 1.0F, 1.0F - sequence.dispersion);
     const float2 home = metal::floor(cell);
     const auto sized = [&](const float2 offset) {
         const float2 placed(offset.x + lattice.stagger * offset.y, lattice.aspect * offset.y);

@@ -8,11 +8,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <vector>
 
 #include "atlas.hpp"
@@ -20,7 +20,6 @@
 #include "data/outcomes/requirements.hpp"
 #include "graphics/shading/primitives.h"
 #include "scene.hpp"
-#include "topology.hpp"
 
 namespace geometry::meshes {
 
@@ -40,12 +39,7 @@ struct Look {
 
 struct Way_out {
     float thinness{};
-    Hit end{.site = {.body = absent, .triangle = 0U, .weights = {}, .coverage = 0.0F}, .distance = std::numeric_limits<float>::infinity()};
-};
-
-struct Depth {
-    float meters;
-    mesh_site end;
+    Hit end{.site = nowhere, .distance = std::numeric_limits<float>::infinity()};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -88,11 +82,10 @@ auto exposure(const Scene& scene, const Look& look, mesh_space space, const Surf
     return made;
 }
 
-auto opened(const Eigen::Vector<float, 5>& found) -> std::array<float, 4> { return packed(found.head<3>().stableNormalized(), found[3]); }
-
-auto depth(const Shape& shape, const Look& look, std::uint32_t triangle, const Eigen::Vector3f& weights) -> Depth {
-    const Eigen::Vector3f inward = -shape.face(triangle).stableNormalized();
-    const Eigen::Vector3f origin = lifted(shape.corners(triangle) * weights, inward);
+auto depth(const Look& look, const Surface_point& at) -> Hit {
+    const Shape& shape = *at.body.get().shape;
+    const Eigen::Vector3f inward = -shape.face(at.triangle).stableNormalized();
+    const Eigen::Vector3f origin = lifted(at.within(), inward);
     const Eigen::Matrix3f turn = turned_to(inward);
     const auto ways = std::ranges::fold_left(look.ways, Way_out{}, [&](const Way_out& held, const Eigen::Vector3f& way) {
         return shape.way_out(origin, turn * way, look.reach / way.z())
@@ -101,10 +94,8 @@ auto depth(const Shape& shape, const Look& look, std::uint32_t triangle, const E
             })
             .value_or(Way_out{.thinness = held.thinness + 1.0F / look.reach, .end = held.end});
     });
-    return {.meters = ways.thinness > 0.0F ? static_cast<float>(look.ways.size()) / ways.thinness : 0.0F, .end = ways.end.site};
+    return {.site = ways.end.site, .distance = ways.thinness > 0.0F ? static_cast<float>(look.ways.size()) / ways.thinness : 0.0F};
 }
-
-auto inward_look(const mesh_thickness& asked) -> Look { return look_of({.toward = {}, .spread = asked.spread, .reach = asked.reach, .error = asked.error, .space = mesh_space_scene}); }
 
 // --- [CHANGES]
 
@@ -124,24 +115,13 @@ auto shelters(const Cell_reach& cell, const Placed& body, const Eigen::AlignedBo
     const float rise = out.dot(away) + 0.5F * out.cwiseAbs().dot(sizes) + bulge * radius;
     const float sine = std::sin(std::min(asked.spread, 0.5F * std::numbers::pi_v<float>));
     const float shown = Eigen::Vector3f{sizes.x() * sizes.y(), sizes.y() * sizes.z(), sizes.z() * sizes.x()}.norm() * std::min(1.0F, rise / gap + bulge);
-    const bool lies_toward = stated.isZero() || std::acos(std::clamp(stated.normalized().dot(away) / distance, -1.0F, 1.0F)) < asked.spread + half;
+    const bool lies_toward = stated.isZero() || angle_between(stated.normalized(), away / distance) < asked.spread + half;
     return rise > 0.0F && lies_toward && (asked.reach <= 0.0F || gap < asked.reach) && shown > kept_share * asked.error * std::numbers::pi_v<float> * sine * sine * gap * gap;
-}
-
-auto changed(const Atlas& atlas, const Scene& before, const Scene& after, std::uint32_t body, const mesh_openness& asked, const Progress& progress)
-    -> std::expected<std::vector<mesh_window>, mesh_status> {
-    const auto& now = after.bodies[body];
-    const bool still = now.stands_as(before.bodies[body]);
-    const auto others = moved(before, after);
-    return atlas.windows(
-        [&](std::size_t, const Cell_reach& cell) { return !still || std::ranges::any_of(others, [&](const Eigen::AlignedBox3f& other) { return shelters(cell, now, other, asked); }); }, progress);
 }
 
 auto valid(const mesh_openness& asked) -> bool {
     return asked.error > 0.0F && asked.spread >= 0.0F && asked.spread <= std::numbers::pi_v<float> && asked.reach >= 0.0F && asked.space <= mesh_space_raster;
 }
-
-auto valid(const mesh_thickness& asked) -> bool { return asked.error > 0.0F && asked.spread >= 0.0F && asked.spread < 0.5F * std::numbers::pi_v<float> && asked.reach >= 0.0F; }
 
 }
 
@@ -151,19 +131,18 @@ extern "C" mesh_status mesh_openness_measure(
     const mesh_places* places, const mesh_openness* openness, const uint32_t* _Nullable cancelled, double* _Nullable share, packed_float4* _Nullable open, float* _Nullable received) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
         const auto measure = [&](const Places& held) {
-            const auto shares = borrowed(lanes(open), held.count());
-            const auto arrivals = borrowed(received, held.count());
+            const auto shares = lanes<4>(open, held.count);
+            const auto arrivals = borrowed(received, held.count);
             const auto look = look_of(*openness);
-            const std::array accuracy{Accuracy{.error = openness->error, .stride = held.stride(places->detail)}};
             return measured<5>(
                 held,
-                accuracy,
+                std::array{Accuracy{.error = openness->error, .width = places->detail}},
                 progress,
                 [&](std::size_t, const Surface_point& at) { return exposure(*places->scene->held, look, openness->space, at); },
-                unsettled,
                 [&](std::size_t place, const std::optional<Eigen::Vector<float, 5>>& found) {
-                    put(shares, place, [&] { return found.transform(opened).value_or(std::array{0.0F, 0.0F, 1.0F, 1.0F}); });
-                    put(arrivals, place, [&] { return found.transform([](const Eigen::Vector<float, 5>& lanes) static { return lanes[4]; }).value_or(1.0F); });
+                    const Eigen::Vector<float, 5> seen = found.value_or(Eigen::Vector<float, 5>{0.0F, 0.0F, 1.0F, 1.0F, 1.0F});
+                    put(shares, place, [&] { return packed(seen.head<3>().stableNormalized(), seen[3]); });
+                    put(arrivals, place, [&] { return seen[4]; });
                 });
         };
         return require(valid(*openness), mesh_status_invalid).and_then([&] { return places_of(*places, true); }).and_then(measure);
@@ -181,12 +160,18 @@ extern "C" mesh_status mesh_openness_changes_find(const mesh_atlas* atlas,
     size_t capacity,
     size_t* count) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
-        const auto find = [&](std::span<mesh_window> rows) {
-            return changed(*atlas, *before->held, *after->held, body, *openness, progress).transform([&](const std::vector<mesh_window>& found) { list<mesh_window>(found, rows, *count); });
+        const auto find = [&] {
+            const auto& now = after->held->bodies[body];
+            const bool still = now.stands_as(before->held->bodies[body]);
+            const auto others = moved(*before->held, *after->held);
+            const auto changed = [&](std::size_t, const Cell_reach& cell) {
+                return !still || std::ranges::any_of(others, [&](const Eigen::AlignedBox3f& other) { return shelters(cell, now, other, *openness); });
+            };
+            return atlas->windows(changed, progress);
         };
         return require(valid(*openness) && atlas->lies_on(*before->held, body) && atlas->lies_on(*after->held, body), mesh_status_invalid)
-            .and_then([&] { return elements(windows, capacity); })
-            .and_then(find);
+            .and_then(find)
+            .transform([&](const std::vector<mesh_window>& found) { list<mesh_window>(found, borrowed(windows, capacity), *count); });
     });
 }
 
@@ -195,41 +180,40 @@ extern "C" mesh_status mesh_openness_changes_find(const mesh_atlas* atlas,
 extern "C" mesh_status mesh_thickness_measure(
     const mesh_places* places, const mesh_thickness* thickness, const uint32_t* _Nullable cancelled, double* _Nullable share, float* _Nullable depths, mesh_site* _Nullable ends) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
+        const mesh_openness inward{.toward = {}, .spread = thickness->spread, .reach = thickness->reach, .error = thickness->error, .space = mesh_space_scene};
         const auto measure = [&](const Places& held) {
-            const auto meters = borrowed(depths, held.count());
-            const auto exits = borrowed(ends, held.count());
-            const auto look = inward_look(*thickness);
-            const auto depth_at = [&](const Surface_point& at) { return depth(*at.body.get().shape, look, at.triangle, at.weights); };
+            const auto meters = borrowed(depths, held.count);
+            const auto exits = borrowed(ends, held.count);
+            const auto look = look_of(inward);
             const auto apart = [&] {
-                return each_place(held, progress, [&](std::size_t index, const mesh_site& site, const std::optional<Surface_point>& point) {
-                    const auto found = point.transform(depth_at).value_or(Depth{.meters = 0.0F, .end = Way_out{}.end.site});
-                    put(meters, index, [&] { return found.meters; });
+                return each_place(held, progress.part(0.8), [&](std::size_t index, const Place& at) {
+                    const auto found = at.point.transform([&](const Surface_point& point) { return depth(look, point); }).value_or(Hit{.site = nowhere, .distance = 0.0F});
+                    put(meters, index, [&] { return found.distance; });
                     put(exits, index, [&] {
-                        return mesh_site{.body = found.end.body == absent ? found.end.body : site.body, .triangle = found.end.triangle, .weights = found.end.weights, .coverage = found.end.coverage};
+                        return mesh_site{.body = found.site.coverage > 0.0F ? at.site.body : absent, .triangle = found.site.triangle, .weights = found.site.weights, .coverage = found.site.coverage};
                     });
                 });
             };
             const auto joined = [&] {
                 constexpr auto deepest = std::numeric_limits<float>::max();
-                const std::array accuracy{Accuracy{.error = thickness->error, .stride = held.stride(places->detail)}};
                 return measured<1>(
                     held,
-                    accuracy,
-                    progress,
+                    std::array{Accuracy{.error = thickness->error, .width = places->detail}},
+                    progress.part(0.8),
                     [&](std::size_t, const Surface_point& at) {
-                        const float found = depth_at(at).meters;
+                        const float found = depth(look, at).distance;
                         return Eigen::Vector<float, 1>{std::log(found > 0.0F ? found : deepest)};
                     },
-                    unsettled,
                     [&](std::size_t place, const std::optional<Eigen::Vector<float, 1>>& found) {
                         put(meters, place, [&] {
-                            return found.transform([](const Eigen::Vector<float, 1>& lanes) static { return lanes[0] < std::log(deepest) - 1.0F ? std::exp(lanes[0]) : 0.0F; }).value_or(0.0F);
+                            const float level = found.transform([](const Eigen::Vector<float, 1>& lane) static { return lane[0]; }).value_or(std::log(deepest));
+                            return level < std::log(deepest) - 1.0F ? std::exp(level) : 0.0F;
                         });
                     });
             };
-            return ends != nullptr ? apart() : joined();
+            return each_shape(held, progress.part(0.2), &Shape::grow).and_then([&] { return ends != nullptr ? apart() : joined(); });
         };
-        return require(valid(*thickness), mesh_status_invalid).and_then([&] { return places_of(*places, false); }).and_then(measure);
+        return require(valid(inward) && inward.spread < 0.5F * std::numbers::pi_v<float>, mesh_status_invalid).and_then([&] { return places_of(*places, false); }).and_then(measure);
     });
 }
 

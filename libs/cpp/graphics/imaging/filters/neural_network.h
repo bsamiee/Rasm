@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/color/measures.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -29,13 +30,13 @@ typedef struct imaging_neural_layer {
     uint32_t targets MEANING("Pictures it writes, four numbers a pixel each, at most a quarter of its width");
     uint32_t weighs MEANING("1 to return the neighborhood of the first picture, weighed by the products, as one picture. 0 to return the products");
     uint32_t width MEANING("Numbers every product returns, 32 or 64");
-    uint32_t hidden MEANING("Products after the first, at most 15");
+    uint32_t hidden PARAMETER(parameter_unit_one, 0, neural_products - 1, "Products after the first") USUAL(0, 3);
     uint32_t side MEANING("Taps along each edge of the neighborhood, odd and at most 9, with no more taps than the width when they are weighed");
-    float slope MEANING("Share of a negative sum that passes between products");
-    float spacing MEANING("Pixels of the target between taps. Pictures of another size are read at the same place");
-    float narrowing MEANING("Gain under the logarithm the first picture is read through, 0 to read it as it is");
-    float widening MEANING("Gain under the logarithm the first target is taken out of, 0 to write it as it is");
-    float kept MEANING("Share of the first picture in the first target, 1 to return a weighed picture as it came");
+    float slope PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of a negative sum that passes between products") USUAL(0.0F, 0.2F);
+    float spacing PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Pixels of the target between taps. Pictures of another size are read at the same place") USUAL(1.0F, 8.0F);
+    float narrowing PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Gain under the logarithm the first picture is read through, 0 to read it as it is");
+    float widening PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Gain under the logarithm the first target is taken out of, 0 to write it as it is");
+    float kept PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of the first picture in the first target, 1 to return a weighed picture as it came") USUAL(0.0F, 1.0F);
 } imaging_neural_layer;
 
 typedef struct imaging_neural_pass {
@@ -48,10 +49,10 @@ typedef struct imaging_neural_pass {
 typedef struct SUBJECT(quality) imaging_neural_grade {
     Light_weights light MEANING("Shares of the channels in the light that picks a slice");
     packed_float2 range MEANING("Light at the first and the last slice");
-    packed_float2 stops MEANING("Least and greatest gain in stops");
+    packed_float2 stops PARAMETER(parameter_unit_stop, -__FLT_MAX__, __FLT_MAX__, "Bounds of the gain") LANES("least", "most") USUAL(-4.0F, 4.0F);
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the grid's color in the result");
-    uint32_t across MEANING("Cells of the grid along the width of the picture");
-    uint32_t down;
+    uint32_t across PARAMETER(parameter_unit_one, 1, grid_longest_side, "Cells of the grid along the width of the picture") USUAL(8, 32);
+    uint32_t down PARAMETER(parameter_unit_one, 1, grid_longest_side, "Cells of the grid along its height") USUAL(8, 32);
 } imaging_neural_grade;
 
 static_assert(sizeof(imaging_neural_layer) == 44U && alignof(imaging_neural_layer) == 4U);

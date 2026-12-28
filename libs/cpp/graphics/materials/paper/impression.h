@@ -21,12 +21,12 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_impression {
 } material_impression;
 
 typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
-    simd_float4 color COLOR("Light the sheet turns back over black, linear Rec.709, and its coverage, as print_role_reflectance holds them for one whose contact is 0");
-    simd_float4 passed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light it passes from behind, linear Rec.709, then the share of metal in its face, as print_role_transmission holds them");
-    simd_float4 mirrored PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light its face mirrors straight on, linear Rec.709, then its roughness, as print_role_specular holds them");
+    simd_float4 color COLOR("Light the sheet turns back over black, linear Rec.709, and its coverage, as imaging_print_role_reflectance holds them for one whose contact is 0");
+    simd_float4 passed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light it passes from behind, linear Rec.709, then the share of metal in its face, as imaging_print_role_transmission holds them");
+    simd_float4 mirrored PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light its face mirrors straight on, linear Rec.709, then its roughness, as imaging_print_role_specular holds them");
     simd_float4 emission PARAMETER(
-        parameter_unit_one, 0.0F, 1.0F, "Light its fluorescent inks give off, which the color holds too, then the wavelength that excites them, um, as print_role_emission holds them");
-    float height PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Height of its face over what it lies on, folds, lips and ink included, as print_role_surface holds it") USUAL(0.0F, 0.002F);
+        parameter_unit_one, 0.0F, 1.0F, "Light its fluorescent inks give off, which the color holds too, then the wavelength that excites them, um, as imaging_print_role_emission holds them");
+    float height PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Height of its face over what it lies on, folds, lips and ink included, as imaging_print_role_surface holds it") USUAL(0.0F, 0.002F);
     float caliper PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Thickness of the sheet") USUAL(0.00005F, 0.0005F);
     float ink PARAMETER(parameter_unit_meter, 0.0F, 0.0001F, "Thickness of the ink, under which later wear bares the paper") USUAL(0.0000005F, 0.00002F);
     packed_float3 paper COLOR("Light the bare paper turns back over black, linear Rec.709");

@@ -28,18 +28,16 @@ inline auto packed(const thread guided::Moments& held, const uint slice) -> floa
 
 template <typename Slice>
 [[gnu::always_inline]] inline auto unpacked(const Slice slice) -> guided::Moments {
-    const auto repeated = [](const float4 lanes) { return metal::float4x4(float4(lanes.x), float4(lanes.y), float4(lanes.z), float4(lanes.w)); };
     const auto wide = [&] { return guided::Moments{metal::float4x4(slice(0U), slice(1U), slice(2U), slice(3U)), slice(4U), slice(5U).xyz, slice(6U).xyz}; };
-    const auto single = [&] { return guided::Moments{repeated(slice(0U)), slice(1U), slice(2U).xyz, slice(3U).xyz}; };
     const auto narrow = [&] {
         const float4 level = slice(2U);
         return guided::Moments{metal::float4x4(slice(0U), float4(0.0F), float4(0.0F), slice(1U)), float4(level.x, 0.0F, 0.0F, level.z), float3(level.y, 0.0F, 0.0F), float3(0.0F)};
     };
     const auto flat = [&] {
         const float4 held = slice(0U);
-        return guided::Moments{repeated(float4(held.x, 0.0F, 0.0F, held.y)), float4(held.z, 0.0F, 0.0F, slice(1U).x), float3(held.w, 0.0F, 0.0F), float3(0.0F)};
+        return guided::Moments{guided::Moments::repeated(float4(held.x, 0.0F, 0.0F, held.y)), float4(held.z, 0.0F, 0.0F, slice(1U).x), float3(held.w, 0.0F, 0.0F), float3(0.0F)};
     };
-    return guided_colored ? (guided_scalar ? single() : wide()) : guided_scalar ? flat() : narrow();
+    return guided_colored ? (guided_scalar ? guided::Moments::scalar(slice) : wide()) : guided_scalar ? flat() : narrow();
 }
 
 }

@@ -75,7 +75,7 @@ public import ShadingLayout
     public var taking: Passage = .init()
     public var showing: Passage = .init()
     public var leaks: [Light_leak] = []
-    public var pictures: [film_role: any MTLTexture] = [:]
+    public var pictures: [imaging_film_role: any MTLTexture] = [:]
 
     public mutating func hold(in holder: inout RecordHolder) {
         holder.hold(&process)
@@ -101,7 +101,7 @@ public import ShadingLayout
     public func passes(from source: any MTLTexture, into target: any MTLTexture) -> [Pass] { [.plan(plan(reading: [.scene: .texture(source)], writing: [.picture: .texture(target)]))] }
 
     public func plan(
-        size: SIMD2<Int>? = nil, reading: [film_role: Pass.Plan.Resource?], writing: [film_role: Pass.Plan.Resource] = [:], making: Set<film_role> = [], stream: Pass.Plan.Stream? = nil,
+        size: SIMD2<Int>? = nil, reading: [imaging_film_role: Pass.Plan.Resource?], writing: [imaging_film_role: Pass.Plan.Resource] = [:], making: Set<imaging_film_role> = [], stream: Pass.Plan.Stream? = nil,
         after before: Double = .infinity
     ) -> Pass.Plan {
         let held = pictures.mapValues { picture in Pass.Plan.Resource?.some(.texture(picture)) }
@@ -109,7 +109,7 @@ public import ShadingLayout
             let arena = RecordArena()
             let photograph = unsafe Film_photograph(
                 process: process, gauge: gauge, exposure: exposure, seconds: seconds, first: first, starting: starting, stop: arena.list([stop].compactMap(\.self)),
-                burn: arena.list([burn].compactMap(\.self)), before: before, origin: origin, straight: straight ? 1 : 0, width: frame.x, height: frame.y, finish: finish,
+                burn: arena.list([burn].compactMap(\.self)), before: before, origin: origin, straight: straight ? 1 : 0, whole: metal_grid_origin(x: frame.x, y: frame.y), finish: finish,
                 camera: camera.record(in: arena), print: print.record(in: arena), print_gauge: printGauge, taking: taking.record(in: arena), showing: showing.record(in: arena),
                 leaks: arena.list(leaks), leak_count: leaks.count)
             return withExtendedLifetime(arena) { withUnsafePointer(to: photograph) { photograph in unsafe imaging_film_plan(photograph, request, storage, bytes, refusal) } }
@@ -154,7 +154,9 @@ extension Film_marking {
         let (populations, bursts) = (Int(Film_damage_limit.film_damage_limit_populations.rawValue), Int(Film_damage_limit.film_damage_limit_events.rawValue))
         try RenderingError.require(wear.marks.count <= populations, .capacity(wear.marks.count, limit: populations))
         try RenderingError.require(wear.events.count <= bursts, .capacity(wear.events.count, limit: bursts))
-        try RenderingError.require(wear.marks.allSatisfy { mark in Int(mark.first_point) + Int(mark.points) <= wear.points.count } && frame.pixel.isFinite && frame.pixel > 0, .parameters)
+        let ends = wear.marks.map { mark in Int(mark.first_point) + Int(mark.points) }
+        let isHeld = ends.allSatisfy { end in end <= wear.points.count }
+        try RenderingError.require(isHeld && frame.pixel.isFinite && frame.pixel > 0, .parameters)
         (marks, events) = (UInt32(wear.marks.count), UInt32(wear.events.count))
     }
 }

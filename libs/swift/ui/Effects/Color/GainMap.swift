@@ -1,5 +1,6 @@
 public import Color
 internal import Darwin
+internal import Encoding
 internal import Imaging
 internal import ImagingLayout
 internal import MemberwiseInit
@@ -10,8 +11,8 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct GainMap: RenderedEffect {
-    public enum Channels: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct GainMap: RenderedEffect {
+    public enum Channels: String, Codable, Equatable, Sendable {
         case rgb
         case luminance
     }
@@ -58,7 +59,7 @@ internal import simd
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try refuseFault()
         try RenderingError.require(image != nil, .requiredInput)
-        try draw(in: frame).encode(textures, in: frame, into: &graph)
+        try with { map in map.image = image?.holding(.data) }.draw(in: frame).encode(textures, in: frame, into: &graph)
     }
 
     public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, in gamut: Gamut = .sRGB, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {

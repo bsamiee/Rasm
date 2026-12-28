@@ -60,7 +60,7 @@ typedef struct SUBJECT(quality) imaging_guided_filter {
     Guide_measure guide;
     float tolerance PARAMETER(parameter_unit_one, 0x1p-63F, 0x1p63F, "Step of the guide that counts as an edge") USUAL(0.02F, 0.3F);
     uint32_t radius PARAMETER(parameter_unit_pixel, 1U, 16384U, "Half width of the window") USUAL(4U, 64U);
-    uint32_t reduction MEANING("Pixels along a side of one texel of the averages, 0 to follow the radius");
+    uint32_t reduction PARAMETER(parameter_unit_pixel, 0U, 16384U, "Pixels along a side of one texel of the averages, 0 to follow the radius") USUAL(0U, 8U);
     uint32_t scalar MEANING("1 to average the red channel alone");
 } imaging_guided_filter;
 
@@ -89,6 +89,13 @@ struct Moments {
     static auto of(const float4 input, const float3 guide, const float weight) -> Moments {
         const float3 weighted = weight * guide;
         return {metal::float4x4(weighted.x * input, weighted.y * input, weighted.z * input, weight * input), float4(weighted, weight), weighted * guide, weighted.xxy * guide.yzz};
+    }
+
+    static auto repeated(const float4 lanes) -> metal::float4x4 { return metal::float4x4(float4(lanes.x), float4(lanes.y), float4(lanes.z), float4(lanes.w)); }
+
+    template <typename Slice>
+    [[gnu::always_inline]] static auto scalar(const Slice slice) -> Moments {
+        return {repeated(slice(0U)), slice(1U), slice(2U).xyz, slice(3U).xyz};
     }
 
     [[gnu::always_inline]] friend auto operator+(const Moments held, const Moments other) -> Moments {

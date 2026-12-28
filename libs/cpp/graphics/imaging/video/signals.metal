@@ -1,9 +1,583 @@
 #include <metal_stdlib>
 
+#include "displays.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "signals.h"
+
+namespace video {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float sync_level = -0.4F;
+constexpr constant float carrier_depth = 0.625F;
+constexpr constant float burst_level = 0.2F;
+constexpr constant float2 burst_span(5.3e-6F, 7.8e-6F);
+constexpr constant float3 color_scale(1.0F, 0.492F, 0.877F);
+constexpr constant float2 secam_rest(4.25e6F, 4.40625e6F);
+constexpr constant float2 secam_deviation(2.3e5F * 1.505F / 0.492F, 2.8e5F * -1.902F / 0.877F);
+constexpr constant float secam_level = 0.115F;
+constexpr constant float secam_swing = 5.06e5F;
+constexpr constant float uniform_width = 3.46410162F;
+constexpr constant uint ticks_per_line = 1U << 16U;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Disturbance : uint { camera, receiver, cable, jitter, wow, head_switch, carrier, dropout, hue, count };
+
+static inline auto phasor(const float turns) -> float2 {
+    float cosine;
+    const float sine = metal::fast::sincos(math_tau * (turns - metal::rint(turns)), cosine);
+    return float2(cosine, sine);
+}
+
+// --- [FILTERS]
+
+struct Low_pass {
+    float4 cutoff;
+    float4 delay;
+    float lobes;
+
+    auto reach() const -> int {
+        const float4 span = lobes / (2.0F * cutoff) + metal::abs(delay);
+        return int(metal::ceil(metal::min(metal::max3(span.x, span.y, metal::max(span.z, span.w)), float(video_reach_limit))));
+    }
+
+    auto operator()(const float after) const -> float4 {
+        const float4 lobe = math_tau * cutoff * (after - delay);
+        const float4 window = metal::fast::cos(metal::min(metal::abs(lobe) * (0.5F / lobes), M_PI_2_F));
+        return window * window * metal::select(metal::fast::sin(lobe) / lobe, float4(1.0F), metal::abs(lobe) < FLT_EPSILON);
+    }
+};
+
+template <typename Weight>
+struct Filter {
+    int first;
+    int last;
+    Weight weight;
+
+    auto taps() const -> Steps<video_tap_limit> { return Steps<video_tap_limit>(uint(metal::max(last - first + 1, 0))); }
+
+    template <typename Read>
+    auto operator()(const float place, const Read read) const -> float4 {
+        const int middle = int(metal::floor(place));
+        const float offset = place - 0.5F - float(middle);
+        const metal::float2x4 sum = fold(taps(), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 held) {
+            const int tap = first + int(index);
+            const float4 share = weight(float(tap) + offset);
+            return held + metal::float2x4(share * read(middle - tap), share);
+        });
+        return sum[0] / sum[1];
+    }
+};
+
+template <typename Weight>
+Filter(int, int, Weight) -> Filter<Weight>;
+
+static inline auto symmetric(const Low_pass pass) { return Filter{-pass.reach(), pass.reach(), pass}; }
+
+// --- [CLOCK]
+
+struct Scanlines {
+    metal::texture2d<float, metal::access::read> signal;
+
+    [[gnu::always_inline]] auto operator()(const int column, const int line) const -> float4 {
+        const int2 extent = int2(texture_extent(signal));
+        const int at = wrapped_index(metal_wrap_mode_code_periodic, column, extent.x);
+        return signal.read(uint2(uint(at), uint(wrapped_index(metal_wrap_mode_code_periodic, line + (column - at) / extent.x, extent.y))));
+    }
+};
+
+struct Raster_clock {
+    Video_signal signal;
+    float rate;
+
+    [[gnu::always_inline]] static auto of(const Video_signal signal, const uint width) -> Raster_clock { return {signal, float(width) / signal.standard.raster.line}; }
+
+    // --- [BANDS]
+
+    auto width(const float hertz) const -> float { return hertz > 0.0F ? metal::min(hertz, 0.5F * rate) : 0.5F * rate; }
+
+    auto density(const float hertz) const -> float { return metal::sqrt(0.5F * rate / width(hertz)); }
+
+    auto pass(const float hertz, const float lobes) const -> Low_pass { return {float4(width(hertz) / rate), float4(0.0F), metal::max(lobes, 1.0F)}; }
+
+    auto pass(const Video_band band) const -> Low_pass {
+        return {float4(width(band.luma), width(band.chroma[0]), width(band.chroma[1]), width(band.chroma[0])) / rate, float4(0.0F, float3(band.delay * rate)), metal::max(band.lobes, 1.0F)};
+    }
+
+    auto between() const { return symmetric(pass(0.0F, 2.0F)); }
+
+    // --- [LINES]
+
+    auto fields() const -> uint { return imaging_raster_fields(signal.standard.raster.active); }
+
+    auto field_start(const uint field) const -> uint { return (field * signal.standard.raster.lines + fields() - 1U) / fields(); }
+
+    auto field(const uint line) const -> uint { return line * fields() / signal.standard.raster.lines; }
+
+    auto field_lines(const uint field) const -> uint { return field_start(field + 1U) - field_start(field); }
+
+    auto parity(const uint field) const -> uint { return (field + signal.standard.raster.active.first) % fields(); }
+
+    auto top(const uint field) const -> uint { return metal::subsat(field_lines(field), (signal.standard.raster.active.count + fields() - 1U - parity(field)) / fields()); }
+
+    auto within(const uint line) const -> uint { return line - field_start(field(line)); }
+
+    auto row(const uint line) const -> int {
+        const uint held = field(line);
+        return within(line) >= top(held) ? int((within(line) - top(held)) * fields() + parity(held)) : -1;
+    }
+
+    auto order(const uint line) const -> ulong { return ulong(signal.frame) * signal.standard.raster.lines + line; }
+
+    auto along(const int column) const -> float { return ((float(column) + 0.5F) / rate - signal.standard.raster.lead) / signal.standard.raster.picture; }
+
+    auto seen(const int column, const uint line) const -> bool {
+        const float place = along(column);
+        return row(line) >= 0 && place >= 0.0F && place < 1.0F;
+    }
+
+    // --- [BLANKING]
+
+    auto burst() const -> float2 {
+        switch (signal.standard.carrier.system) {
+        case video_color_system_ntsc:
+            return float2(-burst_level, 0.0F);
+        case video_color_system_pal:
+            return burst_level * M_SQRT1_2_F * float2(-1.0F, 1.0F);
+        case video_color_system_secam:
+            return float2(0.0F);
+        }
+    }
+
+    auto blank(const int column, const uint line) const -> float4 {
+        const Video_raster raster = signal.standard.raster;
+        const float time = (float(column) + 0.5F) / rate;
+        const bool broad = within(line) < raster.field_sync;
+        const bool low = time < (broad ? raster.line - raster.sync : raster.sync);
+        const bool bursting = !broad && time >= burst_span.x && time < burst_span.y;
+        return float4(low ? sync_level : 0.0F, bursting ? burst() : float2(0.0F), 1.0F);
+    }
+
+    // --- [DISTURBANCES]
+
+    auto noise(const Disturbance kind) const -> uint { return pcg(uint3(signal.seed, signal.frame, uint(Disturbance::count) * signal.place + uint(kind))).x; }
+
+    auto grain(const Disturbance kind, const int column, const uint line) const -> float4 { return uniform_width * (unit_draws(int2(column, int(line)), noise(kind)) - 0.5F); }
+
+    auto lasting(const Disturbance kind) const -> uint { return pcg(uint3(signal.seed, signal.place, uint(kind))).x; }
+
+    auto wander(const Disturbance kind, const float amount, const float lines, const uint line) const -> float {
+        const ulong tick = order(line) * ticks_per_line;
+        const uint interval = uint(metal::max(lines, 1.0F) * float(ticks_per_line));
+        const ulong cell = tick / interval;
+        const float share = float(tick - cell * interval) / float(interval);
+        const uint stream = lasting(kind);
+        const auto drawn = [&](const ulong at) { return normal_draws(int4(int(uint(at)), int(uint(at >> 32U)), 0, 0), stream).x; };
+        return amount > 0.0F ? amount * metal::mix(drawn(cell), drawn(cell + 1U), smootherstep(share)) : 0.0F;
+    }
+
+    // --- [CARRIERS]
+
+    auto sequential() const -> bool { return signal.standard.carrier.system == video_color_system_secam && signal.wiring != video_wiring_component; }
+
+    auto oscillator(const uint turn, const float hertz, const uint line, const float lead) const {
+        return [start = lead + float(turn * uint(order(line))) * 0x1p-32F, step = hertz / rate](const int column) { return phasor(start + step * (float(column) + 0.5F)); };
+    }
+
+    auto oscillator(const float hertz, const uint line) const { return oscillator(uint(metal::fract(hertz * signal.standard.raster.line) * 0x1p32F), hertz, line, 0.0F); }
+
+    auto axes(const uint line) const {
+        const Video_carrier carrier = signal.standard.carrier;
+        const ulong count = order(line);
+        const uint turn = uint((ulong(carrier.cycles % carrier.run) << 32U) / carrier.run);
+        const float hertz = float(carrier.cycles) / (float(carrier.run) * signal.standard.raster.line);
+        const float side = carrier.system == video_color_system_pal && (count & 1U) != 0U ? -1.0F : 1.0F;
+        const auto wave = sequential() ? oscillator(0U, secam_rest[uint(count & 1U)], line, count % 3U == 2U ? 0.5F : 0.0F) : oscillator(turn, hertz, line, 0.0F);
+        return [side, wave](const int column) { return wave(column).yx * float2(1.0F, side); };
+    }
+
+    auto wired(const float3 component, const int column, const uint line) const -> float3 {
+        const float carried = signal.wiring == video_wiring_component ? 0.0F : metal::dot(component.yz, axes(line)(column));
+        switch (signal.wiring) {
+        case video_wiring_composite:
+            return float3(component.x + carried, 0.0F, 0.0F);
+        case video_wiring_separate:
+            return float3(component.x, carried, 0.0F);
+        case video_wiring_component:
+            return component;
+        }
+    }
+};
+
+// --- [LINES]
+
+struct Signal_line {
+    Raster_clock clock;
+    Scanlines signal;
+    Scanlines drive;
+    threadgroup float4* weights;
+    threadgroup float4* samples;
+    uint own;
+    int column;
+    uint line;
+
+    [[gnu::always_inline]] auto read(const int at, const int lines = 0) const -> float4 { return signal(at, int(line) + lines); }
+
+    // --- [DRIVING]
+
+    [[gnu::always_inline]] auto driven(const int at) const -> float4 { return !metal::is_null_texture(drive.signal) && clock.seen(at, line) ? drive(at, int(line)) : float4(0.0F); }
+
+    auto driven() const -> float {
+        constexpr uint taps = 8U;
+        const Video_raster raster = clock.signal.standard.raster;
+        return fold(
+            Steps<taps>(), 0.0F, [&](const uint tap, const float held) { return held + driven(int((raster.lead + (float(tap) + 0.5F) / float(taps) * raster.picture) * clock.rate)).x / float(taps); });
+    }
+
+    // --- [FILTERING]
+
+    template <typename Weight, typename Load>
+    [[gnu::always_inline]] auto operator()(const thread Filter<Weight>& filter, const float shift, const Load load) const -> float4 {
+        const uint taps = filter.taps().count;
+        const int whole = int(metal::floor(shift + 0.5F));
+        const float offset = shift - float(whole);
+        const int first = column - int(own) + whole - filter.last;
+        const Worker worker{own, video_lanes};
+        each_share<video_window_limit>(taps, worker, [&](const uint tap) { weights[tap] = filter.weight(float(filter.first + int(tap)) + offset); });
+        each_share<video_window_limit>(video_lanes + taps - 1U, worker, [&](const uint at) { samples[at] = load(first + int(at)); });
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        const metal::float2x4 sum = fold(filter.taps(), metal::float2x4(0.0F), [&](const uint tap, const metal::float2x4 held) {
+            const float4 share = weights[tap];
+            return held + metal::float2x4(share * samples[own + taps - 1U - tap], share);
+        });
+        return sum[0] / sum[1];
+    }
+
+    template <typename Weight>
+    auto held(const thread Filter<Weight>& filter, const int offset = 0) const -> float4 {
+        return samples[int(own) + metal::clamp(filter.last + offset, 0, filter.last - filter.first)];
+    }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ENCODING]
+
+[[gnu::always_inline]] inline auto encoded(const Video_band band, const thread Signal_line& at) -> float4 {
+    const Raster_clock clock = at.clock;
+    const float2 heading = bearing(band.axis);
+    const metal::float2x2 basis(float2(-heading.y, heading.x), heading);
+    const float4 narrow = at(symmetric(clock.pass(band)), 0.0F, [&](const int column) {
+        const float4 held = at.read(column);
+        return float4(held.x, basis * held.yz, held.y);
+    });
+    const float2 chroma = clock.sequential() ? secam_level * phasor(narrow.w).yx * float2(-1.0F, 1.0F) : basis * narrow.yz;
+    return float4(clock.wired(float3(narrow.x, chroma), at.column, at.line), 1.0F);
+}
+
+// --- [PATCHING]
+
+[[gnu::always_inline]] inline auto patched(const Video_patch patch, const thread Signal_line& at) -> float4 {
+    const Raster_clock clock = at.clock;
+    const auto between = clock.between();
+    const auto pulled = [&](const int column) {
+        return patch.pull != 0.0F ? between(float(column) + 0.5F - patch.pull * at.driven(column).x * clock.rate, [&](const int source) { return at.read(source); }) : at.read(column);
+    };
+    const float decay = 1.0F / metal::max(patch.smear_time * clock.rate, FLT_EPSILON);
+    const int reach = patch.smear != 0.0F ? int(metal::min(video_settling / decay + 1.0F, float(video_tap_limit - 1))) : 0;
+    const auto tail = [=](const float after) {
+        return float4(after < 0.5F ? 1.0F : patch.smear * -expm1(-decay) * metal::exp(-decay * (after - 1.0F)) * metal::fast::cos(math_tau * patch.ringing / clock.rate * after));
+    };
+    const Filter filter{0, reach, tail};
+    const float3 bent = (1.0F + patch.gain) * at(filter, 0.0F, pulled).xyz + float3(patch.bias, 0.0F, 0.0F);
+    const auto folded = [&] { return patch.fold * (1.0F - 2.0F * metal::abs(2.0F * metal::fract(bent.x / (4.0F * patch.fold) + 0.25F) - 1.0F)); };
+    const float3 heard = float3(patch.fold > 0.0F ? folded() : bent.x, bent.yz) + float3(patch.oscillator * clock.oscillator(patch.frequency, at.line)(at.column).y, 0.0F, 0.0F);
+    const float4 other = at.driven(at.column);
+    const float3 beside = clock.wired(other.xyz, at.column, at.line);
+    const float3 mixed = heard * metal::mix(1.0F, other.x, patch.product) + patch.mix * beside;
+    const float taken = patch.key_width > 0.0F ? metal::smoothstep(patch.key - 0.5F * patch.key_width, patch.key + 0.5F * patch.key_width, other.x) : 0.0F;
+    const bool kept = patch.kept_sync != 0U && !clock.seen(at.column, at.line);
+    return float4(kept ? at.read(at.column).xyz : metal::mix(mixed, beside, taken), 1.0F);
+}
+
+// --- [TRANSMISSION]
+
+[[gnu::always_inline]] inline auto transmitted(const Video_channel channel, const thread Signal_line& at) -> float4 {
+    const Raster_clock clock = at.clock;
+    const bool airborne = clock.signal.wiring == video_wiring_composite && (channel.carrier_noise > 0.0F || channel.echo > 0.0F || channel.beat > 0.0F);
+    const float2 echo = channel.echo * bearing(channel.echo_phase);
+    const int late = int(metal::rint(channel.echo_delay * clock.rate));
+    const float spread = M_SQRT1_2_F * channel.carrier_noise * clock.density(channel.bandwidth);
+    const auto beat = clock.oscillator(channel.beat_frequency, at.line);
+    const auto amplitude = [&](const int column) { return 1.0F - carrier_depth * (at.read(column).x - sync_level); };
+    const auto wave = [&](const int column) {
+        const float2 heard = float2(amplitude(column), 0.0F) + (channel.echo > 0.0F ? echo * amplitude(column - late) : float2(0.0F)) + channel.beat * beat(column);
+        return float4(heard + spread * clock.grain(Disturbance::receiver, column, at.line).xy, 0.0F, 0.0F);
+    };
+    const auto whole = symmetric(clock.pass(channel.bandwidth, 2.0F));
+    const Filter<Low_pass> filter = airborne || channel.bandwidth > 0.0F ? whole : Filter<Low_pass>{0, 0, whole.weight};
+    const float4 received = at(filter, 0.0F, [&](const int column) { return airborne ? wave(column) : at.read(column); });
+    const auto detected = [&] {
+        const float peak = channel.carrier_noise * metal::sqrt(metal::log(metal::max(2.0F * clock.width(channel.bandwidth) * clock.signal.standard.raster.sync, 1.0F)));
+        return float3((1.0F - metal::length(received.xy) / metal::length(float3(1.0F + echo.x, echo.y, peak))) / carrier_depth + sync_level, 0.0F, 0.0F);
+    };
+    const float hum = channel.hum * clock.oscillator(channel.mains, at.line)(at.column).y;
+    const float3 added = channel.noise * clock.density(channel.bandwidth) * clock.grain(Disturbance::cable, at.column, at.line).xyz;
+    return float4(metal::exp2(-channel.loss) * (airborne ? detected() : received.xyz) + float3(hum, 0.0F, 0.0F) + added, 1.0F);
+}
+
+// --- [DECODING]
+
+[[gnu::always_inline]] inline auto demodulated(const Video_decoder decoder, const thread Signal_line& at) -> float4 {
+    const Raster_clock clock = at.clock;
+    const bool shared = clock.signal.wiring == video_wiring_composite;
+    const auto axes = clock.axes(at.line);
+    const auto filter = symmetric(clock.pass(decoder.band.chroma[0], decoder.band.lobes));
+    const float4 mixed = at(filter, 0.0F, [&](const int column) {
+        const float4 held = at.read(column);
+        return float4(0.0F, clock.signal.wiring == video_wiring_component ? held.yz : 2.0F * (shared ? held.x : held.y) * axes(column), held.x);
+    });
+    return float4(at.held(filter).w - (shared ? metal::dot(mixed.yz, axes(at.column)) : 0.0F), mixed.yzw);
+}
+
+[[gnu::always_inline]] inline auto decoded(const Video_decoder decoder, const thread Signal_line& at) -> float4 {
+    const Raster_clock clock = at.clock;
+    const bool sequential = clock.sequential();
+    const bool combs = sequential || (clock.signal.wiring != video_wiring_component && decoder.comb > 0.0F);
+    const float shared = clock.signal.wiring == video_wiring_composite && !sequential ? decoder.comb_luma : 0.0F;
+    const int apart = sequential ? 1 : int(metal::max(decoder.comb_lines, 1U));
+    const int span = int(metal::max(0.5F * clock.rate / metal::max(clock.width(decoder.band.chroma[0]), secam_swing), 1.0F));
+    const auto discriminated = [&](const int column, const int lines) {
+        const float2 before = at.read(column - span / 2, lines).yz;
+        const float2 after = at.read(column + span - span / 2, lines).yz;
+        const uint kind = uint((clock.order(at.line) + ulong(lines)) & 1U);
+        const float slip = metal::fast::atan2(before.x * after.y - before.y * after.x, metal::dot(before, after)) / math_tau;
+        const float level = slip * clock.rate / (float(span) * secam_deviation[kind]);
+        return kind == 0U ? float2(level, 0.0F) : float2(0.0F, level);
+    };
+    const auto combed = [&](const int column, const float4 own) {
+        const float4 upper = at.read(column, -apart);
+        const float4 lower = at.read(column, apart);
+        const float2 step = (float2(upper.w, lower.w) - own.w) * decoder.comb_caution;
+        const float2 likeness = 1.0F / (1.0F + step * step);
+        const float2 share = 0.5F * decoder.comb * metal::max(likeness.x, likeness.y) / (likeness.x + likeness.y) * likeness;
+        return own.yz + share.x * (upper.yz - own.yz) + share.y * (lower.yz - own.yz);
+    };
+    const auto axes = clock.axes(at.line);
+    const Low_pass whole = clock.pass(decoder.band);
+    const auto filter = symmetric(Low_pass{whole.cutoff * float4(1.0F, 0.5F, 1.0F, 1.0F), whole.delay, whole.lobes});
+    const float4 bands = at(filter, 0.0F, [&](const int column) {
+        const float4 own = at.read(column);
+        const float2 color = sequential ? discriminated(column, 0) + discriminated(column, -1) : combs ? combed(column, own) : own.yz;
+        return float4(float2(own.x + (shared > 0.0F ? shared * metal::dot(own.yz - color, axes(column)) : 0.0F)), color);
+    });
+    return float4(bands.x + decoder.peaking * (bands.x - bands.y), at.held(filter, -int(metal::rint(decoder.band.delay * clock.rate))).zw, 1.0F);
+}
+
+// --- [TAPE]
+
+struct Head_pass {
+    float share;
+    float strength;
+
+    [[gnu::always_inline]] static auto of(const Raster_clock clock, const Video_transport transport, const uint line, const float driving) -> Head_pass {
+        constexpr float slowest = 0.2F;
+        const uint field = clock.field(line);
+        const uint count = metal::max(transport.passes, 1U);
+        const float lines = float(clock.field_lines(field));
+        const float down = float(clock.within(line)) + 0.5F;
+        const float swing = 0.5F / (metal::max(transport.switch_rate, slowest) * clock.signal.standard.raster.line);
+        const float place = transport.head_lines + clock.wander(Disturbance::head_switch, transport.switch_sway, swing, clock.field_start(field));
+        const float passes = (down + place) * float(count) / lines;
+        const float ended = metal::floor(passes);
+        const uint head = ((clock.signal.frame * clock.fields() + field) * count + uint(int(ended))) % metal::max(transport.heads, 2U);
+        const float away = down / lines - transport.tracking_position;
+        const float reach = 2.0F * metal::abs(away - metal::rint(away)) / metal::max(transport.tracking_height, FLT_EPSILON);
+        const float tracked = (1.0F - transport.tracking * (1.0F - metal::smoothstep(0.0F, 1.0F, reach))) * (1.0F - transport.driven_tracking * metal::saturate(driving));
+        return {passes - ended, head == 1U ? tracked * (1.0F - transport.clog) : tracked};
+    }
+
+    auto error(const Video_transport transport) const -> float { return (1.0F - share) * (transport.head_step - 4.0F * share * transport.head_bow); }
+};
+
+[[gnu::always_inline]] static inline auto dropout(const Raster_clock clock, const Video_tape tape, const float rate, const int column, const uint line) -> uint {
+    constexpr uint bins = 4U;
+    constexpr uint bins_per_lifetime = 16U;
+    constexpr uint retained_lifetimes = 8U;
+    const float span = clock.signal.standard.raster.line;
+    const float tick = span / float(ticks_per_line);
+    const float interval = metal::min(span / float(bins), 1.0F / (rate * float(bins_per_lifetime)));
+    const uint ticks = uint(metal::ceil(metal::max(interval, tape.dropout_length / float(bins_per_lifetime)) / tick));
+    const ulong phase = clock.order(line) * ticks_per_line + ulong((float(column) + 0.5F) / clock.rate / tick);
+    const ulong address = phase / ticks;
+    const float period = float(ticks) * tick;
+    const float offset = float(phase - address * ticks) * tick;
+    const uint stream = clock.lasting(Disturbance::dropout);
+    const float chance = -expm1(-rate * period);
+    return fold(
+        Steps<bins_per_lifetime * retained_lifetimes + 1U>(metal::ceil(float(retained_lifetimes) * tape.dropout_length / period) + 1.0F),
+        0U,
+        [&](const uint behind, const uint prior) {
+            const ulong at = address - behind;
+            const float4 draw = unit_draws(uint(at), uint(at >> 32U), stream);
+            const float since = offset + (float(behind) - draw.y) * period;
+            const bool lost = draw.x < chance && since >= 0.0F && since < -tape.dropout_length * metal::log(draw.z);
+            return prior | (lost ? draw.w < tape.compensation ? 2U : 1U : 0U);
+        },
+        [](const uint state) { return (state & 1U) == 0U; });
+}
+
+[[gnu::always_inline]] inline auto recorded(const Video_tape tape, const thread Signal_line& at) -> float4 {
+    const Raster_clock clock = at.clock;
+    const float driving = at.driven(at.column).x;
+    const float decay = metal::exp(-1.0F / metal::max(tape.emphasis_time * clock.rate, FLT_EPSILON));
+    const float quick = decay / (1.0F + tape.emphasis * (1.0F - decay));
+    const auto lift = [=](const float after) { return float4(after > 0.5F ? (quick - decay) * metal::powr(quick, after - 1.0F) : 1.0F); };
+    const Filter filter{0, tape.emphasis > 0.0F ? int(metal::min(-video_settling / metal::log(quick), float(video_reach_limit))) : 0, lift};
+    const float boosted = at(filter, 0.0F, [&](const int column) { return float4(at.read(column).x); }).x;
+    const float luma = tape.clip > 0.0F ? metal::clamp(boosted, 1.0F + sync_level - tape.clip, tape.clip) : boosted;
+    const float rate = tape.dropouts + tape.driven_dropouts * metal::saturate(driving);
+    const uint state = rate > 0.0F && tape.dropout_length > 0.0F ? dropout(clock, tape, rate, at.column, at.line) : 0U;
+    const float strength = (state & 1U) != 0U ? 0.0F : Head_pass::of(clock, tape.transport, at.line, driving).strength;
+    const float clarity = strength / metal::max(tape.carrier_noise, FLT_EPSILON);
+    const float spread = M_SQRT1_2_F * tape.carrier_noise * metal::sqrt(clock.rate / ((1.0F - sync_level) * tape.deviation + 2.0F * clock.width(tape.band.luma)));
+    const float4 grain = clock.grain(Disturbance::carrier, at.column, at.line);
+    const auto turns = [&](const float2 drift) { return metal::fast::atan2(spread * drift.y, strength + spread * drift.x) / math_tau; };
+    const float slip = spread > 0.0F ? turns(grain.xy) - turns(clock.grain(Disturbance::carrier, at.column - 1, at.line).xy) : 0.0F;
+    const float heard = luma * -expm1(-clarity * clarity) + (slip - metal::rint(slip)) * clock.rate / tape.deviation;
+    return float4(heard, strength * at.read(at.column).yz + tape.chroma_noise * clock.density(tape.band.chroma[0]) * grain.zw, float(state == 2U));
+}
+
+[[gnu::always_inline]] inline auto played(const Video_tape tape, const thread Signal_line& at) -> float4 {
+    const Raster_clock clock = at.clock;
+    const Video_transport transport = tape.transport;
+    const float driving = at.driven();
+    const Low_pass pass = clock.pass(tape.band);
+    const float lag = metal::max(tape.emphasis_time * clock.rate, FLT_EPSILON);
+    const float lifted = tape.emphasis * -expm1(-1.0F / lag);
+    const auto response = [=](const float after) {
+        const float4 direct = pass(after);
+        const float late = lifted * metal::smoothstep(-0.5F, 0.5F, pass.cutoff.x * after) * metal::fast::exp(-metal::max(after, 0.0F) / lag);
+        return float4(2.0F * pass.cutoff.x * direct.x + late, direct.yzw);
+    };
+    const Filter filter{-pass.reach(), metal::max(pass.reach(), tape.emphasis > 0.0F ? int(metal::min(video_settling * lag, float(2 * video_reach_limit))) : 0), response};
+    const Head_pass head = Head_pass::of(clock, transport, at.line, driving);
+    const float envelope = metal::max(head.strength, FLT_EPSILON);
+    const float error = head.error(transport) + clock.wander(Disturbance::wow, transport.wow, transport.wow_lines, at.line)
+                        + clock.wander(Disturbance::jitter, transport.jitter / (envelope * envelope), 1.0F, at.line) + transport.driven_time * driving;
+    const float period = clock.signal.standard.raster.line;
+    const float late = metal::clamp((1.0F - transport.correction) * error, -period, period);
+    const Video_color_system system = clock.signal.standard.carrier.system;
+    const int apart = system == video_color_system_pal ? 2 : 1;
+    const float combed = system == video_color_system_secam ? 0.0F : tape.comb;
+    const auto filled = [&](const int column, const int lines) {
+        const float4 own = at.read(column, lines);
+        return own.w > 0.0F ? at.read(column, lines - 1) : own;
+    };
+    const float4 heard = at(filter, -late * clock.rate, [&](const int column) {
+        const float4 own = filled(column, 0);
+        return combed > 0.0F ? float4(own.x, metal::mix(own.yz, filled(column, -apart).yz, combed), 0.0F) : own;
+    });
+    const float turn = clock.wander(Disturbance::hue, tape.hue_noise, 1.0F, at.line);
+    return float4(tape.clip > 0.0F ? metal::clamp(heard.x, 1.5F * sync_level, tape.clip) : heard.x, rotation(turn) * heard.yz, 1.0F);
+}
+
+// --- [SYNCHRONIZING]
+
+struct Oscillators {
+    float phase;
+    float down;
+    float end;
+    uint field;
+    float2 levels;
+    float2 burst;
+    float before MEANING("Mean level of the line before");
+    bool heard MEANING("Whether a field pulse has reached the set");
+
+    [[gnu::always_inline]] static auto resting(const Raster_clock clock, const Video_receiver receiver, const float before) -> Oscillators {
+        const uint last = clock.fields() - 1U;
+        const float lines = float(clock.field_lines(last));
+        const uint turned = 4U * uint(int(receiver.horizontal_slip * 0x1p30F)) * (uint(clock.order(0U)) - clock.signal.standard.raster.lines);
+        return {float(int(turned)) * 0x1p-32F, lines - 1.0F, lines, last, float2(sync_level, 0.0F), clock.burst(), before, false};
+    }
+
+    [[gnu::always_inline]] auto running(const Raster_clock clock, const Video_receiver receiver) const -> Oscillators {
+        const auto lasting = [&](const float swept) { return float(clock.field_lines(uint(swept))) + receiver.vertical_slip; };
+        const float round = float(clock.signal.standard.raster.lines) + float(clock.fields()) * receiver.vertical_slip;
+        const ulong ticks = ulong(metal::max(round, 1.0F) * float(ticks_per_line));
+        const float passed = float(clock.order(0U) * ticks_per_line % ticks) / float(ticks_per_line);
+        const auto over = [&](const uint, const float2 held) { return float2(held.x - lasting(held.y), held.y + 1.0F); };
+        const float2 free = fold(Steps<display_field_limit>(clock.fields() - 1U), float2(passed, 0.0F), over, [&](const float2 held) { return held.x >= lasting(held.y); });
+        return heard ? *this : Oscillators{phase, free.x - 1.0F, lasting(free.y), uint(free.y), levels, burst, before, false};
+    }
+
+    static auto depth(const float2 levels) -> float { return metal::max(levels.y - levels.x, 0.02F); }
+
+    [[gnu::always_inline]] auto followed(const Raster_clock clock, const Video_receiver receiver, const uint line, const float4 pulse, const float2 seen_burst) const -> Oscillators {
+        constexpr float level_lines = 16.0F;
+        constexpr float burst_lines = 8.0F;
+        const float firmness = metal::saturate((pulse.z - pulse.y) / depth(levels));
+        const float2 seen = metal::mix(levels, pulse.yz, firmness / level_lines);
+        const float away = pulse.x - phase;
+        const float next = phase + receiver.horizontal_slip + firmness * (away - metal::rint(away)) / (1.0F + receiver.flywheel);
+        const auto broad = [&](const float mean) { return seen.y - mean > 0.5F * depth(seen); };
+        const float lines = float(clock.field_lines(field));
+        const float place = down + 1.0F;
+        const bool ending = place > 0.5F * lines;
+        const bool locks = (receiver.vertical_flywheel > 0.0F || place > video_pull_in * lines) && broad(pulse.w) && !broad(before);
+        const float ends = locks ? lines + (place - (ending ? lines : 0.0F)) / (1.0F + receiver.vertical_flywheel) : end;
+        const uint swept = locks ? (clock.field(line) + (ending ? clock.fields() - 1U : 0U)) % clock.fields() : field;
+        const uint following = (swept + 1U) % clock.fields();
+        const bool turned_over = place >= ends;
+        return {
+            next - metal::rint(next),
+            turned_over ? place - ends : place,
+            turned_over ? float(clock.field_lines(following)) + receiver.vertical_slip : ends,
+            turned_over ? following : swept,
+            seen,
+            metal::mix(burst, seen_burst, 1.0F / burst_lines),
+            pulse.w,
+            heard || locks
+        };
+    }
+
+    [[gnu::always_inline]] auto row(const Raster_clock clock, const float roll) const -> int {
+        const float lines = float(clock.field_lines(field));
+        const float place = metal::floor(down + roll * lines + 0.5F);
+        const int within = int(place - lines * metal::floor(place / lines)) - int(clock.top(field));
+        return within >= 0 ? within * int(clock.fields()) + int(clock.parity(field)) : -1;
+    }
+
+    [[gnu::always_inline]] auto color(const Raster_clock clock, const Video_receiver receiver) const -> float2 {
+        const float2 wanted = clock.burst();
+        const float strength = metal::length(burst);
+        const float share = strength / burst_level;
+        const float gain = receiver.color_gain > 0.0F ? metal::min(1.0F / metal::max(share, FLT_EPSILON), receiver.color_gain) : 1.0F;
+        const float2 turn = rotation(float2(burst.x, -burst.y)) * wanted / metal::max(strength * burst_level, FLT_EPSILON);
+        const bool carried = clock.signal.wiring != video_wiring_component && !clock.sequential();
+        return carried ? (share < receiver.killer ? float2(0.0F) : gain * (rotation(-receiver.hue) * turn)) : float2(1.0F, 0.0F);
+    }
+};
+
+template <typename Read>
+[[gnu::always_inline]] static inline auto swept(const Raster_clock clock, const Video_receiver receiver, const float along, const float4 drawn, const float4 color, const Read signal) -> float3 {
+    const Video_raster raster = clock.signal.standard.raster;
+    const float place = (raster.lead + along * raster.picture + drawn.y * raster.line) * clock.rate;
+    const float4 held = clock.between()(place, [&](const int column) { return signal(column, int(drawn.x)); });
+    const float contrast = metal::exp2(receiver.contrast);
+    const float luma = metal::fma((held.x - drawn.w) * drawn.z, contrast, receiver.brightness);
+    const float3 drive = component_code(float3(luma, contrast * metal::exp2(receiver.saturation) * (rotation(color.xy) * held.yz)) / color_scale);
+    return color.z > 0.0F ? metal::powr(metal::max(drive, 0.0F), receiver.gamma) : float3(0.0F);
+}
+
+}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -57,21 +631,14 @@
 
 // --- [PHASE]
 
-[[kernel, required_threads_per_threadgroup(video_phase_lanes, 1, 1)]] void imaging_video_phase(metal::texture2d<float, metal::access::write> modulated [[texture(0)]],
-    metal::texture2d<float, metal::access::read> signal [[texture(1)]],
-    constant Video_signal& sent [[buffer(0)]],
-    const uint lane [[thread_index_in_simdgroup]]) {
+[[kernel]] void imaging_video_phase(
+    metal::texture2d<float, metal::access::write> modulated [[texture(0)]], metal::texture2d<float, metal::access::read> signal [[texture(1)]], constant Video_signal& sent [[buffer(0)]]) {
     const uint line = grid_position().y;
-    const uint width = signal.get_width();
-    const auto clock = video::Raster_clock::of(sent, width);
+    const auto clock = video::Raster_clock::of(sent, signal.get_width());
     const uint kind = uint(clock.order(line) & 1U);
-    fold(Steps<video_sample_limit / video_phase_lanes>((width + video_phase_lanes - 1U) / video_phase_lanes), 0.0F, [&](const uint block, const float turns) {
-        const uint2 at(block * video_phase_lanes + lane, line);
-        const float4 held = at.x < width ? signal.read(at) : float4(0.0F);
-        const float step = metal::clamp(held.yz[kind] * video::secam_deviation[kind], -video::secam_swing, video::secam_swing) / clock.rate;
-        const float before = turns + metal::simd_prefix_exclusive_sum(step);
-        at.x < width ? modulated.write(float4(held.x, before, 0.0F, 1.0F), at) : void();
-        return turns + metal::simd_sum(step);
+    const auto turned = [&](const uint column) { return metal::clamp(signal.read(uint2(column, line)).yz[kind] * video::secam_deviation[kind], -video::secam_swing, video::secam_swing) / clock.rate; };
+    simd_scan<video_sample_limit / least_lanes>(signal.get_width(), turned, [&](const uint column, const float through) {
+        modulated.write(float4(signal.read(uint2(column, line)).x, through - turned(column), 0.0F, 1.0F), uint2(column, line));
     });
 }
 
@@ -83,12 +650,11 @@ template <typename Stage, auto& Passed>
     metal::texture2d<float, metal::access::read> drive [[texture(2)]],
     constant Video_signal& sent [[buffer(0)]],
     constant Stage& stage [[buffer(1)]],
-    const uint own [[thread_index_in_threadgroup]],
-    const uint2 group [[threads_per_threadgroup]]) {
+    const uint own [[thread_index_in_threadgroup]]) {
     threadgroup float4 weights[video_tap_limit];
     threadgroup float4 samples[video_window_limit];
     const uint2 at = grid_position();
-    const video::Signal_line line{video::Raster_clock::of(sent, input.get_width()), {input}, {drive}, weights, samples, own, group.x, int(at.x), at.y};
+    const video::Signal_line line{video::Raster_clock::of(sent, input.get_width()), {input}, {drive}, weights, samples, own, int(at.x), at.y};
     const float4 value = Passed(stage, line);
     metal::all(at < texture_extent(output)) ? output.write(value, at) : void();
 }
@@ -126,8 +692,7 @@ INSTANTIATE("imaging_tape_play", kernel, line_stage, Video_tape, video::played);
     const float start = candidate(uint(deepest.y));
     const int first = int(metal::floor((start - 0.5F * sync) * clock.rate));
     const int stride = int(metal::ceil(2.5F * sync * clock.rate / float(window)));
-    each(Steps<2U>(), [&](const uint half_of) {
-        const uint index = 2U * own + half_of;
+    each_share<window>(window, {own, video_lanes}, [&](const uint index) {
         const int column = first + stride * int(index);
         samples[index] = float4(read(column, int(line)).xyz, (float(column) + 0.5F) / clock.rate - start);
     });

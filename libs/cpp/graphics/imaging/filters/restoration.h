@@ -29,30 +29,30 @@ enum : uint32_t { edge_search_limit = 255U };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Noise_profile {
-    float shot MEANING("Variance added for each unit of light, from counting photons");
-    float read MEANING("Variance without light, from the electronics");
+    float shot PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Variance added for each unit of light, from counting photons") USUAL(0.0001F, 0.01F);
+    float read PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Variance without light, from the electronics") USUAL(0.0F, 0.0001F);
 } Noise_profile;
 
 typedef struct Noise_measurement {
-    float share MEANING("Share of the picture smooth enough to show noise alone, 0 to 1");
-    float clipping MEANING("Light at which a channel stops recording");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture smooth enough to show noise alone");
+    float clipping PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light at which a channel stops recording") USUAL(1.0F, 16.0F);
 } Noise_measurement;
 
 typedef struct Noise_reduction {
     Noise_profile noise MEANING("Noise of the picture, unless a measurement is bound");
     uint32_t measured MEANING("1 reads the noise a measurement found");
-    float luminance MEANING("Strength on light and dark in deviations of the noise, 0 leaves it alone");
-    float chroma MEANING("Strength on color in deviations of the noise, 0 leaves it alone");
+    float luminance PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Strength on light and dark in deviations of the noise, 0 leaves it alone") USUAL(0.0F, 2.0F);
+    float chroma PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Strength on color in deviations of the noise, 0 leaves it alone") USUAL(0.0F, 4.0F);
 } Noise_reduction;
 
 typedef struct Defect_search {
     Light_weights light;
-    float threshold MEANING("Stops a defect stands beyond its bounds before it counts");
-    float softness MEANING("Stops over which a mark comes in");
-    float reach MEANING("Pixels around a defect whose texture it is compared with");
-    float isolation MEANING("Times the surrounding texture a defect has to stand out, where 0 takes every spot");
-    float dark MEANING("Share in which dark defects are marked, dust and dirt on a print");
-    float bright MEANING("Share in which bright defects are marked, scratches and dirt on a negative");
+    float threshold PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "How far a defect stands beyond its bounds before it counts") USUAL(0.05F, 1.0F);
+    float softness PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Rise over which a mark comes in") USUAL(0.0F, 0.5F);
+    float reach PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Pixels around a defect whose texture it is compared with") USUAL(4.0F, 32.0F);
+    float isolation PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Times the surrounding texture a defect has to stand out, where 0 takes every spot") USUAL(0.0F, 4.0F);
+    float dark PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which dark defects are marked, dust and dirt on a print");
+    float bright PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which bright defects are marked, scratches and dirt on a negative");
 } Defect_search;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_role : uint32_t {
@@ -108,7 +108,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_antialiasing_ro
 typedef struct Antialias {
     Light_weights light MEANING("Shares of the channels in the light whose steps are edges");
     float threshold PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast of display codes above which a step is an edge") USUAL(0.02F, 0.25F);
-    uint32_t search PARAMETER(parameter_unit_one, 0, 256, "Pixels walked along an edge to find its ends") USUAL(4, 32);
+    uint32_t search PARAMETER(parameter_unit_one, 0, edge_search_limit, "Pixels walked along an edge to find its ends") USUAL(4, 32);
     uint32_t encoded MEANING("1 for a picture in display codes, 0 for linear light");
 } Antialias;
 

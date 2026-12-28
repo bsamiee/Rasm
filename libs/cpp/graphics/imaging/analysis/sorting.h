@@ -25,7 +25,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_row_sort_role :
 typedef enum __attribute__((enum_extensibility(closed))) Span_place : uint32_t { span_place_outside, span_place_member, span_place_start } Span_place;
 
 typedef struct imaging_row_sort {
-    int32_t channel MEANING("Lane of the keys to sort by, counted from 1 and below 0 for the greatest first. 0 for the spans of a table of lines");
+    int32_t channel PARAMETER(parameter_unit_one, -4, 4, "Lane of the keys to sort by, counted from 1 and below 0 for the greatest first. 0 for the spans of a table of lines");
 } imaging_row_sort;
 
 static_assert(sizeof(imaging_row_sort) == 4U && alignof(imaging_row_sort) == 4U);

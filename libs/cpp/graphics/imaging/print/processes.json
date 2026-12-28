@@ -126,13 +126,7 @@
         "mezzotint": { "base": "engraving", "process": { "stock": "soft_plate_paper" }, "plates": [{ "name": "black", "ink": "bone_black", "screen": "mezzotint", "press": "mezzotint" }] },
         "photogravure": { "base": "engraving", "process": { "separation": "uncorrected" }, "plates": [{ "name": "black", "ink": "bone_black", "screen": "photogravure", "press": "photogravure" }] },
         "crayon_lithograph": { "source": "Estimated", "process": { "separation": "uncorrected", "stock": "plate_paper" }, "sheet": "flat", "light": "window", "plates": [{ "name": "black", "ink": "offset_black", "screen": "crayon", "press": "crayon_lithograph", "neutral": 1.0 }] },
-        "spattered_lithograph": {
-            "source": "Shapes drawn with a brush, their rounding estimated",
-            "process": { "separation": "uncorrected", "stock": "plate_paper" },
-            "sheet": "flat",
-            "light": "window",
-            "plates": [{ "name": "black", "ink": "offset_black", "screen": { "tool": 0.00015 }, "press": "spattered_lithograph", "neutral": 1.0 }]
-        },
+        "spattered_lithograph": { "source": "Rounding of its brush estimated", "process": { "separation": "uncorrected", "stock": "plate_paper" }, "sheet": "flat", "light": "window", "plates": [{ "name": "black", "ink": "offset_black", "screen": { "tool": 0.00015 }, "press": "spattered_lithograph", "neutral": 1.0 }] },
         "linocut": {
             "source": "Estimated",
             "process": { "separation": { "base": "uncorrected", "ink_limit": 3.0 }, "stock": "laid" },
@@ -321,15 +315,7 @@
             "mottle": { "amount": 0.2, "width": 0.0018, "length": 0.0018 },
             "streaks": { "amount": 0.05, "width": 0.0008, "length": 0.0008 }
         },
-        "thermography": {
-            "source": "Height beside the 76 um of an old patent and the 75 to 200 um a printer states, both read through a search. The rest estimated",
-            "film": 0.00011,
-            "roughness": 0.05,
-            "spread": 4.5e-5,
-            "raggedness": 4e-6,
-            "rounding": 0.00014,
-            "mottle": { "amount": 0.14, "width": 0.0005, "length": 0.0005 }
-        },
+        "thermography": { "source": "Height beside 76 um in an old patent and 75 to 200 um by a printer, both read through a search. The rest estimated", "film": 0.00011, "roughness": 0.05, "spread": 4.5e-5, "raggedness": 4e-6, "rounding": 0.00014, "mottle": { "amount": 0.14, "width": 0.0005, "length": 0.0005 } },
         "engraving": { "source": "Estimated", "film": 1.2e-5, "roughness": 0.5, "spread": 6e-6, "raggedness": 8e-6, "bite": -6e-5, "starvation": 0.004, "mottle": { "amount": 0.12, "width": 0.0004, "length": 0.0004 } },
         "mezzotint": { "source": "Estimated. Part of a tone in the depth of the film, as the scraper wears the burr down", "film": 6e-6, "depth": 0.4, "roughness": 0.8, "spread": 1.5e-5, "raggedness": 1.5e-5, "bite": -2e-5, "starvation": 0.004, "mottle": { "amount": 0.2, "width": 0.0005, "length": 0.0005 } },
         "linocut": {
@@ -407,5 +393,7 @@
         }
     },
     "Print_separation": { "uncorrected": { "source": "Estimated", "ink_limit": 1.0, "economy": 0.0001 } },
-    "Plate_setter": { "sheetfed": { "title": "Sheet-fed", "source": "2400 dots an inch as commonly stated, marks drawn in lines of a quarter point. The rest chosen", "resolution": 2400.0, "margin": 0.015, "marks": { "distance": 0.003, "length": 0.005, "width": 8.8e-5, "target": 0.003, "wedge": 0.005, "label": 0.004 } } }
+    "Plate_setter": {
+        "sheetfed": { "title": "Sheet-fed", "source": "2400 dots an inch as commonly stated, marks drawn in lines of a quarter point. The rest chosen", "resolution": 2400.0, "margin": 0.015, "marks": { "distance": 0.003, "length": 0.005, "width": 8.8e-5, "target": 0.003, "wedge": 0.005, "label": 0.004 } }
+    }
 }
