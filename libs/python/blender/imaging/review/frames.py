@@ -34,7 +34,7 @@ from rasm.rasters.color.viewing import captured_scene_source, converted_image, D
 from rasm.rasters.files.buffers import fitted, rgba
 from rasm.rasters.files.images import ImageFile, read_codes, read_file
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
+from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.files import make_folder, read_with, remove_folder
 from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import CompletedRender
@@ -338,8 +338,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     written = Ok(_written_codes(addon, number).codes.to_optional())
                     return slot.map(lambda completed: msgspec.structs.replace(completed, codes=written)).bind(rendered)
             case key:
-                missing = partial(Fault.of, Reason.ABSENT, "Render history", member="that render")
-                return HISTORY[addon].stored.get(key).to_result_with(missing).bind(HISTORY[addon].completed).bind(rendered)
+                return present("Render history", "that render", HISTORY[addon].stored.get(key)).bind(HISTORY[addon].completed).bind(rendered)
 
     # --- [REGISTRATION]
 
