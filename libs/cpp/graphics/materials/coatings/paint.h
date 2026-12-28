@@ -416,10 +416,10 @@ template <typename Body>
         const Dual<2> left = mix(ground.pores, hollow, area);
         const auto cleared = [&] { return ground.soaked_under(met, layer.pigment + layer.upper, film.ior, hollow.value, hollow.value); };
         const auto face = shade_film(finish, layer, ground, met, closed, depth.value, clear.value, chalked, hand.tone);
-        const Surface_state coated = ground.with<&Surface_state::surface,
+        const Surface_state together = ground.with<&Surface_state::surface,
             &Surface_state::height,
             &Surface_state::coat,
-            &Surface_state::soaked,
+            &Surface_state::cells,
             &Surface_state::pores,
             &Surface_state::pore_depth,
             &Surface_state::pore_light,
@@ -431,7 +431,7 @@ template <typename Body>
             &Surface_state::color_ior>(phase_mixed(ground.surface, face, area.value),
             mix(ground.height, bed + depth, opaque) + lifted * area,
             bed + (depth + lifted) * area,
-            ground.soaked_beside(face, hollow.value > 0.0F ? cleared() : shading::Soaked_face{}, hollow.value, left.value, area.value),
+            ground.cells.field() * open,
             left,
             mix(ground.pore_depth, depth, area),
             ground.pore_light * (1.0F - opaque),
@@ -441,6 +441,8 @@ template <typename Body>
             ground.flakes.thinned(1.0F - opaque.value),
             ground.constituent + uint(area.value > 0.5F),
             ground.color_ior_beside(index, hollow.value, opaque.value));
+        const Surface_state::Pore_water across{hollow.value, ground.moisture.value, ground.moisture_ior};
+        const Surface_state coated = together.with<&Surface_state::soaked>(ground.soaked_beside(face, hollow.value > 0.0F ? cleared() : shading::Soaked_face{}, across, area.value, together));
         const auto grainless = [&]() __attribute__((always_inline)) {
             return coated.with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth, &Surface_state::constituent_cleavage, &Surface_state::body_hardness>(
                 Dual<2>(-FLT_MAX), INFINITY, Dual<2>(), 0.0F);

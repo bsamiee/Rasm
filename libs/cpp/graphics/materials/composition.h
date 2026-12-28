@@ -408,14 +408,13 @@ MEANING("One property stated without a second surface, an identity by its name")
         const metal::array<Differential, 2> runoff{{area(a.runoff[0], b.runoff[0]), area(a.runoff[1], b.runoff[1])}};
         const auto around = with<&Surface_surroundings::sky, &Surface_surroundings::visibility, &Surface_surroundings::runoff MATERIAL_PROPERTIES(NOTHING, AROUND_POINTER, NOTHING)>(
             seen.surroundings, area(a.sky, b.sky), area(a.visibility, b.visibility), runoff MATERIAL_PROPERTIES(NOTHING, AROUND_MIXED, NOTHING));
-        return seen.with<&Surface_state::surface,
+        const auto together = seen.with<&Surface_state::surface,
             &Surface_state::surroundings,
             &Surface_state::conductor,
             &Surface_state::cells,
             &Surface_state::pore_light,
             &Surface_state::color_ior,
             &Surface_state::moisture_ior,
-            &Surface_state::soaked,
             &Surface_state::body_hardness,
             &Surface_state::rind,
             &Surface_state::spread,
@@ -429,7 +428,6 @@ MEANING("One property stated without a second surface, an identity by its name")
             area(first.pore_light, second.pore_light),
             first.color_ior_beside(second.color_ior, second.pores.value, share.value),
             Mixture::of(share.value, {first.pores.value * first.moisture.value, second.pores.value * second.moisture.value}).mean(first.moisture_ior, second.moisture_ior),
-            first.soaked_beside(second.surface, second.soaked, second.pores.value, metal::mix(first.pores.value, second.pores.value, share.value), share.value),
             first.body_hardness + second.body_hardness > 0.0F ? solid(borne(first), borne(second)) : 0.0F,
             seen.rind.counted(area(first.taken, second.taken).field() - seen.taken.field()),
             spread_of(first, second, float4(float3(share.value), heated.weights.y), float4(float3(share.variance), heated.weights.x * heated.weights.y)),
@@ -437,6 +435,7 @@ MEANING("One property stated without a second surface, an identity by its name")
             seen.fold.stated() ? seen.fold : first.fold,
             first.flakes.mixed(second.flakes, share.value) MATERIAL_PROPERTIES(HELD_MIXED, NOTHING, NOTHING),
             mix(first.coat, second.coat, share, carried));
+        return together.with<&Surface_state::soaked>(first.soaked_beside(second.surface, second.soaked, second.water(), share.value, together));
     });
 }
 
