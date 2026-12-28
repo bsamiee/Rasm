@@ -1,6 +1,6 @@
 """Temporal reconstruction settings, source frames, and native pass requirements."""
 
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 import copy
 from functools import cached_property, lru_cache, partial
 from itertools import chain, starmap
@@ -210,10 +210,10 @@ def reconstructed(passes: PassSource, blend: Blend, /, *, scene: str, frames: Fr
             return blend(source, exposure, previous.get(place), following.get(place)).map(lambda plane: (place[0], Tile(view=place[1], planes=((COLOR_PASS, plane),))))
 
         def replaced(pictures: tuple[tuple[str, Tile], ...]) -> ScenePasses:
-            def decoded(layer: str, held: LayerPasses, names: Collection[str]) -> Iterable[Outcome[Tile]]:
-                return chain((Ok(tile) for owner, tile in pictures if owner == layer and COLOR_PASS.name in names), held.tiles(set(names) - {COLOR_PASS.name}))
+            def colors(layer: str) -> Iterable[Outcome[Tile]]:
+                return (Ok(tile) for owner, tile in pictures if owner == layer)
 
-            return {layer: msgspec.structs.replace(held, tiles=partial(decoded, layer, held)) for layer, held in found.items()}
+            return {layer: held.with_color(partial(colors, layer)) for layer, held in found.items()}
 
         return accumulated(starmap(beauty, current.items())).map(replaced)
 

@@ -1,9 +1,8 @@
 """Passes of a scene kept on disk, whole frames or tiles, which a render reads back in place of rendering them again."""
 
-from collections.abc import Callable, Collection, Generator, Iterable
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from functools import partial
-from itertools import chain
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -34,7 +33,7 @@ from rasm.records.progress import continued, each
 from rasm.render.cameras import render_views
 from rasm.render.capture.slots import private_slot
 from rasm.render.execution.render import framed_region, render_scope, render_steps, RenderCall, rendered_scenes, RenderSteps, run_render_steps
-from rasm.render.execution.replay import COLOR_PASS, EnginePass, LayerPasses, MOTION_PASS, ScenePasses, stored_layers, StoredTile, Tile
+from rasm.render.execution.replay import COLOR_PASS, EnginePass, LayerPasses, MOTION_PASS, ScenePasses, stored_layers, StoredTile
 from rasm.render.formats import OutputFormat
 from rasm.render.resolution.framing import Framing, pixel_region
 from rasm.render.view_layers.passes import enable_passes, PassRequest
@@ -211,15 +210,9 @@ def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...],
 
         def replaced(files: tuple[StoredTile, ...]) -> tuple[str, LayerPasses]:
             stores = _cycles(layer, "denoising_store_passes")
-            kept = tuple(item for item in held.passes if item != COLOR_PASS and (stores or not item.name.startswith("Denoising ")))
-            pictures = tuple(stored_layers((layer.name,), (file,))[layer.name] for file in files)
-
-            def decoded(names: Collection[str]) -> Iterable[Outcome[Tile]]:
-                named = held.tiles({COLOR_PASS.name}) if NOISY_PASS.name in names else ()
-                noisy = (tile.map(lambda color: msgspec.structs.replace(color, planes=tuple((NOISY_PASS, plane) for _, plane in color.planes))) for tile in named)
-                return chain(chain.from_iterable(picture.tiles({COLOR_PASS.name} & set(names)) for picture in pictures), noisy, held.tiles(set(names) - {COLOR_PASS.name}))
-
-            return layer.name, LayerPasses(passes=(COLOR_PASS, *((NOISY_PASS,) if stores else ()), *kept), metadata=held.metadata, tiles=decoded)
+            kept = held if stores else msgspec.structs.replace(held, passes=tuple(item for item in held.passes if not item.name.startswith("Denoising ")))
+            pictures = stored_layers((layer.name,), files)[layer.name]
+            return layer.name, kept.with_color(partial(pictures.tiles, (COLOR_PASS.name,)), original=NOISY_PASS if stores else None)
 
         return accumulated(map(cleaned, views)).map(replaced)
 

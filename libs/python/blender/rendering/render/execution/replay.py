@@ -72,6 +72,40 @@ class LayerPasses(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Names of the passes."""
         return tuple(held.name for held in self.passes)
 
+    def with_color(self, pictures: Callable[[], Iterable[Outcome[Tile]]], /, *, original: EnginePass | None = None) -> "LayerPasses":
+        """Replaces Combined with one whole picture per view, optionally retaining its former pixels under another pass.
+
+        Returns:
+            Passes grouped by tile, as Blender merges every pass of a rectangle at once.
+        """
+        kept = tuple(item for item in self.passes if item not in {COLOR_PASS, original})
+
+        def decoded(names: Collection[str]) -> Iterable[Outcome[Tile]]:
+            wanted = {item.name for item in kept if item.name in names} | ({COLOR_PASS.name} if original is not None and original.name in names else set())
+            colors = pictures() if COLOR_PASS.name in names else ()
+            if not wanted:
+                return colors
+            match accumulated(colors):
+                case Error(faults):
+                    return (Error(faults),)
+                case Ok(views):
+                    planes = {view.view: view.planes[0][1] for view in views}
+
+            def filled(tile: Tile) -> Outcome[Tile]:
+                rest = tuple((original if original is not None and item == COLOR_PASS else item, plane) for item, plane in tile.planes)
+                if COLOR_PASS.name not in names:
+                    return Ok(msgspec.structs.replace(tile, planes=rest))
+                if (picture := planes.get(tile.view)) is None:
+                    return Error(Fault.of(Reason.ABSENT, tile.view, member=COLOR_PASS.name))
+                height, width = rest[0][1].shape[:2]
+                bottom = len(picture) - tile.y
+                color = picture[bottom - height : bottom, tile.x : tile.x + width]
+                return Ok(msgspec.structs.replace(tile, planes=((COLOR_PASS, color), *rest)))
+
+            return (tile.bind(filled) for tile in self.tiles(wanted))
+
+        return LayerPasses(passes=(COLOR_PASS, *((original,) if original is not None else ()), *kept), metadata=self.metadata, tiles=decoded)
+
     def whole(self, names: Collection[str], size: tuple[int, int], /) -> Outcome[Mapping[str, Tile]]:
         """Joins the tiles of some passes into one per camera view, `size` pixels wide and high."""
         width, height = size
