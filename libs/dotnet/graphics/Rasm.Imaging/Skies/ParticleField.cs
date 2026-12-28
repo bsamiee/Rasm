@@ -145,8 +145,6 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
 
     private int Layers => (ScreenSpeed is not 0f || Nearest.IsSome) && DepthVariation > 0f && Depth > 1f ? 4 : 1;
 
-    private bool Still => ScreenSpeed is 0f && Turbulence.IsNone && Twinkle * TwinkleRate is 0f;
-
     [Description("The particles, whose light follows a noise as fine as they stand apart")]
     private Scatter Glinting
         => Twinkle is 0f ? Elements : Elements with {
@@ -163,7 +161,8 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
         };
 
     public EffectNeeds Needs
-        => Visible ? Glinting.Needs + (Still ? Elements.Timed(Clock) : Clock.Needs) + new EffectNeeds { Guides = Nearest.IsSome ? [PlaneRole.Depth] : [] } : EffectNeeds.None;
+        => Visible ? Glinting.Needs + (ScreenSpeed is 0f && Turbulence.IsNone && Twinkle * TwinkleRate is 0f ? Elements.Timed(Clock) : Clock.Needs)
+            + new EffectNeeds { Guides = Nearest.IsSome ? [PlaneRole.Depth] : [] } : EffectNeeds.None;
 
     public Option<EffectReach> Reach(EffectContext context)
         => !Visible ? new EffectReach(0)
