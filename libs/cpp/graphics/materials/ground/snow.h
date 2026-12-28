@@ -26,11 +26,11 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_snow {
     material_matrix snow MEANING("Face of its grains with the specks of dirt on it, white where the snow is clean. Dark ground under thin snow adds to the water in its pores");
     material_roughness swell MEANING("Rise and fall of its face as it came to lie, before crests, feet and thaw") PER_SURFACE;
     material_constituent ice MEANING("Ice inside the grains, whose faces scatter light by themselves");
+    float fall PARAMETER(parameter_unit_meter, 0.0F, 20.0F, "Depth of the snow as it fell on open, level ground, or of a crust laid over softer snow") USUAL(0.001F, 0.6F);
     field_response density PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Share of its volume that is ice, by the years since it fell. 1 for a clear glaze of rain or sun")
         FOLLOWS(parameter_unit_year, 0.0F, 100.0F);
     field_response radius PARAMETER(parameter_unit_meter, 0.00001F, 0.01F, "Radius of the spheres of ice with as much surface as its grains, by those years")
         FOLLOWS(parameter_unit_year, 0.0F, 100.0F);
-    float fall PARAMETER(parameter_unit_meter, 0.0F, 20.0F, "Depth of the snow as it fell on open, level ground, or of a crust laid over softer snow") USUAL(0.001F, 0.6F);
     float age PARAMETER(parameter_unit_year, -100.0F, 100.0F, "Years since it fell, 0.003 for a day, below 0 while it is yet to fall") USUAL(0.0F, 0.3F);
     float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief beneath narrower than twice its depth that it fills, 0 for a crust that follows it") USUAL(0.6F, 0.95F);
     float drifting PARAMETER(parameter_unit_one, 0.0F, 10.0F, "How far wind moved it from slopes that face the wind to those behind them") USUAL(0.0F, 2.0F);
