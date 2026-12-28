@@ -30,13 +30,19 @@
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/views.hpp"
-#include "rhino/widgets/drawing/digests.hpp"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/model.hpp"
-#include "rhino/widgets/drawing/screens.hpp"
+#include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/insets/digests.hpp"
 #include "rhino/widgets/interaction/monitors.hpp"
 #include "rhino/widgets/interaction/solvers.hpp"
 #include "rhino/widgets/interaction/transforms.hpp"
+#include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/lists/states.hpp"
+#include "rhino/widgets/primitives/bounds.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/text/lettering.hpp"
 
 namespace rhino::widgets {
 

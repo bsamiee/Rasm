@@ -19,9 +19,10 @@
 
 #include "constraints.hpp"
 #include "rhino/errors.hpp"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
 
 namespace rhino::widgets {
 

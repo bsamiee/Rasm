@@ -19,11 +19,10 @@
 
 #include "rhino/identities.h"
 #include "rhino/text.hpp"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/formats.hpp"
-#include "rhino/widgets/drawing/lettering.hpp"
-#include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/text/formats.hpp"
+#include "rhino/widgets/text/lettering.hpp"
 #include "rhino_host/headless_document.hpp"
 #include "testing/string_makers.hpp"
 

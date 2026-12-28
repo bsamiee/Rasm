@@ -9,10 +9,12 @@
 #include <span>
 
 #include "rhino/geometry.hpp"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/interaction/solvers.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/values.hpp"
+#include "rhino/widgets/motion/motions.hpp"
 
 namespace rhino::widgets {
 

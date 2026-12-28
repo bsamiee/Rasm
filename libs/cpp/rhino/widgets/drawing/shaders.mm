@@ -1,20 +1,18 @@
 #include "shaders.hpp"
 
-#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <dispatch/dispatch.h>
 #include <magic_enum/magic_enum.hpp>
 #include <os/log.h>
-#include <simd/packed.h>
 #include <simd/vector_types.h>
 
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -25,19 +23,20 @@
 #include <variant>
 #include <vector>
 
-#include "effects.hpp"
-#include "evaluations.hpp"
-#include "model.hpp"
-#include "projections.hpp"
-#include "rhino/arguments.hpp"
+#include "passes.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/errors.h"
 #include "rhino/viewport/frames.h"
 #include "rhino/viewport/passes.hpp"
+#include "rhino/widgets/drawing/effects.hpp"
+#include "rhino/widgets/hosts/interactions.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/text/formats.hpp"
+#include "views.hpp"
 
 namespace rhino::widgets {
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
@@ -168,8 +167,6 @@ auto Shaders::program(Vertex vertex, id<MTLFunction> fragment, const Render_pass
         std::ranges::find_if(pipelines, [&](const Pipeline& held) { return held.vertex == vertex && held.destination == destination && held.format == format && held.fragment == fragment; });
     return found != pipelines.end() ? found->state : pipelines.emplace_back(compiled(vertex, fragment, format, destination)).state;
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PASSES]
 

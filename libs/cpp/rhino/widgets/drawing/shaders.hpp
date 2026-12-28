@@ -13,9 +13,9 @@
 #include <variant>
 #include <vector>
 
-#include "effects.hpp"
-#include "evaluations.hpp"
+#include "passes.hpp"
 #include "rhino/viewport/frames.h"
+#include "rhino/widgets/drawing/effects.hpp"
 
 namespace rhino::widgets {
 
@@ -25,7 +25,9 @@ inline constexpr std::size_t inline_buffer_limit = 4096UZ;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Scene;
 struct Shaders;
+struct View;
 
 enum class Fragment : std::uint8_t { stroke_fragment, burst_fragment, inset_fragment };
 

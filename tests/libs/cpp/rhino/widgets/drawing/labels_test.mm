@@ -9,8 +9,8 @@
 #include <ranges>
 #include <vector>
 
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/screens.hpp"
+#include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/text/candidates.hpp"
 #include "testing/string_makers.hpp"
 
 namespace rhino::widgets {

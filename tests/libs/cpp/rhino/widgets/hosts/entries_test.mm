@@ -13,12 +13,15 @@
 #include "rhino/identities.h"
 #include "rhino/registrations.hpp"
 #include "rhino/viewport/displays.hpp"
-#include "rhino/widgets/drawing/lettering.hpp"
-#include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/hosts/interactions.hpp"
 #include "rhino/widgets/hosts/overlay.hpp"
 #include "rhino/widgets/interaction/solvers.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/text/lettering.hpp"
 #include "rhino_host/top_view.hpp"
 
 namespace rhino::widgets {

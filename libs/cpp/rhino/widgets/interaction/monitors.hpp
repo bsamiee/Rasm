@@ -7,8 +7,8 @@
 #include <functional>
 #include <memory>
 
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/model.hpp"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
 #include "solvers.hpp"
 
 namespace rhino::widgets {

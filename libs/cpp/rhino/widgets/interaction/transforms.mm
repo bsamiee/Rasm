@@ -32,11 +32,25 @@
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/picks.hpp"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/formats.hpp"
-#include "rhino/widgets/drawing/model.hpp"
-#include "rhino/widgets/drawing/screens.hpp"
+#include "rhino/widgets/drawing/passes.hpp"
+#include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/lists/selections.hpp"
+#include "rhino/widgets/lists/states.hpp"
+#include "rhino/widgets/lists/values.hpp"
+#include "rhino/widgets/motion/motions.hpp"
+#include "rhino/widgets/motion/scalars.hpp"
+#include "rhino/widgets/primitives/picking.hpp"
+#include "rhino/widgets/styles/styles.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/text/formats.hpp"
+#include "rhino/widgets/text/labels.hpp"
+#include "rhino/widgets/text/lettering.hpp"
 #include "solvers.hpp"
 
 namespace rhino::widgets {
@@ -213,7 +227,7 @@ public:
             const Reader reader{*list_, evaluation, part};
             auto visible = std::ranges::ref_view{held.snap} | std::views::filter([](const Held_snap& snap) { return !snap.magnet || !snap.magnet->landmark; });
             std::ranges::for_each(visible, [&](const Held_snap& snap) { show(pipeline, reader, held.sampled, snap, now); });
-            const auto fault = held.clamped ? std::optional{look_with(reader, reader.row().style, rhino_style_state_faulted, now).stroke} : std::nullopt;
+            const auto fault = held.clamped ? std::optional{resolved_style_of(reader, reader.row().style, rhino_style_state_faulted, now).stroke} : std::nullopt;
             std::ranges::for_each(fault, [&](const ON_Color& color) { draw_tracking_line(pipeline, reader.placement().frame.origin, held.sampled, color); });
         });
     }
@@ -241,10 +255,10 @@ private:
             return !snap.name.IsEmpty() && pipeline.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? std::optional{screen * snap.at} : std::nullopt;
         };
         std::ranges::for_each(named(), [&](const ON_3dPoint& pixel) {
-            const Resolved_style look = resolved_style_of(reader, now);
+            const Resolved_style style = resolved_style_of(reader, now);
             const double dpi = dpi_of(pipeline);
-            const Run& run = measured(caption_, {.text = snap.name, .rows = list_->rows, .style = &look.row.get(), .measures = {look.font_size, dpi}});
-            label(pipeline, run, anchor_of(run, ON_2dPoint{pixel.x + (look.extent * dpi), pixel.y}, 0.0, look.row, dpi), look, false, *list_->rows);
+            const Run& run = measured(caption_, {.text = snap.name, .rows = list_->rows, .style = &style.row.get(), .measures = {style.font_size, dpi}});
+            label(pipeline, run, anchor_of(run, ON_2dPoint{pixel.x + (style.extent * dpi), pixel.y}, 0.0, style.row, dpi), style, false, *list_->rows);
         });
     }
 
@@ -326,7 +340,7 @@ public:
                 std::ranges::for_each(input_at(*list_, active, rhino_input_kind_carry), [&](const rhino_input& held) {
                     Evaluation& evaluation = evaluation_of(*list_, pipeline, now);
                     std::ranges::for_each(receiver_.and_then([](const CRhinoObjRef& reference) { return values::borrowed(reference.Object()); }),
-                        [&](const CRhinoObject& object) { pipeline.DrawObject(&object, nullptr, style_look_of(*list_, evaluation, held.candidate_style, rhino_style_state_hover).stroke); });
+                        [&](const CRhinoObject& object) { pipeline.DrawObject(&object, nullptr, resolved_style_of(*list_, evaluation, held.candidate_style, rhino_style_state_hover).stroke); });
                     pipeline.PushModelTransform(pipeline.ModelTransform() * ON_Xform::TranslationTransformation(point - evaluation.placements[active].frame.origin));
                     const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopModelTransform(); }};
                     return draw(*list_, state_, pipeline, Selection{.parts = rhino_range{.first = active, .count = 1U}}, now);

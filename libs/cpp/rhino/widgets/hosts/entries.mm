@@ -29,13 +29,25 @@
 #include "rhino/text.hpp"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/formats.hpp"
-#include "rhino/widgets/drawing/model.hpp"
-#include "rhino/widgets/drawing/screens.hpp"
+#include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/interaction/solvers.hpp"
 #include "rhino/widgets/interaction/transforms.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/lists/states.hpp"
+#include "rhino/widgets/lists/values.hpp"
+#include "rhino/widgets/motion/rails.hpp"
+#include "rhino/widgets/primitives/apertures.hpp"
+#include "rhino/widgets/styles/styles.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/text/candidates.hpp"
+#include "rhino/widgets/text/formats.hpp"
+#include "rhino/widgets/text/labels.hpp"
+#include "rhino/widgets/text/lettering.hpp"
 
 namespace rhino::widgets {
 
@@ -274,23 +286,23 @@ auto Entry::Draw(CRhinoDisplayPipeline& pipeline) -> void {
             owner && active ? shown_in(*owner, *active).and_then([&](Held_part target) { return place(*owner, target, now) ? std::optional{std::move(target)} : std::nullopt; }) : std::nullopt;
         std::ranges::for_each(accepted, [&](const Held_part& held) {
             const Reader reader = reader_of(held, IsBoundToViewport(), now);
-            const Resolved_style look = refusal().IsEmpty() ? readout_look_of(reader, now) : look_with(reader, held.row().readout_style, rhino_style_state_faulted, now);
-            SetTextHeight(static_cast<float>(look.font_size));
-            SetTextColor(with_opacity(look.ink, look.opacity));
-            SetBackgroundColor(with_opacity(look.fill, look.opacity));
-            SetBorderColor(with_opacity(look.stroke, look.opacity));
-            SetSelectionColor(with_opacity(look.halo, look.opacity));
+            const Resolved_style style = refusal().IsEmpty() ? readout_style_of(reader, now) : resolved_style_of(reader, held.row().readout_style, rhino_style_state_faulted, now);
+            SetTextHeight(static_cast<float>(style.font_size));
+            SetTextColor(with_opacity(style.ink, style.opacity));
+            SetBackgroundColor(with_opacity(style.fill, style.opacity));
+            SetBorderColor(with_opacity(style.stroke, style.opacity));
+            SetSelectionColor(with_opacity(style.halo, style.opacity));
             CRhinoUserInterfaceTextBox::Draw(pipeline);
             const auto message = values::borrowed(refusal().IsEmpty() ? nullptr : &refusal());
             std::ranges::for_each(message, [&](const ON_wString& text) {
                 const double dpi = dpi_of(pipeline);
                 const ON_4fRect box = ComputedRect(&pipeline, false);
                 const auto caption = reading_ ? text + (asked_ ? L"\nPress Enter again to accept" : L"\nPress Enter twice to accept") : text;
-                const Run& run = measured(refusal_caption_, {.text = caption, .rows = held.rows, .style = &look.row.get(), .measures = {look.font_size, dpi}});
+                const Run& run = measured(refusal_caption_, {.text = caption, .rows = held.rows, .style = &style.row.get(), .measures = {style.font_size, dpi}});
                 ON_4iRect port{};
                 const bool known = pipeline.VP().GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
-                const auto at = caption_at(*active, known ? port : reader.evaluation().view.port, box, plate_of(run, look.row, dpi), look.row.get().gap * dpi);
-                label(pipeline, run, anchor_of(run, at, 0.0, look.row, dpi), look, false, *held.rows);
+                const auto at = caption_at(*active, known ? port : reader.evaluation().view.port, box, plate_of(run, style.row, dpi), style.row.get().gap * dpi);
+                label(pipeline, run, anchor_of(run, at, 0.0, style.row, dpi), style, false, *held.rows);
             });
         });
     });

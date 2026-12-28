@@ -27,8 +27,10 @@
 #include "rhino/identities.h"
 #include "rhino/session.h"
 #include "rhino/viewport/displays.hpp"
-#include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
 #include "rhino_host/library_session.hpp"
 #include "rhino_host/runtime.hpp"
 

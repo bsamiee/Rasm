@@ -15,11 +15,16 @@
 #include <vector>
 
 #include "rhino/identities.h"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/formats.hpp"
-#include "rhino/widgets/drawing/model.hpp"
-#include "rhino/widgets/drawing/rulers.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/motion/motions.hpp"
+#include "rhino/widgets/motion/rails.hpp"
+#include "rhino/widgets/primitives/geometry.hpp"
+#include "rhino/widgets/primitives/rulers.hpp"
+#include "rhino/widgets/text/formats.hpp"
+#include "rhino/widgets/text/lettering.hpp"
 #include "solvers.hpp"
 
 namespace rhino::widgets {

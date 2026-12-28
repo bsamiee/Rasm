@@ -20,9 +20,9 @@
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/model.hpp"
-#include "rhino/widgets/drawing/screens.hpp"
+#include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/motion/rails.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
 #include "solvers.hpp"
 #include "transforms.hpp"
 

@@ -33,9 +33,13 @@
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/views.hpp"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/model.hpp"
-#include "rhino/widgets/drawing/screens.hpp"
+#include "rhino/widgets/drawing/passes.hpp"
+#include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/lists/selections.hpp"
+#include "rhino/widgets/primitives/bounds.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
 
 namespace rhino::widgets {
 
