@@ -111,7 +111,7 @@
         }
     },
     "material_thaw": {
-        "mild_night": { "melt": 0.0082, "ripening": 2.0, "holding": 0.9, "seed": 21, "source": "A day at 3 degrees above freezing at 2.74 mm of water a degree, within the 1.6 to 6 of the USDA National Engineering Handbook 630, chapter 11. That clear ice takes ten times as long as the lightest snow is an estimate" },
+        "mild_night": { "melt": 0.0082, "ripening": 2.0, "holding": 0.9, "seed": 21, "source": "A day at 3 degrees above freezing at 2.74 mm of water a degree, within the 1.6 to 6 of the USDA National Engineering Handbook 630, chapter 11. That clear ice takes nine times as long as the lightest snow is an estimate" },
         "warm_spell": { "base": "mild_night", "melt": 0.0329, "seed": 22, "source": "The same rate over four such days" },
         "suncups": {
             "cups": { "pitch": [0.4, 0.4], "depth": -0.07, "flattening": 0.0, "rounding": 0.15, "scatter": 0.8, "spread": 0.5 },
@@ -306,7 +306,22 @@
             "source": "A clear night after a thaw: a film of ice where the face was wet and 5 mm where water gathered in joints and hollows. The depths are choices. It is ice as snow holds it, so later snow lies on it and a later thaw takes it. Hand the chain other hollows, as the level of a puddle",
             "fields": { "hollows": { "stage": "material_curvature", "base": "unit" } },
             "stages": [
-                { "stage": "material_snow", "base": "glaze", "fall": { "field": "hollows", "lane": "y", "knots": [[-3.0, 0.005], [-0.5, 0.0006], [0.5, 0.0]], "blend": "linear" }, "leveling": 0.95, "repose": 0.0 }
+                {
+                    "stage": "material_snow",
+                    "base": "glaze",
+                    "fall": {
+                        "field": "hollows",
+                        "lane": "y",
+                        "knots": [
+                            [-3.0, 0.005],
+                            [-0.5, 0.0006],
+                            [0.5, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "leveling": 0.95,
+                    "repose": 0.0
+                }
             ]
         },
         "swept_path": {

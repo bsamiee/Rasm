@@ -121,7 +121,7 @@ constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell 
     const Dual<2> whole = older.depth + thickness;
     const Dual<2> mass = older.ice * older.depth + thickness * settled;
     const Surface_state host = ground.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::overburden>(
-        with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, (snowed ? around.loose : Dual<2>()) + thickness, float3(snow.body.solved().color)),
+        with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, (snowed ? min(around.loose, older.depth) : Dual<2>()) + thickness, float3(snow.body.solved().color)),
         firm,
         snowed ? ground.overburden : Differential());
 
