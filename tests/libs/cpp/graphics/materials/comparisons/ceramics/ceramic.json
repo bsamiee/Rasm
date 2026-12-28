@@ -4,7 +4,7 @@
         "reference": "Clay 001_ambientCG#procedural",
         "width": 0.5,
         "formed": [
-            { "stage": "material_mix", "base": "clay_terracotta", "matrix": { "body": { "color": [0.3, 0.097, 0.045], "roughness": 0.58 } } },
+            { "stage": "material_mix", "base": "clay_terracotta", "matrix": { "body": { "color": [0.3, 0.097, 0.045], "roughness": 0.58 }, "relief": 0.00012, "mottle": 0.018, "patch": 0.16, "hurst": 0.65 } },
             { "stage": "material_fired_clay", "formings": ["waterstruck"] }
         ]
     },
@@ -13,7 +13,7 @@
         "reference": "Porcelain 001_ambientCG#procedural",
         "width": 0.5,
         "formed": [
-            { "stage": "material_mix", "base": "clay_porcelain" },
+            { "stage": "material_mix", "base": "clay_porcelain", "matrix": { "body": { "color": [0.946, 0.946, 0.946] }, "relief": 0.000004, "mottle": 0.002 } },
             { "stage": "material_ceramic_glazing", "base": "clear" }
         ]
     },
@@ -22,7 +22,7 @@
         "reference": "Glazed Terracotta 001_ambientCG#procedural",
         "width": 0.5,
         "formed": [
-            { "stage": "material_mix", "base": "clay_terracotta", "matrix": { "body": { "color": [0.36, 0.12, 0.045] }, "mottle": 0.3, "patch": 0.08 } },
+            { "stage": "material_mix", "base": "clay_terracotta", "matrix": { "body": { "color": [0.305, 0.092, 0.037] }, "mottle": 0.15, "patch": 0.105, "relief": 0.000045, "mottle_hurst": 0.72 } },
             { "stage": "material_ceramic_glazing", "base": "clear" }
         ]
     }

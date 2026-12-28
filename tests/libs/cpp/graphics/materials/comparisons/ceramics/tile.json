@@ -12,25 +12,116 @@
                 "joint": [0.006, 0.006],
                 "depth": 0.003,
                 "bond": { "base": "running", "divisions": { "stretchers": { "scatter": [0.05, 0, 0] }, "lapped": { "scatter": [0.05, 0, 0] } } },
-                "tolerance": "machined",
+                "tolerance": { "base": "machined", "thickness": 0.00035, "tilt": [0.002, 0.003] },
                 "edge": "eased",
-                "cut": [1, 1, 1]
+                "cut": [1, 1, 1],
+                "crown": { "base": "combed", "rolls": 14, "rise": [0, -0.00022] }
             },
-            { "stage": "material_mix", "base": "clay_porcelain", "matrix": { "body": { "color": [0.52, 0.44, 0.37] }, "mottle": 0.06 } },
+            { "stage": "material_mix", "base": "clay_porcelain", "matrix": { "body": { "color": [0.52, 0.44, 0.37] }, "mottle": 0.03 } },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.05, 0.06, 0.08] } } },
-            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.36, 0.27, 0.17] } } }, "joint": { "recess": 0.001 } }
+            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.36, 0.27, 0.17] } } }, "joint": { "recess": 0.0005 } }
         ]
     },
-    { "name": "talavera-blue", "reference": "Talavera Ceramic Glossy Tile, Blue_13738_Poliigon", "width": 2.5, "formed": [{ "chain": "interlace_tile" }] },
-    { "name": "talavera-relief", "reference": "Talavera Relief Ceramic Tile_13529_Poliigon", "width": 2.5, "formed": [{ "chain": "marigold_tile" }] },
+    {
+        "name": "talavera-blue",
+        "reference": "Talavera Ceramic Glossy Tile, Blue_13738_Poliigon",
+        "width": 2.432,
+        "formed": [
+            { "stage": "material_fired_clay", "base": "maiolica_tile" },
+            {
+                "stage": "material_ceramic_glazing",
+                "base": "azulejo",
+                "panel": { "middle": [0.152, 0.152], "repeat": [0.304, 0.304] },
+                "glazes": [{ "glaze": { "base": "clear", "maturity": 1253, "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.72, 0.649, 0.492], "scattering": 32000 }, "share": 1 }] } } } }],
+                "decorations": [
+                    {
+                        "base": "cell",
+                        "name": "cobalt",
+                        "color": { "colorants": [{ "pigment": { "color": [0.005, 0.01, 0.058], "scattering": 48000 }, "share": 1 }] },
+                        "thickness": 0.00031,
+                        "motif": {
+                            "base": "medallion",
+                            "shape": {
+                                "extent": [0.304, 0.304],
+                                "field": {
+                                    "figures": [
+                                        { "base": "petal", "shape": { "first": [0.008, 0, 0.03, 0], "second": [0.0021, 0.007, 0, 0] } },
+                                        { "base": "petal", "shape": { "first": [0.039, 0, 0.071, 0], "second": [0.0077, 0.0133, 0, 0] } },
+                                        { "base": "petal", "shape": { "first": [0.052, 0.0215, 0.067, 0.0277], "second": [0.0035, 0.0063, 0, 0] } },
+                                        { "base": "petal", "shape": { "first": [0.108, 0, 0.079, 0.029], "second": [0.0056, 0.0056, 0, 0] } },
+                                        { "base": "petal", "shape": { "first": [0.079, 0.029, 0.079, 0.034], "second": [0.0056, 0.0056, 0, 0] } },
+                                        { "base": "petal", "shape": { "first": [0.122, 0, 0.093, 0.029], "second": [0.00112, 0.00112, 0, 0] } },
+                                        { "base": "petal", "shape": { "first": [0.138, 0, 0.152, 0.047], "second": [0.0035, 0.0133, 0, 0] } },
+                                        { "base": "petal", "shape": { "first": [0.127, 0.052, 0.109, 0.045], "second": [0.0049, 0.0035, 0, 0] } },
+                                        { "base": "petal", "shape": { "first": [0.117, 0.048, 0.124, 0.032], "second": [0.0035, 0.0042, 0, 0] } },
+                                        { "base": "petal", "shape": { "first": [0.031, 0, 0.024, 0.011], "second": [0.0014, 0.0014, 0, 0] } }
+                                    ]
+                                }
+                            }
+                        },
+                        "bleeding": 0.0001,
+                        "outline": { "width": 0.00022 },
+                        "shoulder": 0.0003
+                    }
+                ]
+            },
+            { "stage": "material_pointing", "base": "tile_grout" }
+        ]
+    },
+    {
+        "name": "talavera-relief",
+        "reference": "Talavera Relief Ceramic Tile_13529_Poliigon",
+        "width": 2.471,
+        "formed": [
+            { "stage": "material_fired_clay", "base": "talavera_tile" },
+            {
+                "stage": "material_ceramic_glazing",
+                "base": "marigold",
+                "glazes": [{ "glaze": { "base": "clear", "maturity": 1253, "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.422, 0.335, 0.243], "scattering": 30000 }, "share": 1 }] } } } }],
+                "decorations": {
+                    "petals": {
+                        "outline": { "color": { "dyes": [], "colorants": [{ "pigment": { "color": [0.008, 0.003, 0.002], "scattering": 62000 }, "share": 1 }] }, "width": 0.0021, "thickness": 0.00022 },
+                        "color": { "colorants": [{ "pigment": { "color": [0.109, 0.022, 0.006], "scattering": 24500 }, "share": 1 }] },
+                        "thickness": 0.00035,
+                        "bleeding": 0.00007,
+                        "step": "filled",
+                        "motif": { "wander": 0.00008, "shift": 0.00011 }
+                    },
+                    "hearts": {
+                        "outline": { "width": 0.0021, "color": { "dyes": [], "colorants": [{ "pigment": { "color": [0.008, 0.003, 0.002], "scattering": 62000 }, "share": 1 }] }, "thickness": 0.00022 },
+                        "color": { "colorants": [{ "pigment": { "color": [0.136, 0.022, 0.008], "scattering": 62000 }, "share": 1 }] },
+                        "thickness": 0.00034,
+                        "bleeding": 0.00007,
+                        "step": "filled",
+                        "motif": {
+                            "wander": 0.00008,
+                            "shift": 0.00011,
+                            "shape": {
+                                "field": {
+                                    "figures": [
+                                        { "base": "ring", "shape": { "first": [0.0055, 0.0055, 2, 0] } },
+                                        { "base": "petal", "shape": { "first": [0.0104, 0.0043, 0.0214, 0.0089], "second": [0.0014, 0.003, 0, 0] } },
+                                        { "base": "ring", "shape": { "frame": { "rows": { "[2]": [-0.075, -0.075] } }, "first": [0.025, 0.025, 2, 0.78] } },
+                                        { "base": "petal", "shape": { "first": [0.069, 0.069, 0.065, 0.065], "second": [0.006, 0.004, 0, 0] } },
+                                        { "base": "ring", "shape": { "frame": { "rows": { "[2]": [-0.075, 0] } }, "first": [0.014, 0.014, 2, 0.6] } }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.527, 0.46, 0.389] } } } }
+        ]
+    },
     {
         "name": "fishscale-gloss",
         "reference": "Fishscale Ceramic Glossy Tile_13886_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "fishscale_tile" },
-            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.235, 0.22, 0.235] }, "share": 1 }] }, "film": { "roughness": 0.37 } } } }] },
-            { "stage": "material_pointing", "base": "tile_grout" }
+            { "stage": "material_fired_clay", "base": "fishscale_tile", "units": { "angle": 3.141593, "joint": [0.005, 0.005] } },
+            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.235, 0.22, 0.235], "scattering": 35000 }, "share": 1 }] }, "film": { "roughness": 0.37 } } } }] },
+            { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.291, 0.273, 0.291] } } }, "joint": { "recess": 0.0012 } }
         ]
     },
     {
@@ -38,7 +129,14 @@
         "reference": "Marble Mosaic Tiles_Poly Haven",
         "width": 2.0,
         "formed": [
-            { "stage": "material_terrazzo", "base": "marble_mosaic" },
+            {
+                "stage": "material_terrazzo",
+                "base": "marble_mosaic",
+                "mixes": {
+                    "red": { "matrix": { "mottle": 0.2, "patch": 0.006 }, "chips": { "packing": { "volume": 0.64 }, "parts": { "marble": { "kind": { "figure": { "color": [0.114, 0.09, 0.07] } } } } } },
+                    "ochre": { "matrix": { "mottle": 0.21, "patch": 0.007 }, "chips": { "packing": { "volume": 0.62 }, "parts": { "marble": { "kind": { "figure": { "color": [0.125, 0.104, 0.09] } } } } } }
+                }
+            },
             { "stage": "material_abrasion", "base": "honed" }
         ]
     },
@@ -48,7 +146,7 @@
         "width": 0.7,
         "formed": [
             { "stage": "material_fired_clay", "base": "penny_tile", "units": { "bond": "penny_dotted", "joint": [0.0015, 0.0015] } },
-            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.6, 0.72, 0.56] }, "share": 1 }] }, "film": { "roughness": 0.04 } } } }] },
+            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.6, 0.72, 0.56], "scattering": 35000 }, "share": 1 }] }, "film": { "roughness": 0.04 } } } }] },
             {
                 "stage": "material_shade_variation",
                 "shades": [
@@ -56,7 +154,7 @@
                     { "name": "dots", "kind": "dot", "tint": [0.273, 0.583, 0.395] }
                 ]
             },
-            { "stage": "material_pointing", "base": "tile_grout" }
+            { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.67, 0.65, 0.66] } } }, "joint": { "recess": 0.0022 } }
         ]
     },
     {
@@ -64,10 +162,10 @@
         "reference": "Elongated Vertical Stack Bond Ceramic Glossy Tile_14247_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.081, 0.354] } },
-            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.125, 0.202, 0.22] }, "share": 1 }] }, "film": { "roughness": 0.4 } } } }] },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.1, 0.09, 0.09] } } },
-            { "stage": "material_pointing", "base": "tile_grout" }
+            { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.081, 0.354], "edge": { "width": 0.003, "depth": 0.0016 }, "joint": [0.003, 0.003] } },
+            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.125, 0.202, 0.22], "scattering": 35000 }, "share": 1 }] }, "film": { "roughness": 0.4 } } } }] },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.022, 0.022, 0.022] } } },
+            { "stage": "material_pointing", "base": "tile_grout", "joint": { "recess": 0.0012 }, "mortar": { "matrix": { "body": { "color": [0.155, 0.25, 0.273] } } } }
         ]
     },
     {
@@ -75,10 +173,10 @@
         "reference": "Rectangular Ceramic Glossy Tile_14244_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.081, 0.354] } },
-            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.136, 0.049, 0.058] }, "share": 1 }] }, "film": { "roughness": 0.4 } } } }] },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.09, 0.1, 0.1] } } },
-            { "stage": "material_pointing", "base": "tile_grout" }
+            { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.081, 0.354], "edge": { "width": 0.003, "depth": 0.0016 }, "joint": [0.003, 0.003] } },
+            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.136, 0.049, 0.058], "scattering": 35000 }, "share": 1 }] }, "film": { "roughness": 0.4 } } } }] },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.022, 0.022, 0.022] } } },
+            { "stage": "material_pointing", "base": "tile_grout", "joint": { "recess": 0.0012 }, "mortar": { "matrix": { "body": { "color": [0.169, 0.061, 0.072] } } } }
         ]
     },
     {
@@ -86,8 +184,8 @@
         "reference": "Rectangular Matte Ceramic Tile, Teal Blue_11282_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "frit_tile", "units": { "size": [0.52, 0.134], "joint": [0.009, 0.009] } },
-            { "stage": "material_ceramic_glazing", "base": "turquoise", "glazes": [{ "glaze": { "base": "turquoise", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.133, 0.283, 0.287] }, "share": 1 }], "dyes": [] }, "film": { "roughness": 0.44 } } } }] },
+            { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.52, 0.134], "joint": [0.009, 0.009] } },
+            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.133, 0.283, 0.287], "scattering": 35000 }, "share": 1 }] }, "film": { "roughness": 0.44 } } } }] },
             { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.36, 0.28, 0.17] } } }, "joint": { "recess": 0.003 } }
         ]
     },
@@ -99,10 +197,11 @@
             {
                 "stage": "material_fired_clay",
                 "base": "terracotta_tile",
-                "units": { "turns": 4, "size": [0.296, 0.296], "joint": [0.004, 0.004], "depth": 0.004, "bond": "stack", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4] },
-                "clays": { "red": { "body": { "matrix": { "body": { "color": [0.17, 0.108, 0.068], "roughness": 0.58 }, "mottle": 0.3, "patch": 0.12 } } } }
+                "units": { "turns": 4, "size": [0.296, 0.296], "joint": [0.007, 0.007], "depth": 0.004, "bond": "stack", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4] },
+                "clays": { "red": { "body": { "matrix": { "body": { "color": [0.156, 0.112, 0.077], "roughness": 0.58 }, "mottle": 0.17, "patch": 0.095, "relief": 0.00008, "speckle": 0.19, "mottle_hurst": 0.37 } } } },
+                "kiln": { "temperature": 1343, "gradient": 15, "lots": { "tile": { "spread": 9 } } }
             },
-            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.14, 0.115, 0.09] } } }, "joint": { "recess": 0.002 } }
+            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.14, 0.115, 0.09] } } }, "joint": { "recess": 0.0007 } }
         ]
     },
     {
@@ -111,7 +210,7 @@
         "width": 1,
         "formed": [
             { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.122, 0.122], "joint": [0.003, 0.003] } },
-            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.9, 0.9, 0.9] }, "share": 1 }] }, "film": { "roughness": 0.05 } } } }] },
+            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.9, 0.9, 0.9], "scattering": 35000 }, "share": 1 }] }, "film": { "roughness": 0.05 } } } }] },
             { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.42, 0.42, 0.4] } } } }
         ]
     },
@@ -121,8 +220,13 @@
         "width": 2.0,
         "formed": [
             { "stage": "material_units", "base": "large_tile", "turns": 4, "size": [0.4883, 0.4883], "joint": [0.0117, 0.0117], "depth": 0.006, "bond": "stack", "tolerance": "molded", "edge": "worn", "cut": [4, 4, 4] },
-            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.08, 0.069, 0.049] } } },
-            { "stage": "material_paint", "base": "alligatored" },
+            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.08, 0.069, 0.049] }, "mottle": 0.25, "patch": 0.11 } },
+            {
+                "stage": "material_paint",
+                "base": "rolled",
+                "coats": { "color": { "film": { "roughness": 0.5 }, "pigments": { "colorants": [{ "pigment": { "color": [0.045, 0.042, 0.039], "scattering": 30000 }, "share": 0.65 }] } } },
+                "loss": { "base": "trafficked", "age": 3.2, "fronts": { "preference": { "edge": -1.0, "clustering": 0.78 } } }
+            },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.03, 0.026, 0.02] } } }, "joint": { "recess": 0.005 } }
         ]
     },
@@ -132,8 +236,8 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "terracotta_tile", "units": { "base": "roundel_tile", "joint": [0.003, 0.003] } },
-            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.73, 0.7, 0.6] }, "share": 1 }] }, "film": { "roughness": 0.14 } } } }] },
-            { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.5, 0.25, 0.16] } } } }
+            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.73, 0.7, 0.6], "scattering": 35000 }, "share": 1 }] }, "film": { "roughness": 0.14 } }, "maturity": 1253 } }] },
+            { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.254, 0.096, 0.057] } } } }
         ]
     }
 ]
