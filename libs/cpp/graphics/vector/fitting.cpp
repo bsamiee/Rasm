@@ -35,7 +35,7 @@ using scheduling::each_row;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum Lane : std::uint32_t { lane_contour, lane_pressure, lane_waver, lane_bow, lane_altitude, lane_azimuth, lane_roll, lane_frequency, lane_phase };
+enum class Lane : std::uint8_t { contour, pressure, waver, bow, altitude, azimuth, roll, frequency, phase };
 
 struct Station {
     std::size_t curve;
@@ -58,7 +58,7 @@ struct Reached {
 };
 
 struct Hold {
-    const vector_hand& hand;
+    vector_hand hand;
     Draws draws;
     double level;
     double started;
@@ -110,12 +110,6 @@ struct Worst {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto totals(std::span<const double> values) -> std::vector<double> {
-    std::vector<double> sums(values.size() + 1U);
-    std::partial_sum(values.begin(), values.end(), std::next(sums.begin()));
-    return sums;
-}
 
 auto traveled(std::span<const simd_double2> places) -> std::vector<double> {
     return totals(places | std::views::adjacent_transform<2>([](simd_double2 from, simd_double2 to) static { return simd_distance(from, to); }) | std::ranges::to<std::vector>());
@@ -216,7 +210,7 @@ auto corners_of(std::span<const simd_double2> places, const vector_smoothing& sm
 struct Averaged_hand {
     std::span<const simd_double2> places;
     std::span<const double> times;
-    const vector_smoothing& smoothing;
+    vector_smoothing smoothing;
 
     auto fitted(std::ranges::iota_view<std::size_t, std::size_t> window, std::span<const double> weights, std::size_t index, double half) const -> std::array<simd_double2, 3> {
         std::array<double, 5> moments{};
@@ -327,33 +321,33 @@ auto worst_of(const Cubic& curve, std::span<const simd_double2> places, std::spa
 
 auto fit(std::span<const simd_double2> places, const Ends& ends, double tolerance) -> std::vector<Fitted_curve> {
     constexpr auto rounds = 8;
-    auto shares = shares_of(traveled(places));
-    auto curve = solved(places, shares, ends);
-    auto worst = worst_of(curve, places, shares);
-    static_cast<void>(std::ranges::find_if(std::views::indices(rounds), [&](int) {
-        const bool done = worst.distance <= tolerance || worst.distance > 8 * tolerance;
-        const auto moved = std::views::zip(places, shares) | std::views::transform([&](const auto& row) {
-            const auto& [place, t] = row;
-            return done ? t : nearer(curve, place, t);
-        }) | std::ranges::to<std::vector>();
-        std::ranges::transform(std::views::indices(moved.size()), shares.begin(), [&](std::size_t index) { return index > 0U ? std::max(moved[index], shares[index - 1U]) : 0.0; });
-        shares.back() = 1;
-        curve = solved(places, shares, ends);
-        worst = worst_of(curve, places, shares);
-        return done;
-    }));
+    const auto drawn = [&](std::vector<double> shares) {
+        const auto curve = solved(places, shares, ends);
+        const auto worst = worst_of(curve, places, shares);
+        return std::pair{Fitted_curve{.curve = curve, .shares = std::move(shares)}, worst};
+    };
+    const auto [best, worst] = std::ranges::fold_left(std::views::indices(rounds), drawn(shares_of(traveled(places))), [&](auto held, int) {
+        const auto& [found, farthest] = held;
+        const auto refined = [&] {
+            auto shares = std::views::zip_transform([&](simd_double2 place, double t) { return nearer(found.curve, place, t); }, places, found.shares) | std::ranges::to<std::vector>();
+            shares.front() = 0;
+            shares.back() = 1;
+            std::ranges::for_each(shares, [reached = 0.0](double& t) mutable { t = reached = std::max(reached, t); });
+            return drawn(std::move(shares));
+        };
+        return farthest.distance > tolerance && farthest.distance <= 8 * tolerance ? refined() : held;
+    });
     const auto split = [&] {
         const auto edge = places.size() / 8U + 1U;
         const auto middle = std::clamp(worst.index, edge, places.size() - 1U - edge);
         const auto ahead = way_from(places, middle, true, 4 * tolerance);
-        const auto behind = way_from(places, middle, false, 4 * tolerance);
-        const auto across = unit(ahead - behind);
+        const auto across = unit(ahead - way_from(places, middle, false, 4 * tolerance));
         const auto way = simd_length(across) > 0 ? across : ahead;
         auto made = fit(places.first(middle + 1U), {.leaving = ends.leaving, .arriving = -way}, tolerance);
         made.append_range(fit(places.subspan(middle), {.leaving = way, .arriving = ends.arriving}, tolerance));
         return made;
     };
-    return worst.distance <= tolerance || places.size() < 3U ? std::vector{Fitted_curve{.curve = curve, .shares = shares}} : split();
+    return worst.distance <= tolerance || places.size() < 3U ? std::vector{best} : split();
 }
 
 auto strays_from_line(std::span<const simd_double2> places) -> double {
@@ -444,7 +438,7 @@ auto heading_of(const Cubic& curve, double t) -> simd_double2 {
 
 struct Run {
     std::span<const Cubic> curves;
-    const vector_hand& hand;
+    vector_hand hand;
     std::vector<Station> stations;
     std::vector<double> lengths;
     std::vector<double> costs;
@@ -509,12 +503,12 @@ private:
         const auto walked = [&](auto order) {
             std::ranges::for_each(sights, [&](const auto& sight) {
                 const auto weight = sight[0] / sight[1];
-                static_cast<void>(std::ranges::fold_left(order, weight * bends[*std::ranges::begin(order)], [&](double held, std::size_t index) {
+                std::ranges::for_each(order, [&, held = weight * bends[*std::ranges::begin(order)]](std::size_t index) mutable {
                     const auto half = std::exp(-0.5 * sight[1] * turns[index]);
                     const auto middle = held * half + weight * bends[index] * (1 - half);
                     sums[index] += middle;
-                    return middle * half + weight * bends[index] * (1 - half);
-                }));
+                    held = middle * half + weight * bends[index] * (1 - half);
+                });
             });
         };
         const auto places = std::views::indices(stations.size());
@@ -537,7 +531,6 @@ private:
 struct Drawn_contour {
     bool closed;
     Hold hold;
-    const vector_hand& hand;
     double unit;
     std::vector<Moment> moments;
 
@@ -559,7 +552,7 @@ struct Drawn_contour {
                 return Moment{.time = start.time + share * run.duration(), .way = start.way + reached.way, .place = reached.place, .corner = step == steps && index + 1 < std::ssize(runs)};
             }));
         });
-        return {.closed = closed, .hold = hold, .hand = hold.hand, .unit = double{hold.hand.unit}, .moments = std::move(moments)};
+        return {.closed = closed, .hold = hold, .unit = double{hold.hand.unit}, .moments = std::move(moments)};
     }
 
     auto duration() const -> double { return moments.back().time; }
@@ -582,14 +575,14 @@ struct Drawn_contour {
         return std::ranges::fold_left(std::views::indices(waves * static_cast<std::uint32_t>(bands.size())), 0.0, [&](double sum, std::uint32_t wave) {
             const auto& band = bands[wave / waves];
             const auto index = 2U * wave + axis;
-            const auto frequency = std::lerp(band.low, band.high, hold.draws.unit(index, lane_frequency));
-            return sum + band.share * std::sqrt(2.0 / waves) * std::sin(2 * std::numbers::pi * (frequency * time + hold.draws.unit(index, lane_phase)));
+            const auto frequency = std::lerp(band.low, band.high, hold.draws.unit(index, Lane::frequency));
+            return sum + band.share * std::sqrt(2.0 / waves) * std::sin(2 * std::numbers::pi * (frequency * time + hold.draws.unit(index, Lane::phase)));
         });
     }
 
     auto strayed() const -> std::vector<simd_double2> {
         const auto places = moments | std::views::transform(&Moment::place) | std::ranges::to<std::vector>();
-        const auto shaken = [&](double time) { return double{hand.wobble} / unit * simd_double2{wobble(time, 0U), wobble(time, 1U)}; };
+        const auto shaken = [&](double time) { return double{hold.hand.wobble} / unit * simd_double2{wobble(time, 0U), wobble(time, 1U)}; };
         const auto apart = closed ? shaken(duration()) - shaken(0) : simd_double2{0, 0};
         auto runs = std::views::enumerate(moments) | std::views::chunk_by([](const auto&, const auto& after) static { return !std::get<1>(after).corner; });
         auto made = places;
@@ -599,8 +592,8 @@ struct Drawn_contour {
             const auto high = std::min(low + static_cast<std::size_t>(std::ranges::distance(run)), places.size() - 1U);
             const auto chord = places[high] - places[low];
             const auto length = (moments[high].way - moments[low].way) / unit;
-            const auto side = hold.draws.unit(static_cast<std::uint32_t>(number), lane_bow) < 0.5 ? -1.0 : 1.0;
-            const auto height = length > 0 ? side * double{hand.bow} * simd_length(chord) * simd_length(chord) / length : 0.0;
+            const auto side = hold.draws.unit(static_cast<std::uint32_t>(number), Lane::bow) < 0.5 ? -1.0 : 1.0;
+            const auto height = length > 0 ? side * double{hold.hand.bow} * simd_length(chord) * simd_length(chord) / length : 0.0;
             const auto across = height * graphics::vector::unit(simd_double2{-chord.y, chord.x});
             std::ranges::for_each(std::views::iota(low + 1U, std::max(low + 1U, high)), [&](std::size_t index) {
                 const auto share = (moments[index].way - moments[low].way) / (length * unit);
@@ -617,18 +610,18 @@ struct Drawn_contour {
         constexpr auto rising = 2.63;
         constexpr auto swaying = 0.5;
         const auto left = duration() - moment.time;
-        const auto settled = hand.settling > 0.0F ? std::min(moment.time / double{hand.settling}, 1.0) : 1.0;
-        const auto landed = 1 - (1 - double{hand.landing}) * std::pow(1 - settled, rising);
-        const auto lifted = hand.release > 0.0F && left < double{hand.release} ? std::lerp(double{hand.lifting}, 1.0, left / double{hand.release}) : 1.0;
+        const auto settled = hold.hand.settling > 0.0F ? std::min(moment.time / double{hold.hand.settling}, 1.0) : 1.0;
+        const auto landed = 1 - (1 - double{hold.hand.landing}) * std::pow(1 - settled, rising);
+        const auto lifted = hold.hand.release > 0.0F && left < double{hold.hand.release} ? std::lerp(double{hold.hand.lifting}, 1.0, left / double{hold.hand.release}) : 1.0;
         const auto now = hold.started + moment.time;
-        const auto waver = hand.memory > 0.0F ? 1 + double{hand.wavering} * hold.draws.drift(now * 0.75 / double{hand.memory}, lane_waver) : 1.0;
+        const auto waver = hold.hand.memory > 0.0F ? 1 + double{hold.hand.wavering} * hold.draws.drift(now * 0.75 / double{hold.hand.memory}, Lane::waver) : 1.0;
         const auto swayed = [&](Lane lane, float spread) { return double{spread} * hold.draws.drift(now / swaying, lane); };
         return {
             .distance = static_cast<float>(moment.way / unit),
             .pressure = static_cast<float>(std::clamp(hold.level * landed * lifted * waver, 0.0, 1.0)),
-            .altitude = static_cast<float>(std::clamp(double{hand.altitude} + swayed(lane_altitude, hand.sway), 0.0, 0.5 * std::numbers::pi)),
-            .azimuth = static_cast<float>(std::remainder(double{hand.azimuth} + double{hand.azimuth_drift} * at.x * unit + swayed(lane_azimuth, hand.sway), 2 * std::numbers::pi)),
-            .roll = static_cast<float>(std::remainder(double{hand.roll} + swayed(lane_roll, hand.twist), 2 * std::numbers::pi)),
+            .altitude = static_cast<float>(std::clamp(double{hold.hand.altitude} + swayed(Lane::altitude, hold.hand.sway), 0.0, 0.5 * std::numbers::pi)),
+            .azimuth = static_cast<float>(std::remainder(double{hold.hand.azimuth} + double{hold.hand.azimuth_drift} * at.x * unit + swayed(Lane::azimuth, hold.hand.sway), 2 * std::numbers::pi)),
+            .roll = static_cast<float>(std::remainder(double{hold.hand.roll} + swayed(Lane::roll, hold.hand.twist), 2 * std::numbers::pi)),
             .time = static_cast<float>(now),
             .values = {0, 0, 0, 0}
         };
@@ -647,7 +640,7 @@ auto redrawn(Written_path held, const Drawn_contour& contour) -> Written_path {
     const auto& moments = contour.moments;
     const auto places = contour.strayed();
     const auto corners = std::views::indices(moments.size()) | std::views::filter([&](std::size_t index) { return moments[index].corner; }) | std::ranges::to<std::vector>();
-    const auto& hand = contour.hand;
+    const auto& hand = contour.hold.hand;
     const bool strays = hand.bow > 0.0F || hand.wobble > 0.0F;
     constexpr auto followed = 0.1;
     const auto length = contour.length();
@@ -666,24 +659,20 @@ auto redrawn(Written_path held, const Drawn_contour& contour) -> Written_path {
 }
 
 auto drawn_by_hand(const vector_paths& paths, const vector_hand& hand) -> Path_record {
-    const auto needs = vector_paths_outline(paths, nullptr, nullptr, nullptr);
-    std::vector<vector_curve> curves(needs.curve_count);
-    std::vector<vector_contour> contours(needs.contour_count);
-    std::vector<std::uint32_t> before(paths.path_count + 1U);
-    vector_paths_outline(paths, curves.data(), contours.data(), before.data());
+    const auto [curves, contours, before] = outlined(paths);
     const bool strays = hand.bow > 0.0F || hand.wobble > 0.0F;
     Path_record made{};
     std::ranges::for_each(std::views::enumerate(scheduling::listed(paths.paths, paths.path_count)), [&](const auto& entry) {
         const auto& [index, path] = entry;
         const auto place = static_cast<std::size_t>(index);
         const Draws draws{.seed = path.seed ^ mixed_word(hand.seed)};
-        const auto level = double{hand.pressure} * std::max(1 + double{hand.pressure_spread} * draws.normal(0U, lane_pressure), 0.1);
+        const auto level = double{hand.pressure} * std::max(1 + double{hand.pressure_spread} * draws.normal(0U, Lane::pressure), 0.1);
         const auto verbs = made.verbs.size();
         const auto samples = made.samples.size();
         const auto own = std::span{contours}.subspan(before[place], before[place + 1U] - before[place]);
         auto written = std::ranges::fold_left(std::views::enumerate(own), Written_path{.made = std::move(made), .distance = 0, .time = 0}, [&](Written_path held, const auto& row) {
             const auto& [number, contour] = row;
-            const Hold hold{.hand = hand, .draws = {.seed = draws.word(static_cast<std::uint32_t>(number), lane_contour)}, .level = level, .started = held.time};
+            const Hold hold{.hand = hand, .draws = {.seed = draws.word(static_cast<std::uint32_t>(number), Lane::contour)}, .level = level, .started = held.time};
             const auto drawn = std::span{curves}.subspan(contour.first_curve, contour.curve_count) | std::views::transform(Cubic::of) | std::ranges::to<std::vector>();
             return redrawn(std::move(held), Drawn_contour::of(drawn, contour.closed != 0U, hold));
         });

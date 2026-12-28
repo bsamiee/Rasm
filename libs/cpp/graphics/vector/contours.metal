@@ -16,6 +16,7 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant int cell_edges = 4;
+constexpr constant uint most_levels = 1U << 13U;
 constexpr constant float most_turns = 0x1p18F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -62,7 +63,7 @@ struct Field_cell {
 
     static auto beside(const int edge) -> int2 {
         constexpr metal::array<int2, cell_edges> steps{{int2(0, -1), int2(1, 0), int2(0, 1), int2(-1, 0)}};
-        return steps[edge];
+        return steps[uint(edge)];
     }
 
     auto low() const -> int4 { return metal::min(from, to); }
@@ -81,7 +82,10 @@ struct Field_cell {
 
     // --- [CROSSINGS]
 
-    auto crossed(const int number) const -> uint { return metal::dot(uint4(number > low() && number <= high()), uint4(1U, 2U, 4U, 8U)); }
+    auto crossed(const int number) const -> uint {
+        const uint4 edges = uint4(number > low() && number <= high()) << uint4(0U, 1U, 2U, 3U);
+        return edges.x | edges.y | edges.z | edges.w;
+    }
 
     auto falls(const Cell_end end) const -> bool { return to[end.edge] < from[end.edge]; }
 
@@ -188,10 +192,10 @@ struct Corner_slopes {
 struct Field_reader {
     metal::texture2d<float, metal::access::read> field;
     metal::texture2d<float, metal::access::read> slopes;
-    vector_field_view view;
+    Field_view view;
     Level_set levels;
 
-    static auto of(const metal::texture2d<float, metal::access::read> field, const metal::texture2d<float, metal::access::read> slopes, constant vector_field_view& view, constant float* const levels)
+    static auto of(const metal::texture2d<float, metal::access::read> field, const metal::texture2d<float, metal::access::read> slopes, constant Field_view& view, constant float* const levels)
         -> Field_reader {
         return {field, slopes, view, {levels, int(view.level_count), view.period}};
     }
@@ -232,7 +236,7 @@ struct Field_reader {
         const bool open = counted && metal::all(at >= 0 && at < extent()) && !(ruled && held[0].z > 1.0F);
         const auto walked = [&] {
             const int4 passed(levels.passed(values.x), levels.passed(values.y), levels.passed(values.z), levels.passed(values.w));
-            const int4 sides(senses);
+            const int4 sides = int4(senses);
             const int4 reached = metal::select(view.mirror - passed.yzzw, passed.yzzw, sides > 0);
             const int4 steps = reached - int4(turns) * levels.count - passed.xywx;
             const int second = sides.x;
@@ -249,7 +253,7 @@ struct Field_reader {
             return Field_cell{values, risen - turns * view.period, senses, int4(passed.x, right, opposite, below), int4(right, opposite, below, back), ways, numbering};
         };
         const Field_cell made = open ? walked() : Field_cell{};
-        return made.highest() - made.lowest() <= int(vector_cell_levels) ? made : Field_cell{};
+        return made.highest() - made.lowest() <= int(most_levels) ? made : Field_cell{};
     }
 
     // --- [CURVES]
@@ -286,7 +290,7 @@ struct Field_reader {
 #pragma METAL fp contract(off)
         constexpr metal::array<int2, cell_edges> ends{{int2(0, 1), int2(1, 2), int2(3, 2), int2(0, 3)}};
         const auto place = [&](const int number) { return shading::sample_position(uint2(at)) + float2(((number + 1) >> 1) & 1, number >> 1); };
-        const int2 along = ends[end.edge];
+        const int2 along = ends[uint(end.edge)];
         const float share = cell.share(end, levels);
         const float2 slope = metal::mix(float2(corner.across[along.x], corner.down[along.x]), cell.senses[end.edge] * float2(corner.across[along.y], corner.down[along.y]), share);
         const bool falls = cell.facing[end.edge] * (cell.to[end.edge] - cell.from[end.edge]) < 0;
@@ -323,7 +327,7 @@ struct Field_reader {
 [[kernel]] void vector_contour_sizes(const metal::texture2d<float, metal::access::read> field [[texture(0)]],
     const metal::texture2d<float, metal::access::read> slopes [[texture(1)]],
     device uint* const sizes [[buffer(0)]],
-    constant vector_field_view& view [[buffer(1)]],
+    constant Field_view& view [[buffer(1)]],
     constant float* const levels [[buffer(2)]]) {
     const Field_reader reader = Field_reader::of(field, slopes, view, levels);
     const int2 at = int2(grid_position());
@@ -334,11 +338,11 @@ struct Field_reader {
 [[kernel]] void vector_contour_pieces(const metal::texture2d<float, metal::access::read> field [[texture(0)]],
     const metal::texture2d<float, metal::access::read> slopes [[texture(1)]],
     device vector_curve* const curves [[buffer(0)]],
-    device vector_link* const links [[buffer(1)]],
-    device vector_contour_mark* const marks [[buffer(2)]],
+    device Chain_link* const links [[buffer(1)]],
+    device Contour_mark* const marks [[buffer(2)]],
     device metal::atomic_uint& wrapped [[buffer(3)]],
     const device uint* const firsts [[buffer(4)]],
-    constant vector_field_view& view [[buffer(5)]],
+    constant Field_view& view [[buffer(5)]],
     constant float* const levels [[buffer(6)]]) {
     const Field_reader reader = Field_reader::of(field, slopes, view, levels);
     const int2 at = int2(grid_position());
@@ -370,7 +374,7 @@ struct Field_reader {
         };
         const int lowest = cell.lowest();
         const uint numbers = uint(cell.highest() - lowest);
-        each(Steps<uint(cell_edges) * vector_cell_levels>(uint(cell_edges) * numbers), [&](const uint slot) {
+        each(Steps<uint(cell_edges) * most_levels>(uint(cell_edges) * numbers), [&](const uint slot) {
             const Cell_end near{int(slot) % cell_edges, lowest + 1 + int(slot) / cell_edges};
             const auto named = [&] {
                 const Cell_end far = cell.beyond(near, reader.levels);
@@ -384,7 +388,7 @@ struct Field_reader {
     (last > first && firsts[uint(extent.x) * uint(extent.y)] <= view.capacity) ? traced() : void();
 }
 
-[[kernel]] void vector_contour_held(device vector_contour_room& room [[buffer(0)]],
+[[kernel]] void vector_contour_held(device Contour_room& room [[buffer(0)]],
     const device uint* const firsts [[buffer(1)]],
     const device uint& wrapped [[buffer(2)]],
     constant uint& cells [[buffer(3)]],
@@ -404,15 +408,15 @@ struct Field_reader {
     device vector_verb* const verbs [[buffer(1)]],
     device packed_float2* const points [[buffer(2)]],
     device uint* const levels [[buffer(3)]],
-    const device vector_chain_place* const places [[buffer(4)]],
+    const device Chain_place* const places [[buffer(4)]],
     const device vector_contour* const contours [[buffer(5)]],
     const device uint* const closes [[buffer(6)]],
     const device vector_curve* const curves [[buffer(7)]],
-    const device vector_contour_mark* const marks [[buffer(8)]],
+    const device Contour_mark* const marks [[buffer(8)]],
     constant uint& count [[buffer(9)]],
     constant uint& curved [[buffer(10)]],
     const uint piece [[thread_position_in_grid]]) {
-    const auto written = [&](const vector_chain_place held) {
+    const auto written = [&](const Chain_place held) {
         const vector_contour contour = contours[held.contour];
         const uint place = held.place / 2U;
         const uint along = place - contour.first_curve;
@@ -422,7 +426,7 @@ struct Field_reader {
         const vector_curve own = curves[piece];
         const bool turned = (held.place & 1U) != 0U;
         const auto begun = [&] {
-            const vector_contour_mark mark = marks[piece];
+            const Contour_mark mark = marks[piece];
             paths[held.contour] = {contour.curve_count + contour.closed + 1U, 0U, mark.seed, 0U};
             levels[held.contour] = mark.level;
             verbs[verb - 1U] = vector_verb_move;
@@ -442,7 +446,7 @@ struct Field_reader {
 }
 
 [[kernel]] void vector_contour_totals(device vector_contour_counts& counts [[buffer(0)]],
-    const device vector_contour_room& room [[buffer(1)]],
+    const device Contour_room& room [[buffer(1)]],
     const device uint* const starts [[buffer(2)]],
     const device uint* const firsts [[buffer(3)]],
     const device uint* const closes [[buffer(4)]],
