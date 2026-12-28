@@ -4,7 +4,7 @@
 #include "flakes.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"
-#include "graphics/shading/light/surroundings.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
 #include "layers.h"
 #include "lobes.h"

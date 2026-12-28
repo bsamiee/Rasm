@@ -1192,7 +1192,7 @@ struct Diffraction {
         const float step = (edges.y - edges.x) / float(4U * held.parts);
         const float4 place = edges.x + step * (float4(4U * (bundle % held.parts) + uint4(0U, 1U, 2U, 3U)) + 0.5F);
         const Wavelengths at{metal::clamp(grating.period * (facing + width * place) / order, range.shortest, range.longest), 0.0F};
-        const float4 share = step * metal::exp(-0.5F * place * place) / metal::sqrt(2.0F * M_PI_F);
+        const float4 share = step * normal_density(place);
         return {at, share * grating.efficiency(order, cosines, at, metal::max(grouped, 1.0F)) * (grouped * grating.period / order)};
     }
 };

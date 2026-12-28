@@ -5,7 +5,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/optics.h"
-#include "graphics/shading/light/surroundings.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/numerics/dual.h"
 #include "lobes.h"
 #include "properties.h"
