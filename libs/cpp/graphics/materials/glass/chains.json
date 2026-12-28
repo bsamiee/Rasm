@@ -61,8 +61,8 @@
                     "seed": 3
                 },
                 { "stage": "material_solid", "base": "black_ice", "clefts": [{ "depth": 0.0 }, { "depth": 0.0 }], "faces": [{ "swell": { "base": "melt", "amplitude": 0.000248, "wavelength": 0.05 }, "roughness": 0.12 }, {}], "thickness": 0.3 },
-                { "stage": "material_ice_bubbles", "base": "methane", "growth": { "lean": 1.5708, "heading": 1.5708 } },
-                { "stage": "material_ice_bubbles", "base": "methane_beads", "growth": { "lean": 1.5708, "heading": 1.5708 } },
+                { "stage": "material_ice_bubbles", "base": "methane", "growth": { "strike": 0.0, "lean": 0.0 } },
+                { "stage": "material_ice_bubbles", "base": "methane_beads", "growth": { "strike": 0.0, "lean": 0.0 } },
                 { "stage": "material_ice_candling", "base": "sawn_edge", "breadth": 0.03, "whitening": 0.25 }
             ]
         },
