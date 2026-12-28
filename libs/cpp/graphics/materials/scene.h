@@ -40,9 +40,9 @@ typedef enum __attribute__((enum_extensibility(closed))) material_form : uint32_
 } material_form;
 
 typedef struct material_strand_point {
-    packed_float3 position;
+    packed_float3 position PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Control point of the strand in the frame of its shape");
     float radius PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Half the width of the strand here");
-    packed_float2 place MEANING("Meters from the corner of the surface the maps cover, where the strand takes its color");
+    packed_float2 place PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where the strand takes its color, from the corner of the surface the maps cover");
 } material_strand_point;
 
 static_assert(sizeof(material_strand_point) == 24U && alignof(material_strand_point) == 4U);

@@ -20,11 +20,13 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
     internal sealed record Job(long Token, (object Identity, SKSizeI Pixels) Key, EnvIO Scope);
 
     internal sealed record Well(ItemPicture.Live Picture, SKSizeI Pixels, SKRect Frame, SKRect Clip) {
-        internal Option<((object Identity, SKSizeI Pixels) Key, Fin<Lifetime<ImageSource>> Result)> Shown { get; init; }
+        internal Option<((object Identity, SKSizeI Pixels) Key, Fin<Lifetime<ImageSource>> Result, bool Finished)> Shown { get; init; }
 
         internal (object Identity, SKSizeI Pixels) Key => (Picture.Identity, Pixels);
 
-        internal bool Current => Shown.Exists(shown => shown.Key.Equals(Key));
+        internal bool Current => Shown.Exists(shown => shown.Finished && shown.Key.Equals(Key));
+
+        internal bool Near(float margin) => Frame.IntersectsWith(SKRect.Inflate(Clip, margin, margin));
     }
 
     internal sealed record State {
@@ -69,9 +71,10 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
                 Shown = switched ? None : state.Wells.Find(at.Path).Bind(static prior => prior.Shown),
             };
             return (at.Path, well.Current || !_cache.ScopedTryGet(well.Key, out Lifetime<ImageSource>? lease)
-                ? well : well with { Shown = Some((well.Key, Fin.Succ(lease))) });
+                ? well : well with { Shown = Some((well.Key, Fin.Succ(lease), true)) });
         }));
-        HashSet<(object Identity, SKSizeI Pixels)> wanted = toHashSet(wells.Values.ToSeq().Filter(static well => !well.Current).Map(static well => well.Key));
+        float margin = mount.Theme.Points(policy.PrefetchMargin);
+        HashSet<(object Identity, SKSizeI Pixels)> wanted = toHashSet(wells.Values.ToSeq().Filter(well => !well.Current && well.Near(margin) && mount.Stage.Phase != StagePhase.Hidden).Map(static well => well.Key));
         return state with { Wells = wells, Jobs = state.Jobs.Filter((key, _) => wanted.Contains(key)) };
     }
 
@@ -122,7 +125,7 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
         Option<Seq<Key>> segments = field.Map(static key => new Key.Path([key]).Segments);
         return toSeq(toSeq(state.Wells.AsIterable())
             .Filter(entry => !entry.Value.Current && !state.Jobs.ContainsKey(entry.Value.Key)
-                && entry.Value.Frame.IntersectsWith(SKRect.Inflate(entry.Value.Clip, margin, margin)) && Allowed(entry.Key))
+                && entry.Value.Near(margin) && Allowed(entry.Key))
             .Select(entry => (Well: entry.Value, Rank: Rank(entry.Key, entry.Value),
                 Distance: pointer.Map(at => SKPoint.Distance(at, new SKPoint(entry.Value.Frame.MidX, entry.Value.Frame.MidY))).IfNone(0f)))
             .OrderBy(static job => job.Rank).ThenBy(static job => job.Distance)
@@ -144,19 +147,24 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
             };
     }
 
-    internal State Completed(State state, Well well, Job job, Fin<ImageSource> result)
+    internal State Received(State state, Well well, Job job, Fin<ImageSource> result, bool finished)
         => state.Jobs.Find(well.Key).Filter(active => active.Token == job.Token).Match(
             Some: _ => {
-                Fin<Lifetime<ImageSource>> shown = result.Bind(image => Published(well, image));
+                Fin<Lifetime<ImageSource>> shown = result.Bind(image => finished ? Published(well, image) : Preview(image));
                 return state with {
-                    Jobs = state.Jobs.Remove(well.Key),
-                    Wells = state.Wells.Map(current => current.Key.Equals(well.Key) ? current with { Shown = Some((well.Key, shown)) } : current),
+                    Jobs = finished ? state.Jobs.Remove(well.Key) : state.Jobs,
+                    Wells = state.Wells.Map(current => current.Key.Equals(well.Key) ? current with { Shown = Some((well.Key, shown, finished)) } : current),
                 };
             },
             None: () => {
                 result.Iter(static image => image.Dispose());
                 return state;
             });
+
+    private static Fin<Lifetime<ImageSource>> Preview(ImageSource image) {
+        using Scoped<ImageSource> scope = new(image);
+        return scope.CreateLifetime();
+    }
 
     private Fin<Lifetime<ImageSource>> Published(Well well, ImageSource image) {
         Fin<Lifetime<ImageSource>> acquired = Try.lift(() => _cache.ScopedGetOrAdd(well.Key,

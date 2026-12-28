@@ -142,16 +142,18 @@ internal sealed unsafe class NativeLighting : IDisposable {
         => rig.Pictures.MapM(picture => held.Find(picture).Match(Some: IO.pure, None: () => use(Leased(renderer, picture))).Map(lease => (picture, lease)))
             .Map(static rows => toHashMap(rows));
 
-    [Description("A picture in linear light. One that is drawn, or a texture in another encoding, is rendered first")]
-    private static IO<TextureLease> Leased(MetalRenderer renderer, Picture picture) {
+    [Description("A picture in linear light, or its numbers as they stand for a sheet of positions")]
+    internal static IO<TextureLease> Leased(MetalRenderer renderer, Picture picture, bool positions = false) {
         return picture switch {
-            Picture.Image { Source: PixelSource.Held { Resource: TextureLease lease, Content.Encoding: var encoding } } when encoding.ForAll(static stated => stated == ColorEncoding.LinearSrgb)
+            Picture.Image { Source: PixelSource.Held { Resource: TextureLease lease, Content.Encoding: var encoding } } when positions || encoding.ForAll(static stated => stated == ColorEncoding.LinearSrgb)
                 => IO.lift(() => lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Shape))),
             Picture.Image { Source: PixelSource.Frame { Data: var frame } } => Filled(frame),
             _ => renderer.Rendered(picture).Bind(Filled),
         };
 
-        IO<TextureLease> Filled(PixelFrame frame) => IO.lift(() => renderer.Textures.Leased(frame, frame.Content.Encoding.Map(static _ => ColorEncoding.LinearSrgb)));
+        IO<TextureLease> Filled(PixelFrame frame) => IO.lift(() => positions
+            ? renderer.Textures.Leased(new TextureShape(frame.Size, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), frame.View.Span)
+            : renderer.Textures.Leased(frame, frame.Content.Encoding.Map(static _ => ColorEncoding.LinearSrgb)));
     }
 
     private static Fin<T> Stated<T>(SceneLighting rig, HashMap<Picture, TextureLease> pictures, RigCall<T> call) {

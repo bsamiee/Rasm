@@ -4,6 +4,7 @@ using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Geometry.Meshes;
+using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Depth;
 using Rasm.Imaging.Pixels;
@@ -13,6 +14,7 @@ using Rasm.Materials.Forming;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Materials.Metal;
 
@@ -89,8 +91,12 @@ public closed record SceneForm {
         [Description("Radius of the edges as a share of half the side")] public float Rounding { get; init; } = 0.1f;
     }
 
-    [Description("Sheet through a texture of points in meters, with coverage in alpha")]
-    public sealed record Positions(IMTLTexture Meters) : SceneForm {
+    [Description("Sheet through a picture of points in meters, with coverage in alpha. The maps lie along its rows and columns")]
+    public sealed record Positions(Picture Meters) : SceneForm {
+        public Positions(TextureLease meters) : this(Picture.Of(meters, new PixelContent.Values())) { }
+
+        public Positions(IMTLTexture meters) : this(TextureLease.Lent(meters)) { }
+
         [Description("Raise it each time the points are written again")] public uint Revision { get; init; }
     }
 
@@ -129,7 +135,7 @@ public closed record SceneForm {
 [Description("A form in the scene and what covers it. A mesh takes one material for each slot, the last for any slot past them, and every other form the first")]
 public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materials) {
     internal sealed record Contents(
-        Option<MeshBody> Mesh, Option<(NativeHandle Texture, uint Revision)> Positions, Option<ReadOnlyMemory<material_strand_point>> Strands,
+        Option<MeshBody> Mesh, Option<SceneForm.Positions> Positions, Option<ReadOnlyMemory<material_strand_point>> Strands,
         Seq<(Option<MaterialSurroundings> Surroundings, Option<(NativeHandle Texture, uint Revision)> Rows)> Materials);
 
     [Description("Part of the surface the form shows, right and down as seen from outside. Omit for the extent of the maps")]
@@ -149,7 +155,7 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
 
     internal Contents Held => new(
         Form is SceneForm.Mesh mesh ? Some(Placeless(mesh.Body)) : None,
-        Form is SceneForm.Positions positions ? Some((positions.Meters.Handle, positions.Revision)) : None,
+        Optional(Form as SceneForm.Positions),
         Form is SceneForm.Strands strands ? Some(strands.Rows) : None,
         Materials.Map(static material => material switch {
             SceneMaterial.Formed formed => (Some(formed.Surroundings), Option<(NativeHandle, uint)>.None),
@@ -157,7 +163,8 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
             SceneMaterial.Even => (Option<MaterialSurroundings>.None, Option<(NativeHandle, uint)>.None),
         }).Strict());
 
-    internal unsafe material_shape Parameters(PinnedMemory pins, Func<MaterialFormation, MaterialProgram> program, Func<MeshBody, PinnedMesh> mesh, Vector3 offset, ulong contents) {
+    internal unsafe material_shape Parameters(PinnedMemory pins, Func<MaterialFormation, MaterialProgram> program, HashMap<MeshBody, PinnedMesh> meshes,
+        HashMap<SceneForm.Positions, TextureLease> sheets, Vector3 offset, ulong contents) {
         material_surface[] surfaces = [.. Materials.Map(material => material.Parameters(pins, program))];
         material_shape shared = new() {
             surfaces = pins.Of<material_surface>(surfaces),
@@ -175,8 +182,8 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
             SceneForm.Plane plane => shared with { form = material_form.plane, thickness = (float)plane.Thickness.Meters },
             SceneForm.Sphere => shared with { form = material_form.sphere },
             SceneForm.Cube cube => shared with { form = material_form.cube, rounding = cube.Rounding },
-            SceneForm.Positions positions => shared with { form = material_form.positions, positions = (void*)(nint)positions.Meters.Handle },
-            SceneForm.Mesh { Body: var body } => shared with { form = material_form.mesh, mesh = pins.Of<mesh_body>(new[] { mesh(Placeless(body)).Body }) },
+            SceneForm.Positions positions => shared with { form = material_form.positions, positions = (void*)(nint)sheets[positions].Texture.Handle },
+            SceneForm.Mesh { Body: var body } => shared with { form = material_form.mesh, mesh = pins.Of<mesh_body>(new[] { meshes[Placeless(body)].Body }) },
             SceneForm.Strands strands => shared with {
                 form = material_form.strands,
                 points = pins.Of(strands.Rows),
@@ -311,6 +318,8 @@ public sealed record MaterialScene(params Seq<SceneShape> Shapes) {
     internal (double X, double Y, double Z) Place => Origin.IfNone(() => Bodies.Head.Map(static body => body.Origin).IfNone(default((double X, double Y, double Z))));
 
     internal Seq<MeshBody> Meshes => Bodies.Map(SceneShape.Placeless).Distinct().Strict();
+
+    internal Seq<SceneForm.Positions> Sheets => Shapes.Choose(static shape => Optional(shape.Form as SceneForm.Positions)).Distinct().Strict();
 
     internal Seq<MaterialFormation> Formations
         => Shapes.Bind(static shape => shape.Materials).Choose(static material => material is SceneMaterial.Formed formed ? Some(formed.Formation) : None);

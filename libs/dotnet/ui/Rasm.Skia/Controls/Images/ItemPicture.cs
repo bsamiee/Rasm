@@ -16,12 +16,17 @@ public closed record ItemPicture {
         public FootprintPolicy FootprintPolicy { get; init; } = FootprintPolicy.Default;
     }
 
-    public sealed record Live(object Identity, Func<SKSizeI, IO<ImageSource>> Render) : ItemPicture {
+    public sealed record Live(object Identity, Func<SKSizeI, Func<ImageSource, IO<Unit>>, IO<ImageSource>> Render) : ItemPicture {
         public Option<object> Family { get; init; }
         public Option<Fin<ImageSource>> Arrived { get; init; }
 
+        public Live(object identity, Func<SKSizeI, IO<ImageSource>> render) : this(identity, (size, _) => render(size)) { }
+
         public Live(object identity, Func<SKSizeI, IO<SKImage>> render)
             : this(identity, size => render(size).Map(static image => (ImageSource)new ImageSource.Still(image))) { }
+
+        public Live(object identity, Func<SKSizeI, Func<SKImage, IO<Unit>>, IO<SKImage>> render)
+            : this(identity, (size, show) => render(size, image => show(new ImageSource.Still(image))).Map(static image => (ImageSource)new ImageSource.Still(image))) { }
     }
 
     public Option<SKSizeI> Size

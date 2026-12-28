@@ -31,6 +31,9 @@ public sealed record DesignPicture(UnitsNet.Length Width, PixelExtent Extent) {
     [Description("One picture on screen. A newer call for the same subject cancels this one")]
     public Option<object> Subject { get; init; }
 
+    [Description("Receives each earlier picture as the samples gather. Draw returns the finished one")]
+    public Func<PixelFrame, IO<Unit>>? Shown { get; init; }
+
     [Description("Linear light with coverage in alpha, drawn by what forms designs on this machine. The images of the design are found beside the model or in it")]
     public IO<PixelFrame> Draw(MaterialDesign design, Option<RhinoDoc> document = default)
         => from found in DesignMaterial.Resolve(design, document)

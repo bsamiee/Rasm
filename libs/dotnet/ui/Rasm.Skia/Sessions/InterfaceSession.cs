@@ -511,14 +511,17 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         return ((effects.IsEmpty ? [] : Seq(_host.Invoke(effects.IterM(identity)))) + ran.Map(static result => IO.lift(result.Outcome))).RunEvery();
     }
 
-    private IO<Unit> Rendered(LivePictures.Well well, LivePictures.Job job)
-        => IO.liftVAsync(() => well.Picture.Render(well.Pixels).RunAsync(job.Scope)).Try().Run().As()
+    private IO<Unit> Rendered(LivePictures.Well well, LivePictures.Job job) {
+        return IO.liftVAsync(() => well.Picture.Render(well.Pixels, image => Shown(image, finished: false)).RunAsync(job.Scope)).Try().Run().As()
             .Ensuring(IO.lift(() => _pictures.MarkSettled(job.Token)))
-            .Bind(result => IO.lift(() => Queued(new Turn(held => Unchanged(held with { Pictures = _pictures.Completed(held.Pictures, well, job, result) })) {
-                Dropped = Some<Action>(() => result.Iter(static image => image.Dispose())),
-            })))
-            .Bind(_ => Posted(Drained.Bind(Followed)))
+            .Bind(result => Shown(result, finished: true))
             .Ensuring(IO.lift(job.Scope.Dispose)).Fork().Map(static _ => unit);
+
+        IO<Unit> Shown(Fin<ImageSource> result, bool finished)
+            => IO.lift(() => Queued(new Turn(held => Unchanged(held with { Pictures = _pictures.Received(held.Pictures, well, job, result, finished) })) {
+                Dropped = Some<Action>(() => result.Iter(static image => image.Dispose())),
+            })).Bind(_ => Posted(Drained.Bind(Followed))).Uninterrupted;
+    }
 
     private Fin<(Held Next, Dispatch Dispatch)> Refreshed(Held prior, (Held Next, Dispatch Dispatch) stepped) {
         Option<Key> hover = Hovered(stepped.Next);

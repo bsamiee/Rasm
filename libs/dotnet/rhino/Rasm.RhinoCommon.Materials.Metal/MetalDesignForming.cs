@@ -53,9 +53,10 @@ public sealed class MetalDesignForming(TimeProvider clock) : DesignForming {
         => (from library in MetalMaterials.For(design)
             from scene in IO.lift(() => Scene(design, asked))
             let sampling = asked.Samples.Map(static samples => new SceneSampling { Samples = samples }).IfNone(static () => new SceneSampling())
+            let shown = asked.Shown is { } show ? new Func<SceneFrame, IO<Unit>>(frame => frame.Pixels.Bind(show)) : null
             from drawn in asked.Subject.Match(
-                Some: subject => library.Scenes.Follow(subject, scene, asked.Extent, sampling: sampling),
-                None: () => library.Scenes.Draw(scene, asked.Extent, sampling).Map(static frame => Some(frame)))
+                Some: subject => library.Scenes.Follow(subject, scene, asked.Extent, shown, sampling),
+                None: () => library.Scenes.Draw(scene, asked.Extent, sampling, shown: shown).Map(static frame => Some(frame)))
             from frame in use(IO.lift(drawn.ToFin(Errors.Cancelled)))
             from picture in frame.Pixels
             select picture).Bracket();

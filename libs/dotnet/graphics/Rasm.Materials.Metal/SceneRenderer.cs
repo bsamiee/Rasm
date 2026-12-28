@@ -128,9 +128,9 @@ public sealed class SceneRenderer : IDisposable {
     // --- [DRAWING]
 
     [Description("One finished picture, for which nothing is kept. A still unless its sampling is stated")]
-    public IO<SceneFrame> Draw(MaterialScene scene, SceneTarget target, SceneSampling? sampling = null, WorkPace? pace = null)
+    public IO<SceneFrame> Draw(MaterialScene scene, SceneTarget target, SceneSampling? sampling = null, WorkPace? pace = null, Func<SceneFrame, IO<Unit>>? shown = null)
         => Apart(Lit(scene.Light, (renderer, lighting) => use(() => new SceneStream(Library, _opened))
-            .Bind(stream => stream.Follow(stream.Ask(), new(renderer, scene, target, sampling ?? new(), pace ?? WorkPace.Shared) { Lighting = Some(lighting) })).Bracket()))
+            .Bind(stream => stream.Follow(stream.Ask(), new(renderer, scene, target, sampling ?? new(), pace ?? WorkPace.Shared) { Lighting = Some(lighting), Shown = shown })).Bracket()))
             .Bind(static frame => IO.lift(frame.ToFin(Errors.Cancelled)));
 
     [Description("The picture of a subject that is turned, edited or refined, as a moving one unless its sampling is stated. A subject is one picture on screen, so a material shown in two places or sizes is two. It goes on from what the subject already holds, so samples gather until the scene changes, an edit forms again only what it reached, and a lamp that moves leaves the surroundings as they are. A newer call ends this one after the sample under way with the picture it made, and answers none where this one still waited. Each earlier picture goes to `shown`, which keeps it by retaining its lease. A host with a loop of its own states how many pictures a call draws before it answers, and calls again for the next")]
@@ -180,12 +180,13 @@ internal sealed record SceneRequest(MetalRenderer Renderer, MaterialScene Scene,
 
 internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO<PixelFrame>> opened) : IDisposable {
     private sealed record Standing(NativeScene Native, MaterialScene Scene, HashMap<SceneShape.Contents, ulong> Contents, Seq<MaterialProgram> Used,
-        HashMap<MaterialDesign, MaterialProgram> Programs, HashMap<MeshBody, PinnedMesh> Meshes) {
+        HashMap<MaterialDesign, MaterialProgram> Programs, HashMap<MeshBody, PinnedMesh> Meshes, HashMap<SceneForm.Positions, TextureLease> Sheets) {
         internal HashMap<MaterialDesign, MaterialProgram> Current => Programs.Filter(static (design, program) => program.Shows(design));
 
         internal bool Shows(MaterialScene scene) => Scene.StandsAs(scene) && Current.Count == Programs.Count;
 
-        internal Unit Released(HashMap<MaterialDesign, MaterialProgram> programs, HashMap<MeshBody, PinnedMesh> meshes) {
+        internal Unit Released(HashMap<MaterialDesign, MaterialProgram> programs = default, HashMap<MeshBody, PinnedMesh> meshes = default, HashMap<SceneForm.Positions, TextureLease> sheets = default) {
+            ignore(toSeq(Sheets.Filter((sheet, _) => !sheets.ContainsKey(sheet)).Values).Iter(static lease => lease.Dispose()));
             ignore(toSeq(Programs.Filter((design, program) => !programs.Find(design).Exists(kept => ReferenceEquals(kept, program))).Values).Iter(static program => program.Dispose()));
             return toSeq(Meshes.Filter((body, _) => !meshes.ContainsKey(body)).Values).Iter(static mesh => mesh.Dispose());
         }
@@ -221,7 +222,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
     private IO<SceneFrame> Drawn(CancellationToken asked, SceneRequest request)
         => from lighting in request.Lighting.Match(Some: IO.pure, None: () => Lit(request.Renderer, request.Scene.Light))
            from held in IO.lift(() => _standing.Filter(standing => standing.Shows(request.Scene)))
-           from standing in held.Match(Some: IO.pure, None: () => Formed(request.Scene))
+           from standing in held.Match(Some: IO.pure, None: () => Formed(request.Renderer, request.Scene))
            from aim in IO.lift(() => Aimed(standing.Native, request))
            from samples in Gathered(asked, standing, lighting, aim, request)
            from frame in aim.Frame(samples)
@@ -237,17 +238,19 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
 
     // --- [SHAPES]
 
-    private IO<Standing> Formed(MaterialScene scene)
+    private IO<Standing> Formed(MetalRenderer renderer, MaterialScene scene)
         => (from known in IO.lift(() => _standing.Map(static held => toSeq(held.Programs.Values).Map(static program => program.Pictures).Strict()).IfNone([]))
             from programs in Kept(_standing.Map(static held => held.Current), scene.Designs, design => MaterialProgram.Compiled(library, design, opened, known))
             from meshes in Kept(_standing.Map(static held => held.Meshes), scene.Meshes, static body => IO.lift(body.Pin))
-            from standing in IO.lift(environment => Stated(scene, programs, meshes, environment.Token))
+            from sheets in Kept(_standing.Map(static held => held.Sheets), scene.Sheets, sheet => NativeLighting.Leased(renderer, sheet.Meters, positions: true))
+            from standing in IO.lift(environment => Stated(scene, programs, meshes, sheets, environment.Token))
             select standing).BracketFail();
 
     private static IO<HashMap<TKey, T>> Kept<TKey, T>(Option<HashMap<TKey, T>> before, Seq<TKey> wanted, Func<TKey, IO<T>> open) where TKey : notnull where T : IDisposable
         => wanted.MapM(key => before.Bind(held => held.Find(key)).Match(Some: IO.pure, None: () => use(open(key))).Map(kept => (key, kept))).Map(static rows => toHashMap(rows));
 
-    private Fin<Standing> Stated(MaterialScene scene, HashMap<MaterialDesign, MaterialProgram> programs, HashMap<MeshBody, PinnedMesh> meshes, CancellationToken cancellation) {
+    private Fin<Standing> Stated(MaterialScene scene, HashMap<MaterialDesign, MaterialProgram> programs, HashMap<MeshBody, PinnedMesh> meshes,
+        HashMap<SceneForm.Positions, TextureLease> sheets, CancellationToken cancellation) {
         Seq<MaterialProgram> used = scene.Formations.Map(Program).Distinct().Strict();
         Seq<SceneShape.Contents> held = scene.Shapes.Map(static shape => shape.Held).Strict();
         HashMap<SceneShape.Contents, ulong> before = _standing.Map(static standing => standing.Contents).IfNone(HashMap<SceneShape.Contents, ulong>());
@@ -256,10 +259,14 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
                 Some: number => state with { Numbers = state.Numbers.Add(next, number) },
                 None: () => (state.Numbers.Add(next, state.Next), state.Next + 1UL))).Numbers;
         return NativeScene.Stated(library, _standing.Map(static standing => standing.Native), used,
-            pins => [.. scene.Shapes.Map((shape, at) => shape.Parameters(pins, Program, body => meshes[body], scene.Offset(shape), contents[held[at]]))], cancellation)
+            pins => [.. scene.Shapes.Map((shape, at) => shape.Parameters(pins, Program, meshes, sheets, scene.Offset(shape), contents[held[at]]))], cancellation)
+            .MapFail(error => {
+                ignore(toSeq(sheets.Values).Filter(_ => error.HasReason(MaterialReason.Stalled)).Iter(static lease => ignore(lease.Detached())));
+                return error;
+            })
             .Map(native => {
-                ignore(_standing.Iter(standing => standing.Released(programs, meshes)));
-                Standing next = new(native, scene, contents, used, programs, meshes);
+                ignore(_standing.Iter(standing => standing.Released(programs, meshes, sheets)));
+                Standing next = new(native, scene, contents, used, programs, meshes, sheets);
                 (_standing, _drawn) = (Some(next), None);
                 return next;
             });
@@ -331,7 +338,8 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
                     return total;
                 });
             }).Catch(static error => error.HasReason(MaterialReason.Stalled), error =>
-                IO.lift(() => (lighting.Detached(), standing.Used.Iter(static program => ignore(program.Pictures.Detached())))) >> IO.fail<uint>(error));
+                IO.lift(() => (lighting.Detached(), standing.Used.Iter(static program => ignore(program.Pictures.Detached())),
+                    toSeq(standing.Sheets.Values).Iter(static lease => ignore(lease.Detached())))) >> IO.fail<uint>(error));
 
         IO<Unit> Shown(uint samples) => request.Shown is { } shown ? use(aim.Frame(samples)).Bind(shown).Bracket() : unitIO;
     }
@@ -339,7 +347,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
     public void Dispose() {
         ignore(_standing.Iter(static held => {
             held.Native.Dispose();
-            ignore(held.Released(HashMap<MaterialDesign, MaterialProgram>(), HashMap<MeshBody, PinnedMesh>()));
+            ignore(held.Released());
         }));
         ignore(_lighting.Iter(static held => held.Dispose()));
         ignore((_gathering.ToSeq() + _outgrown.ToSeq()).Iter(static held => held.Dispose()));

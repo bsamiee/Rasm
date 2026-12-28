@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Shading;
@@ -224,6 +225,8 @@ internal closed record MaterialParameter {
     }
 
     internal sealed record Number : Valued {
+        public bool ColorSpread { get; init; }
+
         [Description("Weight among the entries of the list that holds the record")]
         public bool Share { get; init; }
 
@@ -403,6 +406,14 @@ public sealed record MaterialListing {
 
     [JsonInclude] internal ImmutableArray<MaterialChannel> Channels { get; init; } = [];
     [JsonInclude] internal ImmutableDictionary<string, MaterialPreset> Chains { get; init; } = [];
+    [JsonInclude]
+    internal ImmutableDictionary<string, ImmutableArray<double>> Deviations {
+        get;
+        init {
+            field = value;
+            MeasuredSpreads = toSeq(value.Where(static pair => pair.Value.Any(static lane => lane > 0d)).Select(static pair => pair.Key).Order(StringComparer.Ordinal)).Strict();
+        }
+    } = [];
 
     [JsonInclude]
     internal Seq<MaterialRecord> Records {
@@ -443,13 +454,35 @@ public sealed record MaterialListing {
 
     [Description("With what another states, a record or chain of it taking the place of the one of its name")]
     internal MaterialListing With(MaterialListing later)
-        => this with { Records = Records.Filter(record => later.Record(record.Name).IsNone) + later.Records, Chains = Chains.SetItems(later.Chains) };
+        => this with {
+            Records = Records.Filter(record => later.Record(record.Name).IsNone) + later.Records,
+            Chains = Chains.SetItems(later.Chains),
+            Deviations = Deviations.SetItems(later.Deviations),
+        };
 
     public bool Equals(MaterialListing? other) => ReferenceEquals(this, other);
 
     public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
 
+    // --- [SCENES]
+
+    [Description("Units, limits and usual ranges of the surroundings of a scene, including the backdrop")]
+    public Seq<(string Path, string Title, string Help, Scale Scale)> Surroundings => Scales<material_light_sources>();
+
+    [Description("Units, limits and usual ranges of a strand at its control points and of the fiber that lights it")]
+    public Seq<(string Path, string Title, string Help, Scale Scale)> Strands => Scales<material_strand_point>() + Scales<shading_surface_fiber>();
+
+    [Description("Units, limits and usual ranges of the sampling of a scene, by the name of each setting")]
+    public Seq<(string Path, string Title, string Help, Scale Scale)> Sampling => Scales<material_sampling>();
+
+    private Seq<(string Path, string Title, string Help, Scale Scale)> Scales<T>() where T : unmanaged
+        => Record(typeof(T).Name).ToSeq().Bind(Places).Filter(static place => !place.IsList && place.Parameter is MaterialParameter.Number or MaterialParameter.Color)
+            .Map(static place => (place.Path, place.Title, place.Parameter.Meaning, MaterialEditor.Scaled(place.Parameter, place.Parameter is MaterialParameter.Valued { Whole: true }))).Strict();
+
     // --- [MATERIALS]
+
+    [Description("Names of measured colors whose samples vary, for controls that set how far the color of each piece strays")]
+    public Seq<string> MeasuredSpreads { get; private init; }
 
     [Description("Every body, finish and wear, what forms a body first")]
     public Seq<ListedMaterial> Materials

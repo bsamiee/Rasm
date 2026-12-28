@@ -228,8 +228,34 @@ public static class MaterialEditor {
                         })),
                     },
                     None: () => (place.IsList ? toSeq(Range(0, parameter.Count.IfNone(0))).Choose(entry => step.Placed($"{place.Path}[{entry}]")) : Seq(place))
-                        .Bind(held => Controls(step, held, flat ? held.Title : held.Label, Measures)).Map(field => (place.Subject, (Row<MaterialDesign>)field))));
+                        .Bind(held => {
+                            string label = flat ? held.Title : held.Label;
+                            Seq<Field<MaterialDesign>> controls = Controls(step, held, label, Measures);
+                            return held.Parameter is MaterialParameter.Number { ColorSpread: true } ? Spread(step, held.Path, label, controls) : controls;
+                        }).Map(field => (place.Subject, (Row<MaterialDesign>)field))));
             }));
+
+        private static Seq<Field<MaterialDesign>> Spread(MaterialStep step, string path, string title, Seq<Field<MaterialDesign>> controls) {
+            string place = $"{step.Key}.{path}";
+            Field<MaterialDesign> choice = Row.Of<MaterialDesign, string>($"{title} by measured color", Current,
+                (design, name) => name.Length is 0
+                    ? design.Step(step.Key).Bind(now => now.Lanes(path)).ToFin(Fault.Of(MaterialReason.Absent, new MaterialRefusal(place)))
+                        .Bind(lanes => design.Edit(MaterialEdit.Json(place, () => lanes switch {
+                            [var number] => JsonValue.Create(number),
+                            _ => new JsonArray([.. lanes.Map(static lane => (JsonNode)JsonValue.Create(lane))]),
+                        })))
+                    : design.Edit(MaterialEdit.Stated(place, ("field", MaterialEdit.Text(name)), ("knots", new JsonArray()))),
+                design => new Domain<string>.Offered(["", .. Names(design)]), MaterialPath.KeyOf(step.Key, $"{path}.field")) with {
+                Face = static (_, name) => new Item<string>(name.Length is 0 ? "Custom" : name),
+            };
+            return choice.Cons(controls.Map(field => field with { Shown = design => Current(design) == Some("") && field.Shown(design) }));
+
+            Seq<string> Names(MaterialDesign design) => design.Listing.MeasuredSpreads.Filter(name => !design.Fields.Exists(field => field.Name == Some(name)));
+
+            Option<string> Current(MaterialDesign design)
+                => design.Step(step.Key).Map(now => design.Word($"{now.Place}.{path}.field")
+                    .Filter(name => Names(design).Contains(name) && design.Stated($"{now.Place}.{path}.follows").ForAll(static state => state.GetValue<bool>())).IfNone(""));
+        }
 
         // --- [LISTS]
 
@@ -429,7 +455,7 @@ public static class MaterialEditor {
 
     // --- [UNITS]
 
-    private static Scale Scaled(MaterialParameter parameter, bool whole)
+    internal static Scale Scaled(MaterialParameter parameter, bool whole)
         => Scaled(parameter.Unit, parameter.Code, whole, from low in parameter.Low from high in parameter.High where low < high select (low, high))
             .Within(parameter.Least.IfNone(double.NegativeInfinity), parameter.Most.IfNone(double.PositiveInfinity));
 
