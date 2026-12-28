@@ -11,7 +11,6 @@
     <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
         <PackageReference Include="LanguageExt.Streaming" />
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="Wacton.Unicolour" />

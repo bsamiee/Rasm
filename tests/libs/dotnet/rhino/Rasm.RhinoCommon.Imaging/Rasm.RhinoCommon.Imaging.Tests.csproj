@@ -8,10 +8,6 @@
 
     <!-- [ITEMS] ─────────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Packages">
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
-    </ItemGroup>
-
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
