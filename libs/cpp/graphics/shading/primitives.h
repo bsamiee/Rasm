@@ -101,18 +101,17 @@ template <auto... Member, typename Held, typename... Value>
 
 // --- [CALLS]
 
-template <typename Work, typename Result>
-static inline auto delivered(const thread Work& work, thread Result& result) -> void {
-    result = work();
-}
-
 MEANING("What a piece of work gives. The compiler may leave it a real call however large that is, as it goes back by reference. Apple GPUs lose fields of a record over 128 bytes a real call takes or "
         "gives by value, so the work itself is always inlined") template <typename Work>
 [[gnu::always_inline]] static inline auto by_reference(const thread Work& work) {
-    alignas(decltype(work())) uchar room[sizeof(decltype(work()))];
-    auto& result = *reinterpret_cast<thread decltype(work())*>(&room);
-    delivered(work, result);
-    return result;
+    struct Delivery {
+        decltype(work()) value;
+
+        explicit Delivery(const thread Work& operation)
+            : value(operation()) {}
+    };
+
+    return Delivery{work}.value;
 }
 
 // --- [ARITHMETIC]
