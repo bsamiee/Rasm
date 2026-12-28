@@ -5,12 +5,11 @@ from contextlib import AbstractContextManager, contextmanager, ExitStack
 import datetime
 from functools import partial
 import inspect
-from itertools import pairwise
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, Never, TYPE_CHECKING, TypeIs
 
 import bpy
-from expression import Error, fst, NOTHING, Ok, Option, option, Some
+from expression import Error, fst, NOTHING, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -67,10 +66,7 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
     def locks(self, host: PropertyOwner) -> Outcome[frozenset[str]]:
         """Read the locked property paths for the host."""
-        return self._locks(self.struct(host))
-
-    def _locks(self, group: bpy.types.PropertyGroup, /) -> Outcome[frozenset[str]]:
-        return self.lock_store.read(group).map(lambda found: frozenset(path for key in found.default_value(frozenset()) for path in self._lock_path(key).to_option().to_list()))
+        return self.lock_store.read(self.struct(host)).map(lambda found: frozenset(path for key in found.default_value(frozenset()) for path in self._lock_path(key).to_option().to_list()))
 
     def _lock_path(self, key: str, /) -> Outcome[str]:
         declared = Ok(key).filter_with(lambda path: not property_definitions(self.form).keys().isdisjoint(prefixes(path)[:1]), lambda path: Fault.of(Reason.ABSENT, self.form, member=path))
@@ -79,7 +75,7 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     def toggled(self, host: PropertyOwner, key: str) -> Outcome[None]:
         """Toggles a lock on an RNA member. Array and collection elements lock the member as a whole."""
         group = self.struct(host)
-        return self._lock_path(key).bind(lambda path: self._locks(group).bind(lambda held: self.lock_store.write(group, held ^ {path})))
+        return self._lock_path(key).bind(lambda path: self.locks(host).bind(lambda held: self.lock_store.write(group, held ^ {path})))
 
     # --- [PRESETS]
 
@@ -90,10 +86,7 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
     def excluded(self, host: PropertyOwner, *, incoming: tuple[Snapshot, ...] = ()) -> Outcome[frozenset[str]]:
         """Returns paths left untouched by presets, including RNA exclusions in incoming collection rows and live locks."""
-        return self._excluded(self.struct(host), incoming)
-
-    def _excluded(self, group: bpy.types.PropertyGroup, incoming: tuple[Snapshot, ...], /) -> Outcome[frozenset[str]]:
-        return self._locks(group).map(lambda held: skipped_paths(group, incoming) | held)
+        return self.locks(host).map(lambda held: skipped_paths(self.struct(host), incoming) | held)
 
     def applied(self, host: PropertyOwner, preset: Snapshot) -> Outcome[bool]:
         """Applies the changed, unlocked preset values and returns whether it wrote."""
@@ -102,16 +95,13 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         def apply(current: Snapshot, excluded: frozenset[str]) -> Outcome[bool]:
             return preset.projected(group, current, excluded).bind(lambda pair: pair[0].apply(group).outcome.map(lambda _: True) if pair[1] != current else Ok(False))
 
-        return combined(Snapshot.capture(group), self._excluded(group, (preset,))).bind(apply)
+        return combined(Snapshot.capture(group), self.excluded(host, incoming=(preset,))).bind(apply)
 
     # --- [HISTORY]
 
     def history(self, host: PropertyOwner) -> Outcome[History[Snapshot]]:
         """Returns the group's stored history, empty when none is stored."""
-        return self._history(self.struct(host))
-
-    def _history(self, group: bpy.types.PropertyGroup, /) -> Outcome[History[Snapshot]]:
-        return self.history_store.read(group).map(lambda found: found.default_with(History[Snapshot]))
+        return self.history_store.read(self.struct(host)).map(lambda found: found.default_with(History[Snapshot]))
 
     def recorded[V](self, host: PropertyOwner, write: Callable[[], Outcome[Option[V]]], moment: datetime.datetime, retention: Retention) -> Outcome[Option[V]]:
         """Runs edit, adding the group's prior snapshot when the edit reports a change."""
@@ -120,7 +110,7 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         def kept(record: Snapshot, history: History[Snapshot], change: Option[V]) -> Outcome[Option[V]]:
             return self.history_store.write(group, history.add(Dated(moment=moment, value=record), retention)).map(lambda _: change) if change.is_some() else Ok(change)
 
-        return combined(Snapshot.capture(group), self._history(group)).bind(lambda record, history: write().bind(partial(kept, record, history)))
+        return combined(Snapshot.capture(group), self.history(host)).bind(lambda record, history: write().bind(partial(kept, record, history)))
 
     def stepped(self, host: PropertyOwner, offset: int, moment: datetime.datetime, retention: Retention) -> Outcome[Option[None]]:
         """Undoes for positive offset, redoes for negative, preserving both branches on refusal."""
@@ -133,7 +123,7 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         def navigated(record: Snapshot, history: History[Snapshot]) -> Outcome[Option[None]]:
             return history.step(offset, Dated(moment=moment, value=record), retention).map(moved).default_value(Ok(NOTHING))
 
-        return combined(Snapshot.capture(group), self._history(group)).bind(navigated)
+        return combined(Snapshot.capture(group), self.history(host)).bind(navigated)
 
     def forgotten(self, host: PropertyOwner, offset: int) -> Outcome[Option[Snapshot]]:
         """Removes the snapshot at signed one-based offset, leaving the live group unchanged."""
@@ -142,16 +132,9 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         def forget(history: History[Snapshot]) -> Outcome[Option[Snapshot]]:
             return history.at(offset).map(lambda entry: self.history_store.write(group, history.remove(entry.value)).map(lambda _: Some(entry.value))).default_value(Ok(NOTHING))
 
-        return self._history(group).bind(forget)
+        return self.history(host).bind(forget)
 
     # --- [HOSTS]
-
-    def host(self, group: bpy.types.PropertyGroup) -> Option[PropertyOwner]:
-        """Returns host of attached root group, `Nothing` for a group no owner holds."""
-        ancestors = (*group.rna_ancestors(), group)
-        return option.of_optional(
-            next((parent for child, parent in pairwise(reversed(ancestors)) if isinstance(parent, self.owner) and isinstance(child, self.form) and getattr(parent, self.name, None) == child), None)
-        )
 
     def hosts(self) -> tuple[PropertyOwner, ...]:
         """Returns file hosts of owner class, embedded IDs, nodes, and view layers included."""

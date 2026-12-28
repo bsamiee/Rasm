@@ -247,6 +247,8 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             return values, usable
 
         laid = owners[inner] >= 0
+        if not names:
+            return {}, laid
         plane = numpy.concatenate([numpy.broadcast_to(numpy.float32(channel.unformed), (*laid.shape, channel.lanes)) for channel in channels.values()], axis=2)
         texels = numpy.stack(laid.nonzero())
         plane[laid] = leveled(owners[inner][laid], texels, texels)[0]

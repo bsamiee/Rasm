@@ -139,12 +139,17 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         rewritten = any(value != own.get(name) for name, value in recipe.items()) or tuple(filter(own.__contains__, recipe)) != tuple(filter(recipe.__contains__, own))
         restacked = stack is not None and (stack != current.stack or enables != current.enables)
         stacks = partial(self.editor.stacks, addon)
+        with ExitStack() as rollback:
+            wrote = (
+                ENTRY_LOCKS
+                .read(addon, scene)
+                .bind(lambda locks: effects.write(recipe, locks=locks.held, scope=rollback) if rewritten else Ok(False))
+                .bind(lambda _: copy_layers(stacks(origin), stacks(scene), stack, enables, scope=rollback) if stack is not None and restacked else Ok(None))
+            )
+            placed = commit(wrote, rollback)
         return (
-            ENTRY_LOCKS
-            .read(addon, scene)
-            .bind(lambda locks: effects.write(recipe, locks=locks.held) if rewritten else Ok(False))
+            placed
             .bind(lambda _: accumulated(map(effects.remove, dropped)))
-            .bind(lambda _: copy_layers(stacks(origin), stacks(scene), stack, enables) if stack is not None and restacked else Ok(None))
             .bind(lambda _: Ok(False) if look is None or look == current.look else self.editor.pick(addon, scene, *look))
             .bind(lambda _: self.stored(addon).write(scene, held))
             .map(
@@ -198,7 +203,7 @@ def joined_stack(catalog: EffectCatalog, taken: LayerStack | None, source: Layer
     return combined(accumulated(structure(state, catalog) for state in states), accumulated(values(state, catalog) for state in states)).bind(joined)
 
 
-def copy_layers(source: SceneStacks, target: SceneStacks, stack: LayerStack, enables: frozenset[Enabled], /) -> Outcome[None]:
+def copy_layers(source: SceneStacks, target: SceneStacks, stack: LayerStack, enables: frozenset[Enabled], /, *, scope: ExitStack | None = None) -> Outcome[None]:
     """Gives a scene these layers in a stack of its own, a layer it lacks with its source node as the other scene has it."""
 
     def written(held: PlacedStack, origin: PlacedStack | None, rollback: ExitStack) -> Outcome[bool]:
@@ -212,7 +217,7 @@ def copy_layers(source: SceneStacks, target: SceneStacks, stack: LayerStack, ena
 
     with ExitStack() as rollback:
         placed = target.find().map(Ok).default_with(lambda _: target.add(scope=rollback))
-        return commit(placed.bind(lambda held: written(held, source.find().to_option().to_optional(), rollback)).map(lambda _: None), rollback)
+        return commit(placed.bind(lambda held: written(held, source.find().to_option().to_optional(), rollback)).map(lambda _: None), rollback, scope)
 
 
 def taken_or_matching(taken: Option[EffectValues], source: EffectValues, own: EffectValues, /) -> EffectValues:

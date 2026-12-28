@@ -23,9 +23,10 @@ from rasm.datablocks.rna.writes import write
 from rasm.materials.forming.fields import Length
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.forming.placement import control_socket, displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
-from rasm.materials.forming.processes import Layer, Process, Stock, SurfaceState
+from rasm.materials.forming.processes import Coating, Layer, Process, Stock, SurfaceState
 from rasm.materials.forming.recipes import RECIPES
-from rasm.materials.forming.shading import surface_properties
+from rasm.materials.forming.shading import surface_properties, surroundings
+from rasm.materials.weathering.deposits import Leaks
 from rasm.materials.weathering.storms import storm
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.geometry.evaluation import attach_modifier
@@ -99,6 +100,15 @@ def chain(material: bpy.types.Material) -> tuple[bpy.types.Node, ...]:
 def titles(material: bpy.types.Material) -> list[str]:
     """Read what the nodes of a chain are called, first to last."""
     return [node.label or getattr(node, "node_tree", node).name for node in chain(material)]
+
+
+def panel(origin: Vector, along: Vector, away: Vector, across: int = 1, up: int = 1) -> bpy.types.Mesh:
+    """Divide a flat piece evenly along both of its sides."""
+    mesh = bpy.data.meshes.new("Panel")
+    rows = [origin + along * (column / across) + away * (row / up) for row in range(up + 1) for column in range(across + 1)]
+    faces = [(first, first + 1, first + across + 2, first + across + 1) for row in range(up) for first in range(row * (across + 1), row * (across + 1) + across)]
+    mesh.from_pydata(rows, [], faces)
+    return mesh
 
 
 def render(tone: float, depth: float = 0.003) -> Process:
@@ -225,20 +235,28 @@ def test_a_mesh_and_a_storm_belong_to_the_object_that_asked(neighbors: Callable[
     assert [item.type for item in second.modifiers] == ["NODES"]
 
 
+def test_runs_start_at_the_gutter_above_a_wall(lit_wall: bpy.types.Object, linked: Callable[[bpy.types.Mesh], bpy.types.Object], scene: bpy.types.Scene, tmp_path: Path) -> None:
+    """Hang a gutter over the left half of a wall, link what stands above to the runs, and find them there alone."""
+    linked(panel(Vector((0.0, -0.05, 0.76)), Vector((0.6, 0.0, 0.0)), Vector((0.0, 0.05, 0.0))))
+    runs = Leaks(film=Coating(color=(0.01, 0.01, 0.01, 1.0), hiding=0.000001), width=0.04, length=3.0)
+    _, above, stain = settled(place_processes(lit_wall, (Stock(color=(0.8, 0.8, 0.8, 1.0)), surroundings, runs), name="Stained"))
+    tree = above.id_data
+    assert isinstance(tree, bpy.types.ShaderNodeTree)
+    for source, control in (("sheltered", "share"), ("eave_height", "drop")):
+        tree.links.new(settled(control_socket(above, source, output=True)), settled(control_socket(stain, control)))
+    use_cycles(scene, resolution=(64, 40), film_transparent=False)
+    picture = tmp_path / "stained.png"
+    scene.render.filepath = str(picture)
+    assert bpy.ops.render.render(write_still=True) == {"FINISHED"}
+    left, right = numpy.split(read_exr(picture)[4:, :, :3], 2, axis=1)
+    assert numpy.mean(right) > 1.5 * numpy.mean(left)
+
+
 def test_a_gutter_wets_the_wall_below_it_with_all_it_lets_go(addon: Addon, linked: Callable[[bpy.types.Mesh], bpy.types.Object]) -> None:
     """Show ten minutes of a leak at once, move a board under half of the gutter, and find every liter on the faces still open to it."""
-
-    def panel(label: str, corners: tuple[Vector, Vector, Vector], across: int = 1, up: int = 1) -> bpy.types.Object:
-        origin, along, away = corners
-        mesh = bpy.data.meshes.new(label)
-        rows = [origin + along * (column / across) + away * (row / up) for row in range(up + 1) for column in range(across + 1)]
-        faces = [(first, first + 1, first + across + 2, first + across + 1) for row in range(up) for first in range(row * (across + 1), row * (across + 1) + across)]
-        mesh.from_pydata(rows, [], faces)
-        return linked(mesh)
-
-    wall = panel("Wall", (Vector(), Vector((1.2, 0.0, 0.0)), Vector((0.0, 0.0, 0.6))), 12, 6)
-    gutter = panel("Gutter", (Vector((0.0, -0.1, 0.7)), Vector((0.6, 0.0, 0.0)), Vector((0.0, 0.1, 0.0))))
-    board = panel("Board", (Vector((0.0, -0.1, 0.65)), Vector((0.3, 0.0, 0.0)), Vector((0.0, 0.1, 0.0))))
+    wall = linked(panel(Vector(), Vector((1.2, 0.0, 0.0)), Vector((0.0, 0.0, 0.6)), 12, 6))
+    gutter = linked(panel(Vector((0.0, -0.1, 0.7)), Vector((0.6, 0.0, 0.0)), Vector((0.0, 0.1, 0.0))))
+    board = linked(panel(Vector((0.0, -0.1, 0.65)), Vector((0.3, 0.0, 0.0)), Vector((0.0, 0.1, 0.0))))
     board.location.x = -2.0
     leak: dict[str, bpy.types.Object | float] = {"source_origin": gutter, "shelter": board, "rain": 0.0, "source_rate": 1.0e-6, "source_concentration": 2.0, "moment": 600.0}
     settled(attach_modifier(storm.group, wall, addon.manifest.id, leak))

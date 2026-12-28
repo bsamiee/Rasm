@@ -108,7 +108,7 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
 
         def current(_addon: Addon, context: bpy.types.Context) -> Outcome[Snapshot]:
             chosen = accumulated(Descriptor.resolve(owner, path, bpy.types.Property) for path in paths)
-            return combined(context_member(context, owner), chosen).bind(lambda held, selected: Snapshot.capture(held, selected))
+            return combined(context_member(context, owner), chosen).bind(Snapshot.capture)
 
         def matching(_addon: Addon, context: bpy.types.Context, stored: tuple[Snapshot, ...]) -> Outcome[tuple[bool, ...]]:
             return context_member(context, owner).bind(lambda held: accumulated(value.matches(held) for value in stored))
