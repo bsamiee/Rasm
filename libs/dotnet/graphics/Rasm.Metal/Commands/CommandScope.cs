@@ -214,9 +214,9 @@ internal sealed class CommandScope {
             select held.State);
 
     [Description("Records an operation over a picture of a size, into what stands for each role it writes. The library makes what is left empty. Answers all it wrote, held until the GPU ends")]
-    internal IO<HashMap<uint, IMTLResource>> Record(PlannedOperation operation, PixelExtent size, params Seq<PlannedSource> into) {
+    internal IO<HashMap<uint, IMTLResource>> Record(PlannedOperation operation, PixelExtent size, params Seq<PlannedSource> outputs) {
         return from read in operation.Read.MapM(row => Standing(row.Role, row.Source))
-               from written in operation.Written.Map((role, index) => (Role: role, Source: into.At(index).IfNone(new PlannedSource(Option<IMTLTexture>.None)))).MapM(row => Standing(row.Role, row.Source, filled: false))
+               from written in operation.Written.Map((role, index) => (Role: role, Source: outputs.At(index).IfNone(new PlannedSource(Option<IMTLTexture>.None)))).MapM(row => Standing(row.Role, row.Source, filled: false))
                from stream in operation.Kept.Traverse(Kept).As()
                from made in IO.lift(() => Recorded(read.Filter(static resource => resource.Object.IsSome) + written, stream))
                select made + toHashMap(written.Choose(static resource => resource.Object.Map(held => (resource.Role, held))));
