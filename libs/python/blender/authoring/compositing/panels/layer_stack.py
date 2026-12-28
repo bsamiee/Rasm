@@ -50,6 +50,7 @@ from rasm.rasters.files.documents import Document
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
+from rasm.records.transactions import commit
 from rasm.render.compositor_effects import Enabled
 from rasm.render.delivery.exports import Layering
 
@@ -128,10 +129,11 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return self.running(addon, context).bind(read).bind(lambda held: accumulated(look.matches(held) for look in looks))
 
             def applied(addon: Addon, context: bpy.types.Context, look: Look[T]) -> Outcome[OperatorResult]:
-                wrote = look.converted().bind(partial(apply, addon, context))
+                with ExitStack() as rollback:
+                    wrote = commit(look.opened(scope=rollback).bind(partial(apply, addon, context)), rollback)
                 return wrote.map(lambda changed: Finished() if changed else Cancelled(reason="Stack matches preset"))
 
-            return PresetList(preset=preset, current=lambda addon, context: self.running(addon, context).bind(read).map(Look.of), apply=applied, matches=matching)
+            return PresetList(preset=preset, current=lambda addon, context: self.running(addon, context).bind(read).map(Look.of).bind(Look.packed), apply=applied, matches=matching)
 
         return (
             listed(self.preset, PlacedStack.read, lambda addon, context, held: context_member(context, bpy.types.Scene).bind(lambda scene: self.stacks(addon, scene).write(held))),
@@ -185,7 +187,9 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def _applied(self, addon: Addon, scene: bpy.types.Scene, key: str, strength: int, /) -> Outcome[bool]:
         if key == UNPICKED:
             return Ok(False)
-        return self.preset.loaded(addon, key).bind(Look.converted).bind(lambda content: self.stacks(addon, scene).write(content.mixed(strength / 100)))
+        with ExitStack() as rollback:
+            opened = self.preset.loaded(addon, key).bind(lambda look: look.opened(scope=rollback))
+            return commit(opened.bind(lambda content: self.stacks(addon, scene).write(content.mixed(strength / 100))), rollback)
 
     @contextmanager
     def _picking(self, addon: Addon) -> Generator[UpdateCallback]:

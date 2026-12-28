@@ -69,7 +69,7 @@ class SavedView(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class LookFile[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """The look of a scene with the view it is shown through, where none of its effects forms the picture, and the files its effects read."""
+    """The look of a scene with the view it is shown through, where none of its effects forms the picture, and the files its effects and layers read."""
 
     look: Look[SceneLook[R]]
     view: SavedView | None = None
@@ -157,7 +157,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 if self.chain.catalog.forms(look.entries)
                 else Snapshot.capture(scene.view_settings).map(lambda found: SavedView(display=scene.display_settings.display_device, settings=found))
             )
-            return combined(files, view).map(lambda found, shown: LookFile(look=Look.of(look), files=found, view=shown))
+            return combined(Look.of(look).packed(), files, view).map(lambda held, found, shown: LookFile(look=held, files=found, view=shown))
 
         return SceneLook.read(self.chain.commands.on(addon, scene)).bind(joined)
 
@@ -172,11 +172,10 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             """Shows the view again where no effect forms the picture, as the one the scene had before gives the scene its own view back when it goes."""
             return Ok(None) if closing is not None and effects.entries(closing) else viewed(rollback)
 
-        def placed(look: SceneLook) -> Outcome[object]:
-            with ExitStack() as rollback:
-                return commit(viewed(rollback).bind(lambda _: look.write(effects, scope=rollback)).bind(lambda _: finished(rollback)), rollback)
-
-        return file.look.converted().bind(partial(relinked, addon, file.files)).bind(placed).map(lambda _: None)
+        with ExitStack() as rollback:
+            look = file.look.opened(scope=rollback).bind(partial(relinked, addon, file.files))
+            placed = look.bind(lambda held: viewed(rollback).bind(lambda _: held.write(effects, scope=rollback))).bind(lambda _: finished(rollback))
+            return commit(placed, rollback).map(lambda _: None)
 
     # --- [FILES]
 

@@ -10,7 +10,6 @@ from typing import Final, final, override, Self
 import bpy
 from expression import Ok, option
 import msgspec
-import PyOpenColorIO
 
 from rasm.compositing.effects.catalog import duplicate_effect, EffectCatalog, keeping_active, SceneEffects
 from rasm.compositing.effects.declaration import CompositorRecord, Entry
@@ -37,7 +36,6 @@ from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.editing import copy_tree, group_tree, new_group, new_node, set_group_tree
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.rasters.color.processors import named_space
 from rasm.records.faults import accumulated, combined, converted_value, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, remove_on_exit
@@ -553,21 +551,11 @@ def source_members(effects: SceneEffects, source: Source, node: bpy.types.Node |
 
 
 def node_settings(source: NodeSource, node: bpy.types.Node, /) -> Outcome[NodeSource]:
-    """Reads the settings of a source node, the values it takes in no link, and the file of its image where Blender reads that from one, its color space by the identifier other color configurations know."""
-    config = PyOpenColorIO.GetCurrentConfig()
-
-    def space(settings: bpy.types.ColorManagedInputColorspaceSettings) -> str | None:
-        shared = named_space(config, settings.interop_id).filter(lambda found: found.getName() == settings.name).is_some()
-        return settings.interop_id if shared else settings.name or None
-
+    """Reads the settings of a source node, the values it takes in no link, and the file of its image. An image packed, generated or painted on has no such file, and goes by its name among the settings."""
     image = struct_at(node, "image", bpy.types.Image).filter(
-        lambda held: held.source in {"FILE", "SEQUENCE", "MOVIE", "TILED"} and bool(held.filepath) and held.packed_file is None and held.library is None
+        lambda held: bool(held.filepath) and (held.source in {"SEQUENCE", "MOVIE"} or (held.source in {"FILE", "TILED"} and not (held.packed_files or held.is_dirty)))
     )
-    picture = image.map(
-        lambda held: PictureFile(
-            path=held.filepath, settings=ImageSettings(colorspace=space(held.colorspace_settings), alpha_mode=held.alpha_mode, source="SEQUENCE" if held.source == "SEQUENCE" else None)
-        )
-    ).to_optional()
+    picture = image.map(lambda held: PictureFile(path=bpy.path.abspath(held.filepath, library=held.library) if held.library else held.filepath, settings=ImageSettings.of(held))).to_optional()
     common, sides = bpy.types.Node.bl_rna.properties, ("inputs", "outputs") if isinstance(node, VALUED) else ("inputs",)
     own = Descriptor.saved(node, lambda prop: prop.identifier not in common and (picture is None or prop.identifier != "image"))
     sockets = {f"{side}[{index}].default_value": socket for side in sides for index, socket in enumerate(getattr(node, side)) if socket.enabled and not socket.is_linked}
