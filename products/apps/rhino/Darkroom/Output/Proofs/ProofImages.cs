@@ -39,14 +39,14 @@ internal static class ProofImages {
 
     internal static ItemPicture.Live Print(RhinoDoc doc, PlannedFile.Print print, EffectChain stack, LayerKey layer,
         Option<DifferenceGain> difference = default, float exposure = 0f, Option<(UnitPoint At, double Scale)> detail = default)
-        => new((print.Identity, print.LegacyTime, stack, print.Output, layer, difference, exposure, detail), size => {
+        => new((print.Identity, stack, print.Output, layer, difference, exposure, detail), size => {
             return detail.Match(
                 Some: place => KeptFrames.Reading(doc, print.Source, KeptSize.Print, kept =>
                     Shown(kept with { Window = Around(kept.Window.IfNone(new Rectangle(Point.Empty, kept.Camera.Pixels)), place.At, size, place.Scale) })),
                 None: () => PictureCache.Of(doc).Kept(doc, print.Source, KeptSize.Picture, frame => IO.lift(frame.Rendered).Bind(Shown)));
 
             IO<Rasm.Skia.Media.ImageSource> Shown(RenderedView kept)
-                => Mapped(print.Output.Proof(kept with { Time = kept.Time || print.LegacyTime }, stack, print.PaperWidth, layer, difference), size,
+                => Mapped(print.Output.Proof(kept, stack, print.PaperWidth, layer, difference), size,
                     difference.IsSome ? None : Mapping(print.Output, layer), exposure);
         });
 
@@ -74,7 +74,7 @@ internal static class ProofImages {
         => Displayed(new ItemPicture.Live((plan.Key, file), size => Mapped(
             from camera in IO.lift(file.Camera.ToFin(Fault.Of(FinishingReason.Missing, nameof(CameraView))))
             from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-            from grade in IO.lift(file.LensFrame.Map(frame => plan.Grade(frame.Entry)).IfNone(() => plan.Stack))
+            from grade in IO.lift(plan.Grade(file))
             from pixels in OutputExport.Coordinates(camera, grade, extent, file.Region)
             select pixels, size, s_coordinates)), file.DisplayName, s_coordinates);
 
