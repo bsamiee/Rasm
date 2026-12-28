@@ -388,11 +388,9 @@ auto Catalog::describe() -> std::expected<void, Failure> {
         const std::string_view path{entry.part};
         return std::string{path.substr(path.rfind('.') + 1U)};
     };
-    lists.insert_range(records
-                       | std::views::transform(&Definition::parameters)
-                       | std::views::join
-                       | std::views::filter([](const material_parameter& held) static { return held.kind == material_parameter_kind_entry && held.part != nullptr; })
-                       | std::views::transform(list_of));
+    lists.insert_range(records | std::views::transform(&Definition::parameters) | std::views::join | std::views::filter([](const material_parameter& held) static {
+        return held.kind == material_parameter_kind_entry && held.part != nullptr;
+    }) | std::views::transform(list_of));
     return each(records, link).and_then([&] { return each(records, shape); }).transform([&] {
         const auto kept_text = [&](const glz::generic& row, std::string_view key) { return texts_.emplace_back(text_in(row, key)).c_str(); };
         const auto synonyms = [&](const glz::generic& row) {
