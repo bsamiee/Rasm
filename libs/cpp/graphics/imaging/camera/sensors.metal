@@ -39,7 +39,7 @@ struct Raw_place {
     float2 center;
     float2 side;
 
-    static auto of(const uint2 position, const imaging_sensor_capture& capture, constant shading_kernel_origin (&pixels)[2]) -> Raw_place {
+    static auto of(const uint2 position, const imaging_sensor_capture& capture, constant metal::array<shading_kernel_origin, 2>& pixels) -> Raw_place {
         const float2 side = pixels_of(pixels[1]) / pixels_of(capture.whole);
         return {graphics::shading::sample_position(position + uint2(capture.origin.x, capture.origin.y)) * side - pixels_of(pixels[0]), side};
     }
@@ -124,7 +124,7 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
     metal::texture2d<float, metal::access::read> lamp [[texture(3)]],
     metal::texture2d<float, metal::access::read> columns [[texture(4)]],
     constant imaging_sensor_capture& parameters [[buffer(0)]],
-    constant shading_kernel_origin (&pixels)[2] [[buffer(1)]]) {
+    constant metal::array<shading_kernel_origin, 2>& pixels [[buffer(1)]]) {
     const uint2 position = grid_position();
     const imaging_sensor_capture capture = parameters;
     const Raw_place place = Raw_place::of(position, capture, pixels);
@@ -178,7 +178,7 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
     metal::texture2d<float, metal::access::read> raw [[texture(1)]],
     metal::texture2d<float, metal::access::read> scene [[texture(2)]],
     constant imaging_sensor_capture& parameters [[buffer(0)]],
-    constant shading_kernel_origin (&pixels)[2] [[buffer(1)]]) {
+    constant metal::array<shading_kernel_origin, 2>& pixels [[buffer(1)]]) {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(raw);
     const imaging_sensor_capture capture = parameters;
@@ -242,7 +242,7 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
 [[kernel]] void imaging_sensor_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> developed [[texture(1)]],
     constant imaging_sensor_capture& capture [[buffer(0)]],
-    constant shading_kernel_origin (&pixels)[2] [[buffer(1)]]) {
+    constant metal::array<shading_kernel_origin, 2>& pixels [[buffer(1)]]) {
     const uint2 position = grid_position();
     const float2 scale = pixels_of(capture.whole) / pixels_of(pixels[1]);
     output.write(area_average(developed, (pixels_of(pixels[0]) + graphics::shading::sample_position(position)) * scale - pixels_of(capture.origin), metal::max(scale, 1.0F)), position);
