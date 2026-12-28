@@ -46,13 +46,13 @@ STATED: Final = ("cycles.device", "cycles.samples", "cycles.max_bounces", "cycle
 # --- [BODIES]
 
 
-def laid(surface: Surface, window: Window, /) -> Body:
-    """Lays a window on the object its pictures show, or on a panel that goes on past them unless they show the whole of it."""
+def laid(surface: Surface, window: Window, depth: float, /) -> Body:
+    """Lays a window on the object its pictures show, or on a panel that goes on past them unless they show the whole of it, some meters deep."""
     first, across = window.frames[0], window.across
     if first.form is Form.OBJECT:
-        return solid(across[0], first.thickness or 0.2 * across[0])
-    around = 0.0 if first.shot.whole else max(0.25 * max(across), 4.0 * (first.thickness or 0.0))
-    return sheet(across, across if surface.tiled else surface.covered, around, first.thickness or 0.0)
+        return solid(across[0], depth)
+    around = 0.0 if first.shot.whole else max(0.25 * max(across), 4.0 * depth)
+    return sheet(across, across if surface.tiled else surface.covered, around, depth)
 
 
 def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
@@ -104,7 +104,7 @@ def divided(surface: Surface, body: Body, maps: MaterialMaps, heights: Plane, ca
 
 def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
     """Draws every lit picture of a window. A surface of more texels than fit lies at one a vertex, and each part of a picture lays the full ones it needs over it."""
-    first, scene, body = window.frames[0], staged(NAMESPACE), laid(surface, window)
+    first, scene = window.frames[0], staged(NAMESPACE)
     spent, marks = defaultdict[str, float](float), [perf_counter()]
 
     def passed(step: str, /) -> None:
@@ -114,13 +114,14 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
 
     maps, extent, *heights = surface.fine(((0, CELLS), (0, CELLS))) if surface.tiled or math.prod(surface.shape) <= TEXELS else surface.rough()
     thin = thinned(maps)
-    matter = Inside.of(thin, body.depth)
+    matter = Inside.of(thin, first.thickness or (0.2 * window.across[0] if first.form is Form.OBJECT else None))
     inside = msgspec.structs.replace(matter, dispersion=matter.dispersion * fringed(window, thin, matter))
     passed("forming")
+    body = laid(surface, window, inside.depth)
     unwrap(create_object(NAMESPACE, body.mesh, scene.collection))
     body.marked("back", numpy.zeros(1, numpy.bool), back=True)
     if first.backdrop is not None:
-        ruled(scene, max(window.across), first.backdrop + (first.thickness or 0.0))
+        ruled(scene, max(window.across), first.backdrop + body.depth)
     clean = msgspec.structs.replace(inside, depth=0.0).under(settled(thin))
     back = msgspec.structs.replace(SurfaceFields.from_maps(clean, name="back"), mesh_height=0.0, bumped=False, coat_bumped=False)
     ground, backs, limits = layer(body, "ground", inside.under(maps), extent), {"back": back} if body.depth else {}, [maps.surveyed.limits]

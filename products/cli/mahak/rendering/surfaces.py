@@ -80,8 +80,8 @@ class Inside(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     dispersion: float
 
     @classmethod
-    def of(cls, maps: MaterialMaps, depth: float, /) -> Self:
-        """Reads it from the texels that pass at least half as much light as the clearest."""
+    def of(cls, maps: MaterialMaps, stated: float | None, /) -> Self:
+        """Reads it from the texels that pass at least half as much light as the clearest, as deep as those say where nothing is `stated`, 0 for a body without an end or a thin wall."""
         passed = maps["transmission_color"][..., 3]
         clear = passed >= 0.5 * passed.max()
 
@@ -89,9 +89,10 @@ class Inside(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             extent = numpy.broadcast_shapes(plane.shape[:2], clear.shape)
             return numpy.broadcast_to(plane, (*extent, plane.shape[-1]))[numpy.broadcast_to(clear, extent)]
 
-        _, *lost = crossed(maps)
+        body, *lost = crossed(maps)
         taken, turned = (among(plane * (passed.max() > 0.0)) for plane in lost)
-        forward, spread = (float(numpy.median(among(maps[name]))) for name in ("transmission_scatter_anisotropy", "dispersion"))
+        forward, spread, own = (float(numpy.median(among(maps[name]))) for name in ("transmission_scatter_anisotropy", "dispersion", "thickness"))
+        depth = stated or own * float((body[..., 0] & (passed > 0.0)).any())
         (red, green, blue), (warm, middle, cold) = numpy.quantile(taken, 0.5 * (depth == 0.0), axis=0).tolist(), numpy.median(turned, 0).tolist()
         return cls(depth=depth, absorbed=(red, green, blue), scattered=(warm, middle, cold), anisotropy=forward, dispersion=spread)
 
