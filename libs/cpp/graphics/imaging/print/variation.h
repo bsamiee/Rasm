@@ -6,6 +6,7 @@
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
@@ -66,10 +67,13 @@ static inline auto roughened(const float2 point, const float size, const float t
 
 static inline auto tide_mark(const float distance, const float width) -> float { return metal::exp(-metal::abs(distance) / width); }
 
+static inline auto share_below(const float share, const Dual<2> level) -> float {
+    return share <= 0.0F ? 0.0F : share >= 1.0F ? 1.0F : normal_survival((level.value - normal_quantile(share)) * metal::rsqrt(metal::max(level.variance, FLT_EPSILON)));
+}
+
 static inline auto share_below(const float share, const float level, const float grains_per_texel) -> float {
     const float seen = frequency_clamp(grains_per_texel);
-    const float width = metal::sqrt(1.0F - seen * seen + grains_per_texel * grains_per_texel);
-    return share <= 0.0F ? 0.0F : share >= 1.0F ? 1.0F : normal_survival((level * seen - normal_quantile(share)) / metal::max(width, FLT_EPSILON));
+    return share_below(share, Dual<2>(level * seen, float2(0.0F), metal::float2x2(0.0F), 1.0F - seen * seen + grains_per_texel * grains_per_texel));
 }
 
 // --- [MARKS]

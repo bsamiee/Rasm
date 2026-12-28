@@ -47,7 +47,7 @@ private let screenPage: vector_page = {
     let pixel: Float = 0.0254 / 96
     var page = vector_page()
     (page.across, page.down, page.unit) = (packed_float3(x: pixel, y: 0, z: 0), packed_float3(x: 0, y: pixel, z: 0), pixel)
-    (page.tooth, page.felt, page.detail, page.roughness) = (6e-5, SIMD2(1.6e-3, 1.6e-3), 5, 0.6)
+    (page.tooth.height, page.tooth.size, page.tooth.detail, page.tooth.roughness) = (6e-5, SIMD2(1.6e-3, 1.6e-3), 5, 0.6)
     return page
 }()
 
@@ -179,7 +179,7 @@ private func registerStrokes() {
             let surfaces = try sharedSurfaces(resolution, of: .cutout)
             let heights = try pictured ? pageHeights(on: surfaces.device) : nil
             var page = screenPage
-            page.picture = pictured ? SIMD2(repeating: 0.02) : .zero
+            page.tooth.picture = pictured ? SIMD2(repeating: 0.02) : .zero
             let deposit = VectorDeposit(medium: charcoal, page: page, heights: heights?.texture, color: SIMD4(0.16, 0.14, 0.12, 0.92))
             return Workload(into: surfaces.output) { step, graph throws(RenderingError) in
                 try graph.encode((heights?.passes ?? []) + [deposit.drawn(VectorDeposit.Stroke(coverage: surfaces.natural[cycling: step]), into: surfaces.output)])

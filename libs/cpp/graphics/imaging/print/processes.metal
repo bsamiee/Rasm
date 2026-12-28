@@ -495,16 +495,21 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     const float2 point = Sheet_window{center, float2(texture_extent(output)) * texel}.place(position.xy, texel);
     const Sheet_window exposed{center, float2(texture_extent(edges)) * texel};
     const Paper_stock stock = process.stock;
-    const float seen = frequency_clamp(texel / stock.tooth_size);
-    const auto carried = [&] { return tooth.sample(smooth, Sheet_window{center, float2(texture_extent(tooth)) * texel}(point)).r / metal::max(stock.tooth, FLT_MIN); };
-    const float height = metal::is_null_texture(tooth) ? tooth_of(stock, point, texel, seeded(process.paper)).value : seen > 0.0F ? carried() : 0.0F;
+    const auto carried = [&] {
+        const float height = tooth.sample(smooth, Sheet_window{center, float2(texture_extent(tooth)) * texel}(point)).r;
+        const float finer = stock.tooth.height * metal::min(texel / float2(stock.tooth.size).y, 1.0F);
+        return Paper_relief{Dual<2>(height, float2(0.0F), metal::float2x2(0.0F), finer * finer), Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), stock.tooth.height * stock.tooth.height)};
+    };
+    const bool measured = !metal::is_null_texture(tooth) && !stock.tooth.pictured();
+    const Paper_relief relief = measured ? carried() : tooth_of(stock, tooth, point, texel, seeded(process.paper));
+    const Dual<2> level = relief.seen * metal::rsqrt(metal::max(relief.whole.variance, FLT_MIN));
 
     const auto struck = [&](const uint index) {
         const device Print_plate& plate = print_plates(process)[index];
         const device Print_press& press = plate.press;
         const Print_screen screen = plate.screen;
         const uint own = branch(seeded(process.press), index);
-        const float band = texel * metal::length(float2(1.0F, 2.0F * press.raggedness / stock.tooth_size));
+        const float band = texel * metal::length(float2(1.0F, 2.0F * press.raggedness / float2(stock.tooth.size).y));
         const auto edge_at = [&](const float2 at) { return edges.sample(smooth, exposed(at), group)[index % 4U]; };
         const auto smeared = [&] {
             constexpr uint taps = 4U;
@@ -514,7 +519,7 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
         const float streaked = varied(press.streaks, point, texel, branch(own, 2U));
         const float lost = press.wear * metal::max(0.0F, 1.0F + mottled) - press.spread;
         const auto inked = [&](const float edge) {
-            const float inside = edge * texel + lost + press.raggedness * height * seen;
+            const float inside = edge * texel + lost + press.raggedness * level.value;
             return float2(screened_coverage(screen, edge, inside, -lost, texel, band), -inside);
         };
         const auto standing = [&](const float edge) {
@@ -531,8 +536,8 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
         const float deepened = press.depth > 0.0F ? tone_film(press, tone()) : 1.0F;
         const float film = deepened * metal::max(0.0F, 1.0F + squeezed + press.mottle.amount * mottled + press.streaks.amount * streaked);
         const float2 pool = washed(press.wash, point, texel, branch(own, 4U));
-        const float dried = press.dryness > 0.0F ? share_below(press.dryness, M_SQRT1_2_F * (streaked + height), texel / press.streaks.width) : 0.0F;
-        const float reached = mark.x * (1.0F - share_below(press.starvation, height, texel / stock.tooth_size)) * (1.0F - dried);
+        const float dried = press.dryness > 0.0F ? share_below(press.dryness, M_SQRT1_2_F * (streaked + level.value), texel / press.streaks.width) : 0.0F;
+        const float reached = mark.x * (1.0F - share_below(press.starvation, level)) * (1.0F - dried);
         const float thrown = scattered(press.splatter, point, texel, branch(own, 5U)).covered;
         const auto again = [&](const metal::texture2d_array<float, metal::access::read> other) { return inked(other.read(position.xy, group)[index % 4U]).x; };
         const float ghost = press.ghost > 0.0F ? again(ghosts) : 0.0F;

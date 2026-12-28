@@ -121,7 +121,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     const Paper_rows rows{&sheet};
     const Paper_rip rip = rows.rips()[row];
     const float2 grain = bearing(process.stock.grain);
-    const float tooth = process.stock.tooth_size;
+    const float tooth = float2(process.stock.tooth.size).y;
     const uint field = branch(seeded(sheet.seed), 32U + row);
     const Drawn_line line{rows.points() + rip.first, metal::max(rip.count, 1U) - 1U};
     const float2 measure = line.measured();
@@ -269,15 +269,16 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
         return Print_place{near, metal::is_null_texture(scattered) ? near : looked(scattered, group)};
     };
 
+    const bool measured = !metal::is_null_texture(tooth_relief) && !stock.tooth.pictured();
     const auto raised_at = [&](const float2 step) {
         const float2 at = point + step * texel;
         const auto carried = [&](const metal::texture2d<float, metal::access::sample> height) {
             return metal::is_null_texture(height) ? 0.0F : height.sample(smooth, Sheet_window{center, float2(texture_extent(height)) * texel}(at)).r;
         };
-        return float2(carried(tooth_relief), kept * carried(ink_relief));
+        return float2(measured ? carried(tooth_relief) : 0.0F, kept * carried(ink_relief));
     };
     const float pressed = plate_marked(sheet.plate_mark, point).w * rubbed(sheet.rubbing, point, texel, branch(field, 3U)).w;
-    const Dual<2> tooth = metal::is_null_texture(tooth_relief) ? Dual<2>(stock.tooth) * tooth_of(stock, point, texel, seeded(process.paper)) : Dual<2>(0.0F);
+    const Dual<2> tooth = measured ? Dual<2>() : tooth_of(stock, tooth_relief, point, texel, seeded(process.paper)).seen;
     const float2 fine(pressed, 1.0F);
     const float2 across = (raised_at(float2(1.0F, 0.0F)) - raised_at(float2(-1.0F, 0.0F))) / (2.0F * texel);
     const float2 down = (raised_at(float2(0.0F, 1.0F)) - raised_at(float2(0.0F, -1.0F))) / (2.0F * texel);

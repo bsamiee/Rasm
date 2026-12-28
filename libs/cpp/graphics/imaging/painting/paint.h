@@ -2,6 +2,7 @@
 
 #include "graphics/imaging/print/sheet_light.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/paper.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -167,8 +168,8 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint
 } imaging_paint_role;
 
 static_assert(sizeof(imaging_paint_pigment) == sizeof(metal_pigment) + 16U && sizeof(imaging_paint_palette) == 8U * sizeof(imaging_paint_pigment) + 16U && alignof(imaging_paint_palette) == 4U);
-static_assert(
-    sizeof(imaging_paint_sheet) == 24U + sizeof(paper_tooth) && sizeof(imaging_paint_water) == 36U && sizeof(imaging_paint_round) == 20U && sizeof(imaging_paint_wash) == 68U && sizeof(imaging_paint_brush) == 144U);
+static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(paper_tooth) && sizeof(imaging_paint_water) == 36U && sizeof(imaging_paint_round) == 20U && sizeof(imaging_paint_wash) == 68U
+              && sizeof(imaging_paint_brush) == 144U);
 static_assert(sizeof(imaging_paint_step) == 12U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) && alignof(imaging_paint_step) == 4U);
 static_assert(imaging_paint_role_drawings + 2U * imaging_paint_limit_drawings <= 64U);
 

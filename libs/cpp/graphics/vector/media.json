@@ -1,23 +1,5 @@
 {
-    "vector_page": {
-        "copy": {
-            "source": "Tooth and felt of the copy sheet in materials/paper. Heights fall by half a power of the length, as profiles of 70 g/m2 printer paper do in Bertin, The physics of pencil drawing (2026), doi.org/10.21203/rs.3.rs-10448967/v1",
-            "across": [1.0, 0.0, 0.0],
-            "down": [0.0, 1.0, 0.0],
-            "unit": 1.0,
-            "tooth": 3e-6,
-            "felt": [0.0004, 0.0004],
-            "detail": 5.0,
-            "roughness": 0.71
-        },
-        "newsprint": { "base": "copy", "source": "Tooth and felt of the newsprint in materials/paper, whose Parker roughness is 2.6 to 4.5 um", "tooth": 3.6e-6, "felt": [0.0005, 0.0005], "seed": 1 },
-        "bristol": { "base": "copy", "source": "Estimated as a copy sheet pressed smooth", "tooth": 1.2e-6, "felt": [0.0003, 0.0003], "seed": 2 },
-        "laid": { "base": "copy", "source": "Laid lines 8 to 11 per cm and chain lines 25 to 30 mm apart (Heritage Science 11:180). Tooth and mark of the laid sheet in materials/paper, estimated", "tooth": 5.6e-6, "felt": [0.0008, 0.0008], "laid": 0.0011, "chain": 0.027, "mark": 2e-5, "seed": 3 },
-        "cold_press": { "base": "copy", "source": "Tooth and felt of the watercolor sheet in materials/paper, estimated", "tooth": 6e-5, "felt": [0.0016, 0.0016], "roughness": 0.6, "seed": 4 },
-        "hot_press": { "base": "cold_press", "source": "Estimated as that sheet pressed between hot rollers", "tooth": 8e-6, "felt": [0.0008, 0.0008], "seed": 5 },
-        "rough": { "base": "cold_press", "source": "Estimated as that sheet dried on its felt with no press after it", "tooth": 0.00011, "felt": [0.0026, 0.0026], "seed": 6 },
-        "sanded": { "base": "copy", "source": "Median grain of 35 um for P400 grit (FEPA 43-1). Height estimated as a quarter of it", "tooth": 9e-6, "felt": [7e-5, 7e-5], "detail": 2.0, "roughness": 0.5, "seed": 7 }
-    },
+    "vector_page": { "sheet": { "across": [1.0, 0.0, 0.0], "down": [0.0, 1.0, 0.0], "unit": 1.0, "tooth": "copy" } },
     "vector_medium": {
         "pencil_hb": {
             "source": "Covers 6.6 times the load over hardness and area (Bertin, The physics of pencil drawing (2026), doi.org/10.21203/rs.3.rs-10448967/v1) at 250 g on a point worn to 0.3 mm. Film from a wear coefficient of 0.005 there. Hardness 600 MPa. Grain, tilt and hiding estimated",
