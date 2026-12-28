@@ -153,7 +153,7 @@ typedef struct SUBJECT(form) material_indenter {
     material_silhouette outline MEANING("Outline of a right foot, a hoof, a paw or a stamp, seen from above. The page of the face where none is stated");
     material_guide face MEANING("Height of its face above its lowest point in meters, as a seal, a coin, a leaf or the palm of a hand in a picture, on a page of its own with the front up");
     material_tread tread MEANING("Bars and grooves of a sole or a tire");
-    material_tread rim MEANING("Lugs that go round the outline of its bars, their pitch taken along its edge so that they close");
+    material_tread rim MEANING("Lugs that go round its outline, their pitch taken along the edge so that they close. Around a drawn one they are spaced as around the oval that fills its page");
     float rim_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance in from that edge those lugs reach, 0 where the bars of the middle run out to it") USUAL(0.0F, 0.02F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of it, its outline and its face drawn to that length, 0 for a wheel, a roller or a tooth that runs on") USUAL(0.0F, 0.32F);
     float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Breadth of what runs on") USUAL(0.015F, 0.7F);
@@ -303,8 +303,9 @@ inline auto material_silhouette::measured(const float size) const -> Outline_mea
 
 inline auto material_silhouette::around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float size, const float pitch) const -> Station {
     constexpr uint steps = 24U;
+    const float2 page = float2(drawn.extent) * safe_div(0.5F * size, drawn.extent.y);
     const auto farthest = [&](const float2 heading) {
-        return fold(Steps<field_rows_limit>(parts.count), 0.0F, [&](const uint index, const float held) {
+        return fold(Steps<field_rows_limit>(parts.count), parts.count > 0U ? 0.0F : metal::length(page * heading), [&](const uint index, const float held) {
             const material_silhouette_part part = parts.first[index];
             const float2 ends = float2(metal::dot(float2(part.near), heading), metal::dot(float2(part.far), heading)) + 0.5F * part.breadth * float2(1.0F, part.taper);
             return part.breadth > 0.0F ? metal::max(held, size * metal::max(ends.x, ends.y)) : held;
@@ -441,7 +442,7 @@ inline auto material_indenter::pressed(const Impression& before,
             const auto run = outline.around(place, found.edge, length, rim.pitch);
             return with<&material_tread::pitch>(rim, run.pitch)(run.along, rim_width + found.edge);
         };
-        const bool bordered = rim_width * rim.pitch > 0.0F && outline.parts.count > 0U && found.edge.value > -rim_width;
+        const bool bordered = rim_width * rim.pitch > 0.0F && outline.stated() && found.edge.value > -rim_width;
         const Dual<2> relief = (bordered ? lugged() : tread(place[1], place[0])) + (face.field != 0U ? engraved() : Dual<2>());
         const Dual<2> kept = min(section.depth * (1.0F - found.load * (1.0F - domed)) + relief, section.depth);
         const bool walled = rolling() || drawn;
