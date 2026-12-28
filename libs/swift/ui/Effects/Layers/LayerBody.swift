@@ -68,7 +68,7 @@ internal enum LayerFunction: String, EffectFunction {
             ? with { body in
                 body.surface?.material = .opaque(.theme(\.surface), roughness: 1, index: 1)
                 body.surface?.backing = LayerBacking(thickness: surface?.backing.thickness ?? 0)
-                (body.surface?.front, body.surface?.back, body.surface?.content) = (.plain, .plain, .color)
+                (body.surface?.front, body.surface?.back, body.surface?.content) = (.plain, .plain, outline.liesOverPart ? .beneath : .color)
                 body.surface?.lighting = LayerLighting(lamps: [straight], room: LayerRoom(intensity: 0))
             } : self
     }

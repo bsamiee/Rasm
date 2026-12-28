@@ -60,6 +60,19 @@ extension LayerOutline {
         }
     }
 
+    internal var liesOverPart: Bool {
+        switch self {
+        case .bounds, .content, .shape: false
+        case .figures(let figures, _):
+            figures.contains { figure in
+                switch figure {
+                case .region, .drops, .window: true
+                case .rounded: false
+                }
+            }
+        }
+    }
+
     internal func edge(in frame: EffectFrame) -> LayerEdge {
         let isRTL = frame.context.isRTL
         return switch self {
