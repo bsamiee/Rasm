@@ -6,6 +6,13 @@
 #include "lighting.h"
 #include "texel.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Seen_texel {
+    material_texel texel;
+    float2 place;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ROWS]
@@ -41,6 +48,51 @@ static inline auto texel_at(const device material_part& part, const float2 place
     const float4 covariance = row_at(part, place, material_property_slope_covariance / 4U);
     return with<&material_texel::slope_variance, &material_texel::coat_slope_variance, &material_texel::slope_covariance, &material_texel::coat_slope_covariance>(
         texel, texel.slope_variance + base.x, texel.coat_slope_variance + coat.x, covariance.xy + base.yz, covariance.zw + coat.yz);
+}
+
+template <uint... Row>
+[[gnu::always_inline]] static inline auto texel_seen(
+    const device material_part& part, const shading::Tangent_plane plane, const float3 toward, const float2 place, const metal::integer_sequence<uint, Row...> rows) -> Seen_texel {
+    constexpr float smallest_shift = 0.25F;
+    const material_texel top = texel_at(part, place, rows);
+    const float depth = metal::fdim(top.coat_height, top.height);
+    const auto slide = [&] {
+        const float3 normal = plane.geometric_normal();
+        const float3 inside = shading::refracted(toward, plane.tilted(float2(top.coat_slope)), top.surface.coat_ior);
+        return inside * plane.dual_basis(normal) * (-top.surface.coat.a / metal::max(metal::dot(inside, normal), shading::Mirror_lobe::narrowest));
+    };
+    const bool covered = part.varying != 0U && top.surface.coat.a > 0.0F && depth > 0.0F && metal::dot(plane.outward, toward) > 0.0F;
+    const float2 shift = covered ? slide() : float2(0.0F);
+    const auto beneath = [&]() -> Seen_texel {
+        const float height = row_at(part, place + shift * depth, material_property_height / 4U)[material_property_height % 4U];
+        const float2 met = place + shift * metal::fdim(top.coat_height, height);
+        const material_texel body = texel_at(part, met, rows);
+        const auto surface = with<&metal_surface_properties::coat,
+            &metal_surface_properties::coat_roughness,
+            &metal_surface_properties::coat_ior,
+            &metal_surface_properties::coat_anisotropy,
+            &metal_surface_properties::coat_darkening,
+            &metal_surface_properties::coat_thickness,
+            &metal_surface_properties::fuzz,
+            &metal_surface_properties::fuzz_roughness,
+            &metal_surface_properties::opacity>(body.surface,
+            top.surface.coat,
+            top.surface.coat_roughness,
+            top.surface.coat_ior,
+            top.surface.coat_anisotropy,
+            top.surface.coat_darkening,
+            top.surface.coat_thickness,
+            top.surface.fuzz,
+            top.surface.fuzz_roughness,
+            top.surface.opacity);
+        return {
+            with<&material_texel::surface, &material_texel::coat_height, &material_texel::coat_slope, &material_texel::coat_slope_variance, &material_texel::coat_slope_covariance>(
+                body, surface, top.coat_height, top.coat_slope, top.coat_slope_variance, top.coat_slope_covariance),
+            met
+        };
+    };
+    const bool moves = covered && metal::any(metal::abs(shift * depth) * float2(texture_extent(part.rows)) > smallest_shift * float2(part.extent));
+    return moves ? beneath() : Seen_texel{top, place};
 }
 
 // --- [SURFACES]

@@ -198,8 +198,8 @@ auto strand_patch(const device material_part& part, const uint segment, const fl
 }
 
 auto make_shading_point(const device material_part& part, const Patch patch, const float3 toward) -> Shading_point {
-    const auto base = texel_at(part, patch.place, metal::make_integer_sequence<uint, shaded_rows>{});
-    return {lit_surface(base, patch.plane, toward), patch};
+    const Seen_texel seen = texel_seen(part, patch.plane, toward, patch.place, metal::make_integer_sequence<uint, shaded_rows>{});
+    return {lit_surface(seen.texel, patch.plane, toward), with<&Patch::place>(patch, seen.place)};
 }
 
 // --- [SCATTERING]
@@ -648,14 +648,14 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     const float3 point = ray.origin + reach * ray.direction;
     const float2 place = float2(point.x, -point.y) + 0.5F * extent;
     const auto lit = [&] {
-        const material_texel texel = texel_at(part, place, metal::make_integer_sequence<uint, covariance_row>{});
         const Tangent_plane level{.across = {1.0F, 0.0F, 0.0F}, .down = {0.0F, -1.0F, 0.0F}, .outward = {0.0F, 0.0F, 1.0F}};
+        const auto [texel, met] = texel_seen(part, level, -ray.direction, place, metal::make_integer_sequence<uint, covariance_row>{});
         const uint before = view.round * material_look_lamps;
         const Environment room{opens ? view.environment : with<&metal_environment::gain>(view.environment, float3(0.0F))};
         const Surroundings around{room, Lamps<material_look_lamps>{lights + before, metal::subsat(view.light_count, before)}, point};
         const material_texel seen = opens ? texel : with<&material_texel::surface>(texel, with<&metal_surface_properties::emission>(texel.surface, float4(0.0F)));
         return texel.surface.opacity
-               * float4(lit_surface(seen, level, -ray.direction, place, Camera_ray::footprint(view.shot.camera, view.size, reach, ray.direction, level))
+               * float4(lit_surface(seen, level, -ray.direction, met, Camera_ray::footprint(view.shot.camera, view.size, reach, ray.direction, level))
                             .lit(around, -ray.direction, view.shot.exterior_ior, view.shot.white_luminance),
                    float(opens));
     };
