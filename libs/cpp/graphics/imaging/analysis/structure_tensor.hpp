@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #include "structure_tensor.h"
 #ifndef __METAL_VERSION__
 #include <algorithm>
@@ -16,7 +17,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { structure_constant_source };
+CONSTANT uint32_t structure_constant_source = 0U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
