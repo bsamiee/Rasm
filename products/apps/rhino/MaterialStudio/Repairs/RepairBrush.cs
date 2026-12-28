@@ -13,6 +13,7 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Skia;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rhino;
@@ -46,7 +47,6 @@ internal sealed record Repairing : IDomains<Repairing> {
 
 internal static class RepairBrush {
     private sealed record ChosenStroke(MaterialFinish Finish, PaintedStroke Row, Option<RepairEvent> Event, bool IsAlone) {
-        internal Guid Id => Row.Stroke.Id;
         internal double Width => Row.Stroke.Points.Map(static point => point.Width).Max(0d);
     }
 
@@ -111,32 +111,32 @@ internal static class RepairBrush {
     }
 
     private static Fin<StudioState> Deleted(StudioState state)
-        => OnChosen(state, chosen => Settled(state, Changed(state, chosen.Id, static _ => [])));
+        => OnChosen(state, chosen => Settled(state, Changed(state, chosen.Row.Stroke.Id, static _ => [])));
 
     private static Fin<StudioState> Redated(StudioState state, double year)
         => OnChosen(state, chosen => from laying in chosen.Event.ToFin(Fault.Of(RhinoReason.Missing, chosen.Row.Field))
                                      from next in chosen.IsAlone ? laying.At(chosen.Finish.Design, year).Map(design => (Design: design, laying.Strokes))
                                          : laying.Again(chosen.Finish.Design, year)
                                      from designed in StudioState.Designed.Written(state, next.Design)
-                                     select Changed(designed, chosen.Id, held => Seq(held with { Field = next.Strokes })));
+                                     select Changed(designed, chosen.Row.Stroke.Id, held => Seq(held with { Field = next.Strokes })));
 
     private static Fin<StudioState> Widened(StudioState state, double width)
-        => OnChosen(state, chosen => Changed(state, chosen.Id, held => Seq(held with {
+        => OnChosen(state, chosen => Changed(state, chosen.Row.Stroke.Id, held => Seq(held with {
             Stroke = held.Stroke.Widened(Quantities.As(UnitsNet.Length.FromMeters(width), state.Units.Length) / chosen.Width),
         })));
 
     private static Fin<StudioState> Moved(StudioState state, FaceHit start, FaceHit end)
         => OnChosen(state, chosen => chosen.Row.Stroke.Transformed(Transform.PlaneToPlane(Upright(start.Frame), Upright(end.Frame))).Map(moved => start.Piece.Path == end.Piece.Path
-            ? Changed(state, chosen.Id, held => Seq(held with { Stroke = moved }))
-            : Added(Changed(state, chosen.Id, static _ => []), [end.Piece], chosen.Row with { Stroke = moved })));
+            ? Changed(state, chosen.Row.Stroke.Id, held => Seq(held with { Stroke = moved }))
+            : Added(Changed(state, chosen.Row.Stroke.Id, static _ => []), [end.Piece], chosen.Row with { Stroke = moved })));
 
     private static Fin<StudioState> Joined(StudioState state)
         => OnChosen(state, chosen => {
-            Seq<(PlacedObject Placed, PaintedStroke Row)> alike = Painted(state).Filter(row => row.Row.Field == chosen.Row.Field).Strict();
-            return toSeq(alike.Filter(row => row.Row.Stroke.Id != chosen.Id)
+            Seq<(PlacedObject Placed, PaintedStroke Row)> alike = Painted(state).Filter(row => string.Equals(row.Row.Field, chosen.Row.Field, StringComparison.Ordinal)).Strict();
+            return toSeq(alike.Filter(row => row.Row.Stroke.Id != chosen.Row.Stroke.Id)
                     .OrderBy(row => chosen.Row.Stroke.Points.Map(point => row.Row.Stroke.Nearest(point.At).Past).Min(double.PositiveInfinity))).Head.ToFin(Fault.Of(RhinoReason.Missing, chosen.Row.Field))
-                .Map(other => Added(Changed(Changed(state, chosen.Id, static _ => []), other.Row.Stroke.Id, static _ => []),
-                    alike.Filter(row => row.Row.Stroke.Id == chosen.Id || row.Row.Stroke.Id == other.Row.Stroke.Id).Map(static row => row.Placed).Strict(),
+                .Map(other => Added(Changed(Changed(state, chosen.Row.Stroke.Id, static _ => []), other.Row.Stroke.Id, static _ => []),
+                    alike.Filter(row => row.Row.Stroke.Id == chosen.Row.Stroke.Id || row.Row.Stroke.Id == other.Row.Stroke.Id).Map(static row => row.Placed).Strict(),
                     chosen.Row with { Stroke = chosen.Row.Stroke.Joined(other.Row.Stroke) }));
         });
 
