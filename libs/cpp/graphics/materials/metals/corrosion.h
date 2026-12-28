@@ -89,7 +89,7 @@ typedef struct material_streaking {
 typedef struct material_corrosion_system {
     material_corrodibility metal MEANING("How the metal answers the air");
     material_corrosion_product inner MEANING("Dense film that clings to the metal and fills before a crust can stand on it");
-    material_corrosion_product outer[material_corrosion_products] MEANING("Products of the loose crust, which take over from one another with age, wetting, sulfur and salt");
+    material_corrosion_product outer MEANING("Products of the loose crust, which take over from one another with age, wetting, sulfur and salt")[material_corrosion_products];
     material_fronts attack MEANING("Where the metal starts to corrode and how that spreads, its age ruling every form below");
     material_crust crust MEANING("Texture of the crust");
     material_pitting pitting MEANING("Attack that goes inward");
@@ -116,9 +116,12 @@ typedef struct ROLE(wear, 0.3F) material_corrosion {
 #endif
 } material_corrosion;
 
-static_assert(sizeof(material_climate) == 20U && sizeof(material_corrodibility) == 64U && sizeof(material_corrosion_product) == 144U);
-static_assert(sizeof(material_scaling) == 408U && sizeof(material_streaking) == 360U);
-static_assert(sizeof(material_corrosion_system) == 1984U && sizeof(material_corrosion) == 2016U);
+static_assert(sizeof(material_climate) == 20U && sizeof(material_corrodibility) == 64U && sizeof(material_corrosion_product) == 144U && sizeof(material_pitting) == 48U);
+static_assert(sizeof(material_scaling) == sizeof(material_detachment) + 16U && sizeof(material_streaking) == sizeof(material_fronts) + sizeof(material_run) + 20U);
+static_assert(sizeof(material_corrosion_system)
+              == sizeof(material_corrodibility) + (1U + material_corrosion_products) * sizeof(material_corrosion_product) + sizeof(material_fronts) + sizeof(material_crust) + sizeof(material_pitting)
+                     + sizeof(material_scaling) + sizeof(material_streaking) + 12U);
+static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + sizeof(material_climate) + 12U);
 
 #ifdef __METAL_VERSION__
 
