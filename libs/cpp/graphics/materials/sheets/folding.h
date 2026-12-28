@@ -3,6 +3,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/materials/aggregates/marks.h"
+#include "graphics/materials/breakage/detachment.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
@@ -122,6 +123,8 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the caliper torn away, 1 through the sheet and less where the face alone came off");
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the lip curls up") USUAL(0.0F, 0.001F);
     float curl PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance over which it does") USUAL(0.002F, 0.02F);
+    material_sheet_curl roll MEANING("Free fibers carrying the torn strip back over its face");
+    float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Years since the sheet tore");
     material_strands fibers MEANING("Fibers left standing past the edge, none at a density of 0");
     float fringe PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance they reach past it") USUAL(0.0002F, 0.003F);
     material_broken_face face MEANING("Body the tear bares");
@@ -330,10 +333,17 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
         const auto surface = with<&shading_surface_properties::opacity, &shading_surface_properties::thickness>(
             divides ? thinned() : sheet, sheet.opacity * (depth < 1.0F ? 1.0F : kept.value + past), sheet.thickness * left.value);
         const Dual<2> lip = lift > 0.0F ? exp(-max(distance, 0.0F) / curl) * kept * lift : Dual<2>();
-        return broken
-            .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::bed, &Surface_state::wear>(
-                surface, depth < 1.0F ? held.edge : max(held.edge, -distance), held.bed + hole.rise, metal::max(broken.wear, bared.value * depth))
-            .raised((left - 1.0F) * held.surface.thickness + lip + hole.rise);
+        const Surface_state ragged = broken
+                                         .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::bed, &Surface_state::wear>(
+                                             surface, depth < 1.0F ? held.edge : max(held.edge, -distance), held.bed + hole.rise, metal::max(broken.wear, bared.value * depth))
+                                         .raised((left - 1.0F) * held.surface.thickness + lip + hole.rise);
+        const auto returned = [&]() __attribute__((always_inline)) {
+            const float thickness = held.surface.thickness * depth;
+            const Sheet_roll strip = roll.turned(at, distance, thickness, years);
+            const auto reverse = face(held, 1.0F, 1.0F, branch(seed, 4U)).surface;
+            return strip.over(ragged, reverse, thickness, kept);
+        };
+        return roll.active() ? returned() : ragged;
     };
     return metal::isfinite(nearest.value) ? torn() : held;
 }

@@ -2,6 +2,7 @@
 
 #include "chipping.h"
 #include "data/parameters/vectors.h"
+#include "detachment.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/layering.h"
@@ -1719,6 +1720,76 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     return finished(held, found, fractures<true>(*this, Fracture_ground::on(found, found.unit, held.surroundings.worn.value)), 1.0F, taken);
 }
 
+struct Dried_layer {
+    material_fractures set MEANING("Its cracks, brought to its thickness"){};
+    Fractured crack;
+    Filled seam MEANING("What lies in that crack and what broke off its lips, its curl left out");
+    Surface_pieces plates MEANING("Pieces its cracks left");
+    Dual<2> shrunk MEANING("Share of its loss it has reached");
+    Dual<2> worn MEANING("Meters later events take below its top");
+    bool cracked;
+
+    MEANING("A coat of that mean thickness once it dried over its ground, and how much thicker it lies here") [[gnu::always_inline]] static auto of(
+        const material_shrinkage cracks, const Surface_state& ground, const Surface_location place, const float thickness, const Dual<2> taken, const Dual<2> thicker = 1.0F) -> Dried_layer {
+        return by_reference([&]() __attribute__((always_inline)) -> Dried_layer {
+            const Dual<2> reached = cracks.active(thickness) ? cracks.reached(ground) : Dual<2>();
+            const Dual<2> opening = reached * thicker;
+            const float reach = cracks.depth > 0.0F ? metal::min(cracks.depth, thickness) : thickness;
+            const auto parted = [&]() __attribute__((always_inline)) -> Dried_layer {
+                const material_fractures drawn = cracks.cracks(thickness);
+                const auto scaled = with<&material_fractures::network>(drawn, with<&material_fracture_network::depth>(drawn.network, reach));
+                const auto flat = with<&material_fractures::motion>(scaled, with<&material_fracture_motion::curl>(scaled.motion, 0.0F));
+                const auto met = with<&Fracture_ground::worn, &Fracture_ground::sparser>(Fracture_ground(ground, place), taken.value, log(thicker) * (cracks.growth / M_LN2_F));
+                const Fractured found = cracks.split(scaled, met, opening);
+                const bool open = metal::isfinite(found.edge.value) || found.unseen.value > 0.0F;
+                return {
+                    scaled,
+                    found,
+                    open ? filled(flat, found, reached) : Filled{.kept = 1.0F, .light = 1.0F},
+                    open ? parted_by(scaled, ground.pieces, found, reach) : ground.pieces,
+                    reached,
+                    taken,
+                    open
+                };
+            };
+            return opening.value > 0.0F
+                       ? parted()
+                       : Dried_layer{.crack = {.edge = INFINITY, .stock = place}, .seam = {.kept = 1.0F, .light = 1.0F}, .plates = ground.pieces, .shrunk = 0.0F, .worn = taken, .cracked = false};
+        });
+    }
+
+    MEANING("What is left of it where it stands that high and holds that well, a loss of another layer joined to its own") [[gnu::always_inline]] auto left(const material_detachment loss,
+        const material_blisters blisters,
+        const Surface_state ground,
+        const Dual<2> height,
+        const Layer_hold hold,
+        const Layer_loss torn,
+        const Dual<2> rim,
+        const uint seed) const -> Layer_remains {
+        const auto failed = [&]() __attribute__((always_inline)) { return loss.lost(ground.with<&Surface_state::stock, &Surface_state::pieces>(crack.stock, plates), hold); };
+        const Layer_loss own = (loss.active() ? failed() : Layer_loss{}).joined(blisters(ground, crack.stock, seed));
+        const Layer_loss gone = own.joined(torn);
+        const Dual<2> crazed = loss.crazed(gone);
+        return {own, gone, crazed, loss.profile(gone, height, rim) - worn - seam.taken * crazed};
+    }
+
+    MEANING("Meters it stands off its ground beside a broken edge and a crack, but where that share of it rolled back") auto lifted(
+        const thread Layer_remains& remains, const Dual<2> rolled = 0.0F) const -> Dual<2> {
+        return remains.gone.lift + max(crack.curled(set.motion, remains.gone.beside(set.motion.curl_reach) * (1.0F - rolled)), crack.lift(set.motion, remains.crazed * shrunk));
+    }
+
+    MEANING("What of the seam shows where that share of the layer stands, its depth already taken off the height") [[gnu::always_inline]] auto shown(const Dual<2> present) const -> Filled {
+        return with<&Filled::share, &Filled::margin, &Filled::rise, &Filled::kept, &Filled::light, &Filled::worn, &Filled::taken>(seam,
+            seam.share * present,
+            seam.margin * present,
+            seam.rise * present,
+            metal::mix(float3(1.0F), seam.kept, present.value),
+            metal::mix(1.0F, seam.light, present.value),
+            seam.worn * present.value,
+            Dual<2>());
+    }
+};
+
 // --- [SHRINKAGE]
 
 [[gnu::always_inline]] inline auto material_shrinkage::cracks(const float layer, const uint piece) const -> material_fractures {
@@ -1761,8 +1832,16 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     });
 }
 
-[[gnu::always_inline]] static inline auto bordered(const thread material_fractures& set, const thread Fractured& found, const Surface_state plates) -> Surface_state {
-    return set.standing() > 0.0F && found.presence.value > 0.5F ? plates.with<&Surface_state::edge>(max(plates.edge, -found.edge)) : plates;
+[[gnu::always_inline]] static inline auto bordered(const thread material_fractures& set, const thread Fractured& found, const Surface_state plates, const Dual<2> dried) -> Surface_state {
+    const Surface_state cut = set.standing() > 0.0F && found.presence.value > 0.5F ? plates.with<&Surface_state::edge>(max(plates.edge, -found.edge)) : plates;
+    const auto turned = [&]() __attribute__((always_inline)) {
+        const material_fracture_motion motion = set.motion;
+        const Dual<2> radius = found.bend * (0.5F * motion.curl_reach * motion.curl_reach / motion.curl);
+        const Sheet_roll strip = Sheet_roll::arc(found.edge, max(radius, 0.5F * set.network.depth), motion.curl_reach * sqrt(dried));
+        const auto reverse = set.filling.body.stated() ? set.filling.body.surface(plates.surface) : plates.surface;
+        return strip.over(cut.raised(-found.lift(motion, dried)), reverse, set.network.depth, shape_coverage(-found.edge) * found.presence);
+    };
+    return set.motion.curl > 0.0F && found.presence.value > 0.0F && metal::isfinite(found.edge.value) ? turned() : cut;
 }
 
 [[gnu::always_inline]] inline auto material_shrinkage::broken(const Surface_state& held, const Dual<2>& pressed) const -> Surface_state {
@@ -1773,7 +1852,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         const auto plated = [&]() __attribute__((always_inline)) {
             const material_fractures set = cracks(layer);
             const Fractured crack = split(set, held, brittle);
-            return bordered(set, crack, set.sealed(set.parted(held, crack), held, filled(set, crack, brittle)));
+            return bordered(set, crack, set.sealed(set.parted(held, crack), held, filled(set, crack, brittle)), brittle);
         };
         return brittle.value > 0.0F && active(layer) ? plated() : held;
     });
@@ -1794,7 +1873,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     const auto plated = [&]() __attribute__((always_inline)) {
         const material_fractures set = cracks(depth);
         const Fractured crack = split(set, Fracture_ground::on(found, {.own = found.unit.own}, held.surroundings.worn.value), share);
-        return bordered(set, crack, set.finished(held, found, crack, share, taken));
+        return bordered(set, crack, set.finished(held, found, crack, share, taken), share);
     };
     return share.value > 0.0F && active(depth) ? plated() : held;
 }

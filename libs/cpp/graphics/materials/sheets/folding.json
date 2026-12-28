@@ -209,7 +209,7 @@
             "seed": 1,
             "hurst": 0.78
         },
-        "torn_along_grain": { "source": "The same sheet torn with its fibers, which hold it straight. An estimate", "base": "torn_copy", "grain": 0.0, "fingering": 6.0, "bevel": 0.0006, "fringe": 0.0003, "seed": 2 },
+        "torn_along_grain": { "source": "The same sheet torn with its fibers, which hold it straight. An estimate", "base": "torn_copy", "grain": 0.0, "fingering": 6.0, "bevel": 0.0006, "fringe": 0.0003, "roll": { "radius": 5, "length": 20, "direction": 1.5708, "bias": 0.51 }, "seed": 2 },
         "deckle_torn": { "source": "Wet-torn rag paper with a long feathered edge. An estimate", "base": "torn_copy", "fingering": 1.2, "stray": 0.0016, "reach": 0.03, "bevel": 0.0045, "pull": 1.0, "fringe": 0.0028, "fibers": { "base": "torn_fibers", "length": 0.004, "density": 1.4 }, "seed": 3 },
         "label_torn_off": {
             "source": "Estimated",
