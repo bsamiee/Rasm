@@ -71,7 +71,7 @@ PRESET simulation_particle_look simulation_particle_look_ember = {
 typedef struct SUBJECT(light) simulation_particle_drawing {
     const field_node* _Nullable fields MEANING("Fields the looks follow, as in the design");
     size_t field_count;
-    const field_node* looks MEANING("A simulation_particle_look for each source, the last for all that follow");
+    const field_node* looks RECORD(simulation_particle_look) MEANING("One for each source, the last for all that follow");
     size_t look_count;
     uint32_t capacity MEANING("Most particles alive at once, as the system was made with");
     simulation_particle_sight sight;

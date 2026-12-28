@@ -29,7 +29,7 @@
     APPLY(scatter) \
     APPLY(ornament)
 
-#define FIELD_KIND(name) field_kind_##name,
+#define FIELD_KIND(name) field_kind_##name RECORD(field_##name),
 #define FIELD_TYPE_AFTER(name) , field_##name
 
 // --- [TYPES] ---------------------------------------------------------------------------
