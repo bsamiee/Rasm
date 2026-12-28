@@ -22,7 +22,7 @@
                 },
                 "tufts": { "pitch": [0.00735, 0.0075], "scatter": 0.29, "height_spread": 0.09, "bow": 0.095, "splay": 0.2, "compression": 0.5 },
                 "nap": { "length": 0.0069, "lean": 0.09, "disorder": 0.31, "strokes": 0.14, "clump": 0.0075, "cover": 0.99 },
-                "hairs": { "strands": { "width": 0.000125, "length": 0.0036, "density": 0.105 }, "color": [0.14, 0.11, 0.07], "paling": 0.26 },
+                "hairs": { "strands": { "width": 0.000125, "length": 0.0036, "density": 0.105 }, "color": { "sections": [{ "color": [0.14, 0.11, 0.07] }] }, "paling": 0.26 },
                 "backing": [0.016, 0.013, 0.009],
                 "heather": [0.116, 0.092, 0.02],
                 "heather_share": 0.4,

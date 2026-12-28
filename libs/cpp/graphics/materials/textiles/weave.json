@@ -73,7 +73,7 @@
                 "squeeze": 0.1
             },
             "ground": { "crossings": [48615], "ends": 4, "picks": 4 },
-            "hairs": { "base": "cotton", "strands": { "length": 0.001, "width": 1.4e-5, "depth": 7e-6, "density": 0.006 }, "color": [0.3, 0.32, 0.36], "paling": 0.12, "lift": 0.0001, "fuzz": 0.05, "lie": 0.6 },
+            "hairs": { "base": "cotton", "strands": { "length": 0.001, "width": 1.4e-5, "depth": 7e-6, "density": 0.006 }, "color": { "sections": [{ "color": [0.3, 0.32, 0.36] }] }, "paling": 0.12, "lift": 0.0001, "fuzz": 0.05, "lie": 0.6 },
             "rise": 0.04,
             "distortion": 0.0001,
             "distortion_reach": 0.02,
@@ -230,7 +230,7 @@
             "source": "Furnishing brocade with a figured silk warp, brushed indigo cotton filling and a flax lining",
             "warp": { "yarn": { "color": [0.06, 0.058, 0.095], "diameter": 0.0002 }, "figure_sett": { "dyes": [2, 1, 3], "counts": [2, 5, 1], "runs": 3, "mirrored": 1 }, "pitch": 0.00036, "compression": 0.45, "bloom": 0.25 },
             "weft": { "yarn": "indigo_slub", "pitch": 0.00086, "squeeze": 0.12 },
-            "hairs": { "base": "brushed_cotton", "color": [0.29, 0.34, 0.4] },
+            "hairs": { "base": "brushed_cotton", "color": { "sections": [{ "color": [0.29, 0.34, 0.4] }] } },
             "backing": 1.0,
             "lining": [0.46, 0.39, 0.28],
             "lining_roughness": 0.74,
