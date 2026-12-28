@@ -144,7 +144,10 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
             return with<&material_constituent::ior>(rimed, ior).filling(iced, held.surface.thickness);
         };
         const auto sheeted = [&] { return shading::lit_through(iced, laid_over(shading::layer_light(Pigment::from(float3(color), returning)), shading::sheet_light(held.surface))); };
-        const auto solid = [&] { return phase_mixed(held.surface, with<&metal_surface_properties::ior>(dielectric_surface(float3(color), roughness), ior), stopped); };
+        const auto solid = [&] {
+            const auto ice = with<&metal_surface_properties::ior, &metal_surface_properties::opacity>(dielectric_surface(float3(color), roughness), ior, held.surface.opacity);
+            return phase_mixed(held.surface, ice, stopped);
+        };
         const auto crystal = held.surface.thickness * held.surface.transmission.a > 0.0F ? seen_through() : held.surface.thin_wall > 0.0F ? sheeted() : solid();
         return held.replaced(crystal, front.covered * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent).raised((grown.ridge + grown.hidden) * thin * (height * front.covered));
     };
