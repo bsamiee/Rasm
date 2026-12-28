@@ -3,7 +3,6 @@ public import Materials
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
-internal import Synchronization
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
