@@ -117,7 +117,8 @@ private func interfaceEffects(_ resolution: Resolution) -> KeyValuePairs<String,
         "carried": LayerBody(outline: joined, surface: nil, styles: [.fill(carrying: 64), rim]),
         "pointerLight": InterfaceEffect.PointerLight(pointer: .init(position: center)), "scrim": Scrim(text: .white),
         "spotlight": InterfaceEffect.Spotlight(regions: [region(0.3, 0.4)]), "voiceOrb": InterfaceEffect.VoiceOrb(activity: VoiceOrbActivity(state: .speaking, level: 0.6)),
-        "pixelLoupe": PixelLoupe(center: center, zoom: 8), "liquidLevel": LiquidLevel(level: 0.55), "holdFill": InterfaceEffect.HoldFill(progress: 0.6, press: center)
+        "pixelLoupe": PixelLoupe(lenses: [.init(center: .at(center), zoom: 8), .init(center: .at(.zero), zoom: 3, outline: .region(region(0.5, 0.4)))]),
+        "liquidLevel": LiquidLevel(level: 0.55), "drawnLevel": LiquidLevel(level: 0.55, vessel: .path(Path(ellipseIn: CGRect(origin: .zero, size: extent))), depth: .round, tilt: .degrees(12)), "holdFill": InterfaceEffect.HoldFill(progress: 0.6, press: center)
     ]
 }
 
