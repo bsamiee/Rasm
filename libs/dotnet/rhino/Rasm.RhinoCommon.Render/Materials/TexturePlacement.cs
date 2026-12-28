@@ -73,7 +73,7 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     [Description("Changes when a material would lie elsewhere. It holds what the model stores, to 9 digits, so every machine that opens the model has the same number")]
     public IO<UInt128> Digest
         => (from sheet in Sheet
-            select ContentKeys.Of(nameof(TexturePlacement), hash => Seq(Mapping.PrimitiveTransform, Mapping.UvwTransform, Moved).Bind(static motion => toSeq(motion.ToDoubleArray(rowDominant: true)))
+            select ContentKeys.Of("TexturePlacement", hash => Seq(Mapping.PrimitiveTransform, Mapping.UvwTransform, Moved).Bind(static motion => toSeq(motion.ToDoubleArray(rowDominant: true)))
                 .Fold(hash.Integer((int)Mapping.MappingType).Integer((int)Mapping.Projection).Flag(Mapping.Capped), static (rows, entry) => rows.Number(double.Round(entry, 9, MidpointRounding.ToEven)))
                 .Optional(sheet, static (rows, mesh) => rows.Integer(mesh.DataCRC(0u))))).Bracket().OnMainThread;
 

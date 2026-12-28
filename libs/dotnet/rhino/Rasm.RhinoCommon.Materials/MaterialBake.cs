@@ -71,7 +71,7 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
         .Id(typeof(MaterialBake).Assembly.ManifestModule.ModuleVersionId)
         .Id(typeof(MaterialMaps).Assembly.ManifestModule.ModuleVersionId);
 
-    private static UInt128 Key(UInt128 maps, PixelExtent extent) => ContentKeys.Of(nameof(MaterialBake), hash => hash.Integer(maps).Integer(extent.Width).Integer(extent.Height));
+    private static UInt128 Key(UInt128 maps, PixelExtent extent) => ContentKeys.Of("MaterialBake", hash => hash.Integer(maps).Integer(extent.Width).Integer(extent.Height));
 
     [Description("This bake where it holds the maps asked for in this size, whichever machine and version formed them")]
     internal Option<MaterialBake> Answering(FinishMaps maps, PixelExtent extent)
@@ -116,7 +116,7 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
 
     // --- [STORAGE]
 
-    internal static Fin<string> Store() => Session.SettingsFolder.Map(static root => Path.Join(root.To(), nameof(DesignMaterial)));
+    internal static Fin<string> Store() => Session.SettingsFolder.Map(static root => Path.Join(root.To(), "DesignMaterial"));
 
     [Description("Repeats too large to hold and the faces of walls, each a file under its own number")]
     internal static Fin<MaterialCache> Files => Store().Map(static folder => new MaterialCache(folder) { Share = Some(1d / 8d) });

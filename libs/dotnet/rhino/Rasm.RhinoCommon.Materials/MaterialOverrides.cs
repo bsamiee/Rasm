@@ -27,7 +27,7 @@ namespace Rasm.RhinoCommon.Materials;
 [ValidationError<Fault<RhinoReason>>]
 public sealed partial class MaterialSeed : DomainType<MaterialSeed, uint> {
     [Description("Another draw, the same one each time from the same number")]
-    public MaterialSeed Next => Drawn(ContentKeys.Of(nameof(Next), hash => hash.Integer(_value)));
+    public MaterialSeed Next => Drawn(ContentKeys.Of("Next", hash => hash.Integer(_value)));
 
     public static Fin<MaterialSeed> From(uint value) => TryCreate(value, out MaterialSeed? seed, out Fault<RhinoReason>? fault) ? seed : fault;
 
@@ -36,13 +36,13 @@ public sealed partial class MaterialSeed : DomainType<MaterialSeed, uint> {
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref uint value) => validationError = value > 0u ? null : Fault.Of(RhinoReason.OutOfRange, value);
 
     [Description("Number of an object that states none, from the ids that lead to it")]
-    public static MaterialSeed Of(Seq<Guid> path) => Drawn(ContentKeys.Of(nameof(MaterialSeed), hash => path.Fold(hash, static (held, id) => held.Id(id))));
+    public static MaterialSeed Of(Seq<Guid> path) => Drawn(ContentKeys.Of("MaterialSeed", hash => path.Fold(hash, static (held, id) => held.Id(id))));
 
     [Description("Number a person types. Digits are the number itself, and any other text stands for one")]
     public static MaterialSeed Named(string text)
         => uint.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out uint number) && number > 0u
             ? Create(number)
-            : Drawn(ContentKeys.Of(nameof(MaterialSeed), hash => hash.Text(text)));
+            : Drawn(ContentKeys.Of("MaterialSeed", hash => hash.Text(text)));
 
     private static MaterialSeed Drawn(UInt128 digest) => Create(uint.Max(1u, uint.CreateTruncating(digest)));
 }
@@ -87,7 +87,7 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
     public MaterialSeed Seed => Stated.IfNone(Usual);
 
     [Description("One number for all of it, to tell whether an object needs forming again")]
-    public UInt128 Digest => ContentKeys.Of(nameof(MaterialOverrides), hash => hash.Integer(Seed.To())
+    public UInt128 Digest => ContentKeys.Of("MaterialOverrides", hash => hash.Integer(Seed.To())
         .Rows(Units, static (rows, unit) => Placed(rows, unit.Place).Optional(unit.Drawn, static (draws, drawn) => Placed(draws, drawn.Place).Integer(drawn.Object))
             .Optional(unit.Lot, static (lots, lot) => lots.Integer(lot.Number).Text(Conversions.Unset(lot.Name))))
         .Rows(Lots, static (rows, lot) => rows.Integer(lot.Lot.Number).Text(Conversions.Unset(lot.Lot.Name)).Number(lot.Weight))
