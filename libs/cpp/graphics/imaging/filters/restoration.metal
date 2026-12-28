@@ -98,7 +98,8 @@ auto curvature(const Light light) {
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const auto leads = [&](const uint other, const bool) { return best.z < losses[other] || (best.z == losses[other] && index <= other); };
     const bool chosen = fold(Steps<noise_cells>(), true, leads, [](const bool held) { return held; });
-    each(Steps<1U>(uint(chosen)), [&](const uint) { output.write(float4(best.xy, 0.0F, 1.0F), uint2(0U)); });
+    const Steps<1U + noise_most_sizes> row(chosen ? output.get_width() : 0U);
+    each(row, [&](const uint texel) { output.write(float4(texel == 0U ? best.xy : float2(0.0F), 0.0F, 1.0F), uint2(texel, 0U)); });
 }
 
 [[kernel]] void imaging_noise_stabilized(metal::texture2d<float, metal::access::write> output [[texture(0)]],
