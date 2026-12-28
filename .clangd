@@ -43,7 +43,7 @@ CompileFlags: { Add: -std=c++2d }
 
 ---
 If:
-    PathMatch: [.*\.metal, '.*/([Mm]etal|metal-textures)/.*\.h', 'libs/cpp/graphics/emulation/(dispatch\.hxx|metal_[a-z_]+|.+/.*\.h)', 'products/cli/mahak/rendering/plate\.cpp', 'tests/libs/cpp/graphics/materials/limits/functions\.cpp']
+    PathMatch: [.*\.metal, '.*/([Mm]etal|metal-textures)/.*\.h', 'libs/cpp/graphics/scheduling/processor/host/.+/.+\.h', 'libs/cpp/graphics/emulation/(dispatch\.hxx|metal_[a-z_]+|.+/.*\.h)', 'products/cli/mahak/rendering/plate\.cpp', 'tests/libs/cpp/graphics/materials/limits/functions\.cpp']
     PathExclude: 'tests/libs/cpp/graphics/shading/(math|fields/noise)\.metal'
 Diagnostics: { Suppress: '*' }
 ---

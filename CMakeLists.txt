@@ -120,11 +120,11 @@ endif()
 # --- [EVERY_SYSTEM] ---------------------------------------------------------------------
 
 add_subdirectory(libs/cpp/data/outcomes)
+add_subdirectory(libs/cpp/graphics/emulation)
 add_subdirectory(libs/cpp/data/parameters)
 add_subdirectory(libs/cpp/graphics/shading)
 add_subdirectory(libs/cpp/geometry/meshes)
 add_subdirectory(libs/cpp/graphics/scheduling)
-add_subdirectory(libs/cpp/graphics/emulation)
 add_subdirectory(libs/cpp/graphics/imaging)
 add_subdirectory(libs/cpp/graphics/reconstruction)
 add_subdirectory(libs/cpp/graphics/vector)

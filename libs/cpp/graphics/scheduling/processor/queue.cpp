@@ -1,3 +1,5 @@
+#include "graphics/scheduling/queue.h"
+
 #include <Metal/Metal.h>
 
 #include <algorithm>
@@ -35,7 +37,6 @@
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/pace.hxx"
-#include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/textures.h"

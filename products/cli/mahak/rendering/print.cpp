@@ -24,12 +24,12 @@
 #include "data/parameters/vectors.h"
 #include "graphics/emulation/image.hxx"
 #include "graphics/emulation/kernel.hxx"
-#include "graphics/emulation/plans.hxx"
 #include "graphics/emulation/raster.hxx"
 #include "graphics/emulation/surface.h"
 #include "graphics/imaging/print/proof.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/scheduling/processor/plans.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
@@ -39,7 +39,7 @@ using graphics::emulation::Image;
 using graphics::emulation::Image_scalar;
 using graphics::emulation::Raster;
 using graphics::emulation::Raster_shape;
-using graphics::emulation::Supplied;
+using graphics::scheduling::Supplied;
 
 namespace {
 
@@ -144,12 +144,12 @@ auto printed(const imaging_print_proof& proof, scheduling_request request, Image
         const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
         const auto asked = [&](const scheduling_resource& resource) { return resource.source == scheduling_source_caller && !std::ranges::contains(images.supplied, resource.role, &Supplied::role); };
         std::ranges::for_each(borrowed(plan.resources, plan.resource_count) | std::views::filter(asked),
-            [&](const scheduling_resource& resource) { images.make(resource.role, graphics::emulation::shape_of(resource)); });
+            [&](const scheduling_resource& resource) { images.make(resource.role, graphics::scheduling::shape_of(resource)); });
         return std::invoke(form, plan, images).transform([&] { return std::move(images); });
     });
 }
 
-auto run(const scheduling_plan& plan, const Images& images) -> std::expected<void, std::string> { return graphics::emulation::run(plan, images.supplied); }
+auto run(const scheduling_plan& plan, const Images& images) -> std::expected<void, std::string> { return graphics::scheduling::run(plan, images.supplied); }
 
 // --- [SHEETS]
 

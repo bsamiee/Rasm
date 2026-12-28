@@ -13,34 +13,34 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "formats.hxx"
+#include "graphics/emulation/formats.hxx"
+#include "graphics/emulation/kernel.hxx"
+#include "graphics/emulation/raster.hxx"
 #include "graphics/scheduling/plan.hxx"
-#include "kernel.hxx"
-#include "raster.hxx"
 
 #pragma clang assume_nonnull begin
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
 
-namespace graphics::emulation {
+namespace graphics::scheduling {
 
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Held {
-    const Image* _Nullable image{};
+    const emulation::Image* _Nullable image{};
     std::span<std::byte> buffer{};
 };
 
 struct View {
-    Image_level level;
-    Image image;
+    emulation::Image_level level;
+    emulation::Image image;
 };
 
 struct Storage {
-    std::deque<Raster> rasters{};
+    std::deque<emulation::Raster> rasters{};
     std::deque<std::vector<std::byte>> buffers{};
     std::vector<Held> held{};
 };
@@ -55,7 +55,7 @@ auto stored(Storage& storage, const scheduling_resource& resource) -> Held {
     return resource.kind == scheduling_resource_kind_buffer ? buffer() : image();
 }
 
-auto view_of(const Image& whole, const scheduling_argument& argument) -> View {
+auto view_of(const emulation::Image& whole, const scheduling_argument& argument) -> View {
     const auto at = argument.level > 0U ? argument.level - 1U : 0U;
     auto level = borrowed(whole.level, whole.levels)[at];
 #pragma clang unsafe_buffer_usage begin
@@ -68,13 +68,13 @@ auto view_of(const Image& whole, const scheduling_argument& argument) -> View {
 // --- [PASSES]
 
 struct Pass_storage {
-    Bindings bindings{};
+    emulation::Bindings bindings{};
     std::deque<View> views{};
     std::deque<std::vector<std::byte>> records{};
 
     auto bind(const scheduling_argument& argument, std::span<const Held> held) -> void {
         const auto resource = argument.resource > 0U ? held[argument.resource - 1U] : Held{};
-        const auto viewed = [&](const Image& whole) -> const Image& {
+        const auto viewed = [&](const emulation::Image& whole) -> const emulation::Image& {
             auto& view = views.emplace_back(view_of(whole, argument));
             view.image.level = &view.level;
             return view.image;
@@ -110,7 +110,7 @@ struct Pass_storage {
     }
 };
 
-auto refusal_of(const scheduling_pass& pass, std::optional<const Kernel&> kernel) -> std::string {
+auto refusal_of(const scheduling_pass& pass, std::optional<const emulation::Kernel&> kernel) -> std::string {
     return pass.draw != nullptr                              ? std::format("{} draws, which needs a GPU", pass.function)
            : pass.chain != nullptr || pass.linked_count > 0U ? std::format("{} is linked from parts, which needs a Metal compiler", pass.function)
            : !kernel                                         ? std::format("{} is no kernel this library was built with", pass.function)
@@ -118,9 +118,9 @@ auto refusal_of(const scheduling_pass& pass, std::optional<const Kernel&> kernel
 }
 
 auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32_t workers) -> std::expected<void, std::string> {
-    const auto kernel = kernel_named(pass.function);
+    const auto kernel = emulation::kernel_named(pass.function);
     auto refusal = refusal_of(pass, kernel);
-    const auto run_pass = [&](const Kernel& executable) -> std::expected<void, std::string> {
+    const auto run_pass = [&](const emulation::Kernel& executable) -> std::expected<void, std::string> {
         Pass_storage storage{};
         auto& bindings = storage.bindings;
         const auto arguments = borrowed(pass.arguments, pass.argument_count);
@@ -142,8 +142,8 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         const auto grid = pass.counted > 0U ? counted() : std::to_array(pass.grid);
         const bool groups = pass.unit != scheduling_unit_threads;
         std::ranges::transform(grid, bindings.group, bindings.grid.begin(), [groups](std::uint32_t count, std::uint32_t threads) { return groups ? count * threads : count; });
-        return dispatch(executable, bindings, workers) ? std::expected<void, std::string>{}
-                                                       : std::unexpected{std::format("{} ends some threads of a group while the others wait at its threadgroup_barrier", pass.function)};
+        return emulation::dispatch(executable, bindings, workers) ? std::expected<void, std::string>{}
+                                                                  : std::unexpected{std::format("{} ends some threads of a group while the others wait at its threadgroup_barrier", pass.function)};
     };
     return kernel && refusal.empty() ? run_pass(*kernel) : std::unexpected{std::move(refusal)};
 }
@@ -152,8 +152,8 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
 
 // --- [SHAPES]
 
-auto shape_of(const scheduling_resource& resource) -> Raster_shape {
-    const auto [scalar, lanes] = layout_of(resource.format).value_or(Texel_layout{});
+auto shape_of(const scheduling_resource& resource) -> emulation::Raster_shape {
+    const auto [scalar, lanes] = emulation::layout_of(resource.format).value_or(emulation::Texel_layout{});
     return {
         .scalar = scalar,
         .volume = resource.kind == scheduling_resource_kind_volume,

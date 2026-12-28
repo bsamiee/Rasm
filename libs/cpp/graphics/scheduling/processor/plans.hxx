@@ -5,25 +5,25 @@
 #include <span>
 #include <string>
 
+#include "graphics/emulation/image.hxx"
+#include "graphics/emulation/raster.hxx"
 #include "graphics/scheduling/plan.h"
-#include "image.hxx"
-#include "raster.hxx"
 
 #pragma clang assume_nonnull begin
 
-namespace graphics::emulation {
+namespace graphics::scheduling {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Supplied {
     std::uint32_t role{};
-    const Image* _Nullable image{};
+    const emulation::Image* _Nullable image{};
     void* _Nullable buffer{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto shape_of(const scheduling_resource& resource) -> Raster_shape;
+auto shape_of(const scheduling_resource& resource) -> emulation::Raster_shape;
 
 auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::uint32_t workers = 0U) -> std::expected<void, std::string>;
 
