@@ -10,7 +10,6 @@ using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
@@ -23,7 +22,6 @@ using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rhino;
-using Rhino.Commands;
 
 namespace MaterialStudio;
 
@@ -125,14 +123,7 @@ internal static class StudioPanel {
 
     internal static HostView.Panel Definition { get; } = Interface.Panel;
 
-    internal static CommandDefinition Command { get; } = new(nameof(MaterialStudio), static run => run.Mode switch {
-        RunMode.Interactive => Toggle(run.Document),
-        RunMode.Scripted => Prompt.Choose("Tool to open", Toggle(run.Document)).Offering(Options).Ask(run.Document),
-    }) { Presentation = Definition.Presentation };
-
-    private static Seq<(string Name, Func<RhinoDoc, IO<Unit>> Chosen)> Options
-        => StudioTools.All.Map(static tool => (tool.Name, Chosen: (Func<RhinoDoc, IO<Unit>>)(doc => Open(doc, tool.Key))))
-            .Add(("Apply", static doc => StudioState.Read(doc).Bind(static state => IO.lift(state.Applied)).Bind(identity)));
+    internal static CommandDefinition Command { get; } = Interface.Editing(Toggle, static (doc, tool) => Open(doc, tool));
 
     // --- [TOOLS]
 

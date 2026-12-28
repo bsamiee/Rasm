@@ -42,7 +42,16 @@ internal static class PromptOptions {
                 => field.Member.Write.Bind(_ => Lowered(field.Member with { Name = field.Name.IfNone(field.Member.Name) }, Owner.State, Owner.Changed, Owner.Targets,
                     value => field.Face(Owner.State, value).Name));
 
-            public override Option<PromptRoute<T>> Read<TItem>(Items<TState, TItem> items) => None;
+            [Description("A list whose items do something once chosen asks for the name of one")]
+            public override Option<PromptRoute<T>> Read<TItem>(Items<TState, TItem> items)
+                => from activate in items.Activated
+                   from resumed in Owner.AfterOperation
+                   from listed in items.Member.Read(Owner.State)
+                   where !listed.IsEmpty
+                   let name = items.Name.IfNone(items.Member.Name)
+                   select Worked<T>(name, (getter, doc, word) => Plain(getter, word, None, hidden: false, () => Prompt.Of(name, new ValueRequest<string>(new Domain<string>.Text(new TextRules()))).Ask(doc)
+                       .Bind(typed => IO.lift(listed.Find(item => string.Equals(items.Face(Owner.State, item).Name, typed.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToFin(Fault.Of(RhinoReason.Missing, typed))))
+                       .Bind(item => activate(Owner.State, item)).Bind(_ => resumed())));
         }
 
         internal Seq<PromptRoute<T>> Rows(Row<TState> row)
