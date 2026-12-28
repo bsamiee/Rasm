@@ -135,17 +135,23 @@ extension MaterialBake {
     func findings() async throws(RenderingError) -> MaterialFindings {
         let measure = try await measure()
         let channels = Dictionary(uniqueKeysWithValues: library.channels.values.map { channel in (channel.property, channel) })
-        var (isMixed, isCovered) = (false, false)
-        try await bands(of: [.base, .conductor, .conductor_weight, .height, .coat_height]) { band in
-            let (bodies, metals, weights) = (band.values[.base] ?? [], band.values[.conductor] ?? [], band.values[.conductor_weight] ?? [])
-            isMixed = isMixed || metals.indices.contains { texel in
-                let metal = metals[texel]
-                let apart = bodies[texel] * bodies[texel].w - metal * weights[texel].x
-                return metal.w > 0 && metal.w < 1 && max(abs(apart.x), abs(apart.y), abs(apart.z)) > 1 / 255
+        var seen: Set<MaterialDelivery.Condition> = []
+        try await bands(of: [.base, .conductor, .conductor_weight, .transmission, .subsurface, .height, .coat_height]) { band in
+            func values(_ property: material_property) -> [SIMD4<Float>] { band.values[property] ?? [] }
+            func isPart(_ value: SIMD4<Float>) -> Bool { value.w > 0 && value.w < 1 }
+            let (bodies, metals, weights) = (values(.base), values(.conductor), values(.conductor_weight))
+            func isMixed(_ texel: Int) -> Bool {
+                let apart = bodies[texel] * bodies[texel].w - metals[texel] * weights[texel].x
+                return isPart(metals[texel]) && max(abs(apart.x), abs(apart.y), abs(apart.z)) > 1 / 255
             }
-            isCovered = isCovered || zip(band.values[.height] ?? [], band.values[.coat_height] ?? []).contains { body, top in body.x != top.x }
+            let tests: [MaterialDelivery.Condition: () -> Bool] = [
+                .mixed: { metals.indices.contains(where: isMixed) }, .partClear: { values(.transmission).contains(where: isPart) },
+                .partScattering: { values(.subsurface).contains(where: isPart) }, .covered: { zip(values(.height), values(.coat_height)).contains { body, top in body.x != top.x } }
+            ]
+            let met = tests.filter { condition, holds in !seen.contains(condition) && holds() }.keys
+            seen.formUnion(met)
         }
-        return MaterialFindings(channels: channels, measure: measure, isMixed: isMixed, isCovered: isCovered)
+        return MaterialFindings(channels: channels, measure: measure, seen: seen)
     }
 
     func bands(

@@ -19,6 +19,8 @@ public struct MaterialDelivery: Sendable {
         case mixed
         case aboveOne = "above_one"
         case tinted
+        case partClear = "part_clear"
+        case partScattering = "part_scattering"
         case thin
         case deep
         case covered
@@ -64,13 +66,13 @@ struct MaterialFindings: Sendable {
         .coat_darkening: (.coat, 3, true), .coat_anisotropy: (.coat, 3, false), .coat_thickness: (.coat, 3, false), .coat_slope: (.coat, 3, false), .coat_slope_variance: (.coat, 3, false),
         .coat_slope_covariance: (.coat, 3, false), .fuzz: (.fuzz, 3, true), .fuzz_roughness: (.fuzz, 3, true), .fuzz_lean: (.fuzz, 3, false),
         .thin_film_thickness: (.thin_film_weight, 0, true), .thin_film_ior: (.thin_film_weight, 0, true), .emission: (.emission, 3, true), .glint_roughness: (.glint_density, 0, false),
+        .coarse_glint_density: (.glint_density, 0, false), .coarse_glint_roughness: (.coarse_glint_density, 0, false), .coarse_glint_share: (.coarse_glint_density, 0, false),
         .fluorescence: (.fluorescence, 3, true), .fluorescence_band: (.fluorescence, 3, true)
     ]
 
     let channels: [material_property: MaterialLibrary.Channel]
     let measure: material_measure
-    let isMixed: Bool
-    let isCovered: Bool
+    let seen: Set<MaterialDelivery.Condition>
 
     var mattering: [material_property] {
         channels.values.filter { channel in channel.isStored && matters(channel) }.map(\.property).sorted { one, other in one.rawValue < other.rawValue }
@@ -97,7 +99,7 @@ struct MaterialFindings: Sendable {
         let property = channel.property
         let isStated = varies(property) || (0..<channel.lanes).contains { lane in constant(property, lane: lane) != channel.unformed[lane] }
         return switch (property, Self.weights[property]) {
-        case (.coat_height, _): isCovered
+        case (.coat_height, _): seen.contains(.covered)
         case (_, let gate?): range(gate.weight, lane: gate.lane).upperBound > 0 && (gate.isAlways || isStated)
         case (_, nil): isStated
         }
@@ -108,11 +110,10 @@ struct MaterialFindings: Sendable {
         case .varies: varies(property)
         case .colorVaries: varies(property, lanes: 3)
         case .even: !varies(property)
-        case .mixed: isMixed
+        case .mixed, .partClear, .partScattering, .covered: seen.contains(condition)
         case .aboveOne: (0..<3).contains { lane in range(property, lane: lane).upperBound > 1 }
         case .tinted: (0..<3).contains { lane in range(property, lane: lane) != 1...1 }
         case .thin: range(.geometry_thin_walled, lane: 0).upperBound > 0
-        case .covered: isCovered
         case .deep: range(property, lane: 0).upperBound == 0 && range(.geometry_thin_walled, lane: 0).lowerBound < 1
         }
     }
