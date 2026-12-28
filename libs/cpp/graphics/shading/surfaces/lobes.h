@@ -421,7 +421,10 @@ struct Microflakes {
 
     auto reflected(const float cosine) const -> float { return rational(reflected_share, float3(cosine, roughness(), 0.0F)); }
 
-    auto reflected(const float3 direction) const -> float { return metal::min(slanted(direction) * reflected(incidence(direction)), 1.0F); }
+    auto reflected(const float3 direction) const -> float {
+        const float more = leaned(direction);
+        return (reflected(incidence(direction)) + more) / (1.0F + more);
+    }
 
     auto reflected() const -> float { return rational(mean_reflected_share, float3(0.0F, roughness(), 0.0F)); }
 
@@ -436,7 +439,7 @@ struct Microflakes {
             const float projected = projected_area(view) * light.z + projected_area(light) * view.z;
             const float depth = projected / (view.z * light.z);
             const float single = 0.25F * distribution(safe_normalize(view + light)) * -expm1(-depth) * (light.z / projected);
-            return metal::fma(M_1_PI_F * light.z / repeated(), repeated(incidence(view)) * repeated(incidence(light)), single);
+            return metal::fma(M_1_PI_F * light.z / repeated(), repeated(view) * repeated(light), single);
         };
         return view.z > 0.0F && light.z > 0.0F ? facing() : 0.0F;
     }
@@ -462,6 +465,10 @@ private:
         {{0.30674F, {0, 2, 0}}, {0.41325F, {0, 2, 1}}, {-0.01832F, {0, 1, 0}}}, {{1.0F, {0, 0, 0}}, {0.59208F, {0, 0, 1}}, {-0.69335F, {0, 1, 0}}, {0.90536F, {0, 3, 0}}, {0.97951F, {0, 3, 1}}}
     };
 
+    // --- [LEAST_SQUARES_FITS]
+
+    static constexpr constant float3 sharpening = float3(0.35F, 0.37F, 0.24F);
+
     auto projected_area(const float3 direction) const -> float { return metal::length(diagonal * direction + float3(metal::dot(lower.xy, direction.yz), lower.z * direction.z, 0.0F)); }
 
     auto upright_area_squared() const -> float { return metal::dot(lower.yz, lower.yz) + diagonal.z * diagonal.z; }
@@ -481,13 +488,17 @@ private:
         return M_1_PI_F / (diagonal.x * diagonal.y * diagonal.z * quadratic * quadratic);
     }
 
-    MEANING("Light a leaning pile sends back over an upright one, less along its lie than against it") auto slanted(const float3 direction) const -> float {
-        constexpr float leaning = 1.2F;
+    MEANING("Light a leaning pile sends back at its first bounce beyond an upright one, over what that leaves for further ones. Below 0 along its lie") auto leaned(const float3 direction) const
+        -> float {
+        const float cosine = incidence(direction);
         const float2 lie(diagonal.x * lower.y, metal::fma(lower.x, lower.y, diagonal.y * lower.z));
-        return metal::exp(leaning * metal::dot(direction.xy, lie) / (1.0F + diagonal.x * diagonal.y * diagonal.z));
+        const float sharpness = metal::dot(sharpening, float3(metal::length(lie), diagonal.x * diagonal.y * diagonal.z, direction.z));
+        return (reflected(cosine) - repeated(cosine)) * expm1(metal::dot(direction.xy, lie) / sharpness);
     }
 
     auto repeated(const float cosine) const -> float { return metal::min(rational(repeated_share, float3(cosine, roughness(), 0.0F)), reflected(cosine)); }
+
+    auto repeated(const float3 direction) const -> float { return repeated(incidence(direction)) / (1.0F + leaned(direction)); }
 
     auto repeated() const -> float { return rational(mean_repeated_share, float3(0.0F, roughness(), 0.0F)); }
 };
