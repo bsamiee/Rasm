@@ -36,7 +36,9 @@ public sealed class TextFieldTests(RasterFixture ui) {
         Snapshot<Login> state = new([new Login(Secret)], static (_, _) => unitIO);
         Search filter = Search.Of(Secret);
         Form<Login> form = new(state, new Group<Login>(field)) { Filter = filter };
-        Table<Login> table = new(new Content<Seq<Login>>.Ready(state.Targets), static _ => Pane, [new Column<Login>(field)]) { Find = filter };
+        CollectionView<Login> table = new(Bound.ReadOnly(Pane, nameof(Login), state.Targets), Item.Of, static _ => Pane) {
+            Arrangement = new Arrangement.Table(), Columns = Seq(new Column<Login>(field)), Find = filter,
+        };
 
         Assert.Empty(Flattened(form, ui.Context).OfType<TextField>());
         Assert.Empty(Assert.Single(Flattened(table, ui.Context).OfType<View.List>()).Keys);
