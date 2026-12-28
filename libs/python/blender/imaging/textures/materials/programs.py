@@ -573,9 +573,8 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """
         native, (rows, columns) = self.library.native, (pixels, pixels) if isinstance(pixels, int) else pixels
         record, methods = native.records.record, native.records.listing.interface.cases["material_method"]
-        shaped = record("material_shape", {"surfaces": ({"program": self},), "form": form})
         prepared = combined(
-            shaped.bind(lambda shape: native.create("material_scene_create", self.name, self.library.native.handle, ctypes.byref(shape), 1, None)),
+            native.create("material_scene_create", self.name, native.handle, shapes=[{"surfaces": ({"program": self},), "form": form}], count=1, cancelled=None),
             record("material_view", {"toward": toward, "distance": distance, "share": share}),
             self.library.create((rows, columns, 4)).bind(lambda texture: record("material_picture", {"radiance": texture}).map(lambda target: (texture, target))),
             record("scheduling_pace", pace, "pace"),
@@ -584,7 +583,8 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         match prepared.outcome:
             case Error(faults):
                 return Error(faults)
-            case Ok((scene, view, (texture, target), paced, way)):
+            case Ok((scene, view, drawn, paced, way)):
+                texture, target = drawn
                 shot = native.read("material_scene_shot_read", scene, view, columns / rows)
                 total, shot.sampling.method = int(shot.sampling.samples) if samples is None else samples, way
                 for start in range(0, total, _SAMPLED):
