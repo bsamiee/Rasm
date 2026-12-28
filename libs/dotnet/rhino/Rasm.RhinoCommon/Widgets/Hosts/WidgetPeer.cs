@@ -35,7 +35,7 @@ internal abstract unsafe class WidgetPeer : IDisposable {
 
     internal abstract IO<rhino_status> On(rhino_display_event raised);
     internal abstract rhino_status Adopted(uint hovered, ulong definition);
-    internal abstract rhino_status Patterned(ulong definition, uint part, uint primitive, uint fill, DisplayPipeline pipeline);
+    internal abstract rhino_status Patterned(ulong definition, uint primitive, uint fill, DisplayPipeline pipeline);
     internal abstract Fin<rhino_status> Pictured(rhino_picture_request asked, DisplayPipeline pipeline, rhino_picture_frame* shown);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -43,8 +43,8 @@ internal abstract unsafe class WidgetPeer : IDisposable {
         peer => raised->kind is rhino_display_event_kind.adopted ? peer.Adopted(raised->held, raised->definition) : Session.Run(peer.On(*raised)));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    protected static rhino_status Paint(void* context, ulong definition, uint part, uint primitive, uint fill, CRhinoDisplayPipeline* pipeline)
-        => Native.Dispatch<WidgetPeer>(context, peer => peer.Patterned(definition, part, primitive, fill, BorrowedPipeline((nint)pipeline)));
+    protected static rhino_status Paint(void* context, ulong definition, uint primitive, uint fill, CRhinoDisplayPipeline* pipeline)
+        => Native.Dispatch<WidgetPeer>(context, peer => peer.Patterned(definition, primitive, fill, BorrowedPipeline((nint)pipeline)));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     protected static rhino_status Picture(void* context, rhino_picture_request* asked, rhino_picture_frame* shown)
@@ -259,9 +259,9 @@ internal sealed unsafe class WidgetPeer<TState>(
         return (notify ? fun(fresh.Notify)() : unit).Return(rhino_status.done);
     }
 
-    internal override rhino_status Patterned(ulong definition, uint part, uint primitive, uint fill, DisplayPipeline pipeline)
+    internal override rhino_status Patterned(ulong definition, uint primitive, uint fill, DisplayPipeline pipeline)
         => !Volatile.Read(ref _closing) && _nativeDefinition == definition
-            && _mount.Value.Shown.Bind(frame => frame.List.Pattern(part, primitive))
+            && _mount.Value.Shown.Bind(frame => frame.List.Pattern(primitive))
                 .Exists(pattern => pipeline.DrawPattern(Seq(pattern.Mesh), pattern.Material, Native.Argb(new rhino_color { argb = fill })).IsSucc)
             ? rhino_status.done : rhino_status.declined;
 
@@ -348,8 +348,7 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private rhino_presence_flags Stated(WidgetState<TState> state)
         => (source.Follows || state.Observed ? rhino_presence_flags.follows : rhino_presence_flags.none)
-            | (state.Transitions.Keyframed ? rhino_presence_flags.keyframed : rhino_presence_flags.none)
-            | rhino_presence_flags.observe;
+            | (state.Transitions.Keyframed ? rhino_presence_flags.keyframed : rhino_presence_flags.none);
 
     // --- [HOSTS]
 
@@ -463,7 +462,7 @@ internal sealed unsafe class WidgetPeer<TState>(
         => IO.lift(Conversions.Known(raised.kind)).Bind(kind => kind switch {
             rhino_display_event_kind.adopted => IO.lift(() => Adopted(raised.held, raised.definition)),
             rhino_display_event_kind.scrub => Shown.Bind(shown => IO.lift(shown.Scrubbed(raised.held, raised.point, source.Theme))).Map(value => {
-                *raised.scrubbed = value;
+                *raised.resolved = value;
                 return rhino_status.done;
             }),
             rhino_display_event_kind.hovered => Shown.Map(shown => Point(raised)
@@ -534,8 +533,8 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private Unit Point(rhino_display_event raised)
         => raised.contact is not null && raised.contact->sampled.viewport is var viewport && viewport != Guid.Empty
-            ? raised.contact->sampled.flags.HasFlag(rhino_display_pointer_flags.device)
-                ? ignore(source.Pointer.Swap(_ => Some((viewport, new Point2d(raised.contact->sampled.device.X, raised.contact->sampled.device.Y)))))
+            ? new Point2d(raised.contact->sampled.device.X, raised.contact->sampled.device.Y) is { IsValid: true } at
+                ? ignore(source.Pointer.Swap(_ => Some((viewport, at))))
                 : raised.kind is rhino_display_event_kind.hovered
                     ? ignore(source.Pointer.Swap(held => held.Exists(point => point.Viewport == viewport) ? None : held)) : unit
             : unit;
@@ -564,31 +563,30 @@ internal sealed unsafe class WidgetPeer<TState>(
                   .Map(values => (row.Slots, Values: values))).As())
               select changes.Iter(change => change.Slots.Iter(slot => raised.resolved[slot.Index] = change.Values[slot.Offset])).Return(rhino_status.done);
 
-    private Fin<(Seq<(Sample Sample, Seq<(int Offset, int Index)> Slots)> Changed, Seq<Sample> Held)> Edited(DisplayList list, rhino_display_event raised)
-        => Fault.Unless(raised.value_count == raised.part_count, RhinoReason.Mismatched, raised.value_count).Map(_ => {
-            Map<uint, int> columns = toMap(Parts(raised).Index().Select(static slot => (slot.Item, slot.Index)));
-            Seq<Sample> held = _captures.Value.Find(Hold(raised)).Map(static capture => capture.Samples).IfNone([]);
-            HashMap<Key, Sample> captured = toHashMap(held.Map(static sample => (sample.Codec.Bound.Key, sample)));
-            Seq<(Sample Sample, Seq<(int Offset, int Index)> Slots)> changed = list.Bounds.Choose(Changed).Strict();
-            HashSet<Key> keys = toHashSet(changed.Map(static row => row.Sample.Codec.Bound.Key));
-            return (changed, changed.Map(static row => row.Sample) + held.Filter(prior => !keys.Contains(prior.Codec.Bound.Key)));
+    private (Seq<(Sample Sample, Seq<(int Offset, int Index)> Slots)> Changed, Seq<Sample> Held) Edited(DisplayList list, rhino_display_event raised) {
+        Map<uint, int> columns = toMap(Parts(raised).Index().Select(static slot => (slot.Item, slot.Index)));
+        Seq<Sample> held = _captures.Value.Find(Hold(raised)).Map(static capture => capture.Samples).IfNone([]);
+        HashMap<Key, Sample> captured = toHashMap(held.Map(static sample => (sample.Codec.Bound.Key, sample)));
+        Seq<(Sample Sample, Seq<(int Offset, int Index)> Slots)> changed = list.Bounds.Choose(Changed).Strict();
+        HashSet<Key> keys = toHashSet(changed.Map(static row => row.Sample.Codec.Bound.Key));
+        return (changed, changed.Map(static row => row.Sample) + held.Filter(prior => !keys.Contains(prior.Codec.Bound.Key)));
 
-            Option<(Sample Sample, Seq<(int Offset, int Index)> Slots)> Changed((uint First, BoundComponents Codec) row) {
-                Seq<(int Offset, int Index)> slots = toSeq(columns.FindRangePairs(row.First, row.First + (uint)row.Codec.Count - 1u))
-                    .Map(slot => ((int)(slot.Key - row.First), slot.Value)).Strict();
-                return slots.IsEmpty ? None : Updated();
+        Option<(Sample Sample, Seq<(int Offset, int Index)> Slots)> Changed((uint First, BoundComponents Codec) row) {
+            Seq<(int Offset, int Index)> slots = toSeq(columns.FindRangePairs(row.First, row.First + (uint)row.Codec.Count - 1u))
+                .Map(slot => ((int)(slot.Key - row.First), slot.Value)).Strict();
+            return slots.IsEmpty ? None : Updated();
 
-                Option<(Sample Sample, Seq<(int Offset, int Index)> Slots)> Updated() {
-                    Option<Sample> prior = captured.Find(row.Codec.Bound.Key);
-                    ReadOnlyMemory<double> before = prior.Map<ReadOnlyMemory<double>>(static sample => sample.Values)
-                        .IfNone(() => list.Values.Slice((int)row.First, row.Codec.Count));
-                    double[] next = [.. Enumerable.Range(0, before.Length).Select(offset =>
-                        columns.Find(row.First + (uint)offset).Match(index => raised.values[index], () => before.Span[offset]))];
-                    return Conversions.Present(prior.IsSome || !before.Span.SequenceEqual(next),
-                        (new Sample(prior.Map(static sample => sample.Codec).IfNone(row.Codec), next), slots));
-                }
+            Option<(Sample Sample, Seq<(int Offset, int Index)> Slots)> Updated() {
+                Option<Sample> prior = captured.Find(row.Codec.Bound.Key);
+                ReadOnlyMemory<double> before = prior.Map<ReadOnlyMemory<double>>(static sample => sample.Values)
+                    .IfNone(() => list.Values.Slice((int)row.First, row.Codec.Count));
+                double[] next = [.. Enumerable.Range(0, before.Length).Select(offset =>
+                    columns.Find(row.First + (uint)offset).Match(index => raised.values[index], () => before.Span[offset]))];
+                return Conversions.Present(prior.IsSome || !before.Span.SequenceEqual(next),
+                    (new Sample(prior.Map(static sample => sample.Codec).IfNone(row.Codec), next), slots));
             }
-        });
+        }
+    }
 
     private IO<rhino_status> Written(ulong hold, Option<Key> target, (Seq<Sample> Changed, Seq<Sample> Held) samples, EditPhase phase, CRhinoObject** replacement)
         => hold is not 0ul && !_captures.Value.ContainsKey(hold) ? IO.pure(rhino_status.declined)

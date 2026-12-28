@@ -116,7 +116,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             pressure = DisplayRows.Indexed(drag.Pressure, programs.First),
             flags = drag.Guide.DragFlags | (drag.Scrub.IsSome ? rhino_drag_flags.scrub : rhino_drag_flags.none)
                 | (drag.GridSnap ? rhino_drag_flags.grid_snap : rhino_drag_flags.none)
-                | (drag.AcrossViewports && drag.Scrub.IsNone ? rhino_drag_flags.portable : rhino_drag_flags.none)
+                | (drag.AcrossViewports ? rhino_drag_flags.portable : rhino_drag_flags.none)
                 | drag.Ruling.Map(static ruling => ruling.Enabled ? rhino_drag_flags.ruler_snap : rhino_drag_flags.free_ruler).IfNone(rhino_drag_flags.none),
         });
 
@@ -299,35 +299,43 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 || model.Layers.Exists(static layer => layer.Mode.Exists(static id => id == Guid.Empty) || layer.Objects.Exists(static id => id == Guid.Empty))
                 => rows.Failing(Fault.Of(RhinoReason.Invalid, model), frame),
             Primitive.Inset.Model { Camera.Fit: var fitted } model => frame with {
-                viewport = model.Viewport.IfNone(Guid.Empty),
-                mode = model.Mode.IfNone(Guid.Empty),
-                objects = _objects.Add(model.Objects.AsSpan()),
-                geometry = _insetGeometry.Add(model.PreviewGeometry, rows.Geometry),
-                camera_axes = model.Camera.Oriented.Map(plane => programs.Lowered(Seq((Point3d)plane.XAxis, (Point3d)plane.YAxis), DisplayPrograms.At)).IfNone(default(rhino_range)),
-                layers = _insetLayers.Add(model.Layers.Filter(static layer => !layer.Objects.IsEmpty || !layer.PreviewGeometry.IsEmpty), layer => new rhino_inset_layer {
-                    objects = _objects.Add(layer.Objects.AsSpan()),
-                    geometry = _insetGeometry.Add(layer.PreviewGeometry, rows.Geometry),
-                    mode = layer.Mode.IfNone(Guid.Empty),
-                    ink = layer.Ink.Map(ink => styles.Colors(ink, environment, floor: 0d, opaque: true).Shown).IfNone(default(rhino_color)),
-                }),
-                section = programs.Lowered(model.Sections.Bind(static plane => Seq(plane.Origin, (Point3d)plane.Normal)), DisplayPrograms.At),
-                edge = Position(fitted.Map(static fit => fit.Edge)),
-                minimum = fitted.Map(fit => programs.Lowered(fit.Minimum)).IfNone(default(rhino_scalar)),
-                image = model.Annotations.Map(image).IfNone(default(rhino_handle)),
-                flags = (model.Annotations.IsSome ? rhino_inset_flags.annotations : default)
-                    | (model.Selection ? rhino_inset_flags.selection : default),
+                source = rhino_inset_source.model,
+                data = new() {
+                    model = new() {
+                        viewport = model.Viewport.IfNone(Guid.Empty),
+                        mode = model.Mode.IfNone(Guid.Empty),
+                        objects = _objects.Add(model.Objects.AsSpan()),
+                        geometry = _insetGeometry.Add(model.PreviewGeometry, rows.Geometry),
+                        camera_axes = model.Camera.Oriented.Map(plane => programs.Lowered(Seq((Point3d)plane.XAxis, (Point3d)plane.YAxis), DisplayPrograms.At)).IfNone(default(rhino_range)),
+                        layers = _insetLayers.Add(model.Layers.Filter(static layer => !layer.Objects.IsEmpty || !layer.PreviewGeometry.IsEmpty), layer => new rhino_inset_layer {
+                            objects = _objects.Add(layer.Objects.AsSpan()),
+                            geometry = _insetGeometry.Add(layer.PreviewGeometry, rows.Geometry),
+                            mode = layer.Mode.IfNone(Guid.Empty),
+                            ink = layer.Ink.Map(ink => styles.Colors(ink, environment, floor: 0d, opaque: true).Shown).IfNone(default(rhino_color)),
+                        }),
+                        section = programs.Lowered(model.Sections.Bind(static plane => Seq(plane.Origin, (Point3d)plane.Normal)), DisplayPrograms.At),
+                        edge = Position(fitted.Map(static fit => fit.Edge)),
+                        minimum = fitted.Map(fit => programs.Lowered(fit.Minimum)).IfNone(default(rhino_scalar)),
+                        annotations = model.Annotations.Map(image).IfNone(default(rhino_handle)),
+                        selection = model.Selection,
+                    }
+                },
             },
             Primitive.Inset.Pixels pixels => frame with {
-                image = image(pixels.Picture),
-                sample = new Vector2d(pixels.Sample.Vector.X, pixels.Sample.Vector.Y),
+                source = rhino_inset_source.drawing,
+                data = new() { drawing = new() { drawing = image(pixels.Picture), sample = new Vector2d(pixels.Sample.Vector.X, pixels.Sample.Vector.Y) } },
             },
             Primitive.Inset.Texture texture when (nint)texture.Surface.Handle is 0 => rows.Failing(Fault.Of(RhinoReason.Missing, texture), frame),
             Primitive.Inset.Texture texture when texture.Surface.FramebufferOnly || texture.Surface.StorageMode is MTLStorageMode.Memoryless
                 => rows.Failing(Fault.Of(RhinoReason.Unsupported, texture), frame),
             Primitive.Inset.Texture texture => frame with {
-                texture = (void*)(nint)texture.Surface.Handle,
-                sample = new Vector2d(texture.Sample.Vector.X, texture.Sample.Vector.Y),
-                flags = texture.Alpha is SKAlphaType.Premul ? rhino_inset_flags.associated_alpha : default,
+                source = rhino_inset_source.texture,
+                data = new() {
+                    texture = new() {
+                        texture = (void*)(nint)texture.Surface.Handle, sample = new Vector2d(texture.Sample.Vector.X, texture.Sample.Vector.Y),
+                        associated_alpha = texture.Alpha is SKAlphaType.Premul,
+                    }
+                },
             },
         };
     }
@@ -370,12 +378,10 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             minor_reach = minorReach,
             component = DisplayRows.Indexed(ruler.SnapTo, programs.First),
             flags = faces
-                | (grid.IsSome ? rhino_ruler_flags.grid : rhino_ruler_flags.none)
                 | ruler.Side.Flags
                 | (ruler.Cells ? rhino_ruler_flags.cells : rhino_ruler_flags.none)
                 | (ruler.Labeled ? rhino_ruler_flags.labels : rhino_ruler_flags.none)
                 | (ruler.AlignedLabels ? rhino_ruler_flags.aligned_labels : rhino_ruler_flags.none)
-                | (ruler.SnapTo.IsSome ? rhino_ruler_flags.snaps : rhino_ruler_flags.none)
                 | (ruler.Ends ? rhino_ruler_flags.none : rhino_ruler_flags.open),
         };
     }

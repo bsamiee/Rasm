@@ -51,9 +51,7 @@ internal sealed unsafe class DisplayList {
 
     internal Option<WidgetPart> Part(uint part) => part < _laid.Count ? Some(_laid[(int)part].Part) : None;
 
-    internal Option<(Mesh Mesh, GrasshopperDisplayMaterial Material)> Pattern(uint part, uint primitive)
-        => part < _parts.Rows.Length && _parts.Rows[(int)part].primitives is { first: var first, count: var count }
-            && primitive >= first && primitive - first < count ? _primitives.Pattern(primitive) : None;
+    internal Option<(Mesh Mesh, GrasshopperDisplayMaterial Material)> Pattern(uint primitive) => _primitives.Pattern(primitive);
 
     internal Option<CameraPicture> Picture(uint primitive) => _primitives.Picture(primitive);
 
@@ -114,8 +112,7 @@ internal sealed unsafe class DisplayList {
                 | (presence.Visible ? rhino_presence_flags.none : rhino_presence_flags.hidden)
                 | (presence.Enabled ? rhino_presence_flags.none : rhino_presence_flags.disabled)
                 | (presence.Waits ? rhino_presence_flags.waits : rhino_presence_flags.none)
-                | (environment.Dark ? rhino_presence_flags.dark : rhino_presence_flags.none)
-                | (widget.ParticipatesInOutput ? rhino_presence_flags.output : rhino_presence_flags.none),
+                | (environment.Dark ? rhino_presence_flags.dark : rhino_presence_flags.none),
             alternate = alternate,
         };
         _transition = _rows.Settled(PartMotion.Timed(WidgetStyleSheet.ValueTransition, environment.Choices.Contains(DisplayChoice.LessMotion), fades: false));
