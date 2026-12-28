@@ -25,7 +25,7 @@ constexpr constant uint placement_attempts = 8U;
     metal::texture2d<float, metal::access::write> trail [[texture(0)]]) {
     const uint index = grid_index().x;
     const uint2 cells(trail.get_width(), trail.get_height());
-    const float2 extent(cells);
+    const float2 extent = float2(cells);
     const float side = metal::min(extent.x, extent.y);
     const float3 draws = unit_draws(index, step.seed).xyz;
     const auto clustered = [&] {
