@@ -1,26 +1,23 @@
-"""Light of a scene as a picture without a subject, in the form every host saves: setups, the ranges a seed draws them from, those with the light of a photograph, and the stock ones by name."""
+"""Light of a scene as a picture without a subject: setups, the ranges a seed draws them from, and those with the light of a photograph."""
 
 from bisect import bisect
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from functools import partial
-from importlib.resources import files
 from itertools import accumulate
 import math
-from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Final, Literal
+from typing import Annotated, Final, Self
 
 from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
+from rasm.lighting_design.looks import named_looks
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, Rgb
 from rasm.rasters.files.buffers import fitted
-from rasm.records.faults import converted_value, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Finite, NonNegative, Unit
-from rasm.records.files import atomic_write, read_bytes
-from rasm.records.names import label
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -32,7 +29,6 @@ _TRACE: Final = 0.02
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Range = tuple[Finite, Finite]
-type ReferenceFamily = Literal["studio", "sky", "portrait", "cinematic", "environment"]
 
 # --- [SETUPS]
 
@@ -41,6 +37,13 @@ class Gel(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True)
     """Color a lamp takes from the gel before it, in linear Rec.709."""
 
     color: Rgb
+
+    @classmethod
+    def of(cls, light: NDArray[numpy.float64], /) -> tuple[Self, float]:
+        """Returns the gel no brighter than white that lets a light through, white for none, and how bright the lamp behind it is."""
+        most = float(light.max())
+        red, green, blue = map(float, light / most) if most > 0.0 else (1.0, 1.0, 1.0)
+        return cls(color=(red, green, blue)), most
 
 
 class Highlight(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
@@ -250,11 +253,6 @@ def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
     xs, ys = (2.0 * numpy.arange(columns) + 1.0) / columns - 1.0, 1.0 - (2.0 * numpy.arange(rows) + 1.0) / rows
     down, across = (numpy.exp(-_SHARPNESS[:, None, None] * numpy.square(places[:, None] - places)) for places in (ys, xs))
 
-    def colored(share: NDArray[numpy.float64]) -> tuple[Gel, float]:
-        most = float(share.max())
-        red, green, blue = map(float, share / most) if most > 0.0 else (1.0, 1.0, 1.0)
-        return Gel(color=(red, green, blue)), most
-
     def suns(places: NDArray[numpy.float64], shone: NDArray[numpy.float64], count: int) -> tuple[Highlight, ...]:
         if not (count and shone.size):
             return ()
@@ -267,7 +265,7 @@ def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
         spread = float(levels[near] @ numpy.square(places[near] - (x, y)).sum(axis=1)) / total
         sharpness = 1.0 / max(spread, 1.0 / float(_SHARPNESS[-1]))
         glow = numpy.outer(numpy.exp(-sharpness * numpy.square(ys - y)), numpy.exp(-sharpness * numpy.square(xs - x)))
-        gel, intensity = colored(shone[near].sum(axis=0) / float((glow * covered).sum()))
+        gel, intensity = Gel.of(shone[near].sum(axis=0) / float((glow * covered).sum()))
         return (Highlight(center=(x, y), sharpness=sharpness, intensity=intensity, gel=gel), *suns(places[~near], shone[~near], count - 1))
 
     def seen(rising: NDArray[numpy.float64], plane: NDArray[numpy.float64], crossing: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
@@ -307,7 +305,7 @@ def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
         if fit.error - found.error <= least:
             break
         fit = found
-    (tint, even), *lit = map(colored, fit.shares)
+    (tint, even), *lit = map(Gel.of, fit.shares)
     glows = (
         Highlight(center=(float(xs[column]), float(ys[row])), sharpness=float(_SHARPNESS[scale]), intensity=intensity, gel=gel)
         for (scale, row, column), (gel, intensity) in zip(fit.glows, lit, strict=True)
@@ -326,89 +324,13 @@ def _shared(shared: NDArray[numpy.float64], held: NDArray[numpy.float64], /) -> 
     return shares
 
 
-# --- [LOOKS]
-
-
-def named_looks[T](kind: str, made: Callable[[Mapping[str, Any]], T], looks: Mapping[str, Mapping[str, Any]], /) -> dict[str, T]:
-    """Returns the stock looks of a native record by title, each made from what it states in full."""
-    return {look.get("title", label(name)): made(laid(looks, kind, look)) for name, look in looks[kind].items()}
-
-
-def laid(looks: Mapping[str, Mapping[str, Any]], kind: str, stated: Any, under: Any = None, /) -> Any:
-    """Lays a look of a native record over the one it stands on, each part in full. A name alone stands for the look of that name, and the entries of a list change by theirs."""
-    match stated, under:
-        case Mapping(), [*entries]:
-            return [laid(looks, kind, stated.get(entry["name"], {}), entry) for entry in entries if stated.get(entry["name"], entry) is not None]
-        case [*entries], _:
-            return [laid(looks, kind, entry) for entry in entries]
-        case ((str() | Mapping()), _):
-            own = stated if isinstance(stated, Mapping) else {"base": stated}
-            held = laid(looks, kind, looks[kind][str(own["base"])]) if "base" in own else under or {}
-            changes = {key: value for key, value in own.items() if key not in {"base", "family", "source", "synonyms", "title"}}
-            return {**held, **changes, **{key: laid(looks, part, changes[key], held.get(key)) for key, part in _PARTS.items() if key in changes}}
-        case _:
-            return stated
-
-
-# --- [FILES]
-
-
-def read_setup(path: Path, /) -> Outcome[tuple[str, ReferenceLighting]]:
-    """Reads a saved setup with its name, from a file that holds the setup alone and is named for it, or one that holds `Name` beside the setup in `Value`."""
-
-    def named(saved: object) -> Outcome[tuple[str, ReferenceLighting]]:
-        match saved:
-            case {"Name": name, "Value": look}:
-                pass
-            case look:
-                name = path.stem
-        stated = {key: value for key, value in look.items() if key != "name"} if isinstance(look, dict) else look
-        whole = catch(laid, exception=KeyError)(LOOKS, _LIGHTING, stated).map_error(lambda error: Fault.of(Reason.ABSENT, path, member=error.args[0]))
-        return whole.bind(lambda held: converted_value(tuple[str, ReferenceLighting], path, (name, held)))
-
-    return read_bytes(path).bind(lambda data: catch(msgspec.json.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.UNREADABLE, path))).bind(named)
-
-
-def write_setup(path: Path, lighting: ReferenceLighting, /) -> Outcome[Path]:
-    """Writes a setup every host opens, under the name of its file."""
-    return atomic_write(path, msgspec.json.format(msgspec.json.encode(lighting), indent=4))
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-LOOKS: Final = msgspec.json.decode(files().joinpath("reference_lighting.json").read_bytes(), type=dict[str, dict[str, dict[str, Any]]])
-_LIGHTING: Final = "imaging_reference_lighting"
-_PARTS: Final[Mapping[str, str]] = MappingProxyType(
-    {"areas": "imaging_highlight_area", "blinds": "imaging_blinds", "dapples": "imaging_dapples", "highlights": "imaging_highlight", "rim": "imaging_rim"}
-    | {"cards": "imaging_studio_card", "lamps": "imaging_studio_lamp", "rig": "imaging_studio_rig", "sky": "imaging_studio_sky"}
-    | dict.fromkeys(("gel", "gels", "tint", "tints"), "imaging_gel")
-)
-"""Record a part of a look is a look of."""
-_RIM: Final = next(iter(named_looks("imaging_rim", lambda look: msgspec.convert(look, Rim), LOOKS).values()))
+_RIM: Final = next(iter(named_looks("light_rim", lambda look: msgspec.convert(look, Rim)).values()))
 
-GELS: Final[Mapping[str, Gel]] = MappingProxyType(named_looks("imaging_gel", lambda look: msgspec.convert(look, Gel), LOOKS))
-DISTRIBUTIONS: Final[Mapping[str, ReferenceDistribution]] = MappingProxyType(named_looks("imaging_reference_distribution", lambda look: msgspec.convert(look, ReferenceDistribution), LOOKS))
-REFERENCES: Final[Mapping[str, tuple[ReferenceFamily, ReferenceLighting]]] = MappingProxyType({
-    title: (look["family"], lighting)
-    for (title, lighting), look in zip(named_looks(_LIGHTING, lambda look: msgspec.convert(look, ReferenceLighting), LOOKS).items(), LOOKS[_LIGHTING].values(), strict=True)
-})
+GELS: Final[Mapping[str, Gel]] = MappingProxyType(named_looks("light_gel", lambda look: msgspec.convert(look, Gel)))
+DISTRIBUTIONS: Final[Mapping[str, ReferenceDistribution]] = MappingProxyType(named_looks("light_rig_distribution", lambda look: msgspec.convert(look, ReferenceDistribution)))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "DISTRIBUTIONS",
-    "GELS",
-    "REFERENCES",
-    "Blinds",
-    "Dapples",
-    "Gel",
-    "Highlight",
-    "HighlightArea",
-    "HighlightSet",
-    "ReferenceDistribution",
-    "ReferenceLighting",
-    "Rim",
-    "fitted_lighting",
-    "read_setup",
-    "write_setup",
-]
+__all__ = ["DISTRIBUTIONS", "GELS", "Blinds", "Dapples", "Gel", "Highlight", "HighlightArea", "HighlightSet", "ReferenceDistribution", "ReferenceLighting", "Rim", "fitted_lighting"]

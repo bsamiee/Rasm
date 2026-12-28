@@ -1,11 +1,9 @@
 """Skies by the light each puts on level ground: an overcast one, a clear one with its sun, and a photographed one."""
 
-from collections.abc import Mapping
 from functools import reduce
-from importlib.resources import files
 import math
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Final
+from typing import Annotated, ClassVar, Final
 
 from expression import Option, Some
 import msgspec
@@ -13,6 +11,7 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
+from rasm.lighting_design.looks import laid
 from rasm.lighting_design.rigs.emitters import Angle, PLACES, SHARES
 from rasm.rasters.arithmetic import ARRAYS, Elementwise, Namespace
 from rasm.rasters.camera.panoramas import Equirectangular, FisheyeEquidistant, FisheyeEquisolid, MirrorBall
@@ -26,15 +25,23 @@ from rasm.records.structs import ArrayRecord, Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-LIGHT_RIGS: Final = msgspec.json.decode(files().joinpath("light_rigs.json").read_bytes(), type=dict[str, dict[str, Any]])
-CLEAR_HAZE: Final[float] = LIGHT_RIGS["imaging_studio_day"]["outdoor"]["haze"]
-
-_DAYLIGHT: Final[Mapping[str, Any]] = LIGHT_RIGS["imaging_studio_daylight"]["measured"]
-_ROWS: Final = numpy.array([(row["elevation"], row["depth"], *row["sun"], *row["sky"]) for row in _DAYLIGHT["rows"]], dtype=numpy.float64)
-_KNOTS: Final = tuple(map(numpy.unique, _ROWS[:, :2].T))
-_LIGHT: Final = numpy.log(_ROWS[:, 2:]).reshape(*map(len, _KNOTS), 2, 3)
+CLEAR_HAZE: Final = msgspec.convert(laid("light_sky", "clear")["haze"], float)
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class _Daylight(msgspec.Struct, frozen=True, kw_only=True):
+    clear: float
+    thinning: float
+    elevations: tuple[float, ...]
+    depths: tuple[float, ...]
+    sun: tuple[float, ...]
+    sky: tuple[float, ...]
+
+
+_DAYLIGHT: Final = msgspec.convert(laid("light_daylight", "measured"), _Daylight)
+_KNOTS: Final = (numpy.array(_DAYLIGHT.elevations), numpy.array(_DAYLIGHT.depths))
+_LIGHT: Final = numpy.log(numpy.array((_DAYLIGHT.sun, _DAYLIGHT.sky))).reshape(2, len(_DAYLIGHT.elevations), len(_DAYLIGHT.depths), 3)
 
 type Haze = Annotated[float, msgspec.Meta(ge=0.0, le=1.5)]
 type Projection = Equirectangular | MirrorBall | FisheyeEquidistant | FisheyeEquisolid
@@ -45,7 +52,7 @@ class OvercastSky(Case, frozen=True, kw_only=True):
 
     file: ClassVar[None] = None
     sun: ClassVar[None] = None
-    horizon: Positive = LIGHT_RIGS["imaging_studio_sky"]["overcast"]["horizon"]
+    horizon: Positive = msgspec.convert(laid("light_sky", "overcast")["horizon"], float)
     temperature: Positive | None = None
     color: Rgb = (1.0, 1.0, 1.0)
     stops: Finite = 0.0
@@ -73,9 +80,9 @@ class ClearSky(Case, frozen=True, kw_only=True):
     @property
     def light(self) -> NDArray[numpy.float64]:
         """Lux by primary of linear Rec.709, of the sun on a card facing it and of the sky alone on a level one, as rows. The sky fades under the horizon as dusk does, down to a sun at -6 degrees."""
-        depth, sunk = _DAYLIGHT["clear"] + self.haze - _DAYLIGHT["thinning"] * self.altitude, max(-math.degrees(self.sun.elevation), 0.0)
+        depth, sunk = _DAYLIGHT.clear + self.haze - _DAYLIGHT.thinning * self.altitude, max(-math.degrees(self.sun.elevation), 0.0)
         across, down = (numpy.array([numpy.interp(at, knots, hat) for hat in numpy.eye(knots.size)]) for at, knots in zip((self.sun.elevation, depth), _KNOTS, strict=True))
-        return numpy.exp(numpy.einsum("i,j,ijkl->kl", across, down, _LIGHT) - [[0.0], [0.6 * sunk**1.2]])
+        return numpy.asarray(numpy.exp(numpy.einsum("i,j,kijl->kl", across, down, _LIGHT) - [[0.0], [0.6 * sunk**1.2]]), dtype=numpy.float64)
 
     @property
     def level(self) -> float:

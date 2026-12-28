@@ -108,9 +108,9 @@ class Angle(msgspec.Struct, frozen=True, kw_only=True):
         right, up, back = self.direction
         return distance * right, distance * up, distance * back
 
-    def turned(self, angle: float, /) -> Self:
-        """Turns the direction about the target's vertical, toward the camera's right."""
-        return msgspec.structs.replace(self, azimuth=math.remainder(self.azimuth + angle, math.tau))
+    def turned(self, angle: float, /, *, side: Literal[-1, 1] = 1) -> Self:
+        """Turns the direction about the target's vertical, toward the camera's right, from its place on the other side of the camera at a `side` of -1."""
+        return msgspec.structs.replace(self, azimuth=math.remainder(side * self.azimuth + angle, math.tau))
 
 
 class LightRole(StrEnum):
@@ -124,10 +124,11 @@ class LightRole(StrEnum):
 
 
 class Light(Angle, frozen=True, kw_only=True):
-    """Lamp of an angular diameter, `stops` its exposure against the rig's and `normalize` whether a later resize keeps its power or its brightness."""
+    """Lamp of an angular diameter, `distance` its own radii from the target in place of the rig's, `stops` its exposure against the rig's and `normalize` whether a later resize keeps its power or its brightness."""
 
     role: LightRole = LightRole.KEY
     emitter: Emitter = Area()
+    distance: Radii | None = None
     size: AngularSize = 2.0 * math.atan(0.2)
     stops: Finite = 0.0
     normalize: bool = True
