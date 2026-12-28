@@ -144,6 +144,14 @@
           // lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
         };
 
+        clang = {
+          packages = [ sysroot ];
+          variables = {
+            CLANG_PATH = lib.getExe' sysroot "clang";
+            LIBCLANG_PATH = "${sysroot}/lib";
+          };
+        };
+
         rust-build = {
           requires = [ "base" ];
           rust.components = [ ];
@@ -153,6 +161,7 @@
           requires = [
             "native-build"
             "rust-build"
+            "clang"
           ];
           rust = { };
           packages = [
@@ -165,10 +174,6 @@
             pkgs.sqlite
           ]
           ++ lib.optional isLinux pkgs.valgrind;
-          variables = {
-            CLANG_PATH = lib.getExe' sysroot "clang";
-            LIBCLANG_PATH = "${sysroot}/lib";
-          };
         };
 
         unreal = {
@@ -316,6 +321,7 @@
           requires = [
             "python-tools"
             "dotnet"
+            "clang"
           ];
           python = pythonBuild // {
             project = "libs/python/blender";
@@ -524,7 +530,11 @@
           ]
           ++ lib.mapAttrsToList (shell: step: {
             name = "${step.name}-members";
-            key_files = map (
+            key_files = [
+              ".config/nix/shells.nix"
+              "flake.lock"
+            ]
+            ++ map (
               member: lib.removePrefix "/" (toString (/. + "/${step.project}/${member}/pyproject.toml"))
             ) (lib.importTOML (../.. + "/${step.project}/pyproject.toml")).tool.uv.workspace.members;
             run = "flakenv exec --dev-shell ${shell} -- dev-setup ${step.name}";
