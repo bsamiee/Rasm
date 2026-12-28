@@ -141,7 +141,7 @@ extension TemporalUpscaler {
     ) throws(RenderingError) -> [Pass] {
         let motion = try graph.effectTexture(like: color, format: .rg16Float, label: "Viewport.Motion")
         let current = try camera.view(width: color.width, height: color.height, jitter: jitter)
-        let velocity = Camera_velocity(current: current, previous: try previous?.camera.view(of: color).camera ?? current.camera)
+        let velocity = Frame_motion(current: current, previous: try previous?.camera.view(of: color).camera ?? current.camera, objects: 0)
         let frame = Frame(color: color, depth: depth, motion: motion, into: target, at: time, previousTime: previous?.time, jitter: jitter, depthReversed: camera.order == .reversed)
         return try velocity.passes(from: depth, into: motion) + [.upscale(frame, using: self)]
     }
@@ -154,7 +154,7 @@ extension ViewportCamera {
 
     public func depthPyramid(of positions: any MTLTexture, session: ComputeEffectSession, in graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         let pyramid = try session.pyramid(of: DepthPyramid.self, width: positions.width, height: positions.height, pixelFormat: .r32Float, in: graph)
-        let reducing = (name: "viewport_depth_pyramid", library: Pass.Library.bundle(EffectLibrary.bundle), settings: [Pass.Argument.value(try view(of: positions))])
+        let reducing = (name: "viewport_depth_pyramid", library: Pass.Library.bundle(EffectLibrary.bundle), settings: Pass.Argument?.some(.value(try view(of: positions))))
         try graph.encode(try ImagePyramid.passes(of: positions, into: pyramid.levels, reduction: .minimum, by: reducing), label: "Viewport.DepthPyramid")
         return pyramid.texture
     }

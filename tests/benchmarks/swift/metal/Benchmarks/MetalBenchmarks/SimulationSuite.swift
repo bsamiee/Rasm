@@ -2,6 +2,7 @@ internal import Effects
 internal import EffectsLayout
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
+internal import ReconstructionLayout
 internal import Rendering
 internal import ShadingLayout
 internal import simd
@@ -275,7 +276,7 @@ internal enum SimulationSuite {
                 return WorkloadDescriptor(label: "Sim.frameInputs", outputTexture: motion, inputs: depths + [ids, reactive]) { frame, graph throws(RenderingError) in
                     try PlatformImagePass.frameInputs(
                         depth: depths[frame], objectIDs: ids, motion: motion, reactive: reactive, camera: current, previous: previous,
-                        previousFromCurrent: Array(repeating: matrix_identity_float4x4, count: 10), reactivity: Array(repeating: Float(0.25), count: 10), into: &graph)
+                        objects: Array(repeating: Object_motion(previousFromCurrent: matrix_identity_float4x4, reactivity: 0.25), count: 10), into: &graph)
                 }
             }
         }

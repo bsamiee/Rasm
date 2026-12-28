@@ -3,7 +3,9 @@ internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+public import ReconstructionLayout
 internal import ShadingLayout
+public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -77,12 +79,28 @@ private func readingDepth(_ depth: any MTLTexture) -> FunctionConstants {
     return [Int(reprojection_constant_depth_buffer): .uint32(isDepth ? 1 : 0), Int(reprojection_constant_depth_picture): .uint32(isDepth ? 0 : 1)]
 }
 
-extension Camera_velocity: ImageKernel {
-    public static let function = "camera_velocity"
+extension Frame_motion: ImageKernel {
+    public static let function = "frame_motion"
 
     public func passes(from depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([depth], target)
-        return [Pass(Self.function, bindings: Pass.bindings([target, depth], buffers: [.value(self)]), library: .rendering, constants: readingDepth(depth))]
+        return [Pass(Self.function, bindings: Pass.bindings([target, depth], buffers: [.value(self)]), library: .rendering)]
+    }
+
+    public func passes(from depth: any MTLTexture, identifiers: any MTLTexture, objects: [Object_motion], into target: any MTLTexture, reactive: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([depth, identifiers, reactive], target)
+        try RenderingError.require(identifiers.pixelFormat == .r32Uint, .pixelFormat(identifiers.pixelFormat))
+        let count = UInt32(clamping: objects.count)
+        let held = objects.isEmpty ? [Object_motion()] : objects
+        let bindings = Pass.bindings([target, depth, identifiers, reactive], buffers: [.value(Self(current: current, previous: previous, objects: count)), .array(held)])
+        return [Pass(Self.function, bindings: bindings, library: .rendering, constants: [Int(frame_motion_constant_objects): .bool(true)])]
+    }
+}
+
+extension Object_motion {
+    public init(previousFromCurrent transform: simd_float4x4, reactivity: Float = 0) {
+        let rows = transform.transpose.columns
+        self.init(previous_from_current: metal_packed_float4x4(rows: (rows.0, rows.1, rows.2, rows.3)), reactivity: reactivity)
     }
 }
 
