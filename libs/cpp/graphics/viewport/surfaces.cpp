@@ -26,6 +26,7 @@
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/vectors.h"
+#include "graphics/shading/vectors.hpp"
 #include "graphics/shading/visibility.h"
 #include "marks.h"
 #include "measures.h"
@@ -39,6 +40,8 @@
 namespace graphics::viewport {
 
 namespace {
+
+using graphics::shading::Vector3;
 
 using data::outcomes::borrowed;
 using scheduling::as_role;
@@ -180,24 +183,22 @@ auto planned(const viewport_relief& relief, const scheduling_request& request) -
 
 // --- [MARKS]
 
-auto place_of(std::span<const double, 3> place) -> simd_double3 { return {place[0], place[1], place[2]}; }
+auto place_of(std::span<const double, 3> place) -> Vector3 { return {place[0], place[1], place[2]}; }
 
 auto numbered(double count) -> std::int32_t {
     constexpr auto turn = 0x1p32;
     return static_cast<std::int32_t>(static_cast<std::uint32_t>(count - (std::floor(count / turn) * turn)));
 }
 
-auto nearest(simd_double3 place) -> packed_float3 { return {.x = static_cast<float>(place.x), .y = static_cast<float>(place.y), .z = static_cast<float>(place.z)}; }
-
-auto seated(const viewport_sheet& sheet, simd_double3 scene, bool solid) -> Seat {
+auto seated(const viewport_sheet& sheet, Vector3 scene, bool solid) -> Seat {
     const auto across = place_of(sheet.across);
     const auto up = place_of(sheet.up);
-    const auto normal = simd_cross(across, up);
+    const auto normal = across.cross(up);
     const auto start = place_of(sheet.origin) - scene;
-    const auto away = simd_dot(start, normal);
-    const auto right = simd_dot(start, across);
-    const auto top = simd_dot(start, up);
-    const viewport_plane plane{.origin = nearest((solid ? 0.0 : away) * normal), .across = nearest(across), .up = nearest(up)};
+    const auto away = start.dot(normal);
+    const auto right = start.dot(across);
+    const auto top = start.dot(up);
+    const viewport_plane plane{.origin = ((solid ? 0.0 : away) * normal).packed(), .across = across.packed(), .up = up.packed()};
     return {.plane = plane, .starts = solid ? std::vector{simd_double2{top, away}, simd_double2{right, away}, simd_double2{right, top}} : std::vector{simd_double2{right, top}}};
 }
 
@@ -321,14 +322,14 @@ auto starts_of(const viewport_texturing& texturing) -> std::vector<viewport_text
     const auto& sheet = texturing.sheet;
     const auto across = place_of(sheet.across);
     const auto up = place_of(sheet.up);
-    const auto normal = simd_cross(across, up);
+    const auto normal = across.cross(up);
     const auto offset = (place_of(texturing.scene) - place_of(sheet.origin)) / double{texturing.texture.tile};
-    const std::array<std::array<simd_double3, 2>, 6> planes{{{-normal, up}, {normal, up}, {across, -normal}, {across, normal}, {across, up}, {-across, up}}};
+    const std::array<std::array<Vector3, 2>, 6> planes{{{-normal, up}, {normal, up}, {across, -normal}, {across, normal}, {across, up}, {-across, up}}};
     const auto cosine = std::cos(double{texturing.texture.turn});
     const auto sine = std::sin(double{texturing.texture.turn});
-    return planes | std::views::transform([&](const std::array<simd_double3, 2>& plane) {
-        const auto right = simd_dot(offset, plane[0]);
-        const auto top = simd_dot(offset, plane[1]);
+    return planes | std::views::transform([&](const std::array<Vector3, 2>& plane) {
+        const auto right = offset.dot(plane[0]);
+        const auto top = offset.dot(plane[1]);
         const simd_double2 turned{(cosine * right) + (sine * top), (cosine * top) - (sine * right)};
         const simd_double2 skewed{right - (top / std::numbers::sqrt3), 2 * top / std::numbers::sqrt3};
         const auto rest = [](double place) static { return static_cast<float>(place - std::floor(place)); };
@@ -343,7 +344,7 @@ auto planned(const viewport_texturing& texturing, const scheduling_request& requ
         .transform([&] {
             const auto plain = texture.shifting <= 0.0F && texture.turning <= 0.0F;
             auto laid = texture;
-            laid.frame = {.origin = {}, .across = nearest(place_of(texturing.sheet.across)), .up = nearest(place_of(texturing.sheet.up))};
+            laid.frame = {.origin = {}, .across = place_of(texturing.sheet.across).packed(), .up = place_of(texturing.sheet.up).packed()};
             Plan plan{request, viewport_texture_role_result};
             const auto [levels, table] = levels_of(plan, texturing, plain);
             plan.output({.function = "viewport_textured", .weight = 1.0F + (plain ? 1.0F : copies)},
