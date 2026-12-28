@@ -59,6 +59,8 @@ struct Formation {
 
     MEANING("Runs the tasks added so far, in batches the size of a few tiles") auto run(Progress progress) -> std::expected<void, scheduling::Failure>;
 
+    MEANING("Has more of the relief measured from now on, and lets go of what was formed without it. Answers whether it measured less before") auto ask(Wanted_measures more) -> bool;
+
     auto change(std::shared_ptr<const Program> stated, Host_object owner, std::optional<Environment> around) -> Unchanged;
 
 private:
@@ -108,20 +110,26 @@ public:
     auto rest() -> void;
 
 private:
-    auto room() const -> double { return budget_ - static_cast<double>(cost_.bytes); }
-
     auto continues(const Output& wanted) const -> bool { return request_ == wanted && !recorder->tasks.empty(); }
 
     auto measuring_work(const Window& window, std::size_t surface) const -> double;
     auto measuring_tasks(const Window& window, std::size_t surface) -> std::vector<Task>;
     auto window_tasks(const Window& window, std::size_t surface, const std::function<Output()>& into, bool keeps) -> std::vector<Task>;
 
-    auto plan_overview(const std::optional<Environment>& around) -> void;
+    auto plan_overview(bool surrounded) -> void;
     auto close(const std::array<Tile_seam, 2U>& cuts) -> void;
     auto adopt(std::shared_ptr<const Program> stated, Host_object owner, const std::optional<Environment>& around) -> void;
+
+    MEANING("Bytes of what lies on the domain before the first stage") auto laid_bytes() const -> Held_bytes;
+    auto planned(double budget, std::uint32_t reduction) const -> Memory_plan;
     auto fit(std::uint32_t reduction, double beside) -> void;
+
+    MEANING("Keeps the tiles of a window for the next call, as many as the plan leaves room for") auto keep(const Window& window, std::uint32_t reduction, Texels part, std::uint32_t side) -> void;
     auto begin(const Output& wanted) -> std::expected<void, scheduling::Failure>;
     auto advance(Progress progress) -> std::expected<void, scheduling::Failure>;
+
+    MEANING("Ends an unfinished window, with all its surveys had formed") auto abandon() -> void;
+    auto undone(const scheduling::Failure& cause) -> std::expected<void, scheduling::Failure>;
     auto forget() -> void;
 
     double budget_;

@@ -32,6 +32,11 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto plane_side(float length, float texel) -> std::size_t {
+    constexpr auto longest = 2048.0F;
+    return static_cast<std::size_t>(std::bit_ceil(static_cast<std::uint32_t>(std::clamp(std::ceil(length / texel), 1.0F, longest))));
+}
+
 auto contents_of(id<MTLBuffer> held) -> std::span<std::byte> { return data::outcomes::borrowed(static_cast<std::byte*>(held.contents), held.length); }
 
 }
@@ -91,7 +96,6 @@ auto Evaluations::lower(std::size_t evaluation) -> void {
 // --- [PLANES]
 
 auto Evaluations::plane_over(std::optional<packed_float2> guided) -> std::expected<Plane, Failure> {
-    constexpr auto longest = 2048.0F;
     const auto& bounds = domain_.bounds;
     const auto& [origin, texel, turn] = bounds.placement;
     const simd_float2 whole = domain_.size();
@@ -114,11 +118,10 @@ auto Evaluations::plane_over(std::optional<packed_float2> guided) -> std::expect
         own ? simd_float2{-0.5F * extent.x, -0.5F * extent.y} : std::ranges::fold_left(corners, first, [](simd_float3 held, simd_float3 next) static { return simd_min(held, next); }).xy;
     const simd_float2 most = own ? -least : std::ranges::fold_left(corners, first, [](simd_float3 held, simd_float3 next) static { return simd_max(held, next); }).xy;
     const simd_float2 size = guided ? most - least : whole;
-    const auto side = [&](float length) { return static_cast<std::size_t>(std::bit_ceil(static_cast<std::uint32_t>(std::clamp(std::ceil(length / texel), 1.0F, longest)))); };
     const bool spans = own || turned;
     const auto draw_on = [&] {
-        const auto columns = side(size.x);
-        const auto rows = side(size.y);
+        const auto columns = plane_side(size.x, texel);
+        const auto rows = plane_side(size.y, texel);
         const simd_float2 pitch = size / simd_float2{static_cast<float>(columns), static_cast<float>(rows)};
         const simd_float3 across = guided ? simd_float3{pitch.x, 0.0F, 0.0F} : way(1.0F / static_cast<float>(columns), 0.0F);
         const simd_float3 down = guided ? simd_float3{0.0F, pitch.y, 0.0F} : way(0.0F, 1.0F / static_cast<float>(rows));
@@ -307,6 +310,13 @@ auto Evaluations::supply(std::size_t evaluation, std::map<std::uint32_t, id<MTLT
     const bool changed = maps != held.maps;
     held.maps = std::move(maps);
     std::ranges::for_each(std::views::indices(changed ? 1 : 0), [this, evaluation](int) { lower(evaluation); });
+}
+
+auto Evaluations::held_bytes() const -> Held_bytes {
+    const auto texel = domain_.bounds.placement.texel;
+    const auto plane = texel > 0.0F ? static_cast<double>(plane_side(domain_.size().x, texel) * plane_side(domain_.size().y, texel) * sizeof(simd_float2)) : 0.0;
+    const auto drawn = std::ranges::fold_left(guides_, std::uint64_t{}, [](std::uint64_t held, const Guide& guide) static { return held + guide.plane.texture.allocatedSize; });
+    return {.kept = static_cast<double>(drawn), .working = plane * static_cast<double>(shares_.size())};
 }
 
 // --- [PASSES]

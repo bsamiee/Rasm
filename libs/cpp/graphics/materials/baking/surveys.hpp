@@ -150,7 +150,7 @@ struct Surveys {
 
     auto plan(const Program& program, const Evaluations& evaluations, std::span<const Forming_plan> formings) -> void;
 
-    auto ask(Wanted_measures more) -> void;
+    auto ask(Wanted_measures more) -> bool;
 
     auto forget() -> void;
 

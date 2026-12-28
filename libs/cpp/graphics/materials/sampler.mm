@@ -203,7 +203,8 @@ private:
 
     MEANING("Bytes it holds beside a tile and its pages") auto beside() const -> double {
         const id<MTLTexture> _Nullable normals = environment.normals();
-        return static_cast<double>(largest_ * sizeof(std::uint32_t) + normals.width * normals.height * sizeof(float)) + (crosses() ? overview_share * budget_ : 0.0);
+        return static_cast<double>(largest_ * sizeof(std::uint32_t) + normals.width * normals.height * sizeof(float)) + stages.evaluations.held_bytes().kept
+               + (crosses() ? overview_share * budget_ : 0.0);
     }
 
     MEANING("Runs with one more, which goes on from the last where one tile can take points of both") auto merged(std::vector<Run> held, const Run& next) const -> std::vector<Run> {
@@ -380,15 +381,9 @@ auto Sampler::begin(const Request& wanted) -> std::expected<void, Failure> {
         known_.insert(known_.end(), held == known_.size() ? 1U : 0U, object);
         return held;
     };
-    const auto asked = surveys.wanted;
-    const auto plan_again = [this](int) {
-        relief_.plan(surveys, itself(surveys.held.size()));
-        stages.keep_before(0U);
-    };
     entries_.assign_range(points.objects | std::views::transform(identity));
     std::erase_if(overviews_, [this](const auto& entry) { return !std::ranges::contains(entries_, entry.first); });
-    surveys.ask(wanted.output.measures());
-    std::ranges::for_each(std::views::indices(asked != surveys.wanted ? 1 : 0), plan_again);
+    std::ranges::for_each(std::views::indices(ask(wanted.output.measures()) ? 1 : 0), [this](int) { relief_.plan(surveys, itself(surveys.held.size())); });
     largest_ = std::max(largest_, extent.width * extent.height);
     const auto side = stages.fitting_side(tile_share * budget_, closing_parts);
     const auto rows = wanted.output.read();
@@ -530,7 +525,10 @@ auto Sampler::coarsen() -> bool {
 
 auto Sampler::stand(std::uint32_t named, Overview_maps found) -> void {
     const auto before = std::exchange(stood_[named], found.pitch);
-    std::ranges::for_each(std::views::indices(std::is_eq(before <=> found.pitch) ? 0 : 1), [&](int) { relief_.drop(named); });
+    std::ranges::for_each(std::views::indices(std::is_eq(before <=> found.pitch) ? 0 : 1), [&](int) {
+        relief_.drop(named);
+        stages.drop(0U);
+    });
     overviews_[named] = std::move(found);
     looking_.reset();
 }
@@ -542,6 +540,7 @@ auto Sampler::overview_tasks(std::uint32_t entry) -> std::vector<Task> {
         over.owner = known_[named];
         auto around = environment;
         around.raised = risen();
+        around.borrows = true;
         return std::make_shared<Bake>(recorder, stages.program, over, std::move(around), overview_room(), crosses());
     };
     looking_ = named;
@@ -655,9 +654,15 @@ auto Sampler::point_tasks() -> std::vector<Task> {
     const auto runs = std::ranges::fold_left(seen_.runs, std::vector<Run>{}, [this](std::vector<Run> held, const Run& run) { return merged(std::move(held), run); });
     const auto batches = batches_of(runs, stages.side);
     const auto held = static_cast<double>(relief_.count() * relief_.slot_bytes()) + beside();
-    const auto contents = seen_.stated.contents != 0U ? seen_.stated.contents : turn_ << 1U | 1U;
-    stages.keep(
-        {.first = {.x = std::bit_cast<std::int64_t>(contents), .y = std::bit_cast<std::int32_t>(seen_.stated.spacing)}, .size = {.x = points, .y = 1}}, 1U, (1.0 - tile_share) * budget_ - held);
+    const auto contents = seen_.stated.contents;
+    const auto formed = batches
+                        | std::views::transform([](const Batch& batch) static { return std::views::repeat(batch.tile, std::ptrdiff_t{1} << std::popcount(batch.run.closing)); })
+                        | std::views::join
+                        | std::ranges::to<std::vector>();
+    stages.keep({.first = {.x = std::bit_cast<std::int64_t>(contents), .y = std::bit_cast<std::int32_t>(seen_.stated.spacing)}, .size = {.x = points, .y = 1}},
+        1U,
+        formed,
+        contents != 0U ? (1.0 - tile_share) * budget_ - held : 0.0);
     const auto grouped = std::ranges::fold_left(batches, 0UZ, [](std::size_t sum, const Batch& batch) static { return sum + pieces(batch.run.count, material_points_together); });
     const id<MTLBuffer> _Nullable means = request_.averages && points > 0U ? recorder->storing.room<material_texel>(grouped, MTLResourceStorageModeShared) : nil;
     std::size_t groups{};

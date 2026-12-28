@@ -6,6 +6,7 @@
 #include <compare>
 #include <cstddef>
 #include <limits>
+#include <map>
 #include <string>
 
 #include "data/outcomes/borrowed.hpp"
@@ -125,12 +126,11 @@ auto Output::measures() const -> Wanted_measures {
 auto Delivery::begin(const Output& output) -> void { range = output.ranged ? stages.recorder.storing.copy(std::array{unmeasured()}) : nil; }
 
 auto Delivery::row_tile(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture> {
-    const std::array key{mask, std::uint64_t{step}};
-    const auto found = row_tiles.find(key);
-    const auto made = [&] {
-        return stages.recorder.storing.image({.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(step, step, 1U), .slices = static_cast<std::size_t>(std::popcount(mask))});
-    };
-    return found != row_tiles.end() ? found->second : row_tiles.emplace(key, made()).first->second;
+    const auto side = std::max<std::size_t>(step, held_rows.width);
+    const auto slices = std::max<std::size_t>(static_cast<std::size_t>(std::popcount(mask)), held_rows.arrayLength);
+    std::ranges::for_each(std::views::indices(held_rows.width == side && held_rows.arrayLength == slices ? 0 : 1),
+        [&](int) { held_rows = stages.recorder.storing.image({.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(side, side, 1U), .slices = slices}); });
+    return held_rows;
 }
 
 auto Delivery::write(const Output& output, id<MTLBuffer> state, const Tile& tile) -> void {
