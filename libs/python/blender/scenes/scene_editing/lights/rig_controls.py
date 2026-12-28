@@ -34,9 +34,8 @@ from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
-from rasm.lighting.references.distributions import DISTRIBUTIONS, Gel
 from rasm.lighting.references.images import ReferenceImage
-from rasm.lighting.references.presets import REFERENCES
+from rasm.lighting.references.presets import DISTRIBUTIONS, GELS, REFERENCES
 from rasm.lighting.rigs.presets import RIGS
 from rasm.nodes.controls.images import Generated
 from rasm.rasters.sampling.noise import SEED_BOUND
@@ -94,7 +93,7 @@ class ReferenceDraw(bpy.types.PropertyGroup):
 class GelPick(bpy.types.PropertyGroup):
     """Gel name for reference tint."""
 
-    name: Annotated[str, bpy.props.EnumProperty(name="Gel", items=enum_items(Gel))]
+    name: Annotated[str, bpy.props.EnumProperty(name="Gel", items=enum_items((name, name, "") for name in GELS))]
 
 
 class LightRig(msgspec.Struct, frozen=True, kw_only=True):
@@ -266,7 +265,7 @@ def rig_reference_draw(call: Call[ReferenceDraw]) -> Outcome[Done]:
 @Operator.of(GelPick, invoke=Some(Popup.search()), primary=Some("name"))
 def rig_reference_gel(call: Call[GelPick]) -> Outcome[Done]:
     """Tints the reference with a catalog gel."""
-    return restated(call, partial(referenced_image, lambda state: msgspec.structs.replace(state.recipe, tint=Gel[call.properties.name].value), identity=call.identity))
+    return restated(call, partial(referenced_image, lambda state: msgspec.structs.replace(state.recipe, tint=GELS[call.properties.name]), identity=call.identity))
 
 
 @Operator.of(Empty)

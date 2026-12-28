@@ -8,9 +8,9 @@ import numpy
 import pytest
 
 from rasm.lighting.errors import LightingReason
-from rasm.lighting.references.distributions import Distribution, DISTRIBUTIONS
+from rasm.lighting.references.distributions import Distribution
 from rasm.lighting.references.images import Blinds, Dapple, Highlight, ReferenceImage, Rim
-from rasm.lighting.references.presets import REFERENCES
+from rasm.lighting.references.presets import DISTRIBUTIONS, REFERENCES
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -39,7 +39,7 @@ def test_custom_distribution_controls_only_the_chosen_light_parameters() -> None
     "image, size, rgb",
     [
         *((ReferenceImage(level=0.25, tint=(1.0, 0.5, 0.25)), size, (0.25, 0.125, 0.0625)) for size in (1, 4, 15, 16)),
-        (ReferenceImage(level=0.1, tint=(1.0, 1.0, 1.0), highlights=(Highlight(position=(0.2, 0.8), sharpness=0.0, intensity=0.5, color=(0.8, 0.4, 0.2)),)), 8, (0.5, 0.3, 0.2)),
+        (ReferenceImage(level=0.1, tint=(1.0, 1.0, 1.0), highlights=(Highlight(center=(-0.6, 0.6), sharpness=0.0, intensity=0.5, color=(0.8, 0.4, 0.2)),)), 8, (0.5, 0.3, 0.2)),
     ],
 )
 def test_uniform_base_and_zero_sharpness_glow_return_contiguous_float32_rgb(image: ReferenceImage, size: int, rgb: tuple[float, float, float]) -> None:
@@ -53,7 +53,7 @@ def test_uniform_base_and_zero_sharpness_glow_return_contiguous_float32_rgb(imag
 
 def test_centered_gaussian_highlight_is_radially_symmetric_and_matches_analytic_profile() -> None:
     """A centered highlight is invariant under both axis flips and matches level + intensity * exp(-4 * sharpness * r^2)."""
-    image = ReferenceImage(level=0.0, highlights=(Highlight(position=(0.5, 0.5), sharpness=2.0, intensity=1.5, color=(1.0, 0.5, 0.25)),))
+    image = ReferenceImage(level=0.0, highlights=(Highlight(center=(0.0, 0.0), sharpness=2.0, intensity=1.5, color=(1.0, 0.5, 0.25)),))
     plane = settled(image.plane(9))
     offsets = numpy.arange(-4, 5, dtype=numpy.float64) / 9.0
     radius = numpy.hypot.outer(offsets, offsets)

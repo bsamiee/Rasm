@@ -10,7 +10,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.lighting.errors import LightingReason
-from rasm.lighting.references.distributions import Distribution, Gel
+from rasm.lighting.references.distributions import Distribution, Range
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.rasters.sampling.noise import rng, Seed, SEED_BOUND
 from rasm.records.faults import Fault, Outcome
@@ -21,12 +21,12 @@ from rasm.records.hashes import content_hash
 
 
 class Highlight(msgspec.Struct, frozen=True, kw_only=True):
-    """Colored Gaussian glow."""
+    """Colored Gaussian glow, its center from -1 to 1 across and up the frame."""
 
-    position: tuple[Finite, Finite] = (0.5, 0.5)
+    center: tuple[Finite, Finite] = (0.0, 0.0)
     sharpness: NonNegative = 1.2
     intensity: NonNegative = 0.8
-    color: Rgb = Gel.NEUTRAL.value
+    color: Rgb = (1.0, 1.0, 1.0)
 
 
 class Dapple(msgspec.Struct, frozen=True, kw_only=True):
@@ -51,7 +51,7 @@ class Rim(msgspec.Struct, frozen=True, kw_only=True):
     """Colored glow rising toward edges."""
 
     amount: NonNegative = 0.6
-    color: Rgb = Gel.NEUTRAL.value
+    color: Rgb = (1.0, 1.0, 1.0)
     radius: Annotated[float, msgspec.Meta(ge=0.0, le=math.sqrt(2.0))] = 0.5
     falloff: NonNegative = 1.4
 
@@ -59,7 +59,7 @@ class Rim(msgspec.Struct, frozen=True, kw_only=True):
 class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
     """Scene-linear lighting reference image."""
 
-    tint: Rgb = Gel.NEUTRAL.value
+    tint: Rgb = (1.0, 1.0, 1.0)
     level: NonNegative = 0.08
     gradient: tuple[Finite, Finite] = (0.0, 0.0)
     highlights: tuple[Highlight, ...] = ()
@@ -76,19 +76,23 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
         def chosen[T](items: tuple[T, ...]) -> T:
             return items[int(generator.integers(len(items)))]
 
+        def within(limits: Range) -> float:
+            return float(generator.uniform(*limits))
+
         highlights = tuple(
-            Highlight(position=position, sharpness=generator.uniform(*distribution.sharpness), intensity=generator.uniform(*distribution.intensity), color=color)
-            for position, color in distribution.placement(generator, distribution.colors)
+            Highlight(center=(within(area.across), within(area.up)), color=chosen(area.colors), sharpness=within(distribution.sharpness), intensity=within(distribution.intensity))
+            for index in chosen(chosen(distribution.sets))
+            for area in (distribution.areas[index],)
         )
         rim_on, vignette_on = generator.random() < distribution.rim_chance, generator.random() < distribution.vignette_chance
-        stripes, dapple_count = chosen(distribution.cycles), chosen(distribution.dapples)
+        stripes, dapple_count = chosen(distribution.blinds), chosen(distribution.dapples)
         return cls(
-            tint=chosen(distribution.colors if distribution.tints is None else distribution.tints),
-            level=generator.uniform(*distribution.level),
-            gradient=(generator.uniform(*distribution.gradient), generator.uniform(*distribution.gradient)),
+            tint=chosen(distribution.tints),
+            level=within(distribution.level),
+            gradient=(within(distribution.gradient), within(distribution.gradient)),
             highlights=highlights,
-            rim=Rim(amount=generator.uniform(0.0, distribution.rim_amount)) if rim_on else None,
-            vignette=generator.uniform(*distribution.vignette) if vignette_on else 0.0,
+            rim=Rim(amount=within(distribution.rim)) if rim_on else None,
+            vignette=within(distribution.vignette) if vignette_on else 0.0,
             blinds=Blinds(cycles=stripes) if stripes > 0.0 else None,
             dapple=Dapple(count=dapple_count, seed=int(generator.integers(SEED_BOUND + 1))) if dapple_count > 0 else None,
         )
@@ -96,32 +100,31 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
     def plane(self, size: int, *, height: int | None = None) -> Outcome[NDArray[numpy.float32]]:
         """Samples unclipped RGB at pixel centers, with a square extent by default."""
         rows = size if height is None else height
-        across = ((2.0 * numpy.arange(size, dtype=numpy.float64) + 1.0 - size) / size + 1.0)[None, :] / 2.0
+        across = ((2.0 * numpy.arange(size, dtype=numpy.float64) + 1.0 - size) / size)[None, :]
         centers = (rows - 2.0 * numpy.arange(rows, dtype=numpy.float64) - 1.0)[:, None]
-        return self._sample(across, (centers / rows + 1.0) / 2.0, (rows, centers))
+        return self._sample(across, centers / rows, (rows, centers))
 
     def sample(self, u: NDArray[numpy.float64], v: NDArray[numpy.float64], /) -> Outcome[NDArray[numpy.float32]]:
         """Samples RGB at broadcastable normalized coordinates, with origin at the lower left."""
-        return self._sample(u, v)
+        return self._sample(2.0 * u - 1.0, 2.0 * v - 1.0)
 
-    def _sample(self, u: NDArray[numpy.float64], v: NDArray[numpy.float64], grid: tuple[int, NDArray[numpy.float64]] | None = None, /) -> Outcome[NDArray[numpy.float32]]:
+    def _sample(self, xs: NDArray[numpy.float64], ys: NDArray[numpy.float64], grid: tuple[int, NDArray[numpy.float64]] | None = None, /) -> Outcome[NDArray[numpy.float32]]:
         @catch(exception=FloatingPointError)
         @numpy.errstate(over="raise", divide="raise", invalid="raise")
         def formed() -> NDArray[numpy.float32]:
             @numpy.errstate(over="ignore", under="ignore")
             def glow(x: float, y: float, spread: float) -> NDArray[numpy.float64]:
-                return numpy.asarray(numpy.exp(-4.0 * numpy.square((u - x) * spread)) * numpy.exp(-4.0 * numpy.square((v - y) * spread)))
+                return numpy.asarray(numpy.exp(-numpy.square((xs - x) * spread)) * numpy.exp(-numpy.square((ys - y) * spread)))
 
-            ys = 2.0 * v - 1.0
-            reach, tint = numpy.hypot(2.0 * u - 1.0, ys), numpy.asarray(self.tint)
-            lit = self.level * tint + numpy.maximum(self.gradient[0] * u + self.gradient[1] * v, 0.0)[..., None] * tint
-            highlights = (glow(*spot.position, math.sqrt(spot.sharpness))[..., None] * spot.intensity * spot.color for spot in self.highlights)
+            reach, tint = numpy.hypot(xs, ys), numpy.asarray(self.tint)
+            lit = self.level * tint + numpy.maximum((self.gradient[0] * (xs + 1.0) + self.gradient[1] * (ys + 1.0)) / 2.0, 0.0)[..., None] * tint
+            highlights = (glow(*spot.center, math.sqrt(spot.sharpness))[..., None] * spot.intensity * spot.color for spot in self.highlights)
             dapples = (
                 dapple.intensity * envelope * tint + float(intensity) * dapple.intensity_spread * envelope * tint
                 for dapple in (self.dapple,)
                 if dapple is not None
                 for x, y, sharpness, intensity in rng(content_hash(Dapple), dapple.seed).random((dapple.count, 4))
-                for envelope in (glow(x, y, math.hypot(math.sqrt(dapple.sharpness), math.sqrt(sharpness * dapple.sharpness_spread)))[..., None],)
+                for envelope in (glow(2.0 * x - 1.0, 2.0 * y - 1.0, math.hypot(math.sqrt(dapple.sharpness), math.sqrt(sharpness * dapple.sharpness_spread)))[..., None],)
             )
 
             def shadow(blinds: Blinds) -> NDArray[numpy.float64]:
