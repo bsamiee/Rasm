@@ -69,10 +69,11 @@ public sealed record KeptUnits(MaterialSeed Seed, Seq<KeptUnit> Rows) {
            from gone in Record.Remove(doc, reached.Map(static row => row.Placed).Strict(), Some(ObjectModes.Ignored))
            select gone.Sum(static held => held.Value.Count);
 
-    [Description("Explodes blocks and gives each piece the number and the units its instance kept for it, which Rhino's own Explode drops")]
+    [Description("Explodes blocks and gives each piece the number, the units and the painted strokes its instance kept for it, which Rhino's own Explode drops")]
     public static IO<Seq<Guid>> Explode(RhinoDoc doc, ObjectTarget instances, bool nested = false, Option<PieceVisibility> visibility = default, bool deleteInstances = true)
         => from seeds in MaterialSeed.Record.Carried(doc, instances)
            from rows in Record.Carried(doc, instances)
-           from made in Instances.Explode(doc, instances, nested, visibility, deleteInstances, piece => seeds(piece) + rows(piece))
+           from strokes in PaintedStrokes.Record.Carried(doc, instances)
+           from made in Instances.Explode(doc, instances, nested, visibility, deleteInstances, piece => seeds(piece) + rows(piece) + strokes(piece))
            select made;
 }
