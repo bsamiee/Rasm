@@ -741,9 +741,9 @@ template <uint Visits, typename Finish>
                 const Dual<2> path = circled ? angle * guide.across.without_unresolved_variance() : Dual<2>(distance, linear.slope, linear.curvature);
                 const Chord straight = chord(path, radial, way, half_length, bent, size, words.x);
                 const float turning = 2.0F * sites * (circled ? 1.0F : safe_div(1.0F, repeat));
-                const Dual<2> round(run, turning * linear.slope, turning * linear.curvature);
+                const Dual<2> travel(run, turning * linear.slope, turning * linear.curvature);
                 const Weight own = with<&Weight::order>(weight, draws[1].w * weight.seen.value);
-                return met(wrapped ? with<&Chord::travel, &Chord::breadth>(straight, round, thinned(round)) : straight, shape, own, sum, finish);
+                return met(wrapped ? with<&Chord::travel, &Chord::breadth>(straight, travel, thinned(travel)) : straight, shape, own, sum, finish);
             };
             const bool meets = looped ? chance[choice] * longest < odds[choice] * metal::max(2.0F * half_length, circuit / sites) : nearby();
             return meets && metal::abs(run) < 1.0F ? crossed() : sum;
