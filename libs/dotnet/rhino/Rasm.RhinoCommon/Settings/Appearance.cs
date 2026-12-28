@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
@@ -27,13 +26,6 @@ public sealed partial class CommandPromptLocation {
 
     public CommandPromptStyle Style { get; }
 }
-
-public sealed record InterfaceChoices(
-    bool Dark, CommandPromptLocation Prompt, CommandPromptStyle Style, bool Autocomplete, bool Fuzzy,
-    [property: Range(Appearance.IconMinimum, Appearance.IconMaximum)] int ToolbarIcons,
-    [property: Range(Appearance.IconMinimum, Appearance.IconMaximum)] int TabIcons,
-    [property: Range(Appearance.IconMinimum, Appearance.PanelIconMaximum)] int PanelButtons,
-    [property: Range(Appearance.PaddingMinimum, Appearance.PaddingMaximum)] int ToolbarPadding);
 
 public sealed record ChromeOptions(
     Option<bool> FileMenu, bool TitleBar, bool StatusBar, bool ViewportTitles, bool ObjectSnapBar, bool SelectionFilterBar, bool LayoutShadow);
@@ -97,16 +89,6 @@ public static class Appearance {
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_ResizerWidth")]
     private static extern int ResizerWidth([UnsafeAccessorType("Rhino.UI.Internal.TabPanels.Controls.DockSiteResizer, Rhino.UI")] object? owner);
 
-    private static readonly SettingsNode s_general = SettingsNode.Options.Child("General");
-    private static readonly SettingsNode s_mouse = SettingsNode.Options.Child("Mouse");
-    private static readonly SettingsNode s_modelAid = SettingsNode.Options.Child("ModelAid");
-    private static readonly SettingsNode s_appearance = SettingsNode.Options.Child("Appearance");
-    private static readonly SettingsNode s_graphics = SettingsNode.Options.Child("OpenGL");
-    private static readonly SettingsNode s_themes = SettingsNode.Options.Child("Themes");
-    private static readonly SettingsNode s_runtime = SettingsNode.Application.Child("UI").Child("Settings");
-
-    private static Preference<Option<T>> Stored<T>(SettingsNode section, [CallerMemberName] string key = "") where T : notnull => Preference.Stored<T>(section, new Key.Named(key));
-
     // --- [CHROME]
 
     public static Preference<bool> DarkMode { get; } = AppSettings.Of(
@@ -159,7 +141,8 @@ public static class Appearance {
             .MapFail(static error => error.HasReason(RhinoReason.Declined) ? Fault.Of(RhinoReason.Unsupported, s_presentationStyle.Name, inner: error) : error),
         static location => $"_Location=_{location.Name}");
 
-    private static readonly Preference<Option<CommandPromptStyle>> s_promptStyle = Stored<CommandPromptStyle>(SettingsNode.Options, nameof(CommandPromptStyle));
+    private static readonly Preference<Option<CommandPromptStyle>> s_promptStyle =
+        Preference.Stored<CommandPromptStyle>(SettingsNode.Options, new Key.Named(nameof(CommandPromptStyle)));
 
     public static Preference<CommandPromptStyle> PromptStyle { get; } = Prompt(
         s_promptStyle.Read.Bind(static stored => stored.Match(
@@ -175,9 +158,11 @@ public static class Appearance {
                      select unit,
             Some(SettingsNode.Application.Saved));
 
-    public static Preference<bool> AutocompleteCommands { get; } = Preference.Of(s_appearance, new Key.Named(nameof(AutocompleteCommands)), fallback: true);
+    private static readonly SettingsNode s_autocomplete = SettingsNode.Options.Child("Appearance");
 
-    public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Of(s_appearance, new Key.Named(nameof(FuzzyAutocomplete)), fallback: true);
+    public static Preference<bool> AutocompleteCommands { get; } = Preference.Of(s_autocomplete, new Key.Named(nameof(AutocompleteCommands)), fallback: true);
+
+    public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Of(s_autocomplete, new Key.Named(nameof(FuzzyAutocomplete)), fallback: true);
 
     private static IO<Unit> CommandMode(string option)
         => (from eligible in IO.lift(static () => (
@@ -187,58 +172,7 @@ public static class Appearance {
             from admitted in Calls.Accepted(() => RhinoApp.RunScript($"-_CommandMode {option} _Enter", echo: false))
             select unit).OnMainThread;
 
-    // --- [GENERAL]
-
-    public static Preference<Option<bool>> MouseOverHighlight { get; } = Stored<bool>(s_general);
-    public static Preference<Option<bool>> MouseOverHighlightSubObjects { get; } = Stored<bool>(s_general);
-    public static Preference<Option<bool>> SilhouetteHighlighting { get; } = Stored<bool>(s_general);
-    public static Preference<Option<bool>> ViewportXEdgesShow { get; } = Stored<bool>(s_general);
-    public static Preference<Option<bool>> SelectedObjectCornersShow { get; } = Stored<bool>(s_general);
-    public static Preference<Option<bool>> HiddenLineEnabled { get; } = Stored<bool>(s_general);
-    public static Preference<Option<bool>> HiddenLinesShow { get; } = Stored<bool>(s_general);
-    public static Preference<Option<bool>> DemoteRealtimeViewsToRenderedOnLoad { get; } = Stored<bool>(s_general);
-    public static Preference<Option<int>> ViewportXEdgeThickness { get; } = Stored<int>(s_general);
-    public static Preference<Option<int>> ViewportXEdgeStyle { get; } = Stored<int>(s_general);
-    public static Preference<Option<int>> SilhouetteThickness { get; } = Stored<int>(s_general);
-    public static Preference<Option<int>> SilhouetteMethod { get; } = Stored<int>(s_general);
-    public static Preference<Option<int>> SilhouetteHighlightOuterScale { get; } = Stored<int>(s_general);
-    public static Preference<Option<int>> SelectedObjectCornerThickness { get; } = Stored<int>(s_general);
-    public static Preference<Option<int>> HiddenLineMode { get; } = Stored<int>(s_general);
-    public static Preference<Option<double>> ViewportXEdgeLength { get; } = Stored<double>(s_general);
-    public static Preference<Option<double>> ViewportXEdgeSensitivity { get; } = Stored<double>(s_general);
-    public static Preference<Option<double>> SilhouetteHighlightInnerFactor { get; } = Stored<double>(s_general);
-    public static Preference<Option<double>> SilhouetteHighlightInnerColorScale { get; } = Stored<double>(s_general);
-    public static Preference<Option<double>> SelectedObjectCornerLength { get; } = Stored<double>(s_general);
-    public static Preference<Option<double>> HiddenLineColorMixingFactor { get; } = Stored<double>(s_general);
-    public static Preference<Option<double>> HiddenLineThicknessScale { get; } = Stored<double>(s_general);
-    public static Preference<Option<System.Drawing.Color>> SelectedObjectCornerColor { get; } = Stored<System.Drawing.Color>(s_general);
-    public static Preference<Option<System.Drawing.Color>> HiddenLineColor { get; } = Stored<System.Drawing.Color>(s_general);
-    public static Preference<Option<bool>> IncludeDisplayModesInViewMenu { get; } = Stored<bool>(s_general, "ContextMenu." + nameof(IncludeDisplayModesInViewMenu));
-    public static Preference<Option<bool>> IncludeDisplayModesInObjectMenu { get; } = Stored<bool>(s_general, "ContextMenu." + nameof(IncludeDisplayModesInObjectMenu));
-    public static Preference<Option<bool>> IncludeDisplayModesInGripMenu { get; } = Stored<bool>(s_general, "ContextMenu." + nameof(IncludeDisplayModesInGripMenu));
-
-    // --- [MOUSE]
-
-    public static Preference<Option<bool>> TransparentOccluders { get; } = Stored<bool>(s_mouse);
-    public static Preference<Option<bool>> PickOccluded { get; } = Stored<bool>(s_mouse);
-    public static Preference<Option<bool>> PickingIgnoresGrouping { get; } = Stored<bool>(s_mouse);
-
-    // --- [MODELING_AIDS]
-
-    public static Preference<Option<bool>> ShowOrthoHashMarks { get; } = Stored<bool>(s_modelAid);
-    public static Preference<Option<bool>> DominantOrtho { get; } = Stored<bool>(s_modelAid);
-
-    public static Preference<Option<bool>> AutoHideGuides { get; } = Stored<bool>(SettingsNode.Options.Child("SmartTrack"));
-
-    // --- [VIEWPORT_APPEARANCE]
-
-    public static Preference<Option<int>> DirectionArrowThickness { get; } = Stored<int>(s_appearance);
-
-    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorU { get; } = Stored<System.Drawing.Color>(s_appearance);
-    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorV { get; } = Stored<System.Drawing.Color>(s_appearance);
-    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorW { get; } = Stored<System.Drawing.Color>(s_appearance);
-
-    public static Preference<Option<bool>> ShowViewportBorder { get; } = Stored<bool>(s_appearance);
+    // --- [INDICATORS]
 
     public static Preference<bool> SurfaceIndicators { get; } =
         Preference.Of(IO.lift(static () => Indicators(None)).OnMainThread, static shown => IO.lift(() => Indicators(Some(shown))).OnMainThread.Map(static _ => unit));
@@ -249,36 +183,6 @@ public static class Appearance {
         fixed (bool* wanted = shown.ToSeq().AsSpan())
             return HostNative.rhino_uv_indicators_set(wanted, prior);
     }
-
-    // --- [GRAPHICS]
-
-    public static Preference<Option<double>> WireThicknessScale { get; } = Stored<double>(s_graphics);
-    public static Preference<Option<double>> SkylightShadowResolutionScale { get; } = Stored<double>(s_graphics);
-
-    public static Preference<Option<bool>> AllowGpuProcedurals { get; } = Stored<bool>(s_graphics);
-    public static Preference<Option<bool>> QuadBuffering { get; } = Stored<bool>(s_graphics);
-
-    // --- [THEMES]
-
-    public static Preference<Option<int>> ApplicationVisualTheme { get; } = Stored<int>(s_themes);
-    public static Preference<Option<int>> CommandOptionsPresentationStyle { get; } = Stored<int>(s_themes);
-    public static Preference<Option<int>> LeftSidebarWidth { get; } = Stored<int>(s_themes);
-    public static Preference<Option<int>> RightSidebarWidth { get; } = Stored<int>(s_themes);
-
-    public static Preference<Option<bool>> UseVibrancy { get; } = Stored<bool>(s_themes);
-    public static Preference<Option<bool>> LeftSidebarIsOpen { get; } = Stored<bool>(s_themes);
-    public static Preference<Option<bool>> RightSidebarIsOpen { get; } = Stored<bool>(s_themes);
-
-    public static Preference<Option<string>> InspectorSidebarSections { get; } = Stored<string>(s_themes);
-
-    // --- [EDIT_DELAYS]
-
-    public static Preference<Option<NodaTime.Duration>> TextChangingDelay { get; } = Delay(Stored<double>(s_runtime, "TextChangingEventsDelay"));
-
-    public static Preference<Option<NodaTime.Duration>> StepDelay { get; } = Delay(Stored<double>(s_runtime, "StepEventsDelay"));
-
-    private static Preference<Option<NodaTime.Duration>> Delay(Preference<Option<double>> seconds)
-        => seconds.Map(static stored => stored.Map(NodaTime.Duration.FromSeconds), static delay => delay.Map(static held => held.TotalSeconds));
 
     // --- [ICONS]
 
@@ -297,9 +201,9 @@ public static class Appearance {
     public static Preference<int> PanelButtonSize { get; } = SizeSetting(
         static () => GetPanelButtonSize(ToolbarButtons), static size => SetPanelButtonSize(ToolbarButtons, size), maximum: PanelIconMaximum);
 
-    public static Preference<Option<int>> OSnapIconSize { get; } = Stored<int>(SettingsNode.Application);
+    public static Preference<Option<int>> OSnapIconSize { get; } = Preference.Stored<int>(SettingsNode.Application, new Key.Named(nameof(OSnapIconSize)));
 
-    public static Preference<Option<int>> SelectionFilterIconSize { get; } = Stored<int>(SettingsNode.Application);
+    public static Preference<Option<int>> SelectionFilterIconSize { get; } = Preference.Stored<int>(SettingsNode.Application, new Key.Named(nameof(SelectionFilterIconSize)));
 
     private static Preference<int> SizeSetting(Func<int> read, Action<int> write, int minimum = IconMinimum, int maximum = IconMaximum)
         => Preference.Of(Calls.Scoped(read).OnMainThread,
@@ -330,30 +234,4 @@ public static class Appearance {
             let available = stack - chrome - addend
             from fits in IO.lift(Fault.Unless(addend >= 0 && available >= 0, RhinoReason.OutOfRange, (stack, chrome, addend)))
             select checked((int)(available / pitch * pitch + addend))).OnMainThread;
-
-    // --- [CHOICES]
-
-    public static StateSource<InterfaceChoices> Choices { get; } = Preference.Of(
-        from dark in DarkMode.Read
-        from prompt in PromptLocation.Read
-        from style in s_promptStyle.Read
-        from known in IO.lift(Conversions.Known(style.IfNone(prompt.Style)))
-        from autocomplete in AutocompleteCommands.Read
-        from fuzzy in FuzzyAutocomplete.Read
-        from toolbar in ToolBarImageSize.Read
-        from tab in TabIconSize.Read
-        from panel in PanelButtonSize.Read
-        from padding in ButtonPadding.Read
-        select new InterfaceChoices(dark, prompt, known, autocomplete, fuzzy, toolbar, tab, panel, padding),
-        static choices => Preference.Swap(
-            DarkMode.Swap(choices.Dark),
-            PromptLocation.Swap(choices.Prompt),
-            PromptStyle.Swap(choices.Style),
-            AutocompleteCommands.Swap(choices.Autocomplete),
-            FuzzyAutocomplete.Swap(choices.Fuzzy),
-            ToolBarImageSize.Swap(choices.ToolbarIcons),
-            TabIconSize.Swap(choices.TabIcons),
-            PanelButtonSize.Swap(choices.PanelButtons),
-            ButtonPadding.Swap(choices.ToolbarPadding)).Map(unit),
-        Some(AppSettings.Changed + SettingsNode.Application.Saved)).State;
 }
