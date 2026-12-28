@@ -372,7 +372,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
                 line(false, back.count(), [&](const uint next) { return back.corner(next); });
                 around.closed != 0U && around.jamb <= 0.0F ? line(true, around.sides(), inset_corners(soffit, around.sides(), laid.gaps().xx)) : void();
             };
-            metal::any(way != 0 && period_of <= 0.0F) ? void() : each(Steps<material_zone_copies>(copies.x * copies.y), written);
+            each(Steps<material_zone_copies>(metal::any(way != 0 && period_of <= 0.0F) ? 0U : copies.x * copies.y), written);
         };
         each(Steps<9U>(!stands || metal::any(frame.square != 0) ? 0U
                        : metal::any(period_of > 0.0F)           ? 9U
