@@ -438,9 +438,12 @@ def _curvature(atlas: MeshAtlas, radii: tuple[float, ...], /) -> Generator[float
     """Measures the curvature of a tile within each radius, which holds whatever stands around the object."""
 
     def measured(planes: NDArray[numpy.float32], window: Window, /) -> Generator[float, None, Outcome[NDArray[numpy.float32]]]:
+        def filled(bent: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
+            planes[:, *window.texels()] = bent
+            return planes
+
         yield 1.0
-        found = atlas.texels(msgspec.structs.astuple(window)).curvature(radii)
-        return found.map(lambda bent: numpy.copyto(planes[:, *window.texels()], bent)).map(lambda _: planes)
+        return atlas.texels(msgspec.structs.astuple(window)).curvature(radii).map(filled)
 
     whole = yield from in_bands(atlas.shape, Ok(numpy.zeros((len(radii), *atlas.shape, 2), numpy.float32)), measured, texels=_BAND)
     return whole.map(tuple)

@@ -22,6 +22,7 @@ from rasm.materials.baking.surfaces import BakeSettings, form_slots, Formed, ins
 from rasm.materials.designs.materials import MaterialDesign
 from rasm.materials.designs.sources import read_plane, read_strokes, Receiver
 from rasm.materials.designs.trees import DesignTree, NAMESPACE
+from rasm.materials.surfaces.fields import FACINGS
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import predecessors
@@ -30,8 +31,8 @@ from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import reachable
 from rasm.records.progress import chained, continued, portion
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Listing, packaged_listing
-from rasm.textures.materials.maps import MaterialFile, MaterialMaps, OpenPBR
+from rasm.textures.materials.listing import listed, Listing
+from rasm.textures.materials.maps import MaterialFile, MaterialMaps, OpenPBR, Window
 from rasm.textures.materials.programs import Raster
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -181,7 +182,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return Error(Fault.of(Reason.OUTSIDE, self.unwrapped.receiver, chosen, member=f"one of the UDIM tiles {self.tiles}"))
         with ExitStack() as scope:
             laid = chained(self._measuring(chosen[0]), partial(self._raster, scope), share=0.8)
-            return (yield from chained(laid, lambda raster: self.settings.reading(raster, channels), share=0.3))
+            return (yield from chained(laid, lambda raster: self._reading(None if channels is None else tuple(channels), raster), share=0.3))
 
     def write(self, folder: Path, /, *, name: str, tiles: Collection[int] | None = None, channels: Iterable[str] | None = None) -> Generator[float, None, Outcome[dict[int, MaterialFile]]]:
         """Bakes every tile, or those chosen, to the file `<name>.<tile>.exr` in a folder.
@@ -252,14 +253,16 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             traced = placed.bind(lambda held: completed(_follow(source, same[slot], held.materials[slot]) for slot, source in sources.items()))
             return traced.bind(lambda _: placed)
 
-        listing: Outcome[Listing] = packaged_listing() if self.library is None else Ok(self.library.listing)
-
         def baked(held: tuple[Listing, Path | None], /) -> Generator[float, None, Outcome[ShownMaps]]:
-            asked = (*OpenPBR.properties(held[0]), *(("geometry_normal", "geometry_coat_normal") if self.nodes else ()), *channels)
+            asked = (*OpenPBR.properties(held[0]), *(FACINGS if self.nodes else ()), *channels)
             made = self.maps(channels=asked) if held[1] is None else self.write(held[1], name=bpy.path.clean_name(title), channels=asked)
             return (yield from chained(made, shown, share=0.75))
 
-        return (yield from continued(combined(listing, Ok(folder) if folder is not None else texture_folder() if self.filed else Ok(None)).outcome, baked))
+        return (
+            yield from continued(
+                combined(listed(None if self.library is None else self.library.listing), Ok(folder) if folder is not None else texture_folder() if self.filed else Ok(None)).outcome, baked
+            )
+        )
 
     # --- [TILES]
 
@@ -274,7 +277,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             def written(domain: SurfaceDomain, /) -> Generator[float, None, Outcome[Path]]:
 
                 def streamed(raster: Raster, /) -> Generator[float, None, Outcome[Path]]:
-                    read = partial(self.settings.reading, raster, channels)
+                    read = partial(self._reading, channels, raster)
                     return (
                         yield from continued(
                             self._identity(tile, channels), lambda identity: MaterialMaps.stream(path, self.settings.shape, read, texels=2**23 if self._lit(domain) else 2**22, identity=identity)
@@ -301,6 +304,11 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return node_surface(scope, self.context, over, self._lit(over), white_luminance=self.settings.white_luminance, listing=listing)
 
         return (yield from continued(form_slots(domain, {**dict.fromkeys(self.nodes, lit), **self.surfaces}), partial(self.settings.raster, domain)))
+
+    def _reading(self, channels: tuple[str, ...] | None, raster: Raster, window: Window | None = None, /) -> Generator[float, None, Outcome[MaterialMaps]]:
+        """Reads the properties asked for, by default all that are stored, with the normals of shader nodes, which say how a surface faces beside its height."""
+        asked = (*raster.listing.stored, *FACINGS) if channels is None and self.nodes else channels
+        return self.settings.reading(raster, asked, window)
 
     def _identity(self, tile: int, channels: tuple[str, ...] | None, /) -> Outcome[str]:
         """Tells a bake of one tile from any other before a texel is measured, blank where a slot holds more than a design, which alone states what it forms."""
