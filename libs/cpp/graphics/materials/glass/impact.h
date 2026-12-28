@@ -284,7 +284,8 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         pane.laid ? held.height : held.height + moved,
         held.coat + moved,
         all.gone.value > 0.0F ? 0.0F : held.age);
-    const Surface_state seen = all.within.seen_in(glass, held.constituent);
+    const auto within = with<&Embedded_body::depth>(all.within, metal::max(all.within.depth - all.gone.value * all.within.light.a, 0.0F));
+    const Surface_state seen = within.seen_in(glass, held.constituent);
     const auto powdered = with<&metal_surface_properties::roughness, &metal_surface_properties::coat>(beneath(seen.surface, float3(1.0F)), 1.0F, float4(1.0F, 1.0F, 1.0F, 0.0F));
     const Surface_state crushed = seen.replaced(powdered, all.lines, held.constituent).with<&Surface_state::height>(select(seen.height, seen.coat, all.lines.value > 0.5F)).raised(all.crumbs);
     const float standing = metal::isfinite(all.rim.value) ? 1.0F - coverage(all.rim).value : 1.0F;
