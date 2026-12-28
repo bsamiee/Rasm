@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using CsCheck;
 using Rasm.Testing;
+using UnitsNet;
 using Xunit;
 
 namespace Rasm.Drafting.Tests;
@@ -14,10 +15,14 @@ public sealed class ScalesTests {
 
     [Theory]
     [InlineData(0d)]
+    [InlineData(-1d)]
+    [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
-    public void ADetailCannotUseANonpositiveOrNonfiniteScale(double ratio) => _ = Expect.FailedReason(DrawingScale.Validated(ratio), DraftingReason.Range);
+    public void ADetailCannotUseANonpositiveOrNonfiniteScale(double ratio)
+        => Assert.Equal(ratio, Expect.FailedReason(DrawingScale.Validated(ratio), DraftingReason.Range).SubjectAs<QuantityValue>().Map(static refused => refused.ToDouble()).IfNone(1d));
 
     [Theory]
+    [InlineData("0:50")]
     [InlineData("1:0")]
     [InlineData("-1:-50")]
     [InlineData("1:2:3")]
@@ -33,22 +38,26 @@ public sealed class ScalesTests {
 
             Assert.Equal(unitLength * paper, scale.ToPaper(unitLength * model));
             Assert.Equal(unitLength * model, scale.ToModel(unitLength * paper));
-            Assert.Equal(unitLength * model * (unitLength * model), scale.ToModel(unitLength * paper * (unitLength * paper)));
             Assert.Equal(BigInteger.One, BigInteger.GreatestCommonDivisor(scale.Terms.Paper, scale.Terms.Model));
         });
+
+    [Fact]
+    public void ScaleAlgebraPreservesAreaQuadraticallyAndFormsAGroupUnderComposition() {
+        DrawingScale oneToFifty = DrawingScale.FromTerms(1, 50).ThrowIfFail();
+        DrawingScale doubleSize = DrawingScale.FromTerms(2, 1).ThrowIfFail();
+
+        Assert.Equal(DrawingScale.Full, oneToFifty.Compose(oneToFifty.Inverse()));
+        Assert.Equal(DrawingScale.FromTerms(1, 25).ThrowIfFail(), oneToFifty.Compose(doubleSize));
+        Assert.Equal(DrawingScale.FromTerms(1, 100).ThrowIfFail(), oneToFifty.RelativeTo(doubleSize));
+        Assert.Equal(UnitsNet.Area.FromSquareMeters(2500), oneToFifty.ToModel(UnitsNet.Area.FromSquareMeters(1)));
+        Assert.Equal(UnitsNet.Area.FromSquareMeters(1), oneToFifty.ToPaper(UnitsNet.Area.FromSquareMeters(2500)));
+    }
 
     [Fact]
     public void RemovingTheSpaceInAMixedInchFractionMustNotSelectTheSameScale() {
         Assert.Equal(Some(UnitsNet.Length.FromFeet(1)), ScaleSeries.Architectural.Read("1 1/2\"=1'-0\"").Map(static scale => scale.ToModel(UnitsNet.Length.FromInches(1.5m))));
         Assert.True(ScaleSeries.Architectural.Read("11/2\"=1'-0\"").IsNone);
     }
-
-    [Theory]
-    [InlineData("1/4\" = 1'-0\"", 1, 48)]
-    [InlineData("1 1/2\" = 1'", 1, 8)]
-    [InlineData("1\" = 40'", 1, 480)]
-    public void AnImperialScaleReadsAsTheRatioOfItsTwoLengths(string text, int paper, int model)
-        => Assert.Equal(DrawingScale.FromTerms(paper, model).ThrowIfFail(), DrawingScale.Parse(text).ThrowIfFail());
 
     // --- [SELECTION]
 

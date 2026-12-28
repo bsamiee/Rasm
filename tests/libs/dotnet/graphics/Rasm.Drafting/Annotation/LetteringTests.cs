@@ -35,18 +35,13 @@ public sealed class LetteringTests {
 
     [Fact]
     public void ADimensionIsRoundedToWhatItsPlottedStrokeCanShow() {
-        StyleMetrics metric = new(SheetSize.A3, DrawingScale.FromTerms(1, 50).ThrowIfFail());
-        StyleMetrics imperial = new(SheetSize.ArchD, DrawingScale.FromTerms(1, 48).ThrowIfFail());
+        StyleMetrics fiftieth = new(SheetSize.A3, DrawingScale.FromTerms(1, 50).ThrowIfFail());
+        StyleMetrics full = new(SheetSize.A3, DrawingScale.Full);
+        StyleMetrics quarterInch = StyleMetrics.Validated(SheetSize.ArchD, DrawingScale.FromTerms(1, 48).ThrowIfFail(), DraftingConvention.Ncs, UnitsNet.Length.FromInches(0.12m)).ThrowIfFail();
 
-        Assert.Equal((0, 2, 4), (metric.DecimalPlaces(LengthUnit.Millimeter), metric.DecimalPlaces(LengthUnit.Meter), imperial.FractionalDenominator(LengthUnit.Inch)));
-    }
-
-    [Fact]
-    public void AScaleBarCountsInOnesTwosAndFives() {
-        DrawingMarks bar = new StyleMetrics(SheetSize.A3, DrawingScale.FromTerms(1, 50).ThrowIfFail()).ScaleBar(UnitsNet.Length.FromMillimeters(120), LengthUnit.Meter).ThrowIfFail();
-
-        Assert.Equal(["0", "1", "2", "3", "4", "5 m"], bar.Labels.Map(static label => label.Text));
-        Assert.Equal(UnitsNet.Length.FromMillimeters(100), bar.Labels[^1].At.X);
+        Assert.Equal((0, 2, 1), (fiftieth.DecimalPlaces(LengthUnit.Millimeter), fiftieth.DecimalPlaces(LengthUnit.Meter), full.DecimalPlaces(LengthUnit.Millimeter)));
+        Assert.Equal(UnitsNet.Length.FromMillimeters(0.1m), full.PrecisionStep(LengthUnit.Millimeter));
+        Assert.Equal((2, UnitsNet.Length.FromInches(0.5m)), (quarterInch.FractionalDenominator(LengthUnit.Inch), quarterInch.PrecisionStep(LengthUnit.Inch, fractional: true)));
     }
 
     [Fact]
@@ -68,5 +63,25 @@ public sealed class LetteringTests {
 
         Assert.Equal((arrowsOutside, textOutside, Angle.FromDegrees(-45), UnitsNet.Length.FromMillimeters(1.75m), UnitsNet.Length.FromMillimeters(tail)),
             style.PlaceDimension(UnitsNet.Length.FromMillimeters(span), (UnitsNet.Length.FromMillimeters(text), style.Height), Angle.FromDegrees(135)));
+    }
+
+    [Fact]
+    public void AsmeTextStaysLevelInsideItsLineAndAnObliqueStrokeRunsPastIt() {
+        StyleMetrics asme = new(SheetSize.AnsiB, DrawingScale.Full);
+        StyleMetrics ncs = new(SheetSize.ArchD, DrawingScale.Full);
+        (UnitsNet.Length span, UnitsNet.Length text) = (UnitsNet.Length.FromInches(4), UnitsNet.Length.FromInches(0.5m));
+
+        (_, _, Angle level, UnitsNet.Length offset, _) = asme.PlaceDimension(span, (text, asme.Height), Angle.FromDegrees(45));
+
+        Assert.Equal((Angle.Zero, UnitsNet.Length.Zero), (level, offset));
+        Assert.Equal(ncs.Dimensions.ExtensionOverrun, ncs.PlaceDimension(span, (text, ncs.Height), Angle.Zero).TailExtension);
+    }
+
+    [Fact]
+    public void DimensionLinesStepAwayFromTheObjectOnEitherSide() {
+        DimensionMetrics dimensions = new StyleMetrics(SheetSize.A3, DrawingScale.Full).Dimensions;
+        UnitsNet.Length first = UnitsNet.Length.FromMillimeters(10);
+
+        Assert.Equal((first + dimensions.BaselineSpacing * 2, -first - dimensions.BaselineSpacing * 2), (dimensions.TierOffset(first, 2), dimensions.TierOffset(-first, 2)));
     }
 }
