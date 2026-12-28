@@ -5,6 +5,7 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Draw interfaces with controls, editors, text and motion from a description of their state, in a window or an image</Description>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -21,6 +22,7 @@
         <PackageReference Include="Markdig" />
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
+        <PackageReference Include="Microsoft.Win32.SystemEvents" />
         <PackageReference Include="NetTopologySuite" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="PolyType" />

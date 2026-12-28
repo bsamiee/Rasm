@@ -39,14 +39,6 @@ public closed record HostSignal {
     public sealed record Animating(Key Pane, HashSet<Key> Nodes) : HostSignal;
 }
 
-[SmartEnum]
-public sealed partial class DisplayChoice {
-    public static readonly DisplayChoice MoreContrast = new();
-    public static readonly DisplayChoice LessTransparency = new();
-    public static readonly DisplayChoice LessMotion = new();
-    public static readonly DisplayChoice WithoutColor = new();
-}
-
 public sealed record HostAppearance(ColorScheme ColorScheme, TextFace Face, float TextSize, float ControlHeight, float CornerShare, NodaTime.Duration Repeat, QuantityFormat Format, FontCollection Fonts) {
     public HashSet<DisplayChoice> Choices { get; init; }
     public float Headroom { get; init; } = 1f;
