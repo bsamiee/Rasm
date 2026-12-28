@@ -90,9 +90,6 @@ public closed record Figure {
     public sealed record Analyzed(Seq<GeometryBase> Geometry, SurfaceAnalysis Analysis, Color Color) : Figure {
         public Option<MeshingParameters> Meshing { get; init; }
     }
-    public sealed record Field(AnalysisPrepared Prepared, AnalysisPalette Palette) : Figure {
-        public Option<AnalysisMeshCache> Cache { get; init; }
-    }
     public sealed record Outlined(RhinoObject Subject, ObjectOutline Outline, Color Color) : Figure;
     public sealed record Directions(SurfaceDirectionIndicators Value) : Figure;
     public sealed record Placed(Transform Motion, Seq<Figure> Figures) : Figure;
@@ -121,7 +118,6 @@ public closed record Figure {
             Shaded shaded => Spanned(shaded.Geometry),
             Wires wires => Spanned(wires.Geometry),
             Analyzed analyzed => Spanned(analyzed.Geometry),
-            Field field => Moved(field.Prepared.Bounds),
             Points points => new BoundingBox(points.At.Map(point => pose * point)),
             Arrows arrows => new BoundingBox(arrows.Along.Bind(line => Seq(pose * line.From, pose * line.To))),
             Annotation label => label.Text.GetBoundingBox(pose),

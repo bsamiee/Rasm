@@ -72,12 +72,6 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
                 Some: material => Paint(pipeline => pipeline.DrawInstanceDefinitionShaded(block.Value, material)),
                 None: () => Paint(pipeline => pipeline.DrawInstanceDefinition(block.Value))),
             Figure.Analyzed analyzed => Analyze(analyzed),
-            Figure.Field field => Scopes.Acquired(IO.lift(() => field.Cache.Match(
-                    Some: cache => cache.Acquire(field.Prepared, field.Palette), None: () => field.Prepared.Paint(field.Palette))))
-                .Bind(lease => Paint(pipeline => {
-                    foreach (Mesh mesh in lease.Meshes)
-                        pipeline.DrawMeshFalseColors(mesh);
-                })),
             Figure.Outlined outline => Preview(None, None, new() {
                 document = Conversions.Unset(Conversions.Serial(outline.Subject.Document)), id = outline.Subject.Id,
             }, outline.Color, outline.Outline.Row),
