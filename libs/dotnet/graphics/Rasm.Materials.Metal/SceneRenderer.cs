@@ -380,7 +380,7 @@ internal sealed unsafe class NativeScene : IDisposable {
 
     [Description("Samples the picture holds afterwards, whole ones also where the call was stopped")]
     internal Fin<uint> Render(ScenePicture picture, material_shot[] shots, NativeLighting lighting, WorkPace pace, CancellationToken stop)
-        => picture.Parameters.Bind(stated => NativeCall.Watched(stop, progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
+        => picture.Parameters.Bind(stated => NativeCall.Watched(progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
             material_picture planes = stated;
             fixed (material_shot* first = shots) {
                 material_status status = MetalMaterials.Interface->scene_render(
@@ -390,5 +390,5 @@ internal sealed unsafe class NativeScene : IDisposable {
                 GC.KeepAlive(picture);
                 return (holds ? material_status.done : status, samples);
             }
-        }, nameof(ScenePicture))))));
+        }, nameof(ScenePicture)))), stop));
 }
