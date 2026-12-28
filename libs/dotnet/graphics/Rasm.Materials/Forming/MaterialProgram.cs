@@ -13,8 +13,8 @@ namespace Rasm.Materials.Forming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal readonly record struct PictureKey(string Path, bool Color, Option<FileStamp> Stamp) {
-    internal static PictureKey Of(MaterialImage image) => new(image.Path, image.Color, image.Picture.IsSome ? None : FileStamp.At(image.Path));
+internal readonly record struct PictureKey(string Path, bool Color, int Page, Option<string> Layer, Option<FileStamp> Stamp) {
+    internal static PictureKey Of(MaterialImage image) => new(image.Path, image.Color, image.Page, image.Layer, image.Picture.IsSome ? None : FileStamp.At(image.Path));
 }
 
 internal sealed class DesignTextures(Seq<PictureKey> order, HashMap<PictureKey, SurfaceTexture> textures) : IDisposable {

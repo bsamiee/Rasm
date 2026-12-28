@@ -15,6 +15,7 @@ dependencies = [
     "numpy",
     "opencolorio",
     "openimageio",
+    "pypdfium2",
     "rasm-bindings",
     "rasm-rasters",
     "rasm-records",

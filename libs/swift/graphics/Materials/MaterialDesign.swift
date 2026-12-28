@@ -16,6 +16,8 @@ internal import Synchronization
         public let place: String
         public let path: String
         public let isColor: Bool
+        public let page: Int
+        public let layer: String?
         public let picture: FieldPicture?
 
         public var url: URL? { picture?.fileURL }
@@ -72,8 +74,9 @@ internal import Synchronization
         let graph = unsafe library.runtime.design_graph_read(handle).pointee
         images = unsafe UnsafeBufferPointer(start: graph.images, count: graph.image_count).map { image in
             let (path, isColor) = unsafe (String(cString: image.path), image.color != 0)
-            let file = path.isEmpty ? nil : FieldPicture.file(URL(filePath: path, directoryHint: .notDirectory, relativeTo: directory).absoluteURL, holds: isColor ? .color : .data)
-            return unsafe Image(place: String(cString: image.place), path: path, isColor: isColor, picture: held[path] ?? file)
+            let (page, layer) = unsafe (Int(image.page), String(cString: image.layer))
+            let file = path.isEmpty ? nil : FieldPicture.file(URL(filePath: path, directoryHint: .notDirectory, relativeTo: directory).absoluteURL, holds: isColor ? .color : .data, page: page)
+            return unsafe Image(place: String(cString: image.place), path: path, isColor: isColor, page: page, layer: layer.isEmpty ? nil : layer, picture: held[path] ?? file)
         }
         variants = unsafe UnsafeBufferPointer(start: graph.variants, count: graph.variant_count).map { variant in
             unsafe Variant(name: String(cString: variant.name), approvedAt: variant.approved > 0 ? Date(timeIntervalSince1970: variant.approved) : nil)

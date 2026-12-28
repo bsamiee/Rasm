@@ -101,6 +101,8 @@ struct Guide {
 
 struct Picture {
     std::string path{};
+    std::uint32_t page{};
+    std::string layer{};
     field_picture_content content{};
     void* _Nullable texture{};
 };

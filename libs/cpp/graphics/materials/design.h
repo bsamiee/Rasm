@@ -45,7 +45,8 @@ typedef struct material_image {
     const char* place MEANING("Slot that shows it, as fields.letters.image, which an edit takes");
     const char* path MEANING("File as the design states it, empty for a texture the caller holds");
     uint32_t color MEANING("1 to read it as color into linear Rec.709, 0 to keep its values");
-    uint32_t reserved;
+    uint32_t page MEANING("Page of the linked document, counted from zero");
+    const char* layer MEANING("Name of a layer or an empty string for the composite");
 } material_image;
 
 typedef struct material_variant {

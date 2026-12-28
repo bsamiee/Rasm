@@ -208,7 +208,7 @@ package final class DesignParts: Sendable {
             case .texture, .image, .made: .object(["path": .string(try name(of: picture))])
             }
         let region = picture.region.map { region in JSONValue.array([region.minX, region.minY, region.width, region.height].map { number in .stated(Double(number)) }) }
-        return source.stating(["content": picture.holds.stated, "region": region])
+        return source.stating(["content": picture.holds.stated, "page": picture.page == 0 ? nil : .stated(Double(picture.page)), "region": region])
     }
 
     private func name(of picture: FieldPicture) throws(RenderingError) -> String {
@@ -231,6 +231,7 @@ package final class DesignParts: Sendable {
             case (nil, nil): path.isEmpty ? .content : .file(URL(naming: path, relativeTo: directory))
             }
         var picture = FieldPicture(source, holds: try choice("content", of: stated) ?? known?.holds ?? .color)
+        picture.page = stated["page"]?.stated.flatMap { value in Int(exactly: value) } ?? known?.page ?? 0
         let region = stated["region"]?.list?.compactMap(\.stated) ?? []
         picture.region = region.count == 4 ? CGRect(x: region[0], y: region[1], width: region[2], height: region[3]) : nil
         return picture

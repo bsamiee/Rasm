@@ -5,6 +5,7 @@ using System.IO.Hashing;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Microsoft.Win32.SafeHandles;
+using PDFtoImage;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
@@ -90,7 +91,7 @@ public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, 
     public IO<Unit> Save(string path, OutputDepth depth) => Converted(path, depth).Bind(file => file.Save(path, Metadata));
 }
 
-internal enum ImageFamily { Exr, Tiff, Radiance, Raster }
+internal enum ImageFamily { Exr, Tiff, Pdf, Radiance, Raster }
 
 internal readonly union ImageBytes(FileStream, ReadOnlyMemory<byte>);
 
@@ -242,6 +243,14 @@ public closed record PictureFile {
 
     private static IO<OpenedImage> Image(Input input)
         => (input.Family, input.File.Page) switch {
+            (ImageFamily.Pdf, var page) => IO.lift(() => {
+                using Stream document = Reader(input.Bytes);
+                using MemoryStream picture = new();
+                int pages = Conversion.GetPageCount(document, leaveOpen: true);
+                document.Position = 0;
+                Conversion.SavePng(picture, document, page, leaveOpen: true);
+                return (Pixels: new ReadOnlyMemory<byte>(picture.ToArray()), Pages: pages);
+            }).Bind(sheet => RasterFiles.Image(sheet.Pixels, input.File.Name).Map(image => image with { Pages = IO.pure(sheet.Pages) })),
             (ImageFamily.Tiff, var page) => TiffFiles.Image(input.Bytes, input.File.Name, page),
             (_, not 0) => IO.fail<OpenedImage>(Fault.Of(ImagingReason.NoSamples, input.File)),
             (ImageFamily.Exr, _) => ExrSource.Opened(input.Bytes, input.File.Name, partial: false).Map(static source => source.Image),
@@ -302,7 +311,7 @@ public closed record PictureFile {
     private static ImageFamily Family(Stream stream) {
         Span<byte> header = stackalloc byte[TiffFiles.HeaderSize];
         ReadOnlySpan<byte> held = header[..stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false)];
-        return ExrFile.IsExr(held) ? ImageFamily.Exr : TiffFiles.Detected(held) ? ImageFamily.Tiff : RadianceFiles.Detected(held) ? ImageFamily.Radiance : ImageFamily.Raster;
+        return held.StartsWith("%PDF-"u8) ? ImageFamily.Pdf : ExrFile.IsExr(held) ? ImageFamily.Exr : TiffFiles.Detected(held) ? ImageFamily.Tiff : RadianceFiles.Detected(held) ? ImageFamily.Radiance : ImageFamily.Raster;
     }
 
     // --- [WRITING]

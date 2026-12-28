@@ -265,7 +265,9 @@ Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t re
     images.assign_range(every | std::views::transform([](const Node& node) static {
         return node.made.pictures | std::views::transform([&node](const Picture_slot& held) {
             const auto slot = got<field_picture_slot>(node.made.at(held.at));
-            return material_image{.place = held.place.c_str(), .path = text_of(slot.path).data(), .color = slot.content == field_picture_content_color ? 1U : 0U, .reserved = 0U};
+            return material_image{
+                .place = held.place.c_str(), .path = text_of(slot.path).data(), .color = slot.content == field_picture_content_color ? 1U : 0U, .page = held.page, .layer = held.layer.c_str()
+            };
         });
     }) | std::views::join);
     const auto drawn = std::span<const material_node>{described}.subspan(nodes.size());

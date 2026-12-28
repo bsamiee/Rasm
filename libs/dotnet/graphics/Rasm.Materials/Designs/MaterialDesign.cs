@@ -27,7 +27,10 @@ public sealed record MaterialImage(string Place, string Path, bool Color) {
     [Description("Held in memory, under a path made from its content. No file stands there until the design is saved")]
     public Option<PixelFrame> Picture { get; init; }
 
-    public IO<PixelFrame> Open() => Picture.Map(static held => IO.pure(held)).IfNone(() => PictureFile.Read(Path, values: !Color));
+    [Description("Page of the linked file, from zero")] public int Page { get; init; }
+    [Description("Name of the layer, absent for the composite")] public Option<string> Layer { get; init; }
+
+    public IO<PixelFrame> Open() => Picture.Map(static held => IO.pure(held)).IfNone(() => PictureFile.Read(new ImageLocation(Path) { Page = Page }, Layer, values: !Color));
 
     [Description("One number for its content, the same in memory as in the file a design saves it to")]
     internal IO<UInt128> Digest => Picture.Match(
@@ -86,7 +89,9 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             Fields = Laid(Graph->fields, (int)Graph->field_count);
             Steps = Laid(Graph->nodes, (int)Graph->count);
             Images = toSeq(new ReadOnlySpan<material_image>(Graph->images, (int)Graph->image_count).ToArray())
-                .Map(static image => new MaterialImage(MaterialLibrary.Text(image.place), MaterialLibrary.Text(image.path), image.color is not 0u)).Strict();
+                .Map(static image => new MaterialImage(MaterialLibrary.Text(image.place), MaterialLibrary.Text(image.path), image.color is not 0u) {
+                    Page = (int)image.page, Layer = MaterialLibrary.Text(image.layer) is { Length: > 0 } layer ? Some(layer) : None,
+                }).Strict();
             States = toSeq(new ReadOnlySpan<material_variant>(Graph->variants, (int)Graph->variant_count).ToArray())
                 .Map(static state => (MaterialLibrary.Text(state.name), state.approved is 0d ? Option<DateTimeOffset>.None : Some(DateTimeOffset.UnixEpoch.AddSeconds(state.approved)))).Strict();
         }

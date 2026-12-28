@@ -14,13 +14,15 @@ import msgspec
 import numpy
 import OpenImageIO
 import PyOpenColorIO
+import pypdfium2
 
 from rasm.rasters.analysis.texture import relief
 from rasm.rasters.color.processors import space_processor
-from rasm.rasters.files.buffers import Depth, reduced
+from rasm.rasters.files.buffers import applied, Depth, reduced
 from rasm.rasters.files.formats import Format
 from rasm.rasters.files.images import opened, read_file
-from rasm.records.faults import accumulated, completed, Fault, keyed, named, Outcome, Reason
+from rasm.rasters.files.multilayer import Multilayer
+from rasm.records.faults import accumulated, completed, Fault, keyed, named, Outcome, present, Reason
 from rasm.records.names import words
 from rasm.textures.materials.listing import Channel, listed, Listing, packaged_words, Plane, Shipped, Transform
 from rasm.textures.materials.maps import ADDRESSES, COVERAGE, MaterialMaps, PITCH, Window
@@ -557,14 +559,30 @@ def color_config() -> PyOpenColorIO.Config:
     return PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
 
 
-def read_plane(path: Path, /, *, color: bool) -> Outcome[Plane]:
-    """Reads an image as a plane, converted to linear Rec.709 where it holds a color and as stored where it holds data."""
+def read_plane(path: Path, /, *, color: bool, page: int = 0, layer: str = "") -> Outcome[Plane]:
+    """Reads one page or named layer as linear Rec.709 color or as stored values."""
     config = color_config()
-    if not color:
-        return read_file(path, config, colorspace=PyOpenColorIO.ROLE_DATA).map(lambda image: image.pixels)
-    return read_file(path, config, straight=True).bind(
-        lambda image: space_processor(config, image.colorspace, "lin_rec709").map(lambda cpu: image.transformed(cpu, "lin_rec709", straight=True).pixels)
-    )
+
+    def rendered() -> Plane:
+        with pypdfium2.PdfDocument(path) as document:
+            bitmap = document[page].render(rev_byteorder=True)
+            return numpy.asarray(bitmap.to_numpy(), dtype=numpy.float32) / numpy.float32(255)
+
+    def linear(plane: Plane) -> Outcome[Plane]:
+        return space_processor(config, "srgb_tx", "lin_rec709").map(lambda cpu: applied(cpu, plane, straight=True)) if color else Ok(plane)
+
+    def part(file: Multilayer) -> Outcome[int]:
+        return present(path, layer, next((held.part for held in file.layers if held.title == layer), None))
+
+    def read(index: int) -> Outcome[Plane]:
+        result = read_file(path, config, subimage=index, straight=color, colorspace=None if color else PyOpenColorIO.ROLE_DATA)
+        return result.bind(
+            lambda image: space_processor(config, image.colorspace, "lin_rec709").map(lambda cpu: image.transformed(cpu, "lin_rec709", straight=True).pixels) if color else Ok(image.pixels)
+        )
+
+    if path.suffix.lower() in {".pdf", ".ai"}:
+        return catch(rendered, exception=(OSError, IndexError, pypdfium2.PdfiumError))().map_error(partial(Fault.of, Reason.UNREADABLE, path)).bind(linear)
+    return Multilayer.read(path).bind(part).bind(read) if layer else read(page)
 
 
 def _fitted(pixels: Plane, shape: tuple[int, int], /) -> Outcome[Plane]:

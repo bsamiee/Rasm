@@ -33,9 +33,10 @@ public struct FieldPicture: Hashable, Sendable {
 
     public var source: Source
     public var holds: field_picture_content
+    public var page = 0
     public var region: CGRect? = nil
 
-    public init(_ source: Source, holds: field_picture_content) { (self.source, self.holds) = (source, holds) }
+    public init(_ source: Source, holds: field_picture_content, page: Int = 0) { (self.source, self.holds, self.page) = (source, holds, page) }
 
     package var isMoving: Bool {
         switch source {
@@ -66,7 +67,7 @@ extension FieldPicture {
 
     public static func texture(_ texture: any MTLTexture, holds: field_picture_content = .data) -> Self { Self(.texture(texture), holds: holds) }
 
-    public static func file(_ url: URL, holds: field_picture_content = .color) -> Self { Self(.file(url), holds: holds) }
+    public static func file(_ url: URL, holds: field_picture_content = .color, page: Int = 0) -> Self { Self(.file(url), holds: holds, page: page) }
 
     public static func image(_ image: CGImage, holds: field_picture_content = .color) -> Self { Self(.image(image), holds: holds) }
 

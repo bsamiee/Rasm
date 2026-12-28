@@ -17,6 +17,7 @@ private struct UploadKey: Hashable {
 private struct ImageKey: Hashable {
     let source: FieldPicture.Source
     let region: CGRect?
+    var page = 0
     var changed: Date? = nil
 }
 
@@ -69,9 +70,9 @@ extension FieldPicture {
             case .content, .texture, .made: nil
             case .image(let image): image
             case .file(let url):
-                try images.value(forKey: ImageKey(source: source, region: nil, changed: url.changed)) { () throws(RenderingError) in
+                try images.value(forKey: ImageKey(source: source, region: nil, page: page, changed: url.changed)) { () throws(RenderingError) in
                     let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-                    switch CGImageSourceCreateWithURL(url as CFURL, nil).flatMap({ source in CGImageSourceCreateImageAtIndex(source, 0, options) }) {
+                    switch CGImageSourceCreateWithURL(url as CFURL, nil).flatMap({ source in CGImageSourceCreateImageAtIndex(source, page, options) }) {
                     case let image?: return image
                     case nil: throw .unreadable(url)
                     }

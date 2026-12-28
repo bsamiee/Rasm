@@ -214,6 +214,8 @@ class Picture(msgspec.Struct, frozen=True):
     place: str
     path: str
     color: bool
+    page: int = 0
+    layer: str = ""
 
 
 class Moved(msgspec.Struct, frozen=True, tag="move"):
@@ -384,7 +386,11 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             if plane is not None:
                 return self.library.picture(image.path, lambda: Ok(plane))
             written = catch(Path.stat, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNREADABLE, path))
-            return written.bind(lambda file: self.library.picture((path.resolve(), file.st_mtime_ns, file.st_size, image.color), lambda: read_plane(path, color=image.color)))
+            return written.bind(
+                lambda file: self.library.picture(
+                    (path.resolve(), file.st_mtime_ns, file.st_size, image.color, image.page, image.layer), lambda: read_plane(path, color=image.color, page=image.page, layer=image.layer)
+                )
+            )
 
         def compiled(pictures: tuple[Texture | None, ...], /) -> Outcome[Program]:
             name = "design" if self.substance is None else self.substance.name
@@ -451,7 +457,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             return Step(place=place, stage=stages[node.stage.decode()], document=held, before=node.before - 1 if node.before else None, second=node.second - 1 if node.second else None)
 
         def image(held: ctypes.Structure, /) -> Picture:
-            return Picture(held.place.decode(), held.path.decode(), bool(held.color))
+            return Picture(held.place.decode(), held.path.decode(), bool(held.color), held.page, held.layer.decode())
 
         laws = (node for node in graph.fields[: graph.field_count] if re.fullmatch(rb"fields\.[^.\[]+", node.place))
         return cls(

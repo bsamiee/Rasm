@@ -25,6 +25,7 @@
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
+        <PackageReference Include="PDFtoImage" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="Sep" />
         <PackageReference Include="ShimSkiaSharp" />

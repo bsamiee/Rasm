@@ -49,7 +49,7 @@ extension MaterialLibrary {
 extension ImagingQueue {
     fileprivate func texture(of picture: FieldPicture, isMipmapped: Bool) async throws(RenderingError) -> any MTLTexture {
         let isColor = picture.holds == .color
-        let (name, image, layout) = try picture.opened(as: isColor ? [.applyOrientationProperty: true] : [.applyOrientationProperty: true, .colorSpace: NSNull()])
+        let (name, image, layout) = try await picture.opened(isColor: isColor)
         let bounds = try image.extent.finitePixelExtent()
         let isEncoded = isColor && layout.depth == .byte && image.colorSpace?.name == CGColorSpace.sRGB
         let isSingle = !isColor && layout.isGray && layout.isOpaque
@@ -84,8 +84,12 @@ extension ImagingQueue {
 }
 
 extension FieldPicture {
-    fileprivate func opened(as options: [CIImageOption: Any]) throws(RenderingError) -> (name: String, image: CIImage, layout: BitmapLayout) {
+    fileprivate func opened(isColor: Bool) async throws(RenderingError) -> (name: String, image: CIImage, layout: BitmapLayout) {
+        let options: [CIImageOption: Any] = isColor ? [.applyOrientationProperty: true] : [.applyOrientationProperty: true, .colorSpace: NSNull()]
         switch source {
+        case .file(let url) where page != 0 || ["ai", "pdf"].contains(url.pathExtension.lowercased()):
+            let revision = try await ImageSource.file(url).revision(at: page)
+            return (url.lastPathComponent, revision.image(), revision.layout)
         case .file(let url):
             switch CIImage(contentsOf: url, options: options) {
             case let image?: return (url.lastPathComponent, image, BitmapLayout(stating: image.properties))

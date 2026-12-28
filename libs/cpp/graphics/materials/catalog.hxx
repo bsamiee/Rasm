@@ -46,6 +46,8 @@ struct Address {
 
 struct Picture_slot {
     std::string place{};
+    std::uint32_t page{};
+    std::string layer{};
     Address at{};
 };
 

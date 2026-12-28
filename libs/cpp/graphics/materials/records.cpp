@@ -269,7 +269,10 @@ auto value_json(const material_parameter& parameter, const Value& value) -> glz:
     const auto lanes = std::max(1U, parameter.lanes);
     const auto control = [&](const Control& held) { return control_json(parameter, held); };
     const auto slot = Overloaded{
-        [](const Picture& held) static { return json_object({{"path", held.path}, {"content", name_of(held.content)}}); },
+        [](const Picture& held) static {
+            return json_object(
+                {{"path", held.path}, {"page", held.page > 0U ? std::optional{glz::generic(double{held.page})} : std::nullopt}, {"layer", text_json(held.layer)}, {"content", name_of(held.content)}});
+        },
         [&](const Guide& held) {
             return json_object(
                 {{"field", source_json(held.source)}, {"lane", name_of(held.lane)}, {"extent", glz::generic(glz::generic::array_t{glz::generic(held.extent[0]), glz::generic(held.extent[1])})}},
@@ -751,7 +754,18 @@ struct Record_decoder {
     auto picture(Picture& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal> {
         const auto* const object = value.get_if<glz::generic::object_t>();
         const auto file = [&](const glz::generic& stated, const std::string& at) { return write_text(held.path, stated, at); };
-        return object != nullptr ? read_object(*object, place, "a picture", {{.name = "path", .read = file}, {.name = "content", .read = choosing(held.content)}}) : file(value, place);
+        const auto layer = [&](const glz::generic& stated, const std::string& at) { return write_text(held.layer, stated, at); };
+        const auto page = [&](const glz::generic& stated, const std::string& at) {
+            const material_parameter index{.name = "page", .code = "1", .least = 0.0, .most = double{std::numeric_limits<std::int32_t>::max()}, .scalar = parameter_scalar_uint32, .lanes = 1U};
+            return lane_of(index, stated, at).and_then([&](double value_at) {
+                return fits(index, value_at) ? accepted().transform([&] { held.page = static_cast<std::uint32_t>(value_at); }) : unfit(stated, at, ", no page number");
+            });
+        };
+        return object != nullptr ? read_object(*object,
+                                       place,
+                                       "a picture",
+                                       {{.name = "path", .read = file}, {.name = "page", .read = page}, {.name = "layer", .read = layer}, {.name = "content", .read = choosing(held.content)}})
+                                 : file(value, place);
     }
 
     auto answer(Response& held, const material_parameter& parameter, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal> {
@@ -1179,7 +1193,7 @@ struct Writer {
                 const auto bind = [&] {
                     made.texts.push_back(slot.path);
                     put(made.at(own), field_picture_slot{.texture = slot.texture, .path = nullptr, .content = slot.content, .slot = 0U});
-                    made.pictures.push_back({.place = spot, .at = own});
+                    made.pictures.push_back({.place = spot, .page = slot.page, .layer = slot.layer, .at = own});
                     return accepted();
                 };
                 return !slot.path.empty() || slot.texture != nullptr || reads_picture(definition.name, made.at(at)) ? bind() : accepted();
