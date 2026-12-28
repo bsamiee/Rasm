@@ -48,10 +48,12 @@ final class LitModel: Sendable {
         }
     }
 
-    struct Shown: Sendable {
+    final class Shown: Sendable {
         let subject: Subject
         let camera: Camera
         let picture: MaterialViewport.Picture
+
+        init(_ picture: MaterialViewport.Picture, of subject: Subject, from camera: Camera) { (self.picture, self.subject, self.camera) = (picture, subject, camera) }
 
         func lit(numbered numbering: ModelNumbering) -> SurfaceLit? {
             picture.depths.map { depths in SurfaceLit(picture.texture, depths: depths, identities: subject.numbering == numbering ? picture.identities : nil, camera: camera) }
@@ -124,7 +126,7 @@ final class LitModel: Sendable {
                 subject.shapes(from: origin), .camera(camera), by: subject.light.studio, width: subject.size.x, height: subject.size.y, quality: subject.light.quality, isIdentified: true
             ) { [self] picture in
                 let overtaken = state.withLock { held in
-                    held.shown = Shown(subject: subject, camera: camera, picture: picture)
+                    held.shown = Shown(picture, of: subject, from: camera)
                     return held.overtaken
                 }
                 overtaken?.cancel()

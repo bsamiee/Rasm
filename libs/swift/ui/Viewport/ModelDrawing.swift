@@ -334,6 +334,10 @@ extension ModelScene {
         let light = try style.surface.light.map { light throws(RenderingError) in
             try retained.light.shown(for: LitModel.Subject(bodies, shown: shares.surfaces, by: light, from: pose, width: width, height: height))
         }
+        switch light?.light {
+        case let shown?: graph.retain(object: shown)
+        case nil: ()
+        }
         let view = ModelPicture(context: frame.context, style: style, bodies: bodies, buffer: buffer, shares: shares, rays: rays, light: light?.light, retained: retained, session: session)
         let drawn =
             switch try pose.lens.isRound {
