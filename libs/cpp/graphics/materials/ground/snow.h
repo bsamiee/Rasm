@@ -125,8 +125,11 @@ constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell 
     const Dual<2> whole = older.depth + thickness;
     const Dual<2> mass = older.ice * older.depth + thickness * settled;
     const Dual<2> fallen = mass / (whole + older.pressed);
-    const Surface_state host = ground.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden>(
-        with<&Surface_surroundings::loose>(around, around.loose + thickness), firm, snowed && ground.ice.value > 0.0F ? ground.ice : Differential(-fallen), snowed ? ground.overburden : Differential());
+    const Surface_state host =
+        ground.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden>(with<&Surface_surroundings::loose>(around, around.loose + thickness),
+            firm,
+            snowed && ground.ice.value > 0.0F ? ground.ice : Differential(-fallen),
+            snowed ? ground.overburden : Differential());
 
     const auto covering = [&] {
         const Surface_state bare =
@@ -154,12 +157,13 @@ constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell 
         const Surface_state pored = face.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::moisture, &Surface_state::flakes>(
             1.0F - mass / whole, whole, (older.depth * ground.moisture.field() + thickness * metal::saturate(snow.moisture * (1.0F + warmed))) / whole, flakes);
         const Surface_state skin =
-            pored.with<&Surface_state::surface, &Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden, &Surface_state::height, &Surface_state::coat>(
-                seen,
+            pored.with<&Surface_state::surface, &Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden, &Surface_state::height, &Surface_state::coat>(seen,
                 with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, (snowed ? around.loose : Dual<2>()) + thickness, float3(snow.body.solved().color)),
                 firm,
                 fallen,
-                host.overburden, firm + face.height, added(ground.coat, thickness, -1.0F) + face.height);
+                host.overburden,
+                firm + face.height,
+                added(ground.coat, thickness, -1.0F) + face.height);
         return standing.value > thinnest_snow ? covered(host, skin, shape_coverage(0.5F * edge - standing, edge)) : host;
     };
     return thickness.value <= 0.0F || settled * grain <= 0.0F ? ground : left.value > -snow.crest() ? covering() : host;
