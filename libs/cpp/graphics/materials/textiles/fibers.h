@@ -163,7 +163,7 @@ struct Cloth_sample {
             .power = leaned + float3(lost[0].x, lost[1].y, lost[0].y) + packed,
             .cover = 1.0F,
             .height = height.value,
-            .relief = height.value * height.value,
+            .relief = height.value * height.value + height.variance,
             .edge = 0.0F,
             .grade = height.slope,
             .passing = fiber.passing * spun,
@@ -266,6 +266,21 @@ struct Crossed_sample {
     Cloth_sample first;
     Cloth_sample second;
 
+    MEANING("The flash of one system as the color of its shine, as a surface holds two highlights in all and crossed systems take one each") static auto shining(const metal_surface_properties surface)
+        -> metal_surface_properties {
+        const float3 flash = surface.base.rgb * (surface.base.a * surface.haze.a);
+        const float3 shine = surface.specular.rgb * (surface.specular.a * surface_index_reflect(surface.ior)) + flash;
+        const float most = metal::max3(shine.x, shine.y, shine.z);
+        const float amplitude = metal::sqrt(metal::min(most, 0.9F));
+        return with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::haze>(
+            surface,
+            float4(surface.base.rgb * (1.0F - surface.haze.a), surface.base.a),
+            float4(safe_div(shine, float3(most)), 1.0F),
+            (1.0F + amplitude) / (1.0F - amplitude),
+            mixed_roughness(surface.roughness, surface.haze_roughness, safe_div(metal::max3(flash.x, flash.y, flash.z), most)),
+            metal_surface_properties_dielectric.haze);
+    }
+
     friend auto operator+(const Crossed_sample a, const Crossed_sample b) -> Crossed_sample { return {a.first + b.first, a.second + b.second}; }
 
     friend auto operator*(const Crossed_sample a, const Dual<2> weight) -> Crossed_sample { return {a.first * weight, a.second * weight}; }
@@ -277,7 +292,11 @@ struct Crossed_sample {
         const Cloth_sample seen = whole.warped(plane);
         const auto optics = seen.lit(held.surface);
         const auto crossed = [&] {
-            const auto one = [&](const Cloth_sample system) { return with<&metal_surface_properties::opacity>(system.warped(plane).lit(held.surface, seen.lean()), 1.0F); };
+            const bool flashing = caliper > 0.0F && metal::min(first.flash, second.flash) > 0.0F;
+            const auto one = [&](const Cloth_sample system) {
+                const auto own = with<&metal_surface_properties::opacity>(system.warped(plane).lit(held.surface, seen.lean()), 1.0F);
+                return flashing ? shining(own) : own;
+            };
             return with<&metal_surface_properties::opacity>(phase_mixed(one(first), one(second), second.cover / whole.cover), optics.opacity);
         };
         return (caliper > 0.0F ? whole : whole.resolved()).over(held, depth, caliper, metal::min(first.cover, second.cover) > 0.0F ? crossed() : optics);
