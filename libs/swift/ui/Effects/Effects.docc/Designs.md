@@ -104,21 +104,42 @@ let shown = try received.value(ImageEffectChain.self, at: "effects", knowing: cl
 try await renderer.export([ClipCut(take)], through: shown, to: film, showing: size)
 ```
 
-## [02]-[OWN_EFFECTS]
+### [01.5]-[LOOPING_NOISE]
 
-`Effect` refines `Codable`, so the compiler writes the coding of an effect whose members are `Codable`, and a design names it by its type. Nothing registers it:
+For a four-second background, give Perlin noise a rate of change and set `Noise.period` to 4 seconds. Keep the field in place as its shape changes.
 
 ```swift
+let cloud = Noise(changesPerSecond: 2, period: 4)
+let background = NoiseField(noise: cloud)
+```
+
+The pattern returns to its starting point at four seconds. End the clip just before that frame so the first frame plays once per loop. A period of zero lets the pattern evolve without a loop. `drift` moves the field through space independently, so an arbitrary drift can leave a visible jump at the cut.
+
+## [02]-[OWN_EFFECTS]
+
+`Effect` refines `Codable`, so Swift can encode and decode an effect whose members are `Codable`. A design names the effect by its type. Give the shader record the same name and layout as `HaloRecord`, with a radius in points and a Display P3 color.
+
+```swift
+private struct HaloRecord {
+    let radius: Float
+    let color: SIMD4<Float>
+}
+
 public struct Halo: DrawnEffect {
-    public var radius: EffectLength = 24
-    public var color: EffectColor = .white
+    public var radius: EffectLength
+    public var color: EffectColor
+
+    public init(radius: EffectLength = 24, color: EffectColor = .white) { (self.radius, self.color) = (radius, color) }
+
+    public var authoredColors: [EffectColor] { [color] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        EffectDraw(halo(radius: Float(frame.points(radius)), color: color.displayP3(in: frame.context)), in: ShaderBundle(.module, digest: shaderInterfaceDigest))
+        EffectDraw(HaloRecord(radius: Float(frame.points(radius)), color: color.displayP3(in: frame.context)), in: ShaderBundle(.module, digest: shaderInterfaceDigest))
     }
 }
 ```
 
-- `@DefaultedCodable` from `Encoding` before the type keeps older documents readable after a member with a default is added
+- Use `@DefaultedCodable` from `Encoding` to supply a property’s declared default when a document omits it
+- For a field that controls a number, pass `Varying.members(at:)` to `EffectDraw` as `members:`. For a table of values after the record, pass `RecordRows(rows)` as `payload:`
 - `DesignCatalog` in `knowing:` gives a type a name of its own (`["halo": Halo.self]`), which stays when the type is renamed or moved
 - `UnkeptEffect` marks an effect made of code or of a prepared texture, and a design that holds one refuses it by name

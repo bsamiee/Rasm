@@ -90,7 +90,7 @@ Declaration rules:
 - For a Swift target, the plugin generates extensions for its direct Clang dependencies, skipping modules already reached through a Swift dependency. Fixed looks from JSON become `<record>.<look>` and `<record>.presets`
 - Annotated records conform to `NativeRecord` unless they contain pointers, in which case they conform to `ListedRecord`. On bitwise-copyable records, `<record>.parameter(\.<member>)` reads the declared range, unit and meaning
 - `record.refusals` reports out-of-range values. Pass `record.held` to a native plan to constrain them to the declared ranges
-- `<record>.held(number, at: \.<member>)` constrains one number worked out before its record exists, and `<record>.refusals(of: number, at: \.<member>)` reports it
+- Use `Record.held(number, at: \.member)` before a calculation that depends on the member’s range. For example, `imaging_convolution.held(share, at: \.share)` returns the same floating-point type as `share`. Pass the original number to `Record.refusals(of:at:)` for the diagnostic
 - App library targets exclude what the app project or another tool builds (`icons`, `server`, `Info.plist`, entry files, helpers)
 - Remote requirements take `from:` or `.upToNextMinor(from:)`, the forms `upgrade` moves, and `exact:` and `revision:` pins stay where they are
 - Pins at `revision:` hold an upstream fix no tag carries, and return to `from:` at the first tag holding it
@@ -203,6 +203,7 @@ Layering rules:
 Metal compilation:
 - `MetalShaderPlugin` declares local, generated, and directly owned native shader inputs in a build command that produces `default.metallib`
 - `MetalShaderPlugin` excludes native kernels already compiled into a Swift dependency's metallib. It knows such a dependency by its `Metal/` folder or its use of `shaderInterfaceDigest`
+- `Effects` names `ViewportLayout` directly so the plugin compiles the viewport kernels into `EffectLibrary.bundle`. The `Viewport` target loads those kernels from that bundle
 - `MetalShaderPlugin` digests imported native module headers, stamps `layout_<digest>` into the metallib, and writes `shaderInterfaceDigest`
 - Shaders of another package that uses `MetalShaderPlugin` include `graphics/...` and `view.h` as ours do, and compile with our `metal.cfg` unless that package holds `.config/metal.cfg`
 - Pass `ShaderBundle(.module, digest: shaderInterfaceDigest)` as `bundle:`. `PipelineLibrary` refuses a metallib built from other headers
@@ -215,6 +216,13 @@ Metal compilation:
 - `MetalCompiler` applies `MTL_*` overrides after `metal.cfg`. Debug source recording reaches both AIR compilation and metallib linking
 - `MTL_OPTIMIZATION_LEVEL[target=*_Effects] = s` selects `-Os` for the Effects shaders
 - `metal.cfg` selects the Metal language revision and arithmetic defaults. The deployment target selects the minimum OS
+
+### [04.1]-[SHADER_INPUTS]
+
+- Within the package, `AuthoredRecord.followed(by:alignment:)` pads the first record to the next boundary and shifts the appended record’s field offsets with its bytes. The default is `RecordArena.alignment`. For consecutive print plates, pass `MemoryLayout<imaging_print_plate>.alignment` so the shader reads the next plate at its native stride
+- Give each function in a stitched pipeline its own `FunctionLinkage.Chain.Step`. A string literal names a step with no constants. Use `.init(name, constants: values)` to specialize a step by constant index, even when another step calls the same function with different values. The chain’s `advance` function moves to the next record between calls
+- A `.demand` surface with `.resize` gravity can draw a smaller preview when a newer value arrives during a slow frame. Encode into `SurfaceDrawing.target` and use its frame’s `context.pixelLength` for distances. The last value draws at full resolution. `EffectBudget.export` keeps every frame at full size
+- `Noise.period` sets the loop duration in seconds. See [Looping noise](../libs/swift/ui/Effects/Effects.docc/Designs.md#015-looping_noise) for a repeating film background
 
 ## [05]-[TARGETS]
 
