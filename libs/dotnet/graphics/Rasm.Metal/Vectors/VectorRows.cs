@@ -282,9 +282,10 @@ internal sealed class VectorRows {
         _dashes.AddRange(dashes.Map(static run => (float)double.Abs(run)));
         _widths.AddRange(stroke.Profile.Map(static at => new vector_width { position = at.At, left = at.Left, right = at.Right }));
         return Added(_strokes, new vector_stroke {
-            width = length(stroke.Width), offset = length(stroke.Offset), miter_limit = float.Max(1f, stroke.MiterLimit), start_taper = length(stroke.StartTaper),
-            end_taper = length(stroke.EndTaper), bristle_width = length(stroke.Bristles.Width), bristle_length = length(stroke.Bristles.Reach), dash_phase = (float)phase,
-            first_dash = dash, dash_count = (uint)dashes.Count, first_width = width, width_count = (uint)stroke.Profile.Count, start_cap = Code(stroke.StartCap), end_cap = Code(stroke.EndCap),
+            width = length(stroke.Width), offset = length(stroke.Offset), miter_limit = float.Max(1f, stroke.MiterLimit),
+            start = new vector_end { cap = Code(stroke.StartCap), taper = length(stroke.StartTaper) }, end = new vector_end { cap = Code(stroke.EndCap), taper = length(stroke.EndTaper) },
+            bristle_width = length(stroke.Bristles.Width), bristle_length = length(stroke.Bristles.Reach), dash_phase = (float)phase,
+            first_dash = dash, dash_count = (uint)dashes.Count, first_width = width, width_count = (uint)stroke.Profile.Count,
             join = stroke.Join switch { VectorJoin.Miter => vector_join.miter, VectorJoin.Round => vector_join.round, VectorJoin.Bevel => vector_join.bevel },
             space = stroke.Measure is VectorMeasure.Drawing ? vector_width_space.path : vector_width_space.pixels,
         });
