@@ -199,7 +199,7 @@ extension TransitionFieldGrid {
 // --- [SHEETS]
 
 extension SheetGeometry {
-    public var bytes: Data { Data(elements: [self]) }
+    public var bytes: Data { RecordRows([self]).bytes }
 
     public init(of transition: effect_transition) { self = transition[keyPath: Self.member] }
 
@@ -261,74 +261,74 @@ extension effect_transition_shatter: SheetGeometry {
 // --- [PRESETS]
 
 nonisolated extension Transition where Self == PictureTransition<FlatGeometry> {
-    public static var crossfade: Self { Self(preset: effect_transition_crossfade) }
-    public static var linearWipe: Self { Self(preset: effect_transition_linear_wipe) }
-    public static var irisWipe: Self { Self(preset: effect_transition_iris_wipe) }
-    public static var starWipe: Self { Self(preset: effect_transition_star_wipe) }
-    public static var clockWipe: Self { Self(preset: effect_transition_clock_wipe) }
-    public static var spiral: Self { Self(preset: effect_transition_spiral) }
-    public static var blinds: Self { Self(preset: effect_transition_blinds) }
-    public static var honeycomb: Self { Self(preset: effect_transition_honeycomb) }
-    public static var splinters: Self { Self(preset: effect_transition_splinters) }
-    public static var burn: Self { Self(preset: effect_transition_burn) }
-    public static var discharge: Self { Self(preset: effect_transition_discharge) }
-    public static var tear: Self { Self(preset: effect_transition_tear) }
-    public static var ink: Self { Self(preset: effect_transition_ink) }
-    public static var smoke: Self { Self(preset: effect_transition_smoke) }
-    public static var wind: Self { Self(preset: effect_transition_wind) }
-    public static var meniscus: Self { Self(preset: effect_transition_meniscus) }
-    public static var soundFigure: Self { Self(preset: effect_transition_sound_figure) }
-    public static var swirl: Self { Self(preset: effect_transition_swirl) }
-    public static var displacement: Self { Self(preset: effect_transition_displacement) }
-    public static var squeeze: Self { Self(preset: effect_transition_squeeze) }
-    public static var closingGrid: Self { Self(preset: effect_transition_closing_grid) }
-    public static var risingDust: Self { Self(preset: effect_transition_rising_dust) }
-    public static var glassClusters: Self { Self(preset: effect_transition_glass_clusters) }
-    public static var push: Self { Self(preset: effect_transition_push) }
-    public static var whip: Self { Self(preset: effect_transition_whip) }
-    public static var zoom: Self { Self(preset: effect_transition_zoom) }
-    public static var spin: Self { Self(preset: effect_transition_spin) }
-    public static var defocus: Self { Self(preset: effect_transition_defocus) }
-    public static var flash: Self { Self(preset: effect_transition_flash) }
-    public static var dip: Self { Self(preset: effect_transition_dip) }
-    public static var lightLeak: Self { Self(preset: effect_transition_light_leak) }
-    public static var pixelate: Self { Self(preset: effect_transition_pixelate) }
-    public static var glitch: Self { Self(preset: effect_transition_glitch) }
-    public static var depth: Self { Self(preset: effect_transition_depth) }
+    public static var crossfade: Self { Self(preset: .crossfade) }
+    public static var linearWipe: Self { Self(preset: .linearWipe) }
+    public static var irisWipe: Self { Self(preset: .irisWipe) }
+    public static var starWipe: Self { Self(preset: .starWipe) }
+    public static var clockWipe: Self { Self(preset: .clockWipe) }
+    public static var spiral: Self { Self(preset: .spiral) }
+    public static var blinds: Self { Self(preset: .blinds) }
+    public static var honeycomb: Self { Self(preset: .honeycomb) }
+    public static var splinters: Self { Self(preset: .splinters) }
+    public static var burn: Self { Self(preset: .burn) }
+    public static var discharge: Self { Self(preset: .discharge) }
+    public static var tear: Self { Self(preset: .tear) }
+    public static var ink: Self { Self(preset: .ink) }
+    public static var smoke: Self { Self(preset: .smoke) }
+    public static var wind: Self { Self(preset: .wind) }
+    public static var meniscus: Self { Self(preset: .meniscus) }
+    public static var soundFigure: Self { Self(preset: .soundFigure) }
+    public static var swirl: Self { Self(preset: .swirl) }
+    public static var displacement: Self { Self(preset: .displacement) }
+    public static var squeeze: Self { Self(preset: .squeeze) }
+    public static var closingGrid: Self { Self(preset: .closingGrid) }
+    public static var risingDust: Self { Self(preset: .risingDust) }
+    public static var glassClusters: Self { Self(preset: .glassClusters) }
+    public static var push: Self { Self(preset: .push) }
+    public static var whip: Self { Self(preset: .whip) }
+    public static var zoom: Self { Self(preset: .zoom) }
+    public static var spin: Self { Self(preset: .spin) }
+    public static var defocus: Self { Self(preset: .defocus) }
+    public static var flash: Self { Self(preset: .flash) }
+    public static var dip: Self { Self(preset: .dip) }
+    public static var lightLeak: Self { Self(preset: .lightLeak) }
+    public static var pixelate: Self { Self(preset: .pixelate) }
+    public static var glitch: Self { Self(preset: .glitch) }
+    public static var depth: Self { Self(preset: .depth) }
 }
 
 nonisolated extension Transition where Self == PictureTransition<effect_transition_prisms> {
-    public static var cube: Self { Self(preset: effect_transition_cube) }
-    public static var cards: Self { Self(preset: effect_transition_cards) }
-    public static var slats: Self { Self(preset: effect_transition_slats) }
+    public static var cube: Self { Self(preset: .cube) }
+    public static var cards: Self { Self(preset: .cards) }
+    public static var slats: Self { Self(preset: .slats) }
 }
 
 nonisolated extension Transition where Self == PictureTransition<effect_transition_panels> {
-    public static var doors: Self { Self(preset: effect_transition_doors) }
-    public static var foldingScreen: Self { Self(preset: effect_transition_folding_screen) }
+    public static var doors: Self { Self(preset: .doors) }
+    public static var foldingScreen: Self { Self(preset: .foldingScreen) }
 }
 
 nonisolated extension Transition where Self == PictureTransition<effect_transition_page> {
-    public static var pagePeel: Self { Self(preset: effect_transition_page_peel) }
-    public static var bookPage: Self { Self(preset: effect_transition_book_page) }
+    public static var pagePeel: Self { Self(preset: .pagePeel) }
+    public static var bookPage: Self { Self(preset: .bookPage) }
 }
 
 nonisolated extension Transition where Self == PictureTransition<effect_transition_curtain> {
-    public static var drawnCurtain: Self { Self(preset: effect_transition_drawn_curtain) }
-    public static var stageCurtain: Self { Self(preset: effect_transition_stage_curtain) }
+    public static var drawnCurtain: Self { Self(preset: .drawnCurtain) }
+    public static var stageCurtain: Self { Self(preset: .stageCurtain) }
 }
 
-nonisolated extension Transition where Self == PictureTransition<effect_transition_melt> { public static var meltingPaint: Self { Self(preset: effect_transition_melting_paint) } }
+nonisolated extension Transition where Self == PictureTransition<effect_transition_melt> { public static var meltingPaint: Self { Self(preset: .meltingPaint) } }
 
-nonisolated extension Transition where Self == PictureTransition<effect_transition_genie> { public static var dock: Self { Self(preset: effect_transition_dock) } }
+nonisolated extension Transition where Self == PictureTransition<effect_transition_genie> { public static var dock: Self { Self(preset: .dock) } }
 
-extension RenderedTransition where Self == PictureTransition<effect_transition_morph> { public static var motionMorph: Self { Self(preset: effect_transition_motion_morph) } }
+extension RenderedTransition where Self == PictureTransition<effect_transition_morph> { public static var motionMorph: Self { Self(preset: .motionMorph) } }
 
 extension RenderedTransition where Self == PictureTransition<effect_transition_shatter> {
-    public static var breakingPane: Self { Self(preset: effect_transition_breaking_pane) }
-    public static var breakingWindow: Self { Self(preset: effect_transition_breaking_window) }
-    public static var blast: Self { Self(preset: effect_transition_blast) }
-    public static var crazedPane: Self { Self(preset: effect_transition_crazed_pane) }
+    public static var breakingPane: Self { Self(preset: .breakingPane) }
+    public static var breakingWindow: Self { Self(preset: .breakingWindow) }
+    public static var blast: Self { Self(preset: .blast) }
+    public static var crazedPane: Self { Self(preset: .crazedPane) }
 
     public static func shards(_ count: Int = 48, concentration: Float = 0.58, evenness: Float = 0.25, density: Field? = nil) -> Self {
         breakingPane.with { pane in
