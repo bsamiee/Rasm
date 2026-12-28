@@ -217,7 +217,7 @@ def active_item(context: bpy.types.Context, /) -> Outcome[bpy.types.Object]:
 
 def is_shared(material: bpy.types.Material, item: bpy.types.Object | None, /) -> bool:
     """Whether other objects show a material too, on their own slots or on a mesh they share."""
-    return material.users > 1 or (item is not None and item.data is not None and item.data.users > 1)
+    return material.users - material.use_fake_user > 1 or (item is not None and item.data is not None and item.data.users > 1)
 
 
 def scene_unit(context: bpy.types.Context, /) -> float:
