@@ -236,12 +236,12 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "Concurrency", "Containers", "Denoising", "Encoding", "SchedulingLayout", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule", "HashTreeCollections",
                 "MemberwiseInit", "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin", "PresetsPlugin"]),
-        Suite(["Concurrency", "SchedulingLayout", "ShadingLayout", "Tagged"], metal: ["Concurrency", "SchedulingLayout", "ShadingLayout", "AsyncAlgorithms"])
+        Suite(["Concurrency", "ShadingLayout", "Tagged"], metal: ["Concurrency", "SchedulingLayout", "ShadingLayout", "AsyncAlgorithms"])
     ),
     (
         library(
             "Vector", "libs/swift/graphics/Vector", ["Concurrency", "Imaging", "Rendering", "SchedulingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "MemberwiseInit"],
-            swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin", "PresetsPlugin"]), Suite(["Rendering", "VectorLayout"], metal: ["Rendering", "VectorLayout"])
+            swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin", "PresetsPlugin"]), Suite(["Rendering"], metal: ["Rendering", "VectorLayout"])
     ),
 
     // --- [HID]

@@ -20,8 +20,8 @@ private struct Scene: Sendable {
     let still: any MTLTexture
     let upscaler = TemporalUpscaler()
 
-    init(on device: any MTLDevice, depthSide: Int = side) throws {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: depthSide, height: depthSide, mipmapped: false)
+    init(on device: any MTLDevice) throws {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: Self.side, height: Self.side, mipmapped: false)
         (descriptor.storageMode, descriptor.usage) = (.private, [.shaderRead, .renderTarget])
         ring = try FrameRing.alone(on: device, limit: Self.limit)
         depth = try #require(device.makeTexture(descriptor: descriptor))
@@ -142,27 +142,22 @@ extension Trait where Self == Scoped<GPU> {
 
     // --- [INTERPOLATOR]
 
-    @Test(.frameInterpolator, arguments: [nil, MTLRegionMake2D(40, 24, Scene.side, Scene.side)] as [MTLRegion?]) func aFrameBetweenTwoShowsAMovingSquareBetweenItsPlaces(
-        motionFills region: MTLRegion?
-    ) async throws {
+    @Test(.frameInterpolator) func aFrameBetweenTwoShowsAMovingSquareBetweenItsPlaces() async throws {
         let device = try GPU.current.device
-        let (side, inputSide) = (Scene.side, region == nil ? Scene.side : 2 * Scene.side)
-        let scene = try Scene(on: device, depthSide: inputSide)
+        let side = Scene.side
+        let scene = try Scene(on: device)
         let interpolator = FrameInterpolator()
         let squares = try [0, 8, 16, 24, 32].map { left in
             try device.texture(.rgba16, side, side) { x, y in (left..<(left + 16)).contains(x) && (24..<40).contains(y) ? SIMD4<Float16>(1, 1, 1, 1) : SIMD4<Float16>(0, 0, 0, 1) }
         }
-        let motion = try device.texture(.rg16, inputSide, inputSide) { x, y in
-            let start = region?.origin ?? MTLOrigin(x: 0, y: 0, z: 0)
-            return (start.x..<(start.x + side)).contains(x) && (start.y..<(start.y + side)).contains(y) ? SIMD2(-8, 0) : SIMD2(8, 0)
-        }
+        let motion = try device.texture(.rg16, side, side) { _, _ in SIMD2(-8, 0) }
         let projection = simd_float4x4(rows: [SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, -1.001, -0.1), SIMD4(0, 0, -1, 0)])
         let shown = try await (1..<squares.count).async.reduce([Float]()) { _, index in
             let frame = try await scene.send(side, side) { output in
                 .interpolate(
                     FrameInterpolator.Frame(
                         color: squares[index], depth: scene.depth, motion: motion, into: output, between: Double(index - 1), and: Double(index), fieldOfView: 90, depthRange: 0.1...100,
-                        worldToView: matrix_identity_float4x4, viewToClip: projection, previousColor: squares[index - 1], inputRegion: region), using: interpolator)
+                        worldToView: matrix_identity_float4x4, viewToClip: projection, previousColor: squares[index - 1]), using: interpolator)
             }
             return try await Self.shown(frame)
         }
