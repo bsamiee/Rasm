@@ -288,14 +288,20 @@ struct Knit_lattice {
 
     // --- [FABRIC]
 
-    auto swung(const uint courses, const Dual<2> from) const -> Dual_vector<2, 2> { return bearing((math_tau / Lattice_repeat::fitted(turns, float2(1.0F, float(courses))).pitch.y) * from); }
+    auto cycle(const uint courses) const -> float { return Lattice_repeat::fitted(turns, float2(1.0F, float(courses))).pitch.y; }
 
-    auto turned(const material_cable cable, const Dual<2> course) const -> Dual_vector<2, 2> { return swung(2U * cable.courses, course - cable.start); }
+    auto turned(const material_cable cable, const Dual<2> course) const -> Dual_vector<2, 2> { return bearing((math_tau / cycle(2U * cable.courses)) * (course - cable.start)); }
 
-    auto strayed(const material_cable cable, const Dual<2> course) const -> Dual<2> { return cable.returning > 0U ? swung(cable.returning, course)[1] * cable.wander : Dual<2>(); }
+    auto strayed(const material_cable cable, const Dual<2> course) const -> Dual<2> {
+        const auto traveled = [&] {
+            const Dual<2> phase = course / cycle(cable.returning) + 0.25F;
+            return cable.wander * (1.0F - 4.0F * abs(phase - metal::floor(phase.value) - 0.5F));
+        };
+        return cable.returning > 0U ? traveled() : Dual<2>();
+    }
 
     MEANING("Increases of a shaping worked by a course, each new stitch opening fast and settling before the next") auto increased(const material_shaping own, const Dual<2> course) const -> Dual<2> {
-        const float period = own.returning > 0U ? Lattice_repeat::fitted(turns, float2(1.0F, float(own.returning))).pitch.y : 0.0F;
+        const float period = own.returning > 0U ? cycle(own.returning) : 0.0F;
         const Dual<2> passed = course - own.start;
         const Dual<2> grown = period > 0.0F ? 0.5F * period - abs(passed - period * (metal::floor(passed.value / period) + 0.5F)) : max(passed, 0.0F);
         const Dual<2> steps = grown * (1.0F / own.courses);
@@ -397,7 +403,7 @@ struct Knit_lattice {
         const Dual<2> bank = min(max(2.0F * across / width, -1.0F), 1.0F);
         const float raised = knit.reverse != 0U ? -side * cable.lift : side * cable.lift;
         const float own = center + 0.5F * width * side;
-        return {{{{own + across, at[1]}}}, knit.yarn.diameter * (raised * turn[1] + 1.0F - squared(squared(bank))), own + 0.5F * width * float2(-1.0F, 1.0F)};
+        return {{{{own + across, at[1]}}}, knit.yarn.diameter * (raised * turn[1] + metal::saturate(metal::abs(raised)) * (1.0F - squared(squared(bank)))), own + 0.5F * width * float2(-1.0F, 1.0F)};
     }
 };
 
