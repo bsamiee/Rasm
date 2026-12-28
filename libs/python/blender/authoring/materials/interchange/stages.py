@@ -22,14 +22,14 @@ from rasm.materials.interchange.materials import install_material, material_docu
 from rasm.materials.interchange.meshes import bound_meshes, CANDELA, mesh_charts
 from rasm.materials.interchange.preview import author_preview
 from rasm.materials.interchange.trees import float_values, live_tree, LiveTree
-from rasm.materials.interchange.values import Frame, interchange_space, materialx_space, Scene
+from rasm.materials.interchange.values import Frame, interchange_space, Receiver, Scene, SPACES
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.nodes.settings.images import FileImage
 from rasm.nodes.trees.editing import tree_of
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import data_library, read_document
-from rasm.textures.materialx.networks import Network, Operand
+from rasm.textures.materialx.networks import Network, Operand, Stated
 
 ar, geom, gf, sdf, shade, usd, mtlx = map(import_module, ("pxr.Ar", "pxr.UsdGeom", "pxr.Gf", "pxr.Sdf", "pxr.UsdShade", "pxr.Usd", "pxr.UsdMtlx"))
 
@@ -113,19 +113,18 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
 
         def written(path: object, live: LiveTree, images: Mapping[bpy.types.Image, str], method: str, /) -> tuple[Fault, ...]:
             """Puts the nodes of a document in the place of what Blender's exporter gave a material."""
-            losses: list[Fault] = []
             worn, prim = meshes(path), usd.Stage.GetPrimAtPath(stage, path)
-            if worn.world_scale is None and ("Displacement" in live.terminals or any(isinstance(held.node, bpy.types.ShaderNodeBump) for held in live.nodes.values())):
-                losses.extend(Fault.of(TextureReason.APPROXIMATED, prim.GetName(), "The objects that wear it differ in scale", member="the depth of its relief"))
             frame = Frame(meters_per_unit=meters, scene_meters=float(geom.GetStageMetersPerUnit(stage)), white_luminance=1.0, receiver=worn, image=lambda picture: images.get(picture) or None)
-            document = material_document(prim.GetName(), live, frame, losses.extend, method=method)
+            if worn.world_scale is None and ("Displacement" in live.terminals or any(isinstance(held.node, bpy.types.ShaderNodeBump) for held in live.nodes.values())):
+                frame.told(prim.GetName(), "the depth of its relief", "The objects that wear it differ in scale")
+            document = material_document(prim.GetName(), live, frame, method=method)
             seq.iter(prim.RemoveProperty)([output.GetFullName() for output in shade.Material(prim).GetOutputs()])
             seq.iter(prim.GetStage().RemovePrim)([child.GetPath() for child in prim.GetAllChildren()])
             if settings["generate_preview_surface"]:
-                losses.extend(author_preview(prim, document, worn))
+                frame.losses.extend(author_preview(prim, document, worn))
             if settings["generate_materialx_network"]:
                 author_document(prim, document)
-            kept = tuple(dict.fromkeys(losses))
+            kept = tuple(dict.fromkeys(frame.losses))
             rows = tuple((fault.reason.name, fault.subject, fault.member, None if fault.cause is None else str(fault.cause)) for fault in kept if isinstance(fault.reason, TextureReason))
             prim.SetCustomDataByKey(_LOSSES, msgspec.json.encode(rows).decode())
             return kept
@@ -221,7 +220,7 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
             raise MaterialXError(path, "Blender leaves the images of this package where they are")
         return (PackagedImage if packaged else FileImage)(path=path, settings=reading)
 
-    charts = cache(mesh_charts)
+    worn = cache(lambda stage: Receiver(charts=mesh_charts(stage)))
 
     @cache
     def planned(material: object, /) -> Outcome[MaterialPlan]:
@@ -230,8 +229,8 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
         def read() -> Outcome[MaterialPlan]:
             (document, native), stage = stage_document(material), prim.GetStage()
             size = float(geom.GetStageMetersPerUnit(stage))
-            receiving = partial(Scene, meters_per_unit=meters, scene_meters=size, lengths=size if native else None, charts=charts(stage), white_luminance=1.0, load=loaded)
-            return material_plan(document, document.getMaterialNodes()[0], receiving)
+            scene = Scene(meters_per_unit=meters, scene_meters=size, white_luminance=1.0, receiver=worn(stage), lengths=size if native else None, load=loaded)
+            return material_plan(document, document.getMaterialNodes()[0], scene)
 
         return bpy_call(prim.GetPath(), read).bind(lambda plan: plan)
 
@@ -330,24 +329,20 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
             if interface is not None and infos and infos[0].source.GetPrim() == interface and infos[0].sourceType == shade.AttributeType.Input:
                 node.addInput(port.getName(), port.getType()).setInterfaceName(str(infos[0].sourceName))
                 return
+            unit = usd.Attribute.GetCustomDataByKey(attribute, "unit") or ""
             match source(attribute):
                 case _, str() if gain != 1.0:
                     dimmed = network.node("multiply", "float", in2=gain)
                     linked(dimmed, network.definition("multiply", "float").getActiveInputs()[0], attribute)
-                    made = network.connect(node, port, dimmed)
+                    network.connect(node, port, Stated(dimmed, unit=unit))
                 case holder, str(name):
-                    made = network.connect(node, port, placed(holder))
-                    if len(defined(holder).getActiveOutputs()) > 1:
-                        made.setOutputString(name)
-                case stated, _:
-                    if (value := literal(stated)) is None:
-                        return
-                    made = network.connect(node, port, value * gain if isinstance(value, float) and gain != 1.0 else value)
+                    network.connect(node, port, Stated(placed(holder), unit=unit, output=name if len(defined(holder).getActiveOutputs()) > 1 else ""))
+                case stated, _ if (value := literal(stated)) is not None:
+                    space = _space(stated)
+                    network.connect(node, port, Stated(value * gain if isinstance(value, float) and gain != 1.0 else value, unit=unit, space=SPACES.get(space, space)))
                     native.append(_written_by_blender(stated))
-                    if space := _space(stated):
-                        made.setColorSpace(materialx_space(space))
-            if unit := usd.Attribute.GetCustomDataByKey(attribute, "unit"):
-                network.measure(made, unit)
+                case _:
+                    pass
 
         return placed
 
