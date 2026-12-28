@@ -170,6 +170,7 @@ struct Surface_surroundings {
     Differential level MEANING("Height of the surface a stage lies on with its relief evened out, valid only while a film that flows over it runs"){};
     float spanned MEANING("Meters of relief that height evens out, 0 where nobody asked") = 0.0F;
     uint region;
+    float rightward MEANING("1 where right on the raster is the right of someone who looks at the face from outside, -1 on a mirrored chart") = 1.0F;
     MATERIAL_PROPERTIES(NOTHING, AROUND_MEMBER, NOTHING)
 
     auto wear() const -> Marked_wear { return {max(worn, 0.0F), metal::clamp(marked, 0.0F, metal::max(worn.value, 0.0F)), struck}; }
@@ -188,7 +189,7 @@ struct Surface_surroundings {
         const float3 right = safe_normalize(across - up * metal::dot(across, up));
         const float2 turned = bearing(heading);
         const float2 tilted = bearing(lean);
-        return up * tilted.x + (right * turned.x + metal::cross(up, right) * turned.y) * tilted.y;
+        return up * tilted.x + (right * (rightward * turned.x) + metal::cross(up, right) * turned.y) * tilted.y;
     }
 
     [[gnu::always_inline]] auto settled(const Dual<2> depth, const float3 grains) const -> Surface_surroundings {

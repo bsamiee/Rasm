@@ -149,7 +149,7 @@ static inline auto slope_field(const Surface_location at, const Dual<2> relief) 
     const auto facing = [&] {
         const float3 up = around.facing * float3(-1.0F, -1.0F, 1.0F);
         const float3 outward = safe_normalize(float3(0.0F, 0.0F, 1.0F) - up * up.z);
-        const float3 toward = metal::cross(outward, up) * preference.facing.x - up * preference.facing.y + outward * preference.facing.z;
+        const float3 toward = metal::cross(outward, up) * (around.rightward * preference.facing.x) - up * preference.facing.y + outward * preference.facing.z;
         const auto tilt = around.finest > 0.0F ? Dual_vector<2, 2>{{{shape.slope.x, shape.slope.y}}} : slope_field(held.site, held.height);
         return (toward.z - dot(tilt, toward.xy)) / sqrt(1.0F + length_squared(tilt));
     };
