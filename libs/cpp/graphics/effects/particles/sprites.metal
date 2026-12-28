@@ -1,0 +1,627 @@
+#include <metal_stdlib>
+
+#include "graphics/scheduling/ordering.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
+#include "sprites.h"
+
+namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constant bool orders_pixels [[function_constant(effect_sprites_constant_by_pixel)]];
+constant bool resumes [[function_constant(effect_sprites_constant_resumes)]];
+
+constexpr constant uint tile_threads = effect_sprite_tile * effect_sprite_tile;
+constexpr constant uint window_sprites = 512U;
+constexpr constant uint windows_a_round = 4U;
+constexpr constant uint waiting_layers = 4U;
+constexpr constant uint edge_taps = 4U;
+constexpr constant uint small_side = 4U;
+constexpr constant float pixel_reach = 0.5F;
+constexpr constant float bell_reach = 1.35F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [PLACES]
+
+struct Crossed_tiles {
+    uint level;
+    uint2 first;
+    uint2 across;
+
+    static auto of(const metal::float2x2 bounds, constant effect_sprite_grid& grid) -> Crossed_tiles {
+        const float2 last_pixel = float2(uint2(grid.across, grid.down) - 1U);
+        const uint2 first = uint2(metal::clamp(bounds[0], 0.0F, last_pixel)) / uint(effect_sprite_tile);
+        const uint2 last = uint2(metal::clamp(bounds[1], 0.0F, last_pixel)) / uint(effect_sprite_tile);
+        const auto span = [&](const uint level) { return (last >> level) - (first >> level) + 1U; };
+        const auto crowded = [&](const uint level) { return span(level).x * span(level).y > grid.tiles; };
+        const uint level = fold(Steps<effect_sprite_level_limit>(grid.levels - 1U), 0U, [](const uint, const uint held) { return held + 1U; }, crowded);
+        return {level, first >> level, span(level)};
+    }
+
+    auto count() const -> uint { return across.x * across.y; }
+
+    auto place(const uint index, constant effect_sprite_grid& grid) const -> uint {
+        const uint2 tile = first + uint2(index % across.x, index / across.x);
+        return tile_place(tile, level, grid);
+    }
+
+    static auto tile_place(const uint2 tile, const uint level, constant effect_sprite_grid& grid) -> uint {
+        const uint side = uint(effect_sprite_tile) << level;
+        return grid.first[level] + tile.y * ((grid.across + side - 1U) / side) + tile.x;
+    }
+};
+
+struct Sprite_shape {
+    effect_sprite_shape kind;
+    float softness;
+    uint picture;
+
+    static auto of(const uint form) -> Sprite_shape { return {effect_sprite_shape(form & 0xFU), float(metal::extract_bits(form, 4U, 12U)) / 4095.0F, form >> 16U}; }
+
+    auto rounded() const -> bool { return kind == effect_sprite_shape_disc || kind == effect_sprite_shape_sphere || kind == effect_sprite_shape_gaussian; }
+};
+
+// --- [COVERAGE]
+
+struct Crossing {
+    float2 at;
+    float2 way;
+
+    auto disc(const float2 beside, const float radius) const -> float {
+        const float2 from = at + beside;
+        const float squared = metal::length_squared(way);
+        const float along = metal::dot(from, way);
+        const float missed = along * along - squared * (metal::length_squared(from) - radius * radius);
+        const float root = metal::sqrt(metal::max(missed, 0.0F));
+        return missed > 0.0F ? metal::saturate((root - along) / squared) - metal::saturate((-root - along) / squared) : 0.0F;
+    }
+
+    auto sheet(const float2 beside, const float half_side) const -> float {
+        const float2 from = at + beside;
+        const bool2 moving = metal::abs(way) > FLT_EPSILON;
+        const float2 rate = 1.0F / metal::select(float2(1.0F), way, moving);
+        const float2 one = (-half_side - from) * rate;
+        const float2 other = (half_side - from) * rate;
+        const float2 enter = metal::select(metal::select(float2(INFINITY), float2(-INFINITY), metal::abs(from) < half_side), metal::min(one, other), moving);
+        const float2 leave = metal::select(float2(INFINITY), metal::max(one, other), moving);
+        return metal::max(metal::min3(leave.x, leave.y, 1.0F) - metal::max3(enter.x, enter.y, 0.0F), 0.0F);
+    }
+
+    auto bell(const float deviations) const -> float {
+        const float length = metal::length(way);
+        const float2 heading = way / length;
+        const float beside = deviations * wedge(heading, at);
+        const float first = deviations * metal::dot(at, heading);
+        const float width = deviations * length;
+        const float2 tails = normal_survival(float2(first, first + width));
+        return metal::exp(-0.5F * beside * beside) * (math_root_tau / width) * (tails.x - tails.y);
+    }
+
+    static constexpr constant float math_root_tau = 2.50662827F;
+};
+
+struct Placed_sprite {
+    effect_sprite sprite;
+    Sprite_shape shape;
+    metal::float2x2 axes;
+    metal::float2x2 inverse;
+    float share;
+    float meters;
+
+    [[gnu::always_inline]] static auto of(const effect_sprite sprite, const metal_projection_parameters lens) -> Placed_sprite {
+        const float4 stated(sprite.axes);
+        const bool wide = metal::length_squared(stated.xy) >= metal::length_squared(stated.zw);
+        const float2 longer = wide ? stated.xy : stated.zw;
+        const float2 other = wide ? stated.zw : stated.xy;
+        const float reach = metal::length(longer);
+        const float2 along = reach > 0.0F ? longer / reach : float2(1.0F, 0.0F);
+        const float2 beside(-along.y, along.x);
+        const float height = metal::dot(other, beside);
+        const Sprite_shape shape = Sprite_shape::of(sprite.form);
+        const float added = shape.kind == effect_sprite_shape_gaussian ? bell_reach : pixel_reach;
+        const float2 widened = metal::sqrt(float2(reach * reach, height * height) + added * added);
+        const float2 one = along * widened.x;
+        const float2 two = along * metal::dot(other, along) + beside * metal::copysign(widened.y, height);
+        const metal::float2x2 axes = wide ? metal::float2x2(one, two) : metal::float2x2(two, one);
+        const float area = metal::determinant(axes);
+        const float planar = float(lens.size.y) / float(lens.height);
+        return {
+            sprite,
+            shape,
+            axes,
+            metal::float2x2(float2(axes[1].y, -axes[0].y) / area, float2(-axes[1].x, axes[0].x) / area),
+            reach * metal::abs(height) / (widened.x * widened.y),
+            planar * (lens.kind == metal_projection_code_orthographic ? 1.0F : sprite.depth)
+        };
+    }
+
+    auto bounds() const -> metal::float2x2 {
+        const float2 reach = 2.0F * pixel_reach + (shape.rounded() ? metal::sqrt(axes[0] * axes[0] + axes[1] * axes[1]) : metal::abs(axes[0]) + metal::abs(axes[1]));
+        const float2 place(sprite.place);
+        const float2 before = place - float3(sprite.travel).xy;
+        return metal::float2x2(metal::min(place, before) - reach, metal::max(place, before) + reach);
+    }
+
+    auto radius() const -> float { return meters * metal::sqrt(metal::abs(metal::determinant(axes))); }
+
+    auto bulge() const -> float { return shape.kind == effect_sprite_shape_sphere ? radius() : 0.0F; }
+
+    auto nearest() const -> float { return sprite.depth + metal::min(-float3(sprite.travel).z, 0.0F) - bulge(); }
+
+    auto widths() const -> float2 { return float2(metal::length(float2(inverse[0].x, inverse[1].x)), metal::length(float2(inverse[0].y, inverse[1].y))); }
+
+    [[gnu::always_inline]] auto still(const float2 at) const -> float {
+        const auto rimmed = [&](const float distance, const float width, const float hard_edge) {
+            const float resolved = metal::saturate(shape.softness / width - 1.0F);
+            const float hard = metal::saturate((hard_edge - distance) / width + 0.5F);
+            const float soft = resolved > 0.0F ? 1.0F - metal::smoothstep(1.0F - shape.softness, 1.0F, distance) : 0.0F;
+            return metal::mix(hard, soft, resolved);
+        };
+        const float distance = metal::length(at);
+        const auto disc = [&] {
+            const float width = distance > 0.0F ? metal::length(at * inverse) / distance : widths().x;
+            return rimmed(distance, width, metal::sqrt(metal::max(soft_disc_share(shape.softness) - width * width / 12.0F, 0.0F)));
+        };
+        const auto sheet = [&] {
+            const float2 across = widths();
+            const float edge = 1.0F - 0.5F * shape.softness;
+            return rimmed(metal::abs(at.x), across.x, edge) * rimmed(metal::abs(at.y), across.y, edge);
+        };
+        const float bell = metal::exp(-0.5F * bell_deviations * bell_deviations * distance * distance);
+        return shape.kind == effect_sprite_shape_gaussian ? metal::max(bell - bell_end, 0.0F) / (1.0F - bell_end) : shape.rounded() ? disc() : sheet();
+    }
+
+    [[gnu::always_inline]] auto swept(const Crossing crossing, const float2 beside) const -> float {
+        constexpr metal::array<float, edge_taps> places{{-0.125F, 0.375F, -0.375F, 0.125F}};
+        constexpr metal::array<float, edge_taps> rims{{0.22106F, 0.415873F, 0.584127F, 0.77894F}};
+        const bool round = shape.rounded();
+        const auto tapped = [&](const uint tap, const float sum) {
+            const float2 aside = places[tap] * beside;
+            const float size = 1.0F - shape.softness * (1.0F - rims[tap]);
+            return sum + (round ? crossing.disc(aside, size) : crossing.sheet(aside, size));
+        };
+        return shape.kind == effect_sprite_shape_gaussian ? crossing.bell(bell_deviations) : fold(Steps<edge_taps>(), 0.0F, tapped) / float(edge_taps);
+    }
+
+    [[gnu::always_inline]] auto covered(const Crossing crossing) const -> float {
+        const float2 travel = float3(sprite.travel).xy;
+        const float length = metal::length(travel);
+        const float2 across = widths();
+        const float smooth = shape.kind == effect_sprite_shape_gaussian ? 0.0F : shape.softness / metal::max(across.x, across.y);
+        const float sweeps = metal::saturate(0.5F * length / metal::max(smooth, 1.0F) - 1.0F);
+        const Steps<edge_taps> taps(length > pixel_reach ? edge_taps : 1U);
+        const auto stepped = [&](const uint tap, const float sum) { return sum + still(crossing.at + ((float(tap) + 0.5F) / float(taps.count)) * crossing.way); };
+        const float held = sweeps < 1.0F ? fold(taps, 0.0F, stepped) / float(taps.count) : 0.0F;
+        return sweeps > 0.0F ? metal::mix(held, swept(crossing, inverse * (float2(-travel.y, travel.x) / length)), sweeps) : held;
+    }
+
+    static constexpr constant float bell_deviations = 3.0F;
+    static constexpr constant float bell_end = 0.011108997F;
+};
+
+// --- [LAYERS]
+
+struct Layer {
+    float3 light;
+    float opacity;
+    float4 surface;
+    float2 motion;
+    float depth;
+    uint number;
+};
+
+struct Seen {
+    float3 light;
+    float through;
+    float4 surface;
+    float2 motion;
+    float depth;
+    uint number;
+
+    [[gnu::always_inline]] auto passing(const Layer layer) const -> Seen {
+        const float left = through * (1.0F - layer.opacity);
+        const bool reached = through > 0.5F && left <= 0.5F;
+        return {
+            light + through * layer.light,
+            left,
+            surface + float4(through * layer.surface.xyz, layer.surface.w),
+            reached ? layer.motion : motion,
+            reached ? layer.depth : depth,
+            reached ? layer.number + 1U : number
+        };
+    }
+};
+
+struct Stack {
+    Seen seen;
+    uint waiting = 0U;
+    metal::array<Layer, waiting_layers> layers;
+
+    [[gnu::always_inline]] auto add(const Layer layer) -> void {
+        const auto held = [&] {
+            const bool full = waiting == waiting_layers;
+            const Layer first = layers[0];
+            const uint kept = full ? waiting - 1U : waiting;
+            each(Steps<waiting_layers - 1U>(full ? kept : 0U), [&](const uint index) { layers[index] = layers[index + 1U]; });
+            const bool ahead = full && layer.depth < first.depth;
+            seen = full ? seen.passing(ahead ? layer : first) : seen;
+            const Layer next = ahead ? first : layer;
+            const uint place = partition_point<3U>(0U, kept, [&](const uint index) { return layers[index].depth <= next.depth; });
+            each(Steps<waiting_layers - 1U>(kept - place), [&](const uint index) { layers[kept - index] = layers[kept - index - 1U]; });
+            layers[place] = next;
+            waiting = kept + 1U;
+        };
+        const bool shows = layer.opacity > 0.0F || metal::any(layer.light != 0.0F);
+        shows&& orders_pixels ? held() : void(seen = shows ? seen.passing(layer) : seen);
+    }
+
+    [[gnu::always_inline]] auto finish() -> void {
+        each(Steps<waiting_layers>(orders_pixels ? waiting : 0U), [&](const uint index) { seen = seen.passing(layers[index]); });
+        waiting = 0U;
+    }
+};
+
+struct Sprite_painter {
+    constant effect_sprites& drawing;
+    metal::texture2d_array<float> pictures;
+
+    [[gnu::always_inline]] auto pictured(const Placed_sprite placed, const Crossing crossing) const -> float4 {
+        constexpr metal::sampler sheet(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(8));
+        const float reach = metal::length(float3(placed.sprite.travel).xy);
+        const Steps<effect_sprite_tap_limit> taps(metal::clamp(uint(metal::ceil(0.5F * reach)), 1U, metal::max(drawing.taps, 1U)));
+        const float2 widths = metal::abs(placed.inverse[0]) + metal::abs(placed.inverse[1]);
+        const float4 sum = fold(taps, float4(0.0F), [&](const uint tap, const float4 held) {
+            const float2 at = crossing.at + crossing.way * ((float(tap) + 0.5F) / float(taps.count));
+            const float4 found = pictures.sample(sheet, 0.5F * at + 0.5F, placed.shape.picture, metal::gradient2d(0.5F * placed.inverse[0], 0.5F * placed.inverse[1]));
+            const float2 inside = metal::saturate((1.0F - metal::abs(at)) / widths + 0.5F);
+            const float outlined = metal::saturate(0.5F - found.r / (0.5F * (widths.x + widths.y)));
+            return held + (placed.shape.kind == effect_sprite_shape_outline ? float4(outlined) : found) * (inside.x * inside.y);
+        });
+        return sum / float(taps.count);
+    }
+
+    [[gnu::always_inline]] auto painted(const effect_sprite sprite, const float2 pixel, const float behind) const -> Layer {
+        const Placed_sprite placed = Placed_sprite::of(sprite, drawing.view.camera.lens);
+        const float3 travel(sprite.travel);
+        const float2 offset = pixel - float2(sprite.place);
+        const Crossing crossing{placed.inverse * offset, placed.inverse * travel.xy};
+        const float past = metal::saturate(safe_div(-metal::dot(crossing.at, crossing.way), metal::length_squared(crossing.way)));
+        const float2 middle = crossing.at + past * crossing.way;
+        const float height = metal::sqrt(metal::max(1.0F - metal::length_squared(middle), 0.0F));
+        const bool ball = placed.shape.kind == effect_sprite_shape_sphere;
+        const float depth = sprite.depth - past * travel.z + metal::dot(float2(sprite.slope), offset + past * travel.xy) - height * placed.bulge();
+        const float before = drawing.contact > 0.0F ? metal::saturate((behind - depth) / drawing.contact) : float(depth <= behind);
+        const auto kept = [&] {
+            const bool shown = placed.shape.kind == effect_sprite_shape_picture || placed.shape.kind == effect_sprite_shape_outline;
+            const float4 paint = (before * placed.share) * (shown ? pictured(placed, crossing) : float4(placed.covered(crossing)));
+            const float2 side = safe_normalize(placed.axes[0]) * middle.x + safe_normalize(placed.axes[1]) * middle.y;
+            const float3 normal(side.x, -side.y, height);
+            const float lit = ball ? metal::mix(metal::saturate(metal::dot(normal, float3(drawing.sun))), 1.0F, drawing.fill) : 1.0F;
+            const float opacity = metal::saturate(sprite.opacity * paint.a);
+            return Layer{lit * float3(sprite.light) * paint.rgb, opacity, ball ? float4(opacity * normal, 2.0F * height * placed.radius() * paint.a) : float4(0.0F), travel.xy, depth, sprite.number};
+        };
+        return before > 0.0F ? kept() : Layer{float3(0.0F), 0.0F, float4(0.0F), float2(0.0F), depth, sprite.number};
+    }
+};
+
+// --- [TILES]
+
+struct Sprite_pictures {
+    metal::texture2d<float, metal::access::read_write> picture;
+    metal::texture2d<float, metal::access::read_write> nearest;
+    metal::texture2d<float, metal::access::read_write> surface;
+    metal::texture2d<float, metal::access::read_write> motion;
+    metal::texture2d<uint, metal::access::read_write> identity;
+
+    [[gnu::always_inline]] auto begun(const float behind) const -> Seen { return {float3(0.0F), 1.0F, float4(0.0F), float2(0.0F), behind, 0U}; }
+
+    [[gnu::always_inline]] auto resumed(const uint2 at, const float behind) const -> Seen {
+        const float4 held = picture.read(at);
+        return {
+            held.rgb,
+            held.a,
+            metal::is_null_texture(surface) ? float4(0.0F) : surface.read(at),
+            metal::is_null_texture(motion) ? float2(0.0F) : motion.read(at).xy,
+            metal::is_null_texture(nearest) ? behind : nearest.read(at).r,
+            metal::is_null_texture(identity) ? 0U : identity.read(at).r
+        };
+    }
+
+    [[gnu::always_inline]] auto store(const Seen seen, const float4 color, const uint2 at) const -> void {
+        picture.write(color, at);
+        write_bound(nearest, float4(seen.depth), at);
+        write_bound(surface, seen.surface, at);
+        write_bound(motion, float4(seen.motion, 0.0F, 0.0F), at);
+        write_bound(identity, uint4(seen.number), at);
+    }
+};
+
+struct Tile_window {
+    metal::array<uint, effect_sprite_level_limit> taken;
+    uint count;
+    uint next;
+};
+
+struct Tile_scratch {
+    threadgroup metal::array<uint2, effect_sprite_level_limit>& lists;
+    threadgroup metal::array<uint, effect_sprite_level_limit>& numbers;
+    threadgroup metal::array<uint, window_sprites>& sprites;
+    threadgroup metal::array<ulong, window_sprites>& masks;
+    threadgroup metal::atomic_uint& open;
+};
+
+struct Tile_walk {
+    const device effect_sprite* sprites;
+    const device uint2* ranked;
+    const device uint2* entries;
+    const device uint2* ranges;
+    constant effect_sprite_grid& grid;
+    Tile_scratch scratch;
+    uint2 tile;
+    uint lane;
+
+    template <typename Value>
+    [[gnu::always_inline]] auto shared_by_list(threadgroup metal::array<Value, effect_sprite_level_limit>& held, const Value value) const -> metal::array<Value, effect_sprite_level_limit> {
+        lane < grid.levels ? void(held[lane] = value) : void();
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        const metal::array<Value, effect_sprite_level_limit> all = held;
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        return all;
+    }
+
+    [[gnu::always_inline]] auto opened(const uint first_rank) const -> metal::array<uint2, effect_sprite_level_limit> {
+        const auto listed = [&] {
+            const uint2 range = ranges[Crossed_tiles::tile_place(tile >> lane, lane, grid)];
+            const uint from = partition_point(range.x, range.y, [&](const uint at) { return entries[at].y < first_rank; });
+            return uint2(from, range.y);
+        };
+        return shared_by_list(scratch.lists, lane < grid.levels ? listed() : uint2(0U));
+    }
+
+    [[gnu::always_inline]] auto window(const metal::array<uint2, effect_sprite_level_limit> lists) const -> Tile_window {
+        const Steps<effect_sprite_level_limit> levels(grid.levels);
+        const uint even = window_sprites / grid.levels;
+        const auto left = [&](const uint level) { return lists[level].y - lists[level].x; };
+        const uint2 short_lists = fold(levels, uint2(0U), [&](const uint level, const uint2 held) { return left(level) > even ? held : held + uint2(1U, left(level)); });
+        const uint crowded = grid.levels - short_lists.x;
+        const uint most = crowded > 0U ? (window_sprites - short_lists.y) / crowded : window_sprites;
+        const bool ends = lane < grid.levels && left(lane) > most;
+        const auto ranks = shared_by_list(scratch.numbers, ends ? entries[lists[lane].x + most - 1U].y : UINT_MAX);
+        const uint last = fold(levels, UINT_MAX, [&](const uint level, const uint held) { return metal::min(held, ranks[level]); });
+        const auto taking = [&] {
+            const uint2 list = lists[lane];
+            return partition_point(list.x, metal::min(list.y, list.x + most), [&](const uint at) { return entries[at].y <= last; }) - list.x;
+        };
+        const auto taken = shared_by_list(scratch.numbers, lane < grid.levels ? taking() : 0U);
+        const uint count = fold(levels, 0U, [&](const uint level, const uint held) { return held + taken[level]; });
+        return {taken, count, last};
+    }
+
+    [[gnu::always_inline]] auto mask(const metal::float2x2 bounds) const -> ulong {
+        const float2 corner = float2(tile * uint(effect_sprite_tile));
+        const int2 first = int2(metal::clamp(metal::floor(bounds[0] - corner), 0.0F, float(effect_sprite_tile)));
+        const int2 last = int2(metal::clamp(metal::ceil(bounds[1] - corner), 0.0F, float(effect_sprite_tile)));
+        constexpr ulong columns = 0x0101010101010101UL;
+        const auto below = [](const int count) { return count < 8 ? (1UL << ulong(count)) - 1UL : 0xFFUL; };
+        const auto rows = [](const int count) { return count < 8 ? (1UL << ulong(8 * count)) - 1UL : ~0UL; };
+        const ulong across = metal::all(last > first) ? below(last.x) & ~below(first.x) : 0UL;
+        return (across * columns) & rows(last.y) & ~rows(first.y);
+    }
+
+    [[gnu::always_inline]] auto merge(const metal::array<uint2, effect_sprite_level_limit> lists, const Tile_window window, const metal_projection_parameters lens) const -> void {
+        const Steps<effect_sprite_level_limit> levels(grid.levels);
+        each(Steps<window_sprites / tile_threads>((metal::subsat(window.count, lane) + tile_threads - 1U) / tile_threads), [&](const uint turn) {
+            const uint2 found = fold(levels, uint2(0U, lane + turn * tile_threads), [&](const uint level, const uint2 held) {
+                return held.x == level && held.y >= window.taken[level] ? uint2(level + 1U, held.y - window.taken[level]) : held;
+            });
+            const uint rank = entries[lists[found.x].x + found.y].y;
+            const uint place = fold(levels, found.y, [&](const uint level, const uint held) {
+                const uint from = lists[level].x;
+                const auto before = [&](const uint at) { return entries[from + at].y < rank; };
+                return level == found.x ? held : held + partition_point<10U>(0U, window.taken[level], before);
+            });
+            const uint sprite = ranked[rank].y;
+            scratch.sprites[place] = sprite;
+            scratch.masks[place] = mask(Placed_sprite::of(sprites[sprite], lens).bounds());
+        });
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    }
+
+    [[gnu::always_inline]] auto any_open(const bool open) const -> bool {
+        lane == 0U ? metal::atomic_store_explicit(&scratch.open, 0U, metal::memory_order_relaxed) : void();
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        metal::atomic_fetch_or_explicit(&scratch.open, uint(open), metal::memory_order_relaxed);
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        return metal::atomic_load_explicit(&scratch.open, metal::memory_order_relaxed) != 0U;
+    }
+};
+
+struct Tile_state {
+    metal::array<uint2, effect_sprite_level_limit> lists;
+    bool open;
+    bool left;
+    uint next;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::always_inline]] inline auto drawn(const thread Tile_walk& walk,
+    const thread Sprite_painter& painter,
+    const thread Sprite_pictures& pictures,
+    const metal::texture2d<float, metal::access::read> scene,
+    const uint2 pixel,
+    const float behind,
+    const Seen begun,
+    const uint first_rank) -> uint {
+    const bool inside = metal::all(pixel < uint2(walk.grid.across, walk.grid.down));
+    const float finished = painter.drawing.finished;
+    Stack stack{begun};
+    const auto open = [&] { return inside && stack.seen.through > finished; };
+    const auto remaining = [&](const metal::array<uint2, effect_sprite_level_limit> lists) {
+        return fold(Steps<effect_sprite_level_limit>(walk.grid.levels), false, [&](const uint level, const bool held) { return held || lists[level].x < lists[level].y; });
+    };
+    const auto opened = walk.opened(first_rank);
+    const Tile_state last = fold(
+        Steps<windows_a_round>(),
+        Tile_state{opened, true, remaining(opened), first_rank},
+        [&](const uint, const Tile_state held) {
+            const Tile_window window = walk.window(held.lists);
+            walk.merge(held.lists, window, painter.drawing.view.camera.lens);
+            each(Steps<window_sprites>(window.count), [&](const uint index) {
+                const bool met = (walk.scratch.masks[index] >> ulong(walk.lane) & 1UL) != 0UL && open();
+                met ? stack.add(painter.painted(walk.sprites[walk.scratch.sprites[index]], shading::sample_position(pixel), behind)) : void();
+            });
+            Tile_state next{held.lists, walk.any_open(open()), false, window.next + 1U};
+            each(Steps<effect_sprite_level_limit>(walk.grid.levels), [&](const uint level) { next.lists[level].x += window.taken[level]; });
+            next.left = remaining(next.lists);
+            return next;
+        },
+        [](const Tile_state held) { return held.open && held.left; });
+    stack.finish();
+    const bool waits = last.open && last.left && walk.grid.last == 0U;
+    const Seen seen = stack.seen;
+    const auto stored = [&] {
+        const float4 back = read_or(scene, pixel, float4(0.0F));
+        const float4 finished_color(seen.light + seen.through * back.rgb, 1.0F - seen.through * (1.0F - back.a));
+        pictures.store(seen, waits ? float4(seen.light, seen.through) : finished_color, pixel);
+    };
+    inside ? stored() : void();
+    return waits ? last.next : 0U;
+}
+
+inline auto meters_behind(const metal::texture2d<float, metal::access::read> depth, const uint2 pixel, const metal_depth_coding coding) -> float {
+    return metal::is_null_texture(depth) ? INFINITY : coding(depth.read(pixel).r);
+}
+
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [ORDER]
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void effect_sprites_visible(device uint* const kept [[buffer(0)]],
+    const device effect_sprite* const sprites [[buffer(1)]],
+    constant uint& count [[buffer(2)]],
+    constant effect_sprite_grid& grid [[buffer(3)]],
+    constant effect_sprites& drawing [[buffer(4)]],
+    const metal::texture2d<float, metal::access::read> depth [[texture(0)]],
+    const uint index [[thread_position_in_grid]]) {
+    const auto seen = [&] {
+        const effect_sprite sprite = sprites[index];
+        const Placed_sprite placed = Placed_sprite::of(sprite, drawing.view.camera.lens);
+        const metal::float2x2 bounds = placed.bounds();
+        const float2 extent(float(grid.across), float(grid.down));
+        const bool shown = sprite.depth > 0.0F && metal::isfinite(sprite.depth) && placed.share > 0.0F && present(float4(bounds[0], bounds[1]))
+                           && (sprite.opacity > 0.0F || metal::any(float3(sprite.light) != 0.0F)) && metal::all(bounds[1] > 0.0F && bounds[0] < extent);
+        const auto hidden = [&] {
+            const uint2 first = uint2(metal::clamp(bounds[0], 0.0F, extent - 1.0F));
+            const uint2 span = uint2(metal::clamp(bounds[1], 0.0F, extent - 1.0F)) - first + 1U;
+            const auto farthest = [&](const uint at, const float held) { return metal::max(held, meters_behind(depth, first + uint2(at % span.x, at / span.x), drawing.view.depth)); };
+            return metal::all(span <= small_side) && placed.nearest() > fold(Steps<small_side * small_side>(span.x * span.y), 0.0F, farthest);
+        };
+        return shown && (metal::is_null_texture(depth) || !hidden());
+    };
+    index < count ? void(kept[index] = uint(seen())) : void();
+}
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void effect_sprites_depths(device uint2* const pairs [[buffer(0)]],
+    device uint& visible [[buffer(1)]],
+    const device effect_sprite* const sprites [[buffer(2)]],
+    const device uint* const sums [[buffer(3)]],
+    constant uint& count [[buffer(4)]],
+    const uint index [[thread_position_in_grid]]) {
+    const bool held = index < count && sums[index + 1U] != sums[index];
+    held ? void(pairs[sums[index]] = uint2(as_type<uint>(sprites[index].depth), index)) : void();
+    index == 0U ? void(visible = sums[count]) : void();
+}
+
+// --- [TILES]
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void effect_sprites_crossings(device uint* const crossings [[buffer(0)]],
+    const device effect_sprite* const sprites [[buffer(1)]],
+    const device uint2* const ranked [[buffer(2)]],
+    constant uint& visible [[buffer(3)]],
+    constant effect_sprite_grid& grid [[buffer(4)]],
+    constant effect_sprites& drawing [[buffer(5)]],
+    const uint rank [[thread_position_in_grid]]) {
+    const auto crossed = [&] { return Crossed_tiles::of(Placed_sprite::of(sprites[ranked[rank].y], drawing.view.camera.lens).bounds(), grid).count(); };
+    rank < visible ? void(crossings[rank] = crossed()) : void();
+}
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void effect_sprites_list(device uint2* const entries [[buffer(0)]],
+    device uint& total [[buffer(1)]],
+    const device effect_sprite* const sprites [[buffer(2)]],
+    const device uint2* const ranked [[buffer(3)]],
+    const device uint* const starts [[buffer(4)]],
+    constant uint& visible [[buffer(5)]],
+    constant effect_sprite_grid& grid [[buffer(6)]],
+    constant effect_sprites& drawing [[buffer(7)]],
+    const uint rank [[thread_position_in_grid]]) {
+    const auto listed = [&] {
+        const Crossed_tiles crossed = Crossed_tiles::of(Placed_sprite::of(sprites[ranked[rank].y], drawing.view.camera.lens).bounds(), grid);
+        each(Steps<effect_sprite_tile_limit>(crossed.count()), [&](const uint tile) { entries[starts[rank] + tile] = uint2(crossed.place(tile, grid), rank); });
+    };
+    rank < visible ? listed() : void();
+    rank == 0U ? void(total = starts[visible]) : void();
+}
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void effect_sprites_ranges(
+    device uint2* const ranges [[buffer(0)]], const device uint2* const entries [[buffer(1)]], constant uint& total [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
+    const auto bounded = [&] {
+        const uint place = entries[index].x;
+        index == 0U || entries[index - 1U].x != place ? void(ranges[place].x = index) : void();
+        index + 1U == total || entries[index + 1U].x != place ? void(ranges[place].y = index + 1U) : void();
+    };
+    index < total ? bounded() : void();
+}
+
+// --- [DRAWING]
+
+[[kernel, required_threads_per_threadgroup(effect_sprite_tile, effect_sprite_tile, 1)]] void effect_sprites_draw(metal::texture2d<float, metal::access::read_write> picture [[texture(0)]],
+    metal::texture2d<float, metal::access::read_write> nearest [[texture(1)]],
+    metal::texture2d<float, metal::access::read_write> surface [[texture(2)]],
+    metal::texture2d<float, metal::access::read_write> motion [[texture(3)]],
+    metal::texture2d<uint, metal::access::read_write> identity [[texture(4)]],
+    const metal::texture2d<float, metal::access::read> scene [[texture(5)]],
+    const metal::texture2d<float, metal::access::read> depth [[texture(6)]],
+    const metal::texture2d_array<float> sheets [[texture(7)]],
+    device uint2* const waiting [[buffer(0)]],
+    device metal::atomic_uint& waits [[buffer(1)]],
+    const device effect_sprite* const sprites [[buffer(2)]],
+    const device uint2* const ranked [[buffer(3)]],
+    const device uint2* const entries [[buffer(4)]],
+    const device uint2* const ranges [[buffer(5)]],
+    const device uint2* const resumed [[buffer(6), function_constant(resumes)]],
+    constant uint& count [[buffer(7)]],
+    constant effect_sprite_grid& grid [[buffer(8)]],
+    constant effect_sprites& drawing [[buffer(9)]],
+    const uint group [[threadgroup_position_in_grid]],
+    const uint2 within [[thread_position_in_threadgroup]],
+    const uint thread_index [[thread_index_in_threadgroup]]) {
+    threadgroup metal::array<uint2, effect_sprite_level_limit> lists;
+    threadgroup metal::array<uint, effect_sprite_level_limit> numbers;
+    threadgroup metal::array<uint, window_sprites> listed;
+    threadgroup metal::array<ulong, window_sprites> masks;
+    threadgroup metal::atomic_uint open;
+    const uint columns = (grid.across + effect_sprite_tile - 1U) / effect_sprite_tile;
+    const auto painted = [&] {
+        const uint2 work = resumes ? resumed[group] : uint2(group % columns | (group / columns) << 16U, 0U);
+        const uint2 tile(work.x & 0xFFFFU, work.x >> 16U);
+        const Tile_walk walk{sprites, ranked, entries, ranges, grid, {lists, numbers, listed, masks, open}, tile, thread_index};
+        const Sprite_pictures pictures{picture, nearest, surface, motion, identity};
+        const uint2 pixel = tile * uint(effect_sprite_tile) + within;
+        const uint2 held = metal::min(pixel, uint2(grid.across, grid.down) - 1U);
+        const float behind = meters_behind(depth, held, drawing.view.depth);
+        const Seen begun = resumes ? pictures.resumed(held, behind) : pictures.begun(behind);
+        const uint next = drawn(walk, Sprite_painter{drawing, sheets}, pictures, scene, pixel, behind, begun, work.y);
+        const auto wait = [&] { waiting[metal::atomic_fetch_add_explicit(&waits, 1U, metal::memory_order_relaxed)] = uint2(work.x, next); };
+        thread_index == 0U && next > 0U ? wait() : void();
+    };
+    group < count ? painted() : void();
+}
