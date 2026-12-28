@@ -111,7 +111,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
 
     public Option<Key> KeyAt(int offset) {
         Parsed parsed = Prepared;
-        return parsed.Flow.InteractionAt(offset).Bind(part => parsed.Parts.At(part));
+        return parsed.Flow.PartAt(offset).Bind(part => parsed.Parts.At(part));
     }
 
     private Parsed Prepared => s_references.GetOrAdd(Markdown, static _ => []).GetOrAdd(Pipeline.IfNone(s_pipeline),
