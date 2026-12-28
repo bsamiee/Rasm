@@ -378,7 +378,65 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="ListPublishedFiles" BeforeTargets="_ComputeResolvedFilesToPublishTypes" Condition="'$(_IsRhinoPlugInOutput)' == 'true'">
+    <UsingTask TaskName="WriteYakFiles" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+        <ParameterGroup>
+            <Destination Required="true" />
+            <Platforms ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+            <Projects ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+            <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+        </ParameterGroup>
+        <Task>
+            <Using Namespace="System.Runtime.Serialization.Json" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+                var names = StringComparer.OrdinalIgnoreCase;
+                var assemblies = (Projects ?? Array.Empty<ITaskItem>()).ToLookup(item => item.GetMetadata("Filename"), item => item.GetMetadata("SupportedPlatforms"), names);
+                var files = Files.Select(item => {
+                    var path = item.GetMetadata("RelativePath").Replace('\\', '/');
+                    var runtime = path.Split('/').SkipWhile(part => !names.Equals(part, "runtimes")).Skip(1).FirstOrDefault() ?? item.GetMetadata("RuntimeIdentifier");
+                    var assembly = Path.GetFileNameWithoutExtension(path);
+                    var owner = assembly.EndsWith(".resources", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(assembly) : assembly;
+                    return (Path: path, Runtime: runtime.Split('-')[0], Owners: assemblies[owner]);
+                }).ToArray();
+                var lists = Platforms.Select(platform => platform.ItemSpec).Distinct(names)
+                    .Where(platform => names.Equals(platform, "macOS") || names.Equals(platform, "Windows"))
+                    .ToDictionary(platform => names.Equals(platform, "macOS") ? "mac" : "win", platform => files
+                        .Where(file => file.Runtime switch {
+                            "osx" => names.Equals(platform, "macOS"),
+                            "win" => names.Equals(platform, "Windows"),
+                            _ => true,
+                        })
+                        .Where(file => file.Owners.All(systems => systems.Length == 0 || systems.Split(';').Contains(platform, names)))
+                        .Select(file => file.Path).Distinct(StringComparer.Ordinal).OrderBy(path => path, StringComparer.Ordinal).ToArray());
+                using var output = File.Create(Destination);
+                new DataContractJsonSerializer(lists.GetType(), new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true }).WriteObject(output, lists);
+            ]]></Code>
+        </Task>
+    </UsingTask>
+
+    <Target Name="CollectYakFiles" Condition="'$(_PlugInSupportsMacOS)' == 'true' or '$(_PlugInSupportsWindows)' == 'true'">
+        <PropertyGroup>
+            <_YakFiles>$(_PlugInAssetDir)yak-files.json</_YakFiles>
+        </PropertyGroup>
+        <ItemGroup>
+            <_YakLibrary Include="@(NativeAsset);@(_ReferencedNativeAsset)" />
+            <ResolvedFileToPublish Remove="@(_RuntimeNativeAsset)" />
+            <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.mtl4archive'" />
+        </ItemGroup>
+        <JoinItems Left="@(_YakLibrary->Distinct())" LeftKey="RuntimeIdentifier" LeftMetadata="RuntimeIdentifier" Right="@(_PlugInEffectiveRid)" RightKey="" RightMetadata="" ItemSpecToUse="Left" Condition="'@(_YakLibrary)' != ''">
+            <Output TaskParameter="JoinResult" ItemName="_YakNative" />
+        </JoinItems>
+        <ItemGroup>
+            <_YakNative Update="@(_YakNative)" RelativePath="$(_PlugInBodyDir)runtimes/%(RuntimeIdentifier)/native/%(Filename)%(Extension)" />
+        </ItemGroup>
+        <WriteYakFiles Destination="$(_YakFiles)" Platforms="@(SupportedPlatform)" Projects="@(_ResolvedProjectReferencePaths)" Files="@(ResolvedFileToPublish);@(_YakNative)" />
+        <ItemGroup>
+            <ResolvedFileToPublish Include="@(_YakNative->Exists())" CopyToPublishDirectory="IfDifferent" />
+            <ResolvedFileToPublish Include="$(_YakFiles)" RelativePath="$([System.IO.Path]::GetFileName('$(_YakFiles)'))" CopyToPublishDirectory="IfDifferent" />
+            <FileWrites Include="$(_YakFiles)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="ListPublishedFiles" BeforeTargets="_ComputeResolvedFilesToPublishTypes" DependsOnTargets="CollectYakFiles" Condition="'$(_IsRhinoPlugInOutput)' == 'true'">
         <PropertyGroup>
             <_YakPublishDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)'))</_YakPublishDir>
         </PropertyGroup>

@@ -51,6 +51,10 @@
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
+    <ItemDefinitionGroup Label="Project Outputs">
+        <TargetPathWithTargetPlatformMoniker SupportedPlatforms="$(SupportedPlatforms)" />
+    </ItemDefinitionGroup>
+
     <ItemDefinitionGroup Label="Compile References" Condition="'$(CopyLocalLockFileAssemblies)' != 'true' and '$(IsRoslynComponent)' != 'true'">
         <ProjectReference Private="false" /> <!-- Projects that run copy each implementation from its owner, so a library compiles against reference assemblies and holds no copy to go stale -->
     </ItemDefinitionGroup>
