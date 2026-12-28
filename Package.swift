@@ -410,7 +410,7 @@ let layouts: [Target] = [
         exclude: [
             "charts.metal", "ground/cover.json", "ground/cover.metal", "ground/weather.json", "ground/weather.metal", "imaging", "layers/backgrounds.json", "layers/drawing.metal",
             "layers/indirect_light.metal", "luminance.metal", "particles/pieces.metal", "particles/populations.metal", "particles/ribbons.metal", "particles/splats.metal", "particles/sprites.json", "particles/sprites.metal", "sky/air.json", "sky/air.metal", "sky/aurora.metal",
-            "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.json", "sky/lightning.metal", "sky/picture.metal", "sky/star_field.json", "sky/stars.json",
+            "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.json", "sky/lightning.metal", "sky/picture.metal", "sky/stars.json",
             "sky/stars.metal", "transitions/scene.metal", "transitions/shatter.metal", "volumes/fire.json", "volumes/fire.metal", "volumes/scene.json", "volumes/scene.metal",
             "water/drops.json", "water/drops.metal", "water/precipitation.json", "water/precipitation.metal", "water/surface.metal"
         ],
