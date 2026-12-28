@@ -83,9 +83,9 @@ typedef struct rhino_mesh_parameters {
     double minimum_edge_length;
     double maximum_edge_length;
     double grid_aspect_ratio;
-    double grid_angle;
+    double grid_angle_radians;
     double grid_amplification;
-    double refine_angle;
+    double refine_angle_radians;
     int32_t grid_min_count;
     int32_t grid_max_count;
     uint32_t texture_range;
