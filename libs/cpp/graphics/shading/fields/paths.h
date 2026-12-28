@@ -2,6 +2,7 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/vectors.h"
 #include "rows.h"
 
 #ifdef __METAL_VERSION__
@@ -10,6 +11,7 @@
 #include "site.h"
 #else
 #include <stddef.h>
+#include <stdint.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
