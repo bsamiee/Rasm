@@ -3,7 +3,7 @@ import { benchmarkExecutor } from '@rasm/benchmark/executor';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Config, Effect, FileSystem, Option, Path, Predicate, type Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Config, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Toml, Xml } from 'effect/encoding';
 import { decodeBlenderBenchmark } from '#/executors/test-host/decode-benchmark';
 import { BlenderManifest } from '#/manifest';
