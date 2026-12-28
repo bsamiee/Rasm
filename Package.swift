@@ -378,8 +378,8 @@ let exported: [(target: Target, suite: Suite?)] = [
 
 let layouts: [Target] = [
     .target(
-        name: "ChartsLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/charts",
-        exclude: ["bins.metal", "flow.metal", "marks.metal", "scaled.metal", "series.metal"], sources: ["bins.cpp", "scaled.cpp"], publicHeadersPath: ".",
+        name: "ChartsLayout", dependencies: ["SchedulingLayout", "ShadingLayout", "VectorLayout"], path: "libs/cpp/graphics/charts",
+        exclude: ["bins.metal", "flow.metal", "marks.metal", "scaled.metal", "series.metal"], sources: ["bins.cpp", "scaled.cpp", "series.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]), .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"),
     .systemLibrary(name: "Meshes", path: "libs/cpp/geometry/meshes"),
     .target(

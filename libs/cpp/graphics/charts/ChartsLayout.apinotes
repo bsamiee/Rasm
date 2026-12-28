@@ -13,3 +13,7 @@ Functions:
     - { Name: chart_bins_size, SwiftName: 'getter:chart_binning.size(self:)' }
     - { Name: chart_handover_share, SwiftName: 'chart_crowding.share(self:ofRows:)' }
     - { Name: chart_cushion_within, SwiftName: 'chart_cushion.raised(self:over:by:)' }
+    - { Name: chart_buckets_over, SwiftName: 'chart_buckets.init(over:page:)' }
+    - { Name: chart_series_runs, SwiftName: 'getter:chart_buckets.runs(self:)' }
+    - { Name: chart_series_path, SwiftName: 'chart_buckets.path(self:of:)' }
+    - { Name: chart_page_view, SwiftName: 'chart_page.view(self:nearest:)' }
