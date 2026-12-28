@@ -72,6 +72,24 @@ internal import simd
         #expect(shown[24, 32].w < 0.01)
     }
 
+    @Test(arguments: [(4.8, true), (5.2, false)] as [(Double, Bool)]) func aSplatBesideTheEyeOfAWideLensHidesOnlyBehindTheWall(distance: Double, isShown: Bool) async throws {
+        let (device, side) = (try GPU.current.device, 128)
+        let pose = try #require(CameraPose(eye: .zero, target: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0), lens: .fisheye(height: 1.3 * .pi)))
+        let camera = try #require(Camera(pose, aspect: 1))
+        let way = SIMD3<Double>(sin(.pi / 3), 0, -cos(.pi / 3))
+        let positions = try device.texture(.rgba32, side, side) { _, _ in SIMD4(SIMD3<Float>(5 * way), 1) }
+        let splat = SplatCloud.Splat(center: SIMD3<Float>(distance * way), opacity: 1, axes: simd_float3x3(diagonal: SIMD3(repeating: 0.3)))
+        let cloud = try SplatCloud([splat], harmonics: [SplatCloud.Harmonic(.zero)], degree: .constant, on: device)
+        let target = try device.output(.rgba32, side, side)
+        _ = try await Renderer.shared(for: device).offscreen.submit { graph throws(RenderingError) in
+            let passes = try SurfacePicture(points: .positions(positions), camera: camera).splatted(cloud, into: target, graph: &graph)
+            try graph.encode(passes)
+        }.completion()
+        let place = try #require(camera.place(of: distance * way))
+        let cover = try target.raster(.rgba32)[Int(Double(side) * place.x), Int(Double(side) * place.y)].w
+        #expect(isShown ? cover > 0.6 : cover < 0.05)
+    }
+
     @Test(arguments: [(1, 1), (9, 2), (24, 9)]) func roundsSpendEachSunOfEachRepeatOnce(suns: Int, repeats: Int) throws {
         let path = (0..<suns).map { index in SurfaceExposure.Sun(toward: SIMD3(Double(index), 0, 1), light: 2) } + [.init(toward: SIMD3(0, 0, -1), light: 5)]
         let exposure = SurfaceExposure(.suns(path), repeats: repeats)
