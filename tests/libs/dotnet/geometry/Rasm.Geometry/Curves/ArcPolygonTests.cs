@@ -90,7 +90,7 @@ public sealed class ArcPolygonTests {
 
         Assert.Equal(2, beside.Count);
         Assert.All(beside, static piece => Assert.Equal(6d - double.Pi / 2d, piece.Area, 1e-9));
-        Assert.Equal([1d, 1d], steps.Difference(ArcPolygon.Rectangle(-1d, -1d, 1d, 1d), Tolerance).Map(static piece => piece.Area));
+        Assert.Equal(Seq(1d, 1d), steps.Difference(ArcPolygon.Rectangle(-1d, -1d, 1d, 1d), Tolerance).Map(static piece => piece.Area));
     }
 
     [Theory]

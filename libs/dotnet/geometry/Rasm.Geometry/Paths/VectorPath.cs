@@ -98,7 +98,7 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
         (?<=[Cc])(?<part>(?:{{Number}}){6})+|
         (?<=[Aa])(?<part>(?:{{Number}}){3}(?:{{Flag}}){2}(?:{{Number}}){2})+)
         """, RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace)]
-    private static partial Regex Commands();
+    private static partial Regex Commands { get; }
 
     public static Fin<VectorPath> From(string value) {
         (VectorPath path, Option<string> unread) = Read(value);
@@ -107,7 +107,7 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
 
     [Description("The path up to the first fault in its data, as SVG has viewers draw it, and the data from the fault on")]
     public static (VectorPath Path, Option<string> Unread) Read(string value) {
-        Seq<(char Verb, double[] Numbers, int Parts, int Length)> read = toSeq(Commands().Matches(value).Select(static command => (
+        Seq<(char Verb, double[] Numbers, int Parts, int Length)> read = toSeq(Commands.Matches(value).Select(static command => (
             Verb: command.Groups["verb"].ValueSpan[0],
             Numbers: command.Groups["number"].Captures.Select(static number => double.Parse(number.ValueSpan, NumberStyles.Float, CultureInfo.InvariantCulture)).ToArray(),
             Parts: command.Groups["part"].Captures.Count,

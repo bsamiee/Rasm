@@ -32,7 +32,8 @@ internal static class CurveSegments {
                     ? held.Add(new VectorSegment.Line(next.Start)) + next.Made : held + next.Made).Strict()),
             ParametricCurve.Transformed { Curve: ParametricCurve.Spline { Net: var net }, Map: var map } => Spanned(curve, net.Transformed(map), tolerance),
             ParametricCurve.Spline { Net: var net } => Spanned(curve, net, tolerance),
-            _ => curve.Joins.Zip(curve.Joins.Tail).Bind(panel => Fitted(curve, panel.First, panel.Second, tolerance)).Strict(),
+            ParametricCurve.Harmonic or ParametricCurve.Trochoid or ParametricCurve.Superformula or ParametricCurve.Intrinsic or ParametricCurve.Function
+                or ParametricCurve.Offset or ParametricCurve.Transformed or ParametricCurve.Trimmed => curve.Joins.Zip(curve.Joins.Tail).Bind(panel => Fitted(curve, panel.First, panel.Second, tolerance)).Strict(),
         };
 
     // --- [SPLINES]

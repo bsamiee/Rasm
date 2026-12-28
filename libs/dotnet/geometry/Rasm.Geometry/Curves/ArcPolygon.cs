@@ -29,7 +29,7 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
         public Option<CircularArc> Arc { get; } = double.Abs(Bulge) > Straight
             ? Some(new CircularArc((From + To) / 2d + Complex.ImaginaryOne * (To - From) * ((1d - Bulge * Bulge) / (4d * Bulge)), From, 4d * double.Atan(Bulge))) : None;
 
-        public Side Reversed => new(To, From, -Bulge, IsCut);
+        public Side Reversed() => new(To, From, -Bulge, IsCut);
 
         public double Length => Arc.Match(Some: static arc => arc.Length, None: () => Complex.Abs(Chord));
 
@@ -121,7 +121,7 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
 
     private static Seq<ArcVertex> Vertices(Seq<Side> ring) => ring.Map(static side => side.Vertex).Strict();
 
-    private static Seq<Side> Turned(Seq<Side> ring) => ring.Rev().Map(static side => side.Reversed).Strict();
+    private static Seq<Side> Turned(Seq<Side> ring) => ring.Rev().Map(static side => side.Reversed()).Strict();
 
     private static Seq<ArcVertex> Wound(Seq<ArcVertex> ring, double sense) => Measured(Sided(ring)) * sense < 0d ? Vertices(Turned(Sided(ring))) : ring.Strict();
 
@@ -153,7 +153,7 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
 
     private static double Measured(Seq<Side> ring) => ring.Sum(static side => side.SignedArea);
 
-    private static bool Held(Seq<Seq<Side>> rings, Complex point) => rings.Fold(false, (inside, ring) => ring.Fold(inside, (held, side) => held != side.Crosses(point)));
+    private static bool Held(Seq<Seq<Side>> rings, Complex point) => rings.Fold(initialState: false, (inside, ring) => ring.Fold(inside, (held, side) => held != side.Crosses(point)));
 
     // --- [PLACEMENT]
 

@@ -706,7 +706,7 @@ public closed record ParametricCurve {
             for (int step = 0; step < 24; step++) {
                 Vector3D<double> gap = at.Position - to.Position;
                 (double a, double b, double c) = (at.Velocity.Dot(at.Velocity), at.Velocity.Dot(to.Velocity), to.Velocity.Dot(to.Velocity));
-                (double d, double e, double determinant) = (at.Velocity.Dot(gap), to.Velocity.Dot(gap), a * c - b * b);
+                (double d, double e, double determinant) = (at.Velocity.Dot(in gap), to.Velocity.Dot(in gap), a * c - b * b);
                 (double along, double across) = determinant > 0d ? ((b * e - c * d) / determinant, (a * e - b * d) / determinant) : (0d, 0d);
                 (double next, double facing) = (Domain.Clamp(at.Parameter + double.Clamp(along, -stride.Near, stride.Near)), other.Domain.Clamp(to.Parameter + double.Clamp(across, -stride.Far, stride.Far)));
                 if (next == at.Parameter && facing == to.Parameter)

@@ -65,7 +65,7 @@ public sealed class RigidBlockRingTests {
         ThrustLine least = ring.Range(token: TestContext.Current.CancellationToken).ThrowIfFail().Least.ToFin().ThrowIfFail();
 
         Assert.Equal(1.25d, least.Thrust, 1e-8);
-        Assert.Equal([Upright(0d, 1d), Upright(1d, 1d), Upright(2d, 1d), Upright(3d, 1d)], least.Joints.Map(static joint => joint.Joint));
+        Assert.Equal(Seq(Upright(0d, 1d), Upright(1d, 1d), Upright(2d, 1d), Upright(3d, 1d)), least.Joints.Map(static joint => joint.Joint));
         Assert.Equal(Upright(1d, 1d), least.Joints[1].Governing().Joint);
     }
 
