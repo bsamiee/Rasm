@@ -46,13 +46,12 @@ auto cells_of(const imaging_stipple& stipple, const scheduling_request& request)
 
 auto totaled(Plan& plan, Resource darkness, const scheduling_resource& content) -> std::vector<Resource> {
     const auto halvings = std::bit_width(std::max(content.extent[0], content.extent[1]) - 1U);
-    std::vector<Resource> levels{darkness};
-    std::ranges::fold_left(std::views::indices(halvings), content, [&](const scheduling_resource& finer, int) {
-        const auto level = halved(finer);
-        levels.push_back(plan.run({.function = "imaging_stipple_total"}, level, {.resources = {levels.back()}}));
-        return level;
-    });
-    return levels;
+    return std::ranges::fold_left(std::views::indices(halvings), std::pair{std::vector{darkness}, content}, [&](auto held, int) {
+        auto& [levels, finer] = held;
+        finer = halved(finer);
+        levels.push_back(plan.run({.function = "imaging_stipple_total"}, finer, {.resources = {levels.back()}}));
+        return held;
+    }).first;
 }
 
 auto divided(Plan& plan, const imaging_stipple_cells& cells, Resource darkness, Resource sites) -> Territory {
