@@ -1,8 +1,11 @@
 """Solved smoke and fire in a scene: a volume in the place of its box, the frames it shows, and the material it is seen in."""
 
-from collections.abc import Generator, Iterable
+from collections.abc import Generator
 from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass, field
 from functools import partial
+from os import getpid
+from os.path import abspath
 from pathlib import Path, PurePosixPath
 import re
 from typing import Final
@@ -29,7 +32,8 @@ from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.physics.settings import FluidDomain, FluidFuel, SmokeLook
 from rasm.physics.shading import smoke_volume
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.files import atomic_write, remove_file, remove_folder
+from rasm.records.files import atomic_write, RecordFile, remove_file, remove_folder
+from rasm.records.hashes import content_hash
 from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -46,16 +50,17 @@ MATERIALS: Final = Ownership(kind=bpy.types.Material, key=_KEY, persistence=Pers
 # --- [FOLDERS]
 
 
-def frames_folder(domain: bpy.types.Object, settings: FluidDomain, /) -> Outcome[PurePosixPath]:
-    """Names the folder this file solves a box into: the one its settings state, or one beside the file under the name of the box, and in it one by the name of the file, as a copy of a file states the same.
+def _file(path: str, /) -> str:
+    """Identity of a file, including where it lies when two of the same name solve into one folder."""
+    return content_hash(FluidDomain, abspath(path)).hex()
 
-    Returns:
-        Folder, which starts at the blend file with `//` where the settings say so, or a fault where that file has no place yet.
-    """
+
+def frames_folder(domain: bpy.types.Object, settings: FluidDomain, /) -> Outcome[PurePosixPath]:
+    """Folder this file solves a box into, relative to the blend file where the settings start with `//`."""
     stated = settings.folder or f"//smoke/{bpy.path.clean_name(domain.name)}"
-    saved = bool(bpy.data.filepath) or not stated.startswith("//")
-    return Ok(PurePosixPath(stated, Path(bpy.data.filepath).stem or "untitled")).filter_with(
-        lambda _: saved, lambda _: Fault.of(Reason.UNMET, domain, member="a saved file, as its frames lie beside it")
+    owner = _file(bpy.data.filepath) if bpy.data.filepath else content_hash(FluidDomain, getpid(), domain.session_uid).hex()
+    return Ok(PurePosixPath(stated, owner)).filter_with(
+        lambda _: bool(bpy.data.filepath) or not stated.startswith("//"), lambda _: Fault.of(Reason.UNMET, domain, member="a saved file or an absolute folder for its smoke frames")
     )
 
 
@@ -66,42 +71,85 @@ def shown_folder(addon: Addon, domain: bpy.types.Object, /) -> Option[Path]:
 
 def _read_from(volume: bpy.types.Volume, /) -> Option[Path]:
     """Folder a volume reads its frames from."""
-    return Some(Path(bpy.path.abspath(volume.filepath, library=volume.library)).parent).filter(lambda _: bool(volume.filepath))
+    return Some(Path(abspath(bpy.path.abspath(volume.filepath, library=volume.library))).parent).filter(lambda _: bool(volume.filepath))
 
 
-def _solves(folder: Path, /) -> Iterable[Path]:
-    """Lists the solves in the folder of a box."""
-    return (held for held in folder.glob("*/") if _SOLVED.fullmatch(held.name))
+@dataclass(slots=True, eq=False)
+class _Frames:
+    """Solves read or made while a file is open, including those an undo can still bring back."""
+
+    loaded: bool = False
+    held: set[Path] = field(default_factory=set)
+    missing: set[Path] = field(default_factory=set)
+
+    def opened(self, addon: Addon, path: str, /) -> Outcome[None]:
+        """Retains a copy's frames before releasing those the last file never saved."""
+        self.loaded = True
+        volumes = _shown(addon)
+        self.missing = {folder for folder, count in volumes.items() if not {f"{frame:04}.vdb" for frame in range(1, count + 1)}.issubset(file.name for file in folder.glob("*.vdb"))}
+        former, self.held = self.held, set(volumes)
+        noted = self.saved(addon, path) if path and path == bpy.data.filepath else Ok(None)
+        return combined(noted, _released(former - self.held)).map(lambda *_: None)
+
+    def saved(self, addon: Addon, path: str, /) -> Outcome[None]:
+        """Leaves a note for this file alone at each solve it saved and withdraws its earlier notes."""
+        shown = set(_shown(addon))
+        self.held.update(shown)
+        return _noted(_file(path), shown, self.held - shown) if path else Ok(None)
+
+    def closing(self, addon: Addon, /, *, recover: bool) -> Outcome[None]:
+        """Keeps unsaved volumes for Recover Last Session until Blender replaces that session."""
+        if not recover:
+            return _released(self.held)
+        shown = set(_shown(addon))
+        last = RecordFile(path=addon.folder / "smoke.json", decoder=msgspec.json.Decoder(tuple[str, ...]))
+        if not shown and not last.path.exists():
+            return _released(self.held)
+
+        def replaced(before: tuple[str, ...]) -> Outcome[None]:
+            former = set(map(Path, before)) - shown
+            return _noted(_file(str(last.path)), shown, former).bind(lambda _: _released((former | self.held) - shown))
+
+        return last.update(lambda _: Ok(tuple(map(str, shown))), initial=()).bind(lambda change: replaced(change.before))
+
+    def status(self, volume: bpy.types.Volume, /) -> str:
+        """Reports an incomplete sequence without reading the drive while a panel draws."""
+        if volume.grids.error_message or _read_from(volume).filter(self.missing.__contains__).is_some():
+            return "Missing smoke frames. Solve again on a Mac"
+        return f"Solved from frame {volume.frame_start} to {volume.frame_start + volume.frame_duration - 1}"
 
 
-def _shown(volumes: Iterable[bpy.types.Volume], /) -> frozenset[Path]:
-    """Lists the solves that volumes show."""
-    return frozenset(path for volume in volumes for path in _read_from(volume).to_list() if _SOLVED.fullmatch(path.name))
+def _shown(addon: Addon, /) -> dict[Path, int]:
+    """Sequences of the add-on's local volumes that still have users."""
+    return {
+        path: volume.frame_duration
+        for volume, _ in VOLUMES.blocks(addon.manifest.id)
+        if volume.users and volume.library is None
+        for path in _read_from(volume).to_list()
+        if _SOLVED.fullmatch(path.name)
+    }
 
 
-def note_frames(addon: Addon, path: str, /) -> Outcome[None]:
-    """Notes beside its frames that the file just saved at `path` shows a solve, and takes the note back from those it shows no longer. A linked volume is noted by the file it is linked from."""
-    shown, note = _shown(volume for volume in bpy.data.volumes if volume.library is None), f"{Path(path).stem or 'untitled'}{_SHOWN}"
-    left = (held / note for folder in FOLDERS[addon] for held in _solves(folder) if held not in shown)
-    return combined(accumulated(map(remove_file, left)), accumulated(atomic_write(held / note, b"") for held in shown if held.is_dir())).map(lambda *_: None)
+def _noted(owner: str, shown: set[Path], left: set[Path], /) -> Outcome[None]:
+    note = owner + _SHOWN
+    kept = accumulated(atomic_write(path / note, b"") for path in shown if path.is_dir() and not (path / note).exists())
+    return kept.bind(lambda _: accumulated(remove_file(path / note) for path in left)).map(lambda _: None)
 
 
-def clear_frames(folders: set[Path], /) -> Outcome[None]:
-    """Removes the solves in some folders that neither a volume nor a saved file shows, and empties the set. For when the file closes, as an undo may show any again until then, and Blender goes on taking a file it once missed for missing."""
-    shown = _shown(bpy.data.volumes)
-    gone = tuple(held for folder in folders for held in _solves(folder) if held not in shown and next(held.glob(f"*{_SHOWN}"), None) is None)
-    folders.clear()
-    return accumulated(map(remove_folder, gone)).map(lambda _: None)
+def _released(folders: set[Path], /) -> Outcome[None]:
+    """Reclaims only known solves that no saved file or recovery session still shows."""
+    return accumulated(remove_folder(path) for path in folders if _SOLVED.fullmatch(path.name) and next(path.glob(f"*{_SHOWN}"), None) is None).map(lambda _: None)
 
 
 @contextmanager
-def _worked_in(addon: Addon) -> Generator[set[Path]]:
-    """Holds the folders boxes were solved into or cleared in, which are tidied as the extension is disabled, and so as Blender closes."""
-    folders = set[Path]()
+def _worked_in(addon: Addon) -> Generator[_Frames]:
+    """Keeps volumes still in view if the extension is turned off with a file open."""
+    frames = _Frames()
     try:
-        yield folders
+        yield frames
     finally:
-        addon.log.faults(clear_frames(folders))
+        if frames.held and hasattr(bpy.data, "filepath"):
+            addon.log.faults(_released(frames.held.difference(_shown(addon))))
 
 
 # --- [VOLUMES]
@@ -143,14 +191,15 @@ def show_frames(addon: Addon, scene: bpy.types.Scene, domain: bpy.types.Object, 
 
         made = acquire_object((OBJECTS, VOLUMES), name, partial(bpy.data.volumes.new, name), collection, namespace, source=domain, scope=rollback, fill=begun)
         done = commit(made.bind(lambda pair: filled(*pair)), rollback)
-    FOLDERS[addon].update(done.map(lambda _: Path(bpy.path.abspath(str(folder.parent)))).to_option().to_list())
+    if done.is_ok():
+        FOLDERS[addon].missing.discard(Path(abspath(bpy.path.abspath(str(folder)))))
     return done
 
 
-def forget_frames(addon: Addon, domain: bpy.types.Object, settings: FluidDomain, /) -> Outcome[int]:
+def forget_frames(addon: Addon, domain: bpy.types.Object, /) -> Outcome[int]:
     """Removes the volume of a box and its material where nothing else wears it. Its frames go as the file closes, once it was saved without them."""
     namespace = addon.manifest.id
-    FOLDERS[addon].update(frames_folder(domain, settings).map(lambda folder: Path(bpy.path.abspath(str(folder)))).to_option().to_list())
+    FOLDERS[addon].held.update(shown_folder(addon, domain).to_list())
     return (
         OBJECTS
         .remove(namespace, source=domain)
@@ -214,7 +263,7 @@ def _scene_of(item: bpy.types.Object, /) -> bpy.types.Scene | None:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-FOLDERS: Final[Resource[set[Path]]] = Resource(made=_worked_in)
+FOLDERS: Final[Resource[_Frames]] = Resource(made=_worked_in)
 DOMAIN: Final[Attachment[FluidDomain]] = Attachment(key="fluid_domain", form=FluidDomain, owner=bpy.types.Object, update=reconciling(bpy.types.Object, _reshaded))
 
 # --- [EXPORTS] --------------------------------------------------------------------------

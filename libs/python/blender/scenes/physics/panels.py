@@ -4,6 +4,7 @@ from collections.abc import Callable, Generator, Iterable
 from contextlib import ExitStack, nullcontext
 from functools import partial
 from itertools import product
+from os.path import abspath
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Final
 
@@ -21,10 +22,11 @@ from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form, properties
 from rasm.addons.layout.items import Label, Layout
 from rasm.addons.layout.properties import DataPath, Property
-from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.lifecycle.callbacks import Handler, Startup
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.menus import Append
 from rasm.addons.operators.dialogs import Popup
+from rasm.addons.operators.jobs import JOBS
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import EditorRegion, Panel, StructReader
@@ -45,7 +47,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.physics.recording import recorded, Recording
 from rasm.physics.settings import BODY, BoxSide, FluidDomain, FluidRole, Medium, PART, SmokeLook, SOURCE, SourceKind
 from rasm.physics.solving import FluidSolver
-from rasm.physics.volumes import clear_frames, DOMAIN, FOLDERS, forget_frames, frames_folder, MATERIALS, note_frames, OBJECTS, show_frames, shown_folder, VOLUMES
+from rasm.physics.volumes import DOMAIN, FOLDERS, forget_frames, frames_folder, MATERIALS, OBJECTS, show_frames, shown_folder, VOLUMES
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.progress import continued, portion, threaded
 from rasm.records.transactions import commit
@@ -84,7 +86,8 @@ class _Solve(msgspec.Struct, frozen=True, eq=False):
         if isinstance(recording, Error):
             return recording
         solver = SOLVERS[self.addon].setdefault(self.box, FluidSolver())
-        solved = yield from portion(threaded(solver.frames(recording.ok, self.path, *self.earlier)), start=0.1, share=0.9)
+        folders = FOLDERS[self.addon].held
+        solved = yield from portion(threaded(solver.frames(recording.ok, self.path, *self.earlier, remember=folders.add)), start=0.1, share=0.9)
         yield 1.0
         return combined(self.scene.resolve(), self.box.resolve(), solved).bind(partial(self._shown, recording.ok))
 
@@ -92,7 +95,7 @@ class _Solve(msgspec.Struct, frozen=True, eq=False):
         count = len(recording.frames)
 
         def shown(settings: FluidDomain, folder: PurePosixPath) -> Outcome[OperatorResult]:
-            if scene.frame_start != self.start or Path(bpy.path.abspath(str(folder))) != self.path or _role(self.addon, box) is not FluidRole.DOMAIN:
+            if scene.frame_start != self.start or Path(abspath(bpy.path.abspath(str(folder)))) != self.path or _role(self.addon, box) is not FluidRole.DOMAIN:
                 return Error(Fault.of(Reason.UNMET, box, member="the box, start frame and folder of this solve"))
             made = show_frames(self.addon, scene, box, settings, folder / path.name, count, recording.quantities)
             return made.map(lambda _: Finished(reports=(("INFO", f"Solved {count} frames"),)))
@@ -105,7 +108,24 @@ class SmokeAndFire(msgspec.Struct, frozen=True, kw_only=True):
 
     def declarations(self, addon: Addon) -> Outcome[Declarations]:
         """Returns what objects keep, the volumes made and their folders, the commands with their Add menu entry, and the panel in the Physics tab."""
-        folders = (FOLDERS, Handler(bpy.app.handlers.save_post, partial(note_frames, addon)), Handler(bpy.app.handlers.load_pre, lambda: clear_frames(FOLDERS[addon])))
+
+        def closing(*, recover: bool) -> Outcome[None]:
+            JOBS[addon].close()
+            return FOLDERS[addon].closing(addon, recover=recover)
+
+        def opened(path: str) -> Outcome[None]:
+            return FOLDERS[addon].opened(addon, path)
+
+        def saved(path: str) -> Outcome[None]:
+            return FOLDERS[addon].saved(addon, path)
+
+        folders = (
+            FOLDERS,
+            Handler(bpy.app.handlers.load_post, opened),
+            Startup(lambda: Ok(None) if FOLDERS[addon].loaded else opened("" if bpy.data.is_dirty else bpy.data.filepath)),
+            Handler(bpy.app.handlers.save_post, saved),
+            Handler(bpy.app.handlers.exit_pre, lambda recover: closing(recover=recover)),
+        )
         return bpy_type(bpy.types.Menu, VIEW3D_MT_volume_add.__name__).map(
             lambda menu: (
                 PART,
@@ -203,7 +223,7 @@ def _status(addon: Addon, context: bpy.types.Context) -> Iterable[str]:
         across, down, up = numpy.maximum(numpy.rint(size / cell), 1.0).astype(int).tolist()
         smoke = across * down * up * settings.refinement**3 / 1e6
         fine = f"{across} by {down} by {up} cells of {100.0 * cell:.3g} cm, {smoke:,.1f} million of smoke"
-        shown = VOLUMES.find(addon.manifest.id, source=box).map(lambda volume: f"Solved from frame {volume.frame_start} to {volume.frame_start + volume.frame_duration - 1}")
+        shown = VOLUMES.find(addon.manifest.id, source=box).map(FOLDERS[addon].status)
         return (fine, shown.default_value("Not solved yet"))
 
     return _near(addon, context).bind(lambda box: DOMAIN.read(addon, box).map(partial(lines, box)).to_option()).default_value(())
@@ -273,7 +293,7 @@ def smoke_solve(call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
 
     def prepared(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, box: bpy.types.Object) -> Outcome[Generator[float, None, Outcome[OperatorResult]]]:
         def steps(folder: PurePosixPath) -> Generator[float, None, Outcome[OperatorResult]]:
-            path = Path(bpy.path.abspath(str(folder)))
+            path = Path(abspath(bpy.path.abspath(str(folder))))
             solve = _Solve(addon, IdReference.of(scene), IdReference.of(box), path, scene.frame_start, tuple(shown_folder(addon, box).to_list()))
             return solve.steps(recorded(addon, scene, layer, box))
 
@@ -289,7 +309,7 @@ def smoke_remove(call: Call) -> Outcome[OperatorResult]:
 
     def removed(box: bpy.types.Object) -> Outcome[OperatorResult]:
         SOLVERS[call.addon].pop(IdReference.of(box), None)
-        forgotten = DOMAIN.read(call.addon, box).bind(partial(forget_frames, call.addon, box))
+        forgotten = forget_frames(call.addon, box)
         return forgotten.map(lambda count: Finished() if count else Cancelled(reason=f"{box.name} shows no frames"))
 
     return _box(call.addon, call.context).bind(removed)

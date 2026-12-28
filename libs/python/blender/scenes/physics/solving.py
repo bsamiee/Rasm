@@ -1,12 +1,13 @@
 """Frames of smoke and fire solved from a recording and stored as volumes, each kept while everything it was solved from is the same."""
 
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 from functools import cache, partial
-from itertools import accumulate, chain
+from itertools import accumulate
 from pathlib import Path
 import shutil
 from typing import Final
+from uuid import uuid4
 
 from expression import Error, Ok
 import msgspec
@@ -52,7 +53,7 @@ class FluidSolver:
 
     _timeline: Timeline | None = field(default=None, init=False)
 
-    def frames(self, recording: Recording, folder: Path, /, *earlier: Path) -> Generator[float, None, Outcome[Path]]:
+    def frames(self, recording: Recording, folder: Path, /, *earlier: Path, remember: Callable[[Path], None] | None = None) -> Generator[float, None, Outcome[Path]]:
         """Solves the frames of a recording into a folder of their own, and takes over those an earlier one holds.
 
         Blender keeps what it read at a path for as long as it runs, so frames that changed need another path. The folder is named by what its last frame was solved from, and by which steps are frames.
@@ -60,6 +61,7 @@ class FluidSolver:
         Args:
             recording: Everything the solver needs of the scene.
             folder: Folder the one of these frames is made in, beside those of earlier solves.
+            remember: Records a folder before its first write so that a cancelled solve can be reclaimed.
             *earlier: Folders of frames elsewhere that may hold some of these, as those of the file this one is a copy of.
 
         Returns:
@@ -68,7 +70,7 @@ class FluidSolver:
         Yields:
             Share of the steps solved.
         """
-        opened = _library().bind(lambda library: library.identity.bind(lambda identity: _planned(recording, folder, earlier, identity)).map(lambda plan: (library, plan)))
+        opened = _library().bind(lambda library: library.identity.bind(lambda identity: _planned(recording, folder, earlier, identity, remember)).map(lambda plan: (library, plan)))
         return (yield from continued(opened, lambda pair: self._solved(*pair) if pair[1].missing else _finished(pair[1].folder)))
 
     def _solved(self, library: SolverLibrary, plan: _Plan, /) -> Generator[float, None, Outcome[Path]]:
@@ -117,14 +119,29 @@ def _library() -> Outcome[SolverLibrary]:
 # --- [FRAMES]
 
 
-def _planned(recording: Recording, folder: Path, earlier: tuple[Path, ...], identity: ContentHash, /) -> Outcome[_Plan]:
+def _planned(recording: Recording, folder: Path, earlier: tuple[Path, ...], identity: ContentHash, remember: Callable[[Path], None] | None, /) -> Outcome[_Plan]:
     """States what each frame is solved from, which is all that came before it, and links those an earlier folder holds."""
     first = content_hash(Recording, identity, msgspec.structs.astuple(recording.box), recording.made, recording.step, recording.quantities)
     marks = tuple(mark.hex() for mark in accumulate(map(_marked, recording.moments), partial(content_hash, Recording), initial=first))[1:]
     target = folder / content_hash(Recording, marks[-1], recording.first, recording.stride).hex()
-    frames = {target / f"{number:04}.vdb": index for number, index in enumerate(recording.frames, 1)}
-    files = chain(*(held.glob("*.vdb") for held in earlier), folder.glob("*/*.vdb"))
-    held = {mark: file for file in files for mark in grid_mark(file).to_list()}
+    names = {f"{number:04}.vdb": index for number, index in enumerate(recording.frames, 1)}
+    needed = {marks[index] for index in names.values()}
+    held = dict[str, Path]()
+    for prior in dict.fromkeys((*earlier, target, *folder.glob("*/"))):
+        if not needed and prior != target:
+            break
+        files = prior.glob("*.vdb") if prior in {target, *earlier} else (prior / name for name, index in names.items() if marks[index] in needed)
+        available = {mark: file for file in files for mark in grid_mark(file).to_list() if mark in needed or prior == target}
+        if prior in earlier and prior.parent == folder and len(available) == len(names) and all(available.get(marks[index]) == prior / name for name, index in names.items()):
+            target, held = prior, available
+            break
+        if prior == target and prior in earlier:
+            target = folder / uuid4().hex
+        held.update(available)
+        needed.difference_update(available)
+    if remember is not None:
+        remember(target)
+    frames = {target / name: index for name, index in names.items()}
     taken = make_folder(target).bind(lambda _: accumulated(_linked(held[mark], path) for path, index in frames.items() if (mark := marks[index]) in held and held[mark] != path))
     return taken.map(lambda _: _Plan(recording=recording, folder=target, marks=marks, missing={path: index for path, index in frames.items() if marks[index] not in held}))
 
