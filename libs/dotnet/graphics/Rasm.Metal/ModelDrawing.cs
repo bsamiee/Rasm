@@ -64,7 +64,7 @@ public static class ModelDrawing {
             In perspective a unit is 1/96 inch, and the drawing lies over the picture of the view as it is. Each shape has the number of its object
             """)]
         public IO<VectorDrawing> Drawn(MetalRenderer renderer, Camera camera, ModelLines lines)
-            => (from sectioned in IO.lift(Models.Sectioned(model))
+            => (from sectioned in IO.lift(Models.Sectioned(model.Section))
                 from rows in use(IO.lift(() => ModelRows.Of(renderer, model)))
                 from topology in IO.lift(rows.Topology)
                 from levels in IO.lift(() => Levels(model, camera, lines))

@@ -24,14 +24,12 @@ internal static class Models {
     [Description("Every surface of a model or a terrain in one drawing, whose planes stand in the order of their roles")]
     internal static Fin<Work> Encode(SurfacePlane plane, PixelExtent extent)
         => plane.Source switch {
-            Model model => Sectioned(model).Map(_ => Planes((Model: model, plane.Camera), extent, MTLTextureUsage.RenderTarget, static (scope, seen) => ModelRows.Of(scope.Renderer, seen.Model)
+            Model model => Sectioned(model.Section).Map(_ => Planes((Model: model, plane.Camera), extent, MTLTextureUsage.RenderTarget, static (scope, seen) => ModelRows.Of(scope.Renderer, seen.Model)
                 .Map(scope.Stream.Resources.Hold).Map(rows => Modeled(seen.Model, seen.Camera, rows)))),
             Terrain terrain => Planes((Terrain: terrain, plane.Camera), extent, MTLTextureUsage.ShaderWrite, static (scope, seen) => scope.Stands(seen.Terrain.Heights)
                 .Map(cells => PlannedOperation.Of(nameof(Planners.viewport_terrain_plan), _ => Stated(seen.Terrain, seen.Terrain.Place, seen.Camera, cells),
                     Seq(viewport_terrain_role.positions, viewport_terrain_role.normals, viewport_terrain_role.identities), [(viewport_terrain_role.heights, seen.Terrain.Heights)]))),
         };
-
-    internal static Fin<Unit> Sectioned(Model model) => Sectioned(model.Section);
 
     internal static Fin<Unit> Sectioned(Option<ModelSection> cut)
         => Fault.Unless(cut.ForAll(static section => section.Planes.Count <= InternalMetalTypes.viewport_section_most_planes), ImagingReason.Miscounted, cut);
@@ -93,7 +91,7 @@ internal static class Models {
     [Description("Lays a see-through model over a picture, which the library draws on in place")]
     internal static Fin<Work> Layered(SurfacePicture drawn, ModelLayers layers, PixelExtent extent)
         => from scene in drawn.Scene.ToFin(Fault.Of(ImagingReason.Missing, nameof(SurfacePicture.Scene)))
-           from sectioned in Sectioned(layers.Model)
+           from sectioned in Sectioned(layers.Model.Section)
            select Work.Transform(scene, (drawn.View, Layers: layers, Extent: extent), static (scope, held, source, destination) =>
                from copied in scope.Copy(source, destination)
                from operation in IO.lift(() => Laid(scope, held.View, held.Layers))
