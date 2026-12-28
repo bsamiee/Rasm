@@ -30,6 +30,9 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
         Group.Derived<MotionCurve>().Map(static group => group.Under<Motion>(static held => Some(held.Curve), static (held, curve) => held with { Curve = curve }))
         + Group.Derived<EffectClock>().Map(static group => group.Under<Motion>(static held => Some(held.Clock), static (held, clock) => held with { Clock = clock }));
 
+    internal static Property<T, bool> BlendInStops<T>() where T : Effect
+        => Property.Of(static (T held) => held.Logarithmic) with { Name = Wording.Write(LocalText.Culture, "Picture.BlendInStops") };
+
     public override Seq<Group<Effect>> Read<T>(Effect<T> effect) {
         Seq<(Key Setting, string Name)> settings = effect.Kind.Mixes ? Motion.Settings(effect.State) : [];
         Seq<Group<Effect>> comparisons = Room.ToSeq().Map(workspace => new Group<Effect>(
@@ -86,7 +89,11 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                         "Picture.Placement", ("place", MaskTool.Title(workspace, effect.Where))),
                         held => workspace.Write(live => MaskTool.Open(live, held)))),
                     Row.Show<Effect>(nameof(Effect.Blend), static _ => new View.Text(Wording.Write(LocalText.Culture, "Picture.Blend")) { Role = TypeRole.Label }),
-                    Row.Of(static (Effect held) => held.Blend), .. Room.Map(EffectRows.Remove).ToSeq(),
+                    Row.Of(static (Effect held) => held.Blend),
+                    Row.Of(BlendInStops<Effect>()).Drawn(static bound => new Toggle(bound) {
+                        Kind = ControlKind.Check, Content = [new View.Text(bound.Name) { Role = TypeRole.Label }],
+                    }),
+                    .. Room.Map(EffectRows.Remove).ToSeq(),
                 ]).Styled(arrangement: new Arrangement.Sentence()),
                 Row.Of(static (Effect held) => held.Exposure) with { Shown = static held => held.Kind.Exposure.IsSome },
             ]),

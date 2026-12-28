@@ -31,7 +31,8 @@ internal static class GradeCommands {
             Key state = Property.Of(static (Effect<T> entry) => entry.State).Key;
             Seq<Property<Effect<T>>> controls = [
                 .. effect.Kind.Mixes ? Seq<Property<Effect<T>>>(
-                    Property.Of(static (Effect<T> entry) => entry.Mix.Value), Property.Of(static (Effect<T> entry) => entry.Blend)) : [],
+                    Property.Of(static (Effect<T> entry) => entry.Mix.Value), Property.Of(static (Effect<T> entry) => entry.Blend),
+                    EffectParameters.BlendInStops<Effect<T>>()) : [],
                 .. effect.Kind.Exposure.Map(_ => Property.Of(static (Effect<T> entry) => entry.Exposure)).ToSeq(),
                 .. Property.Derived<Effect<T>>().Filter(property => property.Key.Within(state)),
             ];

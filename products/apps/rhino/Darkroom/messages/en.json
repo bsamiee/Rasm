@@ -80,6 +80,8 @@
     "Picture.AddLayer": "Add layer",
     "Picture.Animate": "Animate",
     "Picture.Blend": "Blend",
+    "Picture.BlendInStops": "Blend in stops",
+    "Picture.BlendInLight": "Blend in light",
     "Picture.Motions": "Motion",
     "Picture.SpanClock": "{span} · {clock}",
     "Picture.Reset": "Reset",

@@ -178,6 +178,8 @@ internal static class Wording {
             (true, _, _) => Write(culture, next.On ? "Undo.Effect.On" : "Undo.Effect.Off", ("name", name)),
             (_, true, _) => Write(culture, WherePhrase(next.Where), ("name", name), ("where", Where(next.Where, id => OwnerName(doc, id), format))),
             (_, _, true) => Write(culture, "Undo.Effect.Blend", ("effect", name), ("blend", next.Blend.ToString())),
+            _ when prior.Logarithmic != next.Logarithmic => Write(culture, "Undo.Effect.Blend", ("effect", name),
+                ("blend", Write(culture, next.Logarithmic ? "Picture.BlendInStops" : "Picture.BlendInLight"))),
             _ => ChangedFile(prior, next).Map(path => Write(culture, "Undo.Effect.File", ("name", name), ("file", Path.GetFileName(path))))
                 .IfNone(() => next.Read(new SettingWords(prior, format)).IfNone(() => Write(culture, "Undo.Effect.Changed", ("name", name)))),
         };
