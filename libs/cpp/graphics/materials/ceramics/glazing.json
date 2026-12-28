@@ -137,7 +137,7 @@
         "terracotta_paver": { "base": "terracotta_tile", "formings": ["sandfaced"], "units": { "tolerance": "molded", "edge": "handled", "joint": [0.01, 0.01] } },
         "zellige_tile": { "base": "terracotta_tile", "formings": ["chiseled"], "units": "zellige", "kiln": { "lots": { "tile": { "size": 0.0045, "bow": 0.08 } } } },
         "maiolica_tile": { "base": "terracotta_tile", "clays": [{ "name": "maiolica", "body": { "base": "clay_porcelain", "matrix": { "body": { "color": [0.68, 0.585, 0.44] }, "porosity": 0.25 } } }], "units": { "size": [0.1505, 0.1505], "joint": [0.0015, 0.0015] } },
-        "talavera_tile": { "base": "maiolica_tile", "clays": { "maiolica": { "body": { "matrix": { "body": { "color": [0.41, 0.335, 0.25] } } } } }, "units": { "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.006 } } },
+        "talavera_tile": { "base": "maiolica_tile", "clays": { "maiolica": { "body": { "matrix": { "body": { "color": [0.41, 0.335, 0.25] } } } } }, "units": { "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "corner": 0.006 } } },
         "haft_rangi_tile": { "base": "maiolica_tile", "units": "large_tile" },
         "mended_haft_rangi_tile": {
             "base": "haft_rangi_tile",
@@ -497,7 +497,7 @@
             "source": "Five glazes, one to each kind of piece. Neighbors stray as measured for cut_mosaic. The palette is an estimate",
             "glazes": [
                 { "pieces": { "kind": "petal" }, "glaze": { "base": "cobalt_blue", "stray": 0.1 } },
-                { "pieces": { "kind": "heart" }, "glaze": { "base": "tin_white", "stray": 0.1 } },
+                { "pieces": { "kind": "heart" }, "glaze": { "base": "tin_white" } },
                 { "pieces": { "kind": "star" }, "glaze": { "base": "honey", "stray": 0.1 } },
                 { "pieces": { "kind": "hexagon" }, "glaze": { "base": "turquoise", "stray": 0.1 } },
                 { "pieces": { "kind": "upright_hexagon" }, "glaze": { "base": "zellige_green", "stray": 0.1 } }
