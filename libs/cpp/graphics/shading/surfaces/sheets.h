@@ -54,11 +54,13 @@ static inline auto layer_of(const Sheet light, const float4 metamerism = 0.0F) -
 
 // --- [SURFACES]
 
-static inline auto sheet_light(const thread metal_surface_properties& surface) -> Sheet {
-    const float3 beneath = surface.subsurface.rgb * surface.subsurface.a;
-    const float3 passed = surface.thin_wall * Sheet::leaf(surface.subsurface_radius.a).transmitted;
-    return {surface.base.rgb * (surface.base.a * (1.0F - surface.subsurface.a)) + beneath * (1.0F - passed), beneath * passed};
+static inline auto sheet_light(const float4 base, const float4 subsurface, const float wall, const float forward) -> Sheet {
+    const float3 beneath = subsurface.rgb * subsurface.a;
+    const float3 passed = wall * Sheet::leaf(forward).transmitted;
+    return {base.rgb * (base.a * (1.0F - subsurface.a)) + beneath * (1.0F - passed), beneath * passed};
 }
+
+static inline auto sheet_light(const thread metal_surface_properties& surface) -> Sheet { return sheet_light(surface.base, surface.subsurface, surface.thin_wall, surface.subsurface_radius.a); }
 
 [[gnu::always_inline]] static inline auto lit_through(const thread metal_surface_properties& surface, const Sheet light) -> metal_surface_properties {
     const float returned = metal::max3(light.reflected.x, light.reflected.y, light.reflected.z);

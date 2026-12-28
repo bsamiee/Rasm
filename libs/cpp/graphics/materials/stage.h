@@ -423,7 +423,7 @@ struct Surface_state {
             const auto wetted = [&](const shading::Sheet dry, const float matter, const float hollow) {
                 return shading::layer_light(cleared(shading::layer_of(dry, surface.metamerism), left(matter, float(hollow > 0.0F))));
             };
-            const shading::Sheet bare = shading::sheet_light(surface);
+            const shading::Sheet bare = shading::sheet_light(surface.base, surface.subsurface, surface.thin_wall, surface.subsurface_radius.a);
             const shading::Sheet under = wetted(bare, surface.ior, pores.value);
             const shading::Sheet seen = laid_over(shading::layer_light(wet), shading::Sheet{under.reflected * soaked.tint, metal::max(under.transmitted + soaked.view, 0.0F)});
             const shading::Sheet alike = wetted(laid_over(shading::layer_light(film), bare), index, open);
