@@ -208,7 +208,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
 }
 
 [[gnu::always_inline]] inline auto Deposit::laid(const Surface_state held, const material_deposit matter, const Dual<2> area, const uint kind) const -> Surface_state {
-    return by_reference([&]() -> Surface_state {
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const material_tone shown = matter.tone(*this);
         const shading_surface_properties cover = shade_deposit(held.surface, matter, *this);
         const Dual<2> lying = depth * area;

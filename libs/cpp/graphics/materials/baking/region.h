@@ -190,7 +190,7 @@ MEANING("Mean of a map over a square of places in one texel, each named by its d
 
 template <typename Texture>
 [[gnu::always_inline]] static inline auto spanning_duals(const Texture map, const Raster_place seat, const constant material_region& region) -> metal::array<Dual<2>, 4> {
-    return by_reference([&]() -> metal::array<Dual<2>, 4> {
+    return by_reference([&]() __attribute__((always_inline)) -> metal::array<Dual<2>, 4> {
         const float2 scale = float2(texture_extent(map)) / float2(extent_of(region));
         const metal::float2x2 steps(seat.steps[0] * scale, seat.steps[1] * scale);
         const uint side = uint(metal::clamp(metal::ceil(0.5F * metal::max(metal::length(steps[0]), metal::length(steps[1]))), 1.0F, float(material_spanned_side)));
@@ -256,7 +256,7 @@ struct Supplies {
     MEANING("A property within a radius, over what the relief alone has: between the supplies next below and above that size, the later over the earlier of one size, each where it covers")
     [[gnu::always_inline]] auto
     within(const uint property, const float radius, const metal::array<Dual<2>, 4> relief) const -> metal::array<Dual<2>, 4> {
-        return by_reference([&]() -> metal::array<Dual<2>, 4> {
+        return by_reference([&]() __attribute__((always_inline)) -> metal::array<Dual<2>, 4> {
             const Steps<material_supplies_most> count(material_supply_count());
             const float2 sizes = fold(count, float2(-1.0F), [&](const uint index, const float2 held) {
                 const float own = rows[index].radius;

@@ -171,7 +171,7 @@ struct Material_host {
     }
 
     [[gnu::always_inline]] auto surface(const uint number) const -> Surface_state {
-        return by_reference([&]() -> Surface_state {
+        return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
             Surface_state own = number != 0U ? surfaces[number - 1U].texels[texel.index] : held;
             once() ? seat(own) : void();
             return own;

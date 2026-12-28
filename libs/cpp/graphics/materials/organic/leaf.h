@@ -551,7 +551,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
 // --- [BLADE]
 
 [[gnu::always_inline]] inline auto material_leaf::grown(const Surface_state held, const Dual_vector<2, 2> place, const float size) const -> Surface_state {
-    return by_reference([&]() -> Surface_state {
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const material_leaf_form shape = form.unfolded(youth);
         const Surface_location at = Surface_location::of({{{place[0], place[1], Dual<2>()}}});
         const float pixel = at.footprint();
@@ -599,7 +599,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
         const auto kept =
             with<&material_strands::density, &material_strands::seed>(hairs.strands, hairs.strands.density * metal::mix(1.0F - shedding, 1.0F, youth), branch(hairs.strands.seed, veins.seed));
         const Surface_state bared = pierced(tissued, turned.eaten).raised(rise * size);
-        const auto downy = [&]() -> Surface_state {
+        const auto downy = [&]() __attribute__((always_inline)) -> Surface_state {
             const float apart = kept.pitch * kept.pitch;
             const auto strewn = with<&material_strands::pitch, &material_strands::density>(kept, 0.0F, safe_div(kept.density * kept.length * kept.width, apart));
             const float told = frequency_clamp(pixel / veins.spacing);
@@ -667,7 +667,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
         };
         return size > 0.0F && (paired > 0U || (node & 1U) == side) && metal::distance(place.value(), foot) < size * span + pixel ? grown() : under;
     });
-    const auto beaded = [&]() -> Surface_state {
+    const auto beaded = [&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float straying = 0.8F;
         constexpr float flattest = 0.3F;
         const float2 gravity = (surface_axes(held.stock) * float3(held.surroundings.facing.xy, 0.0F)).xy;

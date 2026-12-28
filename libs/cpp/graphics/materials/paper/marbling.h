@@ -119,7 +119,7 @@ inline auto material_marbling_throw::fallen(const Floating_paint& above, const u
     const float turns = float(1U + repeats);
     const float whole = fold(count, 0.0F, [&](const uint index, const float held) { return held + drops.first[index].size * drops.first[index].size; });
     const float widest = 0.5F * metal::sqrt(whole * turns);
-    const auto pressed = [&]() -> Floating_drop {
+    const auto pressed = [&]() __attribute__((always_inline)) -> Floating_drop {
         constexpr float unevenness = 0.8F;
         constexpr float rounding = 0.35F;
         const float unlike = 1.0F - least * least;
@@ -130,7 +130,7 @@ inline auto material_marbling_throw::fallen(const Floating_paint& above, const u
         const Dual<2> pushing = inside.value < 0.0F ? max(found.lifted(found.nearest_wall().gap), 0.0F) : Dual<2>();
         return {(at.at - (at.at.value() + found.first.from)) * spacing, inside * spacing, pushing * spacing, cover};
     };
-    const auto placed = [&]() -> Floating_drop {
+    const auto placed = [&]() __attribute__((always_inline)) -> Floating_drop {
         constexpr float tightest = 1.06F;
         constexpr float roomiest = 0.35F;
         constexpr float alone = 0x1p20F;

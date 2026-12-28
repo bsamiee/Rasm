@@ -285,7 +285,7 @@ struct Highlight {
 
 [[gnu::always_inline]] static inline auto phase_mixed(const shading_surface_properties first, const shading_surface_properties second, const float share, const bool matched = false)
     -> shading_surface_properties {
-    const auto blended = [&]() -> shading_surface_properties {
+    const auto blended = [&]() __attribute__((always_inline)) -> shading_surface_properties {
         constexpr float nearest = 0x1p-16F;
         const auto carrying = [&](const auto light) { return Mixture::of(share, {first.opacity * light(first), second.opacity * light(second)}); };
         const auto tint = [](const Mixture weighed, const Mixture reached, const float4 a, const float4 b) { return float4(weighed.mean(a.rgb, b.rgb), reached.mean(a.a, b.a)); };

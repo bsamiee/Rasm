@@ -571,7 +571,7 @@ template <typename State, typename Step>
     constexpr float loosest = 1.3F;
     constexpr float diving = 1.5F;
     constexpr float shoulder = 3.0F;
-    const auto worked = [&] {
+    const auto worked = [&]() __attribute__((always_inline)) {
         const material_yarn strand = cords.first[0].strand;
         const Cord_form form = cords.first[0].formed();
         const float breadth = fold(Steps<field_rows_limit>(cords.count), 0.0F, [&](const uint index, const float widest) { return metal::max(widest, cords.first[index].formed().breadth); });
@@ -919,11 +919,11 @@ template <typename State, typename Step>
         const float laid = piece.thread_cover.value;
         return piece.cover.value > 0.0F ? shown(ground, laid > 0.0F ? phase_mixed(own, dielectric_surface(float3(thread_color), 0.5F), laid) : own, piece.cover, piece.key.z) : ground;
     };
-    const auto worked = [&] {
+    const auto worked = [&]() __attribute__((always_inline)) {
         const float reach = tall * (1.0F + seat) * (1.0F + 3.0F * spread) + pixel;
         const Sewn_pieces pieces = seen > 0.0F ? rows.visited(point, reach, Sewn_pieces{}, sewn) : Sewn_pieces{};
         const Surface_state close = pieced(pieced(held, pieces.lower), pieces.upper);
-        const auto distant = [&] {
+        const auto distant = [&]() __attribute__((always_inline)) {
             const Dual<2> cover = -expm1(-rows.visited(point, tall + pixel, Dual<2>(), filled)) * lines.covering(at);
             const float turned = strung ? 0.0F : metal::saturate(brushed.mean(point, steps));
             const Surface_state far = shown(held, phase_mixed(face.surface(1.0F, strung ? face.magnified() : 0.0F), back.surface(1.0F, 0.0F), turned), cover, held.element);

@@ -109,7 +109,7 @@ struct Reflection_path {
 inline auto reflection_light() -> Spectral_sample { return with<&shading_spectrum_samples::count>(shading_spectrum_samples(shading_spectrum_samples_visible), 4U)(0U); }
 
 [[gnu::always_inline]] inline auto traced_row(constant imaging_lens_prescription& lens, const uint index, const int axis) -> Row {
-    return by_reference([&]() -> Row {
+    return by_reference([&]() __attribute__((always_inline)) -> Row {
         const float small = cylindrical ? 0x1p-12F : 0x1p-7F;
         const uint last = cylindrical ? 1U : 0U;
         const Steps<2U> axes(last + 1U);
@@ -155,7 +155,7 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
             const Reflection_path path{lens, at, near, far, int(own)};
             const Crossed start{paraxial, metal::float2x4(0.0F), metal::float2x4(0.0F), metal::float2x4(0.0F), far < count ? extent * extent : 0.0F, 0.0F};
             crossed[own] = fold(steps, start, [&](const uint number, const thread Crossed& held) __attribute__((always_inline)) {
-                return by_reference([&] {
+                return by_reference([&]() __attribute__((always_inline)) {
                     const Reflection_step step = path(number);
                     const imaging_lens_face face = lens.faces[step.index];
                     const metal::float2x4 here(held.ray[0] / small, held.ray[1] / small);

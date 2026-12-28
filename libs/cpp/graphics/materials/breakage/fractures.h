@@ -1257,7 +1257,7 @@ struct Unhalted {
 MEANING("Reads every crack at a place. The last argument gives the share left there of the crack of a name whose middle lies that far away") template <bool Struck = false, typename Halting = Unhalted>
 [[gnu::always_inline]] static inline auto fractures(const material_fractures& cracks, const Fracture_ground ground, const Dual<2> scale = 1.0F, const float depth = 0.0F, const Halting halting = {})
     -> Fractured {
-    return by_reference([&]() -> Fractured {
+    return by_reference([&]() __attribute__((always_inline)) -> Fractured {
         struct Walk {
             Fracture_frame::Divided<Fractured> own;
             Fracture_frame::Piece beside MEANING("Piece across the nearest wall, where that wall is close enough to show the step between the two");

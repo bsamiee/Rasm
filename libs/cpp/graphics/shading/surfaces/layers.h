@@ -264,7 +264,7 @@ struct Substance {
     auto through(const float cosine) const -> float3 { return metal::exp(-depth * metal::mix(1.0F, slant(index, cosine), walled)); }
 
     [[gnu::always_inline]] auto wall(const float cosine) const -> Sheet {
-        return by_reference([&] { return Sheet::clear(interface(cosine), through(cosine)); });
+        return by_reference([&]() __attribute__((always_inline)) { return Sheet::clear(interface(cosine), through(cosine)); });
     }
 
     auto wall_facets(const float added = 0.0F) const -> Hazy_facets { return facets.scaled(crossing_spread(index - 1.0F), added); }

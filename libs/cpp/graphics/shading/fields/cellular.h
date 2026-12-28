@@ -644,7 +644,7 @@ struct Cellular {
     }
 
     [[gnu::always_inline]] auto nearest_wall() const -> Wall {
-        return by_reference([&]() -> Wall {
+        return by_reference([&]() __attribute__((always_inline)) -> Wall {
             struct Nearest {
                 float gap;
                 metal::vec<int, L> beyond;

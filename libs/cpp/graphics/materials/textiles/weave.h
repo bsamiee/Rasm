@@ -644,7 +644,7 @@ template <bool Embedded>
     const Surface_state cloth = sample.over(held, depth, Embedded ? 0.0F : storey * (1.0F + cloths));
     const Dual<2> opacity = saturate(sample.first.area() + sample.second.area()).pulled_back(pixel);
     const float2 drawn_out = means[3] * float2(sample.first.cover, sample.second.cover);
-    const auto teaseled = [&] {
+    const auto teaseled = [&]() __attribute__((always_inline)) {
         const float3 color = (drawn_out.x * sample.first.resolved().color + drawn_out.y * sample.second.resolved().color) / (drawn_out.x + drawn_out.y);
         const auto surface = with<&shading_surface_properties::fuzz, &shading_surface_properties::fuzz_roughness, &shading_surface_properties::fuzz_lean>(cloth.surface,
             float4(metal::saturate(color), metal::saturate(safe_div(drawn_out.x + drawn_out.y, sample.first.cover + sample.second.cover))),

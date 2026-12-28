@@ -297,7 +297,7 @@ struct Gradient_lattice {
 
     template <int Rank, bool Tiled = false, typename Value = Dual<Lattice<Rank>::lanes>>
     [[gnu::always_inline]] static auto level(const Lattice<Rank> lattice, const uint field, const uint phase = 0U) -> Value {
-        return by_reference([&]() -> Value {
+        return by_reference([&]() __attribute__((always_inline)) -> Value {
 #pragma METAL fp math_mode(fast)
             constexpr int L = Lattice<Rank>::lanes;
             constexpr float fade_reach = 5.0F / 42.0F;

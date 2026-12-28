@@ -1107,7 +1107,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     const float bare = 1.0F - held.surface.coat.a;
     const float solid = 1.0F - held.opened().value * safe_div(held.pore_depth.value, held.pore_depth.value + own.scratch);
     const bool scored = own.scratch * solid > 0.0F && passes.first[own.scratcher].tool.grit.active();
-    const auto scratcher = [&]() -> material_tool_marks { return passes.first[own.scratcher].tool; };
+    const auto scratcher = [&]() __attribute__((always_inline)) -> material_tool_marks { return passes.first[own.scratcher].tool; };
     const material_tool_marks tool = scored ? by_reference(scratcher) : material_tool_marks{};
     const float sinking = scored ? -own.scratch / tool.grit.scored().depth : 0.0F;
     const auto drawn = [&] {

@@ -448,7 +448,7 @@ static inline auto stacked(const Cloth_sample& first, const Cloth_sample& second
         const Dual<2> apart = min(opened, rubbing && place.crown.spacing > 0.0F ? parted() : Dual<2>(0x1p20F));
         const Dual<2> left = rubbing ? limit(point, share, metal::max(place.crown.top - crown.x, 0.0F)) : Dual<2>(0x1p20F);
         const float fray = breaking.fray * float(opened.value > apart.value || cut.cord == 0U);
-        const auto ended = [&] {
+        const auto ended = [&]() __attribute__((always_inline)) {
             const float way = metal::sign(place.along.value - place.crown.place);
             return with<&Strand_state::limit>(with<&material_strand_break::fray>(breaking, fray).ended(apart, place.across, place.key, way, pixel), left);
         };
@@ -676,7 +676,7 @@ inline auto material_cord::sampled(const Cordage& work, const Cord_path& path, c
         const auto traced = [&](const uint index) __attribute__((always_inline)) {
             const float side = side_of(index);
             const float number = number_of(index);
-            const auto followed = [&] {
+            const auto followed = [&]() __attribute__((always_inline)) {
                 const float own = strand_of(number, side);
                 const Yarn_path found = sample_yarn_crest<6U>([&](const Dual<2> t) __attribute__((always_inline)) { return course(t, number, side); },
                     path.along,
@@ -827,7 +827,7 @@ template <typename Placed>
                 const auto change = [&](const int axis) { return t.mapped(bent[1][axis], bent[2][axis], jerk[axis]); };
                 return {lane(0), lane(1), lane(2), 0.5F * yarn.diameter, change(0), change(1), change(2)};
             };
-            const auto followed = [&] {
+            const auto followed = [&]() __attribute__((always_inline)) {
                 const Dual<2> x(0.0F, float2(1.0F, 0.0F));
                 const Dual<2> y(0.0F, float2(0.0F, 1.0F));
                 const Yarn_path found = sample_yarn_crest<2U * window>(curve, x, y, float(start), float(length), stride, flatness, footprint, path.key);
@@ -937,7 +937,7 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
     constexpr uint falls = 3U;
     constexpr float swing = 0.35F;
     constexpr float uncut = 0x1p20F;
-    const auto tied = [&] {
+    const auto tied = [&]() __attribute__((always_inline)) {
         const Cord_form form = cords.first[0].formed();
         const float thickness = 2.0F * form.rise;
         const auto turn = rotation(heading);
@@ -1055,7 +1055,7 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
 inline auto material_lashing::spacings() const -> metal::array<shading_pattern_steps, 1> { return {{{float2(cord.repeat(), 0.0F), float2(0.0F, spacing), heading + M_PI_2_F}}}; }
 
 [[gnu::always_inline]] inline auto material_lashing::operator()(const Surface_state held) const -> Surface_state {
-    const auto tied = [&] {
+    const auto tied = [&]() __attribute__((always_inline)) {
         const Cord_form form = cord.formed();
         const float width = 2.0F * form.breadth;
         const float strand = cord.strand.diameter;
