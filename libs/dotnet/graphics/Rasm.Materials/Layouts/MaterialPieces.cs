@@ -175,7 +175,7 @@ public sealed record LayoutZone(
             Vault = Sized(Vault),
             Inside = Inside.Map<LayoutFilling>(filling => filling switch {
                 LayoutFilling.Opening { Jamb: var jamb } => new LayoutFilling.Opening(jamb * scale),
-                LayoutFilling.Panel panel => panel,
+                LayoutFilling.Panel { Turn: var turn } => new LayoutFilling.Panel(UnitsNet.Angle.FromRadians(x.Phase) + (mirrored ? -turn : turn)),
             }),
             Copies = Copies.Map(copies => copies with { Along = copies.Along * scale, Up = copies.Up * scale }),
         });
@@ -188,7 +188,7 @@ public sealed record LayoutZone(
         get {
             return ContentKeys.Of(nameof(LayoutZone), hash => Sized(Sized(Sized(hash, Aim), AimAlong), Vault).Optional(Name, Named)
                 .Rows(Lots, static (rows, share) => Named(rows, share.Lot).Number(share.Share).Optional(share.Kind, Named))
-                .Rows(Soffit.Vertices, static (rows, corner) => rows.Number(corner.Position.Real).Number(corner.Position.Imaginary).Number(corner.Bulge))
+                .Flag(Soffit.IsClosed).Rows(Soffit.Vertices, static (rows, corner) => rows.Number(corner.Position.Real).Number(corner.Position.Imaginary).Number(corner.Bulge))
                 .Rows(Rings, static (rows, ring) => Sized(Sized(Sized(Sized(rows, ring.Crown), ring.Springing), ring.Width), ring.Corbel).Integer(ring.Courses.IfNone(0)).Integer(ring.Voussoirs.IfNone(0))
                     .Integer(ring.Headers.IfNone(0)).Integer(ring.Joint.IfNone(0)).Optional(ring.Kind, Named).Optional(ring.Key, Named).Optional(ring.Springers, Named).Optional(ring.Alternate, Named)
                     .Flag(ring.Mortar).Number(ring.Level).Integer(ring.Gores.IfNone(0)).Optional(ring.Band, Named))
@@ -669,8 +669,10 @@ internal static unsafe class LayoutReading {
             Seq<material_unit_tally> laid = toSeq(tallies).Take(found.Tallies).Strict();
             Seq<LayoutZone> areas = request.Instance.Walls.Bind(static wall => wall.Zones).Strict();
             Seq<LayoutEntry> ringKinds = areas.Bind(static area => area.Rings).Bind(static ring => Seq(ring.Kind, ring.Key, ring.Springers, ring.Alternate, ring.Band).Somes()).Strict();
-            FrozenDictionary<uint, LayoutEntry> kinds = Entries(laid.Map(static tally => (tally.kind, (nint)tally.kind_name)), ringKinds);
-            FrozenDictionary<uint, LayoutEntry> lots = Entries(laid.Map(static tally => (tally.lot, (nint)tally.lot_name)), areas.Bind(static area => area.Lots).Map(static share => share.Lot));
+            Seq<LayoutShare> shares = areas.Bind(static area => area.Lots).Strict();
+            FrozenDictionary<uint, LayoutEntry> kinds = Entries(laid.Map(static tally => (tally.kind, (nint)tally.kind_name)), ringKinds + shares.Choose(static share => share.Kind));
+            FrozenDictionary<uint, LayoutEntry> lots = Entries(laid.Map(static tally => (tally.lot, (nint)tally.lot_name)),
+                shares.Map(static share => share.Lot) + request.Instance.Walls.Bind(static wall => wall.Choices).Choose(static choice => choice.Lot));
             Seq<material_set_joint> met = toSeq(joints).Take(found.Joints).Strict();
             FrozenDictionary<uint, LayoutEntry> named = Entries(met.Map(static joint => (joint.joint, (nint)joint.joint_name)));
             Seq<material_unit_zone> stood = toSeq(zones).Take(found.Zones).Strict();
