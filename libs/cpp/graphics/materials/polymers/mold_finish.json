@@ -8,7 +8,7 @@
         "vdi_45": { "base": "vdi_12", "source": "VDI 3400, Ra 18 um. Breadth 35 times Ra and the profile of a crater assumed", "size": 0.000622, "ridge": 1.17e-5 }
     },
     "material_etching": { "stipple": { "pitch": 0.0009, "raggedness": 0.35, "share": 0.55, "depth": 4e-5, "undercut": 2.0, "seed": 1 }, "sand": { "pitch": 0.00035, "raggedness": 0.3, "share": 0.5, "depth": 2.5e-5, "undercut": 1.5, "seed": 2 } },
-    "material_section": { "pit": { "corners": [{ "place": -1.1, "height": -1.0, "radius": 1.2 }, { "radius": 0.2 }], "count": 2 }, "dome": { "corners": [{ "place": -0.55, "height": 1.0, "radius": 0.6 }, { "radius": 0.08 }], "count": 2 } },
+    "material_section": { "pit": { "corners": [{ "place": -1.1, "height": -1.0, "radius": 1.2 }, { "radius": 0.2 }] }, "dome": { "corners": [{ "place": -0.55, "height": 1.0, "radius": 0.6 }, { "radius": 0.08 }] } },
     "material_bosses": {
         "dimples": { "shapes": { "section": "pit", "gauge": 0.00035, "pitch": [0.0025, 0.0022], "extent": [0.001, 0.001], "corner": 0.0005, "stagger": 0.5, "traffic": 1.0, "sides": 4, "bars": 1, "seed": 1 } },
         "studs": { "shapes": { "section": "lug", "gauge": 0.0022, "pitch": [0.097, 0.056], "extent": [0.044, 0.044], "corner": 0.022, "stagger": 0.5, "tolerance": 0.0003, "worn": 0.0002, "traffic": 1.2, "sides": 4, "bars": 1, "seed": 2 }, "failing": 0.05, "slump": 0.9 },
