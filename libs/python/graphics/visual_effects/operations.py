@@ -10,6 +10,7 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.bindings.library import Handle
+from rasm.bindings.listing import Field
 from rasm.bindings.metal import Buffer, Texture, Volume
 from rasm.bindings.values import Records
 from rasm.records.faults import combined, Fault, keyed, named, Outcome, Reason
@@ -106,6 +107,15 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
         planner = interface.functions.get(f"{name}{_PLAN}")
         return interface.cases[planner.roles] if planner is not None and planner.roles is not None else {}
 
+    def members(self, name: str, /) -> Mapping[str, Field]:
+        """Members of the record an operation is stated by."""
+        records = self._planned.get(name)
+        return {} if records is None else records.listing.interface.records[self.operations[name]].members
+
+    def record(self, name: str, values: Mapping[str, object], place: str = "", /) -> Outcome[ctypes.Structure]:
+        """Builds the record an operation is stated by, as `Records.record` does."""
+        return named(place or "library", name, self._planned).bind(lambda records: records.record(self.operations[name], values, place))
+
     def planned(self, operation: Operation, place: str = "", /) -> Outcome[Planned]:
         """Checks an operation and builds what the library takes, drawing nothing.
 
@@ -132,14 +142,14 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
             placed = ((first + index, volume.texture) for index, volume in enumerate(volumes))
             return Planned(record=record, inputs=dict(chain(supplied, placed)), targets={number: operation.targets[role] for role, number in targets.items()}, outputs=outputs)
 
-        def stated(kind: str, /) -> Outcome[Planned]:
+        def stated(records: Records, /) -> Outcome[Planned]:
             given = len(_listed(operation.inputs.get("grid", ())))
             grid = named(at, "grid", roles).map(lambda number: number + given) if volumes else Ok(0)
             slots = {volume: volume.numbered(index) for index, volume in enumerate(volumes, given + 1)}
-            record = self._planned[operation.name].record(kind, _replaced(operation.record, slots), place)
+            record = records.record(self.operations[operation.name], _replaced(operation.record, slots), place)
             return combined(numbered(operation.inputs), numbered(operation.targets), keyed((role, returned(role)) for role in operation.outputs), grid, record).map(built)
 
-        return named(place or "library", operation.name, self.operations).bind(stated)
+        return named(place or "library", operation.name, self._planned).bind(stated)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
