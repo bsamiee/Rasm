@@ -65,7 +65,7 @@ typedef struct SUBJECT(age) material_needs {
 typedef struct SUBJECT(age) material_growing_years {
     float age PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time since the surface was clean, 0 for none");
     float damp PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it in which the air alone kept the face wet and free of frost") USUAL(0.02F, 0.6F);
-    float rain PARAMETER(parameter_unit_meter, 0.0F, 12.0F, "Depth of rain a year brings to the face, before what the object keeps off") USUAL(0.0F, 1.0F);
+    float rain PARAMETER(parameter_unit_meter, 0.0F, 12.0F, "Depth of rain a year brings to the face as it stands, its lean counted, before what the object keeps off") USUAL(0.0F, 1.0F);
     float rains PARAMETER(parameter_unit_one, 0.0F, 366.0F, "Days a year that bring it") USUAL(10.0F, 200.0F);
     float drying PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth of water a year takes from the wet face") USUAL(0.1F, 1.6F);
     float light PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Light on the open face, over 90 Mlx h a year") USUAL(0.0F, 2.0F);
@@ -352,7 +352,7 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
 [[gnu::always_inline]] inline auto material_cover::arrived(const Surface_state held, const material_growing_years years) const -> Arrival {
     constexpr float faded = 8.0F;
     const auto& around = held.surroundings;
-    const Dual<2> vigor = years.vigor(needs, soaked_share(held, fronts.preference.reach), around.visibility.field() * held.local_visibility, rain_met(held));
+    const Dual<2> vigor = years.vigor(needs, soaked_share(held, fronts.preference.reach), around.visibility.field() * held.local_visibility, rain_left(held));
     const Front front = fronts(held, metal::min(years.age, held.age) - late, 0.0F, vigor);
     return {front, vigor, front.covered.value > 0.0F || (bleed > 0.0F && front.depth.value > -faded * bleed), fronts.preference.soil != 0.0F && metal::max(around.loose.value, held.deposit) > 0.0F};
 }

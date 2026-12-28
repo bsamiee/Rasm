@@ -277,6 +277,13 @@ rain_met(const Surface_state held) -> float {
     return around.rain * metal::saturate(metal::length(around.facing.xy) + metal::min(around.facing.z, 0.0F) + float(around.facing.z >= 0.0F));
 }
 
+MEANING("Share of the rain a stage states for the face as it stands that arrives there, none on one that looks straight down, whatever was stated") [[gnu::always_inline]] static inline auto rain_left(
+    const Surface_state held) -> float {
+    constexpr float level = 0.1F;
+    const auto& around = held.surroundings;
+    return around.rain * metal::saturate((1.0F + around.facing.z) / level);
+}
+
 [[gnu::always_inline]] inline auto material_preference::operator()(const Surface_state held, const uint seed, const Dual<2> vigor) const -> Dual<2> {
     constexpr float strongest = 0.25F * float(FLT_MAX_EXP) * M_LN2_F;
     const auto around = held.surroundings;
