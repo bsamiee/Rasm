@@ -41,10 +41,15 @@ typedef struct material_light_rig {
                                   "lights and surroundings alike, in shade and in "
                                   "mirrors, and is itself not in the picture");
     lamp_emitter_rows emitters MEANING("Spectra the lights name by their place in this list, counted from 1");
-    void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, null for the backdrop");
+    void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, its middle row level, null for the backdrop");
     metal_studio backdrop MEANING("Surroundings without a panorama");
     metal_packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation from the scene to the panorama, all 0 for none");
     packed_float3 gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the radiance of the surroundings") USUAL(0.0F, 4.0F);
+    float sun PARAMETER(parameter_unit_one,
+        0.0F,
+        INFINITY,
+        "Factor on the sun of a panorama, which stands as a distant light and casts shadows. 1 keeps the light the file holds, 0 gives it the light a clear sky would for the height it stands at, as "
+        "most files cut it off") USUAL(0.0F, 4.0F);
     float size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Meters one unit of a light's position and size spans. 0 fits the rig to the scene it lights, around its middle");
     uint32_t side MEANING("Texels along each edge of the sampled map, a power of 2, 0 for 512");
     uint32_t filtered_side MEANING("Texels along each edge of its sharpest filtered level, a power of 2 of at least 32, 0 for 128");
@@ -188,7 +193,8 @@ PRESET material_sampling material_sampling_quick = {
     OPERATION(lighting_environment_read, \
         metal_environment, \
         (const material_lighting* lighting, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered), \
-        MEANING("Maps of the surroundings, which live until an edit replaces them")) \
+        MEANING("Maps of the surroundings without the sun of a panorama, which live until an edit replaces them")) \
+    OPERATION(lighting_sun_read, metal_light, (const material_lighting* lighting), MEANING("Sun lifted out of the panorama, as it lights the scene. Dark where none stands out")) \
     OPERATION(lighting_destroy, void, (material_lighting* _Nullable lighting)) \
     OPERATION(scene_create, \
         material_status, \

@@ -647,9 +647,10 @@ struct Lamps {
     }
 
     template <typename Transmission>
-    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole, const Transmission carried) const -> float3 {
+    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole, const bool viewed, const Transmission carried) const -> float3 {
         return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) {
-            const Light_sample light = Light{held[lamp]}.found(point, direction);
+            const Light source{held[lamp]};
+            const Light_sample light = !viewed || source.distant() ? source.found(point, direction) : Light_sample::absent(direction);
             const auto weighed = [&] {
                 const float weight = whole > 0.0F ? safe_div(density, density + light.density * strength(lamp, point) / whole) : 1.0F;
                 return weight * lamp_seen(lamp).lit(light.passed * carried(light.distance - interval.x), float4(0.0F));

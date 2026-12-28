@@ -55,6 +55,7 @@ public enum MaterialSurface: Sendable {
         public var panorama: (any MTLTexture)? = nil
         public var turn: metal_packed_quaternion = .zero
         public var gain: SIMD3<Float> = SIMD3(repeating: 1)
+        public var sun: Float = 0
         public var masks: [Mask] = []
         public var size: Float = 0
         public var side: UInt32 = 0
@@ -75,6 +76,7 @@ public enum MaterialSurface: Sendable {
 
     public struct Environment: Sendable {
         public let record: metal_environment
+        public let sun: metal_light
         public let radiance: any MTLTexture
         public let filtered: any MTLTexture
     }
@@ -112,7 +114,7 @@ public enum MaterialSurface: Sendable {
         unsafe (rig.emitters.first, rig.emitters.count) = (arena.buffer(emitters), UInt32(emitters.count))
         unsafe rig.panorama = try surroundings.panorama.map(library.opaque)
         unsafe (rig.backdrop, rig.turn, rig.gain) = (surroundings.backdrop, surroundings.turn, packed_float3(surroundings.gain))
-        unsafe (rig.size, rig.side, rig.filtered_side) = (surroundings.size, surroundings.side, surroundings.filteredSide)
+        unsafe (rig.sun, rig.size, rig.side, rig.filtered_side) = (surroundings.sun, surroundings.size, surroundings.side, surroundings.filteredSide)
         return unsafe arena.stored(rig)
     }
 
@@ -167,7 +169,7 @@ public enum MaterialSurface: Sendable {
                 case nil: preconditionFailure("A lighting holds both of its maps")
                 }
             }
-            return unsafe Environment(record: record, radiance: map(radiance), filtered: map(filtered))
+            return unsafe Environment(record: record, sun: library.runtime.lighting_sun_read(handle), radiance: map(radiance), filtered: map(filtered))
         }
     }
 }

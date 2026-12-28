@@ -15,7 +15,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_path_steps = 16, material_stored_paths = 1U << 19U, material_shaded_lamps = 3 };
+enum { material_path_steps = 16, material_stored_paths = 1U << 19U, material_shaded_lamps = 3, material_sky_sectors = 8, material_sky_rows = 512, material_sun_rings = 96 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,6 +26,28 @@ typedef struct metal_layered_texture {
     uint64_t handle;
 } metal_layered_texture;
 #endif
+
+// --- [SURROUNDINGS]
+
+typedef struct material_sky_cell {
+    packed_float3 toward MEANING("Direction of its brightest place in the panorama");
+    float brightest MEANING("Luminance there");
+    float level MEANING("Light it sends down on level ground, as luminance");
+    float share MEANING("Part of the sky over that ground it covers");
+} material_sky_cell;
+
+typedef struct material_sun_ring {
+    packed_float3 radiance MEANING("Mean at this distance from the brightest place above the horizon");
+    float brightness MEANING("Luminance of that mean");
+    packed_float3 lean MEANING("Mean direction off that place, weighed by luminance");
+    packed_float3 toward MEANING("Direction of that place in the panorama");
+} material_sun_ring;
+
+typedef struct material_sky_patch {
+    packed_float3 toward;
+    float radius MEANING("Angle around that direction the map takes from the patch, 0 for none");
+    packed_float3 radiance;
+} material_sky_patch;
 
 // --- [SHAPES]
 
@@ -155,6 +177,7 @@ typedef struct material_path_view {
     DEVICE_POINTER(light_mask) masks MEANING("Masks of the rig, which hide the surroundings behind them");
 } material_path_view;
 
+static_assert(sizeof(material_sky_cell) == 24U && sizeof(material_sun_ring) == 40U && sizeof(material_sky_patch) == 28U);
 static_assert(sizeof(material_relief) == 52U && alignof(material_relief) == 4U);
 static_assert(sizeof(material_vertex) == 44U && alignof(material_vertex) == 4U);
 static_assert(sizeof(material_part) == sizeof(material_texel) + 80U && alignof(material_part) == 16U);

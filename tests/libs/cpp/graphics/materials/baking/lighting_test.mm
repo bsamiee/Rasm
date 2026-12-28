@@ -209,6 +209,39 @@ TEST_CASE("A softbox over a matte plane gives the light its size, distance and r
     CHECK_THAT(mean_where(seen, [](const std::array<float, 4>&) static { return true; }), WithinRel(radiance * form, 0.02F));
 }
 
+TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it had or, where the file cut it off, the light of a clear sky", "[gpu][materials][lighting]") {
+    static constexpr std::size_t height = 1024;
+    static constexpr float half_width = 0.00465F;
+    static constexpr float flux = 5;
+    static const simd_float3 toward = simd_normalize(simd_float3{-0.5F, 0.5F, std::numbers::sqrt2_v<float> / 2});
+    const Bench bench;
+    const auto sky = [](float most) {
+        return std::views::indices(2 * height * height) | std::views::transform([most](std::size_t texel) static {
+            const float turn = 2 * std::numbers::pi_v<float> * (0.5F - ((static_cast<float>(texel % (2 * height)) + 0.5F) / static_cast<float>(2 * height)));
+            const float rise = std::numbers::pi_v<float> * (0.5F - ((static_cast<float>(texel / (2 * height)) + 0.5F) / static_cast<float>(height)));
+            const simd_float3 seen{std::cos(rise) * std::cos(turn), std::cos(rise) * std::sin(turn), std::sin(rise)};
+            const float off = std::acos(std::min(simd_dot(seen, toward), 1.0F)) / half_width;
+            const float light = float(rise > 0) + (flux * std::numbers::inv_pi_v<float> / (half_width * half_width) * std::exp(-off * off));
+            return std::array{std::min(light, most), std::min(light, most), std::min(light, most), 1.0F};
+        }) | std::ranges::to<std::vector>();
+    };
+    const auto lit = [&](float most, float sun) {
+        const auto pixels = sky(most);
+        const auto panorama = checked(bench.gpu.texture(MTLSizeMake(2 * height, height, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{pixels})));
+        const auto room = bench.lighting({.panorama = (__bridge void*)panorama, .sun = sun});
+        const auto lamp = material_lighting_sun_read(room.get());
+        const auto matte = surface_of(changed([](auto& surface) { surface.specular.w = 0; }));
+        const auto seen = bench.lit(shape_of(material_form_plane, matte, 1), *room, shot_from(simd_float3{0, 0, 1}, 0.01F, 256));
+        const float spread = std::numbers::pi_v<float> * std::sin(lamp.angular_radius) * std::sin(lamp.angular_radius);
+        CHECK(simd_dot(simd_float3{lamp.center.x, lamp.center.y, lamp.center.z}, toward) > std::cos(0.002F));
+        return std::array{lamp.radiance.y * spread, mean_where(seen, [](const std::array<float, 4>&) static { return true; })};
+    };
+    const auto whole = lit(std::numeric_limits<float>::infinity(), 1);
+    CHECK_THAT(whole[0], WithinRel(flux, 0.05F));
+    CHECK_THAT(whole[1], WithinRel(1 + (flux * toward.z * std::numbers::inv_pi_v<float>), 0.03F));
+    CHECK_THAT(lit(60, 0)[0], WithinRel(6.85F * std::numbers::pi_v<float>, 0.05F));
+}
+
 TEST_CASE("Every method shows a formed material from every side, and refuses a picture its shots cannot share", "[gpu][materials][lighting]") {
     const std::array views{material_view_face, material_view_grazing, material_view_close, material_view_corner};
     const Bench bench;
