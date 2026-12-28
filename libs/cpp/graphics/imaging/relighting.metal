@@ -138,7 +138,7 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
                 const float beyond = before ? depths.x : depths.y;
                 return side * (world_point(view, at + side * step, metal::isfinite(beyond) ? beyond : center) - point);
             };
-            const float3 stored = sampled_normal(normals, id, !metal::is_null_texture(normals));
+            const float3 stored = sampled_normal(normals, id);
             const bool derived = metal::all(stored == 0.0F);
             const float3 axis = derived ? safe_normalize(metal::cross(tangent(right.yx, down, gaps[1]), tangent(right, across, gaps[0]))) : stored;
             const float3 normal = metal::all(axis == 0.0F) ? facing : metal::faceforward(-axis, facing, axis);

@@ -103,9 +103,15 @@ struct Picture_weights {
     field_sampling sampling;
 
     auto operator()(const float share) const -> metal::float3x4 {
-        const auto linear = [&] { return metal::float3x4(float4(0.0F, 1.0F - share, share, 0.0F), float4(0.0F, -1.0F, 1.0F, 0.0F), float4(0.0F)); };
-        const auto nearest = [&] { return metal::float3x4(float4(0.0F, float(share < 0.5F), float(share >= 0.5F), 0.0F), float4(0.0F), float4(0.0F)); };
-        return sampling == field_sampling_smooth ? Cubic_bspline{}(share) : sampling == field_sampling_linear ? linear() : nearest();
+        switch (sampling) {
+        case field_sampling_smooth:
+            return Cubic_bspline{}(share);
+        case field_sampling_linear:
+            return metal::float3x4(float4(0.0F, 1.0F - share, share, 0.0F), float4(0.0F, -1.0F, 1.0F, 0.0F), float4(0.0F));
+        case field_sampling_nearest:
+        case field_sampling_fixed:
+            return metal::float3x4(float4(0.0F, float(share < 0.5F), float(share >= 0.5F), 0.0F), float4(0.0F), float4(0.0F));
+        }
     }
 };
 

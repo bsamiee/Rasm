@@ -111,7 +111,7 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     const auto lit = [&] {
         return search([&](const int2 texel, const float3 toward) {
             const uint2 at = uint2(texel);
-            const float3 sender = sampled_normal(normals, at, !metal::is_null_texture(normals));
+            const float3 sender = sampled_normal(normals, at);
             return metal::all(sender == 0.0F) || metal::dot(sender, toward) > 0.0F ? lighting.read(at).rgb : float3(0.0F);
         });
     };

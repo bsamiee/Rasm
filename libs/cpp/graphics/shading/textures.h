@@ -211,10 +211,7 @@ static inline auto clamped_window(const metal::texture2d<T, metal::access::read>
     return {{nw, n, ne, w, center, e, sw, s, se}};
 }
 
-static inline auto sampled_normal(const metal::texture2d<float, metal::access::read> normals, const uint2 at, const bool available) -> float3 {
-    const float3 normal = available ? normals.read(at).xyz : float3(0.0F);
-    return present(normal) ? safe_normalize(normal, 1e-6F) : float3(0.0F);
-}
+static inline auto sampled_normal(const metal::texture2d<float, metal::access::read> normals, const uint2 at) -> float3 { return safe_normalize(read_or(normals, at, float4(0.0F)).xyz, 1e-6F); }
 
 static inline auto same_chart(const metal::texture2d<uint, metal::access::read> charts, const uint2 pixel) {
     const bool mapped = !metal::is_null_texture(charts);

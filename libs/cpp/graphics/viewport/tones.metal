@@ -115,7 +115,7 @@ template <typename Place, typename Bent>
     const float4 center = place(int2(0));
     const auto shade = [&] {
         const float3 eye = -view.ray(shading::sample_position(pixel)).direction;
-        const auto normal = [&](const int2 offset) { return sampled_normal(normals, uint2(metal::clamp(int2(pixel) + offset, int2(0), last)), true); };
+        const auto normal = [&](const int2 offset) { return sampled_normal(normals, uint2(metal::clamp(int2(pixel) + offset, int2(0), last))); };
         const auto bent = [&](const int2 offset, const float3 first, const float3 second) {
             const float3 folded = first + second;
             const auto turned = [&] {
