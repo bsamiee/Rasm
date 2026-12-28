@@ -20,9 +20,9 @@ namespace imaging {
 
 TEST_CASE("A guided average keeps the edge between two colors of equal light", "[gpu][filters]") {
     constexpr NSUInteger side = 64;
-    constexpr packed_float3 weights{.x = 0.2126F, .y = 0.7152F, .z = 0.0722F};
-    constexpr float green = weights.x / weights.y;
-    constexpr float ripple = 0.05F;
+    static constexpr packed_float3 weights{.x = 0.2126F, .y = 0.7152F, .z = 0.0722F};
+    static constexpr float green = weights.x / weights.y;
+    static constexpr float ripple = 0.05F;
     with_image(side, side, [](const Image& image) static {
         const auto source = image.plane(side, side, [](NSUInteger x, NSUInteger) static {
             const float level = x % 2U == 0U ? 1.0F + ripple : 1.0F - ripple;

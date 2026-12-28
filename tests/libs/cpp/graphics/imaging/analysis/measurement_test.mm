@@ -37,7 +37,7 @@ auto whole(NSUInteger width, NSUInteger height) -> Sample_region { return {.left
 
 auto bound(id<MTLTexture> picture, Beside beside) -> std::vector<test::metal::Texture_binding> {
     std::vector<test::metal::Texture_binding> textures{{.index = 1, .texture = picture}};
-    textures.append_range(std::array{test::metal::Texture_binding{.index = 2, .texture = beside.other}, {.index = 3, .texture = beside.selection}, {.index = 4, .texture = beside.ranks}}
+    textures.append_range(std::array<test::metal::Texture_binding, 3>{{{.index = 2, .texture = beside.other}, {.index = 3, .texture = beside.selection}, {.index = 4, .texture = beside.ranks}}}
                           | std::views::filter([](const auto& binding) static { return binding.texture != nil; }));
     return textures;
 }
