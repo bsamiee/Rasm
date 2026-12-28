@@ -13,11 +13,12 @@ from expression import Error, identity, Ok, Some
 import msgspec
 
 from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.evaluation.geometry import evaluated_mesh
 from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.datablocks.rna.structs import path_from_id, struct_at
 from rasm.datablocks.rna.writes import write
-from rasm.materials.baking.positions import as_evaluated, evaluate_as_rendered, unfold
+from rasm.materials.baking.positions import evaluate_as_rendered, slot_materials, unfold
 from rasm.materials.slots import replace_material
 from rasm.nodes.expressions.values import Expr, Input, socket_type_of
 from rasm.nodes.groups.definitions import NodeGroup
@@ -141,7 +142,7 @@ def bake_maps(
             worn[material] = tree, unwrap(new_node(tree, bpy.types.ShaderNodeTexImage))
             return block
 
-        return {item: stand_in(scope, context, item, lambda _, material: copied(material)) for item in (receiver, *donors)}, worn
+        return {item: stand_in(scope, context, item, uv_map, lambda _, material: copied(material)) for item in (receiver, *donors)}, worn
 
     def baked(
         images: ExitStack,
@@ -190,7 +191,7 @@ def private[B: bpy.types.ID](scope: ExitStack, made: Outcome[B], /) -> Outcome[B
     return build_id(made, lambda block: write(block, {"is_runtime_data": True}).map(lambda _: block), scope)
 
 
-def stand_in(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types.Object, shown: Callable[[int, bpy.types.Material | None], bpy.types.Material], /) -> bpy.types.Object:
+def stand_in(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types.Object, uv_map: str, shown: Callable[[int, bpy.types.Material | None], bpy.types.Material], /) -> bpy.types.Object:
     """Copies an object to be baked in its place until the scope closes, wearing what `shown` answers for each slot and its material, those a modifier fills included.
 
     So one being edited, hidden, linked or overridden bakes as any other, and none is changed. A mesh keeps
@@ -209,9 +210,9 @@ def stand_in(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types.O
             for modifier in copy.modifiers:
                 if isinstance(modifier, bpy.types.SubsurfModifier) and modifier.use_adaptive_subdivision:
                     modifier.render_levels = modifier.levels
-            unfold(scope, context, receiver, copy)
+            unfold(scope, context, receiver, copy, uv_map)
         else:
-            unfold(rendered, context, receiver, receiver)
+            unfold(rendered, context, receiver, receiver, uv_map)
             graph = context.evaluated_depsgraph_get()
             evaluated = receiver.evaluated_get(graph)
             mesh = unwrap(private(scope, bpy_call(receiver, bpy.data.meshes.new_from_object, evaluated, preserve_all_data_layers=True, depsgraph=graph)))
@@ -221,10 +222,11 @@ def stand_in(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types.O
                 copy[name] = value
             if isinstance(data, bpy.types.Mesh):
                 unwrap(write(mesh, {"use_auto_texspace": False, "texspace_location": tuple(data.texspace_location), "texspace_size": tuple(data.texspace_size)}))
-        materials, chart = unwrap(as_evaluated(context, receiver))
+        graph = context.evaluated_depsgraph_get()
+        materials = unwrap(rendered.enter_context(evaluated_mesh(receiver, graph)).map(partial(slot_materials, receiver.evaluated_get(graph))))
     copy.hide_render = copy.hide_viewport = False
     if not mesh.uv_layers:
-        mesh.uv_layers.new(name=chart, do_init=False)
+        mesh.uv_layers.new(name=uv_map, do_init=False)
     if not copy.material_slots:
         mesh.materials.append(None)
     own = len(copy.material_slots)

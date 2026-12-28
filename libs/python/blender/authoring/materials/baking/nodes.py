@@ -211,7 +211,7 @@ def node_surface(
             bake = _Bake(context=context, domain=domain, worn=worn, copy=copy, targets=targets, white_luminance=white_luminance, listing=held)
             return Ok(Raster(listing=held, shape=domain.shape, texel=domain.pitch, uv_map=domain.uv_map, read=bake.read))
 
-        made = bpy_call(domain.receiver, stand_in, scope, context, domain.receiver, lambda slot, _: worn[slot].material if slot in worn else blank[0])
+        made = bpy_call(domain.receiver, stand_in, scope, context, domain.receiver, domain.uv_map, lambda slot, _: worn[slot].material if slot in worn else blank[0])
         return made.bind(lambda copy: typed(bpy.types.Mesh, domain.receiver, copy.data).bind(partial(read, copy)))
 
     copies = accumulated(_flat(scope, material).bind(partial(_lit, scope, domain.uv_map)) for material in dict.fromkeys(materials.values()))
