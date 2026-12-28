@@ -9,125 +9,6 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [CURVES]
-
-struct Boundary {
-    float2 point;
-    float2 heading;
-
-    static auto beside(const float2 center, const float2 along, const float reach) -> float2 {
-#pragma METAL fp math_mode(safe)
-#pragma METAL fp contract(off)
-        return center + reach * float2(-along.y, along.x);
-    }
-};
-
-struct Cubic_curve {
-    float2 start;
-    float2 start_control;
-    float2 end_control;
-    float2 end;
-
-    auto extended() const -> bool { return metal::any(start != end) || metal::any(start != start_control) || metal::any(end != end_control); }
-
-    auto straight() const -> bool {
-        const float2 chord = end - start;
-        const float limit = metal::length_squared(chord) * 0x1p-20F;
-        return metal::abs(wedge(chord, start_control - start)) <= limit && metal::abs(wedge(chord, end_control - start)) <= limit && metal::dot(start_control - start, chord) >= 0.0F
-               && metal::dot(end - end_control, chord) >= 0.0F && metal::dot(end_control - start_control, chord) >= 0.0F;
-    }
-
-    auto at(const float t) const -> float2 {
-        const float2 a = metal::mix(start, start_control, t);
-        const float2 b = metal::mix(start_control, end_control, t);
-        const float2 c = metal::mix(end_control, end, t);
-        return t <= 0.0F ? start : t >= 1.0F ? end : metal::mix(metal::mix(a, b, t), metal::mix(b, c, t), t);
-    }
-
-    auto velocity(const float t) const -> float2 {
-#pragma METAL fp math_mode(safe)
-#pragma METAL fp contract(off)
-        const float2 a = start_control - start;
-        const float2 b = end_control - start_control;
-        const float2 c = end - end_control;
-        return 3.0F * metal::mix(metal::mix(a, b, t), metal::mix(b, c, t), t);
-    }
-
-    auto acceleration(const float t) const -> float2 { return 6.0F * metal::mix((end_control - start_control) - (start_control - start), (end - end_control) - (end_control - start_control), t); }
-
-    auto direction(const float t) const -> float2 {
-#pragma METAL fp math_mode(safe)
-#pragma METAL fp contract(off)
-        const float2 along = velocity(t);
-        const float2 chord = end - start;
-        const float least = FLT_EPSILON * metal::max3(metal::length_squared(chord), metal::length_squared(start_control - start), metal::length_squared(end_control - end));
-        const auto limiting = [&] {
-            const float2 near = t < 0.5F ? end_control - start : end - start_control;
-            return safe_normalize(metal::length_squared(near) > least ? near : chord);
-        };
-        const float2 unit = metal::length_squared(along) > least ? metal::normalize(along) : limiting();
-        return metal::any(unit != 0.0F) ? unit : float2(1.0F, 0.0F);
-    }
-
-    auto parallel(const float t, const float reach, const float slope = 0.0F) const -> Boundary {
-#pragma METAL fp math_mode(safe)
-        const float2 along = direction(t);
-        const float2 moving = velocity(t);
-        const float speed = metal::length(moving);
-        const float bend = straight() || speed == 0.0F ? 0.0F : wedge(moving, acceleration(t)) / (speed * speed * speed);
-        const float progress = 1.0F - bend * reach;
-        const float2 moved = present(progress) ? progress * along + slope * float2(-along.y, along.x) : along;
-        return {Boundary::beside(at(t), along, reach), metal::any(moved != 0.0F) ? moved : along};
-    }
-
-    auto between(const float2 range) const -> Cubic_curve {
-        const float third = (range.y - range.x) / 3.0F;
-        const float2 from = at(range.x);
-        const float2 to = at(range.y);
-        return {from, from + third * velocity(range.x), to - third * velocity(range.y), to};
-    }
-
-    auto length(const float t) const -> float {
-        constexpr metal::array<float2, 4> gauss{
-            {float2(0.1834346425F, 0.3626837834F), float2(0.5255324099F, 0.3137066459F), float2(0.7966664774F, 0.2223810345F), float2(0.9602898565F, 0.1012285363F)}
-        };
-        const auto part = [&](const float from, const float to) {
-            const float half_width = 0.5F * (to - from);
-            const float middle = 0.5F * (from + to);
-            return fold(Steps<4U>(), 0.0F, [&](const uint index, const float sum) {
-                const float reach = half_width * gauss[index].x;
-                return sum + half_width * gauss[index].y * (metal::length(velocity(middle - reach)) + metal::length(velocity(middle + reach)));
-            });
-        };
-        return straight() ? metal::length(at(t) - start) : part(0.0F, 0.5F * t) + part(0.5F * t, t);
-    }
-
-    auto lengths(const float whole) const -> metal::array<float, 9> {
-        const auto until = [&](const uint eighth) { return length(float(eighth) / 8.0F); };
-        return {{0.0F, until(1U), until(2U), until(3U), until(4U), until(5U), until(6U), until(7U), whole}};
-    }
-
-    auto parameter(const float share, const metal::array<float, 9> traveled) const -> float {
-        constexpr float settled = 0x1p-18F;
-        constexpr uint pieces = 8U;
-        const float wanted = share * traveled[pieces];
-        const auto solved = [&] {
-            const uint piece = partition_point(0U, pieces - 1U, [&](const uint index) { return traveled[index + 1U] <= wanted; });
-            const float inside = safe_div(wanted - traveled[piece], traveled[piece + 1U] - traveled[piece]);
-            return fold(
-                Steps<6U>(),
-                float2((float(piece) + inside) / float(pieces), 1.0F),
-                [&](const uint, const float2 held) {
-                    const float next = metal::saturate(held.x - safe_div(length(held.x) - wanted, metal::length(velocity(held.x))));
-                    return float2(next, metal::abs(next - held.x));
-                },
-                [](const float2 held) { return held.y > settled; })
-                .x;
-        };
-        return share <= 0.0F ? 0.0F : share >= 1.0F ? 1.0F : straight() ? share : solved();
-    }
-};
-
 // --- [PLACEMENT]
 
 struct Projection {
@@ -260,7 +141,7 @@ struct Dyadic_interval {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto cubic_curve(const vector_curve curve) -> Cubic_curve { return {float2(curve.start), float2(curve.start_control), float2(curve.end_control), float2(curve.end)}; }
+static inline auto cubic_curve(const vector_curve curve) -> Cubic_curve { return Cubic_curve{float2(curve.start), float2(curve.start_control), float2(curve.end_control), float2(curve.end)}.evened(); }
 
 // --- [APPROXIMATION]
 
@@ -561,7 +442,7 @@ template <typename Emit>
     const Projection shown{on_path ? projection.matrix : metal::float3x3(1.0F)};
     const auto moved = [&](const uint at) {
         const Cubic_curve held = cubic_curve(source.curves[at]);
-        return on_path ? held : Cubic_curve{placed.point(held.start), placed.point(held.start_control), placed.point(held.end_control), placed.point(held.end)};
+        return on_path ? held : Cubic_curve{placed.point(held.start), placed.point(held.start_control), placed.point(held.end_control), placed.point(held.end)}.evened();
     };
     const Cubic_curve curve = moved(index);
     const float reach = vector_stroke_reach(stroke);
@@ -587,8 +468,8 @@ template <typename Emit>
         const bool dashed = period > 0.0F;
         const float2 tapers = metal::max(float2(stroke.start_taper, stroke.end_taper), 0.0F);
         const bool varying = metal::any(tapers > 0.0F) || stroke.width_count != 0U;
-        const float length = dashed || varying ? curve.length(1.0F) : 0.0F;
-        const auto traveled = [&](const float t) { return t <= 0.0F ? before : t >= 1.0F ? after : metal::mix(before, after, safe_div(curve.length(t), length)); };
+        const Cubic_lengths lengths = dashed || varying ? Cubic_lengths::of(curve) : Cubic_lengths{curve, {}};
+        const auto traveled = [&](const float t) { return t <= 0.0F ? before : t >= 1.0F ? after : metal::mix(before, after, safe_div(lengths.until(t), lengths.whole())); };
         const auto band_at = [&](const float distance) {
             const float4 profile = stroke.width_count != 0U ? source.width_at(stroke, safe_div(distance, whole)) : float4(1.0F, 1.0F, 0.0F, 0.0F);
             const float2 rise = safe_div(float2(distance, whole - distance), tapers, float2(1.0F));
@@ -627,8 +508,7 @@ template <typename Emit>
         const bool continuous = !dashed && !varying && stroke.offset == 0.0F;
         const bool2 joined = continuous ? bool2(seen(previous), seen(next)) : bool2(false);
         const uint seed = pcg(uint3(shape, index, 0U)).x;
-        const metal::array<float, 9> lengths = dashed && !curve.straight() ? curve.lengths(length) : metal::array<float, 9>{};
-        const auto parameter_at = [&](const float distance) { return distance <= before ? 0.0F : distance >= after ? 1.0F : curve.parameter((distance - before) / (after - before), lengths); };
+        const auto parameter_at = [&](const float distance) { return distance <= before ? 0.0F : distance >= after ? 1.0F : lengths.parameter((distance - before) / (after - before)); };
         const uint first = slice * uint(vector_slice_dashes);
         const uint dashes = dashed ? uint(count) : 1U;
         const bool joining = fold(Steps<uint(vector_slice_dashes)>(metal::subsat(dashes, first)), false, [&](const uint step, const bool held) {

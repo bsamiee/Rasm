@@ -444,6 +444,28 @@ TEST_CASE("Overlapping contours follow the fill rule and agree with dense sample
     check_alpha(rendered(drawing), supersampled(drawing.viewport, winding), sampled_tolerance);
 }
 
+TEST_CASE("A single curve that ends where it starts encloses its loop", "[gpu][vector]") {
+    constexpr std::array<simd_double2, 4> controls{{{6.3, 4.2}, {58.1, 12.7}, {9.4, 61.6}, {6.3, 4.2}}};
+    constexpr int steps = 2'000;
+    const auto line = std::views::indices(steps + 1) | std::views::transform([&](int step) {
+        const double t = static_cast<double>(step) / steps;
+        const double left = 1 - t;
+        return left * left * left * controls[0] + 3 * left * left * t * controls[1] + 3 * left * t * t * controls[2] + t * t * t * controls[3];
+    }) | std::ranges::to<std::vector>();
+    Drawing drawing{.viewport = {40, 40}, .background = {}};
+    const auto loop = std::views::single(vector_cubic(simd_float(controls[0]), simd_float(controls[1]), simd_float(controls[2]), simd_float(controls[3])));
+    drawing.draw(drawing.outline(loop), drawing.solid(1, 1, 1, 1));
+    const auto inside = [&](simd_double2 at) {
+        return std::ranges::count_if(line | std::views::adjacent<2>, [at](const auto& ends) {
+            const auto& [start, end] = ends;
+            return (start.y <= at.y) != (end.y <= at.y) && start.x + (at.y - start.y) / (end.y - start.y) * (end.x - start.x) < at.x;
+        }) % 2 != 0;
+    };
+    const auto expected = supersampled<8>(drawing.viewport, inside);
+    REQUIRE(std::ranges::max(expected) == 1.0);
+    check_alpha(rendered(drawing), expected, 0.08);
+}
+
 TEST_CASE("Strokes drawn over themselves cover each point once, level runs included", "[gpu][vector]") {
     const std::array<simd_float2, 4> bend{{{2, 7.1F}, {11.4F, 8.47F}, {20, 8.47F}, {29, 12}}};
     const auto passes = GENERATE(1U, 2U, 3U);
@@ -518,6 +540,19 @@ TEST_CASE("Dashes follow arc length on a long curve, drawing nothing where only 
     const auto expected = supersampled<8>(drawing.viewport, inside);
     REQUIRE((std::ranges::max(expected) > 0) == (shift > 0));
     check_alpha(rendered(drawing), expected, 0.08);
+}
+
+TEST_CASE("Dashes measure a straight curve by its length wherever its controls sit on the line", "[gpu][vector]") {
+    const auto controls = GENERATE(simd_float2{4, 6}, simd_float2{22, 42}, simd_float2{50, 60});
+    CAPTURE(controls.x, controls.y);
+    Drawing drawing{.viewport = {64, 16}, .background = {}, .dashes = {5, 3}};
+    drawing.draw(drawing.outline(std::views::single(vector_cubic({2, 8}, {controls.x, 8}, {controls.y, 8}, {62, 8})), false), drawing.solid(1, 1, 1, 1)).stroke =
+        drawing.stroke([](vector_stroke& pen) static {
+            pen.width = 3;
+            pen.dash_count = 2;
+        });
+    const auto inside = [](simd_double2 at) static { return std::abs(at.y - 8) <= 1.5 && at.x >= 2 && at.x <= 62 && std::fmod(at.x - 2, 8.0) < 5; };
+    check_alpha(rendered(drawing), supersampled(drawing.viewport, inside), sampled_tolerance);
 }
 
 TEST_CASE("Dashes of no length leave a round dot at every period, corners included", "[gpu][vector]") {
