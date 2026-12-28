@@ -1,5 +1,7 @@
 using Eto.Drawing;
 using Eto.Forms;
+using Grasshopper2.Parameters;
+using Grasshopper2.Parameters.Special;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Canvases;
@@ -22,6 +24,30 @@ internal sealed class Counter : IDefined<ObjectDefinition> {
 
 public sealed class GestureTests {
     [Fact]
+    public Task RadioChoicesFollowTheStoredEnumAcrossUndoEvenWhenTheMenuOrderDiffers()
+        => RhinoHost.RunAsync((
+            from document in GrasshopperHost.Inert
+            let relay = new Relay()
+            from placed in IO.lift(() => Assert.True(document.Objects.Add(relay)))
+            let state = relay.Preference(new StoredValueKey<Access>(nameof(Access)), Access.Item, relay.Nomen)
+            let choices = Assert.IsType<CanvasAction.Choice>(CanvasCommand.Choose(relay.Nomen, state, [
+                (new(nameof(Access.Tree), ""), Access.Tree),
+                (new(nameof(Access.Twig), ""), Access.Twig),
+                (new(nameof(Access.Item), ""), Access.Item),
+            ]).Action)
+            from selected in choices.Items[0].Select
+            from stored in state.Read
+            from after in choices.Checked.Read
+            from undone in IO.lift(document.Undo.Undo)
+            from before in choices.Checked.Read
+            from observed in IO.lift(() => {
+                Assert.Equal(Access.Tree, stored);
+                Assert.Equal((true, false, false), (after(0), after(1), after(2)));
+                Assert.Equal((false, false, true), (before(0), before(1), before(2)));
+            })
+            select unit).Bracket().OnMainThread);
+
+    [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public Task EscapeRestoresThePressedFrameAndALateMouseUpCannotCommitTheCancelledDrag()
         => RhinoHost.RunAsync((
@@ -37,8 +63,8 @@ public sealed class GestureTests {
                 let move = Mouse(MouseButtons.Primary, new PointF(85, 55))
                 let release = Mouse(MouseButtons.None, new PointF(85, 55))
                 from observed in IO.lift(() => {
-                    Assert.Equal((Response.Capture, Response.Handled, Response.Release, Response.Ignored), (responder.MouseDown(press), responder.MouseDrag(move),
-                        responder.KeyDown(new KeyEventArgs(Keys.Escape, KeyEventType.KeyDown)), responder.MouseUp(release)));
+                    Assert.Equal((Response.Capture, Response.Handled, Response.Handled, Response.Release, Response.Ignored), (responder.MouseDown(press), responder.MouseDown(press),
+                        responder.MouseDrag(move), responder.KeyDown(new KeyEventArgs(Keys.Escape, KeyEventType.KeyDown)), responder.MouseUp(release)));
                     Assert.Equal([dragged, start], positions.Value);
                     Assert.Equal((Response.Capture, Response.Handled, Response.Release, Response.Ignored), (responder.MouseDown(press), responder.MouseDrag(move),
                         responder.MouseUp(release), responder.KeyDown(new KeyEventArgs(Keys.Escape, KeyEventType.KeyDown))));

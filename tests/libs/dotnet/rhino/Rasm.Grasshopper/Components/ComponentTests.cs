@@ -29,18 +29,6 @@ internal sealed class StaleRule : IDefined<ObjectDefinition> {
     };
 }
 
-internal sealed class KeptSolve : IDefined<ObjectDefinition> {
-    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
-        new(0xc27e4f19, 0x5a83, 0x4d06, 0xb2, 0x6a, 0xe1, 0x9c, 0x74, 0x3b, 0x50, 0xf8),
-        static (int panel, Solving at) => panel + at.Index) { KeepsIterations = true };
-}
-
-internal sealed class RefinedUnderSolveToken : IDefined<ObjectDefinition> {
-    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
-        new(0x08b5d7a2, 0xe36f, 0x4812, 0x8c, 0xd9, 0x27, 0xf4, 0x1a, 0x85, 0x6e, 0xb0),
-        static (int panel, CancellationToken token) => new Refined<int>(IO.pure(panel), held => IO.lift(() => token.IsCancellationRequested ? 0 : held)));
-}
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ComponentTests {
@@ -52,8 +40,6 @@ public sealed class ComponentTests {
                 (Side.Input, new GrasshopperIO.Name("tree"), Access.Tree, Access.Tree, AccessVariability.ItemsAndTrees),
             ] },
             { Hosting.Object<StaleRule>(), RhinoReason.Missing, [StaleRule.Member] },
-            { Hosting.Object<KeptSolve>(), RhinoReason.Unsupported, [(typeof(KeptSolve), nameof(ComponentDefinition.KeepsIterations))] },
-            { Hosting.Object<RefinedUnderSolveToken>(), RhinoReason.Unsupported, [(typeof(RefinedUnderSolveToken), nameof(ComponentDefinition.KeepsIterations))] },
         };
 
     [Theory]

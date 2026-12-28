@@ -1,7 +1,12 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Eto.Drawing;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
+using Grasshopper2.UI.Flex;
+using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Tests.Components;
@@ -52,6 +57,28 @@ public sealed class QueryTests {
             from observed in IO.lift(() => {
                 Assert.Equal(changes, changed);
                 Assert.Equal(selected, Enumerable.Range(0, graph.Relays.Count).Where(at => graph[at].Selected));
+            })
+            select unit).Bracket().OnMainThread);
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task ReversingAWindowIncludesThePartlyCoveredObjectButNotItsNeighbour()
+        => RhinoHost.RunAsync((
+            from document in GrasshopperHost.Inert
+            let relay = new Relay()
+            let other = new Relay()
+            from added in IO.lift(() => {
+                Assert.True(document.Objects.Add(relay, new PointF(100, 100)));
+                Assert.True(document.Objects.Add(other, new PointF(600, 600)));
+                relay.Attributes.Layout(Shape.Default);
+                other.Attributes.Layout(Shape.Default);
+            })
+            let box = relay.Attributes.Bounds
+            let start = new PointF(box.Left - 1, box.Top - 1)
+            let end = new PointF(box.Center.X, box.Bottom + 1)
+            from observed in IO.lift(() => {
+                Assert.Empty(ObjectQuery.Within(new WindowSelection(start).Adapt(end)).Find(document));
+                Assert.Same(relay, Assert.Single(ObjectQuery.Within(new WindowSelection(end).Adapt(start)).Find(document)));
             })
             select unit).Bracket().OnMainThread);
 }

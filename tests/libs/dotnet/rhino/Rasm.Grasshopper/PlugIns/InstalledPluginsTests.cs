@@ -9,7 +9,7 @@ namespace Rasm.Grasshopper.Tests.PlugIns;
 
 public sealed class InstalledPluginsTests {
     [Fact]
-    public async Task RestoringRefusesADamagedInstallAndNamesEachMissingPartOfGrasshopper() {
+    public async Task EveryMissingCoreRequirementFailsUnavailableBeforePackageRestoration() {
         (Guid Id, string Name, Version Version) solver = (Guid.NewGuid(), "Solver", new(1, 0));
         (Guid Id, string Name, Version Version) canvas = (Guid.NewGuid(), "Canvas", new(2, 1));
         PluginRequirements required = new([.. Seq(solver, canvas).Map(static part => new PluginRequirement(part.Id, part.Name, part.Version, core: true, [Guid.NewGuid()]))]);

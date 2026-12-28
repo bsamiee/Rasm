@@ -7,7 +7,6 @@ using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Solutions;
-using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
@@ -60,7 +59,9 @@ public sealed class HostValueTests {
             ])])
             from reversed in IO.lift(solved.Output<Transform>())
             from observed in IO.lift(() => {
-                Assert.Contains(RhinoReason.Mismatched.Message, Assert.Single(Definition.Messages(solved.Report, MessageLevel.Error)).Text, StringComparison.Ordinal);
+                (IDocumentObject Object, Message Message) problem = Assert.Single(solved.Report.Messages, static row => row.Message.Level is MessageLevel.Error);
+                Assert.Same(solved.Component, problem.Object);
+                Assert.Contains(RhinoReason.Mismatched.Message, problem.Message.Text, StringComparison.Ordinal);
                 RhinoHost.PointsClose(new Point3d(0, -1, 0), Assert.Single(reversed.NonNullItems) * new Point3d(1, 0, 0), ModelGrid.Model.Absolute);
             })
             select unit).Bracket());

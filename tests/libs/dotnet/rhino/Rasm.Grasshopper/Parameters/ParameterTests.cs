@@ -59,6 +59,7 @@ public sealed class ParameterTests(Fixtures fixtures) {
                 DragRay ray = new(view.ActiveViewport, new Line(new Point3d(2, 0, 10), new Point3d(2, 0, -10)), DragPickingMode.OneObject);
                 Assert.True(grip.HitShape(ray, static meta => meta?.ContainsName("Hidden") is true, out DragHit? hit));
                 Assert.Equal(new Site(paths[2], 1), hit?.Site);
+                Assert.NotNull(hit?.Tag);
                 parameter.AddUndoRecord(("Drag", "Shape"), new PersistentDataAction(parameter, Guid.Empty));
                 Assert.Equal((true, true, false), (grip.DragShape(Vector3d.XAxis, hit), grip.DragShape(5 * Vector3d.XAxis, hit), grip.DragShape(5 * Vector3d.XAxis, hit)));
                 Assert.Equal([9d, 2d, 7d], parameter.PersistentData.NonNullItems);
@@ -84,6 +85,7 @@ public sealed class ParameterTests(Fixtures fixtures) {
                 left.Objects.Remove(parameter);
                 Assert.Equal([true, false], events.Value);
                 Assert.True(right.Objects.Add(parameter));
+                Assert.Equal([true, false, true], events.Value);
                 right.Objects.Remove(parameter);
                 Assert.Equal([true, false, true, false], events.Value);
             })

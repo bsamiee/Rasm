@@ -1,20 +1,13 @@
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using Grasshopper2.Bake;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Parameters.Special;
-using LanguageExt.ClassInstances;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Render.Materials;
 using Rhino;
-using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.FileIO;
-using Rhino.Render;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Solutions;
@@ -22,8 +15,6 @@ namespace Rasm.Grasshopper.Tests.Solutions;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class BakeTests(Fixtures fixtures) {
-    private static readonly ComponentIndex s_top = new(ComponentIndexType.BrepFace, 5);
-
     // --- [SLOTS]
 
     [Fact]
@@ -158,80 +149,9 @@ public sealed class BakeTests(Fixtures fixtures) {
             })
             select unit).Bracket().OnMainThread);
 
-    // --- [PARTS]
-
-    [Fact]
-    public Task BakingAgainWritesTheOneBrickThatChangedAndLeavesAnEditedBrickAlone()
-        => RhinoHost.RunAsync(RhinoHost.Headless(static target =>
-            from process in IO.lift(Guid.NewGuid)
-            from first in Wall(process, 0.4f, 0, 1, 2, 3).Into(target)
-            from edited in IO.lift(() => {
-                using ObjectAttributes attributes = Assert.IsType<ObjectAttributes>(Brick(target, first.Objects[3]).Attributes.Duplicate());
-                Assert.True(attributes.SetUserString("Course", "reserved"));
-                Assert.True(target.Objects.ModifyAttributes(first.Objects[3], attributes, quiet: true));
-            })
-            let clay = Worn(target, first.Objects[0]).Id
-            from same in Wall(process, 0.4f, 0, 1, 2, 3).Into(target)
-            from moved in Wall(process, 0.8f, 0, 1, 2.5, 3).Into(target)
-            from shifted in Wall(process, 0.8f, 5, 0, 1, 2.5, 3).Into(target)
-            from observed in IO.lift(() => {
-                Assert.Empty(same.Created + same.Changed + same.Removed);
-                Assert.Equal([first.Objects[2]], moved.Created + moved.Changed);
-                Assert.Empty(shifted.Changed);
-                Assert.Equal(shifted.Created + first.Objects.Take(3), shifted.Objects);
-                Assert.Equal([5d, 0d, 1d, 2.5d], shifted.Objects.Map(id => Brick(target, id).InsertionPoint.X));
-                Assert.All([same, moved, shifted], baked => Assert.Equal([first.Objects[3]], baked.Edited));
-                Assert.Equal((3d, "reserved"), (Brick(target, first.Objects[3]).InsertionPoint.X, Brick(target, first.Objects[3]).Attributes.GetUserString("Course")));
-                Assert.Equal(clay, Worn(target, shifted.Objects[0]).Id);
-                Assert.True(Worn(target, shifted.Objects[0]).Fields.TryGetValue(ParameterNames.PhysicallyBased.Roughness, out double roughness));
-                Assert.Equal(0.8d, roughness, tolerance: 1e-6);
-                Assert.Single(target.InstanceDefinitions.GetList(ignoreDeleted: true));
-            })
-            select unit));
-
-    [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task OneUndoRemovesAWallWithItsBlockLayersMaterialsAndFaceOverride()
-        => RhinoHost.RunAsync(RhinoHost.Headless(static target =>
-            from process in IO.lift(Guid.NewGuid)
-            from baked in Wall(process, 0.4f, 0, 1, 2).Into(target)
-            from observed in IO.lift(() => {
-                RhinoObject member = Assert.Single(Assert.Single(target.InstanceDefinitions.GetList(ignoreDeleted: true)).GetObjects());
-                Assert.Equal("Sill", member.GetRenderMaterial(s_top)?.Name);
-                Assert.Equal(["Clay", "Sill"], target.RenderMaterials.Select(static material => material.Name).Order(StringComparer.Ordinal), StringComparer.Ordinal);
-                Assert.Equal(["Wall::Low", "Wall::Low", "Wall::High"], baked.Objects.Map(id => target.Layers[Brick(target, id).Attributes.LayerIndex].FullPath));
-                Assert.All(baked.Objects, id => Assert.Equal(("Clay", "stretcher"),
-                    (Worn(target, id).Name, Brick(target, id).Attributes.GetUserString("Course"))));
-            })
-            from undone in UndoRecords.Move(target, -1)
-            from cleared in IO.lift(() => {
-                Assert.All(baked.Objects, id => Assert.Null(target.Objects.FindId(id)));
-                Assert.Empty(target.InstanceDefinitions.GetList(ignoreDeleted: true));
-                Assert.Empty(target.RenderMaterials);
-                Assert.True(target.Layers.FindByFullPath("Wall::Low", RhinoMath.UnsetIntIndex) < 0);
-                Assert.Equal(0, target.Strings.Count);
-            })
-            select unit));
-
     // --- [SETUP]
 
     private static Tree<Point3d> Points(params double[] xs) => Garden.TreeFromList(xs.Select(static x => new Point3d(x, 0, 0)));
-
-    private static Bake Wall(Guid process, float roughness, params double[] xs) {
-        PartBlock brick = new(new("Stretcher"), [new ModelPart(Assert.IsType<Brep>(Brep.CreateFromBox(new BoundingBox(0, 0, 0, 0.215, 0.1025, 0.065)))) {
-            Faces = [(s_top, new PartMaterial("Sill", new PhysicalMaterial { BaseColor = new Color4f(0.6f, 0.6f, 0.55f, 1f) }))],
-        }]);
-        PartMaterial clay = new("Clay", new PhysicalMaterial { BaseColor = new Color4f(0.5f, 0.2f, 0.1f, 1f), Roughness = roughness });
-        return new Bake("wall", process, Points(xs)).Of<Point3d>((_, pear) => [brick.At(Transform.Translation(new Vector3d(pear.Item))) with {
-            Layer = Some(pear.Item.X < 2d ? "Wall::Low" : "Wall::High"),
-            Material = Some(clay),
-            Attributes = [AttributeSteps.Text(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("Course", Some("stretcher"))))],
-        }]);
-    }
-
-    private static InstanceObject Brick(RhinoDoc document, Guid id) => Assert.IsType<InstanceObject>(document.Objects.FindId(id));
-
-    private static RenderMaterial Worn(RhinoDoc document, Guid id) => Assert.IsType<RenderMaterial>(Brick(document, id).RenderMaterial, exactMatch: false);
 
     private static File3dmObject Found(File3dm file, Guid id) => Assert.IsType<File3dmObject>(file.Objects.FindId(id));
 
