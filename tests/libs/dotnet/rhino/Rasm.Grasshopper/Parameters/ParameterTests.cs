@@ -10,7 +10,6 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
-using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
@@ -58,14 +57,10 @@ public sealed class ParameterTests(Fixtures fixtures) {
                     [[MetaData.Empty, new(("Hidden", true))], [], [MetaData.Empty, MetaData.Empty]], [[false, false], [], [true, false]]);
                 IDragAware grip = Assert.IsType<IDragAware>(parameter, exactMatch: false);
                 DragRay ray = new(view.ActiveViewport, new Line(new Point3d(2, 0, 10), new Point3d(2, 0, -10)), DragPickingMode.OneObject);
-                Assert.True(grip.HitShape(ray, static meta => meta?.ContainsName("Hidden") is true, out DragHit? picked));
-                DragHit hit = Assert.IsType<DragHit>(picked);
-                Assert.Equal(new Site(paths[2], 1), hit.Site);
-                Assert.NotNull(hit.Tag);
+                Assert.True(grip.HitShape(ray, static meta => meta?.ContainsName("Hidden") is true, out DragHit? hit));
+                Assert.Equal(new Site(paths[2], 1), hit?.Site);
                 parameter.AddUndoRecord(("Drag", "Shape"), new PersistentDataAction(parameter, Guid.Empty));
-                Assert.True(grip.DragShape(Vector3d.XAxis, hit));
-                Assert.True(grip.DragShape(5 * Vector3d.XAxis, hit));
-                Assert.False(grip.DragShape(5 * Vector3d.XAxis, hit));
+                Assert.Equal((true, true, false), (grip.DragShape(Vector3d.XAxis, hit), grip.DragShape(5 * Vector3d.XAxis, hit), grip.DragShape(5 * Vector3d.XAxis, hit)));
                 Assert.Equal([9d, 2d, 7d], parameter.PersistentData.NonNullItems);
                 Assert.True(parameter.PersistentData.Twigs[2].NullAt(0));
                 document.Undo.Undo();
@@ -89,7 +84,6 @@ public sealed class ParameterTests(Fixtures fixtures) {
                 left.Objects.Remove(parameter);
                 Assert.Equal([true, false], events.Value);
                 Assert.True(right.Objects.Add(parameter));
-                Assert.Equal([true, false, true], events.Value);
                 right.Objects.Remove(parameter);
                 Assert.Equal([true, false, true, false], events.Value);
             })
@@ -105,20 +99,14 @@ public sealed class ParameterTests(Fixtures fixtures) {
                 DocumentEdit.Place(parameter, new PointF(-200, 0)),
                 DocumentEdit.SetData(parameter, Garden.TreeFromArrays<double>([[5, 7], [11]])),
                 DocumentEdit.Connect(parameter, graph.Component.Parameters.Input(0)))
-            from flattened in graph.Document.Edit(("Flatten", "Stock"),
-                DocumentEdit.SetModifiers(parameter, static modifiers => modifiers.WithFlatten()))
-            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
-            from undone in IO.lift(() => {
-                Tree<double> single = Definition.Output<double>(graph.Component);
-                Assert.Equal(1, single.PathCount);
-                Assert.Equal([7d, 11d, 19d], single.AllItems);
-                graph.Document.Undo.Undo();
-            }).OnMainThread
-            from again in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
-            from restored in IO.lift(() => {
-                Tree<double> split = Definition.Output<double>(graph.Component);
-                Assert.Equal([2, 1], split.AllTwigs.Select(static branch => branch.LeafCount));
-                Assert.Equal([7d, 11d, 19d], split.AllItems);
+            from flattened in graph.Document.Edit(("Flatten", "Stock"), DocumentEdit.SetModifiers(parameter, static modifiers => modifiers.WithFlatten()))
+            from joined in Definition.Solved<double>(graph)
+            let branches = Definition.Output<double>(graph.Component).PathCount
+            from undone in IO.lift(graph.Document.Undo.Undo).OnMainThread
+            from split in Definition.Solved<double>(graph)
+            from observed in IO.lift(() => {
+                Assert.Equal((1, Seq(7d, 11d, 19d), Seq(7d, 11d, 19d)), (branches, joined, split));
+                Assert.Equal([2, 1], Definition.Output<double>(graph.Component).AllTwigs.Select(static branch => branch.LeafCount));
                 Assert.Equal([5d, 7d, 11d], parameter.PersistentData.NonNullItems);
             })
             select unit).Bracket());

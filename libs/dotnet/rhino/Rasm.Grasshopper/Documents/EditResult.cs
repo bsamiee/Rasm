@@ -33,10 +33,12 @@ internal static class EditTransaction {
         (Effects.ExpireDisplay, Effects.ExpireDisplay | Effects.InvalidateDisplay, static target => target.OnDisplayChanged(), static document => document.Display.UpdateDisplay()),
     ];
 
-    internal static IO<EditResult> Performed(Document document, VerbNoun name, Seq<DocumentEdit> edits, EnvIO environment) {
+    internal static IO<EditResult> Performed(Document document, VerbNoun name, Seq<DocumentEdit> edits, EnvIO environment, bool apart = false) {
         Fin<EditResult> Recorded(ActionList actions, Seq<HashMap<Guid, Guid>> merges)
             => from active in environment.Token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit
-               from record in Try.lift(() => Optional(actions.ToRecord(name))).Run()
+               from record in Try.lift(() => Optional(actions.ToRecord(name)).Map(entry => apart && document.Undo.FirstUndo is { } last && entry.Extends(last.Record)
+                   ? new Record(name, [.. actions.Actions.Select(static action => action is ObjectAction target ? new GestureAction(target, Guid.NewGuid()) : action)])
+                   : entry)).Run()
                from published in record.Match(
                    Some: entry => Published(document, entry, actions),
                    None: static () => new EditResult([], None))

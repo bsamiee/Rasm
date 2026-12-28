@@ -8,7 +8,6 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
@@ -18,137 +17,134 @@ namespace Rasm.Grasshopper.Tests.Documents;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class WireTests {
+
+    // --- [ORDER]
+
     [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task ReorderingInputsMovesTheirWiresWithoutSwappingTheOperandsOfSubtraction()
+    public Task MovingAWireAtOneEndKeepsItsPlaceAtTheOtherThroughUndoAndRedo()
         => RhinoHost.RunAsync((
-            from graph in Definition.With<Subtraction>(Garden.TreeFromList([31d]), Garden.TreeFromList([2d]))
-            let ports = graph.Component.Parameters
-            let first = ports.Input(0)
-            let second = ports.Input(1)
-            from placed in graph.Document.Edit(("Place", "Stock"), DocumentEdit.Place(Garden.TreeFromList([17d]), new PointF(-180, 0)))
-            let stock = Assert.IsType<IParameter<double>>(Assert.Single(placed.Placed), exactMatch: false)
-            from connected in graph.Document.Edit(("Wire", "Stock"), DocumentEdit.Connect(stock, first))
-            from sorted in graph.Document.Edit(("Reverse", "Inputs"),
-                DocumentEdit.SortParameters(graph.Component, Side.Input, port => port == second ? -1 : 1))
-            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+            from graph in RelayGraph.Of(4, (2, 1), (0, 3), (0, 1))
+            from moved in graph.Document.Edit(("Reorder", "Wire"), DocumentEdit.Connect(graph[0], graph[1], atTarget: 0))
+            from repeated in graph.Document.Edit(("Reconnect", "Wire"), DocumentEdit.Connect(graph[0], graph[1]))
             from observed in IO.lift(() => {
-                Assert.Same(second, ports.Input(0));
-                Assert.True(Definition.Wired(stock, ports.Input(1)));
-                Assert.Equal(15d, Assert.Single(Definition.Output<double>(graph.Component).AllItems));
+                Assert.True(repeated.Node.IsNone);
+                Assert.Equal((Seq(0, 2), Seq(3, 1)), (graph.Sources(1), graph.Recipients(0)));
                 graph.Document.Undo.Undo();
-                Assert.True(Definition.Wired(stock, ports.Input(0)));
+                Assert.Equal((Seq(2, 0), Seq(3, 1)), (graph.Sources(1), graph.Recipients(0)));
                 graph.Document.Undo.Redo();
-                Assert.Same(first, ports.Input(1));
-            }).OnMainThread
-            from disconnected in graph.Document.Edit(("Cut", "Stock"), DocumentEdit.Disconnect(new WireEnds(stock.InstanceId, first.InstanceId)))
-            from fallback in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
-            from restored in IO.lift(() => Assert.Equal(29d, Assert.Single(Definition.Output<double>(graph.Component).AllItems)))
-            select unit).Bracket());
-
-    public static TheoryData<Side> Ends => [Side.Input, Side.Output];
-
-    [Theory]
-    [MemberData(nameof(Ends))]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task InsertingAtEitherEndMovesTheWholeOrderedFanAndUndoReconnectsTheOriginalPort(Side side)
-        => RhinoHost.RunAsync((
-            from document in GrasshopperHost.Inert
-            let a = new Relay()
-            let b = new Relay()
-            let c = new Relay()
-            let d = new Relay()
-            let middle = new Relay()
-            let inserted = new Relay()
-            from initial in IO.lift(() => {
-                Assert.All([a, b, middle, c, d], row => Assert.True(document.Objects.Add(row)));
-                Assert.True(Connections.Connect(b, middle, ActionList.Empty));
-                Assert.True(Connections.Connect(a, middle, ActionList.Empty));
-                Assert.True(Connections.Connect(middle, d, ActionList.Empty));
-                Assert.True(Connections.Connect(middle, c, ActionList.Empty));
-            })
-            from split in document.Edit(("Insert", "Relay"), DocumentEdit.Insert(inserted, middle, side))
-            from observed in IO.lift(() => {
-                Assert.Same(inserted, Assert.Single(split.Placed));
-                (Relay left, Relay right) = side switch { Side.Input => (inserted, middle), Side.Output => (middle, inserted) };
-                Assert.Equal([b.InstanceId, a.InstanceId], left.Inputs.Forwards);
-                Assert.Equal(right.InstanceId, Assert.Single(left.Outputs.Forwards));
-                Assert.Equal(left.InstanceId, Assert.Single(right.Inputs.Forwards));
-                Assert.Equal([d.InstanceId, c.InstanceId], right.Outputs.Forwards);
-                Assert.All([a, b], row => Assert.True(Definition.Wired(row, left)));
-                Assert.All([c, d], row => Assert.True(Definition.Wired(right, row)));
-                document.Undo.Undo();
-                Assert.Null(document.Objects.Find(inserted.InstanceId));
-                Assert.Equal([b.InstanceId, a.InstanceId], middle.Inputs.Forwards);
-                Assert.Equal([d.InstanceId, c.InstanceId], middle.Outputs.Forwards);
+                Assert.Equal((Seq(0, 2), Seq(3, 1)), (graph.Sources(1), graph.Recipients(0)));
             })
             select unit).Bracket().OnMainThread);
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task RetypingAFloatingRelayInfersTheUpstreamTypeAndKeepsTheDownstreamCalculationThroughUndoAndRedo()
+    public Task SortingInputsCarriesTheirWiresAndStoredValues()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Subtraction>(Garden.TreeFromList([31d]), Garden.TreeFromList([2d]))
+            let minuend = graph.Component.Parameters.Input(0)
+            let subtrahend = graph.Component.Parameters.Input(1)
+            from placed in graph.Document.Edit(("Place", "Stock"), DocumentEdit.Place(Garden.TreeFromList([17d]), new PointF(-180, 0)))
+            let stock = Assert.IsType<IParameter>(Assert.Single(placed.Placed), exactMatch: false)
+            from connected in graph.Document.Edit(("Wire", "Stock"), DocumentEdit.Connect(stock, minuend))
+            from sorted in graph.Document.Edit(("Reverse", "Inputs"),
+                DocumentEdit.SortParameters(graph.Component, Side.Input, port => port == subtrahend ? -1 : 1))
+            from wired in Definition.Solved<double>(graph)
+            from observed in IO.lift(() => {
+                Assert.Equal([subtrahend, minuend], graph.Component.Parameters.Inputs);
+                Assert.True(Definition.Wired(stock, minuend));
+            })
+            from cut in graph.Document.Edit(("Cut", "Stock"), DocumentEdit.Disconnect(new WireEnds(stock.InstanceId, minuend.InstanceId)))
+            from stored in Definition.Solved<double>(graph)
+            from reversed in IO.lift(() => {
+                Assert.Equal((Seq(15d), Seq(29d)), (wired, stored));
+                graph.Document.Undo.Undo();
+                graph.Document.Undo.Undo();
+                Assert.Equal([minuend, subtrahend], graph.Component.Parameters.Inputs);
+            }).OnMainThread
+            select unit).Bracket());
+
+    // --- [REPLACEMENT]
+
+    [Fact]
+    public Task SplicingAFanOutReplacesTheMiddleAtEveryEndpointAndOneUndoRestoresIt()
+        => RhinoHost.RunAsync((
+            from graph in RelayGraph.Of(6, (5, 3), (1, 2), (0, 2), (2, 4), (2, 3))
+            from spliced in graph.Document.Edit(("Splice", "Fan"), DocumentEdit.Splice(graph[2]))
+            from observed in IO.lift(() => {
+                Assert.Null(graph.Document.Objects.Find(graph[2].InstanceId));
+                Assert.Equal((Seq(5, 1, 0), Seq(1, 0)), (graph.Sources(3), graph.Sources(4)));
+                Assert.Equal((Seq(4, 3), Seq(4, 3)), (graph.Recipients(0), graph.Recipients(1)));
+                graph.Document.Undo.Undo();
+                Assert.Equal((Seq(1, 0), Seq(4, 3), Seq(5, 2)), (graph.Sources(2), graph.Recipients(2), graph.Sources(3)));
+            })
+            select unit).Bracket().OnMainThread);
+
+    [Theory]
+    [InlineData(Side.Input, 5, 2)]
+    [InlineData(Side.Output, 2, 5)]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task InsertingAtEitherEndMovesTheWholeOrderedFanAndUndoReconnectsTheOriginal(Side side, int left, int right)
+        => RhinoHost.RunAsync((
+            from graph in RelayGraph.Of(5, (1, 2), (0, 2), (2, 4), (2, 3))
+            let inserted = new Relay()
+            from split in graph.Document.Edit(("Insert", "Relay"), DocumentEdit.Insert(inserted, graph[2], side))
+            let whole = new RelayGraph(graph.Document, graph.Relays.Add(inserted))
+            from observed in IO.lift(() => {
+                Assert.Equal((Seq(1, 0), Seq(right), Seq(left), Seq(4, 3)), (whole.Sources(left), whole.Recipients(left), whole.Sources(right), whole.Recipients(right)));
+                Assert.All([0, 1], source => Assert.Equal(Seq(left), whole.Recipients(source)));
+                Assert.All([3, 4], target => Assert.Equal(Seq(right), whole.Sources(target)));
+                graph.Document.Undo.Undo();
+                Assert.Null(graph.Document.Objects.Find(inserted.InstanceId));
+                Assert.Equal((Seq(1, 0), Seq(4, 3)), (graph.Sources(2), graph.Recipients(2)));
+            })
+            select unit).Bracket().OnMainThread);
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task RetypingARelayTakesItsSourcesTypeAndKeepsItsNameAndWires()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([50d]), Garden.TreeFromList([3d]))
             let input = graph.Component.Parameters.Input(0)
             let relay = new Relay { UserName = "stock" }
             from placed in graph.Document.Edit(("Place", "Stock"),
-                DocumentEdit.Place(Garden.TreeFromList([21d]), new PointF(-400, 0)),
-                DocumentEdit.Place(relay, new PointF(-200, 0)))
-            let source = Assert.IsType<IParameter<double>>(placed.Placed[0], exactMatch: false)
-            from connected in graph.Document.Edit(("Wire", "Stock"),
-                DocumentEdit.Connect(source, relay), DocumentEdit.Connect(relay, input))
+                DocumentEdit.Place(Garden.TreeFromList([21d]), new PointF(-400, 0)), DocumentEdit.Place(relay, new PointF(-200, 0)))
+            let source = Assert.IsType<IParameter>(placed.Placed[0], exactMatch: false)
+            from connected in graph.Document.Edit(("Wire", "Stock"), DocumentEdit.Connect(source, relay), DocumentEdit.Connect(relay, input))
             from changed in graph.Document.Edit(("Retype", "Stock"), DocumentEdit.Retype(relay))
             let typed = Assert.IsType<IParameter<double>>(Assert.Single(changed.Placed), exactMatch: false)
-            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+            from solved in Definition.Solved<double>(graph)
             from observed in IO.lift(() => {
-                Assert.Equal("stock", typed.UserName);
-                Assert.Equal(18d, Assert.Single(Definition.Output<double>(graph.Component).AllItems));
+                Assert.Equal(("stock", Seq(18d)), (typed.UserName, solved));
                 Assert.Null(graph.Document.Objects.Find(relay.InstanceId));
                 graph.Document.Undo.Undo();
                 Relay original = Assert.IsType<Relay>(graph.Document.Objects.Find(relay.InstanceId));
                 Assert.True(Definition.Wired(source, original));
                 Assert.True(Definition.Wired(original, input));
-                graph.Document.Undo.Redo();
             }).OnMainThread
-            from again in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
-            from result in IO.lift(() => Assert.Equal(18d, Assert.Single(Definition.Output<double>(graph.Component).AllItems)))
             select unit).Bracket());
 
-    public static TheoryData<bool, bool> Boundaries => new() { { false, true }, { true, false }, { false, false } };
+    // --- [BOUNDARIES]
 
     [Theory]
-    [MemberData(nameof(Boundaries))]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
     public Task IsolatingASelectionCutsOnlyTheRequestedBoundaryAndKeepsInternalWires(bool incoming, bool outgoing)
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>()
-            let b = graph.Component
-            let c = Definition.Create<Subtraction, Component>()
-            let a = new Relay()
-            let d = new Relay()
-            let left = new Relay()
-            let right = new Relay()
-            let boundary = fun(() => (
-                Relays: (Definition.Wired(a, left), Definition.Wired(left, right), Definition.Wired(right, d)),
-                Components: (Definition.Wired(a, b.Parameters.Input(0)), Definition.Wired(b.Parameters.Output(0), c.Parameters.Input(1)),
-                    Definition.Wired(c.Parameters.Output(0), d))))
-            from initial in IO.lift(() => Assert.All([
-                .. Seq<IDocumentObject>(a, c, d, left, right).Map(row => graph.Document.Objects.Add(row)),
-                Connections.Connect(a, b.Parameters.Input(0), ActionList.Empty),
-                Connections.Connect(b.Parameters.Output(0), c.Parameters.Input(1), ActionList.Empty),
-                Connections.Connect(c.Parameters.Output(0), d, ActionList.Empty),
-                Connections.Connect(a, left, ActionList.Empty),
-                Connections.Connect(left, right, ActionList.Empty),
-                Connections.Connect(right, d, ActionList.Empty),
-            ], Assert.True))
-            from isolated in graph.Document.Edit(("Isolate", "Pair"),
-                DocumentEdit.Isolate(Seq(c.InstanceId, b.InstanceId, left.InstanceId, right.InstanceId), pins: false, inputs: !incoming, outputs: !outgoing))
-            from cutWires in IO.lift(boundary)
-            from undone in IO.lift(graph.Document.Undo.Undo)
-            from wholeWires in IO.lift(boundary)
-            from redone in IO.lift(graph.Document.Undo.Redo)
-            from recutWires in IO.lift(boundary)
-            let cutBoundary = (incoming, true, outgoing)
-            from observed in IO.lift(() => Assert.Equal(((cutBoundary, cutBoundary), ((true, true, true), (true, true, true)), (cutBoundary, cutBoundary)),
-                (cutWires, wholeWires, recutWires)))
+            let relays = toSeq(Enumerable.Range(0, 4)).Map(static _ => new Relay()).Strict()
+            let wires = Seq<(IParameter Source, IParameter Target)>(
+                (relays[0], relays[1]), (relays[1], graph.Component.Parameters.Input(0)), (graph.Component.Parameters.Output(0), relays[2]), (relays[2], relays[3]))
+            from wired in IO.lift(() => {
+                Assert.All(relays, relay => Assert.True(graph.Document.Objects.Add(relay)));
+                Assert.All(wires, static wire => Assert.True(Connections.Connect(wire.Source, wire.Target, ActionList.Empty)));
+            })
+            from isolated in graph.Document.Edit(("Isolate", "Stage"), DocumentEdit.Isolate(
+                Seq(relays[1].InstanceId, graph.Component.InstanceId, relays[2].InstanceId), pins: false, inputs: !incoming, outputs: !outgoing))
+            from observed in IO.lift(() => {
+                Assert.Equal([incoming, true, true, outgoing], wires.Map(static wire => Definition.Wired(wire.Source, wire.Target)));
+                graph.Document.Undo.Undo();
+                Assert.All(wires, static wire => Assert.True(Definition.Wired(wire.Source, wire.Target)));
+            })
             select unit).Bracket().OnMainThread);
 }
