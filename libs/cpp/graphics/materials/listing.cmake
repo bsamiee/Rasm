@@ -7,7 +7,7 @@ file(
     CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/*.h"
     "${CMAKE_CURRENT_LIST_DIR}/../imaging/relief/*.h"
-    "${CMAKE_CURRENT_LIST_DIR}/../pacing/*.h"
+    "${CMAKE_CURRENT_LIST_DIR}/../scheduling/pace.h"
     "${CMAKE_CURRENT_LIST_DIR}/../shading/*.h"
 )
 

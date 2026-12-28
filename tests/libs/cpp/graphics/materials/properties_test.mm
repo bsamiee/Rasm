@@ -30,7 +30,7 @@
 #include <vector>
 
 #include "graphics/materials/interface_digest.h"
-#include "graphics/pacing/pace.h"
+#include "graphics/scheduling/pace.h"
 #include "materials/bakery.hpp"
 #include "metal/compute_harness.hpp"
 

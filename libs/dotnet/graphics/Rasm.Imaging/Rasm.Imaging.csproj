@@ -59,7 +59,7 @@
     <ItemGroup Label="Material Listing">
         <_MaterialShader Include="$(NativeIncludeRoot)graphics/materials/**/*.metal" />
         <_MaterialHeader Include="$(NativeIncludeRoot)graphics/materials/**/*.h" />
-        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeIncludeRoot)graphics/pacing/pace.h;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/imaging/relief/*.h;$(NativeIncludeRoot)graphics/materials/listing.*;Materials/presets.jq;$(NativeIncludeRoot)graphics/materials/*.jq;$(NativeIncludeRoot)graphics/materials/**/*.json" />
+        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeIncludeRoot)graphics/scheduling/pace.h;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/imaging/relief/*.h;$(NativeIncludeRoot)graphics/materials/listing.*;Materials/presets.jq;$(NativeIncludeRoot)graphics/materials/*.jq;$(NativeIncludeRoot)graphics/materials/**/*.json" />
         <EmbeddedResource Include="$(IntermediateOutputPath)materials.json" LogicalName="materials.json" WithCulture="false" />
         <EmbeddedResource Include="$(NativeIncludeRoot)graphics/effects/environment/clouds.json" LogicalName="clouds.json" WithCulture="false" />
         <EmbeddedResource Include="$(RepositoryRoot)libs/python/blender/imaging/textures/materials/profiles.json" LogicalName="profiles.json" WithCulture="false" />

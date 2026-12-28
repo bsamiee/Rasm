@@ -22,7 +22,7 @@ target_sources(
     INTERFACE FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${listing_documents}
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES ${private_headers}
 )
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-imaging-shaders rasm-pacing rasm-shading rasm-vector-shaders PRIVATE rasm-reconstruction rasm-scheduling)
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-imaging-shaders rasm-scheduling-pace rasm-shading rasm-vector-shaders PRIVATE rasm-reconstruction rasm-scheduling)
 target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-exported_symbol,_material_*")
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
 

@@ -2,7 +2,7 @@
 
 #include <stddef.h>
 
-#include "graphics/pacing/pace.h"
+#include "graphics/scheduling/pace.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"

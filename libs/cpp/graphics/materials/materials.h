@@ -8,7 +8,7 @@
 #include "graphics/imaging/relief/regions.h"
 #include "graphics/imaging/relief/transport.h"
 #include "graphics/imaging/relief/weathering.h"
-#include "graphics/pacing/pace.h"
+#include "graphics/scheduling/pace.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"

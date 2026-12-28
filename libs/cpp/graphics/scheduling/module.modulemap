@@ -1,5 +1,5 @@
 module SchedulingLayout {
     use ShadingLayout
-    umbrella "."
+    header "pace.h"
     export *
 }

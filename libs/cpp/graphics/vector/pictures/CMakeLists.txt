@@ -9,7 +9,7 @@ include(GNUInstallDirs)
 
 add_library(${PROJECT_NAME} SHARED picture.mm)
 target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS BASE_DIRS ../../.. FILES picture.h)
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-pacing rasm-vector-shaders PRIVATE rasm-scheduling)
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-pace rasm-vector-shaders PRIVATE rasm-scheduling)
 target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-exported_symbol,_vector_*")
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 
