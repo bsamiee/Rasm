@@ -7,6 +7,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Masonry;
 using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets;
@@ -47,7 +48,7 @@ internal static class ArchParts {
 
     private static PropertyHandle<ArchState, T> RingPart<T>(Property<ArchState, T> value, Func<Bound<T>, Arch, RingSection, WidgetState<ArchState>, Seq<Handle>> placed) where T : notnull
         => Part(value, (bound, arch, state) => (from bay in arch.Standard
-                                                from section in bay.Section.Filter(static section => section.JointsFit)
+                                                from section in bay.Section
                                                 select placed(bound, bay, section, state)).IfNone([]))
             with { Offered = static state => state.Arch.Ring.IsSome };
 
@@ -306,7 +307,7 @@ internal static class ArchParts {
 
     private static Readout Edges(RingSection section, Arch arch, int bed) {
         int stone = bed <= section.Ring.Count / 2 ? bed - 1 : bed;
-        (double inside, double outside) = section.EdgeLengths(stone);
+        (double inside, double outside) = section.Stones[stone].Lengths;
         return Readout.Of($"Inside {Readout.Length(inside * arch.Length)}   Outside {Readout.Length(outside * arch.Length)}");
     }
 
@@ -336,12 +337,11 @@ internal static class ArchParts {
     }
 
     private static readonly PropertyHandle<ArchState> s_stones = RingPart(ArchParameters.Thrust, static (_, arch, section, state) => {
-        Seq<(Seq<System.Numerics.Complex> Inner, Seq<System.Numerics.Complex> Outer)> outlines = section.StoneOutlines;
         Bound<int> count = state.Of(ArchParameters.StoneCount);
         Seq<(int Index, Handle Handle)> joints = Joints(count, state.Of(ArchParameters.Joint), arch, section, HoveredBed(state));
         Seq<Handle> sides = section.Ring.Keystone ? KeySides(state.Of(ArchParameters.KeyWidth), count, arch, section) : [];
         HashMap<int, WidgetPart> beds = toHashMap(joints.Map(static row => (row.Index, row.Handle.Grip)));
-        Seq<Handle> faces = outlines.Map((outline, stone) => {
+        Seq<Handle> faces = section.Stones.Map((cut, stone) => {
             (Option<WidgetPart> left, Option<WidgetPart> right) = (beds.Find(stone), beds.Find(stone + 1));
             Option<(WidgetPart NegativeY, WidgetPart PositiveY)> transverse =
                 section.Middle == Some(stone) && sides is [var keyLeft, var keyRight]
@@ -349,13 +349,13 @@ internal static class ArchParts {
                     : from towardLeft in left | right
                       from towardRight in right | left
                       select (towardLeft, towardRight);
-            return Stone(state, arch, section, stone, count, outline, transverse);
+            return Stone(state, arch, section, stone, count, cut, transverse);
         }).Strict();
         return Handles.Together(joints.Map(static row => row.Handle), GuideDrawing.Beds(arch, section).Styled(s_lit)) + sides + faces;
     });
 
     private static Handle Stone(WidgetState<ArchState> state, Arch arch, RingSection section, int stone, Bound<int> count,
-        (Seq<System.Numerics.Complex> Inner, Seq<System.Numerics.Complex> Outer) outline,
+        MasonryUnit cut,
         Option<(WidgetPart NegativeY, WidgetPart PositiveY)> transverse) {
         (Plane plane, double scale) = ArchGuides.StoneGuide(arch, section, stone);
         bool middle = section.Middle == Some(stone);
@@ -363,7 +363,7 @@ internal static class ArchParts {
         Bound<double> pull = state.Of(middle ? ArchParameters.KeyProjection : foot ? ArchParameters.Foot : ArchParameters.Ring);
         double pace = middle || foot ? 1d : scale;
         Point3d origin = plane.Origin - plane.XAxis * (pull.Value.IfNone(0d) * pace);
-        (Seq<System.Numerics.Complex> inner, Seq<System.Numerics.Complex> outer) = outline;
+        (Seq<System.Numerics.Complex> inner, Seq<System.Numerics.Complex> outer) = cut.Outlines(ArchStone.Drawn);
         Transform local = Transform.PlaneToPlane(plane, Plane.WorldXY);
         ScalarPoint Local(System.Numerics.Complex point) => local * arch.At(point);
         Primitive.Path face = new((inner + outer.Rev()).Map(Local).Strict()) { Closed = true };
@@ -416,7 +416,7 @@ internal static class ArchParts {
         };
 
         Readout Measured() {
-            (double inside, double outside) = section.EdgeLengths(stone);
+            (double inside, double outside) = cut.Lengths;
             Readout measured = Readout.Of($"Inside {Readout.Length(inside * arch.Length)}   Outside {Readout.Length(outside * arch.Length)}\n");
             return state.Value.Thrust ? measured : measured + ThrustSolutions.Known(arch).Map(result => result.Match(
                 Succ: solution => (Readout)(ThrustReadout.Status(solution, arch) + "\n"),

@@ -129,7 +129,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
             Some: key => key is Key.Path { Segments: [.., Key.Position { Index: var end }] } ? end is 0 : NearStart(),
             None: NearStart);
         bool NearStart() => cursor.DistanceTo(Client(subject.Span.Start)) < cursor.DistanceTo(Client(subject.Span.End));
-        Option<RingSection> masonry = subject.Section.Filter(static section => section.JointsFit);
+        Option<RingSection> masonry = subject.Section;
         bool sectioned = widget.Active(ArchParameters.Ring) || widget.Active(ArchParameters.Foot);
         bool stone = (widget.Inspecting || widget.Held || ArchParts.HoveredStone(widget.Hovered).IsNone)
             && Seq<Property<ArchState>>(ArchParameters.KeyProjection, ArchParameters.KeyWidth, ArchParameters.StoneCount, ArchParameters.Joint, ArchParameters.Ring, ArchParameters.Foot)
@@ -264,7 +264,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
                 new CalloutMark.Path(outline.Map(project), GuideDrawing.Faded(GuideDrawing.Ink, 0.6d), 0.8d) { Dash = DashPattern.Of(3d, 3d) });
             Seq<CalloutMark> faces = bays.Bind(bay => {
                 Point2d Front(Complex point) => At(bay.At(point));
-                Option<UnitAddress> lit = from at in selected.Filter(_ => bay == subject) from section in bay.Section select section.AddressOf(at);
+                Option<UnitAddress> lit = from at in selected.Filter(_ => bay == subject) from section in bay.Section from stone in section.Stones.At(at) select stone.Address;
                 return ArchStone.Shown(bay).Map(CalloutMark (stone) => lit == Some(stone.Unit.Address)
                         ? new CalloutMark.Path(stone.Face.Map(Front), GuideDrawing.Active, 1.5d) { Fill = GuideDrawing.Faded(GuideDrawing.Active, 0.18d) }
                         : new CalloutMark.Path(stone.Face.Map(Front), GuideDrawing.Ink, 0.9d) { Fill = GuideDrawing.Faded(GuideDrawing.Ink, 0.07d) })
@@ -313,8 +313,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         bool joint = section.Ring.Count > 1 && ArchParts.Field(widget).Match(key => key.Within(widget.Of(ArchParameters.Joint).Key),
             () => widget.Active(ArchParameters.Joint));
         int stone = Selected(widget, arch, section, cursor, joint);
-        (Seq<Complex> inner, Seq<Complex> outer) = section.StoneOutlines[stone];
-        Complex tip = outer.MaxBy(static point => point.Imaginary);
+        (Seq<Complex> inner, Seq<Complex> outer) = section.Stones[stone].Outlines(ArchStone.Drawn);
         bool ring = widget.Inspecting && !widget.Held && ArchParts.HoveredStone(ArchParts.Target(widget)).IsSome;
         Point2d Projected(Complex point) => Client(arch.At(point));
         return (widget.Field.IsNone && widget.Active(ArchParameters.KeyProjection), joint,
@@ -329,14 +328,14 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
             };
 
         Option<CalloutPlacement> Key() {
-            Joint bed = new(section.Outer(1d), tip);
+            Joint bed = new(section.Outer(1d), section.Outer(1d, section.Raised(stone)));
             bool flush = Complex.Abs(bed.Span) <= ArchProfile.Tolerance;
             return Draw(bed, flush ? inner + outer.Rev() : [bed.Intrados, bed.Extrados], "Keystone projection",
-                (face, radius) => Keyed(widget.Units, arch, section, stone, face, bed.Intrados, tip, radius), whole: flush);
+                (face, radius) => Keyed(widget.Units, arch, section, stone, face, bed, radius), whole: flush);
         }
 
         Option<CalloutPlacement> JointWidth() {
-            Joint previous = section.StoneEnds(stone - 1).End;
+            Joint previous = section.Stones[stone - 1].Beds[1];
             return Draw(new Joint(previous.Intrados, inner[0]), [previous.Intrados, inner[0], previous.Extrados, outer[0]], "Joint width",
                 (face, radius) => Opened(arch.Length, section, stone, face, previous.Intrados, inner[0], radius), closest: 36d);
         }
@@ -380,18 +379,18 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
 
     private static double NearestStation(RingSection section, Func<Complex, Point2d> project, Point2d cursor) {
         static Point3d Screen(Point2d at) => new(at.X, at.Y, 0d);
-        Polyline lip = [.. section.Sections.Map(joint => Screen(project(joint.Extrados)))];
+        Polyline lip = [.. section.Sections.Map(cut => Screen(project(cut.Joint.Extrados)))];
         double parameter = lip.ClosestParameter(Screen(cursor));
         int start = int.Clamp((int)parameter, 0, lip.Count - 1);
-        return double.Lerp(section.Stations[start], section.Stations[int.Min(start + 1, lip.Count - 1)], parameter - start);
+        return double.Lerp(section.Sections[start].At, section.Sections[int.Min(start + 1, lip.Count - 1)].At, parameter - start);
     }
 
-    private static Seq<CalloutMark> Keyed(DocumentUnits units, Arch arch, RingSection section, int k, Func<Complex, Point2d> face, Complex first, Complex tip, double radius) {
-        (double from, double to) = section.Stones[k];
-        Seq<Point2d> top = section.StoneOutlines[k].Outer.Map(face).Strict();
-        (Point2d a, Point2d b) = (face(first), face(tip));
-        double added = (tip.Imaginary - first.Imaginary) * arch.Length;
-        double height = (tip.Imaginary - arch.Shape.Profile.Rise) * arch.Length;
+    private static Seq<CalloutMark> Keyed(DocumentUnits units, Arch arch, RingSection section, int k, Func<Complex, Point2d> face, Joint crown, double radius) {
+        (double from, double to) = section.Spans[k];
+        Seq<Point2d> top = section.Stones[k].Outlines(ArchStone.Drawn).Extrados.Map(face).Strict();
+        (Point2d a, Point2d b) = (face(crown.Intrados), face(crown.Extrados));
+        double added = crown.Span.Imaginary * arch.Length;
+        double height = (crown.Extrados.Imaginary - arch.Shape.Profile.Rise) * arch.Length;
         Seq<Point2d> flush = section.Extrados(from, to).Map(face);
         Vector2d delta = b - a;
         Seq<CalloutMark> drawn = [
@@ -413,7 +412,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
     }
 
     private static Seq<CalloutMark> Opened(double length, RingSection section, int k, Func<Complex, Point2d> face, Complex first, Complex second, double radius) {
-        (Complex prior, Complex following) = (section.StoneEnds(k - 1).End.Extrados, section.StoneOutlines[k].Outer[0]);
+        (Complex prior, Complex following) = (section.Stones[k - 1].Beds[1].Extrados, section.Stones[k].Beds[0].Extrados);
         (Point2d previous, Point2d next, Point2d a, Point2d b) = (face(prior), face(following), face(first), face(second));
         (double inside, double outside) = (Complex.Abs(first - second), Complex.Abs(prior - following));
         Point2d middle = previous + (next - previous) / 2d;
@@ -448,10 +447,10 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
 
     private static Seq<CalloutMark> Blocked(WidgetState<ArchState> widget, Arch arch, RingSection section, int k, Func<Complex, Point2d> face, Option<bool> ring) {
         double middle = (section.Beds[k] + section.Beds[k + 1]) / 2d;
-        (Seq<Complex> inner, Seq<Complex> outer) = section.StoneOutlines[k];
+        (Seq<Complex> inner, Seq<Complex> outer) = section.Stones[k].Outlines(ArchStone.Drawn);
         (Seq<Point2d> within, Seq<Point2d> without) = (inner.Map(face).Strict(), outer.Map(face).Strict());
         Complex tip = outer.MaxBy(static point => point.Imaginary);
-        (double inside, double outside) = section.EdgeLengths(k);
+        (double inside, double outside) = section.Stones[k].Lengths;
         return [
             new CalloutMark.Path(within + without.Rev(), GuideDrawing.Active, 0d) { Closed = true, Fill = GuideDrawing.Faded(GuideDrawing.Active, 0.09d) },
             new CalloutMark.Path([within[0], without[0]], GuideDrawing.Active, 1.55d),
@@ -514,7 +513,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         Point3d anchor = bay.At(joint.Middle);
         return CalloutProjection.Fit(bay.Facing, anchor, [bay.At(joint.Intrados), bay.At(joint.Extrados)], 0.47d * Radius).Bind(fit => {
             Point2d Face(Complex point) => fit.Project(bay.At(point));
-            Seq<CalloutMark> context = Seq(index - 1, index).Choose(stone => stone >= 0 && stone < section.Ring.Count ? Some(section.Faces[stone]) : None)
+            Seq<CalloutMark> context = Seq(index - 1, index).Choose(stone => stone >= 0 && stone < section.Ring.Count ? Some(section.Stones[stone].Face.Flattened(ArchStone.Drawn)[0]) : None)
                 .Map<CalloutMark>(face => new CalloutMark.Path(face.Map(Face), GuideDrawing.Faded(GuideDrawing.Ink, 0.67d), 0.9d) { Closed = true, Fill = GuideDrawing.Faded(GuideDrawing.Ink, 0.08d) });
             string name = ThrustReadout.Name(selected, CultureInfo.CurrentCulture) + (selected.Result.Faces.IsEmpty ? "" : " · Governing face");
             Readout title = State.Bays > 1 ? string.Create(CultureInfo.CurrentCulture, $"Bay {bayIndex + 1} · {name}") : name;

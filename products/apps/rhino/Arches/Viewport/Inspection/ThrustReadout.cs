@@ -75,10 +75,7 @@ internal static class ThrustReadout {
         string scope = $"{(standing.Mortared ? "Weightless mortar" : "Dry beds")} · Fixed bearings";
         string limitations = ThrustSolutions.HasOutOfPlaneGravity(bay) ? "Sliding and out-of-plane stability unchecked" : "Sliding unchecked";
         string loading = standing.Wall.Match(
-            Some: static fill => fill switch {
-                WallLoad.Uniform => "Uniform wall fill",
-                WallLoad.Profile => "Sampled wall fill",
-            },
+            Some: static fill => fill.Stations.Count is 1 ? "Uniform wall fill" : "Sampled wall fill",
             None: static () => "Ring self-weight");
         string status = Status(standing, bay);
         string force = Push(standing, format, bay);

@@ -22,7 +22,7 @@ public sealed class ArchProfileTests {
     public void EveryTypeRunsFromFootToFootThroughItsRiseAtBothLimitsAndWhereItsCentersRunOff(string type) {
         ArchType kind = ArchType.Get(type);
         Seq<double> rises = kind.Rises.Match(
-            Some: range => Seq(range.Low.Rise, double.Min(range.High.Rise, 20d)) + s_nearlySingular.Filter(row => row.Kind == kind).Map(static row => row.Rise),
+            Some: range => Seq(range.Low, double.Min(range.High, 20d)) + s_nearlySingular.Filter(row => row.Kind == kind).Map(static row => row.Rise),
             None: () => Seq(kind.Start));
         Assert.All(rises, rise => {
             ArchShape shape = ArchShape.First(kind).Taking(kind, rise);
@@ -42,11 +42,13 @@ public sealed class ArchProfileTests {
     [Fact]
     public void AShapeItsTypeCannotTakeIsRefusedByTheReasonOfThatLimit() {
         Expect.FailedReason(ArchShape.Of(ArchType.Segmental, 0.51), MasonryReason.HalfCirclePassed);
+        Expect.FailedReason(ArchShape.Of(ArchType.Semicircular, 0.4), MasonryReason.HalfCircleMissed);
         Expect.FailedReason(ArchShape.Of(ArchType.Equilateral, 0.5), MasonryReason.RiseFixed);
         Expect.FailedReason(ArchShape.Of(ArchType.Catenary, double.NaN), MasonryReason.RiseMissing);
         Expect.FailedReason(ArchShape.Of(ArchType.Semicircular, 0.5, ArchCrown.Pointed), MasonryReason.CrownFixed);
         Expect.FailedReason(ArchShape.Of(ArchType.Semicircular, 0.5, lobes: 3), MasonryReason.LobesFixed);
         Expect.FailedReason(ArchShape.Of(ArchType.Multifoil, 0.5, lobes: 1), MasonryReason.LobesFew);
+        Expect.FailedReason(ArchShape.Of("ogive of nowhere"), MasonryReason.NameUnknown);
     }
 
     [Fact]

@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Editing.Quantities;
-using Rasm.Geometry.Statics;
+using Rasm.Geometry;
 using Rasm.Masonry;
 using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Widgets;
@@ -149,7 +149,7 @@ internal static class ThrustSolutions {
 
     private static Fin<RingStability> Assess(Section key, CancellationToken token)
         => Fault.Unless(!key.UnsupportedWall, MasonryReason.WallGravityOutsideSection, (object?)null)
-            .Bind(_ => RingStability.Assess(new RingSection(key.Shape, key.Ring), key.Wall, key.Gravity, token));
+            .Bind(_ => RingSection.Of(key.Shape, key.Ring)).Bind(section => section.Assess(key.Wall, key.Gravity, token));
 
     // --- [DESCRIPTIONS]
 
@@ -157,7 +157,7 @@ internal static class ThrustSolutions {
         => arch.Ring.IsNone ? "Add stones to calculate thrust"
             : Complex.Abs(Gravity(arch)) <= ArchProfile.Tolerance ? MasonryReason.GravityOutsideSection.Message
             : UnsupportedWall(arch) ? MasonryReason.WallGravityOutsideSection.Message
-            : error.HasReason(StaticsReason.Unstable) ? "No compression-only line at the beds"
+            : error.HasReason(MasonryReason.Unstable) ? "No compression-only line at the beds"
             : "Joint forces unavailable";
 
     public static string Sentence(Arch arch, Option<RingStability> standing)
@@ -197,7 +197,7 @@ internal static class ThrustSolutions {
             }).Distinct()).Strict());
 
     private static Seq<Detent> Thinnest(Seq<Section> bays, CancellationToken token) {
-        Seq<(Option<double> Standing, Option<double> Central)> limits = bays.Map(bay => RingStability.LeastCrowns(bay.Shape, bay.Ring, bay.Wall, bay.Gravity, s_crowns, token)).Strict();
+        Seq<(Option<double> Standing, Option<double> Central)> limits = bays.Map(bay => RingSection.LeastCrowns(bay.Shape, bay.Ring, s_crowns, bay.Wall, bay.Gravity, token)).Strict();
         return (Shared(static bay => bay.Standing).Map(static crown => new Detent(crown, "Thinnest that stands")).ToSeq()
             + Shared(static bay => bay.Central).Map(static crown => new Detent(crown, "Middle third")).ToSeq()).Strict();
 

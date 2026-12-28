@@ -77,7 +77,7 @@ internal static class ArchGuides {
         => s_jointTracks.GetOrAdd((arch, section, scale.High.At, scale.Low.At), static key => JointGuides(key.Arch, key.Section, key.From, key.To));
 
     private static Seq<(int Index, Track Track, Line Bed)> JointGuides(Arch arch, RingSection section, double from, double least) {
-        double extra = section.Widths - section.Ring.Count;
+        double extra = section.Ring.Widths - section.Ring.Count;
         return section.Beds.Map(static (along, joint) => (Along: along, Joint: joint))
             .Filter(row => row.Joint > 0 && row.Joint < section.Ring.Count
                 && !(section.Ring.Keystone && section.Middle.Exists(stone => row.Joint == stone || row.Joint == stone + 1)))
@@ -94,9 +94,9 @@ internal static class ArchGuides {
         (double start, double end) = (station(from + others), station(to + others));
         double low = double.Min(start, end);
         double high = double.Max(start, end);
-        Seq<(double Value, Point3d At)> interior = section.Stations.Zip(section.Sections)
-            .Filter(row => row.First > low + ArchProfile.Tolerance && row.First < high - ArchProfile.Tolerance)
-            .Map(row => (widths(row.First) - others, arch.At(row.Second.Middle))).Strict();
+        Seq<(double Value, Point3d At)> interior = section.Sections
+            .Filter(row => row.At > low + ArchProfile.Tolerance && row.At < high - ArchProfile.Tolerance)
+            .Map(row => (widths(row.At) - others, arch.At(row.Joint.Middle))).Strict();
         return Track.Through([(At: from, Point: arch.At(section.Across(start).Middle)),
             .. start < end ? interior : interior.Rev(), (At: to, Point: arch.At(section.Across(end).Middle))]);
     }
@@ -105,7 +105,7 @@ internal static class ArchGuides {
         => new(arch.At(section.Inner(station)), arch.At(section.Outer(station)));
 
     public static (Rhino.Geometry.Plane Plane, double Scale) StoneGuide(Arch arch, RingSection section, int stone) {
-        (double from, double to) = section.Stones[stone];
+        (double from, double to) = section.Spans[stone];
         double station = (from + to) / 2d;
         (Complex at, Complex outward) = section.Bed(station);
         Point3d inside = arch.At(at);

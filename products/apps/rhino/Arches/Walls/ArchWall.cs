@@ -39,8 +39,8 @@ internal sealed record ArchWall(double Top, double Depth) {
         double datum = bay.Facing.Origin.Z;
         double depth = bay.Ring.Map(static ring => ring.Depth).IfNone(Depth);
         return Stations.IsEmpty
-            ? new WallLoad.Uniform(CrestElevation.Map(Height).IfNone(() => (Top - bay.Stilt) * -gravity.Imaginary / vertical), Depth / depth)
-            : new WallLoad.Profile(Stations.Map(station => (station.Across / span, Height(station.CrestElevation), station.Depth / depth)).Strict());
+            ? WallLoad.Uniform(CrestElevation.Map(Height).IfNone(() => (Top - bay.Stilt) * -gravity.Imaginary / vertical), Depth / depth)
+            : new WallLoad(Stations.Map(station => (station.Across / span, Height(station.CrestElevation), station.Depth / depth)).Strict());
 
         double Height(double elevation) => (elevation - datum) / vertical;
     }

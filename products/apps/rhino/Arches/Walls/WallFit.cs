@@ -2,7 +2,6 @@ using System.Numerics;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
-using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -104,7 +103,7 @@ internal static class WallFit {
         Interval depth = face.ZAxis * bay.Inward > 0d ? new Interval(bound.Min.Z, bound.Max.Z) : new Interval(-bound.Max.Z, -bound.Min.Z);
         return from frame in Fault.Unless(face.IsValid && bay.Length is > 0d and < double.PositiveInfinity && double.IsFinite(floor),
                    RhinoReason.Invalid, bay.Span)
-               from gaps in Fault.Unless(bay.Section.ForAll(static section => section.JointsFit), MasonryReason.JointsWide, bay.Ring)
+               from laid in bay.Ring.Traverse(_ => bay.Stonework).As()
                from contacts in bound.IsValid && bound.Min.Z <= tolerances.Absolute && bound.Max.Z >= -tolerances.Absolute
                    && bound.Max.Y > floor * bay.Length
                    ? Samples(wall, bay, bound, floor, depth, tolerances)

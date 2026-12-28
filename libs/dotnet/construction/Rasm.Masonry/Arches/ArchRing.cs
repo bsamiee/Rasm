@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using Rasm.Geometry.Curves;
@@ -6,7 +7,10 @@ namespace Rasm.Masonry.Arches;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ArchRing(double Crown, double Depth) {
+[Description("How the stones of an arch are cut and laid. Any unit of length does, and a RingSection takes shares of the clear span")]
+public sealed record ArchRing(
+    [property: Description("Thickness at the crown")] double Crown,
+    [property: Description("How far the ring reaches into the wall")] double Depth = 0d) {
     public const int MaximumStones = 99;
 
     public ArcCorner Corner { get; init; } = ArcCorner.Extended;
@@ -26,6 +30,8 @@ public sealed record ArchRing(double Crown, double Depth) {
 
     public int Rings { get; init => field = int.Max(1, value); } = 1;
 
+    internal double Thick => (Crown - (Rings - 1) * Joint) / Rings;
+
     [Display(Name = "Whole bricks")]
     public bool Rough { get; init; }
 
@@ -42,7 +48,9 @@ public sealed record ArchRing(double Crown, double Depth) {
     [Display(Name = "Keystone")]
     public double KeyWidth { get; init; } = 1.25;
 
-    internal double Widths => Keystone ? Count - 1d + KeyWidth : Count;
+    [JsonIgnore]
+    [Description("The ring counted in widths of a common stone")]
+    public double Widths => Keystone ? Count - 1d + KeyWidth : Count;
 
     public double Projection { get; init; } = 0.25;
 

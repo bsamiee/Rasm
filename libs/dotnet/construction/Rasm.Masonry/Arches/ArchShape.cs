@@ -10,18 +10,17 @@ namespace Rasm.Masonry.Arches;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly record struct RiseLimit(double Rise, Option<MasonryReason> Refusal = default) {
-    public static implicit operator RiseLimit(double rise) => new(rise);
-}
-
-public sealed record RiseRange(RiseLimit Low, RiseLimit High) {
+[Description("Rises an arch can have, as shares of the span, and what a person is told past either end")]
+public sealed record RiseRange(double Low, double High) {
+    public Option<MasonryReason> Below { get; init; }
+    public Option<MasonryReason> Above { get; init; }
     public Seq<ArchName> Proportions { get; init; }
 
-    public bool Varies => Low.Rise < High.Rise;
+    public bool Varies => Low < High;
 
-    public bool Holds(double rise) => Low.Rise <= rise && rise <= High.Rise;
+    public bool Holds(double rise) => Low <= rise && rise <= High;
 
-    public double Nearest(double rise) => double.Clamp(rise, Low.Rise, High.Rise);
+    public double Nearest(double rise) => double.Clamp(rise, Low, High);
 }
 
 public sealed record ArchShape {
@@ -48,16 +47,20 @@ public sealed record ArchShape {
         Rise = double.CopySign(type.Rises.Map(range => range.Nearest(double.Abs(held))).IfNone(() => ProfileAt(0d).Rise), held);
     }
 
-    [Description("An arch as stated, turned over where the rise is below 0. Refused where its type has no such rise, crown or lobes")]
-    public static Fin<ArchShape> Of(ArchType type, double rise, Option<ArchCrown> crown = default, Option<int> lobes = default) {
-        ArchShape nearest = new(type, crown.IfNone(type.Crowns[0]), lobes.IfNone(type.Lobes.IfNone(1)), rise);
-        double height = double.Abs(rise);
-        return from risen in Fault.Unless(double.IsFinite(rise), MasonryReason.RiseMissing, rise)
-               from crowned in Fault.Unless(crown.ForAll(nearest.Crown.Equals), MasonryReason.CrownFixed, crown)
-               from lobed in Fault.Unless(lobes.ForAll(nearest.Lobes.Equals),
-                   type.Lobes.IsNone ? MasonryReason.LobesFixed : lobes.Exists(static count => count < 2) ? MasonryReason.LobesFew : MasonryReason.LobesMany, lobes)
-               from reached in Fault.Unless(double.Abs(height - double.Abs(nearest.Rise)) <= ArchProfile.Tolerance,
-                   type.Rises.Bind(range => (height < range.Low.Rise ? range.Low : range.High).Refusal).IfNone(MasonryReason.RiseFixed), rise)
+    [Description("The arch that goes by a name, in Persian or Latin letters")]
+    public static Fin<ArchShape> Of(string name) => ArchName.Search(name).Head.Map(static found => found.Shape).ToFin(Fault.Of(MasonryReason.NameUnknown, name));
+
+    [Description("An arch as stated, and as its type usually stands where nothing is. Turned over where the rise is below 0. Refused where its type has no such crown, lobes or rise, in that order, as the rise can follow from the other two")]
+    public static Fin<ArchShape> Of(ArchType type, Option<double> rise = default, Option<ArchCrown> crown = default, Option<int> lobes = default) {
+        (double stated, ArchCrown crowned, int count) = (rise.IfNone(type.Start), crown.IfNone(type.Crowns[0]), lobes.IfNone(type.Lobes.IfNone(1)));
+        ArchShape nearest = new(type, crowned, count, stated);
+        double height = double.Abs(stated);
+        return from finite in Fault.Unless(double.IsFinite(stated), MasonryReason.RiseMissing, stated)
+               from headed in Fault.Unless(nearest.Crown == crowned, MasonryReason.CrownFixed, crowned)
+               from lobed in Fault.Unless(nearest.Lobes == count,
+                   type.Lobes.IsNone ? MasonryReason.LobesFixed : count < 2 ? MasonryReason.LobesFew : MasonryReason.LobesMany, count)
+               from reached in Fault.Unless(rise.IsNone || double.Abs(height - double.Abs(nearest.Rise)) <= ArchProfile.Tolerance,
+                   type.Rises.Bind(range => height < range.Low ? range.Below : range.Above).IfNone(MasonryReason.RiseFixed), stated)
                select nearest;
     }
 
@@ -97,16 +100,14 @@ public sealed record ArchShape {
 
     private static Option<Complex> Visible(Option<Complex> center) => center.Filter(static at => at.Magnitude < 1.36);
 
-    public Seq<Mark> Marks(Option<RingSection> section = default)
-        => Type.HasSkewback ? Radial(section.IfNone(() => new RingSection(this, new ArchRing(0.1, 0.25) { Count = 1 }))) : Type.Marking(Profile);
-
-    private static Seq<Mark> Radial(RingSection section)
-        => section.Aim.Map(aim => section.Beds.Map<Mark>((along, joint) => new Mark.Trace(section.Inner(along), aim) {
-            Minor = joint > 0 && joint < section.Ring.Count, Whole = true,
-        }) + Seq<Mark>(
+    public Seq<Mark> Marks(Option<RingSection> section = default) {
+        double slope = section.Map(static held => held.Ring).IfNone(static () => new ArchRing(0d)).Slope;
+        Seq<Complex> beds = section.Map(static held => held.Beds.Map(held.Inner).Strict()).IfNone([ArchProfile.Foot, -ArchProfile.Foot]);
+        return Type.Aim(slope).Map(aim => beds.Map<Mark>((bed, joint) => new Mark.Trace(bed, aim) { Minor = joint > 0 && joint < beds.Count - 1, Whole = true }) + Seq<Mark>(
             new Mark.Point(aim) { Subject = MarkSubject.JointAim, Whole = true },
             new Mark.Trace(ArchProfile.Foot, -ArchProfile.Foot) { Line = MarkLine.Guide, Whole = true },
-            new Mark.Angle(-ArchProfile.Foot, double.Pi, double.Pi + section.Ring.Slope) { Whole = true })).IfNone([]);
+            new Mark.Angle(-ArchProfile.Foot, double.Pi, double.Pi + slope) { Whole = true })).IfNone(() => Type.Marking(Profile));
+    }
 
     public (Seq<CompassStroke> Strokes, Option<(Complex From, Complex To)> Crown, bool Traced) Compass() {
         ArchProfile profile = Profile;
@@ -135,9 +136,9 @@ public sealed record ArchShape {
     }
 
     private Seq<(double Rise, Complex Center)> Locus(RiseRange range, double rise, Complex live) {
-        double reach = double.Min(range.High.Rise, double.Max(2d, double.Ceiling(rise) + 1d));
+        double reach = double.Min(range.High, double.Max(2d, double.Ceiling(rise) + 1d));
         Seq<(double Rise, Complex Center)> locus = s_loci.GetOrAdd(
-            (Type, Crown, Lobes, range.Low.Rise, reach, range.Proportions.Map(static mark => mark.Rise).Strict()),
+            (Type, Crown, Lobes, range.Low, reach, range.Proportions.Map(static mark => mark.Rise).Strict()),
             static key => toSeq(Generate.LinearSpaced(81, key.Low, key.High).Concat(key.Proportions)
                     .Where(at => at >= key.Low && at <= key.High).Distinct().Order())
                 .Choose(at => {

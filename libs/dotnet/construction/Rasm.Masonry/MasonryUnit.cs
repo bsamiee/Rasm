@@ -2,8 +2,10 @@ using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text.Json.Serialization;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
+using Rasm.Geometry.Statics;
 
 namespace Rasm.Masonry;
 
@@ -26,12 +28,49 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
     public uint Work { get; init; }
     public int Piece { get; init; }
 
+    [Description("How many sides of the face, from its first corner, are the intrados of a stone of a ring. 0 for any other unit and for a stone that was cut")]
+    public int IntradosSides { get; init; }
+
     public uint Element => Address.Element(Work);
 
     public static MasonryUnit Of(UnitKind kind, UnitAddress address, ArcPolygon face, Complex along) {
         Bounds box = face.Placed(Complex.Zero, Complex.Conjugate(along)).Bounds;
         return new(kind, address, face) { Along = along, Middle = along * box.Center.Planar, Size = (box.Size.X, box.Size.Y) };
     }
+
+    internal static MasonryUnit Of(UnitKind kind, UnitAddress address, Seq<ArcVertex> intrados, Seq<ArcVertex> extrados) {
+        (Complex start, Complex end) = (extrados[^1].Position - intrados[0].Position, extrados[0].Position - intrados[^1].Position);
+        Complex along = start / Complex.Abs(start) + end / Complex.Abs(end);
+        return Of(kind, address, new ArcPolygon((intrados + extrados).Strict()), along / Complex.Abs(along)) with { IntradosSides = intrados.Count - 1 };
+    }
+
+    // --- [RING_STONES]
+
+    internal (Seq<ArcVertex> Intrados, Seq<ArcVertex> Extrados) Edges => (Face.Shell.Take(IntradosSides + 1).Strict(), Face.Shell.Skip(IntradosSides + 1).Strict());
+
+    [JsonIgnore]
+    [Description("The two beds of a stone of a ring from the left, none for any other unit")]
+    public Seq<Joint> Beds => IntradosSides is 0 ? [] : [
+        new Joint(Face.Shell[0].Position, Face.Shell[^1].Position),
+        new Joint(Face.Shell[IntradosSides].Position, Face.Shell[IntradosSides + 1].Position),
+    ];
+
+    [JsonIgnore]
+    [Description("Lengths of the two edges of a stone of a ring, 0 for any other unit")]
+    public (double Intrados, double Extrados) Lengths => IntradosSides is 0 ? (0d, 0d) : (ArcPolygon.Length(Edges.Intrados), ArcPolygon.Length(Edges.Extrados));
+
+    [Description("The two edges of a stone of a ring from the left, as lines that leave them by no more than the tolerance")]
+    public (Seq<Complex> Intrados, Seq<Complex> Extrados) Outlines(double tolerance)
+        => (ArcPolygon.Flattened(Edges.Intrados, tolerance), ArcPolygon.Flattened(Edges.Extrados, tolerance).Rev().Strict());
+
+    [Description("The whole brick that fits between the beds")]
+    internal MasonryUnit Whole() {
+        (Joint start, Joint end) = (Beds[0], Beds[1]);
+        Complex reach = Along * double.Min(Along.Dot(start.Span), Along.Dot(end.Span));
+        return Of(Kind, Address, [new(start.Intrados), new(end.Intrados)], [new(end.Intrados + reach), new(start.Intrados + reach)]);
+    }
+
+    // --- [PLACEMENT]
 
     public MasonryUnit Placed(Complex origin, Complex scaleRotation) {
         double scale = Complex.Abs(scaleRotation);
@@ -47,7 +86,7 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
     [Description("What an opening leaves of the unit, each part numbered and all of one identity")]
     public Seq<MasonryUnit> Less(ArcPolygon opening, double tolerance) {
         Seq<ArcPolygon> faces = Face.Difference(opening, tolerance);
-        return faces.Map((face, index) => this with { Face = face, Piece = faces.Count * Piece + index }).Strict();
+        return faces.Map((face, index) => this with { Face = face, Piece = faces.Count * Piece + index, IntradosSides = 0 }).Strict();
     }
 }
 

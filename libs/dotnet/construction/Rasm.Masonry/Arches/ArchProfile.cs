@@ -123,24 +123,19 @@ public closed class ProfileLine {
         }
     }
 
-    public sealed class Level : ProfileLine {
-        public override double Length => -ArchProfile.Foot.Real;
-
-        private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) => (ArchProfile.Foot * (1d - share), Complex.One, None);
-    }
-
+    [Description("A flat arc, level where it has no rise")]
     public sealed class Camber(double rise) : ProfileLine {
-        private readonly double _radius = (0.25d + rise * rise) / (2d * rise);
-
         private readonly double _turn = 2d * double.Atan(2d * rise);
 
         public double Rise { get; } = rise;
 
-        public override double Length => _radius * _turn;
+        public override double Length => Rise is 0d ? -ArchProfile.Foot.Real : (0.25d + Rise * Rise) / (2d * Rise) * _turn;
 
         private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) {
-            (double sine, double cosine) = double.SinCos((1d - share) * _turn / 2d);
-            return (new(-2d * _radius * sine * cosine, Rise - 2d * _radius * sine * sine), new(cosine * cosine - sine * sine, 2d * sine * cosine), None);
+            double fromCrown = (1d - share) * Length;
+            double half = (1d - share) * _turn / 2d;
+            double chord = fromCrown * Trig.Sinc(half / double.Pi);
+            return (new(-chord * double.Cos(half), Rise - chord * double.Sin(half)), Complex.FromPolarCoordinates(1d, 2d * half), None);
         }
     }
 

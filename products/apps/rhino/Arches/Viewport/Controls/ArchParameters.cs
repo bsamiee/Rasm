@@ -75,12 +75,12 @@ internal static class ArchParameters {
 
     extension(RiseRange range) {
         internal Scale ToScale() {
-            return Scale.Length.Within(At(range.Low), At(range.High)) with {
+            return Scale.Length.Within(At(range.Low, range.Below), At(range.High, range.Above)) with {
                 Signed = true,
                 Detents = toSeq(range.Proportions.DistinctBy(static name => name.Rise)).Map(static name => new Detent(name.Rise, name.Title)).Strict(),
             };
 
-            static Limit At(RiseLimit limit) => limit.Refusal.Map(reason => Limit.Of(limit.Rise, reason)).IfNone(limit.Rise);
+            static Limit At(double rise, Option<MasonryReason> refusal) => refusal.Map(reason => Limit.Of(rise, reason)).IfNone(rise);
         }
     }
 
@@ -164,7 +164,7 @@ internal static class ArchParameters {
             Help = "Any name an arch goes by, in Persian or Latin letters. It sets the profile and the rise",
             Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "panj-o-haft tond" }),
             Write = Some<Func<TState, string, Fin<TState>>>((state, text) => string.Equals(text, title(state), StringComparison.Ordinal) ? state
-                : ArchName.Search(text).Head.ToFin(Fault.Of(ArchReason.NameUnknown, text)).Bind(row => taking(state, row.Shape))),
+                : ArchShape.Of(text).Bind(shape => taking(state, shape))),
         };
 
     public static Property<ArchState, ArchFamily> Family { get; } =
