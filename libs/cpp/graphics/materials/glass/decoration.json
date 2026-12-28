@@ -1,6 +1,12 @@
 {
     "material_glass_screen": { "graded_dots": { "pitch": [0.008, 0.0069282], "diameter": [0.0095, 0.0012], "grade": [0.03, 0.28], "stagger": 0.5 }, "fine_dots": { "pitch": [0.003, 0.0025981], "diameter": [0.0018, 0.0018], "stagger": 0.5 } },
-    "material_glass_frosting": { "etched": { "face": "acid_etched", "share": 1.0, "depth": 4e-5 }, "etched_dots": { "base": "etched", "screen": "fine_dots" }, "blasted": { "face": "sandblasted", "share": 1.0, "depth": 0.0003 } },
+    "material_etching": {
+        "etched": { "face": "acid_etched", "share": 1.0, "depth": 4e-5 },
+        "etched_dots": { "base": "etched", "screen": "fine_dots" },
+        "blasted": { "face": "sandblasted", "share": 1.0, "depth": 0.0003 },
+        "stipple": { "pitch": 0.0009, "raggedness": 0.35, "share": 0.55, "depth": -4e-5, "undercut": 2.0, "seed": 1 },
+        "sand": { "pitch": 0.00035, "raggedness": 0.3, "share": 0.5, "depth": -2.5e-5, "undercut": 1.5, "seed": 2 }
+    },
     "material_glass_film": {
         "dichroic": { "ior": 2.35, "thickness": 0.34 },
         "crinkled": { "base": "dichroic", "drift": 0.16, "reach": 0.012 },

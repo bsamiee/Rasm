@@ -16,7 +16,7 @@ MATERIAL_STAGE(material_glass_edge);
 MATERIAL_STAGE(material_temper);
 MATERIAL_SPACINGS(material_temper);
 MATERIAL_SPACINGS(material_glass_screen);
-MATERIAL_STAGE(material_glass_frosting);
+MATERIAL_STAGE(material_etching);
 MATERIAL_STAGE(material_glass_film);
 MATERIAL_STAGE(material_glass_enamel);
 MATERIAL_STAGE(material_silvering);

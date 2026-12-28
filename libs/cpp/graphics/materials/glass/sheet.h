@@ -55,7 +55,7 @@ typedef struct ROLE(substance, 0.5F) material_glass {
     material_fluorescence fluorescence MEANING("Ions in the melt that glow under a lamp");
     material_glass_edge edge;
     material_temper temper;
-    material_glass_frosting frosting;
+    material_etching frosting;
     material_glass_film film;
     material_glass_enamel enamel;
     material_silvering silvering;
