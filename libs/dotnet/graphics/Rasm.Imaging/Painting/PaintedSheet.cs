@@ -25,14 +25,16 @@ public sealed partial record Kuwahara : IEffect<Kuwahara> {
 }
 
 public sealed partial record Stipple : IEffect<Stipple> {
-    [Description("Whether dots move on from where they stood in the frame before, in place of being set anew in every frame")]
-    public bool Following { get; init; }
+    [Description("What dots are drawn out along and move with, in place of what the picture shows by itself")]
+    public Option<FormGuides> Form { get; init; }
 
-    public EffectNeeds Needs => new() { Time = Following };
+    public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = new(context.Working, new Transfer.Linear());
-        return Some<EffectResult>(new Picture.Filtered(input.Converted(context.Encoding, light), new ImageFilter.Stippled(this, context.Working)).Converted(light, context.Encoding));
+        Picture seen = input.Converted(context.Encoding, light);
+        return Form.Traverse(guides => guides.Led(seen, light, (float)Uniformity.Pixels(context.Canvas), context)).As().Map(lead => Some<EffectResult>(
+            new Picture.Filtered(seen, new ImageFilter.Stippled(this, context.Working) { Lead = lead.IfNone(static () => new FormLead()) }).Converted(light, context.Encoding)));
     }
 }
 
@@ -41,15 +43,19 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
     // --- [PAINTINGS]
 
     public static PaintedSheet Default { get; } = new();
-    public static PaintedSheet WetInWet { get; } = Default with { Water = PaintWater.WetInWet, Steps = [PaintStep.LeftWet, PaintStep.Dropped] };
+    public static PaintedSheet WetInWet { get; } = Default with { Media = [PaintMedium.WetInWet], Steps = [PaintStep.LeftWet, PaintStep.Dropped] };
     public static PaintedSheet Oil { get; } = Default with {
-        Palette = PaintPalette.Oil,
+        Media = [PaintMedium.Oil],
         Sheet = PaintSheet.Canvas,
-        Water = PaintWater.Oil,
         Steps = [PaintStep.BlockedIn, PaintStep.WorkedUp, PaintStep.Detailed],
         Light = new SheetLight { TowardRight = -0.7f, TowardDown = -0.5f, TowardNear = 0.5f, Ambient = 0.5f, Spread = Angle.FromDegrees(5d) },
     };
-    public static PaintedSheet FourEarths { get; } = Oil with { Palette = PaintPalette.FourEarths };
+    public static PaintedSheet FourEarths { get; } = Oil with { Media = [PaintMedium.FourEarths] };
+    public static PaintedSheet OilOverWatercolor { get; } = Oil with {
+        Media = [PaintMedium.Watercolor, PaintMedium.Oil],
+        Sheet = PaintSheet.Rough,
+        Steps = [PaintStep.Washed, PaintStep.WorkedUp with { Medium = 2 }, PaintStep.Detailed],
+    };
     public static PaintedSheet DryBrush { get; } = Default with { Sheet = PaintSheet.Rough, Steps = [PaintStep.Washed, PaintStep.Scumbled] };
 
     // --- [SETTINGS]
@@ -57,11 +63,10 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
     [Description("Width of the painting, which every other length is measured against")]
     [Range(0.001d, 100d)][Usual(0.1d, 1d)] public UnitsNet.Length Width { get; init; } = UnitsNet.Length.FromCentimeters(30d);
 
-    public PaintPalette Palette { get; init; } = PaintPalette.Watercolor;
     public PaintSheet Sheet { get; init; } = PaintSheet.ColdPressed;
 
-    [Description("How the water of a wash runs and dries, or how stiff a paint is")]
-    public PaintWater Water { get; init; } = PaintWater.Watercolor;
+    [Description("Paints it is made with, the first one for steps that name none")]
+    public Seq<PaintMedium> Media { get; init; } = [PaintMedium.Watercolor];
 
     [Description("Washes and marks, each laid over what the last one left")]
     public Seq<PaintStep> Steps { get; init; } = [PaintStep.Washed];
@@ -69,9 +74,17 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
     [Description("Lamp over the finished sheet, all ambient for its color alone")]
     public SheetLight Light { get; init; } = new() { TowardNear = 1f, Ambient = 1f };
 
+    [Description("What strokes turn along, stop at and move with, in place of what the picture shows by itself")]
+    public Option<FormGuides> Form { get; init; }
+
     // --- [PAINTING]
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Fault.Unless(Width > UnitsNet.Length.Zero && !Steps.IsEmpty, ImagingReason.Range, (Width, Steps.Count)).Map(_ => Some<EffectResult>(
-            new Picture.Filtered(input.Converted(context.Encoding, ColorEncoding.LinearSrgb), new ImageFilter.Painted(this)).Converted(ColorEncoding.LinearSrgb, context.Encoding)));
+    public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        Picture seen = input.Converted(context.Encoding, ColorEncoding.LinearSrgb);
+        float finest = context.Canvas.Width * (float)(Steps.Fold(Width, static (least, step) => UnitMath.Min(least, step.Brush.Width)) / Width);
+        return Form.Traverse(guides => guides.Led(seen, ColorEncoding.LinearSrgb, 0.25f * finest, context)).As().Map(lead => Some<EffectResult>(
+            new Picture.Filtered(seen, new ImageFilter.Painted(this) { Lead = lead.IfNone(static () => new FormLead()) }).Converted(ColorEncoding.LinearSrgb, context.Encoding)));
+    }
 }

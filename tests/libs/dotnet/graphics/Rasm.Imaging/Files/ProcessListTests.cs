@@ -116,8 +116,8 @@ public sealed class ProcessListTests {
                 </ColorDecision>
             </ColorDecisionList>
             """u8.ToArray()).ThrowIfFail());
-        XDocument written = await WrittenAsync(LutFormat.ColorDecisionList, grade);
-        Assert.Equal(grade, LutFormat.ColorDecisionList.Decode(Encoding.UTF8.GetBytes(written.ToString())).ThrowIfFail());
+        await Assert.AllAsync(new[] { LutFormat.ColorDecisionList, LutFormat.ColorCorrection }, async format =>
+            Assert.Equal(grade, format.Decode(Encoding.UTF8.GetBytes((await WrittenAsync(format, grade)).ToString())).ThrowIfFail()));
     }
 
     // --- [TABLES]
@@ -197,8 +197,10 @@ public sealed class ProcessListTests {
         """<Log inBitDepth="32f" outBitDepth="32f" style="linToLog" />""",
         """<Exponent inBitDepth="32f" outBitDepth="32f" style="basicFwd" />""",
         """<LUT1D inBitDepth="16f" outBitDepth="16f" rawHalfs="true"><Array dim="2 1">0 65536</Array></LUT1D>""",
+        """<LUT1D inBitDepth="16f" outBitDepth="16f" rawHalfs="true"><Array dim="2 1">0 -1</Array></LUT1D>""",
         """<LUT1D inBitDepth="16f" outBitDepth="16f" rawHalfs="true"><Array dim="2 1">0 15360.5</Array></LUT1D>""",
         """<LUT1D inBitDepth="32f" outBitDepth="32f"><IndexMap dim="2">0.5@0 0.5@1</IndexMap><Array dim="2 1">0 1</Array></LUT1D>""",
+        """<LUT1D inBitDepth="32f" outBitDepth="32f"><IndexMap dim="2">0.75@0 0.25@1</IndexMap><Array dim="2 1">0 1</Array></LUT1D>""",
         """<LUT1D inBitDepth="32f" outBitDepth="32f"><IndexMap dim="2">0.25@1 0.75@0</IndexMap><Array dim="2 1">0 1</Array></LUT1D>""",
     ];
 

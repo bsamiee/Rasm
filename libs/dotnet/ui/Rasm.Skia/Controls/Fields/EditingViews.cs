@@ -15,6 +15,7 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Traversals;
+using Rasm.Unicode;
 
 namespace Rasm.Skia.Controls.Fields;
 
@@ -88,14 +89,27 @@ public static class EditingViews {
     extension(Search search) {
         public Seq<Span> Marked(string text, CultureInfo culture) => search.Marked(text, [text], [], culture);
 
-        internal Seq<Span> Marked(string text, Seq<Span> runs, Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> under, CultureInfo culture)
-            => (under + search.Ranges(text, culture).Map(static hit => (At: hit, Role: Some(StyleRole.Mark), States: HashSet<StyleState>()))).Strict() switch {
-                { IsEmpty: true } => runs.Filter(static run => run.Text.Length > 0),
-                var marks => Span.Cut(runs, marks.Bind(static mark => Seq(mark.At.Start.Value, mark.At.End.Value)))
+        [Description("Marks what is found over spans already written, above other marks. A mark covers whole characters, and what it covers keeps its own role below")]
+        public Seq<Span> Marked(string text, Seq<Span> runs, Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> under, CultureInfo culture) {
+            Seq<int> characters = text.AsSpan().ContainsAnyExceptInRange('\0', '\u007f') ? TextBoundaries.Graphemes(text) : [];
+            Seq<(int Start, int End, Option<StyleRole> Role, HashSet<StyleState> States)> marks = (under
+                    + search.Ranges(text, culture).Map(static hit => (At: hit, Role: Some(StyleRole.Mark), States: HashSet<StyleState>())))
+                .Map(mark => (Start: Edge(mark.At.Start, after: false), End: Edge(mark.At.End, after: true), mark.Role, mark.States))
+                .Filter(static mark => mark.Start < mark.End).Strict();
+            return marks.IsEmpty ? runs.Filter(static run => run.Text.Length > 0)
+                : Span.Cut(runs, marks.Bind(static mark => Seq(mark.Start, mark.End)))
                     .Offsets(0, static (at, piece) => at + piece.Text.Length, (piece, at) => marks
-                        .Filter(mark => mark.At.Start.Value <= at && mark.At.End.Value >= at + piece.Text.Length)
-                        .Fold(piece, static (held, mark) => held with { Role = mark.Role | held.Role, States = held.States.Union(mark.States) })),
-            };
+                        .Filter(mark => mark.Start <= at && mark.End >= at + piece.Text.Length)
+                        .Fold(piece, static (held, mark) => held with {
+                            Role = mark.Role.Map(role => held.Role.Map(role.Over).IfNone(role)) | held.Role,
+                            States = held.States.Union(mark.States),
+                        }));
+
+            int Edge(Index at, bool after) {
+                int offset = int.Clamp(at.GetOffset(text.Length), 0, text.Length);
+                return characters.IsEmpty ? offset : TextBoundaries.Nearest(characters, offset, after);
+            }
+        }
     }
 
     extension<T>(Measurement<T> measured) where T : notnull {

@@ -1,6 +1,13 @@
+#if !WINDOWS
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using CsCheck;
+#endif
+using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Deformation;
+using Rasm.RhinoCommon.Modeling.Placement;
+using Rhino;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
@@ -8,53 +15,71 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CageLatticeTests {
-    private static Box Oriented
-        => new(new Plane(new Point3d(4, -3, 7), Vector3d.ZAxis, Vector3d.XAxis), new Interval(-2, 6), new Interval(3, 7), new Interval(-5, 5));
+    private static readonly Seq<KnotVector> s_axes = Seq(
+        KnotVector.Clamped(1, [0d, 1d]), KnotVector.Clamped(2, [0d, 1d]), KnotVector.Clamped(1, [0d, 1d / 3d, 2d / 3d, 1d])).Map(static axis => axis.ThrowIfFail()).Strict();
 
-    [Fact]
-    public void ALatticeAtRestLeavesEveryPointOfItsBoxInPlace()
-        => Gen.Int[1, 3].Select(Gen.Int[0, 4], ModelGrid.Fraction, ModelGrid.Fraction, ModelGrid.Fraction).Sample(static (degree, extra, u, v, w) => {
-            CageLattice lattice = CageLattice.Around(Oriented, (degree, degree + 1 + extra), (1, 2), (2, 4)).ThrowIfFail();
-            Point3d sample = Oriented.PointAt(u, v, w);
-            RhinoHost.PointsClose(sample, lattice.At(sample), ModelGrid.Model.Absolute);
-        });
-
-    [Fact]
-    public void ADraggedControlCarriesPointsOfItsOwnSpansByTheProductOfItsBasisFunctions()
-        => ModelGrid.Fraction.Select(ModelGrid.Fraction, ModelGrid.Fraction).Sample(static (u, v, w) => {
-            Vector3d pull = new(3d, -2d, 5d);
-            CageLattice dragged = CageLattice.Around(Oriented, (2, 5), (2, 4), (1, 2)).Bind(lattice => lattice.Edited(((0, 3, 1), pull))).ThrowIfFail();
-            double weight = double.Pow(double.Max(0d, 1d - 3d * u), 2d) * double.Pow(double.Max(0d, 2d * v - 1d), 2d) * w;
-            Point3d sample = Oriented.PointAt(u, v, w);
-            RhinoHost.PointsClose(sample + weight * pull, dragged.At(sample), ModelGrid.Model.Absolute);
-        });
-
-    [Fact]
-    public void AControlPastTheEndOfOneAxisIsNotTakenFromTheNextRow() {
-        CageLattice lattice = CageLattice.Around(Oriented, (1, 2), (1, 2), (1, 2)).ThrowIfFail();
-        Fault<RhinoReason> fault = Expect.FailedReason(lattice.Edited(((1, 1, 1), Vector3d.XAxis), ((0, 2, 0), Vector3d.XAxis)), RhinoReason.OutOfRange);
-        Assert.Equal(Some(1), fault.Index);
+    [Theory]
+    [InlineData(CageAxis.R, 0.19, 1)]
+    [InlineData(CageAxis.S, 0.51, 2)]
+    [InlineData(CageAxis.T, 0.87, 1)]
+    [InlineData(CageAxis.T, 1d / 3d, 0)]
+    public void InsertingAKnotOnAnyRationalCageAxisPreservesTheMapBetweenControlPoints(CageAxis axis, double knot, int times) {
+        Seq<(int R, int S, int T)> controls = toSeq(
+            from t in Enumerable.Range(0, 4)
+            from s in Enumerable.Range(0, 3)
+            from r in Enumerable.Range(0, 2)
+            select (r, s, t));
+        ControlNet net = ControlNet.Of(s_axes, controls.Map(static at => new Point3d(1 + 4 * at.R, 2 + 3 * at.S, 3 + 2 * at.T + at.R * at.S).ToVector3D()),
+            controls.Map(static at => 1d + at.R + 2 * at.S + 3 * at.T)).ThrowIfFail();
+        CageLattice cage = CageLattice.Validated(Transform.Identity, net).ThrowIfFail();
+        CageLattice refined = cage.Refined((axis, knot, times)).ThrowIfFail();
+        Assert.Equal(s_axes.Map((held, at) => held.Count + (at == (int)axis ? times : 0)), refined.Net.Axes.Map(static held => held.Count));
+        double[] samples = [0d, 0.11, knot, 0.63, 1d];
+        Assert.All(
+            from u in samples
+            from v in samples
+            from w in samples
+            select new Point3d(u, v, w),
+            at => RhinoHost.PointsClose(cage.At(at), refined.At(at), RhinoMath.ZeroTolerance));
     }
 
     [Theory]
-    [InlineData(CageAxis.R, 0d)]
-    [InlineData(CageAxis.S, 0.4)]
-    [InlineData(CageAxis.T, 0.5)]
-    [InlineData(CageAxis.T, 1d)]
-    public async Task ASectionLiesWhereTheLatticeCarriesItsPlane(CageAxis axis, double at) {
-        CageLattice lattice = CageLattice.Around(Oriented, (2, 4), (3, 5), (1, 3)).Bind(static rest => rest.Edited(
-            ((1, 2, 1), new ControlPoint(rest.Control(1, 2, 1).ThrowIfFail().Location + 3d * Vector3d.YAxis, 2.5)),
-            ((3, 4, 2), new Vector3d(-1d, 4d, 2d)))).ThrowIfFail();
-        using NurbsSurface section = await RhinoHost.RunAsync(lattice.Section(axis, at));
-        double[] steps = [0d, 0.2, 0.55, 1d];
-        Assert.All(
-            from u in steps
-            from v in steps
-            select (Expected: lattice.At(axis switch {
-                CageAxis.R => Oriented.PointAt(at, u, v),
-                CageAxis.S => Oriented.PointAt(u, at, v),
-                CageAxis.T => Oriented.PointAt(u, v, at),
-            }), Actual: section.PointAt(u, v)),
-            static pair => RhinoHost.PointsClose(pair.Expected, pair.Actual, ModelGrid.Model.Absolute));
+    [InlineData(0d)]
+    [InlineData(1d)]
+    public async Task ACageSectionSpansItsParallelogramAtEitherEndOfTheDomainAndRefusesAParameterPastIt(double end) {
+        Point3d origin = new(1, 2, 3);
+        Vector3d across = new(4, 0, 0);
+        Vector3d along = new(2, 6, 0);
+        Vector3d rise = new(0, 0, 8);
+        CageLattice cage = CageLattice.AtRest(
+            Transform.ChangeBasis(Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis, Vector3d.ZAxis, origin, across, along, rise), s_axes).ThrowIfFail();
+        using NurbsSurface section = await RhinoHost.RunAsync(cage.Section(CageAxis.T, end));
+        using AreaMassProperties? area = AreaMassProperties.Compute(section);
+        Assert.Equal(Vector3d.CrossProduct(across, along).Length, Assert.IsType<AreaMassProperties>(area).Area, 1e-6);
+        RhinoHost.PointsClose(origin + 0.5 * (across + along) + end * rise, section.PointAt(section.Domain(0).Mid, section.Domain(1).Mid), 1e-6);
+        _ = await Expect.FailReasonAsync(cage.Section(CageAxis.T, end is 0d ? double.BitDecrement(end) : double.BitIncrement(end)), RhinoReason.OutOfRange);
     }
+
+#if !WINDOWS
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task AnEditableCageDisplacesAnOrientedBoxByItsBernsteinWeights()
+        => ModelGrid.Fraction.Select(ModelGrid.Fraction, ModelGrid.Fraction).SampleAsync(static async (u, v, w) => {
+            Plane axes = new(new Point3d(4, -3, 7), Vector3d.ZAxis, Vector3d.XAxis);
+            Box box = new(axes, new Interval(-2, 6), new Interval(3, 7), new Interval(-5, 5));
+            ControlNet net = ControlNet.Bezier([2, 1, 1], toSeq(
+                from t in Enumerable.Range(0, 2)
+                from s in Enumerable.Range(0, 2)
+                from r in Enumerable.Range(0, 3)
+                let control = box.PointAt(r / 2d, s, t) + (r is 1 ? 2d : 0d) * axes.ZAxis
+                select control.ToVector3D())).ThrowIfFail();
+            CageLattice cage = CageLattice.From(box, net).ThrowIfFail();
+            Point3d sample = box.PointAt(u, v, w);
+            Point3d expected = sample + 4d * u * (1d - u) * axes.ZAxis;
+            Seq<Point3d> editable = await RhinoHost.RunAsync(RhinoHost.Bound(
+                new Morph.Cage(cage).Control(ModelGrid.Model).Bind(control => new Morph.Cage(control).With(ModelGrid.Model, prepared => prepared.Points([sample])))));
+            RhinoHost.PointsClose(expected, Assert.Single(editable), ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(expected, cage.At(sample), ModelGrid.Model.Absolute);
+        }, iter: 16);
+#endif
 }

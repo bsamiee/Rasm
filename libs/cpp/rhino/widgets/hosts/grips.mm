@@ -31,7 +31,6 @@
 #include "data/outcomes/traversal.hpp"
 #include "overlay.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"

@@ -35,11 +35,11 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_cloud_body : uin
 
 typedef struct SUBJECT(pattern) effect_cloud_updrafts {
     float depth_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the depth the weakest updraft lacks. Weak ones also mix more") USUAL(0.2F, 0.7F);
-    float spacing PARAMETER(parameter_unit_meter, 10.0F, 100000.0F, "Mean distance between updrafts") USUAL(300.0F, 40000.0F);
-    float radius PARAMETER(parameter_unit_meter, 5.0F, 25000.0F, "Radius of the widest updraft at its base, up to 0.8 of the spacing") USUAL(150.0F, 5000.0F);
+    float spacing PARAMETER(parameter_unit_meter, 1.0F, __FLT_MAX__, "Mean distance between updrafts") USUAL(300.0F, 40000.0F);
+    float radius PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Radius of the widest updraft at its base, up to 0.8 of the spacing") USUAL(150.0F, 5000.0F);
     float widening PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Radius an updraft gains by entrainment for each meter it rises") USUAL(0.02F, 0.2F);
     float wander PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Lean of single updrafts for each meter of rise") USUAL(0.0F, 0.2F);
-    float succession PARAMETER(parameter_unit_one, 1.0F, 10.0F, "Distance between the thermals of one updraft in radii") USUAL(2.0F, 4.0F);
+    float succession PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Distance between the thermals of one updraft in radii") USUAL(2.0F, 4.0F);
     float drift PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Sideways offset between successive thermals in radii") USUAL(0.1F, 0.4F);
     float pulse PARAMETER(parameter_unit_one, 0.0F, 0.4F, "Swelling at each thermal in radii") USUAL(0.05F, 0.2F);
     float anvil PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Radius of the anvil over that of its updraft, 0 for none. It ends at 0.75 of the spacing") USUAL(0.0F, 6.0F);
@@ -47,7 +47,7 @@ typedef struct SUBJECT(pattern) effect_cloud_updrafts {
     float overshoot PARAMETER(parameter_unit_meter, 0.0F, 4000.0F, "Rise of the dome over the anvil") USUAL(0.0F, 1500.0F);
     float anvil_strand PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Length of a fiber in the anvil over its width, outward from the dome and turned downwind. 1 for none") USUAL(1.0F, 30.0F);
     float cap PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Thickness of the smooth cap that stands clear over a top, where moist air is lifted, 0 for none") USUAL(0.0F, 200.0F);
-    float cap_width PARAMETER(parameter_unit_one, 1.0F, 50.0F, "Width of that cap over its updraft. A wide one lies over the group, and higher tops rise through it") USUAL(1.0F, 6.0F);
+    float cap_width PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Width of that cap over its updraft. A wide one lies over the group, and higher tops rise through it") USUAL(1.0F, 6.0F);
 } effect_cloud_updrafts;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_cloud_cells : uint32_t {
@@ -56,19 +56,19 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_cloud_cells : ui
 } effect_cloud_cells;
 
 typedef struct SUBJECT(pattern) effect_cloud_sheet {
-    float cell PARAMETER(parameter_unit_meter, 10.0F, 100000.0F, "Mean width of a cell") USUAL(100.0F, 5000.0F);
+    float cell PARAMETER(parameter_unit_meter, 1.0F, __FLT_MAX__, "Mean width of a cell") USUAL(100.0F, 5000.0F);
     effect_cloud_cells cells;
     float gap PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of a cell's width left clear, 0 where neighbors join") USUAL(0.0F, 0.5F);
     float swelling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a cell thins toward its edge, 0 for an even layer");
-    float roll PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Length of a cell along its heading over its width") USUAL(1.0F, 20.0F);
+    float roll PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Length of a cell along its heading over its width") USUAL(1.0F, 20.0F);
     float heading PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of long cells from x toward z") USUAL(-3.1415927F, 3.1415927F);
     float wave PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thickness held by the crests of waves, 1 to clear the troughs");
-    float wavelength PARAMETER(parameter_unit_meter, 10.0F, 100000.0F, "Distance from one crest to the next") USUAL(300.0F, 20000.0F);
+    float wavelength PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance from one crest to the next") USUAL(300.0F, 20000.0F);
     float wave_heading PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading across the crests from x toward z") USUAL(-3.1415927F, 3.1415927F);
     float breaking PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Wavelengths a crest leans over from base to top, so it curls like surf") USUAL(0.0F, 0.6F);
     float underside PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a wave that the base takes, so a low sun finds its slopes. 0 keeps the base level") USUAL(0.0F, 1.0F);
     float hanging PARAMETER(parameter_unit_meter, 0.0F, 2000.0F, "Depth of the pouches under the base, 0 for none") USUAL(0.0F, 400.0F);
-    float pouch PARAMETER(parameter_unit_meter, 10.0F, 10000.0F, "Mean width of a pouch") USUAL(200.0F, 1500.0F);
+    float pouch PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Mean width of a pouch") USUAL(200.0F, 1500.0F);
 } effect_cloud_sheet;
 
 typedef struct SUBJECT(form) effect_cloud_station {
@@ -80,15 +80,15 @@ ROWS(effect_cloud_station);
 
 typedef struct SUBJECT(pattern) effect_cloud_streaks {
     effect_cloud_station_rows path MEANING("Points of drawn lines the streaks fall from, as the track of an aircraft. None scatters heads at the top of the deck");
-    float spacing PARAMETER(parameter_unit_meter, 10.0F, 100000.0F, "Mean distance between heads") USUAL(500.0F, 10000.0F);
-    float radius PARAMETER(parameter_unit_meter, 1.0F, 20000.0F, "Radius of the widest head") USUAL(50.0F, 1500.0F);
-    float roll PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Length of a head along its heading over its width") USUAL(1.0F, 12.0F);
+    float spacing PARAMETER(parameter_unit_meter, 1.0F, __FLT_MAX__, "Mean distance between heads") USUAL(500.0F, 10000.0F);
+    float radius PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Radius of the widest head") USUAL(50.0F, 1500.0F);
+    float roll PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Length of a head along its heading over its width") USUAL(1.0F, 12.0F);
     float heading PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of long heads from x toward z") USUAL(-3.1415927F, 3.1415927F);
     packed_float2 slant PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Meters crossed along x and z for each meter fallen, as the streak leaves its head") USUAL(-5.0F, 5.0F) LANES("x", "z");
     packed_float2 bend PARAMETER(parameter_unit_one, -200.0F, 200.0F, "Change of that slope by the end of the fall, wind change over fall speed") USUAL(-20.0F, 20.0F) LANES("x", "z");
     float thinning PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Width at the end of the fall over that of the head") USUAL(0.2F, 2.0F);
     float fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the matter gone by the end of the fall");
-    float strand PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Length of a filament down the fall over its width") USUAL(4.0F, 40.0F);
+    float strand PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Length of a filament down the fall over its width") USUAL(4.0F, 40.0F);
 } effect_cloud_streaks;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_cloud_grid : uint32_t {
@@ -98,25 +98,26 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_cloud_grid : uin
 
 typedef struct SUBJECT(form) effect_cloud_volume {
     uint32_t grid MEANING("Number of the texture that holds the cells of the box, x, then height, then z, among those the caller hands over for the clouds, counted from 1");
-    packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width of the box along x and z before its turn. It stands about the middle of the deck, from its base through its depth")
-        USUAL(100.0F, 20000.0F) LANES("x", "z");
+    packed_float2 size PARAMETER(
+        parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Width of the box along x and z before its turn. It stands about the middle of the deck, from its base through its depth") USUAL(100.0F, 20000.0F)
+        LANES("x", "z");
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the box about its middle, from x toward z") USUAL(-3.1415927F, 3.1415927F);
-    float threshold PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Density at the surface, for a grid of densities");
+    float threshold PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Density at the surface, for a grid of densities");
     float softness PARAMETER(parameter_unit_meter, 0.0F, 10000.0F, "Distance over which density rises from nothing to the threshold") USUAL(10.0F, 500.0F);
     effect_cloud_grid kind;
 } effect_cloud_volume;
 
 typedef struct SUBJECT(pattern) effect_cloud_noise {
     imaging_noise_density density MEANING("Noise over places of its own, one place to each scale in meters");
-    float scale PARAMETER(parameter_unit_meter, 1.0F, 1.0e6F, "Meters to one place of the noise") USUAL(500.0F, 200000.0F);
-    float softness PARAMETER(parameter_unit_meter, 1.0F, 10000.0F, "Distance over which density rises from half to full") USUAL(50.0F, 1000.0F);
+    float scale PARAMETER(parameter_unit_meter, 1.0F, __FLT_MAX__, "Meters to one place of the noise") USUAL(500.0F, 200000.0F);
+    float softness PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance over which density rises from half to full") USUAL(50.0F, 1000.0F);
     uint32_t upright PARAMETER(parameter_unit_one, 0, 1, "1 to stand its picture up along height, 0 to lay it over the ground, where a vortex turns like a storm");
 } effect_cloud_noise;
 
 // --- [EDGE_AND_MATTER]
 
 typedef struct SUBJECT(form) effect_cloud_edge {
-    float turbulence PARAMETER(parameter_unit_meter, 1.0F, 10000.0F, "Size of the largest billows") USUAL(150.0F, 2500.0F);
+    float turbulence PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Size of the largest billows") USUAL(150.0F, 2500.0F);
     float protrusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of a billow over its size") USUAL(0.0F, 0.7F);
     float roughness PARAMETER(parameter_unit_one, 0.5F, 2.0F, "Power of size that billow height follows. The surface dimension is 3 less this") USUAL(0.65F, 1.2F);
     float finest PARAMETER(parameter_unit_meter, 0.0F, 10000.0F, "Size of the smallest billows, so an outline keeps its shape from any distance. 0 for as fine as a pixel shows") USUAL(0.0F, 500.0F);
@@ -127,20 +128,20 @@ typedef struct SUBJECT(form) effect_cloud_edge {
     float mixing_depth PARAMETER(parameter_unit_meter, 0.0F, 2000.0F, "Depth dry air reaches there, and how far scraps stray") USUAL(50.0F, 300.0F);
     float leeward PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far old towers dissolve on the side they lean to while the other side and young ones stay hard, 0 for all sides alike")
         USUAL(0.0F, 0.8F);
-    float interface PARAMETER(parameter_unit_meter, 0.1F, 1000.0F, "Depth over which water rises from the edge of a billow to 63 % of what the parcel holds") USUAL(10.0F, 50.0F);
+    float interface PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Depth over which water rises from the edge of a billow to 63 % of what the parcel holds") USUAL(10.0F, 50.0F);
     float curl PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Turn of the eddies that wind shreds up") USUAL(0.1F, 0.4F);
-    float stretch PARAMETER(parameter_unit_one, 1.0F, 40.0F, "Length of a shred across the ground over its height") USUAL(1.0F, 12.0F);
+    float stretch PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Length of a shred across the ground over its height") USUAL(1.0F, 12.0F);
 } effect_cloud_edge;
 
 typedef struct SUBJECT(light) effect_cloud_matter {
     float condensate PARAMETER(parameter_unit_kilogram_per_meter_to_the_fourth, 0.0F, 1.0F, "Water gained for each meter above the base, up to 2.0e-6 in undiluted air") USUAL(0.5e-6F, 2.0e-6F);
     float water PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 5.0e-3F, "Most water and ice the cloud holds") USUAL(0.02e-3F, 2.0e-3F) PER_PIECE;
     float deficit PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 5.0e-3F, "Water the surrounding air takes up before it is saturated") USUAL(0.0F, 1.0e-3F);
-    float diameter PARAMETER(parameter_unit_meter, 1.5e-6F, 3.0e-3F, "Width of a drop. Large ones narrow the silver rim and turn a fog bow into a rainbow") USUAL(8.0e-6F, 30.0e-6F);
+    float diameter PARAMETER(parameter_unit_meter, 0.5e-6F, 5.0e-3F, "Width of a drop. Large ones narrow the silver rim and turn a fog bow into a rainbow") USUAL(8.0e-6F, 30.0e-6F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of those widths over their mean. Even drops ring the sun with a corona") USUAL(0.05F, 0.4F);
     float freezing PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Height above the ground of the site at which drops begin to turn to ice") USUAL(3000.0F, 9000.0F);
     float glaciation PARAMETER(parameter_unit_meter, 0.0F, 10000.0F, "Rise over which the last of them freeze") USUAL(500.0F, 4000.0F);
-    float crystal PARAMETER(parameter_unit_meter, 5.0e-6F, 5.0e-3F, "Width a crystal takes light over") USUAL(20.0e-6F, 200.0e-6F);
+    float crystal PARAMETER(parameter_unit_meter, 1.0e-6F, 1.0F, "Width a crystal takes light over") USUAL(20.0e-6F, 200.0e-6F);
     float plates PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of crystals that fall as level plates, which stand sun dogs and pillars beside the halo");
     float columns PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share that fall as level columns, which draw tangent arcs. The rest tumble");
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Deviation of those from level") USUAL(0.005F, 0.2F);
@@ -185,10 +186,10 @@ typedef struct __attribute__((swift_attr("BitwiseCopyable"))) SUBJECT(form) effe
     effect_cloud_body body MEANING("Which of the bodies below the deck holds");
     uint32_t seed SEED("Draw of its clouds");
     float base_height PARAMETER(
-        parameter_unit_meter, 0.0F, 20000.0F, "Mean height of the underside above the ground of the site. Rising air turns to cloud about 125 m up per kelvin between temperature and dew point")
+        parameter_unit_meter, 0.0F, __FLT_MAX__, "Mean height of the underside above the ground of the site. Rising air turns to cloud about 125 m up per kelvin between temperature and dew point")
         USUAL(100.0F, 9000.0F) PER_PIECE;
     float base_spread PARAMETER(parameter_unit_meter, 0.0F, 2000.0F, "Largest change of that height from cloud to cloud. A volume has none") USUAL(0.0F, 200.0F);
-    float depth PARAMETER(parameter_unit_meter, 1.0F, 20000.0F, "Height from the base to the top of the tallest cloud, and the way streaks fall from there") USUAL(50.0F, 12000.0F) PER_PIECE;
+    float depth PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Height from the base to the top of the tallest cloud, and the way streaks fall from there") USUAL(50.0F, 12000.0F) PER_PIECE;
     float coverage PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of places, cells or heads that hold cloud. It thins a volume and a noise") PER_PIECE;
 
     union {

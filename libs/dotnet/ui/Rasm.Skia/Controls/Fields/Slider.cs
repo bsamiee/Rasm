@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -82,7 +83,14 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
 
     public bool ShowsName(BuildContext context)
         => Kind == ControlKind.Scrub || ((Kind == ControlKind.Bar || Kind == ControlKind.Dial)
-            && context.Style<SliderStyle>().Combine(Style.Rules.Of<SliderStyle>()).Caption.Exists(static place => place.ShowsName));
+            && Resolved(context).Caption.Exists(static place => place.ShowsName));
+
+    [Description("What the sheet around it says of a slider, then of one over pictures, then what this one says itself")]
+    private SliderStyle Resolved(BuildContext context) {
+        SliderStyle sheet = context.Style<SliderStyle>();
+        SliderStyle stated = sheet.OverPictures.Filter(_ => !Behind.IsEmpty).Fold(sheet, static (held, over) => held.Combine(over)).Combine(Style.Rules.Of<SliderStyle>());
+        return stated with { Rules = stated.Rules.Combine(Style.Rules) };
+    }
 
     View ISlider.Placed(Option<View> label, Seq<View> behind, Option<Key> columns)
         => this with { Label = Label || label, Behind = Behind + behind, SharedColumns = columns || SharedColumns };
@@ -91,12 +99,10 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
 
     public override View Build(BuildContext context)
         => Value.Measured(context.Format).Match(
-            Some: measured => Shown(measured, context.Style<SliderStyle>(), context),
+            Some: measured => Shown(measured, Resolved(context), context),
             None: () => new Readout<T>(Value).Build(context));
 
-    private View Shown(Measurement<T> value, SliderStyle sheet, BuildContext context) {
-        SliderStyle stated = sheet.OverPictures.Filter(_ => !Behind.IsEmpty).Fold(sheet, static (held, over) => held.Combine(over)).Combine(Style.Rules.Of<SliderStyle>());
-        SliderStyle style = stated with { Rules = stated.Rules.Combine(Style.Rules) };
+    private View Shown(Measurement<T> value, SliderStyle style, BuildContext context) {
         Measurement<T> measured = value with {
             Fine = Fine,
             Ordered = Ends,

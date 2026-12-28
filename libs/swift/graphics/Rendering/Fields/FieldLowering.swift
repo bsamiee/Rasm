@@ -1,4 +1,4 @@
-public import Foundation
+package import Foundation
 internal import MemberwiseInit
 internal import OrderedCollections
 public import ShadingLayout
@@ -20,7 +20,7 @@ public struct FieldRefusal: Error, Equatable {
     }
 }
 
-package struct FieldTypes: Sendable {
+@safe package struct FieldTypes: Sendable {
     package static let shared = unsafe Self(count: 0) { nil }
 
     private static let kinds: [String: UInt32] = Dictionary(
@@ -62,10 +62,16 @@ package struct FieldMeasurement: Equatable, Sendable {
     package var measurements: [FieldMeasurement] = []
     package var prepared: [Field: Field] = [:]
     package var content: FieldPicture? = nil
+    package var delay: Double = 0
+
+    private var clock: Field? { delay == 0 ? nil : Field(field_time(clock: 0, offset: Float(delay), pace: 1, hold: 0, period: 0, returning: 0)) }
 
     fileprivate func shown(_ record: AuthoredRecord) -> AuthoredRecord { content.map(record.showing) ?? record }
 
-    fileprivate func record(of field: Field) -> AuthoredRecord { shown((prepared[field] ?? field).record(over: extent)) }
+    fileprivate func record(of field: Field) -> AuthoredRecord {
+        let record = shown((prepared[field] ?? field).record(over: extent))
+        return clock.map { clock in field == clock ? record : record.timed(by: clock) } ?? record
+    }
 
     fileprivate func order(of roots: [Field]) -> OrderedSet<Field> {
         func visit(_ field: Field, _ order: inout OrderedSet<Field>) {
@@ -122,7 +128,7 @@ package struct LoweredRecord: Equatable, Sendable {
     package let isMoving: Bool
     package let readsContent: Bool
 
-    package func heading<Heading: BitwiseCopyable>(as _: Heading.Type) -> Heading { heading.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Heading.self) } }
+    package func heading<Heading: BitwiseCopyable>(as _: Heading.Type) -> Heading { unsafe heading.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Heading.self) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -148,13 +154,21 @@ extension Field {
             let written = unsafe writer.written(record, numbers: [:])
             let needed = unsafe build(written, nil)
             var rows = Data(count: needed.reason == 0 ? needed.bytes : 0)
-            _ = rows.withUnsafeMutableBytes { bytes in unsafe bytes.baseAddress.map { first in unsafe build(written, first) } }
+            _ = unsafe rows.withUnsafeMutableBytes { bytes in unsafe bytes.baseAddress.map { first in unsafe build(written, first) } }
             return needed.reason == 0 ? rows : nil
         }
     }
 }
 
 extension AuthoredRecord {
+    fileprivate func timed(by clock: Field) -> Self {
+        unsafe timed(by: clock, at: \field_noise.clock).timed(by: clock, at: \field_scatter.clock).timed(by: clock, at: \field_time.clock).timed(by: clock, at: \field_touches.clock)
+    }
+
+    private func timed<Record: BitwiseCopyable>(by clock: Field, at place: KeyPath<Record, UInt32>) -> Self {
+        name == String(describing: Record.self) && !members.contains { member in member.offset == MemoryLayout<Record>.place(of: place) } ? holding(clock, at: place) : self
+    }
+
     package func lowered(behind heading: Self, under conditions: FieldConditions = .init(), types: FieldTypes = .shared) throws(FieldRefusal) -> LoweredRecord {
         try conditions.shown(heading.followed(by: self)).lowered(from: RecordArena.aligned(heading.bytes.count), under: conditions, types: types)
     }
@@ -190,7 +204,7 @@ extension AuthoredRecord {
             case let cause: throw FieldRefusal(cause: cause, field: lowered.field == 0 ? nil : order[Int(lowered.field) - 1], reason: lowered.reason, entry: lowered.entry, part: lowered.part)
             }
         }
-        let sized = try unsafe lower(into: nil, nil)
+        let sized = try lower(into: nil, nil)
         let chain = unsafe writer.arena.room(Int(sized.bytes))
         let slots = unsafe writer.arena.room(Int(sized.pictures) * MemoryLayout<field_picture_slot>.stride).bindMemory(to: field_picture_slot.self, capacity: Int(sized.pictures))
         let lowered = try unsafe lower(into: chain, slots, sized: sized)
@@ -243,7 +257,7 @@ private struct RecordWriter {
 
     @unsafe func written(_ record: AuthoredRecord, numbers: [Field: UInt32]) -> UnsafeMutableRawPointer {
         let bytes = unsafe arena.copy(record.bytes)
-        unsafe record.members.forEach { member in
+        record.members.forEach { member in
             switch member.content {
             case .field(let field): unsafe bytes.storeBytes(of: numbers[field] ?? 0, toByteOffset: member.offset, as: UInt32.self)
             case .picture(let picture): unsafe bytes.storeBytes(of: slot(of: picture), toByteOffset: member.offset, as: field_picture_slot.self)
@@ -276,9 +290,9 @@ private struct RecordWriter {
         return unsafe field_picture_slot(texture: token, path: nil, content: picture.holds, form: picture.form, slot: 0)
     }
 
-    @unsafe func picture(in slot: field_picture_slot) -> FieldPicture? { unsafe slot.texture.map { token in unsafe pictures[Int(bitPattern: token) - 1] } }
+    @unsafe func picture(in slot: field_picture_slot) -> FieldPicture? { unsafe slot.texture.map { token in pictures[Int(bitPattern: token) - 1] } }
 }
 
 extension Data {
-    fileprivate mutating func store(_ value: some BitwiseCopyable, at offset: Int) { withUnsafeBytes(of: value) { bytes in unsafe replaceSubrange(offset..<(offset + bytes.count), with: bytes) } }
+    fileprivate mutating func store(_ value: some BitwiseCopyable, at offset: Int) { Swift.withUnsafeBytes(of: value) { bytes in unsafe replaceSubrange(offset..<(offset + bytes.count), with: bytes) } }
 }

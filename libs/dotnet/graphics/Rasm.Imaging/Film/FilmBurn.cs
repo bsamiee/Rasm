@@ -4,6 +4,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Film;
@@ -50,16 +51,16 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
 
     private Fin<ImageFilter.Burned> Film(EffectContext context)
         => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), [], None)
-           from heat in Heat(context, context.Numbered(run.Time - Stop.Stood(run.Time)), run, small => new ImageFilter.Burned(this, small))
-           select new ImageFilter.Burned(this, run with { Heat = heat });
+           from heat in Heat(context, context.Numbered(run.Time - Stop.Stood(run.Time)), run, small => new ImageFilter.Burned(this, small) { Wanted = imaging_film_burn_role.heat })
+           select new ImageFilter.Burned(this, run) { Held = [.. heat.ToSeq().Map(static held => (imaging_film_burn_role.heat, held))] };
 
-    [Description("Heat of film from a small picture of the frame that stands in the gate, so every size and every part of that frame burns alike. None where a still, or a shot without frames, shows no more than the part in hand")]
+    [Description("Heat a film gives of a small picture of the frame that stands in the gate, so every size and every part of that frame burns alike. None where a still, or a shot without frames, shows no more than the part in hand")]
     internal static Fin<Option<Picture>> Heat(EffectContext context, int standing, FilmRun run, Func<FilmRun, ImageFilter> film) {
         PixelExtent size = context.Canvas.Fitted(s_small);
         return context.Shot.Filter(_ => context.Time.IsSome).Traverse(_ => context.Ahead(standing, Some(size))).As()
             .Map(found => found.Filter(static held => held.Context.Window.IsNone).Map(Picture (held) => new Picture.Filtered(
                 held.Context.Extent == size ? held.Context.Decoded(held.Input) : new Picture.Filtered(held.Context.Decoded(held.Input), new ImageFilter.Scale(size, Sampling.Linear)),
-                new ImageFilter.Heated(film(new FilmRun(size, run.Time) { Reel = run.Reel })))));
+                film(new FilmRun(size, run.Time) { Reel = run.Reel }))));
     }
 
     [Description("Light that passed the film, with what shows through the hole laid under it")]

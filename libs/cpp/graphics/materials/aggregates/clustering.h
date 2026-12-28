@@ -35,8 +35,6 @@ private:
 
     auto crowds() const -> bool { return contrast > 0.0F && metal::any(float3(reach) > 0.0F); }
 
-    auto guided() const -> bool { return rich.field != 0U || rich.response.knots.count > 0U; }
-
     auto richest() const -> float {
         const field_knot_rows knots = rich.response.knots;
         return fold(Steps<field_rows_limit>(knots.count), float(knots.count == 0U), [&](const uint index, const float held) { return metal::max(held, float4(knots.first[index].value).x); });
@@ -96,7 +94,7 @@ inline auto material_clustering::ceiling() const -> float { return richest() / a
 
 inline auto material_clustering::accepted(const Surface_location middle, const float breadth, const uint seed) const -> float {
     const auto crowded = [&] { return metal::exp(contrast * metal::min(wave(middle, seed).value - 1.0F, 0.0F)); };
-    const float share = guided() ? metal::saturate(safe_div(rich.mean(middle.point.xy, metal::float2x2(breadth)), richest())) : 1.0F;
+    const float share = rich.stated() ? metal::saturate(safe_div(rich.mean(middle.point.xy, metal::float2x2(breadth)), richest())) : 1.0F;
     return crowds() ? share * crowded() : share;
 }
 
@@ -115,7 +113,7 @@ inline auto material_clustering::crowd(const Surface_location at, const uint see
         return {content, crowded, scale * float2(1.0F, safe_div(sparse, open)), metal::max(square - 1.0F, 0.0F)};
     };
     const Crowd around = crowds() ? gathered() : Crowd{1.0F};
-    return guided() ? around.enriched(min(max(rich(at), 0.0F), richest())) : around;
+    return rich.stated() ? around.enriched(min(max(rich(at), 0.0F), richest())) : around;
 }
 
 inline auto material_clustering::alike(const float own, const Surface_location middle, const uint seed) const -> float {

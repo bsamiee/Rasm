@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Darkroom.Grading;
@@ -33,8 +34,6 @@ using Wacton.Unicolour;
 namespace Darkroom.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-internal sealed record KeptCamera(KeptGeneration Source, CameraView Camera);
 
 internal sealed record PictureReading(Option<GradedFrame> Frame) {
     private sealed class Exposure(Guid id, Option<KeptGeneration> kept, Option<GradedFrame> frame,
@@ -122,15 +121,16 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public Option<GradedFrame> Previous { get; init; }
     public Gamut Working { get; init; } = Gamut.StandardRgb;
     public Option<CameraView> LiveCamera { get; init; }
-    internal Option<(string Name, float Left, float Width)> LiveRegion { get; init; }
-    public Option<string> LiveCameraName => LiveRegion.Map(static region => region.Name).Filter(static name => !string.IsNullOrWhiteSpace(name));
-    internal Option<ViewportStyleChoice> LiveStyle { get; init; }
-    public Option<Guid> LiveViewport { get; init; }
+    public Option<string> LiveCameraName { get; init; }
+    public Option<string> LiveStyle { get; init; }
+
+    [Description("Viewport that shows the picture: the one whose styles are compared, else one that stands at the camera of the picture, else the active one")]
+    public Option<(Guid Viewport, CameraView Camera)> Viewer { get; init; }
     public Option<DocumentStamp> SceneStamp { get; init; }
     internal (long Model, long Cameras) PlanRevision { get; init; }
     internal HashMap<Guid, long> PlanPorts { get; init; }
     public Option<Tolerances> Tolerance { get; init; }
-    public HashMap<Guid, KeptCamera> Prints { get; init; }
+    public HashMap<Guid, (KeptGeneration Source, CameraView Camera)> Prints { get; init; }
     public Option<float> HighlightStops { get; init; }
     public Option<Angle> Accent { get; init; }
     public HashMap<Guid, PictureDifference> Reaches { get; init; }
@@ -152,7 +152,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
            where (long)prior.Pixels.Width * now.Pixels.Height == (long)prior.Pixels.Height * now.Pixels.Width && now.Matches(prior, tolerances)
            select previous;
 
-    public bool Walking(Tolerances tolerances) => Frame.Exists(frame => LiveCamera.Exists(live => !live.Pose.Matches(frame.Camera.Pose, tolerances)));
+    public bool Walking(Tolerances tolerances) => Frame.Exists(frame => Viewer.Exists(viewer => !viewer.Camera.Pose.Matches(frame.Camera.Pose, tolerances)));
 
     public Fin<GradedFrame> RequiredFrame => Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(Frame)));
 
@@ -187,7 +187,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     private static StateReading<PictureReading> Reading(RhinoDoc doc, StateSource<WorkspaceView> view, PictureCache cache) {
         StateSource<EffectChain> stacks = EffectList.Source<GradeEffect, EffectChain>(doc);
-        StateReading<Option<(Guid Viewport, CameraView Camera)>> live = CameraSource.Live(doc, new ViewportTarget.Active());
+        StateReading<Option<(Guid Viewport, CameraView Camera)>> live = CameraSource.Live(doc, ViewportTarget.Active);
         Ref<Option<Owned<Exposure>>> slot = Ref(Option<Owned<Exposure>>.None);
         Ref<Option<Owned<(KeptGeneration Kept, Option<GradedFrame> Frame)>>> comparison =
             Ref(Option<Owned<(KeptGeneration, Option<GradedFrame>)>>.None);
@@ -195,10 +195,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         Atom<long> revisions = Atom(0L);
         Atom<(long Model, long Cameras)> plan = Atom((Model: 0L, Cameras: 0L));
         Atom<HashMap<Guid, long>> ports = Atom(HashMap<Guid, long>());
-        Atom<long> styleVersion = Atom(0L);
-        Atom<Option<(Guid Viewport, long Version, ViewportStyleChoice Mode)>> style = Atom(Option<(Guid Viewport, long Version, ViewportStyleChoice Mode)>.None);
-        HostEvent<Unit> styles = (Viewports.ModeSwitched.In(doc).Signal() + DisplayModes.Changed.Signal()).PerTurn()
-            .Choose(_ => Some(styleVersion.Swap(static version => version + 1))).Signal();
+        HostEvent<Unit> styles = (Viewports.ModeSwitched.In(doc).Signal() + DisplayModes.Changed.Signal()).PerTurn().Signal();
         HostEvent<Unit> model = (DocumentEvents.ModelChanged(doc) + DocumentEvents.PropertiesChanged.In(doc).Signal()).PerTurn()
             .Choose(_ => Some(plan.Swap(static revision => (revision.Model + 1, revision.Cameras)))).Signal();
         HostEvent<Unit> cameras = NamedTable.Catalog(NamedViewState.Table, SnapshotState.Table).Marks
@@ -210,30 +207,29 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         IO<long> changed = revisions.SwapIO(static value => value + 1);
         Conduit<Unit, Unit> arrived = Conduit.make(Buffer<Unit>.Newest(1));
 
-        IO<Exposure> Open(Guid id, Option<KeptGeneration> kept,
-            Func<DocumentMark, IO<Option<GradedFrame>>> frame, Option<RenderSession> session = default, bool final = false)
-            => Scopes.Replace(slot,
-                from mark in DocumentMark.Since(doc)
-                from current in Scopes.Acquired(frame(mark))
-                from rebased in current.Bind(static graded => graded.Stamp).Traverse(mark.Rebase).As()
-                from revision in changed
-                let exposure = new Exposure(id, kept, current, mark, session.Map(static found => found.Id), final)
-                from edited in mark.Changed.Within(_ => arrived.Post(unit))
-                from observed in session.Traverse(found => found.Events.Of<RenderWindowEvent.SessionStateChanged>()
-                    .Within(_ => arrived.Post(unit), Delivery.Posted)).As()
-                from watched in current.Traverse(graded => Scopes.Forked(graded.Changed.ReduceIO(unit, (_, _) =>
-                    changed.Bind(_ => arrived.Post(unit)).Map(static _ => Reduced.Continue(unit))))).As()
-                from measured in current.Traverse(graded => Scopes.Forked(exposure.Measure(graded, arrived.Post(unit)))).As()
-                select exposure).Scoped(Some(cache.Lifetime));
+        IO<Exposure> Open(Guid id, Option<KeptGeneration> kept, Option<RenderSession> session, EffectChain stack, bool final, bool completed)
+            => from mark in DocumentMark.Since(doc)
+               from current in Scopes.Acquired(kept.Match(Some: held => KeptFrames.Find(doc, held, KeptSize.Picture),
+                   None: () => session.Traverse(found => OpenLive(mark, found, stack, final, completed)).As()))
+               from rebased in current.Bind(static graded => graded.Stamp).Traverse(mark.Rebase).As()
+               from revision in changed
+               let exposure = new Exposure(id, kept, current, mark, session.Map(static found => found.Id), final)
+               from edited in mark.Changed.Within(_ => arrived.Post(unit))
+               from observed in session.Traverse(found => found.Events.Of<RenderWindowEvent.SessionStateChanged>()
+                   .Within(_ => arrived.Post(unit), Delivery.Posted)).As()
+               from watched in current.Traverse(graded => Scopes.Forked(graded.Changed.ReduceIO(unit, (_, _) =>
+                   changed.Bind(_ => arrived.Post(unit)).Map(static _ => Reduced.Continue(unit))))).As()
+               from measured in current.Traverse(graded => Scopes.Forked(exposure.Measure(graded, arrived.Post(unit)))).As()
+               select exposure;
 
-        IO<Option<GradedFrame>> OpenLive(DocumentMark mark, RenderSession session, EffectChain stack, bool final, bool completed)
+        IO<GradedFrame> OpenLive(DocumentMark mark, RenderSession session, EffectChain stack, bool final, bool completed)
             => from source in IO.lift(() => session.Document.IfNone(doc)).OnMainThread
                from stamp in source.Equals(doc) ? mark.Stamp : DocumentStamp.Of(source)
                from run in GradeEffect.Run(Some(source), stack)
                from camera in session.Camera
                from opened in GradedFrame.Open(run with { Rendering = !final, SourceDenoise = completed ? run.SourceDenoise : None },
                    session, camera, Some(stamp))
-               select Some(opened);
+               select opened;
 
         IO<Option<T>> Held<TKey, T>(Ref<Option<Owned<T>>> resource, Option<TKey> requested, Func<T, TKey, bool> matches, Func<TKey, IO<T>> acquire)
             where TKey : notnull
@@ -247,6 +243,15 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             => Held(comparison, previous, static (prior, kept) => prior.Kept == kept, kept =>
                 Scopes.Acquired(KeptFrames.Find(doc, kept, KeptSize.Picture)).Map(frame => (Kept: kept, Frame: frame)))
                 .Map(static found => found.Bind(static prior => prior.Frame));
+
+        IO<Option<(Guid Viewport, CameraView Camera)>> Viewing(Option<(Guid Viewport, CameraView Camera)> active,
+            Option<ViewportComparison> compared, Option<GradedFrame> frame, Tolerances tolerances) {
+            bool Shows((Guid Viewport, CameraView Camera) viewer)
+                => compared.Match(Some: held => viewer.Viewport == held.ViewportId,
+                    None: () => frame.ForAll(graded => viewer.Camera.Pose.Matches(graded.Camera.Pose, tolerances)));
+            return active.ForAll(Shows) ? IO.pure(active)
+                : CameraSource.Read(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true)).Map(seen => seen.Find(Shows) || active);
+        }
 
         IO<DocumentMark> watchScene =
             from opened in DocumentMark.Since(doc)
@@ -271,26 +276,19 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 || stopped.Exists(item => shown.DismissedStop != Some(item.Id) && held.Exists(opened => opened.Id == item.Id))
             let browsing = shown.Entry.Filter(_ => !inProgress)
             from saved in browsing.Traverse(entry => {
-                IO<(Option<KeptGeneration> Current, Option<KeptGeneration> Previous)> empty = IO.pure(
-                    (Current: Option<KeptGeneration>.None, Previous: Option<KeptGeneration>.None));
-                return shown.PinnedPrints.Values.Take(1).Any(kept => kept.Entry == entry)
-                    ? shown.PinnedPrints.Find(shown.Moment).Match(
-                        Some: kept => KeptFrames.Pair(entry, shown.Moment, Some(kept)),
-                        None: () => empty)
-                    : ViewList.Contains(doc, entry).Bind(present => present ? KeptFrames.Pair(entry, shown.Moment) : empty);
+                bool pinned = shown.PinnedPrints.Values.Take(1).Any(kept => kept.Entry == entry);
+                Option<KeptGeneration> pin = shown.PinnedPrints.Find(shown.Moment).Filter(_ => pinned);
+                return (pinned ? IO.pure(pin.IsSome) : ViewList.Contains(doc, entry)).Bind(present => present ? KeptFrames.Pair(entry, shown.Moment, pin)
+                    : IO.pure((Current: Option<KeptGeneration>.None, Previous: Option<KeptGeneration>.None)));
             }).As()
-            from selected in saved.Match(
-                Some: pair => pair.Current.Match(
-                    Some: kept => held.Filter(prior => prior.Kept == Some(kept))
-                        .Map(static value => IO.pure(value)).IfNone(() => Open(kept.Entry, Some(kept),
-                            _ => KeptFrames.Find(doc, kept, KeptSize.Picture))).Map(Some),
-                    None: () => Scopes.Clear(slot).Map(static _ => Option<Exposure>.None)),
+            let requested = saved.Match(
+                Some: static pair => pair.Current.Map(static kept => (Id: kept.Entry, Kept: Some(kept), Session: Option<RenderSession>.None, Final: false)),
                 None: () => session.Filter(found => shown.DismissedStop != Some(found.Id)
                         && state.Exists(static item => item.State.Valuable || item.State.Status is RenderStatus.Rendering or RenderStatus.Completed))
-                    .Match(Some: found => held.Filter(prior => prior.SessionId == Some(found.Id) && prior.Final == final)
-                        .Map(static value => IO.pure(value)).IfNone(() => Open(found.Id, None,
-                            mark => OpenLive(mark, found, stack, final, completed), Some(found), final)).Map(Some),
-                        None: () => IO.pure(held.Filter(static prior => prior.SessionId.IsSome))))
+                    .Map(found => (found.Id, Kept: Option<KeptGeneration>.None, Session: Some(found), Final: final)))
+            from selected in saved.IsNone && requested.IsNone ? IO.pure(held.Filter(static prior => prior.SessionId.IsSome))
+                : Held(slot, requested, static (opened, asked) => (opened.Kept, opened.SessionId, opened.Final) == (asked.Kept, asked.Session.Map(static found => found.Id), asked.Final),
+                    asked => Open(asked.Id, asked.Kept, asked.Session, stack, asked.Final, completed))
             from previous in Compared(saved.Filter(_ => shown.Held<PictureTool.Compare>().IsSome).Bind(static pair => pair.Previous))
             from papered in selected.Traverse(exposure => exposure.Paper(doc)).As()
             from revision in revisions.ValueIO
@@ -300,29 +298,22 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from stamp in sceneMark.Traverse(static mark => mark.Stamp).As()
             from tolerances in Tolerances.Read(doc)
             from active in live.Read
-            let version = styleVersion.Value
-            from liveStyle in active.Traverse(current => style.Value.Filter(rating => rating.Viewport == current.Viewport && rating.Version == version)
-                .Map(rating => IO.pure(Some(rating.Mode))).IfNone(() => ViewportComparison.CurrentOf(doc, new ViewportTarget.Id(current.Viewport))
-                    .Bind(found => style.SwapIO(_ => Some((current.Viewport, version, found.Mode))).Map(_ => Some(found.Mode)))
-                    | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<ViewportStyleChoice>.None)))).As()
             let result = picture.IfNone(static () => new PictureReading(None))
+            from viewer in Viewing(active, shown.ViewportComparison, result.Frame, tolerances)
+            from followed in cache.Follow(stamp.Bind(now => viewer.Map(seen => (now, seen.Camera.Pose))))
             from projection in IO.lift(() => (
                 Sheets: result.Frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>()),
-                Region: from current in active
-                        from viewPort in Optional(doc.Views.ActiveView)
-                        where viewPort.ActiveViewportID == current.Viewport
-                        let local = viewPort.ActiveViewport
-                        let bounds = local.Bounds
-                        let width = (float)viewPort.MainViewport.Bounds.Width
-                        where width > 0f && bounds.Width > 0
-                        select (local.Name, local.Id == viewPort.MainViewport.Id ? 0f : bounds.Left / width, bounds.Width / width))).OnMainThread
+                Live: Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport).Filter(port => active.Exists(current => current.Viewport == port.Id)).Map(static port => {
+                    using DisplayModeDescription? style = port.DisplayMode;
+                    return (port.Name, Style: Optional(style?.LocalName));
+                }))).OnMainThread
             select result with {
                 Sheets = projection.Sheets,
                 Previous = previous,
                 LiveCamera = active.Map(static current => current.Camera),
-                LiveRegion = projection.Region,
-                LiveStyle = liveStyle.Flatten(),
-                LiveViewport = active.Map(static current => current.Viewport),
+                LiveCameraName = projection.Live.Map(static port => port.Name).Filter(static name => !string.IsNullOrWhiteSpace(name)),
+                LiveStyle = projection.Live.Bind(static port => port.Style),
+                Viewer = viewer,
                 SceneStamp = stamp,
                 PlanRevision = plan.Value,
                 PlanPorts = ports.Value,

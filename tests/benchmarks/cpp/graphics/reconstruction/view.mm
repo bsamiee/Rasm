@@ -19,6 +19,7 @@
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "graphics/reconstruction/frames.h"
+#include "graphics/shading/camera.h"
 #include "metal/buffer.hpp"
 #include "metal/runner.hpp"
 
@@ -30,8 +31,10 @@ namespace {
 
 constexpr float traced_share = 3.0F;
 constexpr float level = 0.5F;
-constexpr metal_packed_float4x4 still{.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
-constexpr metal_packed_float4x4 lens{.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 0, 0.1F}, {0, 0, -1, 0}}};
+constexpr shading_camera_view ahead{
+    .camera = {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}, .lens = {.kind = shading_camera_projection_rectilinear, .size = {2.0F, 2.0F}}},
+    .depth = {.scale = 10.0F, .reciprocal = 1U}
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -97,9 +100,7 @@ auto draw(View& view, bool interpolates, bool resets) -> std::expected<double, s
             .motion = view.motion,
             .depth = view.depth,
             .guides = &guides,
-            .world_to_view = still,
-            .view_to_clip = lens,
-            .depth_reversed = 1U,
+            .view = ahead,
             .reset = resets ? 1U : 0U
         };
         auto between = frame;

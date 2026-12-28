@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <print>
 #include <ranges>
 #include <span>
@@ -26,7 +27,10 @@
 #include <vector>
 
 #include "counters.hpp"
+#include "heap.hpp"
 #include "host.hpp"
+
+#pragma weak bench_heap_recorder
 
 extern "C" {
 auto thread_selfcounts(std::uint32_t kind, void* buffer, std::size_t size) -> int;
@@ -110,7 +114,10 @@ auto main(int argc, char** const argv) -> int {
     @autoreleasepool {
         auto* const process = NSProcessInfo.processInfo;
         return bench::run(std::views::counted(argv, argc),
-            {.describe = [process] { bench::describe_host(process); }, .thermal_state = [process] { return bench::thermal_state(process.thermalState); }, .thread_counters = bench::thread_counters()},
+            {.describe = [process] { bench::describe_host(process); },
+                .recorder = &bench_heap_recorder == nullptr ? std::nullopt : std::optional<const bench::Heap_recorder&>{bench_heap_recorder},
+                .thermal_state = [process] { return bench::thermal_state(process.thermalState); },
+                .thread_counters = bench::thread_counters},
             [](std::string_view message) static { std::println(stderr, "{}", message); });
     }
 }

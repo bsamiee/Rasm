@@ -17,7 +17,9 @@ target_frameworks(rasm-test-metal-compute PUBLIC Foundation Metal NEEDED CoreGra
 
 add_library(rasm-bench-metal STATIC runner.mm)
 target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES runner.hpp)
-target_link_libraries(rasm-bench-metal PUBLIC rasm-bench rasm-graphics rasm-test-metal-compute)
+target_link_libraries(rasm-bench-metal PUBLIC rasm-bench rasm-graphics rasm-test-metal-compute PRIVATE rasm-scheduling)
+target_frameworks(rasm-bench-metal PRIVATE CoreFoundation IOKit)
+target_compile_definitions(rasm-bench-metal PRIVATE "GRAPHICS_SHADERS=\"$<TARGET_FILE_DIR:rasm-graphics>/rasm-graphics.metallib\"")
 
 # --- [HARNESS]
 
@@ -111,6 +113,9 @@ function(add_metal_suite target)
     add_metal_executable(${target} ${suite_UNPARSED_ARGUMENTS})
     if(NOT CMAKE_DISABLE_PRECOMPILE_HEADERS)
         target_precompile_headers(${target} REUSE_FROM rasm-test-metal-tests)
+        get_property(units TARGET ${target} PROPERTY SOURCES)
+        list(FILTER units INCLUDE REGEX "[.]cpp$")
+        set_source_files_properties(${units} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     endif()
     set(limit ${suite_TIMEOUT})
     list(TRANSFORM limit PREPEND "TIMEOUT;")

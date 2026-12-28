@@ -37,13 +37,28 @@
             "reach": 0.004,
             "grain": 0.00022,
             "specks": 0.35,
-            "clouding": 0.7,
-            "cloud": 0.12,
+            "unevenness": 0.7,
+            "patch": 0.12,
             "seed": 8
         },
-        "city_sill": { "synonyms": ["dirty", "grimy", "sooty"], "base": "household", "lint": { "density": 0.002 }, "matter": "city_grit", "fall": 150.0, "years": 10.0, "settling": 0.95, "reach": 0.008, "grain": 0.0003, "specks": 0.5, "clouding": 0.4, "cloud": 0.05, "seed": 9 },
+        "city_sill": { "synonyms": ["dirty", "grimy", "sooty"], "base": "household", "lint": { "density": 0.002 }, "matter": "city_grit", "fall": 150.0, "years": 10.0, "settling": 0.95, "reach": 0.008, "grain": 0.0003, "specks": 0.5, "unevenness": 0.4, "patch": 0.05, "seed": 9 },
         "open_ledge": { "synonyms": ["street dust"], "base": "city_sill", "rains": 110.0, "washed": 0.98, "blown": 10.0, "seed": 11 },
-        "attic_beam": { "base": "household", "fall": 10.0, "years": 60.0, "clouding": 0.5, "seed": 10 }
+        "road_salt": {
+            "synonyms": ["salt stain", "dried brine", "white road", "salt residue"],
+            "source": "National Salt Spreading Research Group: 10 to 20 g to a square meter in one spreading. A kilogram of crystals 50 um across shades 14 square meters. How it gathers is a choice",
+            "matter": { "base": "salt", "scattering": 11100.0 },
+            "fall": 20000.0,
+            "years": 0.00274,
+            "settling": 0.3,
+            "gathering": 2.0,
+            "reach": 0.004,
+            "grain": 0.0003,
+            "specks": 0.4,
+            "unevenness": 1.0,
+            "patch": 0.3,
+            "seed": 12
+        },
+        "attic_beam": { "base": "household", "fall": 10.0, "years": 60.0, "unevenness": 0.5, "seed": 10 }
     },
     "material_wiping": { "fingertip": { "synonyms": ["smudge", "smear"], "width": 0.013, "margin": 0.0015, "left": 0.05, "streak": 0.0005, "streaking": 0.6, "heaped": 0.5, "seed": 1 }, "cloth": { "width": 0.1, "margin": 0.01, "left": 0.12, "streak": 0.003, "streaking": 0.9, "heaped": 0.05, "seed": 2 } },
     "material_fingerprints": {

@@ -8,11 +8,17 @@ namespace Rasm.Materials.Forming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Points of a material that the pixels of a view show")]
+[Description("Points of a material that the pixels of a view show, and the textures that take them")]
 public sealed record MaterialPoints(
     [property: Description("Four lanes of 32-bit floats. Place in the material in meters, with coverage above 0 in alpha where a surface is seen")] SurfaceTexture Places,
     [property: Description("Four lanes of 16-bit or 32-bit floats. Meters the place moves on the material's plane from one pixel to the next, toward the right in the first two lanes and down in the last")]
     SurfaceTexture Steps) {
+    [Description("Each the size of the points. Directions run along the right and down of the material, not of the view")]
+    public Seq<MaterialPlane> Planes { get; init; }
+
+    [Description("Array texture that takes whole rows of the surface record, one slice for each bit of the mask")]
+    public Option<(SurfaceTexture Texture, ulong Mask)> Rows { get; init; }
+
     [Description("One lane of 32-bit whole numbers naming the surface of each point. Omit where all belong to the first object")]
     public Option<SurfaceTexture> Slots { get; init; }
 
@@ -24,6 +30,9 @@ public sealed record MaterialPoints(
 
     [Description("Number the caller changes with the points. The same number as in the last call leaves them as they were read, and 0 reads them anew")]
     public ulong Contents { get; init; }
+
+    internal Seq<SurfaceTexture> Textures
+        => Seq(Places, Steps) + Slots.ToSeq() + Planes.Map(static plane => plane.Texture) + Rows.Map(static rows => rows.Texture).ToSeq();
 
     internal unsafe material_points Parameters(MaterialLibrary library, PinnedMemory pins) => new() {
         places = library.Address(Places, pins),
@@ -61,15 +70,11 @@ public sealed unsafe class MaterialSampler : IDisposable {
 
     internal static IO<MaterialSampler> Of(MaterialProgram program, MaterialDomain.Tile domain, ulong memory, WorkPace pace)
         => IO.lift(() => {
-            using PinnedMemory pins = new();
-            material_domain planned = domain.Parameters(program, pins);
-            material_environment around = domain.Surroundings.Parameters(program.Library, pins);
             material_interface* table = program.Library.Table;
-            return MaterialSession.Of(program, domain, (form, instance, error) => {
-                (material_domain over, material_environment beside) = (planned, around);
+            return MaterialSession.Of(program, domain, (form, instance, over, around, error) => {
                 material_sampler* made = null;
-                return (table->sampler_create(form, instance, &over, &beside, memory, pace.Parameters, &made, error), (nint)made);
-            }, address => table->sampler_destroy((material_sampler*)address)).Map(static session => new MaterialSampler(session));
+                return (table->sampler_create(form, instance, over, around, memory, pace.Parameters, &made, error), (nint)made);
+            }, address => table->sampler_destroy((material_sampler*)address)).Map(static planned => new MaterialSampler(planned.Session));
         });
 
     [Description("Stops what is running and lets go of what was prepared")]
@@ -91,36 +96,33 @@ public sealed unsafe class MaterialSampler : IDisposable {
     // --- [FORMING]
 
     [Description("Forms the points, and first what lies around them. One that was stopped goes on when the same is asked for again")]
-    public IO<MaterialView> Write(MaterialPoints points, Seq<MaterialPlane> planes, Option<(SurfaceTexture Texture, ulong Mask)> rows = default, Option<IProgress<double>> progress = default)
-        => _session.InTurn(Written(points, planes, rows, progress));
+    public IO<MaterialView> Write(MaterialPoints points, Option<IProgress<double>> progress = default) => _session.InTurn(Written(points, progress));
 
     [Description("""
         Forms a design at the points of a view, or answers none where a newer design or a newer view was asked for while this one waited.
         The one being formed always finishes, so a control or a camera that keeps moving keeps showing
         """)]
-    public IO<Option<MaterialView>> Follow(
-        MaterialDesign design, MaterialPoints points, Seq<MaterialPlane> planes, Option<(SurfaceTexture Texture, ulong Mask)> rows = default, Option<MaterialInstance> instance = default)
-        => _session.Newest(Edited(design, None, instance).Bind(_ => Written(points, planes, rows, None)));
+    public IO<Option<MaterialView>> Follow(MaterialDesign design, MaterialPoints points, Option<MaterialInstance> instance = default)
+        => _session.Newest(Edited(design, None, instance).Bind(_ => Written(points, None)));
 
     [Description("Forms so many parts more, a part taking about one command of the pace. None until every point is formed")]
-    public IO<Option<MaterialView>> Advance(uint parts, MaterialPoints points, Seq<MaterialPlane> planes, Option<(SurfaceTexture Texture, ulong Mask)> rows = default)
-        => _session.InTurn(Writing(points, planes, rows, uint.Max(1u, parts), None));
+    public IO<Option<MaterialView>> Advance(uint parts, MaterialPoints points) => _session.InTurn(Writing(points, uint.Max(1u, parts), None));
 
-    private IO<MaterialView> Written(MaterialPoints points, Seq<MaterialPlane> planes, Option<(SurfaceTexture Texture, ulong Mask)> rows, Option<IProgress<double>> progress)
-        => Writing(points, planes, rows, 0u, progress).Bind(static view => IO.lift(view.ToFin(Errors.Cancelled)));
+    private IO<MaterialView> Written(MaterialPoints points, Option<IProgress<double>> progress)
+        => Writing(points, 0u, progress).Bind(static view => IO.lift(view.ToFin(Errors.Cancelled)));
 
-    private IO<Option<MaterialView>> Writing(MaterialPoints points, Seq<MaterialPlane> planes, Option<(SurfaceTexture Texture, ulong Mask)> rows, uint parts, Option<IProgress<double>> progress)
+    private IO<Option<MaterialView>> Writing(MaterialPoints points, uint parts, Option<IProgress<double>> progress)
         => _session.Watched((address, cancelled, share, error) => {
             using PinnedMemory pins = new();
             material_points stated = points.Parameters(_session.Library, pins);
-            material_plane* first = pins.Of<material_plane>(planes.Map(plane => plane.Parameters(_session.Library, pins)).ToArray());
+            material_plane* planes = pins.Of<material_plane>(points.Planes.Map(plane => plane.Parameters(_session.Library, pins)).ToArray());
             material_measure measure;
             material_texel mean;
-            material_status status = _session.Library.Table->sampler_write((material_sampler*)address, &stated, first, (nuint)planes.Count,
-                _session.Library.Address(rows.Map(static held => held.Texture), pins), rows.Map(static held => held.Mask).IfNone(0ul), parts, cancelled, share, &measure, &mean, error);
-            GC.KeepAlive((points, planes, rows));
+            material_status status = _session.Library.Table->sampler_write((material_sampler*)address, &stated, planes, (nuint)points.Planes.Count,
+                _session.Library.Address(points.Rows.Map(static rows => rows.Texture), pins), points.Rows.Map(static rows => rows.Mask).IfNone(0ul), parts, cancelled, share, &measure, &mean, error);
+            GC.KeepAlive(points);
             return (status, *share < 1d ? Option<(material_measure Measure, material_texel Mean)>.None : Some((measure, mean)));
-        }, points, progress).Map(static found => found.Map(static held => new MaterialView(new MaterialMeasure(held.Measure, MaterialMeasure.Stored), held.Mean)));
+        }, points, progress, points.Textures).Map(static found => found.Map(static held => new MaterialView(new MaterialMeasure(held.Measure, MaterialMeasure.Stored), held.Mean)));
 
     [Description("Steps that look across the whole surface, and what the planes show of each")]
     public IO<Seq<PreparedStep>> Prepared

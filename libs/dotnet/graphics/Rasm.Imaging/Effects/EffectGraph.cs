@@ -42,7 +42,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
         }
     }
 
-    [Description("How far the whole chain reads around a pixel, none while one of its effects needs the whole picture")]
+    [Description("How far the whole chain reads around a pixel, none while one of its effects needs the whole picture. EffectChain.Settled states what its effects measure before a part is drawn")]
     public Option<EffectReach> Reach => Steps.Traverse(static step => step.Reach).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (sum, reach) => sum + reach));
 
     [Description("Effects that need the whole picture and keep the chain from being drawn in windows")]
@@ -83,7 +83,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     internal static Fin<EffectGraph> Stepped(EffectGraph initial, Seq<Effect> effects)
         => effects.Filter(static effect => effect.Runs)
-            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.DisplayReferred ? graph.Start.Depth : None, Key = graph.Named(effect) }, graph.At)
+            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.DisplayReferred ? graph.Start.Depth : None, Key = graph.Named(effect), Surveyed = graph.Surveyed }, graph.At)
                 .Map(found => found.Map(step => graph with { Steps = graph.Steps.Add(step), Root = step.Mixed, Context = step.Context }).IfNone(graph) with { Applied = graph.Applied.Add(effect) }))
             .As()
             .Map(static graph => graph with { Through = StageOf(graph.Context) });
@@ -97,7 +97,9 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
     private Fin<(Picture Input, EffectContext Context)> At(int frame, Option<PixelExtent> size)
         => from shot in Start.Shot.ToFin(Fault.Of(ImagingReason.Missing, nameof(EffectContext.Shot)))
            from opened in shot.Frame(frame, size)
+           from whole in Start.Overview.Filter(_ => size.IsNone).Traverse(held => shot.Frame(frame, Some(held.Context.Extent))).As()
            let start = opened.Context with {
+               Overview = whole,
                Shot = Start.Shot,
                Images = Start.Images,
                Luts = Start.Luts,
@@ -108,6 +110,20 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
            }
            from graph in Stepped(new EffectGraph(start, [], opened.Input, start), Applied)
            select (graph.Root, graph.Context);
+
+    [Description("The overview of the picture a window is drawn from, as the next effect finds it")]
+    private Fin<Option<(Picture Input, EffectContext Context)>> Surveyed()
+        => Start.Overview.Traverse(whole => {
+            EffectContext start = whole.Context with {
+                Shot = whole.Context.Shot || Start.Shot.Map(shot => shot with { Frame = (_, _) => (whole.Input, whole.Context) }),
+                Images = Start.Images,
+                Luts = Start.Luts,
+                Clips = Start.Clips,
+                Time = Start.Time,
+                SourceColor = Some(whole.Context.SourceColor.IfNone((whole.Input, whole.Context.Encoding))),
+            };
+            return Stepped(new EffectGraph(start, [], whole.Input, start), Applied).Map(static graph => (graph.Root, graph.Context));
+        }).As();
 
     private Seq<Effect> All => Chain.IsEmpty ? Steps.Map(static step => step.Effect) : Chain;
 

@@ -1,8 +1,8 @@
 internal import Containers
-public import CoreGraphics
-internal import Foundation
+internal import CoreGraphics
+package import Foundation
 internal import ImageIO
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency package import Metal
 internal import ShadingLayout
 internal import Synchronization
 
@@ -73,7 +73,7 @@ extension CGImage {
         let texture = try device.texture(descriptor)
         switch drawn(bits: bits, in: space) {
         case (let bytes, let row)?:
-            _ = bytes.withUnsafeBytes { bytes in
+            _ = unsafe bytes.withUnsafeBytes { bytes in
                 unsafe bytes.baseAddress.map { first in unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: first, bytesPerRow: row) }
             }
             return texture

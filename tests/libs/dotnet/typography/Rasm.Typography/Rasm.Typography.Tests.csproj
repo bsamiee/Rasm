@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Rasm.Typography editing, justified lines and outlines in joined and unjoined scripts</Description>
+        <Description>Rasm.Typography editing, justified lines, tabs and visual order in joined and unjoined scripts</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -13,7 +13,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/typography/Rasm.Typography/Rasm.Typography.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/typography/Rasm.Unicode/Rasm.Unicode.csproj" />
     </ItemGroup>
 </Project>

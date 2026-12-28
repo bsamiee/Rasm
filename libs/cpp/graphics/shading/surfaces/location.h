@@ -130,6 +130,18 @@ MEANING("Right and down as they lie on the raster, at right angles, and the way 
     return metal::length_squared(cross) > FLT_EPSILON ? metal::float3x3(along, metal::cross(normal, along), normal * at.outward) : metal::float3x3(0.0F);
 }
 
+MEANING("Right and down of the raster in the plane of a place. A vector of that plane times it lies along them") static inline auto raster_plane(const Surface_location at) -> metal::float2x2 {
+    const metal::float3x3 axes = surface_axes(at);
+    return {axes[0].xy, axes[1].xy};
+}
+
+MEANING("A direction in the plane of a place as it lies on the raster, both as the cosine and the sine of twice their angle") static inline auto raster_moment(
+    const Surface_location at, const float2 moment) -> float2 {
+    const metal::float2x2 plane = raster_plane(at);
+    const metal::float2x2 seen = metal::transpose(plane) * metal::float2x2(moment, float2(moment.y, -moment.x)) * plane;
+    return float2(0.5F * (seen[0].x - seen[1].y), seen[0].y);
+}
+
 static inline auto planar_normal(const Surface_location at, const Dual<2> edge) -> float2 {
     const float2 across(edge.slope.x * at.dy.y - edge.slope.y * at.dx.y, edge.slope.y * at.dx.x - edge.slope.x * at.dy.x);
     const float determinant = at.dx.x * at.dy.y - at.dx.y * at.dy.x;

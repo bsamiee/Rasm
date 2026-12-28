@@ -15,7 +15,7 @@ public sealed partial class MaterialReason : IFaultReason {
     public static readonly MaterialReason Repeated = new("has a name already taken");
     public static readonly MaterialReason Circular = new("waits for itself");
     public static readonly MaterialReason Approved = new("belongs to an approved state");
-    public static readonly MaterialReason Missing = new("is missing from the library of materials, or that library from this system");
+    public static readonly MaterialReason Missing = new("is missing");
     public static readonly MaterialReason Invalid = new("does not fit what the operation takes");
     public static readonly MaterialReason Unsupported = new("needs what this library or this GPU lacks");
     public static readonly MaterialReason Failed = new("failed while it ran");
@@ -24,6 +24,11 @@ public sealed partial class MaterialReason : IFaultReason {
     public static readonly MaterialReason Interrupted = new("was interrupted by other work on the GPU, and can run again");
 
     public string Message { get; }
+
+    [Description("Names a file that is not there")]
+    internal static IO<T> Found<T>(string path, IO<T> read) => read.MapFail(error => IsAbsent(error) ? Fault.Of(Missing, path, inner: error) : error);
+
+    internal static bool IsAbsent(Error error) => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>();
 }
 
 [Description("Place in a design that an edit got wrong, with the limits it broke where it is a number")]

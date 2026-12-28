@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Skia.Accessibility;
@@ -65,7 +66,8 @@ public sealed record PresentedPane(Key Key, PanePlane Plane, SKRect Frame, Paint
     public bool Captured { get; init; }
     public Option<(Painting Since, Seq<SKRect> Area)> Damage { get; init; }
     public Seq<BackdropShape> Backdrops { get; init; }
-    public Seq<TouchShape> Touches { get; init; }
+    [Description("Where the pane takes the pointer, in its own points, for a host that states such a region ahead")]
+    public Seq<(SKRect Frame, Corners Corners, Touches Takes)> Touches { get; init; }
     public HashMap<Key, (SKRect Frame, SKRect Clip)> Controls { get; init; }
     public AccessibilityTree Accessibility { get; init; } = AccessibilityTree.Empty;
 
@@ -75,32 +77,37 @@ public sealed record PresentedPane(Key Key, PanePlane Plane, SKRect Frame, Paint
 
     public SKPoint Staged(SKPoint local) => local + Frame.Location;
 
-    public bool Accepts(SKPoint stage, Touches needed) => Visible && Clip.Contains(stage) && Touches.Exists(shape => shape.Accepts(Local(stage), needed));
+    [Description("The part that shows, in the points of the pane")]
+    public SKRect LocalClip => SKRect.Create(Local(Clip.Location), Clip.Size);
+
+    [Description("Whether glass or blur in the pane samples what lies behind it")]
+    public bool Samples => Backdrops.Exists(static shape => shape.Backdrop is Backdrop.Blur or Backdrop.Glass);
+
+    public bool Accepts(SKPoint stage, Touches needed) {
+        SKPoint at = Local(stage);
+        return Visible && Clip.Contains(stage)
+            && Touches.Exists(shape => shape.Takes.HasFlag(needed) && shape.Frame.Contains(at) && (shape.Corners == Corners.Square || Rounded(shape.Frame, shape.Corners)));
+
+        bool Rounded(SKRect frame, Corners corners) {
+            Vector4 radii = corners.Fitted(frame.Size).Clockwise;
+            Vector4 divisor = Vector4.ConditionalSelect(Vector4.GreaterThan(radii, Vector4.Zero), radii, Vector4.One);
+            Vector4 dx = Vector4.Max(Vector4.Zero, radii - new Vector4(at.X - frame.Left, frame.Right - at.X, frame.Right - at.X, at.X - frame.Left)) / divisor;
+            Vector4 dy = Vector4.Max(Vector4.Zero, radii - new Vector4(at.Y - frame.Top, at.Y - frame.Top, frame.Bottom - at.Y, frame.Bottom - at.Y)) / divisor;
+            return Vector4.LessThanOrEqualAll(dx * dx + dy * dy, Vector4.One);
+        }
+    }
 }
 
 [Flags]
 public enum Touches { None = 0, Press = 1, Menu = 1 << 1, Scroll = 1 << 2, Magnify = 1 << 3 }
 
+[Description("Where a pane stands: in the panel, over the stage, in a window of its own beyond the panel, or in the model at one of the points in Stage.Targets")]
 [SmartEnum]
 public sealed partial class PanePlane {
     public static readonly PanePlane Docked = new();
     public static readonly PanePlane Above = new();
     public static readonly PanePlane Window = new();
     public static readonly PanePlane Framed = new();
-}
-
-public readonly record struct TouchShape(SKRect Frame, Corners Corners, Touches Takes) {
-    public bool Holds(SKPoint at) => Frame.Contains(at) && (Corners == Corners.Square || WithinCorners(at));
-
-    public bool Accepts(SKPoint at, Touches needed) => Takes.HasFlag(needed) && Holds(at);
-
-    private bool WithinCorners(SKPoint at) {
-        Vector4 radii = Corners.Fitted(Frame.Size).Clockwise;
-        Vector4 divisor = Vector4.ConditionalSelect(Vector4.GreaterThan(radii, Vector4.Zero), radii, Vector4.One);
-        Vector4 dx = Vector4.Max(Vector4.Zero, radii - new Vector4(at.X - Frame.Left, Frame.Right - at.X, Frame.Right - at.X, at.X - Frame.Left)) / divisor;
-        Vector4 dy = Vector4.Max(Vector4.Zero, radii - new Vector4(at.Y - Frame.Top, at.Y - Frame.Top, Frame.Bottom - at.Y, Frame.Bottom - at.Y)) / divisor;
-        return Vector4.LessThanOrEqualAll(dx * dx + dy * dy, Vector4.One);
-    }
 }
 
 public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corners, CornerCurve Curve, Unicolour Tint) {

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
@@ -29,6 +30,15 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
 
     public static PixelStream Declared(PixelExtent extent, PixelContent content)
         => new(extent, new Rectangle(0, 0, extent.Width, extent.Height), content, static region => IO.fail<PixelFrame>(Fault.Of(ImagingReason.NoSamples, region)));
+
+    [Description("Pixels a file decodes into place, a region at a time, with the areas it could not fill")]
+    internal static PixelStream Decoded(PixelExtent extent, PixelContent content, string path, bool partial, Func<Rectangle, Memory2D<Vector4>, CancellationToken, IEnumerable<PixelDamage>> fill)
+        => Declared(extent, content) with {
+            Read = region => IO.lift(Fin<PixelFrame> (environment) => PixelExtent.Validated(region.Width, region.Height).Bind(size => {
+                (PixelFrame frame, Memory2D<Vector4> canvas) = PixelFrame.Blank(region.Location, size, extent, content);
+                return frame.Checked(path, partial, fill(region, canvas, environment.Token));
+            })),
+        };
 
     public static PixelStream Mapped(PixelExtent extent, PixelContent content, Func<ReadOnlySpan2D<float>> samples)
         => Declared(extent, content) with {
@@ -75,7 +85,7 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
 
     [Description("The same picture in another encoding, each part converted as it is read")]
     public PixelStream Converted(ColorEncoding target)
-        => Content.Encoding == Some(target) ? this : this with { Content = Content.Encoded(target), Read = region => Read(region).Bind(frame => IO.lift(() => frame.Converted(target))) };
+        => Content.Encoding == Some(target) ? this : this with { Content = Content.Converted(target), Read = region => Read(region).Bind(frame => IO.lift(() => frame.Converted(target))) };
 
     // --- [REGIONS]
 
@@ -172,6 +182,25 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
         }
 
         private static int Middle(int at, int full, int size) => (int)((2L * at + 1L) * full / (2L * size));
+    }
+
+    [Description("The same picture, and what its file states once each row has been read, with the light levels of those rows where PQ or HLG leaves them out. Linear light counts at a stated luminance of 1, or not at all")]
+    internal (PixelStream Pixels, IO<FileMetadata> Metadata) Metered(FileMetadata stated, Option<double> linear = default) {
+        Atom<(float Most, double Sum)> light = Atom((Most: 0f, Sum: 0d));
+        return Content.Encoding.Bind(Option<double> (encoding) => encoding.Transfer switch {
+            Transfer.Pq or Transfer.Hlg => Some(encoding.Transfer.Range.WhiteLuminance),
+            Transfer.Linear => linear,
+            Transfer.Gamma or Transfer.Log => None,
+        }).Filter(_ => stated.Peak.IsNone || stated.Average.IsNone).Match(
+            Some: white => (this with {
+                Read = region => Read(region).Map(frame => {
+                    (float most, double sum) = frame.Light(region.Top, region.Bottom);
+                    _ = light.Swap(held => (float.Max(held.Most, most), held.Sum + sum));
+                    return frame;
+                }),
+            }, IO.lift(() => stated.Levelled(
+                UnitsNet.Luminance.FromNits(light.Value.Most * white), UnitsNet.Luminance.FromNits(light.Value.Sum * white / ((double)Extent.Width * Extent.Height))))),
+            None: () => (this, IO.pure(stated)));
     }
 
     // --- [BANDS]

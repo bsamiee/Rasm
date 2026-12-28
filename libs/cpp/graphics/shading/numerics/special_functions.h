@@ -184,6 +184,23 @@ static inline auto triangular_quantile(const T p) -> T {
     return metal::copysign(1.0F - metal::sqrt(metal::max(1.0F - metal::abs(centered), 0.0F)), centered);
 }
 
+constexpr constant float triangular_reach MEANING("Farthest a triangular draw strays, in standard deviations") = 2.4494897F;
+
+MEANING("Draw with a deviation of 1 that has a largest and a smallest, for a search that must end") template <typename T>
+static inline auto triangular_draw(const T rank) -> T {
+    return triangular_reach * triangular_quantile(rank);
+}
+
+static inline auto log_triangular_mean(const float deviation) -> float {
+    const float half_reach = 0.5F * triangular_reach * deviation;
+    const float root = safe_div(metal::sinh(half_reach), half_reach, 1.0F);
+    return root * root;
+}
+
+MEANING("Factor with a mean of 1 whose logarithm is such a draw") static inline auto log_triangular(const float deviation, const float rank) -> float {
+    return metal::exp(deviation * triangular_draw(rank)) / log_triangular_mean(deviation);
+}
+
 // --- [GAMMA_DISTRIBUTION]
 
 static inline auto log_gamma(const float shape) -> float {

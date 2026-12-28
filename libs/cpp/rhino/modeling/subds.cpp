@@ -472,13 +472,14 @@ auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<cons
 extern "C" rhino_status rhino_subd_edit_apply(ON_Geometry* subd, const rhino_subd_edit* edit, rhino_subd_edit_report* _Nullable report, rhino_rows changes, int32_t* refused) noexcept {
     const auto summary = values::cleared(report, {.correspondence = rhino_subd_correspondence_kind_unknown, .affected = 0U, .has_affected_count = false, .reserved = {}});
     return values::boundary(
-        [&, receiver = values::receiver_of(changes)](ON_Geometry& lent, const rhino_subd_edit& request, std::int32_t& named) {
+        [&](ON_Geometry& lent, const rhino_subd_edit& request, std::int32_t& named) {
             return build_from(
                 [&](ON_SubD& subject, std::span<const rhino_subd_component> selected) {
-                    return edit_topology(subject, request, selected, receiver.has_value() || summary.has_value(), named).transform([&](const Edit_report& edited) {
-                        std::ranges::for_each(receiver, [&](const rhino_rows& out) { values::deliver(out, edited.changes); });
-                        std::ranges::for_each(summary, [&](rhino_subd_edit_report& out) {
-                            out = {.correspondence = edited.correspondence, .affected = edited.affected.value_or(0U), .has_affected_count = edited.affected.has_value(), .reserved = {}};
+                    return edit_topology(subject, request, selected, changes.receive != nullptr || summary.has_value(), named).and_then([&](const Edit_report& edited) {
+                        return values::answer(changes, edited.changes).transform([&] {
+                            std::ranges::for_each(summary, [&edited](rhino_subd_edit_report& out) {
+                                out = {.correspondence = edited.correspondence, .affected = edited.affected.value_or(0U), .has_affected_count = edited.affected.has_value(), .reserved = {}};
+                            });
                         });
                     });
                 },
@@ -533,20 +534,14 @@ extern "C" rhino_status rhino_subd_symmetry_read(const ON_Geometry* subd, rhino_
 }
 
 extern "C" rhino_status rhino_subd_symmetry_sets_read(const ON_Geometry* subd, const rhino_component_index* _Nullable components, size_t count, rhino_rows sets) noexcept {
-    return values::boundary(
-        [=](const rhino_rows& receiver) {
-            return build_from(symmetry_sets_of, values::as<ON_SubD>(subd), values::elements_of(components, count)).transform([&receiver](const std::vector<rhino_component_index>& listed) {
-                values::deliver(receiver, listed);
-            });
-        },
-        values::receiver_of(sets));
+    return values::boundary(sets, [=] { return build_from(symmetry_sets_of, values::as<ON_SubD>(subd), values::elements_of(components, count)); });
 }
 
 // --- [PATCHES]
 
 namespace {
 
-auto patch_regions(ON_SimpleArray<ON_SubDFaceRegionAndNurbs>& patches, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
+auto patch_regions(ON_SimpleArray<ON_SubDFaceRegionAndNurbs>& patches) -> values::Geometry_rows<rhino_subd_patch_region, ON_NurbsSurface> {
     const auto region = [](const ON_SubDComponentRegion& source) static {
         const auto depth = source.SubdivisionCount();
         const auto count = std::min(depth, static_cast<unsigned short>(ON_SubDComponentRegionIndex::IndexCapacity));
@@ -567,14 +562,13 @@ auto patch_regions(ON_SimpleArray<ON_SubDFaceRegionAndNurbs>& patches, const rhi
         std::ranges::copy(face.m_vertex_id, std::ranges::begin(row.vertices));
         return row;
     };
-    auto rows = patches | std::views::transform(sample) | std::ranges::to<std::vector>();
-    std::vector<std::unique_ptr<ON_NurbsSurface>> copies;
-    copies.reserve(rows.size());
-    std::ranges::for_each(patches, [&](ON_SubDFaceRegionAndNurbs& patch) { copies.emplace_back(std::exchange(patch.m_nurbs_surface, nullptr)); });
-    return values::deliver(receiver, rows, std::span{copies});
+    values::Geometry_rows<rhino_subd_patch_region, ON_NurbsSurface> made{.rows = patches | std::views::transform(sample) | std::ranges::to<std::vector>()};
+    made.geometry.reserve(made.rows.size());
+    std::ranges::for_each(patches, [&made](ON_SubDFaceRegionAndNurbs& patch) { made.geometry.emplace_back(std::exchange(patch.m_nurbs_surface, nullptr)); });
+    return made;
 }
 
-auto read_patches(const ON_SubD& subd, ON_SubD::NurbsSurfaceType size, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
+auto read_patches(const ON_SubD& subd, ON_SubD::NurbsSurfaceType size) -> std::expected<values::Geometry_rows<rhino_subd_patch_region, ON_NurbsSurface>, values::Rhino_error> {
     ON_SimpleArray<ON_SubDFaceRegionAndNurbs> patches;
     const auto discard = boost::scope::scope_exit{[&patches] { std::ranges::for_each(patches, std::default_delete<ON_NurbsSurface>{}, &ON_SubDFaceRegionAndNurbs::m_nurbs_surface); }};
     return require(size != ON_SubD::NurbsSurfaceType::Unset, values::Rhino_error::invalid)
@@ -582,15 +576,13 @@ auto read_patches(const ON_SubD& subd, ON_SubD::NurbsSurfaceType size, const rhi
             subd.GetSurfaceNurbs(size, patches);
             return require(std::ranges::all_of(patches, &ON_SubDFaceRegionAndNurbs::m_nurbs_surface), values::Rhino_error::failed);
         })
-        .and_then([&] { return patch_regions(patches, receiver); });
+        .transform([&patches] { return patch_regions(patches); });
 }
 
 }
 
 extern "C" rhino_status rhino_subd_patches_read(const ON_Geometry* subd, uint8_t size, rhino_rows patches) noexcept {
-    return values::boundary(
-        [=](const rhino_rows& out) { return build_from(std::bind_back(read_patches, std::cref(out)), values::as<ON_SubD>(subd), values::enumerator_of(static_cast<ON_SubD::NurbsSurfaceType>(size))); },
-        values::receiver_of(patches));
+    return values::boundary(patches, [=] { return build_from(read_patches, values::as<ON_SubD>(subd), values::enumerator_of(static_cast<ON_SubD::NurbsSurfaceType>(size))); });
 }
 
 // --- [DYNAMIC_DISPLAY]

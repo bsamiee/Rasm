@@ -329,6 +329,9 @@ struct Lent {
 
 struct Built {
     std::optional<std::chrono::duration<double>> took{};
+    std::size_t group_threads{};
+    std::size_t group_bytes{};
+    std::size_t sample_bytes{};
 };
 
 class Queue {

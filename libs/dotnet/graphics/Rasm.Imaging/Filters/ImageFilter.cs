@@ -12,6 +12,7 @@ using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Print;
 using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
 using UnitsNet;
@@ -31,28 +32,22 @@ public closed record PointSpread {
         public float Widest => TensorPrimitives.MaxMagnitude([Radii.X, Radii.Y, Radii.Z, Radii.W]);
     }
 
+    [Description("Most pixels between a point and where its light lands, across and down")]
+    public Fin<int> Reach(PixelExtent frame)
+        => this switch {
+            Diffraction => int.Max(frame.ShortSide / 4, int.Min(frame.ShortSide, 128)) - 1,
+            Bokeh bokeh => ImageFilter.TapsWithin(float.Abs(bokeh.Widest) * bokeh.Pupil.Reach).Map(static taps => taps / 2),
+        };
+
     [Description("Where the light of one pixel lands. The frame is the whole picture, also where a part of it is drawn")]
     public Fin<Picture> Drawn(PixelExtent frame)
-        => (this switch {
-            Diffraction => 2 * int.Max(frame.ShortSide / 4, int.Min(frame.ShortSide, 128)) - 1,
-            Bokeh bokeh => ImageFilter.TapsWithin(float.Abs(bokeh.Widest) * bokeh.Pupil.Reach),
-        }).Bind(static side => PixelExtent.Validated(side, side)).Map(Picture (spread) => new Picture.Generated(spread, new ProceduralField.Spread(this, frame)));
+        => Reach(frame).Bind(static pixels => PixelExtent.Validated(2 * pixels + 1, 2 * pixels + 1)).Map(Picture (spread) => new Picture.Generated(spread, new ProceduralField.Spread(this, frame)));
 
     public Fin<Picture> Convolved(Picture light, PixelExtent frame, WrapMode border) => Drawn(frame).Map(Picture (spread) => new Picture.Convolved(light, spread, border));
-
-    [Description("Where the light of one pixel lands while a shake moves the picture by so many pixels right and down, at an even pace")]
-    public static Fin<Picture> Shaken(Vector2 way) {
-        (int across, int down) = (2 * (int)float.Ceiling(float.Abs(way.X) / 2f) + 1, 2 * (int)float.Ceiling(float.Abs(way.Y) / 2f) + 1);
-        int steps = 2 * int.Max(across, down);
-        Vector2 middle = new(across / 2, down / 2);
-        return from few in Fault.Unless(int.Max(across, down) <= ImageFilter.Deblurred.MostTaps, ImagingReason.Range, way)
-               from drawn in Picture.Table([.. Enumerable.Range(0, across * down).Select(cell => new Vector2(cell % across, cell / across) - middle)
-                   .Select(place => new Vector4(new Vector3(Enumerable.Range(0, steps).Sum(step => Landed(place - way * ((step + 0.5f) / steps - 0.5f)))), 1f))], across)
-               select drawn;
-
-        static float Landed(Vector2 away) => float.Max(0f, 1f - float.Abs(away.X)) * float.Max(0f, 1f - float.Abs(away.Y));
-    }
 }
+
+[Description("Blur of a picture: where the light of one pixel landed, no more than 255 pixels a side as PointSpread draws it, or the way the picture moved at an even pace, in pixels right and down")]
+public readonly union Blur(Picture, Vector2);
 
 public closed record ImageFilter {
     public sealed record Gaussian(double SigmaX, double SigmaY, WrapMode Border) : ImageFilter {
@@ -73,9 +68,14 @@ public closed record ImageFilter {
         [Description("Share of its light each place may spread")] public Option<Picture> From { get; init; }
         [Description("Meters to each surface, which the air reads")] public Option<Picture> Distance { get; init; }
         [Description("Dirt on the front of the lens")] public Option<Picture> Soil { get; init; }
+        [Description("Size of the whole picture and the first pixel of this part in it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Light from afar, which this filter gathers over a halved copy of the whole picture. A part adds what is near to it")] public Option<Picture> Far { get; init; }
+        [Description("Times the whole picture was halved to that copy")] public int Halvings { get; init; }
+        [Description("Gives the light from afar of such a copy in place of the picture")] public bool Gathers { get; init; }
     }
     [Description("Light above a threshold, eased in over a knee. Alpha holds its brightness")]
     public sealed record BrightPass(float Threshold, float Knee) : ImageFilter {
+        [Description("Stops by which clipped white was brighter than the picture holds")] public float Highlights { get; init; }
         [Description("Share of its light each place may give")] public Option<Picture> From { get; init; }
     }
     [Description("Light as a lens out of focus spreads it. Radius is the blur in pixels where nothing else states one, and the widest any place takes")]
@@ -104,16 +104,22 @@ public closed record ImageFilter {
     [Description("A picture photographed on film, and shown")]
     public sealed record Photographed(FilmPhotograph Film, FilmRun Run, Gamut Working) : ImageFilter {
         [Description("Whether the picture is the exposure of each layer, as FilmProcess.Exposed gives it, in place of light")] public bool Layered { get; init; }
-        [Description("Exposure the layers hold beside the picture, for the second half of a double exposure. Omit for what the leaks give")] public Option<Picture> Before { get; init; }
-        [Description("Light that has passed the film, with the share of film in alpha, to show in place of what the film lets through")] public Option<Picture> Passed { get; init; }
-        [Description("Gives the light that passes the film, with the share of film in alpha, ahead of gate and lens")] public bool Transmits { get; init; }
+        [Description("Stages of the film a caller holds, each in place of all that leads to it, and stops of dodging. The scene, its mask and its drawings come with the picture and the run")]
+        public HashMap<film_role, Picture> Held { get; init; }
+        [Description("Stage to give. Heat covers the whole frame, and taken once from a small picture of it lets a picture of any size and any part of one burn alike")]
+        public film_role Wanted { get; init; } = film_role.picture;
+        [Description("Whether exposure, dodging, negative and print lie straight in their frame where they are held or wanted, as a scan and FilmProcess.Exposed give them. "
+            + "Else they lie as the gate that shows the film holds this frame, and a stage given back makes the picture of the whole run")]
+        public bool Straight { get; init; }
     }
     [Description("A finished picture as worn film shows it")]
     public sealed record Worn(WornFilm Film, FilmRun Run, Gamut Working) : ImageFilter;
     [Description("A picture as the film that sticks and burns at a time of its shot. Light passes it, 1 where no film is left, with the share of film in alpha")]
-    public sealed record Burned(FilmBurn Burn, FilmRun Run) : ImageFilter;
-    [Description("Heat of the film that Photographed or Burned burns, over the whole frame. Taken once from a small picture of the frame, it lets a picture of any size and any part of one burn alike")]
-    public sealed record Heated(ImageFilter Film) : ImageFilter;
+    public sealed record Burned(FilmBurn Burn, FilmRun Run) : ImageFilter {
+        [Description("Stages a caller holds: heat of the whole frame, or dyes of a strip and the table of its process in place of the picture")]
+        public HashMap<imaging_film_burn_role, Picture> Held { get; init; }
+        [Description("Stage to give, the light that passes or the heat")] public imaging_film_burn_role Wanted { get; init; } = imaging_film_burn_role.transmitted;
+    }
     public sealed record Captured(SensorCapture Camera, HashSeed Frame, Gamut Working) : ImageFilter {
         [Description("Size of the whole picture and the first pixel of this part in it")]
         public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
@@ -164,11 +170,14 @@ public closed record ImageFilter {
         [Description("Where the grain of the picture arose, so grain from a darker place arrives as strong as it has to be")] public RepairStage Stage { get; init; } = RepairStage.Density;
         [Description("Light below which grain no longer shrinks with the light")] public float Black { get; init; } = 0.002f;
         [Description("Nearest keeps grain whole. The others place a donor between pixels and soften its grain")] public Sampling Sampling { get; init; } = Sampling.Nearest;
-        [Description("Gives in place of the picture what share of each pixel is its own, was recorded at another moment, was copied from another place, and was left to the light around it")]
-        public bool Evidence { get; init; }
+        [Description("Pixels across the widest hole, which decides how coarse a search starts and how far the light around a hole counts. All of the picture decides without it")] public Option<float> Widest { get; init; }
+        [Description("Place of this picture in the whole one, so a part of it is filled as the whole is")] public Point Origin { get; init; }
+        public RepairResult Result { get; init; } = RepairResult.Picture;
+
+        internal bool Measures => Result != RepairResult.Picture;
     }
-    [Description("Undoes a blur. The spread holds where the light of one pixel landed, as PointSpread draws it, no more than 255 pixels a side")]
-    public sealed record Deblurred(Picture Spread) : ImageFilter {
+    [Description("Undoes a blur")]
+    public sealed record Deblurred(Blur Blur) : ImageFilter {
         public const int MostTaps = 255;
         [Description("Power of the noise against that of the picture. Detail the blur passed more weakly than this stays blurred")] public float Noise { get; init; } = 0.003f;
         [Description("Times the noise counts more in the finest detail")] public float Smoothness { get; init; } = 10f;
@@ -200,31 +209,29 @@ public closed record ImageFilter {
     public sealed record Hatched(Seq<Hatch_layer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
         [Description("Direction of the hand")] public Angle Hand { get; init; } = Angle.FromDegrees(45d);
         [Description("Share in which strokes turn along the form")][Range(0f, 1f)] public float Following { get; init; } = 1f;
-        [Description("Directions the rows follow, as Printing.Form measures them from strokes, surfaces, normals and pictures. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
+        [Description("What the rows follow, stop at and move with")] public FormLead Lead { get; init; } = new();
         [Description("Pixels over which the form of the picture is averaged")] public double Smoothing { get; init; } = 1.5d;
         [Description("Share in which widths are set so that all layers together leave as much ink as the picture is dark")][Range(0f, 1f)] public float Toning { get; init; }
         [Description("Relief that moves the rows, and the pixels they move for its full slope")] public Option<(Hatch_relief Kind, Picture Picture, float Bend)> Relief { get; init; }
-        [Description("Near side of every outline in red and its far side in green, both on a drawn line. No row passes")] public Option<Picture> Outlines { get; init; }
         [Description("Least step of lightness or color taken for an outline where none is supplied, 0 to find none")][Range(0f, 1f)] public float Contrast { get; init; }
         [Description("Form the rows of each layer follow in place of the shared one, then its share of the tone in red and of its widths in green")]
         public Seq<(Option<Picture> Form, Option<Picture> Area)> Grounds { get; init; }
-        [Description("Vectors that carry the rows of the frame before, how they read, and the seconds since that frame. Without them every frame is laid anew")]
-        public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
         [Description("Share of its distance a row can stray as it moves with the picture before it is laid again")][Range(0f, 1f)] public float Slack { get; init; } = 0.5f;
         public uint Seed { get; init; }
     }
     public sealed record Stippled(Stipple Dots, Gamut Working) : ImageFilter {
-        [Description("Directions dots are drawn out along. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
+        [Description("What dots are drawn out along and move with")] public FormLead Lead { get; init; } = new();
         [Description("Shape of a dot in red over its square, drawn to the right, in place of a disc")] public Option<Picture> Stamp { get; init; }
     }
     [Description("Paint on a sheet. The picture and the painting are linear light of Rec.709")]
     public sealed record Painted(PaintedSheet Work) : ImageFilter {
         [Description("Height of the bare sheet in meters, in place of its tooth")] public Option<Picture> Relief { get; init; }
         [Description("Region of each pixel as a whole number. Paint stays inside its region")] public Option<Picture> Regions { get; init; }
-        [Description("Directions strokes turn along. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
+        [Description("What strokes turn along, stop at and move with")] public FormLead Lead { get; init; } = new();
         [Description("Air over the wet sheet, in meters per second to the right and down")] public Option<Picture> Air { get; init; }
         [Description("Drawn strokes a step names by number: the pigment, water, load and coverage each leaves, then where and how the brush touches")]
         public Seq<(Picture Deposit, Option<Picture> Contact)> Strokes { get; init; }
+        [Description("Gives the height of the paint in meters, its slope to the right and down and its roughness, in place of the painting")] public bool Surface { get; init; }
     }
     [Description("A picture behind a pane of glass that spans the canvas. Origin is where the filtered part of it starts")]
     public sealed record Glazed(Warping.Glass Pane, PixelExtent Canvas, Point Origin, Gamut Working) : ImageFilter;
@@ -274,6 +281,9 @@ public sealed record NoiseProfile(
     [property: Description("Variance without light, from the electronics")][property: Range(0f, float.MaxValue)] float Read) {
     [Description("Power left at each size of grain, the finest first. Coarser grain than these stays. Measured in the picture when empty")]
     public Seq<NoisePower> Sizes { get; init; }
+
+    [Description("Noise alike at so many sizes, in place of one still to be measured")]
+    internal static NoiseProfile Even(int sizes) => new(1f, 0f) { Sizes = toSeq(Enumerable.Repeat(new NoisePower(1f, 1f), sizes)).Strict() };
 }
 
 [Description("Power of noise at one size of grain, against that of noise alike at every size")]
@@ -286,9 +296,7 @@ public sealed record RepairDonor(Picture Picture, [property: Description("The sa
 }
 
 [Description("Patches a hole is filled with, looked for from coarse to fine by how well their surroundings fit")]
-public sealed record PatchSearch(
-    [property: Description("Pixels a patch may lie away")] float Reach,
-    [property: Description("Pixels across the widest hole, which decides how coarse the search starts")] float Widest) {
+public sealed record PatchSearch([property: Description("Pixels a patch may lie away")] float Reach) {
     [Description("Direction of the courses patches are taken from, as of brick, clockwise from the right")] public Angle Course { get; init; } = Angle.Zero;
     [Description("Pixels a patch may lie beside its own course. As far as it may lie away when empty")] public Option<float> Aside { get; init; }
     [Description("Pixels from the middle of a patch to its side, from 1 to 4")] public int Radius { get; init; } = 3;
@@ -296,6 +304,7 @@ public sealed record PatchSearch(
     [Description("Mismatch above that of the best patch, as a share of it, at which another keeps 1 / e of its say")] public float Spread { get; init; } = 0.5f;
     [Description("Rounds of search at each size, from 1 to 8")] public int Rounds { get; init; } = 3;
     [Description("Where patches may be taken from, above one half in red. Everywhere when empty")] public Option<Picture> Within { get; init; }
+    [Description("Patches found before, as RepairResult.Places gives them, in place of a new search. A person moves one by its vector")] public Option<Picture> Places { get; init; }
     public uint Seed { get; init; }
 }
 
@@ -304,6 +313,13 @@ public sealed partial class RepairStage {
     [Description("Noise of the electronics, as strong in shadow as in light")] public static readonly RepairStage Light = new("light");
     [Description("Grain of counted light, even in the square root")] public static readonly RepairStage Photons = new("photons");
     [Description("Grain of film and texture of a surface, which are shares of the light")] public static readonly RepairStage Density = new("density");
+}
+
+[SmartEnum]
+public sealed partial class RepairResult {
+    [Description("The picture with its holes filled")] public static readonly RepairResult Picture = new();
+    [Description("Shares of each pixel that are its own, recorded at another moment, copied from another place, and left to the light around it")] public static readonly RepairResult Evidence = new();
+    [Description("Pixels right and down from each pixel to the patch found for it, with 1 in the third lane where there is one")] public static readonly RepairResult Places = new();
 }
 
 [SmartEnum]

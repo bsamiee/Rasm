@@ -209,7 +209,7 @@ constexpr constant float2 level_samples{0.30F, 0.50F};
 struct Cell_walls {
     static constexpr constant float for_radius = 0.19328F;
     static constexpr constant float where_met MEANING("Area three walls add where they meet, over the square of their rounding") = 13.0F;
-    static constexpr constant float crowding MEANING("Share a net loses where its cells are as unequal as they get") = 0.06F;
+    static constexpr constant float crowding MEANING("Share of its walls a net loses where its cells are as unequal as they get") = 0.075F;
 
     float width MEANING("Mean width of a wall over the spacing");
     float spread MEANING("Farthest a wall departs from it, over it. Past 1 some walls are missing");
@@ -217,8 +217,8 @@ struct Cell_walls {
 
     auto rounding() const -> float { return metal::max(for_radius * corner, 0x1p-10F); }
 
-    MEANING("Mean of the widths drawn, and of their squares, over the stated one") auto drawn() const -> float2 {
-        return spread > 1.0F ? float2(1.5F, 1.0F + spread) * ((1.0F + spread) * (1.0F + spread) / (6.0F * spread)) : float2(1.0F, 1.0F + spread * spread / 3.0F);
+    MEANING("Share of the way across a cell that walls take, over their stated width, then what that gains with the width") auto drawn() const -> float2 {
+        return {spread > 1.0F ? (1.0F + spread) * (1.0F + spread) / (4.0F * spread) : 1.0F, spread * (0.11F * spread + 0.08F) - 0.12F};
     }
 
     MEANING("Share the rounded corners cover") auto meeting() const -> float {
@@ -227,16 +227,17 @@ struct Cell_walls {
     }
 
     MEANING("Share of the area the walls cover") auto share(const float sizes) const -> float {
-        const float2 covered = width * float2(1.0F, width) * drawn();
-        return metal::saturate((2.0F * covered.x - covered.y + meeting() * (1.0F - width * width)) * (1.0F - crowding * sizes));
+        const float across = metal::min(width * metal::dot(drawn(), float2(1.0F, width)) * (1.0F - crowding * sizes * sizes), 1.0F);
+        return metal::saturate(across * (2.0F - across) + meeting() * (1.0F - across * across));
     }
 
     MEANING("Walls as wide as it takes to cover a share of the area, their corners no rounder than it has room for") auto covering(const float area, const float sizes) const -> Cell_walls {
-        const float wanted = area / (1.0F - crowding * sizes);
-        const Cell_walls rounded{width, spread, metal::min(corner, metal::sqrt(wanted / (2.0F * where_met)) / for_radius)};
-        const float2 mean = drawn();
-        const float bend = mean.y + rounded.meeting();
-        return {(mean.x - metal::sqrt(metal::fdim(mean.x * mean.x, bend * (wanted - rounded.meeting())))) / bend, spread, rounded.corner};
+        const Cell_walls rounded{width, spread, metal::min(corner, metal::sqrt(area / (2.0F * where_met)) / for_radius)};
+        const float corners = rounded.meeting();
+        const float left = metal::sqrt(metal::fdim(1.0F, (1.0F + corners) * (area - corners)));
+        const float across = (1.0F - left) / ((1.0F + corners) * (1.0F - crowding * sizes * sizes));
+        const float2 gain = drawn();
+        return {2.0F * across / (gain.x + metal::sqrt(gain.x * gain.x + 4.0F * gain.y * across)), spread, rounded.corner};
     }
 };
 
@@ -813,13 +814,6 @@ struct Cellular {
 };
 
 template <int N>
-struct Crack {
-    Dual<N> border;
-    uint identity;
-    uint generation;
-};
-
-template <int N>
 struct Walled_cell {
     Dual<N> face MEANING("Distance to the face of the nearest wall over the spacing, below 0 inside it. Past half the width of the wall it can step");
     Dual<N> covered MEANING("Share of the pixel in walls");
@@ -1009,18 +1003,6 @@ static inline auto integrate_cells(const Cellular<Euclidean_norm, Place<3, 2, tr
         return finish(mean, scale);
     };
     return metal::length(cells.other.from) < radius + diameter.value ? filtered() : finish(center, Dual<2>(1.0F));
-}
-
-template <typename Norm, uint Ranked, typename At>
-static inline auto cracked(const Cells<Norm, Ranked> cells, const At at, const uint generations, const float ratio) -> Crack<At::variables> {
-    constexpr uint most = 8U;
-    return fold(Steps<most>(generations), Crack<At::variables>{INFINITY, 0U, 0U}, [&](const uint generation, const Crack<At::variables> held) {
-        const float frequency = metal::powr(ratio, -float(generation));
-        const auto found = cells.nearest()(at.scaled(frequency).branched(held.identity));
-        const auto gap = found.border() * (1.0F / frequency);
-        const bool nearer = gap.value < held.border.value;
-        return Crack<At::variables>{nearer ? gap : held.border, found.identity(), nearer ? generation : held.generation};
-    });
 }
 
 MEANING("Cells with walls that have a body. Each further set stands in the walls of the one before, its cells smaller by the ratio") template <uint Ranked, typename At>

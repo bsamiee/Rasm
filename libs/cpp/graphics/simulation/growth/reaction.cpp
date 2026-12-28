@@ -20,7 +20,6 @@ namespace {
 using scheduling::constant;
 using scheduling::every;
 using scheduling::greatest_finite;
-using scheduling::least_normal;
 using scheduling::memory;
 using scheduling::Plan;
 using scheduling::Reads;
@@ -28,6 +27,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::texture;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -86,9 +86,7 @@ auto checked(const simulation_reaction_step& frame) -> std::expected<void, sched
                 within("parameters.rates", asked.rates.x, 0.005, 0.2, 1U),
                 within("parameters.rates", asked.rates.y, divides ? 0.0 : 0.0005, divides ? 0.2 : 0.02, 2U),
                 within("parameters.ratio", asked.ratio, divides ? 0.1 : 0.0, 1.0),
-                within("parameters.stretch", asked.stretch, 1.0, 5.0),
-                within("parameters.speed", asked.speed, least_normal, greatest_finite),
-                within("parameters.period", asked.period, 0.0, greatest_finite));
+                within_limits(frame, asked.stretch, asked.speed, asked.period));
         })
         .and_then([&] { return within("parameters.spacing", asked.spacing, cell * natural_spacing(asked) / coarsest, greatest_finite); })
         .and_then([&] {

@@ -30,11 +30,11 @@ typedef struct SUBJECT(form) effect_ground_plant {
     packed_float3 colors REFLECTANCE("Share of light a blade sends back at its root, a third and two thirds of its height, and at its tip")[4];
     packed_float3 passed TINT("Light that comes through a blade, over the light it sends back") USUAL(0.0F, 1.5F);
     packed_float3 head_color REFLECTANCE("Share of light its seed head sends back");
-    packed_float2 height PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Shortest and tallest plant") USUAL(0.02F, 1.5F);
+    packed_float2 height PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Shortest and tallest plant") USUAL(0.02F, 1.5F);
     packed_float2 lean PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Least and most sideways reach for each meter of height") USUAL(0.0F, 0.6F);
     float droop PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Height a tip loses for each meter it bends") USUAL(0.0F, 0.5F);
     float most_droop PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest such loss as a share of the height");
-    float half_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Half the width of a blade at its root") USUAL(0.001F, 0.01F);
+    float half_width PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Half the width of a blade at its root") USUAL(0.001F, 0.01F);
     float flexibility PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Sideways reach for each meter of height in a wind of 10 m/s") USUAL(0.1F, 2.0F);
     float yielding PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Sideways reach for each meter of height under a kilogram of water or snow on a square meter") USUAL(0.0F, 1.0F);
     float head PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of the height its seed head takes. 0 for none") USUAL(0.0F, 0.4F);
@@ -46,13 +46,13 @@ typedef struct SUBJECT(form) effect_ground_plant {
 
 typedef struct SUBJECT(form) effect_ground_cover {
     packed_float2 corner PARAMETER(parameter_unit_meter, -1.0e6F, 1.0e6F, "Least corner of the field along x and z");
-    packed_float2 area PARAMETER(parameter_unit_meter, 0.0F, 1.0e6F, "Sides of the field along x and z") USUAL(1.0F, 200.0F);
+    packed_float2 area PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Sides of the field along x and z") USUAL(1.0F, 200.0F);
     float density PARAMETER(parameter_unit_per_square_meter, 0.0F, 1.0e6F, "Plants on a square meter") USUAL(50.0F, 20000.0F);
     float clump PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Size of the clumps plants gather in") USUAL(0.0F, 2.0F);
     float clustering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of plants the gaps between clumps lose");
     float cut PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height at which it was mown. Higher than the plants for none") USUAL(0.02F, 0.2F);
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the plants around it keep from a root") USUAL(0.2F, 0.9F);
-    float distance PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance at which plants are fewest and widest") USUAL(10.0F, 200.0F);
+    float distance PARAMETER(parameter_unit_meter, 0x1p-126F, INFINITY, "Distance at which plants are fewest and widest") USUAL(10.0F, 200.0F);
     float thinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of plants left out at that distance");
     float widening PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Growth in width there, which makes up for plants left out") USUAL(1.0F, 4.0F);
     float alignment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 grows plants straight up, 1 away from the slope");

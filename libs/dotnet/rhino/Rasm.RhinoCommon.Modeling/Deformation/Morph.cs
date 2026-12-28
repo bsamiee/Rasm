@@ -1,5 +1,8 @@
+using System.ComponentModel;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Rasm.ClangSharp;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -17,31 +20,19 @@ namespace Rasm.RhinoCommon.Modeling.Deformation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record BendExtent {
-    public static BendExtent ThroughPoint { get; } = new Plain(nameof(ThroughPoint));
-    public static BendExtent Spine { get; } = new Plain(nameof(Spine));
-
-    private sealed record Plain(string Name) : BendExtent { public override string ToString() => Name; }
-
-    public sealed record Angle(double Radians) : BendExtent;
-}
-
-public readonly union StretchReach(double, Point3d);
-
-public readonly union CageSource(MorphControl, CageControl);
-
 public enum PieceFit { Stretched, Sized, Rigid }
 
 public closed record Morph {
     public sealed record Bend(Line Axis, Point3d Through) : Morph {
-        public BendExtent Extent { get; init; } = BendExtent.ThroughPoint;
+        [Description("In radians, on the side of the point. Without it the arc runs through the point")]
+        public Option<double> Angle { get; init; }
+
+        [Description("Bends what lies along the axis alone. Otherwise the point decides how far the bend reaches")]
+        public bool Straight { get; init; }
 
         public bool Symmetric { get; init; }
 
         public bool Attenuated { get; init; } = true;
-
-        internal (Option<double> Angle, bool Straight) Arc
-            => (Extent is BendExtent.Angle { Radians: var radians } ? Some(radians) : None, Extent != BendExtent.ThroughPoint);
     }
 
     public sealed record Flow(Curve Base, Curve Target) : Morph {
@@ -76,7 +67,10 @@ public closed record Morph {
         public Option<Vector3d> Normal { get; init; }
     }
 
-    public sealed record Stretch(Line Axis, StretchReach Reach) : Morph;
+    [Description("Gives the axis a new length. A negative one turns it over")]
+    public sealed record Stretch(Line Axis, double Length) : Morph {
+        public static Stretch To(Line axis, Point3d end) => new(axis, axis.ClosestParameter(end) * axis.Length);
+    }
 
     public sealed record Taper(Line Axis, double Start, double End) : Morph {
         public bool Flat { get; init; }
@@ -84,9 +78,28 @@ public closed record Morph {
         public bool Infinite { get; init; }
     }
 
-    public sealed record Cage(CageSource Source) : Morph;
+    public sealed record Cage(CageShape Shape) : Morph {
+        public Seq<CageLocalizer> Localizers { get; init; }
 
-    public sealed record MeshCage(Mesh Base, Mesh Target) : Morph;
+        [Description("Part of the origin the cage moves: one interval of a curve, or one for each direction of a surface")]
+        public Seq<Interval> Within { get; init; }
+
+        public bool HasOpaqueLocalizers => !Opaque.IsEmpty;
+
+        internal Seq<byte> Opaque { get; init; }
+
+        internal bool Whole => Localizers.IsEmpty && Opaque.IsEmpty && Within.IsEmpty;
+
+        internal Option<CageLattice> Everywhere => Shape is CageLattice lattice && Whole ? Some(lattice) : None;
+
+        public Cage WithoutLocalizers() => this with { Localizers = [], Opaque = [] };
+
+        [Description("Control object that lets a person edit this cage in a document")]
+        public IO<MorphControl> Control(Conditions conditions) => MorphControls.Create(this, Settings(conditions));
+
+        [Description("Cage a control object or a NURBS cage holds, with the settings of the object. Its curves or surfaces end with the scope")]
+        public static IO<(Cage Cage, double Tolerance, bool QuickPreview)> Read(GeometryBase control) => MorphControls.Read(control);
+    }
 
     public sealed record Along(Rail Base, Rail Target, Spacing Sampling) : Morph {
         public LawPlacement Placement { get; init; } = new();
@@ -98,13 +111,18 @@ public closed record Morph {
 
     public sealed record Sequence(Seq<Morph> Parts) : Morph;
 
-    internal sealed record NativeMorph(nint Address, Seq<PointMap> Functions) {
+    internal sealed record NativeMorph(NativeResource Handle, Seq<PointMap> Functions) {
         internal Fin<T> Answered<T>(Fin<T> outcome) => Functions.Rev().Fold(outcome, static (held, function) => function.Answered(held));
     }
 
-    internal readonly union Part(SpaceMorph, MorphControl, Func<Point3d, Fin<Point3d>>, rhino_morph_definition);
+    internal readonly union Part(MorphControl, Func<Point3d, Fin<Point3d>>, rhino_morph_definition);
 
-    internal readonly union Built(NativeMorph, SpaceMorph, MorphControl, Func<Point3d, Fin<Point3d>>);
+    internal readonly union Built(NativeMorph, MorphControl, Func<Point3d, Fin<Point3d>>);
+
+    private static readonly Func<Type, Option<FieldInfo>> s_address = memoUnsafe(static (Type type) => Conversions.Required(
+        type.GetField("m_space_morph", BindingFlags.Instance | BindingFlags.NonPublic), subject: $"{type.Name}.m_space_morph, which keeps the points of a morph inside Rhino,")
+        .MapFail(error => type.Assembly == typeof(SpaceMorph).Assembly ? Session.Failed(error).Return(error) : error)
+        .ToOption());
 
     public bool PreserveStructure { get; init; }
 
@@ -113,75 +131,56 @@ public closed record Morph {
             Flow flow => [flow.Base, flow.Target, .. flow.Onto.ToSeq()],
             Splop splop => [splop.Surface],
             Sporph sporph => [sporph.Base, sporph.Target],
-            Cage { Source: MorphControl control } => [control],
-            Cage { Source: CageControl control } => control.Shape.Guides,
-            MeshCage meshes => [meshes.Base, meshes.Target],
+            Cage cage => cage.Shape.Guides,
             Along along => [.. along.Base.Guides, .. along.Target.Guides],
-            Bend or Twist or Maelstrom or Stretch or Taper or Cage or Function or Host or Sequence => [],
+            Bend or Twist or Maelstrom or Stretch or Taper or Function or Host or Sequence => [],
         };
 
     // --- [PREPARATION]
 
+    public IO<T> With<T>(Conditions conditions, Func<PreparedMorph, IO<T>> use) => Prepare(conditions).Bind(use).Bracket();
+
+    [Description("Morph a drag or many edits share, held until the scope ends or Release")]
     public IO<PreparedMorph> Prepare(Conditions conditions) {
-        rhino_morph_settings settings = new() {
-            tolerance = conditions.Tolerances.Absolute,
-            preserve_structure = PreserveStructure,
-            quick_preview = conditions.Fidelity == Fidelity.Draft,
-        };
         Seq<Morph> parts = toSeq(SuperEnumerable.TraverseDepthFirst(this, static part => part is Sequence nested ? nested.Parts : Seq<Morph>()))
             .Filter(static part => part is not Sequence).Strict();
         Seq<GeometryBase> guides = parts.Bind(static part => part.Guides).Strict();
         IO<Built> make =
             from native in IO.lift(static () => Native.Available)
-            from made in parts.MapM(part => part.Made(conditions, settings, native))
-            from built in Composed(parts, made, native)
+            from made in parts.MapM(part => part.Made(conditions, native))
+            from built in Composed(parts, made)
             select built;
         IO<PreparedMorph> prepare = Scopes.Acquired(Scopes.Transfer(Resources.NewIO(parent: null), resources =>
-            make.Scoped(resources).Map(built => new PreparedMorph(this, guides, parts is [Cage { Source: CageControl control }] ? control.Everywhere : None, built, settings, resources))),
+            make.Scoped(resources).Map(built => new PreparedMorph(this, guides, parts is [Cage cage] ? cage.Everywhere : None, built, Settings(conditions), resources))),
             static prepared => prepared.Release);
         return parts.Exists(static part => part is Flow) ? prepare.OnMainThread : Calls.OnGeometry(guides, prepare);
     }
 
-    // --- [APPLICATION]
+    private rhino_morph_settings Settings(Conditions conditions)
+        => new() { tolerance = conditions.Tolerances.Absolute, preserve_structure = PreserveStructure, quick_preview = conditions.Fidelity == Fidelity.Draft };
 
-    public IO<Seq<Point3d>> Points(Conditions conditions, Seq<Point3d> points) => Prepare(conditions).Bind(prepared => prepared.Points(points)).Bracket();
+    // --- [PARTS]
 
-    public IO<Seq<Transform>> Tangents(Conditions conditions, Seq<Point3d> at) => Prepare(conditions).Bind(prepared => prepared.Tangents(at)).Bracket();
-
-    public IO<Seq<Vector3d>> Vectors(Conditions conditions, Seq<(Point3d Tail, Vector3d Direction)> vectors)
-        => Prepare(conditions).Bind(prepared => prepared.Vectors(vectors)).Bracket();
-
-    public IO<Seq<Plane>> Planes(Conditions conditions, Seq<Plane> planes) => Prepare(conditions).Bind(prepared => prepared.Planes(planes)).Bracket();
-
-    public IO<Seq<Transform>> Fitted(Conditions conditions, PieceFit fit, Seq<GeometryBase> pieces)
-        => Prepare(conditions).Bind(prepared => prepared.Fitted(fit, pieces)).Bracket();
-
-    public IO<Shapes<T>> Copies<T>(Conditions conditions, Seq<T> subjects, PieceFit fit = default) where T : GeometryBase
-        => Prepare(conditions).Bind(prepared => prepared.Copies(subjects, fit)).Bracket();
-
-    // --- [MORPHERS]
-
-    private unsafe IO<Part> Made(Conditions conditions, rhino_morph_settings settings, bool native)
+    private unsafe IO<Part> Made(Conditions conditions, bool native)
         => this switch {
-            Bend { Extent: BendExtent.Angle { Radians: var radians } } bend when !RhinoMath.IsValidDouble(radians) => IO.fail<Part>(Fault.Of(RhinoReason.Invalid, bend.Extent)),
+            Bend bend when bend.Angle.Exists(static radians => !RhinoMath.IsValidDouble(radians)) => IO.fail<Part>(Fault.Of(RhinoReason.Invalid, bend)),
             Bend { Attenuated: false } bend => Stated(native, new() {
                 kind = rhino_morph_kind.bend,
                 source = new() {
                     bend = new() {
                         spine = bend.Axis,
                         through = bend.Through,
-                        angle_degrees = Conversions.Unset(bend.Arc.Angle.Map(double.RadiansToDegrees)),
-                        straight = bend.Arc.Straight,
+                        angle_degrees = Conversions.Unset(bend.Angle.Map(double.RadiansToDegrees)),
+                        straight = bend.Straight,
                         symmetric = bend.Symmetric,
                         non_attenuated = true,
                     },
                 },
             }),
-            Bend bend => Hosted(() => bend.Arc.Angle.Match(
-                Some: radians => new BendSpaceMorph(bend.Axis.From, bend.Axis.To, bend.Through, radians, bend.Arc.Straight, bend.Symmetric),
-                None: () => new BendSpaceMorph(bend.Axis.From, bend.Axis.To, bend.Through, bend.Arc.Straight, bend.Symmetric)), static morph => morph.IsValid, settings),
-            Flow { Onto.IsNone: true, Radii.IsNone: true, Stairlike.IsNone: true } flow => Hosted(
-                () => new FlowSpaceMorph(flow.Base, flow.Target, flow.ReverseBase, flow.ReverseTarget, !flow.Stretching), static morph => morph.IsValid, settings),
+            Bend bend => Hosted(native, () => new BendSpaceMorph(bend.Axis.From, bend.Axis.To, bend.Through, Conversions.Unset(bend.Angle), bend.Straight, bend.Symmetric),
+                static morph => morph.IsValid),
+            Flow { Onto.IsNone: true, Radii.IsNone: true, Stairlike.IsNone: true } flow =>
+                Hosted(native, () => new FlowSpaceMorph(flow.Base, flow.Target, flow.ReverseBase, flow.ReverseTarget, !flow.Stretching), static morph => morph.IsValid),
             Flow flow => Stated(native, new() {
                 kind = rhino_morph_kind.flow,
                 source = new() {
@@ -198,37 +197,32 @@ public closed record Morph {
                     },
                 },
             }),
-            Twist twist => Hosted(() => new TwistSpaceMorph { TwistAxis = twist.Axis, TwistAngleRadians = twist.Angle, InfiniteTwist = twist.Infinite },
-                static morph => morph.TwistAxis.IsValid && RhinoMath.IsValidDouble(morph.TwistAngleRadians), settings),
-            Maelstrom whirl => Hosted(() => new MaelstromSpaceMorph(whirl.Plane, whirl.Inner, whirl.Outer, whirl.Angle), static morph => morph.IsValid, settings),
-            Splop splop => Hosted(() => new SplopSpaceMorph(splop.Plane, splop.Surface, splop.At, Conversions.Unset(splop.Scale), Conversions.Unset(splop.Angle)),
-                static morph => morph.IsValid, settings),
-            Sporph sporph => Hosted(() => sporph.At.Match(
-                Some: at => new SporphSpaceMorph(sporph.Base, sporph.Target, at.Base, at.Target) { ConstrainNormal = Conversions.Unset(sporph.Normal) },
-                None: () => new SporphSpaceMorph(sporph.Base, sporph.Target) { ConstrainNormal = Conversions.Unset(sporph.Normal) }), static morph => morph.IsValid, settings),
-            Stretch { Reach: double length } stretch => Hosted(() => new StretchSpaceMorph(stretch.Axis.From, stretch.Axis.To, length), static morph => morph.IsValid, settings),
-            Stretch { Reach: Point3d end } stretch => Hosted(() => new StretchSpaceMorph(stretch.Axis.From, stretch.Axis.To, end), static morph => morph.IsValid, settings),
-            Stretch => IO.fail<Part>(Fault.Of(RhinoReason.Missing, nameof(Stretch.Reach))),
-            Taper taper => Hosted(() => new TaperSpaceMorph(taper.Axis.From, taper.Axis.To, taper.Start, taper.End, taper.Flat, taper.Infinite), static morph => morph.IsValid, settings),
-            MeshCage meshes => Hosted(() => new MeshCageMorph(meshes.Base, meshes.Target), static morph => morph.IsValid, settings),
-            Cage { Source: MorphControl { IsValid: false } control } => IO.fail<Part>(Fault.Of(RhinoReason.Declined, control.ObjectType)),
-            Cage { Source: MorphControl control } => native
-                ? IO.pure<Part>(control)
-                : Scopes.Acquired(Calls.Copied(control, held =>
-                    (held.SpaceMorphTolerance, held.PreserveStructure, held.QuickPreview) = (settings.tolerance, settings.preserve_structure, settings.quick_preview))).Map(static Part (held) => held),
-            Cage { Source: CageControl control } => control.Everywhere.Filter(_ => !native).Match(
+            Twist twist => Hosted(native, () => new TwistSpaceMorph { TwistAxis = twist.Axis, TwistAngleRadians = twist.Angle, InfiniteTwist = twist.Infinite },
+                static morph => morph.TwistAxis.IsValid && RhinoMath.IsValidDouble(morph.TwistAngleRadians)),
+            Maelstrom whirl => Hosted(native, () => new MaelstromSpaceMorph(whirl.Plane, whirl.Inner, whirl.Outer, whirl.Angle), static morph => morph.IsValid),
+            Splop splop => Hosted(native, () => new SplopSpaceMorph(splop.Plane, splop.Surface, splop.At, Conversions.Unset(splop.Scale), Conversions.Unset(splop.Angle)),
+                static morph => morph.IsValid),
+            Sporph sporph => Hosted(native, () => new SporphSpaceMorph(
+                sporph.Base, sporph.Target, sporph.At.Map(static at => at.Base).IfNone(Point2d.Unset), sporph.At.Map(static at => at.Target).IfNone(Point2d.Unset)) {
+                ConstrainNormal = Conversions.Unset(sporph.Normal),
+            }, static morph => morph.IsValid),
+            Stretch stretch => Hosted(native, () => new StretchSpaceMorph(stretch.Axis.From, stretch.Axis.To, stretch.Length), static morph => morph.IsValid),
+            Taper taper => Hosted(native, () => new TaperSpaceMorph(taper.Axis.From, taper.Axis.To, taper.Start, taper.End, taper.Flat, taper.Infinite), static morph => morph.IsValid),
+            Cage { Shape: ValueTuple<Mesh, Mesh>(var origin, var target), Whole: true } => Hosted(native, () => new MeshCageMorph(origin, target), static morph => morph.IsValid),
+            Cage cage => cage.Everywhere.Filter(_ => !native).Match(
                 Some: static lattice => IO.pure(PointsMap(lattice.At)),
-                None: () => (control with { Tolerance = settings.tolerance, PreserveStructure = settings.preserve_structure, QuickPreview = settings.quick_preview })
-                    .Create().Map(static Part (held) => held)),
-            Cage => IO.fail<Part>(Fault.Of(RhinoReason.Missing, nameof(Cage.Source))),
+                None: () => cage.Control(conditions).Map(control => native
+                    ? (Part)new rhino_morph_definition { kind = rhino_morph_kind.control, source = new() { control = (ON_Geometry*)Interop.NativeGeometryConstPointer(control) } }
+                    : control)),
             Along along => from source in IO.lift(new FrameArray.Along(along.Base, along.Sampling).Stations(conditions.Tolerances))
-                           from target in IO.lift(new FrameArray.Along(along.Target, new Spacing.Stations(CurveMeasure.NormalizedLength, source.Map(static station => station.Normalized))).Stations(conditions.Tolerances))
+                           let matched = new Spacing.Stations(CurveMeasure.NormalizedLength, source.Map(static station => station.Normalized))
+                           from target in IO.lift(new FrameArray.Along(along.Target, matched).Stations(conditions.Tolerances))
                            from paired in IO.lift(Fault.Unless(source.Count >= 2 && source.Count == target.Count, RhinoReason.Mismatched, (source.Count, target.Count)))
                            from origin in RailFlow.Of(along.Base.Path, source)
                            from destination in RailFlow.Of(along.Target.Path, target)
                            select (Part)new Func<Point3d, Fin<Point3d>>(point => origin.Flowed(destination, along.Placement, point)),
             Function function => IO.pure(PointsMap(function.Map)),
-            Host { Value: var morph } => IO.pure(native && morph.Address is not 0 ? (Part)morph : PointsMap(morph.MorphPoint)),
+            Host { Value: var morph } => IO.lift(() => Lent(native, morph)),
             Sequence sequence => IO.fail<Part>(Fault.Of(RhinoReason.Unsupported, sequence)),
         };
 
@@ -236,55 +230,38 @@ public closed record Morph {
 
     private static IO<Part> Stated(bool native, rhino_morph_definition definition) => native ? IO.pure<Part>(definition) : IO.fail<Part>(Native.Unavailable);
 
-    private IO<Part> Hosted<TMorph>(Func<TMorph> create, Func<TMorph, bool> valid, rhino_morph_settings settings) where TMorph : SpaceMorph, IDisposable
-        => Scopes.Acquired(IO.lift(create)).Bind(morph => IO.lift(() => Fault.Unless(valid(morph), RhinoReason.Declined, this).Map(_ => {
-            (morph.Tolerance, morph.PreserveStructure, morph.QuickPreview) = (settings.tolerance, settings.preserve_structure, settings.quick_preview);
-            return (Part)morph;
-        })));
+    private IO<Part> Hosted<TMorph>(bool native, Func<TMorph> create, Func<TMorph, bool> valid) where TMorph : SpaceMorph, IDisposable
+        => Scopes.Acquired(IO.lift(create)).Bind(morph => IO.lift(() => Fault.Unless(valid(morph), RhinoReason.Declined, this).Map(_ => Lent(native, morph))));
+
+    private static unsafe Part Lent(bool native, SpaceMorph morph)
+        => Conversions.Present(native, morph.GetType()).Bind(s_address).Bind(field => Optional(field.GetValue(morph) as nint?)).Filter(static address => address is not 0).Match<Part>(
+            Some: static address => new rhino_morph_definition { kind = rhino_morph_kind.host, source = new() { host = (ON_SpaceMorph*)address } },
+            None: () => PointsMap(morph.MorphPoint));
 
     // --- [COMPOSITION]
 
-    private IO<Built> Composed(Seq<Morph> parts, Seq<Part> made, bool native)
+    private IO<Built> Composed(Seq<Morph> parts, Seq<Part> made)
         => made switch {
-            _ when native && made.Exists(static part => part is not Func<Point3d, Fin<Point3d>>) =>
-                from defined in made.MapM(Defined)
-                from joined in Scopes.Acquired(IO.lift(() => Joined(defined.Map(static part => part.Definition).Strict(), defined.Choose(static part => part.Function).Strict())), Destroyed)
-                select (Built)joined,
-            [SpaceMorph morph] => IO.pure<Built>(morph),
             [MorphControl control] => IO.pure<Built>(control),
-            _ => IO.lift(() => Calls.Each(made, (part, index) => Mapping(part, parts[index], index)))
-                .Map(static Built (maps) => new Func<Point3d, Fin<Point3d>>(point => maps.FoldM(point, static (at, map) => map(at).Bind(static moved => Valid(moved))).As())),
+            _ when made.Exists(static part => part is rhino_morph_definition) =>
+                from defined in made.MapM(Defined)
+                from joined in Scopes.Acquired(IO.lift(() => Joined(defined.Map(static part => part.Definition).Strict())))
+                select (Built)new NativeMorph(joined, defined.Choose(static part => part.Function).Strict()),
+            _ => IO.lift(() => Calls.Each(made, (part, index) => part is Func<Point3d, Fin<Point3d>> map ? Fin.Succ(map) : Fault.Of(RhinoReason.Unavailable, parts[index], index)))
+                .Map(static Built (maps) => new Func<Point3d, Fin<Point3d>>(point => maps.FoldM(point, static (at, map) =>
+                    map(at).Bind(static moved => Fault.Ensure(moved, static held => held.IsValid, RhinoReason.Invalid))).As())),
         };
 
-    private unsafe IO<(rhino_morph_definition Definition, Option<PointMap> Function)> Defined(Part part)
+    private IO<(rhino_morph_definition Definition, Option<PointMap> Function)> Defined(Part part)
         => part switch {
             rhino_morph_definition definition => IO.pure((definition, Option<PointMap>.None)),
-            MorphControl control => IO.pure((
-                new rhino_morph_definition { kind = rhino_morph_kind.control, source = new() { control = (ON_Geometry*)Interop.NativeGeometryConstPointer(control) } }, Option<PointMap>.None)),
-            SpaceMorph morph => IO.pure((new rhino_morph_definition { kind = rhino_morph_kind.host, source = new() { host = (ON_SpaceMorph*)morph.Address } }, Option<PointMap>.None)),
-            Func<Point3d, Fin<Point3d>> map => Scopes.Acquired(IO.lift(() => new GCHandle<PointMap>(new PointMap(map)))).Map(static held => (
-                new rhino_morph_definition { kind = rhino_morph_kind.function, source = new() { function = PointMap.Lowered(held) } }, Some(held.Target))),
-            null => IO.fail<(rhino_morph_definition, Option<PointMap>)>(Fault.Of(RhinoReason.Missing, this)),
+            Func<Point3d, Fin<Point3d>> map => Scopes.Acquired(IO.lift(() => new GCHandle<PointMap>(new PointMap(map)))).Map(static held => (PointMap.Lowered(held), Some(held.Target))),
+            MorphControl or null => IO.fail<(rhino_morph_definition, Option<PointMap>)>(Fault.Of(RhinoReason.Missing, this)),
         };
 
-    private static Fin<Func<Point3d, Fin<Point3d>>> Mapping(Part part, Morph source, int index)
-        => part switch {
-            Func<Point3d, Fin<Point3d>> map => map,
-            SpaceMorph morph => new Func<Point3d, Fin<Point3d>>(point => morph.MorphPoint(point)),
-            MorphControl or rhino_morph_definition or null => Fault.Of(RhinoReason.Unavailable, source, index),
-        };
-
-    private unsafe Fin<NativeMorph> Joined(Seq<rhino_morph_definition> definitions, Seq<PointMap> functions) {
-        fixed (rhino_morph_definition* first = definitions.AsSpan()) {
-            nint parts = (nint)first;
-            return Native.Value<nint>(this, morph => ModelingNative.rhino_morph_create((rhino_morph_definition*)parts, (nuint)definitions.Count, (rhino_morph**)morph))
-                .Map(address => new NativeMorph(address, functions));
-        }
-    }
-
-    private static unsafe IO<Unit> Destroyed(NativeMorph morph) => IO.lift(() => ModelingNative.rhino_morph_destroy((rhino_morph*)morph.Address));
-
-    private static Fin<Point3d> Valid(Point3d point) => point.IsValid ? point : Fault.Of(RhinoReason.Invalid, point);
+    private unsafe Fin<NativeResource> Joined(Seq<rhino_morph_definition> definitions)
+        => Native.Pinned(definitions, parts => Native.Value<nint>(this, morph => ModelingNative.rhino_morph_create(parts, (nuint)definitions.Count, (rhino_morph**)morph)))
+            .Map(static address => new NativeResource(address, static held => ModelingNative.rhino_morph_destroy((rhino_morph*)held)));
 
     internal sealed class PointMap(Func<Point3d, Fin<Point3d>> map) {
         private Error? _failure;
@@ -301,7 +278,8 @@ public closed record Morph {
 
         internal Fin<T> Answered<T>(Fin<T> outcome) => Interlocked.Exchange(ref _failure, value: null) is { } failure ? failure : outcome;
 
-        internal static unsafe rhino_morph_function Lowered(GCHandle<PointMap> held) => new() { context = (void*)GCHandle<PointMap>.ToIntPtr(held), place = &Placed };
+        internal static unsafe rhino_morph_definition Lowered(GCHandle<PointMap> held)
+            => new() { kind = rhino_morph_kind.function, source = new() { function = new() { context = (void*)GCHandle<PointMap>.ToIntPtr(held), place = &Placed } } };
 
         [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
         private static unsafe Point3d Placed(void* context, Point3d point) => GCHandle<PointMap>.FromIntPtr((nint)context).Target.At(point).IfNone(Point3d.Unset);
@@ -328,7 +306,7 @@ public sealed class PreparedMorph {
     }).Uninterrupted;
 
     private IO<T> Using<T>(Func<Fin<T>> run) => IO.lift(() => {
-        lock (_gate) return _resources is null ? Fault.Of(RhinoReason.Unavailable, _source) : run();
+        lock (_lattice.IsSome ? new Lock() : _gate) return Volatile.Read(ref _resources) is null ? Fault.Of(RhinoReason.Unavailable, _source) : run();
     });
 
     // --- [POINTS]
@@ -338,17 +316,17 @@ public sealed class PreparedMorph {
             Some: lattice => lattice.At(valid),
             None: () => _built switch {
                 Morph.NativeMorph native => Moved(native, valid),
-                SpaceMorph morph => valid.Map(morph.MorphPoint).Strict(),
                 Func<Point3d, Fin<Point3d>> map => Calls.Each(valid, (point, index) => map(point).MapFail(error => error.Indexed(index))),
                 MorphControl or null => Fault.Of(RhinoReason.Unavailable, _source),
             })).Bind(static moved => Checked(moved))));
 
-    private static unsafe Fin<Seq<Point3d>> Moved(Morph.NativeMorph morph, Seq<Point3d> points) {
+    private unsafe Fin<Seq<Point3d>> Moved(Morph.NativeMorph morph, Seq<Point3d> points) {
         Point3d[] moved = [.. points];
-        fixed (Point3d* first = moved) {
-            Fin<Seq<Point3d>> outcome = ModelingNative.rhino_morph_points_apply((rhino_morph*)morph.Address, first, (nuint)moved.Length).ToFin(moved.Length, toSeq(moved));
-            return morph.Answered(outcome).MapFail(error => System.Array.FindIndex(moved, static point => !point.IsValid) switch { < 0 => error, var index => error.Indexed(index) });
-        }
+        rhino_status status = morph.Handle.Retained(held => {
+            fixed (Point3d* first = moved) return ModelingNative.rhino_morph_apply((rhino_morph*)held, _settings, null, first, (nuint)moved.Length);
+        });
+        return morph.Answered(status.ToFin(moved.Length, toSeq(moved)))
+            .MapFail(error => System.Array.FindIndex(moved, static point => !point.IsValid) switch { < 0 => error, var index => error.Indexed(index) });
     }
 
     private static Fin<Seq<Point3d>> Checked(Seq<Point3d> points)
@@ -358,6 +336,7 @@ public sealed class PreparedMorph {
 
     // --- [TANGENTS]
 
+    [Description("Linear part of the morph at each point, which also carries a vector that starts there")]
     public IO<Seq<Transform>> Tangents(Seq<Point3d> at)
         => Points(at.Bind(Probed).Strict())
             .MapFail(static error => Error.Many(error.FoldM(static leaf =>
@@ -376,10 +355,6 @@ public sealed class PreparedMorph {
             static tangent => tangent.IsValid, RhinoReason.Invalid, index);
     }
 
-    public IO<Seq<Vector3d>> Vectors(Seq<(Point3d Tail, Vector3d Direction)> vectors)
-        => Tangents(vectors.Map(static vector => vector.Tail).Strict())
-            .Map(tangents => tangents.Zip(vectors, static (tangent, vector) => tangent * vector.Direction).Strict());
-
     public IO<Seq<Plane>> Planes(Seq<Plane> planes)
         => from valid in IO.lift(() => Calls.Each(planes, static (plane, index) => Fault.Ensure(plane, static held => held.IsValid, RhinoReason.Invalid, index)))
            from tangents in Tangents(valid.Map(static plane => plane.Origin).Strict())
@@ -389,13 +364,13 @@ public sealed class PreparedMorph {
 
     // --- [PIECES]
 
-    public IO<Seq<Transform>> Fitted(PieceFit fit, Seq<GeometryBase> pieces)
-        => from known in IO.lift(() => Conversions.Known(fit))
-           let centers = pieces.Map(static piece => piece.GetBoundingBox(accurate: false).Center).Strict()
-           from moves in known is PieceFit.Stretched
-               ? IO.pure(centers.Map(static _ => Transform.Identity).Strict())
-               : Tangents(centers).Bind(tangents => IO.lift(() => Calls.Each(centers, (center, index) => Placed(known, center, tangents[index], index))))
-           select moves;
+    [Description("Move that carries a rigid piece, a block or any other object, by the point it stands on")]
+    public IO<Seq<Transform>> Placements(Seq<Point3d> at) => Moves(PieceFit.Rigid, at);
+
+    private IO<Seq<Transform>> Moves(PieceFit fit, Seq<Point3d> at)
+        => IO.lift(() => Conversions.Known(fit)).Bind(known => known is PieceFit.Stretched
+            ? IO.pure(at.Map(static _ => Transform.Identity).Strict())
+            : Tangents(at).Bind(tangents => IO.lift(() => Calls.Each(at, (center, index) => Placed(known, center, tangents[index], index)))));
 
     private static Fin<Transform> Placed(PieceFit fit, Point3d center, Transform tangent, int index) {
         bool split = tangent.DecomposeAffine(out _, out Transform turn, out Transform principal, out Vector3d stretch);
@@ -406,23 +381,16 @@ public sealed class PreparedMorph {
     }
 
     public IO<Shapes<T>> Copies<T>(Seq<T> subjects, PieceFit fit = default) where T : GeometryBase
-        => Calls.OnGeometry([.. _guides, .. subjects],
-            from moves in Fitted(fit, subjects.Map(static GeometryBase (subject) => subject).Strict())
-            from copies in subjects.ForAll(piece => piece.IsDeformable && !Refits(piece))
-                ? Together(subjects, fit, moves)
-                : Scopes.Transfer(subjects.Map((subject, index) => EditSequence<T>.Apply(subject, Step.Then<T>(copy => Edited(copy, fit, moves[index])))))
+        => Operations.Detached(subjects, held =>
+            from moves in Moves(fit, held.Map(static piece => piece.GetBoundingBox(accurate: false).Center).Strict())
+            from copies in held.ForAll(piece => piece.IsDeformable && !Refits(piece))
+                ? Scopes.Acquired(Scopes.Transfer(held.Map(static piece => Calls.Copied<GeometryBase>(piece)))).Bind(pieces => Laid<T>(fit, moves, pieces)).BracketFail()
+                : Scopes.Transfer(held.Map((piece, index) => EditSequence<T>.Apply(piece, Step.Then<T>(copy => Edited(copy, fit, moves[index])))))
             select Shapes<T>.Corresponding(copies));
 
-    private IO<Seq<T>> Together<T>(Seq<T> subjects, PieceFit fit, Seq<Transform> moves) where T : GeometryBase
-        => (from copies in Scopes.Acquired(Scopes.Transfer(subjects.Map(static subject => Calls.Copied<GeometryBase>(subject))))
-            from placed in IO.lift(() => fit is PieceFit.Stretched
-                ? unit
-                : Calls.Each(copies, (copy, index) => Fault.Unless(copy.Transform(moves[index]), RhinoReason.Declined, copy.ObjectType, index)).Map(static _ => unit))
-            from moved in fit is PieceFit.Rigid ? unitIO : ApplyInPlace(copies)
-            from valid in IO.lift(() => Calls.Each(copies, static (copy, index) => Calls.Validated<T>(copy, copy.ObjectType, index)))
-            select valid).BracketFail();
-
-    public Step<T> Stepped<T>(PieceFit fit = default) where T : GeometryBase => Step.Then<T>(copy => Fitted(fit, [copy]).Bind(moves => Edited(copy, fit, moves[0])));
+    [Description("Edit of one object, so that each object of a document can take a fit of its own")]
+    public Step<T> Stepped<T>(PieceFit fit = default) where T : GeometryBase
+        => Step.Then<T>(copy => Moves(fit, [copy.GetBoundingBox(accurate: false).Center]).Bind(moves => Edited(copy, fit, moves[0])));
 
     private IO<T> Edited<T>(T copy, PieceFit fit, Transform move) where T : GeometryBase
         => (from placed in fit is PieceFit.Stretched ? IO.pure(copy) : Scopes.Retained(copy, Step.Transformed<T>(move).Run(copy))
@@ -436,54 +404,49 @@ public sealed class PreparedMorph {
         => copy switch {
             Surface surface when Refits(surface) =>
                 (from brep in Scopes.Acquired(Calls.Of(surface.ToBrep))
-                 from moved in ApplyInPlace(brep)
+                 from moved in InPlace(brep)
                  from face in Scopes.Transfer(Calls.Of(brep.Faces[0].DuplicateSurface), static surface => IO.lift(Conversions.Cast<T>(surface, surface.ObjectType)))
                  select face).Bracket(),
             Curve curve when Refits(curve) =>
-                Scopes.Transfer(Calls.Of(curve.ToNurbsCurve), nurbs => ApplyInPlace(nurbs).Bind(_ => IO.lift(Conversions.Cast<T>(nurbs, nurbs.ObjectType)))),
+                Scopes.Transfer(Calls.Of(curve.ToNurbsCurve), nurbs => InPlace(nurbs).Bind(_ => IO.lift(Conversions.Cast<T>(nurbs, nurbs.ObjectType)))),
             _ => (from deformable in Scopes.Retained(copy, Step.Deformable<T>().Run(copy))
-                  from moved in ApplyInPlace(deformable)
+                  from moved in InPlace(deformable)
                   select deformable).BracketFail(),
         };
 
-    public IO<Unit> ApplyInPlace(params Seq<GeometryBase> staged) {
-        return Calls.OnGeometry(_guides + staged, Using(() => _built switch {
-            Morph.NativeMorph native => Each(geometry => Reshape(native, geometry)),
-            MorphControl control => Each(geometry => {
-                control.PreserveStructure = Preserves(geometry);
-                return Fault.Unless(control.Morph(geometry), RhinoReason.Declined, geometry.ObjectType);
-            }),
-            SpaceMorph morph => Each(geometry => {
-                morph.PreserveStructure = Preserves(geometry);
-                return Fault.Unless(morph.Morph(geometry), RhinoReason.Declined, geometry.ObjectType);
-            }),
-            Func<Point3d, Fin<Point3d>> map => Each(geometry => PointMorph.Apply(new Morph.PointMap(map), _settings with { preserve_structure = Preserves(geometry) }, geometry)),
+    private IO<Seq<GeometryBase>> InPlace(GeometryBase piece) => Laid<GeometryBase>(PieceFit.Stretched, [Transform.Identity], [piece]);
+
+    private IO<Seq<T>> Laid<T>(PieceFit fit, Seq<Transform> moves, Seq<GeometryBase> pieces) where T : GeometryBase
+        => cancelToken.Bind(token => Calls.OnGeometry(_guides + pieces, Using(() => {
+            Fin<T>[] laid = new Fin<T>[pieces.Count];
+            ParallelOptions pace = new() { MaxDegreeOfParallelism = _lattice.IsSome ? Environment.ProcessorCount : 1, CancellationToken = token };
+            _ = Parallel.For(0, pieces.Count, pace, index => laid[index] =
+                from placed in Fault.Unless(fit is PieceFit.Stretched || pieces[index].Transform(moves[index]), RhinoReason.Declined, pieces[index].ObjectType, index)
+                from moved in fit is PieceFit.Rigid ? unit : Morphed(pieces[index]).MapFail(error => error.Indexed(index))
+                from valid in Calls.Validated<T>(pieces[index], pieces[index].ObjectType, index)
+                select valid);
+            return Calls.Each(toSeq(laid), static (outcome, _) => outcome);
+        })));
+
+    private unsafe Fin<Unit> Morphed(GeometryBase piece) {
+        rhino_morph_settings settings = _settings with { preserve_structure = _settings.preserve_structure && piece is not Brep { Faces.Count: > 1 } };
+        return Fault.Unless(SpaceMorph.IsMorphable(piece), RhinoReason.Mismatched, piece.ObjectType).Bind(_ => _built switch {
+            Morph.NativeMorph native => native.Answered(native.Handle.Retained(morph =>
+                ModelingNative.rhino_morph_apply((rhino_morph*)morph, settings, (ON_Geometry*)Interop.NativeGeometryNonConstPointer(piece), null, 0)).ToFin(piece.ObjectType, unit)),
+            MorphControl control => Fault.Unless(
+                (control.PreserveStructure = settings.preserve_structure) == control.PreserveStructure && control.Morph(piece), RhinoReason.Declined, piece.ObjectType),
+            Func<Point3d, Fin<Point3d>> map => new PointMorph(new Morph.PointMap(map), settings).Applied(piece),
             null => Fault.Of(RhinoReason.Unavailable, _source),
-        }));
-
-        Fin<Unit> Each(Func<GeometryBase, Fin<Unit>> apply)
-            => staged.Map(static (geometry, index) => (Geometry: geometry, Index: index)).FoldM(unit, (_, row) =>
-                Fault.Unless(SpaceMorph.IsMorphable(row.Geometry), RhinoReason.Mismatched, row.Geometry.ObjectType)
-                    .Bind(_ => apply(row.Geometry)).MapFail(error => error.Indexed(row.Index))).As();
-    }
-
-    private bool Preserves(GeometryBase piece) => _settings.preserve_structure && piece is not Brep { Faces.Count: > 1 };
-
-    private unsafe Fin<Unit> Reshape(Morph.NativeMorph morph, GeometryBase geometry) {
-        rhino_status status = ModelingNative.rhino_morph_geometry_apply(
-            (rhino_morph*)morph.Address, _settings with { preserve_structure = Preserves(geometry) }, (ON_Geometry*)Interop.NativeGeometryNonConstPointer(geometry));
-        GC.KeepAlive(geometry);
-        return morph.Answered(status.ToFin(geometry.ObjectType, unit));
+        });
     }
 
     private sealed class PointMorph : SpaceMorph {
         private readonly Morph.PointMap _map;
 
-        private PointMorph(Morph.PointMap map, rhino_morph_settings settings)
+        internal PointMorph(Morph.PointMap map, rhino_morph_settings settings)
             => (_map, Tolerance, PreserveStructure, QuickPreview) = (map, settings.tolerance, settings.preserve_structure, settings.quick_preview);
 
-        internal static Fin<Unit> Apply(Morph.PointMap map, rhino_morph_settings settings, GeometryBase geometry)
-            => map.Answered(Fault.Unless(new PointMorph(map, settings).Morph(geometry), RhinoReason.Declined, geometry.ObjectType));
+        internal Fin<Unit> Applied(GeometryBase piece) => _map.Answered(Fault.Unless(Morph(piece), RhinoReason.Declined, piece.ObjectType));
 
         public override Point3d MorphPoint(Point3d point) => _map.At(point).IfNone(point);
     }
@@ -539,50 +502,4 @@ file sealed class RailFlow {
     }
 
     private static Vector3d Mirrored(Vector3d vector, Vector3d normal) => normal.SquareLength > 0d ? Transform.Mirror(Point3d.Origin, normal) * vector : vector;
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-file static class HostMorphs {
-    extension(SpaceMorph morph) {
-        internal nint Address => morph switch {
-            BendSpaceMorph bend => Held(bend),
-            FlowSpaceMorph flow => Held(flow),
-            MaelstromSpaceMorph whirl => Held(whirl),
-            MeshCageMorph cage => Held(cage),
-            SplopSpaceMorph splop => Held(splop),
-            SporphSpaceMorph sporph => Held(sporph),
-            StretchSpaceMorph stretch => Held(stretch),
-            TaperSpaceMorph taper => Held(taper),
-            TwistSpaceMorph twist => Held(twist),
-            _ => 0,
-        };
-    }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_space_morph")]
-    private static extern ref nint Held(BendSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_space_morph")]
-    private static extern ref nint Held(FlowSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_space_morph")]
-    private static extern ref nint Held(MaelstromSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_space_morph")]
-    private static extern ref nint Held(MeshCageMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_space_morph")]
-    private static extern ref nint Held(SplopSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_space_morph")]
-    private static extern ref nint Held(SporphSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_space_morph")]
-    private static extern ref nint Held(StretchSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_space_morph")]
-    private static extern ref nint Held(TaperSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_space_morph")]
-    private static extern ref nint Held(TwistSpaceMorph morph);
 }

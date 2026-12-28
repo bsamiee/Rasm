@@ -42,8 +42,9 @@ simulation_world_advance(simulation_world* world,
 [[gnu::nothrow]] MEANING("Earliest time from which every later one can be solved again") double simulation_world_earliest_read(const simulation_world* world);
 
 [[gnu::nothrow]]
-MEANING("Every solver at the time last reached, null before the first advance. Nothing it holds is written while the caller keeps it, so it is destroyed once the GPU has read it. Any "
-        "thread may ask while the world advances") simulation_frame* _Nullable simulation_world_frame_read(const simulation_world* world);
+MEANING("Every solver at the time last reached, null before the first advance. Nothing it holds is written while the caller keeps it, so it is destroyed once the GPU has read it. A scene that "
+        "names one of its textures keeps that texture as it is, and is stated before the frame is destroyed. Any thread may ask while the world advances")
+simulation_frame* _Nullable simulation_world_frame_read(const simulation_world* world);
 
 [[gnu::nothrow]] MEANING("Solvers made in it stay valid and are destroyed in any order. One that others follow goes on until none does") void simulation_world_destroy(
     simulation_world* _Nullable world);

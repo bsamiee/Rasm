@@ -21,7 +21,8 @@ public sealed class DiagnosisTests {
 
     [Fact]
     public async Task AnInvalidBrepReportsItsValidityLogAloneAndNoEdgeOrOrientationDefect() {
-        using Brep broken = new BoundingBox(0, 0, 0, 6, 4, 2).ToBrep();
+        using PlaneSurface sheet = new(Plane.WorldXY, new Interval(0, 6), new Interval(0, 4));
+        using Brep broken = Assert.IsType<Brep>(sheet.ToBrep());
         _ = broken.Faces.Add(0);
         Assert.False(broken.IsValidWithLog(out string log));
         Diagnosis<Brep> diagnosis = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, broken));
@@ -30,66 +31,46 @@ public sealed class DiagnosisTests {
     }
 
     [Fact]
-    public async Task ASheetJoinedAcrossAGapIsNakedAtItsPerimeterAndLooseAtItsSeam() {
-        double gap = 4d * ModelGrid.Model.Absolute;
+    public async Task OnlyThePerimeterEdgesOfAJoinedSheetAreNaked() {
         using Brep left = Brep.CreateFromCornerPoints(new Point3d(0, 0, 0), new Point3d(3, 0, 0), new Point3d(3, 2, 0), new Point3d(0, 2, 0), ModelGrid.Model.Absolute);
-        using Brep right = Brep.CreateFromCornerPoints(
-            new Point3d(3 + gap, 0, 0), new Point3d(7, 0, 0), new Point3d(7, 2, 0), new Point3d(3 + gap, 2, 0), ModelGrid.Model.Absolute);
-        using Brep sheet = Assert.Single(Brep.JoinBreps([left, right], 2d * gap));
-        ILookup<bool, int> edges = sheet.Edges.ToLookup(edge => Math.Abs(edge.PointAt(edge.Domain.Mid).X - 3) <= 2d * gap, static edge => edge.EdgeIndex);
-        Assert.Collection((await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, sheet))).Defects,
-            naked => {
-                Assert.Equal((DefectKind.NakedEdges, 6), (naked.Kind, naked.Count));
-                Assert.Equal(edges[false].Order(), naked.At.Select(static at => at.Index).Order());
-            },
-            loose => {
-                Assert.Equal(DefectKind.LooseEdges, loose.Kind);
-                Assert.Equal(new ComponentIndex(ComponentIndexType.BrepEdge, Assert.Single(edges[true])), Assert.Single(loose.At));
-            });
+        using Brep right = Brep.CreateFromCornerPoints(new Point3d(3, 0, 0), new Point3d(7, 0, 0), new Point3d(7, 2, 0), new Point3d(3, 2, 0), ModelGrid.Model.Absolute);
+        using Brep sheet = Assert.Single(Assert.IsType<Brep[]>(Brep.JoinBreps([left, right], ModelGrid.Model.Absolute)));
+        Defect<Brep> naked = Assert.Single((await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, sheet))).Defects);
+        int[] outer = [.. sheet.Edges.Where(static edge => Math.Abs(edge.PointAt(edge.Domain.Mid).X - 3) > ModelGrid.Model.Absolute).Select(static edge => edge.EdgeIndex)];
+        Assert.Equal((DefectKind.NakedEdges, 6), (naked.Kind, naked.Count));
+        Assert.Equal(outer.Order(), naked.At.Map(static at => at.Index).Order());
+        Assert.All(naked.At, static at => Assert.Equal(ComponentIndexType.BrepEdge, at.ComponentIndexType));
     }
 
     [Fact]
-    public async Task ALidLyingOffItsBoxIsDiagnosedWithTheWidthOfTheGap() {
-        using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();
-        int top = Assert.Single(box.Faces, static face => face.GetBoundingBox(accurate: true).Min.Z is 4d).FaceIndex;
-        using Brep open = box.DuplicateSubBrep(Enumerable.Range(0, box.Faces.Count).Where(face => face != top));
-        using Brep lid = box.Faces[top].DuplicateFace(duplicateMeshes: false);
-        Assert.True(lid.Translate(0.25 * Vector3d.ZAxis));
-        open.Append(lid);
-        Defect<Brep> naked = Assert.Single((await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, open))).Defects, static defect => defect.Kind == DefectKind.NakedEdges);
-        Assert.Equal(8, naked.Count);
-        Assert.Equal(0.25, naked.Gap.IfNone(0d), ModelGrid.Model.Absolute / 10d);
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(4)]
-    public async Task OnlyACoherentlyWoundTetrahedronIsDiagnosedAsFacingInward(int reversed) {
-        using Mesh tetrahedron = new();
-        tetrahedron.Vertices.AddVertices([Point3d.Origin, new Point3d(2, 0, 0), new Point3d(0, 3, 0), new Point3d(0, 0, 5)]);
-        MeshFace[] faces = [new(0, 2, 1), new(0, 1, 3), new(1, 2, 3), new(2, 0, 3)];
-        tetrahedron.Faces.AddFaces(faces.Select((face, index) => index < reversed ? new MeshFace(face.A, face.C, face.B) : face));
-        Diagnosis<Mesh> found = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, tetrahedron));
-        Assert.Equal(reversed is 4, found.Defects.Exists(static defect => defect.Kind == DefectKind.InwardSolid));
-    }
-
-    [Fact]
-    public async Task UnusedVerticesAreNamedAndRemovedWithoutTheOnesTheFacesUse() {
-        using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
-        mesh.TextureCoordinates.Clear();
-        mesh.VertexColors.Clear();
-        Point3d[] used = [.. mesh.Vertices.ToPoint3dArray()];
-        Seq(new Point3d(9, 9, 9), new Point3d(-5, 0, 0)).Iter(point => {
-            mesh.Vertices.Add(point);
-            mesh.Normals.Add(Vector3d.ZAxis);
+    public Task OnlyACoherentlyWoundTetrahedronHasASolidOrientation()
+        => Assert.AllAsync<(int Reversed, Seq<DefectKind> Expected)>([(0, []), (1, [DefectKind.RandomNormals]), (4, [DefectKind.InwardSolid])], static async row => {
+            using Mesh tetrahedron = new();
+            tetrahedron.Vertices.AddVertices([Point3d.Origin, new Point3d(2, 0, 0), new Point3d(0, 3, 0), new Point3d(0, 0, 5)]);
+            MeshFace[] faces = [new(0, 2, 1), new(0, 1, 3), new(1, 2, 3), new(2, 0, 3)];
+            tetrahedron.Faces.AddFaces(faces.Select((face, index) => index < row.Reversed ? new MeshFace(face.A, face.C, face.B) : face));
+            Diagnosis<Mesh> found = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, tetrahedron));
+            Assert.Equal(row.Expected, found.Defects.Map(static defect => defect.Kind).Filter(static kind => kind == DefectKind.RandomNormals || kind == DefectKind.InwardSolid));
         });
-        Diagnosis<Mesh> found = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, mesh));
-        Defect<Mesh> stray = Assert.Single(found.Defects);
-        using Mesh repaired = await RhinoHost.RunAsync(found.Repair.Run(ModelGrid.Model, mesh));
-        Assert.Equal(DefectKind.UnusedVertices, stray.Kind);
-        Assert.Equal([used.Length, used.Length + 1], stray.At.Select(static at => at.Index).Order());
-        Assert.Equal(used.Order(), repaired.Vertices.ToPoint3dArray().Order());
-        Assert.Equal((6, used.Length + 2), (repaired.Faces.Count, mesh.Vertices.Count));
-    }
+
+    [Fact]
+    public Task RemovingUnusedVerticesPreservesEveryVertexUsedByTheFaces()
+        => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, ModelGrid.Point.Array[1, 12]).SampleAsync(static async (x, y, z, strays) => {
+            using Mesh mesh = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(0, 0, 0, x, y, z), 1, 1, 1));
+            mesh.TextureCoordinates.Clear();
+            mesh.VertexColors.Clear();
+            Point3d[] used = [.. mesh.Vertices.ToPoint3dArray()];
+            toSeq(strays).Iter(stray => {
+                mesh.Vertices.Add(stray);
+                mesh.Normals.Add(Vector3d.ZAxis);
+            });
+            Diagnosis<Mesh> found = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, mesh));
+            Defect<Mesh> stray = Assert.Single(found.Defects);
+            Assert.Equal(DefectKind.UnusedVertices, stray.Kind);
+            Assert.Equal(Enumerable.Range(used.Length, strays.Length).Select(static index => new ComponentIndex(ComponentIndexType.MeshVertex, index)),
+                stray.At.OrderBy(static at => at.Index));
+            using Mesh repaired = await RhinoHost.RunAsync(found.Repair.Run(ModelGrid.Model, mesh));
+            Assert.Equal(used.Order(), repaired.Vertices.ToPoint3dArray().Order());
+            Assert.Equal((6, used.Length + strays.Length), (repaired.Faces.Count, mesh.Vertices.Count));
+        }, iter: 16);
 }

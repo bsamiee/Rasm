@@ -8,7 +8,6 @@
 
 typedef struct ROLE(wear, 0.05F) SUBJECT(age) material_pilling {
     material_marks pills MEANING("Lumps rubbed fibers wound themselves into, their depth below 0, crowded where the cloth is rubbed most");
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of a pill from a round lump over its radius") USUAL(0.1F, 0.5F);
     float fiber PARAMETER(parameter_unit_meter, 0.000001F, 0.001F, "Diameter of the fibers wound into it");
     float pale PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dye a pill lost");
     STAGE
@@ -30,9 +29,7 @@ typedef struct ROLE(wear, 0.05F) SUBJECT(age) material_pilling {
     constexpr float relief = 0.3F;
     const auto rolled = [&] {
         const Surface_location at = held.stock;
-        const auto strayed = [&](const uint axis) { return undulation(at, float3(0.5F * pills.size), branch(pills.seed, 70U + axis)) * (0.25F * raggedness * pills.size); };
-        const Surface_location lumpy = raggedness > 0.0F ? at.moved(float3(1.0F, 0.0F, 0.0F), strayed(0U)).moved(float3(0.0F, 1.0F, 0.0F), strayed(1U)) : at;
-        const Impression lumps = pills.landed(lumpy);
+        const Impression lumps = pills.landed(at);
         const Dual<2> wound = undulation(at, float3(strands * fiber), branch(pills.seed, 72U)) * relief;
         const float left = metal::mix(1.0F, (1.0F - pale) * metal::exp(-wound.value), lumps.pressed.value);
         return redyed(held, [&](const Band_spectrum own) { return own * left; }).raised(lumps.rise * (1.0F + wound * metal::abs(pills.depth)));

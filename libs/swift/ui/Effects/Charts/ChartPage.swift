@@ -10,13 +10,15 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ChartLayer: Equatable, Sendable {
+public protocol ChartLayer: Equatable, Ranged<EffectFrame>, Sendable {
     func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass]
 
     func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit?
 }
 
 extension ChartLayer {
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { [] }
+
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
         pointer.drawn.map { row in ChartHit(row: row, across: pointer.values.x...pointer.values.x, up: pointer.values.y...pointer.values.y) }
     }
@@ -68,6 +70,10 @@ public struct ChartPage: Sendable {
         page.session = session.instance(index)
         return page
     }
+}
+
+extension ListedRecord where Self: BitwiseCopyable {
+    static func refusals(of number: Float, at member: KeyPath<Self, Float>) -> [RenderingError.Refusal] { [parameter(member)?.refusal(of: Double(number))].compactMap(\.self) }
 }
 
 // --- [PAGES] ---------------------------------------------------------------------------
@@ -138,7 +144,7 @@ extension ChartPage {
         var laid = unsafe chart_scaled(colors.scale, columns: lattice.columns, rows: lattice.rows, width: Float(target.width), height: Float(target.height))
         unsafe (laid.frame, laid.lattice) = (frame.record(in: CGRect(x: 0, y: 0, width: target.width, height: target.height)), lattice)
         unsafe laid.edge = chart_edge(corners: edge.corners * min(scale.x, scale.y), gap: edge.gap * scale, least: edge.least * scale)
-        unsafe (laid.sizing, laid.encoding) = (held(sizing, in: 0...1), placement.encoding)
+        unsafe (laid.sizing, laid.encoding) = (sizing, placement.encoding)
         return try unsafe [colors.pass(values, in: lane, covering: coverage, tinted: tints, into: picture, laid: laid, resolving: context)] + ImagePresentation().passes(picture, into: target, load: .load)
     }
 }

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "entries.hpp"
@@ -31,13 +32,13 @@
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
-#include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
 #include "rhino/registrations.hpp"
+#include "rhino/threads.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/interaction/events.hpp"
@@ -131,8 +132,7 @@ auto hosted_list(const Object_binding& binding) -> std::optional<List_access> { 
 
 auto active_object(const Object_binding& binding) -> std::optional<CRhinoObject&> {
     return borrowed(CRhinoObject::FromId(binding.document, binding.object)).and_then([&binding](const CRhinoObject& object) {
-        const auto member = binding.members.find(object.RuntimeSerialNumber());
-        return member == binding.members.end() ? std::nullopt : std::optional<CRhinoObject&>{member->second.get()};
+        return data::outcomes::find(binding.members, object.RuntimeSerialNumber()).transform([](const auto& member) static -> CRhinoObject& { return member.get(); });
     });
 }
 

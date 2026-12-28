@@ -21,7 +21,19 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(relief) material_engraving {
     float bruising PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Light the crushed skin scatters over that of the sound matter, in the bodies that chip") USUAL(0.0F, 3.0F);
     uint32_t seed SEED("Draw of the runout, the ripples and the chips");
 #ifdef __METAL_VERSION__
-    auto cut(const Surface_state held) const -> struct Engraved_face;
+
+private:
+    struct Engraved {
+        Abraded made MEANING("What the tools and the chips leave, its loss below 0 where a burr stands"){};
+        Dual<2> edge MEANING("Meters past the edge of the cut, below 0 inside it") = INFINITY;
+    };
+
+    auto cut(const Surface_state held) const -> Engraved;
+
+    MEANING("How far one line leaves another it meets, from 0 beside it to 1 where it runs out into it") auto running_out(
+        const struct Drawn_stroke way, const Surface_location at, const float reach) const -> Dual<2>;
+
+public:
 #endif
     WEAR
 } material_engraving;
@@ -34,16 +46,11 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(relief) material_engraving {
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
 
-struct Engraved_face {
-    Abraded made MEANING("What the tools and the chips leave, its loss below 0 where a burr stands"){};
-    Dual<2> edge MEANING("Meters past the edge of the cut, below 0 inside it") = INFINITY;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CROSSINGS]
 
-[[gnu::always_inline]] static inline auto running_out(const material_lay lay, const Drawn_stroke way, const Surface_location at, const float reach) -> Dual<2> {
+[[gnu::always_inline]] inline auto material_engraving::running_out(const Drawn_stroke way, const Surface_location at, const float reach) const -> Dual<2> {
     const Path_tree tree = lay.path.tree();
     const field_nearest own = way.line;
     const float3 point = way.seen.point;
@@ -70,7 +77,7 @@ struct Engraved_face {
 
 // --- [ENGRAVING]
 
-[[gnu::always_inline]] inline auto material_engraving::cut(const Surface_state held) const -> Engraved_face {
+[[gnu::always_inline]] inline auto material_engraving::cut(const Surface_state held) const -> Engraved {
     constexpr float2 yielding(0.15F, 0.3F);
     const Steps<field_rows_limit> passes(tools.count);
     const Surface_location at = held.site;
@@ -85,10 +92,10 @@ struct Engraved_face {
     };
     const float lip = fold(passes, 0.0F, [&](const uint index, const float widest) { return metal::max(widest, 2.0F * tools.first[index].cut.burr_width); });
     const float beside = metal::max(chipping ? chips.reach() + breakout : 0.0F, lip) + at.footprint();
-    const auto cutting = [&]() -> Engraved_face {
+    const auto cutting = [&]() -> Engraved {
         const float front = drawn ? 0.0F : metal::saturate(figure.located(held).normal().z);
         const Drawn_stroke way = drawn ? led(0U).drawn(at, beside) : front > 0.0F ? Drawn_stroke{.edge = figure.nearest(held).outside, .upright = front} : Drawn_stroke{};
-        const auto engraved = [&]() -> Engraved_face {
+        const auto engraved = [&]() -> Engraved {
             const Abraded made = fold(passes, Abraded{.relief = Worked_relief::found(held), .roughness = roughness}, [&](const uint index, const Abraded& before) {
                 const material_tool_marks tool = led(index);
                 const auto passed = [&] {
@@ -99,7 +106,7 @@ struct Engraved_face {
             });
             const Dual<2> met = -held.recess.without_unresolved_variance();
             const Dual<2> taken = met - made.relief.height;
-            const Dual<2> gone = chipping && drawn && breakout > 0.0F ? running_out(lay, way, at, 2.0F * breakout) * breakout : Dual<2>();
+            const Dual<2> gone = chipping && drawn && breakout > 0.0F ? running_out(way, at, 2.0F * breakout) * breakout : Dual<2>();
             const Chipped broken = chipping ? chips.lost(gone - way.edge, shape_coverage(-way.edge), at, seed) : Chipped{};
             const Dual<2> depth = chipping ? max(taken, broken.loss * (brittle * way.upright)) : taken;
             const float renewed = metal::max(made.renewed, broken.share.value * brittle);
@@ -109,9 +116,9 @@ struct Engraved_face {
                 way.edge
             };
         };
-        return way.edge.value < beside ? engraved() : Engraved_face{};
+        return way.edge.value < beside ? engraved() : Engraved{};
     };
-    return tools.count > 0U && (drawn || figured) ? cutting() : Engraved_face{};
+    return tools.count > 0U && (drawn || figured) ? cutting() : Engraved{};
 }
 
 [[gnu::always_inline]] inline auto material_engraving::lost(const Surface_state held) const -> Dual<2> {
@@ -121,7 +128,7 @@ struct Engraved_face {
 
 [[gnu::always_inline]] inline auto material_engraving::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const float thickness = held.surface.thickness;
-    const Engraved_face own = cut(held);
+    const Engraved own = cut(held);
     const auto engraved = [&] {
         const Dual<2> depth = thickness > 0.0F ? min(own.made.loss, thickness) : own.made.loss;
         return own.made.relief.left(held)

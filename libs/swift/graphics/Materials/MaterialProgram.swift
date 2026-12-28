@@ -74,7 +74,7 @@ public import VectorLayout
     }
 
     @MemberwiseInit(.public) public struct Outline: Sendable {
-        public enum Source: Sendable { case mask(Mask), drawing(Drawing) }
+        public enum Source: Equatable, Sendable { case mask(Mask), drawing(Drawing) }
 
         @Init(label: "_") public var source: Source
         public var stock: Region_stock = Region_stock()
@@ -202,5 +202,41 @@ public import VectorLayout
             }
         }
         return values
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MaterialProgram.Supply: Equatable {
+    public static func == (one: Self, other: Self) -> Bool { one.texture === other.texture && one.lanes == other.lanes && one.radius == other.radius && one.basis == other.basis }
+}
+
+extension MaterialProgram.Mask: Equatable {
+    public static func == (one: Self, other: Self) -> Bool {
+        one.picture === other.picture && (one.channel, one.level, one.joinsCorners, one.capacity) == (other.channel, other.level, other.joinsCorners, other.capacity)
+    }
+}
+
+extension MaterialProgram.Drawing: Equatable {
+    public static func == (one: Self, other: Self) -> Bool {
+        (one.verbs, one.points, one.weights, one.rule, one.flatness) == (other.verbs, other.points, other.weights, other.rule, other.flatness) && one.paths.elementsEqual(other.paths, by: identical)
+            && one.units.elementsEqual(other.units, by: identical)
+    }
+}
+
+extension MaterialProgram.Outline: Equatable { public static func == (one: Self, other: Self) -> Bool { one.source == other.source && identical(one.stock, other.stock) } }
+
+extension MaterialProgram.Environment: Equatable {
+    public static func == (one: Self, other: Self) -> Bool {
+        func same<Record: BitwiseCopyable>(_ first: Record?, _ second: Record?) -> Bool {
+            switch (first, second) {
+            case (let first?, let second?): identical(first, second)
+            case (nil, nil): true
+            case (nil, _?), (_?, nil): false
+            }
+        }
+        return one.supplies == other.supplies && same(one.relaxation, other.relaxation) && same(one.exposure, other.exposure) && same(one.weathering, other.weathering) && same(one.wash, other.wash)
+            && same(one.grouping, other.grouping) && one.outline == other.outline && one.finest == other.finest
+            && [one.ground, one.runoff, one.rainfall, one.hardness].elementsEqual([other.ground, other.runoff, other.rainfall, other.hardness], by: ===)
     }
 }

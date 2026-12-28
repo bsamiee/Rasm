@@ -20,8 +20,9 @@ public import SwiftUI
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let travel = SIMD2<Float>(Float(cos(direction.radians)), Float(sin(direction.radians))) * Float(frame.context.time * speed)
         let color = tint.displayP3(in: frame.context)
+        let layer = layer(at: frame.context.time, travel: travel)
         return EffectDraw(
-            layer(at: frame.context.time, travel: travel), members: motes.members(at: \.population.elements), colors: [color, color, .zero], reach: .zero)
+            layer, members: motes.members(at: \.population.elements), colors: [color, color, .zero], reach: .zero, refusal: frame.refusal(of: layer, by: effect_population_layer_fits))
     }
 
     private func layer(at time: Double, travel: SIMD2<Float>) -> effect_population_layer {

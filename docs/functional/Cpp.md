@@ -42,6 +42,7 @@ Functions take their subject first, then what it cannot supply, and a partial st
 - `borrowed(Value* _Nullable found [[clang::lifetimebound]])` is `found == nullptr ? std::nullopt : std::optional<Value&>{*found}`
 - `at(std::span<Row, N> rows, index)` is `index < rows.size() ? std::optional<Row&>{rows[index]} : std::nullopt`, as a hardened `[]` ends the process
 - `row_at(t, i)` is `borrowed(t).and_then([i](const Table& held [[clang::lifetimebound]]) { return at(std::span{held.rows}, i); })`, written once
+- `rasm-outcomes` holds `borrowed`, `find`, `require`, `present`, `each` and `traverse` in `data/outcomes`, which packages link in place of writing them
 - `[[clang::lifetimebound]]` on each parameter a result points into, lambdas included, warns of a temporary or local owner behind it
 - Spans enter by value, as a `lifetimebound` `Rows&` refuses a local `std::span`, and a local `optional<T&>` returns whole, as `*found` warns
 - Callbacks enter last, by value, as `std::invocable<const Row&> auto make` moved into one call, or `std::invocable<F&, const Row&>` called again

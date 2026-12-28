@@ -66,12 +66,38 @@ inline auto leveled(scheduling::Plan& plan, scheduling::Resource picture, schedu
 inline auto reduced(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, std::uint32_t halvings, const Imaging_pyramid& settings) -> scheduling::Resource {
     const auto made = [&] {
         auto level = scheduling::plane(content.format, pyramid_level_side(content.extent[0], halvings), pyramid_level_side(content.extent[1], halvings));
-        level.step = std::max(content.step, 1U) << halvings;
+        level.step = scheduling::step_at(content, halvings);
         const auto smaller = plan.scratch(level);
         fill_levels(plan, picture, content, {{.halvings = halvings, .target = smaller, .mip = 0U}}, settings);
         return smaller;
     };
     return halvings == 0U ? picture : made();
+}
+
+inline auto resized(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, const scheduling_resource& output) -> scheduling::Resource {
+    struct Step {
+        const char* function;
+        std::uint32_t width;
+        std::uint32_t height;
+        std::uint32_t taps;
+        bool runs;
+    };
+
+    const auto [width, height, _] = content.extent;
+    const auto narrow = std::min(width, output.extent[0]);
+    const auto low = std::min(height, output.extent[1]);
+    const bool larger = narrow < output.extent[0] || low < output.extent[1];
+    const bool copied = output.source == scheduling_source_caller && output.extent[0] == width && output.extent[1] == height;
+    const std::array stated{
+        Step{.function = "imaging_area_mean", .width = narrow, .height = height, .taps = width / narrow + 1U, .runs = narrow < width},
+        Step{.function = "imaging_area_mean", .width = narrow, .height = low, .taps = height / low + 1U, .runs = low < height},
+        Step{.function = "imaging_cubic_upsample", .width = output.extent[0], .height = output.extent[1], .taps = 4U, .runs = larger || copied}
+    };
+    const auto steps = stated | std::views::filter(&Step::runs) | std::ranges::to<std::vector>();
+    return std::ranges::fold_left(steps, picture, [&](scheduling::Resource held, const Step& step) {
+        const auto between = scheduling::plane(scheduling_format_rgba16_float, step.width, step.height);
+        return plan.run({.function = step.function, .weight = static_cast<float>(step.taps)}, &step == &steps.back() ? output : between, {.resources = {held}});
+    });
 }
 
 }

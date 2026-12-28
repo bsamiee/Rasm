@@ -26,7 +26,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_sensor_role : u
     imaging_sensor_role_lamp MEANING("The part of the scene a flashing lamp lights, which alone flickers"),
     imaging_sensor_role_raw MEANING("Share of full scale each sensel reads, below 0 where noise falls under black"),
     imaging_sensor_role_developed MEANING("Linear light at the rows of the raw picture"),
-    imaging_sensor_role_picture MEANING("The finished picture")
+    imaging_sensor_role_picture MEANING("The finished picture"),
+    imaging_sensor_role_columns MEANING("Mean light of each column of the whole picture, which a CCD smears over it. One row of any width, so a small copy of the picture gives it for every window")
 } imaging_sensor_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_sensor_filter : uint32_t {
@@ -49,7 +50,7 @@ typedef struct SUBJECT(tone) imaging_sensor {
     imaging_sensor_filter filter;
     imaging_sensor_quantity quantity;
     float pitch PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Distance between sensels") USUAL(0.8F, 12.0F);
-    float efficiency PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Electrons the most sensitive sensel frees for each visible photon that reaches the sensor, filter included") USUAL(0.05F, 0.4F);
+    float efficiency PARAMETER(parameter_unit_one, 0x1p-126F, 1.0F, "Electrons the most sensitive sensel frees for each visible photon that reaches the sensor, filter included") USUAL(0.05F, 0.4F);
     float well PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Electrons a sensel holds") USUAL(2000.0F, 1.0e+5F);
     float speed PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "ISO speed at which a full well reaches full scale") USUAL(50.0F, 800.0F);
     float read PARAMETER(parameter_unit_one, 0.0F, 1.0e+7F, "Electrons by which a reading departs, from noise before the amplifier") USUAL(0.5F, 10.0F);
@@ -94,7 +95,7 @@ typedef struct SUBJECT(tone) imaging_sensor_capture {
     uint32_t rows PARAMETER(
         parameter_unit_one, 0, 16384, "Rows of the whole raw picture, 0 for those of the sensor or of the picture, whichever are fewer. Fewer than the sensor holds are read together");
     metal_seed_parameters seed MEANING("The sensor by its seed, whose flaws stay, and the frame by its draw");
-    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. Parts meet without a seam where it falls on a whole sensel");
+    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it");
     metal_grid_origin whole SUPPLIED("Pixels of the whole picture, 0 where the picture is all of it");
     metal_working_gamut working SUPPLIED("Primaries of the picture");
 } imaging_sensor_capture;

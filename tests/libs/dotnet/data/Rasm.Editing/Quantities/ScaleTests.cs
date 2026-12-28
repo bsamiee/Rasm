@@ -41,6 +41,15 @@ public sealed class ScaleTests {
         Assert.Equal(value, coordinates.Read(scale.Notation, value * 2d, "50%").ThrowIfFail());
     }
 
+    [Fact]
+    public void AnUnknownPhysicalUnitLeavesTheNumberUnscaledAndUnlabelled() {
+        QuantityFormat format = new(CultureInfo.InvariantCulture);
+        (string figure, Option<string> unit) = format.Parts(new Notation.Physical(DayOfWeek.Friday), -2.75d);
+
+        Assert.Equal(-2.75d, double.Parse(figure, format.Culture));
+        Assert.Empty(unit.ToSeq());
+    }
+
     [Theory]
     [InlineData(1.5d, "↑1,5")]
     [InlineData(0d, "0,0")]

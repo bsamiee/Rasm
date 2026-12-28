@@ -22,6 +22,7 @@ using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -39,7 +40,7 @@ auto cells_crossed(const simulation_wave_step& frame) -> double {
 }
 
 auto divisible(const simulation_wave_step& frame, double crossed) -> std::expected<void, scheduling_refusal> {
-    return bounded(frame.domain, frame.cells).and_then([&] { return within("speed", frame.speed, 0.0, greatest_finite); }).and_then([&] {
+    return bounded(frame.domain, frame.cells).and_then([&] { return within_limits(frame, frame.speed); }).and_then([&] {
         return within("interval", frame.interval, 0.0, crossed > 0.0 ? std::min(most_steps * stable_crossing / crossed, greatest_finite) : greatest_finite);
     });
 }

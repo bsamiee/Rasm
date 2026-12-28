@@ -94,9 +94,9 @@ internal sealed class CanvasPaneHost(IOverlayHost docked, Canvas canvas, Documen
 
     internal IO<Unit> Watch
         => from forwarded in docked.Listen(signal => signal switch {
-            HostSignal.Staged staged => IO.lift(() => Staged(staged.Stage)).Bind(Answered).Map(static _ => false),
-            HostSignal.Appeared appeared => OwnsDocument ? _answer(new HostSignal.Appeared(Appeared(appeared.Appearance))) : IO.pure(value: false),
-            HostSignal.Received or HostSignal.Pointed or HostSignal.Ticked or HostSignal.Closed => OwnsDocument ? _answer(signal) : IO.pure(value: false),
+            Stage measured => IO.lift(() => Staged(measured)).Bind(Answered).Map(static _ => false),
+            HostAppearance platform => OwnsDocument ? _answer(Appeared(platform)) : IO.pure(value: false),
+            InputEvent or NodaTime.Duration or Option<Spot> or null => OwnsDocument ? _answer(signal) : IO.pure(value: false),
         })
            let restage = Stage.Bind(Answered)
            let settle = IO.lift(() => Interacting).Bind(held => unless(held, Scopes.Clear(_motion)
@@ -105,7 +105,7 @@ internal sealed class CanvasPaneHost(IOverlayHost docked, Canvas canvas, Documen
                .Bind(resting => when(resting, Scopes.Replace(_motion, MainLoop.Idle.Within(_ => settle)).Scoped(Some(_scope))).As()) >> restage
            from watched in (
                from appeared in CanvasAppearance.Watch(canvas).Within(_ => when(OwnsDocument,
-                   Appearance.Bind(appearance => _answer(new HostSignal.Appeared(appearance))).Map(unit) >> restage).As())
+                   Appearance.Bind(appearance => _answer(appearance)).Map(unit) >> restage).As())
                from modified in CanvasOperations.ModelChanged(canvas, document).PerTurn().Within(_ => restage)
                from settled in Scopes.Released(Scopes.Clear(_motion))
                from projected in HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler, handler => canvas.ProjectionChanged -= handler)
@@ -117,7 +117,7 @@ internal sealed class CanvasPaneHost(IOverlayHost docked, Canvas canvas, Documen
 
     private IO<Unit> Answered(Stage next)
         => when(OwnsDocument && _staged.Value != Some(next),
-            _staged.Exchange(_ => Some(next)).Bind(last => _answer(new HostSignal.Staged(next)).Map(unit)
+            _staged.Exchange(_ => Some(next)).Bind(last => _answer(next).Map(unit)
                 .Catch(error => _staged.Exchange(current => current == Some(next) ? last : current).Map(unit) >> IO.fail<Unit>(error)).As())).As();
 
     private IO<Unit> Resized

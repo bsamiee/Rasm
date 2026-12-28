@@ -216,7 +216,7 @@ extension Renderer {
     public static func color(_ color: EffectColor) -> Self { Self(.number(0), stops: [ColorScale.Stop(share: 0, color: color)]) }
 
     public static func colors(_ column: ChartColumn, on scale: ColorScale) -> Self {
-        Self(column, scale: scale.scale, stops: scale.stops, blend: scale.blend, opacity: held(scale.opacity, in: 0...1))
+        Self(column, scale: scale.scale, stops: scale.stops, blend: scale.blend, opacity: scale.opacity)
     }
 
     public static func colors(_ column: ChartColumn, of categories: [EffectColor]) -> Self {

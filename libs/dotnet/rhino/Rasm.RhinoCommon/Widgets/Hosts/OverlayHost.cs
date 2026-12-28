@@ -213,7 +213,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         => IO.lift(() => views.Distinct().Choose(serial => Optional(RhinoView.FromRuntimeSerialNumber(serial)))
             .Iter(static view => view.Redraw())).OnMainThread;
 
-    private bool ActiveView => _source.Host is WidgetHost.Overlay { In: ViewportTarget.Active };
+    private bool ActiveView => _source.Host is WidgetHost.Overlay overlay && overlay.In.FollowsActive;
 
     private IO<Unit> Register(UserInterfaceObjectBase item)
         => Scopes.Acquired(Calls.Accepted(() => _source.Host is WidgetHost.Overlay { Document.IsNone: true }
@@ -349,11 +349,11 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             .Map(hit => new Contact(site, hit.Part, hit.Anchor, hit.Surface, at, dpi, hit.Scope, hit.Image)) : None;
 
     private static Option<T> InView<T>(Contact contact, Func<RhinoViewport, Option<T>> run)
-        => Optional(RhinoDoc.FromRuntimeSerialNumber(contact.Site.Document)).Bind(doc => Viewports.With(Some(doc), contact.Site.Id,
+        => Optional(RhinoDoc.FromRuntimeSerialNumber(contact.Site.Document)).Bind(doc => Viewports.Read(Some(doc), contact.Site.Id,
             row => row.View.RuntimeSerialNumber == contact.Site.View ? run(row.Viewport) : None));
 
     private Option<T> InView<T>(Guid viewport, Func<RhinoViewport, Option<T>> run)
-        => Viewports.With(_source.Host.Held, viewport, row => row.Identity.Exists(Shows) ? run(row.Viewport) : None);
+        => Viewports.Read(_source.Host.Held, viewport, row => ViewportIdentity.Of(row.View, row.Id).Exists(Shows) ? run(row.Viewport) : None);
 
     private bool Accepted(Contact contact)
         => Shows(contact.Site) && InView(contact, viewport => Conversions.Present(
@@ -413,7 +413,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                     Commit(capture, () => pick.At.Match(
                         Left: static IO<Unit> (System.Drawing.Point _) => unitIO,
                         Right: IO<Unit> (Rectangle area) => pick.View.Filter(view => view.ParentView == Some(contact.Site.View))
-                        .Map(_ => Viewports.With(doc, new ViewportTarget.Id(contact.Site.Id), held => _source.Together(members
+                        .Map(_ => Viewports.With(doc, contact.Site.Id, held => _source.Together(members
                             .Map(member => (Member: member, Client: held.Viewport.WorldToClient(member.At.Value(contact.Scope))))
                             .Filter(row => area.Contains(System.Drawing.Point.Round(new PointF((float)row.Client.X, (float)row.Client.Y))))
                             .IterM(row => row.Member.Flag.Write(EditPhase.Commit, value: true))))).IfNone(unitIO)))).Ask(doc),

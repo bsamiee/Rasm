@@ -3,6 +3,7 @@ using System.Drawing;
 using System.IO.Compression;
 using System.Numerics;
 using System.Text;
+using BitMiracle.LibTiff.Classic;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
@@ -99,6 +100,27 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         Assert.Equal(1f, coverage.View.Span[0, 1].W);
         Assert.Equal(0f, color.View.Span[0, 0].Y);
         Assert.Equal(0.74997f, merged.View.Span[0, 0].Y);
+    }
+
+    [Fact]
+    public async Task LayerDiscoveryReadsNamesEvenWhenTheMergedStripIsCorrupt() {
+        PixelFrame frame = SolidFrame(PixelExtent.Validated(2, 1).ThrowIfFail(), Vector4.One);
+        string path = await fixtures.PathAsync("corrupt-preview.tif");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        ImageFile.Document document = await ImageFile.Document.From(OutputDepth.UInt8,
+            [new DocumentLayer.Raster("試し", frame, BlendingMode.Normal, 1f, Visible: true)], (_, _) => IO.pure(frame)).RunAsync(cancellation);
+        await document.Save(path, FileMetadata.Empty).RunAsync(cancellation);
+
+        long strip;
+        await using (FileStream source = File.OpenRead(path))
+            strip = await TiffFiles.Opened(source, path, "r")
+                .Map(static tiff => Assert.Single(tiff.GetField(TiffTag.STRIPOFFSETS)[0].TolongArray())).Bracket().RunAsync(cancellation);
+        await using (FileStream stream = File.OpenWrite(path)) {
+            stream.Position = strip;
+            stream.Write([0, 0]);
+        }
+
+        Assert.Equal("試し", Assert.Single(await ImageFile.Layers(path).RunAsync(cancellation)));
     }
 
     public static TheoryData<OutputDepth, int, ImagingReason> Refused { get; } = new() {

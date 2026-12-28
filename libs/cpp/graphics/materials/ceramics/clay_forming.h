@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/strands.h"
@@ -72,11 +72,8 @@ struct Opened_body {
 
 template <typename Entry, typename Rows>
 [[gnu::always_inline]] static inline auto entry_named(const Rows rows, const uint name) -> Entry {
-    const auto held = [&]() -> Entry {
-        const uint found = row_named<&Entry::name>(rows, name);
-        return rows.first[found < rows.count ? found : 0U];
-    };
-    return rows.count > 0U ? held() : Entry{};
+    const uint found = row_named<&Entry::name>(rows, name);
+    return row_at(rows, found < rows.count ? found + 1U : 1U);
 }
 
 [[gnu::always_inline]] static inline auto on_side(const Surface_unit unit, const uint sides) -> bool { return sides == 0U || ((sides >> unit.face) & 1U) != 0U; }

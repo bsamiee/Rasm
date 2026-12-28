@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
-#include "graphics/effects/scene.hpp"
+#include "graphics/effects/seen_scene.hpp"
 #include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -24,14 +24,15 @@ namespace graphics::effects {
 namespace {
 
 using data::outcomes::borrowed;
+using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::unlimited;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -120,10 +121,8 @@ auto by_running_share(std::span<const effect_ground_plant> plants) -> std::vecto
 // --- [REFUSALS]
 
 auto plantable(const effect_ground_plant& plant, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
-    return every(within("plants.height.x", plant.height.x, least_normal, greatest_finite, row),
+    return every(entry_within_limits<&effect_ground_cover_scene::plants>(plant, row, plant.height, plant.half_width, plant.head),
         within("plants.height.y", plant.height.y, plant.height.x, greatest_finite, row),
-        within("plants.half_width", plant.half_width, least_normal, greatest_finite, row),
-        within("plants.head", plant.head, 0.0, 0.9, row),
         within("plants.share", plant.share, 0.0, greatest_finite, row));
 }
 
@@ -133,11 +132,8 @@ auto plantable(const effect_ground_cover_scene& scene, std::span<const effect_gr
     const auto shares = std::ranges::fold_left(plants, 0.0, [](double held, const effect_ground_plant& plant) static { return held + double{plant.share}; });
     return every(accepted(scene.storm),
         within("plant_count", plants.size(), 1U, effect_ground_cover_most_plants),
-        within("cover.area.x", cover.area.x, least_normal, greatest_finite),
-        within("cover.area.y", cover.area.y, least_normal, greatest_finite),
+        within_limits(scene, scene.time, cover.area, cover.distance),
         within("cover.density", cover.density, 0.0, 0.9 * most / (double{cover.area.x} * double{cover.area.y})),
-        within("cover.distance", cover.distance, least_normal, unlimited),
-        within("time", scene.time, -greatest_finite, greatest_finite),
         within("plants.share", shares, least_normal, greatest_finite))
         .and_then([&] { return scheduling::each_row(plants, [](const effect_ground_plant& plant, std::uint32_t row) static { return plantable(plant, row); }); });
 }

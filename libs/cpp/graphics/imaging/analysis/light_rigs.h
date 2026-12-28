@@ -55,7 +55,8 @@ ROWS(imaging_studio_card);
 
 typedef struct MEANING("Light from every side") SUBJECT(light) imaging_studio_sky {
     float level PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Light on a level card over the illuminance of the rig, 0 for no sky") USUAL(0.0F, 1.0F);
-    float horizon PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Light at the horizon over that overhead, 0.45 under an overcast sky") USUAL(0.25F, 4.0F);
+    float horizon PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Light at the horizon over that overhead, 0.49 under an overcast sky. At a height g it is h + (1 - h) exp(0.54 (1 - 1 / sin g))")
+        USUAL(0.25F, 4.0F);
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 40000.0F, "Glowing body whose color its light has, 0 for white") USUAL(2000.0F, 20000.0F);
     imaging_gel gel MEANING("Color of its light");
 } imaging_studio_sky;

@@ -38,14 +38,21 @@ TEST_CASE_METHOD(test::Headless_document, "A focused text box reserves keys only
     CHECK(claimed(serial()) == 0U);
 }
 
-TEST_CASE_METHOD(test::Headless_document, "Input entries refuse a worker before they read what they are given", test::Headless_document::tags) {
+TEST_CASE_METHOD(test::Headless_document, "Input entries refuse workers before reading their arguments and reset what they publish", test::Headless_document::tags) {
     REQUIRE(ready());
     CRhinoGetPoint getter;
     const rhino_getter_settings settings{.flags = rhino_getter_flags_ignores_history_dependents};
-    const rhino_number_option option{.english = {.count = 1U}};
-    std::int32_t index{};
-    rhino_input_state state{};
-    CHECK(test::worker_then_caller(rhino_getter_configure, &getter, &settings) == std::array{rhino_status_declined, rhino_status_mismatched});
-    CHECK(test::worker_then_caller(rhino_number_option_add, &getter, &option, &index) == std::array{rhino_status_declined, rhino_status_invalid});
-    CHECK(test::worker_then_caller(rhino_input_state_read, ON_UNSET_UINT_INDEX, &state) == std::array{rhino_status_declined, rhino_status_missing});
+    double value{};
+    const rhino_number_option option{.english = {.count = 1U}, .value = &value};
+    std::int32_t index = -1;
+    rhino_input_state state{.flags = rhino_input_state_flags_overlay_focused};
+    const auto enter = [&] {
+        @autoreleasepool {
+            return std::array{rhino_getter_configure(&getter, &settings), rhino_number_option_add(&getter, &option, &index), rhino_input_state_read(ON_UNSET_UINT_INDEX, &state)};
+        }
+    };
+    CHECK(test::off_main_thread(enter) == std::array{rhino_status_declined, rhino_status_declined, rhino_status_declined});
+    CHECK(index == 0);
+    CHECK(state.flags == rhino_input_state_flags_none);
+    CHECK(enter() == std::array{rhino_status_mismatched, rhino_status_invalid, rhino_status_missing});
 }

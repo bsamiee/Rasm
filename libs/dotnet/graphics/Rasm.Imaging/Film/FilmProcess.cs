@@ -15,46 +15,28 @@ namespace Rasm.Imaging.Film;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed partial record FilmStock : IDomains<FilmStock> {
-    public static Seq<DomainRule<FilmStock>> Domains { get; } = [
-        DomainRule.Of(static (FilmStock state) => state.Grain, static state => FilmGranularity.Presets.Offered(state.Grain)),
-        DomainRule.Of(static (FilmStock state) => state.Halation, static state => FilmHalation.Presets.Offered(state.Halation)),
-    ];
-
-    public override string ToString() => Presets.Titled(this);
-}
-
-public sealed partial record FilmGranularity {
-    public override string ToString() => Presets.Titled(this);
-}
-
-public sealed partial record FilmHalation {
-    public override string ToString() => Presets.Titled(this);
-}
-
-public sealed partial record FilmStage : IDomains<FilmStage> {
-    public static Seq<DomainRule<FilmStage>> Domains { get; } = [DomainRule.Of(static (FilmStage state) => state.Stock, static state => FilmStock.Presets.Offered(state.Stock))];
-
+public sealed partial record FilmStage {
     [Description("The stock exposed as metered and developed as published")]
     public static implicit operator FilmStage(FilmStock stock) => new() { Stock = stock };
 
-    public override string ToString() => Stock.Layers.IsEmpty ? "None" : $"{Stock}";
+    static Option<string> INamedValues<FilmStage>.Described(FilmStage value) => value.Stock.Layers.IsEmpty ? nameof(None) : StateShape.Of<FilmStock>().Named(value.Stock);
 }
 
-public sealed partial record FilmProcess : IDomains<FilmProcess> {
+public sealed partial record FilmProcess {
     private static readonly PixelExtent s_table = PixelExtent.Validated(FilmTypes.film_table_width, FilmTypes.film_table_height).ThrowIfFail();
 
     public static Seq<DomainRule<FilmProcess>> Domains { get; } = [
         DomainRule.Of(static (FilmProcess state) => state.Print, static state => new FilmStage().Cons(FilmStock.Presets.Map(static preset => (FilmStage)preset.Value)).Add(state.Print).Distinct()),
     ];
 
-    public override string ToString() => Presets.Find(preset => preset.Value.Equals(this)).Map(static preset => preset.Title).IfNone(() => $"{Camera}");
+    static Option<string> INamedValues<FilmProcess>.Described(FilmProcess value)
+        => Presets.Exists(preset => preset.Value == value) ? None : StateShape.Of<FilmStage>().Named(value.Camera);
 
     public Fin<ViewTransform> Developed()
         => Table(Gamut.StandardRgb).Map(static table => new ViewTransform(ColorEncoding.LinearSrgb, [new ColorTransform.Film(table)], ColorEncoding.LinearSrgb));
 
     public Fin<FilmProcess> Admitted()
-        => StateLimits.Admitted(this).Bind(static process => Fault.Unless(!process.Camera.Stock.Layers.IsEmpty, ImagingReason.Range, nameof(Camera)).Map(_ => process));
+        => Domain.Admitted(this).Bind(static process => Fault.Unless(!process.Camera.Stock.Layers.IsEmpty, ImagingReason.Range, nameof(Camera)).Map(_ => process));
 
     [Description("Response, curves and dyes of the process, for ColorTransform.Film and FilmProcess.Exposed")]
     public Fin<Picture> Table(Gamut working)
@@ -62,12 +44,7 @@ public sealed partial record FilmProcess : IDomains<FilmProcess> {
 }
 
 [Description("The scene photographed on film, printed and shown")]
-public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograph>, IDomains<FilmPhotograph> {
-    public static Seq<DomainRule<FilmPhotograph>> Domains { get; } = [
-        DomainRule.Of(static (FilmPhotograph state) => state.Gauge, static state => FilmGauge.Presets.Offered(state.Gauge)),
-        DomainRule.Of(static (FilmPhotograph state) => state.PrintGauge, static state => FilmGauge.Presets.Offered(state.PrintGauge.ToSeq())),
-    ];
-
+public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograph> {
     public static FilmPhotograph Default { get; } = new(FilmProcess.Default);
     public static FilmPhotograph Portrait { get; } = new(FilmProcess.Nostalgia) { Gauge = FilmGauge.Still35 };
     public static FilmPhotograph Slide { get; } = new(FilmProcess.Slide) { Gauge = FilmGauge.Still35 };
@@ -127,8 +104,8 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
            from film in Film(context, scene.Context.Number, Drawings, guide)
            let light = scene.Context.Decoded(scene.Input)
            from passed in Burns(film.Run.Time).Filter(static burn => burn.Behind.IsSome)
-               .Traverse(burn => burn.Laid(new Picture.Filtered(light, film with { Transmits = true }), context)).As()
-           select Some<EffectResult>(context.Encoded(new Picture.Filtered(light, film with { Passed = passed })));
+               .Traverse(burn => burn.Laid(new Picture.Filtered(light, film with { Wanted = film_role.transmitted }), context)).As()
+           select Some<EffectResult>(context.Encoded(new Picture.Filtered(light, film with { Held = [.. film.Held, .. passed.ToSeq().Map(static held => (film_role.transmitted, held))] })));
 
     public EffectContext After(float mix, EffectContext context) => context with { DisplayReferred = true };
 
@@ -136,8 +113,8 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
 
     private Fin<ImageFilter.Photographed> Film(EffectContext context, int standing, Seq<string> drawings, Option<Picture> guide)
         => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), drawings, guide)
-           from heat in Burns(run.Time).Traverse(_ => FilmBurn.Heat(context, standing, run, small => new ImageFilter.Photographed(this, small, context.Working))).As()
-           select new ImageFilter.Photographed(this, run with { Heat = heat.Flatten() }, context.Working);
+           from heat in Burns(run.Time).Traverse(_ => FilmBurn.Heat(context, standing, run, small => new ImageFilter.Photographed(this, small, context.Working) { Wanted = film_role.heat })).As()
+           select new ImageFilter.Photographed(this, run, context.Working) { Held = [.. heat.Flatten().ToSeq().Map(static held => (film_role.heat, held))] };
 
     [Description("Time of the film that shows. A still of film that burns shows it burning")]
     private NodaTime.Duration Seen(EffectContext context) => Burn.Filter(_ => context.Time.IsNone).Map(static burn => burn.Stop.Start + burn.Still).IfNone(() => Clock.At(context).Held);

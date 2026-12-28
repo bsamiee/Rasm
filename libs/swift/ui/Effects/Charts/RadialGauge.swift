@@ -1,5 +1,6 @@
 internal import ChartsLayout
 internal import MemberwiseInit
+public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
@@ -33,7 +34,9 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension RadialGauge {
+extension RadialGauge: Ranged {
+    public func refusals(in place: EffectFrame) -> [RenderingError.Refusal] { frame.refusals(of: layers, in: place) }
+
     var share: Double {
         let whole = range.upperBound - range.lowerBound
         return whole > 0 ? max(0, (value - range.lowerBound) / whole) : value > range.upperBound ? 1 : 0

@@ -66,11 +66,8 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
         };
 
     internal Port<T> Leaf<T>(Access access, Requirement requirement, Wire wire) where T : notnull {
-        Option<T> fallback = Fallback.Bind(held => held switch {
-            T value => Some(value),
-            Option<T> option when !wire.CanInitialize => option,
-            _ => None,
-        });
+        Option<T> stated = Fallback.Bind(static held => held switch { T value => Some(value), Option<T> option => option, _ => None });
+        Option<T> fallback = stated.Filter(_ => !wire.CanInitialize || Fallback.Exists(static held => held is T));
         Name key = Named(typeof(T));
         return new() {
             Key = key,
@@ -81,7 +78,8 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
             Requirement = Vacant ? Requirement.MayBeMissing : requirement,
             Wire = wire,
             Default = fallback.Filter(_ => !Vacant),
-            Initial = Fallback.Filter(value => !Vacant && (wire.CanInitialize || value is not Option<T>)).Bind(held => Wire<T>.Carried(access, held)),
+            WhenEmpty = stated.Filter(_ => Vacant),
+            Initial = Fallback.Filter(_ => !Vacant && wire.CanInitialize).Bind(held => Wire<T>.Carried(access, held)),
             Hint = Range.Bind(range => Port.Bounds(range.Low, range.High, fallback)),
             MemberPaths = Path.IsEmpty ? [] : [Path],
         };

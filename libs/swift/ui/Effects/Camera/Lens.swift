@@ -13,8 +13,8 @@ extension Lens_pupil {
         spherical: Float = 0, coma: Float = 0, astigmatism: Float = 0, barrel: Float = 0, swirl: Angle = .zero
     ) {
         let iris = metal_iris_parameters(
-            blades: Int32(clamping: blades), rotation: Float(rotation.radians), roundness: roundness, obstruction: obstruction, squeeze: squeeze, circumradius: 0, skew: Float(skew.radians), play: play,
-            seed: seed)
+            blades: Int32(clamping: blades), rotation: Float(rotation.radians), roundness: roundness, obstruction: obstruction, squeeze: squeeze, circumradius: 0, skew: Float(skew.radians),
+            play: play, seed: seed)
         self.init(iris: iris, axial_color: axialColor, spherical: spherical, coma: coma, astigmatism: astigmatism, barrel: barrel, swirl: Float(swirl.radians))
     }
 

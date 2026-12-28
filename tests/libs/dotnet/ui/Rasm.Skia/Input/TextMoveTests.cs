@@ -5,6 +5,7 @@ using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
+using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Typography;
 using SkiaSharp;
@@ -36,7 +37,7 @@ public sealed class TextMoveTests(RasterFixture raster) {
         HostAppearance host = raster.Host with { Modifiers = ModifierConvention.Apple };
         Mount shown = RasterFixture.Show(raster.Over(new Stage(SKRect.Create(320f, 48f), 1f), host.Solved().ThrowIfFail()), entry, NodaTime.Duration.Zero);
         Mount edited = RasterFixture.Dispatch(shown.Focus(Some(field), NodaTime.Duration.Zero).Next,
-            (new InputEvent.SelectText(field, caret, caret), 1, None),
+            (new InputEvent.Act(field, new TextSelection(text, caret, caret)), 1, None),
             (pressed, 2, None));
         return Assert.Single(edited.Keys.Entering.ToSeq()).Selection;
     }

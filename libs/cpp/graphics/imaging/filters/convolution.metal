@@ -177,12 +177,6 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     output.write(pixel.a > 0.0F ? restored() : pixel, position);
 }
 
-[[kernel]] void imaging_cubic_upsample(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]]) {
-    const uint2 position = grid_position();
-    const float2 scale = float2(texture_extent(input)) / float2(texture_extent(output));
-    output.write(cubic_bspline(input, (float2(position) + 0.5F) * scale, scale != 1.0F), position);
-}
-
 // --- [SPREADS]
 
 [[kernel]] void imaging_convolution_taps(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -310,6 +304,19 @@ inline auto tapered(const float2 offset, const float reach) -> float {
 }
 
 // --- [RESTORING]
+
+[[kernel]] void imaging_shake_spread(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant packed_float2& way [[buffer(0)]]) {
+    constexpr uint most = 2U * uint(imaging_deconvolution_most_taps);
+    const uint2 position = grid_position();
+    const uint2 extent = texture_extent(output);
+    const float2 place = float2(position) - float2(extent / 2U);
+    const Steps<most> steps(2U * metal::max(extent.x, extent.y));
+    const float landed = fold(steps, 0.0F, [&](const uint step, const float held) {
+        const float2 share = metal::saturate(1.0F - metal::abs(place - float2(way) * ((float(step) + 0.5F) / float(steps.count) - 0.5F)));
+        return held + share.x * share.y;
+    });
+    output.write(float4(float3(landed / float(steps.count)), 1.0F), position);
+}
 
 [[kernel]] void imaging_deconvolution_gain(device float4* const waves [[buffer(0)]], constant imaging_restoring_filter& record [[buffer(1)]]) {
     const uint2 position = grid_position();

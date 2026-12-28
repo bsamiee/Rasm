@@ -48,22 +48,17 @@ public sealed class OperationTests : IProgress<double> {
     }
 
     [Fact]
-    public async Task CancellingLeavesAHostCallThatCannotStopToFinishOnItsOwnCopy() {
-        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 1, 1);
-        TaskCompletionSource<Mesh> started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource finish = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<Mesh> running = Operations.Abandonable(Seq(sheet), held => IO.liftAsync(async () => {
-            started.SetResult(held[0]);
-            await finish.Task;
-            return held[0].DuplicateMesh();
-        })).RunAsync(stop.Token).AsTask();
-        Mesh copy = await started.Task;
-        await stop.CancelAsync();
-        Exception failure = await Assert.ThrowsAnyAsync<Exception>(() => running);
-        Assert.True(Error.New(failure).Is(Errors.Cancelled));
-        Assert.NotSame(sheet, copy);
-        Assert.False(copy.Disposed);
-        finish.SetResult();
+    public async Task ACallbackExceptionRefusesOnlyItsOwnBatchRowAndRetainsTheOriginalError() {
+        using LineCurve good = new(Point3d.Origin, new Point3d(3, 4, 0));
+        using LineCurve bad = new(new Point3d(-8, 1, 0), new Point3d(-2, 0, 0));
+        FormatException cause = new();
+        Deformed<Curve> move = new(new Morph.Function(point => point.X < 0d ? throw cause : point + Vector3d.ZAxis));
+        using Batch<Shapes<Curve>> batch = await RhinoHost.RunAsync(move.Each(ModelGrid.Model, [bad, good]));
+        (Seq<int> at, Error error) = Assert.Single(batch.Refused);
+        Assert.Equal(Seq(0), at);
+        Assert.Same(cause, error.ToException());
+        (int source, Shapes<Curve> shapes) = Assert.Single(batch.Made);
+        Assert.Equal(1, source);
+        RhinoHost.PointsClose(new Point3d(3, 4, 1), Assert.Single(shapes.Values).PointAtEnd, ModelGrid.Model.Absolute);
     }
 }

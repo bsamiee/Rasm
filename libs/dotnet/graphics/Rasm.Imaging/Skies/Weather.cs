@@ -59,10 +59,12 @@ public sealed record Weather : IEffect<Weather> {
     public EffectNeeds Needs => Clock.Needs with { OptionalGuides = [PlaneRole.Depth] };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.View.Map(camera => Some<EffectResult>(context.Field(
-            new ProceduralField.Weather(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
-                Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window, Surroundings = context.Surroundings,
-            }).Converted(s_light, context.Encoding)));
+        => from camera in context.View
+           from whole in context.Surveyed()
+           select Some<EffectResult>(context.Field(new ProceduralField.Weather(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
+               Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window, Surroundings = context.Surroundings,
+               Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)),
+           }).Converted(s_light, context.Encoding));
 }
 
 [Description("The picture seen through a pane that rain strikes, breath fogs and a hand wipes. Drops grow, run down and join from frame to frame")]
@@ -95,7 +97,8 @@ public sealed record WetPane : IEffect<WetPane> {
     public EffectNeeds Needs => Clock.Needs;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Some<EffectResult>(context.Field(
-            new ProceduralField.WetPane(this, input.Converted(context.Encoding, s_light), (Start + Clock.At(context).Time).TotalSeconds, context.Time.IsSome ? Step : NodaTime.Duration.Zero) { Window = context.Window })
-            .Converted(s_light, context.Encoding));
+        => context.Surveyed().Map(whole => Some<EffectResult>(context.Field(
+            new ProceduralField.WetPane(this, input.Converted(context.Encoding, s_light), (Start + Clock.At(context).Time).TotalSeconds, context.Time.IsSome ? Step : NodaTime.Duration.Zero) {
+                Window = context.Window, Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)),
+            }).Converted(s_light, context.Encoding)));
 }

@@ -20,7 +20,6 @@ internal static class Reprojections {
 
     internal static Fin<Work> Encode(Reprojection field, PixelExtent extent)
         => field switch {
-            Reprojection.Relight light => Work.Draw(light, extent, Relit),
             Reprojection.Blur blur =>
                 Fault.Unless(blur.Interval != NodaTime.Duration.Zero && blur.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, blur)
                     .Map(_ => Work.Draw(blur, extent, Exposed)),
@@ -43,25 +42,6 @@ internal static class Reprojections {
                 contrast = settings.Contrast, outlier = settings.Outlier, reach = (float)settings.Reach, tolerance = settings.Tolerance, relative = settings.Relative, cut = settings.Cut,
                 steps = (uint)settings.Steps,
             });
-
-    // --- [LIGHT]
-
-    private static unsafe IO<Unit> Relit(CommandScope scope, Reprojection.Relight light, MPSImage destination) {
-        Relighting_lamp[] lamps = [.. light.Lamps.Map(static lamp => new Relighting_lamp {
-            place = lamp.Place, range = lamp.Range, radiance = lamp.Radiance, angular_radius = lamp.AngularRadius, shadow_distance = lamp.ShadowDistance, rim = lamp.Rim,
-        })];
-        Relighting record = new() {
-            view = light.Camera.Metric(), level = new Vector3(light.PriorIllumination), retained = light.Retained, ambient = new Vector3(light.Ambient), discontinuity = light.Discontinuity,
-            shadow_bias = light.ShadowBias, roughness = light.Roughness, lamps = (uint)lamps.Length,
-        };
-        Present_light present = light.Present.Map(static held => held is PresentLight.Estimated estimated
-            ? new Present_light { reach = estimated.Reach, likeness = estimated.Likeness, taps = (uint)estimated.Taps } : default).IfNone(default(Present_light));
-        return scope.Record(nameof(Planners.imaging_relight_plan), pins => new Relit_scene { relighting = record, present = present, lamps = pins.Of<Relighting_lamp>(lamps) },
-            (relighting_role.picture, destination), [
-                (relighting_role.scene, light.Picture), (relighting_role.depth, light.Depth), (relighting_role.normals, light.Normal), (relighting_role.albedo, light.Albedo),
-                (relighting_role.light, light.Present.Bind(static held => held is PresentLight.Stated stated ? Some(stated.Picture) : None)),
-            ]);
-    }
 
     // --- [EXPOSURE]
 

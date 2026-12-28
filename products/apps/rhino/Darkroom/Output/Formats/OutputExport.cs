@@ -86,14 +86,14 @@ internal closed record OutputExport {
         internal static Lut Default { get; } = new(new EffectLut().BoundedBy(PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent).ThrowIfFail()));
     }
     internal sealed record StMap : OutputExport;
-    internal sealed record Reference(string Name, ReferenceLighting Lighting) : OutputExport {
+    internal sealed record Reference(string Name, LightingSetup Setup) : OutputExport {
         internal IO<PixelFrame> Rendered(PixelExtent extent)
-            => MetalRenderer.Default.Bind(renderer => renderer.Rendered(new Picture.Generated(extent, new ProceduralField.ReferencePicture(Lighting)), extent))
+            => MetalRenderer.Default.Bind(renderer => renderer.Rendered(new Picture.Generated(extent, new ProceduralField.ReferencePicture(Setup.Picture)), extent))
                 .Map(static frame => frame.As(frame.Content.Encoded(ColorEncoding.LinearSrgb)));
 
         internal FileMetadata Described(FileMetadata metadata)
             => metadata with {
-                Fields = metadata.Fields.Add(nameof(Reference), Name).Add(nameof(ReferenceLighting), JsonSerializer.Serialize(Lighting, ReferenceLighting.Json)),
+                Fields = metadata.Fields.Add(nameof(Reference), Name).Add(nameof(LightingSetup), JsonSerializer.Serialize(Setup, LightingSetup.Json)),
             };
     }
     internal sealed record Legend(LegendChoice Choice) : OutputExport;

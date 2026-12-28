@@ -29,7 +29,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum {
-    effect_background_most_points = 256,
+    effect_background_most_points = 8192,
     effect_background_most_curtains = 12,
     effect_background_most_strands = 64,
     effect_background_most_ridges = 16,

@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Text.Json.Serialization;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
@@ -15,21 +14,12 @@ namespace Arches.Walls;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record ArchWallStation(double Across, double CrestElevation, double Depth);
-
 internal sealed record ArchWall(double Top, double Depth) {
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public Guid Source { get; init; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public Option<double> CrestElevation { get; init; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public Seq<ArchWallStation> Stations { get; init; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Seq<(double Across, double CrestElevation, double Depth)> Stations { get; init; }
     public Seq<Option<ArchWall>> Bays { get; init; }
 
-    public Option<ArchWall> AtBay(int index)
-        => index < 0 ? None : Bays.IsEmpty ? Some(this)
-            : Bays.At(index).Bind(identity).Map(bay => bay.Source == Guid.Empty ? bay with { Source = Source } : bay);
+    public Option<ArchWall> AtBay(int index) => index < 0 ? None : Bays.IsEmpty ? Some(this) : Bays.At(index).Flatten();
 
     public static Option<ArchWall> Along(Seq<ArchWall> walls)
         => walls.Head.Map(first => walls is [_] || first.Bays.IsEmpty ? first : first with {
@@ -58,35 +48,28 @@ internal static class WallFit {
     private static readonly ICache<(uint Object, Arch Arch, Tolerances Tolerances), Option<ArchWall>> s_fits =
         new ConcurrentLruBuilder<(uint Object, Arch Arch, Tolerances Tolerances), Option<ArchWall>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
-    public static Fin<Either<Interior.Solid, Extrusion>> Material(RhinoObject found)
+    public static Fin<GeometryBase> Material(RhinoObject found)
         => Fault.Unless(!found.IsDeleted && found is not ArchBrepObject && ArchObjects.Definition.OwnerOf(found).IsNone, RhinoReason.Unsupported, found.ObjectType)
-            .Bind(_ => Material(CutWall.Of(found).Map(static cut => cut.Whole).IfNone(() => found.Geometry)));
+            .Bind(_ => Closed(CutWall.Of(found).Map(static cut => cut.Whole).IfNone(() => found.Geometry)));
 
-    public static Fin<Either<Interior.Solid, Extrusion>> Material(GeometryBase wall)
-        => wall switch {
-            Brep { IsSolid: true, IsValid: true } solid => Interior.Solid.Validated(solid).Map(static held => Left<Interior.Solid, Extrusion>(held)),
-            Extrusion { IsSolid: true, IsValid: true } extrusion => Right<Interior.Solid, Extrusion>(extrusion),
-            _ => Fault.Of(RhinoReason.Unsupported, wall.ObjectType),
-        };
+    private static Fin<GeometryBase> Closed(GeometryBase wall)
+        => Fault.Unless(wall is Brep { IsSolid: true, IsValid: true } or Extrusion { IsSolid: true, IsValid: true }, RhinoReason.Unsupported, wall.ObjectType).Map(_ => wall);
 
-    public static Fin<Brep> Solid(Extrusion wall)
-        => Conversions.Required(wall.ToBrep(splitKinkyFaces: true), subject: wall.ObjectType);
-
-    public static IO<Interior.Solid> Solid(Either<Interior.Solid, Extrusion> wall)
-        => wall.Match(Left: IO.pure, Right: static extrusion => Scopes.Acquired(IO.lift(() => Solid(extrusion)))
-            .Bind(static brep => IO.lift(() => Interior.Solid.Validated(brep))));
+    public static IO<Interior.Solid> Solid(GeometryBase wall)
+        => IO.lift(() => Closed(wall)).Bind(static shape => shape switch {
+            Extrusion extrusion => Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: true))),
+            _ => IO.lift(() => Conversions.Cast<Brep>(shape, shape.ObjectType)),
+        }).Bind(static brep => IO.lift(() => Interior.Solid.Validated(brep)));
 
     private static Option<Tolerances> Units(RhinoObject found)
         => Optional(found.Document).Bind(static doc => Tolerances.Validated(
             doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians).ToOption());
 
     private static Option<T> Read<T>(RhinoObject found, Func<Interior.Solid, Option<T>> read) where T : notnull
-        => Material(found).ToOption().Bind(wall => wall.Match(
-            Left: read,
-            Right: extrusion => Solid(extrusion).ToOption().Bind(brep => {
-                using Brep owned = brep;
-                return Interior.Solid.Validated(owned).ToOption().Bind(read);
-            })));
+        => Material(found).ToOption().Bind(shape => {
+            using Brep? made = (shape as Extrusion)?.ToBrep(splitKinkyFaces: true);
+            return Optional(made ?? shape as Brep).Bind(static solid => Interior.Solid.Validated(solid).ToOption()).Bind(read);
+        });
 
     public static Option<(RhinoObject Object, double Depth)> At(FaceHit hit)
         => from tolerances in hit.Plane.Filter(static face => double.Abs(face.ZAxis.Z) < Vector3d.CrossProduct(Vector3d.ZAxis, face.ZAxis).Length)
@@ -112,7 +95,7 @@ internal static class WallFit {
     public static Option<ArchWall> Around(RhinoObject source, Arch arch)
         => Units(source).Bind(tolerances => s_fits.GetOrAdd(
             (source.RuntimeSerialNumber, arch with { Wall = None, Walls = [] }, tolerances),
-            key => Read(source, wall => Around(wall, key.Arch, key.Tolerances))).Map(fit => fit with { Source = source.Id }));
+            key => Read(source, wall => Around(wall, key.Arch, key.Tolerances))));
 
     internal static Option<ArchWall> Around(Brep wall, Arch arch, Tolerances tolerances)
         => Interior.Solid.Validated(wall).ToOption().Bind(solid => Around(solid, arch, tolerances));
@@ -205,17 +188,17 @@ internal static class WallFit {
         Rhino.Geometry.Plane frame = bay.Facing;
         Vector3d across = frame.XAxis * frame.YAxis.Z - frame.YAxis * frame.XAxis.Z;
         Vector3d level = across.IsTiny() ? frame.XAxis : across / across.Length;
-        Seq<ArchWallStation> measurements = contacts.Map(contact => {
+        Seq<(double Across, double CrestElevation, double Depth)> measurements = contacts.Map(contact => {
             double distance = (contact.Anchor - frame.Origin) * level;
             return contact.Material.Rev().Choose(hit => {
                 Point3d at = hit.Axis.PointAt(hit.Depth.Mid);
                 return Crossing(wall, new Line(at, Vector3d.ZAxis), new Interval(world.Min.Z - at.Z, world.Max.Z - at.Z), tolerances)
-                    .Map(height => new ArchWallStation(distance, at.Z + height.T1, hit.Depth.Length));
-            }).Head.IfNone(() => new ArchWallStation(distance, contact.Anchor.Z, 0d));
+                    .Map(height => (Across: distance, CrestElevation: at.Z + height.T1, Depth: hit.Depth.Length));
+            }).Head.IfNone(() => (Across: distance, CrestElevation: contact.Anchor.Z, Depth: 0d));
         });
-        Seq<ArchWallStation> stations = toSeq(measurements.AsIterable().DistinctBy(static station => station.Across)
+        Seq<(double Across, double CrestElevation, double Depth)> stations = toSeq(measurements.AsIterable().DistinctBy(static station => station.Across)
             .OrderBy(static station => station.Across)).Strict();
-        return Optional(stations.Where(static station => station.Depth > 0d).MinBy(static station => double.Abs(station.Across))).Map(middle => {
+        return toSeq(stations.Where(static station => station.Depth > 0d).OrderBy(static station => double.Abs(station.Across))).Head.Map(middle => {
             double top = bay.Stilt + (middle.CrestElevation - frame.Origin.Z) * frame.YAxis.Z;
             return new ArchWall(top, middle.Depth) { CrestElevation = Some(middle.CrestElevation), Stations = stations };
         });

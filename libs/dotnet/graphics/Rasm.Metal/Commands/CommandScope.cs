@@ -31,6 +31,7 @@ internal readonly union RunOutput(TextureLease, IMTLTexture, BufferRange);
 internal readonly union Made(MPSImage, IMTLTexture, BufferRange, Seq<RunOutput>);
 
 internal sealed class CommandScope {
+    private readonly Option<FrameOrder> _order;
     private readonly Option<FrameTextures> _frame;
     private readonly PictureGraph _graph;
     private readonly string _operation;
@@ -57,10 +58,11 @@ internal sealed class CommandScope {
     internal Option<GraphicsStream> Coding { get; init; }
 
     internal CommandScope(
-        MetalRenderer renderer, CommandStream buffer, Option<FrameTextures> frame, PictureGraph graph, string operation, int stages, Activity? span, Option<IProgress<double>> progress) {
+        MetalRenderer renderer, CommandStream buffer, Option<FrameOrder> order, PictureGraph graph, string operation, int stages, Activity? span, Option<IProgress<double>> progress) {
         Renderer = renderer;
         Stream = buffer;
-        _frame = frame;
+        _order = order;
+        _frame = order.Bind(static held => held.Textures);
         _graph = graph;
         _operation = operation;
         _stages = stages;
@@ -176,7 +178,7 @@ internal sealed class CommandScope {
 
     internal IO<Unit> Encoded(Seq<Node> nodes, GraphItem root)
         => IO.lift(() =>
-                from kept in _frame.Traverse(textures => textures.Kept(Stream.Resources).Map(_ => Stream.After(textures.Waits))).As()
+                from kept in _order.Traverse(held => held.Kept(Stream.Resources).Map(_ => Stream.After(held.Waits))).As()
                 from begun in Begun(nodes.Filter(static node => node.Work is Work.Render { Stable: false } or Work.Planned { Plan.Kept.IsSome: true }).Count)
                 let counted = _readers = toHashMap(nodes.Filter(static node => node.Key.IsNone).Map(static node => (node.Digest, node.Readers)))
                 from digest in _graph.Digest(root)
@@ -186,8 +188,9 @@ internal sealed class CommandScope {
             .Bind(_ => nodes.Index().IterM(entry => Encoded(entry.Item, entry.Index)));
 
     private Fin<Unit> Begun(int steps)
-        => (_frame.Bind(static textures => textures.History) || (steps > 0 ? Some(Stream.Resources.Hold(new TemporalHistory())) : None))
-            .Traverse(history => history.Begin(steps, _frame.Exists(static textures => textures.Reset))).As()
+        => (_order.Bind(static held => held.History).Map(history => (History: history, Lent: Stream.Purpose is CommandPurpose.Lent ? Some(Stream.RootCommandBuffer) : None))
+                || (steps > 0 ? Some((History: Stream.Resources.Hold(new TemporalHistory()), Lent: Option<IMTLCommandBuffer>.None)) : None))
+            .Traverse(row => row.History.Begin(steps, _order.Exists(static held => held.Reset), row.Lent)).As()
             .Map(begun => begun.Iter(frame => _temporal = frame));
 
     internal IO<(T State, bool Continues)> Step<TKey, T>(TKey key, Func<Fin<T>> create) where TKey : notnull where T : IDisposable
@@ -247,7 +250,7 @@ internal sealed class CommandScope {
         };
 
         PlannedResource Textured(Option<IMTLTexture> texture)
-            => Placed(texture.Map(static held => (IMTLResource)held)) with { Version = texture.Filter(_ => filled).Map(held => _versions.GetValueOrDefault(held.Handle)).IfNone(0UL) };
+            => Placed(texture.Map(static held => (IMTLResource)held)) with { Version = texture.Filter(_ => filled).Map(VersionOf).IfNone(0UL) };
 
         PlannedResource Placed(Option<IMTLResource> held) => new(role, held, filled);
     }
@@ -274,10 +277,10 @@ internal sealed class CommandScope {
 
     internal Fin<Unit> Finished(Option<IMTLTexture> root) {
         CommandStream stream = Stream.Settled();
-        return stream.Output(_publishing.Map(work => work.Map(_ => ReleaseImages())), root, _frame, (timing, outcome) => {
+        return stream.Output(_publishing.Map(work => work.Map(_ => ReleaseImages())), root, _order, (timing, outcome) => {
             _ = Interlocked.Or(ref _abandoned, outcome.IsSucc ? 0 : 1);
             ignore(Ended(outcome.IsSucc));
-            ignore(outcome.IsFail ? _frame.Iter(static textures => textures.Raised()) : unit);
+            ignore(outcome.IsFail ? _order.Iter(static held => held.Raised()) : unit);
             using IMTLSharedEvent? signal = Interlocked.Exchange(ref _signal, value: null);
             using Activity? active = Interlocked.Exchange(ref _span, value: null);
             (double gpuStart, double scheduleStart) = stream.FirstTimes.IfNone((timing.GpuStart, timing.ScheduleStart));
@@ -292,7 +295,7 @@ internal sealed class CommandScope {
 
     private Error Refused(Node node, Error error)
         => Stream.Purpose is not CommandPurpose.Own && error is Fault<MetalReason> fault && fault.HasReason(MetalReason.Unsupported)
-            ? _graph.Item(node.Digest).Match(Some: item => Fault.Of(MetalReason.Unsupported, item.GetType(), inner: error), None: () => error)
+            ? _graph.Item(node.Digest).Match(Some: item => Fault.Of(MetalReason.Unsupported, item is KernelRun run ? run.Function : item.GetType(), inner: error), None: () => error)
             : error;
 
     private IO<Unit> Encoded(Node node, int stage)
@@ -497,6 +500,19 @@ internal sealed class CommandScope {
         return texture;
     }
 
+    [Description("The number of a texture, taken from the one it is a view of where it has none of its own. 0 for one that can change")]
+    private ulong VersionOf(IMTLTexture texture)
+        => _versions.TryGetValue(texture.Handle, out ulong own) ? own : Optional(texture.ParentTexture).Map(VersionOf).Filter(static held => held is not 0UL)
+            .Map(held => (ulong)new XxHash128().Integer(held).Integer((ulong)texture.ParentRelativeLevel).Integer((ulong)texture.ParentRelativeSlice).GetCurrentHashAsUInt128() | 1UL)
+            .IfNone(0UL);
+
+    [Description("States that a texture copied from others holds the same for as long as they do. It has to stand until the commands end")]
+    internal IMTLTexture Following(IMTLTexture copy, Seq<IMTLTexture> sources) {
+        Seq<ulong> versions = sources.Map(VersionOf).Strict();
+        return versions.Exists(static version => version is 0UL)
+            ? copy : Dated(copy, new XxHash128().Rows(versions, static (held, version) => held.Integer(version)).GetCurrentHashAsUInt128());
+    }
+
     private Unit Recorded(Node node, Made made, int stage) {
         _made[node.Digest] = made;
         ignore(from texture in made switch { MPSImage image => Some(image.Texture), IMTLTexture held => Some(held), BufferRange or Seq<RunOutput> => None }
@@ -541,11 +557,12 @@ internal sealed class CommandScope {
 
     private IO<IMTLTexture> Content(TextureKey key, IO<TextureLease> made)
         => IO.lift(() => Stream.Resources.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture =>
-            Stream.Resources.Made(key, texture)))).Map(texture => Dated(texture, key.Digest, key.Content));
+            Stream.Resources.Filled(key, texture)))).Map(texture => Dated(texture, key.Digest, key.Content));
 
     private IO<IMTLTexture> Uploaded(Node node, ImageSource source)
         => Content(node.Key.IfNone(TextureKey.Pass(node.Digest)), source switch {
             ImageSource.Frame held => IO.lift(() => Renderer.Textures.Leased(held.Data)),
+            ImageSource.Deferred when Stream.Purpose is CommandPurpose.Lent => IO.fail<TextureLease>(Fault.Of(MetalReason.Unsupported, nameof(ImageSource.Deferred))),
             ImageSource.Deferred deferred => deferred.Opened.Bind(pixels => Renderer.Textures.Leased(pixels, Some(deferred.Key))).Bracket(),
         });
 
@@ -590,8 +607,8 @@ internal sealed class CommandScope {
         KernelRecord record = KernelRecord.Stitched(steps);
         bool drawn = destination.Texture.Drawn;
         IO<Unit> compiled = drawn
-            ? use(Stream.Pipelines.Drawing(record.Called(ShaderFunction.ImagingColorProgramDrawn), destination.PixelFormat)).Map(static _ => unit).Bracket()
-            : use(Stream.Pipelines.Kernel(record)).Map(static _ => unit).Bracket();
+            ? use(Stream.Drawing(record.Called(ShaderFunction.ImagingColorProgramDrawn), destination.PixelFormat)).Map(static _ => unit).Bracket()
+            : use(Stream.Kernel(record)).Map(static _ => unit).Bracket();
         return compiled.Bind(_ => Reading([record], [source], handles => issue(drawn
             ? record.Draw(Stream, destination.Texture, source.Texture, handles[0])
             : record.Encode(Stream, [Some(destination.Texture), Some(source.Texture)], handles[0]))));

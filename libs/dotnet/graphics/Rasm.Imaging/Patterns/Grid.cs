@@ -1,12 +1,15 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.Numerics;
 using System.Text.Json;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -34,6 +37,8 @@ public sealed record Grid(
     Unicolour CellColor,
     [property: Description("Color of alternate checks, which each brick blends toward by a seeded draw")] Unicolour AlternateColor,
     int Seed = 0) : IEffect<Grid> {
+    private const float Rise = 0.8660254f;
+
     public static Grid Default { get; } = new(
         GridPattern.Lines, FieldPlacement.Default, ShortSideLength.Create(1f / 8f), Factor.Unit, 0f, new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d, 0.48d),
         new Unicolour(ColourSpace.Rgb, 0.10d, 0.14d, 0.18d, 0.17d), new Unicolour(ColourSpace.Rgb, 0.88d, 0.83d, 0.72d, 0.23d)) {
@@ -60,34 +65,66 @@ public sealed record Grid(
     public Option<ShortSideLength> Feather { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        Matrix3x2 frame = context.Frame(Placement);
-        Vector2 last = context.Extent.Point(Vector2.One);
-        Vector3 across = new(frame.M11, frame.M21, frame.M31);
-        float width = Cell * (float)Aspect;
-        float shift = OffsetPeriod > 0 ? Offset : 0f;
-        return Fault.Unless(
-                Fits(new Vector3(frame.M12, frame.M22, frame.M32), last, Cell, 0f) && Fits(across, last, width, shift)
-                    && (SquashPeriod <= 0 || (float)Squash is 1f || Fits(across, last, width * (float)Squash, shift)),
-                ImagingReason.Range, this)
-            .Map(_ => Some(context.Layer(new ProceduralField.Grid(
-                this, frame, Feather.Map(feather => DistanceField.Band(feather, context.Canvas)).IfNone(1f) / context.Canvas.ShortSide, context.Seeded(Seed), context.Encoding))));
+        double edge = Feather.Pixels(context.Canvas);
+        double deviation = double.Sqrt(double.Max(edge * edge - 1d, 0d) / 12d);
+        return from sized in Fault.Unless(Cell > 0f && (float)Aspect > 0f, ImagingReason.Range, (Cell, Aspect))
+               from drawn in deviation is 0d ? context.Painted(Drawn(Placement.Laid(context.Canvas), Cell, context.Seeded(Seed))) : Softened(deviation, context)
+               select Some<EffectResult>(new EffectResult.Layer(drawn));
     }
 
-    private static bool Fits(Vector3 axis, Vector2 last, float span, float offset) {
-        double horizontal = (double)axis.X * last.X;
-        double vertical = (double)axis.Y * last.Y;
-        double magnitude = double.Abs(horizontal) + double.Abs(vertical) + double.Abs(axis.Z);
-        double roundoff = 4d * (float.BitIncrement(1f) - 1d);
-        double error = (magnitude * roundoff + 5d * float.ScaleB(1f, -126)) / (1d - roundoff);
-        return span > 0f && float.IsNormal(span) && Within(1d) && Within(-1d);
+    [Description("The grid at a place, its cells so high in the lengths of that place. A line grows no wider than what covers a whole cell")]
+    public Field Drawn(field_placement place, float cell, HashSeed seed) {
+        bool dotted = Pattern == GridPattern.Dots;
+        bool alternating = Pattern == GridPattern.Checker;
+        float whole = Pattern.Map(
+            lines: 1f, checker: 1f, brick: 1f, dots: float.Hypot(1f, (float)Aspect * (SquashPeriod > 0 ? float.Max((float)Squash, 1f) : 1f)), hexagon: 2f * Rise, triangle: 1f / (2f * Rise));
+        RecordField<field_ornament> strap = Read(shading_ornament_reading.strap);
+        return dotted || Pattern == GridPattern.Lines
+            ? strap.Combined(field_operation.product, LineColor, field_lane.x)
+            : ((Field)CellColor)
+                .Combined(field_operation.over, AlternateColor, share: alternating ? 1f : (float)ColorSpread, within: Read(shading_ornament_reading.piece), withinLane: alternating ? field_lane.y : field_lane.z)
+                .Combined(field_operation.over, LineColor, within: strap);
 
-        bool Within(double sign) {
-            double edge = double.Max(sign * horizontal, 0d) + double.Max(sign * vertical, 0d) + sign * axis.Z;
-            float index = Up((double)Up(edge + error) / span);
-            return Up(index + double.Max(sign * offset, 0d)) < -(float)int.MinValue;
+        RecordField<field_ornament> Read(shading_ornament_reading reading) {
+            RecordField<field_ornament> ornament = Field.Of(new field_ornament {
+                design = new shading_ornament_design {
+                    form = dotted ? shading_ornament_form.drawn : shading_ornament_form.sides,
+                    courses = new shading_ornament_courses {
+                        length = (float)Aspect, offset = Offset, offset_every = uint.CreateSaturating(OffsetPeriod),
+                        squash = (float)Squash, squash_every = uint.CreateSaturating(SquashPeriod), alternating = alternating ? 1u : 0u,
+                    },
+                },
+                strap = new shading_ornament_strap { width = float.Min((dotted ? 2f : 1f) * LineWidth.Share / Cell, whole), crown = 1f, seed = seed.Hashed },
+                place = place, size = cell, reading = reading,
+            });
+            return Pattern == GridPattern.Hexagon ? Celled(new Vector2(1.5f, Rise), new Vector2(0f, 2f * Rise), Even(6, Vector2.Zero, 0d))
+                : Pattern == GridPattern.Triangle ? Celled(
+                    Vector2.UnitX, new Vector2(0.5f, Rise), Even(3, new Vector2(0.5f, Rise / 3f), 7d / 6d), Even(3, new Vector2(1f, Rise * 2f / 3f), 1d / 6d))
+                : ornament;
+
+            RecordField<field_ornament> Celled(Vector2 along, Vector2 up, params Seq<Seq<shading_ornament_corner>> cells)
+                => ornament.With(held => held with { design = new shading_ornament_design { along = along, up = up, form = held.design.form } })
+                    .Listing(static (ref field_ornament held) => ref held.design.corners, [.. cells.Flatten()])
+                    .Listing(static (ref field_ornament held) => ref held.design.tiles, [.. cells.Map(static (cell, kind) => new shading_ornament_tile { corners = (uint)cell.Count, kind = (uint)kind })]);
         }
 
-        static float Up(double value) => (float)value is var nearest && nearest < value ? float.BitIncrement(nearest) : nearest;
+        static Seq<shading_ornament_corner> Even(int sides, Vector2 middle, double first)
+            => toSeq(Range(0, sides)).Map(corner => {
+                (double sine, double cosine) = double.SinCosPi(first + 2d * corner / sides);
+                return new shading_ornament_corner { place = middle + new Vector2((float)cosine, (float)sine) * (float)(0.5d / double.SinPi(1d / sides)) };
+            }).Strict();
+    }
+
+    [Description("The same grid through an edge wider than a pixel, drawn past its sides so that the blur meets nothing but the grid there")]
+    private Fin<Picture> Softened(double deviation, EffectContext context) {
+        int margin = int.Min((int)double.Ceiling(4d * deviation), ((int)ShadingTypes.grid_longest_side - int.Max(context.Extent.Width, context.Extent.Height)) / 2);
+        return PixelExtent.Validated(context.Extent.Width + 2 * margin, context.Extent.Height + 2 * margin).Map(Picture (around) => {
+            Vector2 middle = Vector2.Transform(Vector2.Zero, context.Shares(Placement)) * context.Extent.Point(Vector2.One) + new Vector2(margin) - around.Point(Vector2.One) / 2f;
+            Field grid = Drawn(Placement.Laid(context.Canvas) with { origin = new Vector3(middle / around.ShortSide, 0f) }, Cell * context.Canvas.ShortSide / around.ShortSide, context.Seeded(Seed));
+            return new Picture.Filtered(
+                new Picture.Filtered(grid.Drawn(around), new ImageFilter.Gaussian(deviation, WrapMode.Clamp)),
+                new ImageFilter.Crop(new Rectangle(margin, margin, context.Extent.Width, context.Extent.Height))).Converted(ColorEncoding.LinearSrgb, context.Encoding);
+        });
     }
 }
 
@@ -120,10 +157,20 @@ public sealed record Stripes(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from span in Fault.Unless(Wavelength > 0f, ImagingReason.Range, Wavelength)
-           from colors in RampTable.Of(Colors, context.Working, count: 4096)
+           from colors in FieldAnswer.Of(Colors)
            let time = Clock.At(context).Held.TotalSeconds
            let travel = Speed * time
            let start = Phase % 1f + travel % 1d + double.FusedMultiplyAdd(Speed, time, -travel) % 1d
-           select Some(context.Layer(new ProceduralField.Stripes(
-               colors, context.Encoding, Profile, context.Frame(Placement), Bend, Wavelength, (float)(start - double.Floor(start)), (float)Duty, (float)Radial)));
+           let up = Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitY)
+           let bend = double.SinCos(Bend.Radians)
+           let straight = Bend == Angle.Zero ? up
+               : Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitX).Combined(field_operation.apart, 0f) * (float)bend.Sin + up * (float)bend.Cos
+           let rings = Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitX, field_ramp_shape.radial)
+           let way = (float)Radial switch {
+               0f => straight,
+               1f => rings,
+               var share => straight.Combined(field_operation.over, rings, share: share),
+           }
+           select Some<EffectResult>(new EffectResult.Layer(context.Painted(
+               (way + (float)(start - double.Floor(start)) * Wavelength).Repeated(Wavelength).Through(colors.Along(Profile, (float)Duty), field_lane.y))));
 }

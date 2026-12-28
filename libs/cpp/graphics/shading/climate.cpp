@@ -58,8 +58,8 @@ private:
 
 template <std::same_as<Sums> Record>
 auto operator+(const Record& one, const Record& other) -> Record {
-    const auto& [... held] = one;
-    const auto& [... more] = other;
+    const auto [... held] = one;
+    const auto [... more] = other;
     return {(held + more)...};
 }
 

@@ -92,13 +92,13 @@ internal static class ArchPlacement {
         Property<ArchState, T> member, Domain<T> beforeSpan, Func<ArchShape, bool>? shape = null, bool masonry = true, Func<PlacementSession, bool>? when = null) where T : notnull {
         bool Offered(ArchShape arch) => shape?.Invoke(arch) ?? true;
         return (new Property<PlacementSession, T>(member.Key, member.Name,
-            placing => placing.Edits.Find(member.Key).Bind(static edit => edit is PlacementEdit.Value<T> pending ? Some(pending.Target) : None)
+            placing => placing.Edits.Find(member.Key).Bind(static edit => edit.Target is T pending ? Some(pending) : None)
                 || placing.Shown.Bind(member.Read)) {
             Help = member.Help,
             Domain = placing => placing.Shown.Map(member.Domain).IfNone(beforeSpan),
             Write = Some<Func<PlacementSession, T, Fin<PlacementSession>>>((placing, value) =>
                 placing.Shown.Traverse(state => member.Written(state, value)).As().Map(_ => placing with {
-                    Edits = placing.Edits.AddOrUpdate(member.Key, new PlacementEdit.Value<T>(member, value, Offered, masonry)),
+                    Edits = placing.Edits.AddOrUpdate(member.Key, PlacementEdit.Of(member, value, state => Offered(state.Arch.Shape) && (!masonry || state.Arch.Ring.IsSome))),
                 })),
         },
             placing => (!masonry || placing.Stones) && Offered(placing.Shape) && when?.Invoke(placing) is not false
@@ -219,7 +219,7 @@ internal static class ArchPlacement {
 
     private static Prompt<PlacementSession> Held(RhinoDoc doc, PlacementSession stage, string text, Property<ArchState, double> value,
         ArchState start, Option<ArchState> repeated, ArchGround ground, Func<ArchState, IO<PlacementSession>> then)
-        => Prompt.Of(text, Cutting(stage, new WidgetRequest<ArchState>(ArchWidget.Prompted, start) { Holding = Some<Property<ArchState>>(value), Viewport = Some(ground.View.Viewport) }), then) with {
+        => Prompt.Of(text, Cutting(stage, new WidgetRequest<ArchState>(ArchWidget.Prompted, start) { Holding = Some<Property<ArchState>>(value), Viewport = Some<ViewportTarget>(ground.View.Viewport) }), then) with {
             Accepts = new() {
                 Nothing = repeated.Bind(state => value.Read(state).Map(length => new NothingEntry<PlacementSession>(
                     Some(RhinoQuantities.Of(doc).Write(Scale.Length.Notation, length)), then(state)))),
@@ -230,7 +230,7 @@ internal static class ArchPlacement {
         (ArchState final, Seq<PlacementRefusal> refusals) = stage.Proportioned(state.Arch);
         bool review = run.Mode is RunMode.Interactive && (stage.Stones || stage.CuttingWall.IsSome);
         QuantityFormat format = RhinoQuantities.Of(run.Document);
-        return (review, refusals.ForAll(static refusal => refusal.Adjustment.IsSome)) switch {
+        return (review, refusals.ForAll(static refusal => refusal.Adjusted)) switch {
             (_, false) => IO.fail<PlacementSession>(Error.New(string.Join(System.Environment.NewLine, refusals.Map(refusal => refusal.Written(format))))),
             (false, true) => Finished(run.Document, stage, ground, final.Arch, refusals),
             (true, true) => from valid in IO.lift(() => final.Arch.Accepted(run.Document.ModelAbsoluteTolerance))
@@ -310,7 +310,7 @@ internal static class ArchPlacement {
            let placed = pick with { Face = faced.Flatten() || pick.Face }
            from ground in placed.View.Match(
                Some: _ => IO.lift(() => ArchGround.Of(placed)),
-               None: () => Frame(doc, new ViewportTarget.Active()).Bind(frame => IO.lift(() => ArchGround.Of(placed, frame))))
+               None: () => Frame(doc, ViewportTarget.Active).Bind(frame => IO.lift(() => ArchGround.Of(placed, frame))))
            select ground;
 
     private static IO<ViewFrame> Frame(RhinoDoc doc, ViewportTarget target)
@@ -321,8 +321,8 @@ internal static class ArchPlacement {
         => Optional(picked.SelectionView()).Match<ViewportTarget>(
             Some: view => picked.SelectionViewDetailSerialNumber() is > 0u and var serial
                 && RhinoObject.FromRuntimeSerialNumber(serial) is DetailViewObject detail && detail.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber
-                ? new ViewportTarget.Detail(detail.Id) : new ViewportTarget.Serial(view.RuntimeSerialNumber),
-            None: static () => new ViewportTarget.Active());
+                ? detail.Id : view.MainViewport.Id,
+            None: static () => ViewportTarget.Active);
 
     private static IO<PlacementSession> FromLine(CommandRun run, PlacementSession stage)
         => from tolerance in IO.lift(() => run.Document.ModelAbsoluteTolerance)

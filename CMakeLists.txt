@@ -69,7 +69,7 @@ add_subdirectory(libs/cpp/graphics/viewport)
 add_subdirectory(libs/cpp/graphics/charts)
 add_subdirectory(libs/cpp/graphics/materials)
 if(NOT VCPKG_MANIFEST_NO_DEFAULT_FEATURES)
-    add_subdirectory(libs/cpp/graphics/materials/looks)
+    add_subdirectory(libs/cpp/graphics/material_looks)
 endif()
 
 # --- [APPLE] ----------------------------------------------------------------------------

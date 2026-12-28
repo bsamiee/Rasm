@@ -4,7 +4,7 @@ include "declarations";
 
 def claimed: ["chains", "deliveries", "file_names", "packed_letters", "profiles"];
 
-def role($name; $enumerations): .role // (if $name | ltrimstr("field_") | "field_\(.)" == $name and IN($enumerations.field_kind.cases[1:-1][]?.name) then [{symbol: "material_role_field"}, {value: 1}] else null end);
+def role($name; $enumerations): .role // (if any($enumerations.field_kind.cases[]?; .notes.record[0] == $name) then [{symbol: "material_role_field"}, {value: 1}] else null end);
 
 def joined: .name as $name | .enumerations as $enumerations | .notes | role($name; $enumerations)[0].symbol? == "material_role_field";
 

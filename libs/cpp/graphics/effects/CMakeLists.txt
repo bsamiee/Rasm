@@ -1,5 +1,4 @@
 project(rasm-effects VERSION 0.1.0 DESCRIPTION "Draw skies, clouds, water, particles, glass and light over a view, and carry one picture into the next, with Metal functions and kernels")
-include("${CMAKE_CURRENT_LIST_DIR}/../shading/listing/listing.cmake")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

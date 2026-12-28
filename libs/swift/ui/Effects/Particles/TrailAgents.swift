@@ -95,13 +95,13 @@ public import SwiftUI
                 let passes: [Pass]
                 switch step.index {
                 case 0:
-                    let births = try starts.arguments(at: step.time, over: frame.bounds.size.extent, reading: content, stream: "trail-agents", on: device, made: standing)
+                    let births = try starts.arguments(at: frame.context.looped(step).time, over: frame.bounds.size.extent, reading: content, stream: "trail-agents", on: device, made: standing)
                     let placed = EffectLibrary.pass("trail_agents_seed", textures: [trails.after], buffers: [.buffer(state.agents), .value(seed)] + births, grid: points)
                     passes = [placed] + (try Pass.fields([FieldTarget(.value(0), into: trails.after)], over: FieldBox(SIMD2(1, 1))).passes)
                 default:
                     let fed = try food.map { food throws(RenderingError) in
                         let fed = try graph.effectTexture(like: trails.after, format: .r16Float, label: "Trails.Food")
-                        let laid = try Pass.fields([FieldTarget(food, into: fed)], over: FieldBox(frame.bounds.size.extent), time: step.time, shutter: step.seconds, content: content, made: standing)
+                        let laid = try Pass.fields([FieldTarget(food, into: fed)], over: FieldBox(frame.bounds.size.extent), time: frame.context.looped(step).time, shutter: step.seconds, content: content, made: standing)
                         try graph.encode(laid.passes)
                         return fed
                     }

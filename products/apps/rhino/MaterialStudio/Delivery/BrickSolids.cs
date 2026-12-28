@@ -1,6 +1,7 @@
 using System.Numerics;
 using MaterialStudio.Editing;
 using MaterialStudio.Surfaces;
+using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
@@ -21,59 +22,13 @@ using Rhino.DocObjects;
 
 namespace MaterialStudio.Delivery;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-internal sealed record SolidBrick(MaterialPiece Piece, OutlineSolid Solid) {
-    private const double Sliver = 0.02;
-
-    internal static DictionaryCodec<Seq<Placed<MasonryOpening>>> Openings { get; } = DictionaryCodec.Placed<MasonryOpening>(nameof(MasonryOpening), version: 1);
-
-    // --- [READING]
-
-    internal static IO<Seq<SolidBrick>> Read(StudioState state, MaterialFinish finish, PlacedObject placed, MaterialOverrides overrides)
-        => from openings in IO.lift(() => Openings.Read(placed.Object).Map(static held => held.IfNone([]))).OnMainThread
-           let chosen = state.Selected.Map(static row => row.Target).Filter(target => target.Face.IsSet && placed.Path == Seq(target.Object)).Map(static target => target.Face).Strict()
-           from faces in LaidFace.Worn(state.Document, state.Units, finish, new ReachedSurface(placed, chosen))
-           from flat in IO.lift(Fault.Unless(!faces.IsEmpty, RhinoReason.Unsupported, nameof(WallFace)))
-           let lined = faces.Filter(laid => openings.Exists(opening => Lines(laid.Face, opening))).Strict()
-           let modeled = (chosen.IsEmpty, lined.IsEmpty) switch {
-               (false, _) => faces,
-               (true, false) => lined,
-               (true, true) => Optional(faces.MaxBy(static laid => laid.Outline.Area)).ToSeq(),
-           }
-           from bricks in MaterialBake.InBackground(modeled.MapM(laid =>
-               Of(finish, laid with { Own = laid.Own.Map(_ => overrides) }, placed.Placement, openings.Filter(opening => Lines(laid.Face, opening)).Strict())))
-           select bricks.Flatten().Strict();
-
-    private static bool Lines(WallFace face, Placed<MasonryOpening> opening)
-        => double.Abs(face.Frame.DistanceTo(opening.Origin)) <= face.Tolerance && opening.Z * face.Frame.ZAxis < 0d;
-
-    // --- [CUTTING]
-
-    private static IO<Seq<SolidBrick>> Of(MaterialFinish finish, LaidFace laid, Transform placement, Seq<Placed<MasonryOpening>> openings) {
-        double joint = UnitLayout.Of(finish.Design).Last.Map(static layout => layout.Numbers.Beside).IfNone(0d);
-        Seq<ArcPolygon> regions = openings.Map(opening => Lining(laid.Onto * placement * opening.ToModel, opening.Value.Outline).Inflated(joint))
-            .Fold(Seq(laid.Outline), (held, ring) => held.Bind(region => region.Difference(ring, laid.Slack)).Strict());
-        Point3d origin = laid.Standing * Point3d.Origin;
-        Plane frame = new(origin, laid.Standing * Vector3d.XAxis, laid.Standing * Vector3d.YAxis);
-        double outward = double.Sign(frame.ZAxis * (placement * laid.Face.Frame.ZAxis)) * laid.PerMeter;
-        return regions.MapM(region => (laid with { Outline = region }).Laid(finish)).Map(read => read.Bind(static part => part.Pieces)
-            .Filter(static piece => piece.Outline.Area > Sliver * piece.Size.Length * piece.Size.Height)
-            .Map(piece => new SolidBrick(piece, new OutlineSolid(frame, new Interval(-outward * Inward(piece, joint), outward * piece.Projection)) { Scale = laid.PerMeter })).Strict());
-
-        static ArcPolygon Lining(Transform onto, ArcPolygon outline) {
-            (Point3d middle, Vector3d along) = (onto * Point3d.Origin, onto * Vector3d.XAxis);
-            return outline.Placed(new Complex(middle.X, middle.Y), new Complex(along.X, along.Y));
-        }
-    }
-
-    private static double Inward(MaterialPiece piece, double joint)
-        => Seq(piece.Depth, piece.Size.Depth).Find(static depth => depth > 0d).IfNone((piece.Size.Length - joint) / 2d);
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class BrickSolids {
+    private const double Sliver = 0.02;
+
+    private static readonly DictionaryCodec<Seq<Placed<MasonryOpening>>> s_openings = DictionaryCodec.Placed<MasonryOpening>(nameof(MasonryOpening), version: 1);
+
     private static readonly WallGeometry s_bricks = new("Bricks", "brick-of");
 
     internal static Group<StudioState> Rows { get; } = new(
@@ -90,14 +45,47 @@ internal static class BrickSolids {
     };
 
     private static IO<Unit> Model(StudioState state, MaterialFinish finish)
-        => (from walls in state.Laid.MapM(held => SolidBrick.Read(state, finish, held.Placed, held.Overrides)
-                .Map(bricks => (Wall: string.Join('/', held.Placed.Path), Bricks: bricks.Filter(brick => !state.Bench.CutsAlone || brick.Piece.IsCut).Strict())))
+        => (from walls in state.Laid.MapM(held => Read(state, finish, held.Placed))
             from made in walls.MapM(wall => Scopes.Acquired(MaterialBake.InBackground(Scopes.Transfer(wall.Bricks.Map(brick => brick.Solid.Run(state.Units.Tolerances, brick.Piece.Outline)).Strict())))
-                .Map(solids => (wall.Wall, Parts: solids.Zip(wall.Bricks, (solid, brick) => (Shape: (GeometryBase)solid, Drawn: Drawn(state, finish.Design, brick.Piece))).Strict())))
-            from written in Commits.Commit(state.Document, "Model the Bricks", s_bricks.Replace(state.Document, made))
+                .Map(solids => (wall.Wall, Parts: solids.Zip(wall.Bricks, (solid, brick) => (Shape: (GeometryBase)solid, Drawn: Some(Drawn(state, finish.Design, brick.Piece)))).Strict())))
+            from written in Commits.Commit(state.Document, "Model the Bricks", s_bricks.Replace(state.Document, walls.Map(static wall => wall.Wall), made))
             from told in Notice.Tell(Messages.Of(typeof(BrickSolids).Assembly).Write(LocalText.Culture,
-                "{count, plural, =0 {No brick of these walls is cut.} one {# brick is on the layer Bricks. Hide the wall to see it alone.} other {# bricks are on the layer Bricks. Hide the wall to see them alone.}}", ("count", written)))
+                "{count, plural, =0 {There is no brick to model on these walls.} one {# brick is on the layer Bricks. Hide the wall to see it alone.} other {# bricks are on the layer Bricks. Hide the walls to see them alone.}}", ("count", written))
+                + LaidSurface.Told(walls.Sum(static wall => wall.Left), "bricks are modeled on flat faces alone"))
             select unit).Bracket();
+
+    // --- [READING]
+
+    private static IO<(string Wall, Seq<(MaterialPiece Piece, OutlineSolid Solid)> Bricks, int Left)> Read(StudioState state, MaterialFinish finish, PlacedObject placed)
+        => from openings in IO.lift(() => s_openings.Read(placed.Object).Map(static held => held.IfNone([]))).OnMainThread
+           let chosen = state.Selected.Map(static row => row.Target).Filter(target => target.Face.IsSet && placed.Path == Seq(target.Object)).Map(static target => target.Face).Strict()
+           from surface in Placement.Surface(state, finish, [new ReachedSurface(placed, chosen)])
+           let lined = surface.Faces.Map(face => (Face: face, Openings: openings.Filter(opening => double.Abs(face.Face.Frame.DistanceTo(opening.Origin)) <= face.Face.Tolerance && opening.Z * face.Face.Frame.ZAxis < 0d).Strict())).Strict()
+           let modeled = (chosen.IsEmpty, lined.Filter(static row => !row.Openings.IsEmpty).Strict()) switch {
+               (false, _) => lined,
+               (true, { IsEmpty: false } arched) => arched,
+               (true, _) => toSeq(lined.OrderByDescending(static row => row.Face.Outline.Area)).Take(1),
+           }
+           from bricks in MaterialBake.InBackground(modeled.MapM(row => Laid(finish, row.Face, placed.Placement, row.Openings)))
+           select (string.Join('/', placed.Path), bricks.Flatten().Filter(brick => !state.Bench.CutsAlone || brick.Piece.IsCut).Strict(), surface.Left);
+
+    private static IO<Seq<(MaterialPiece Piece, OutlineSolid Solid)>> Laid(MaterialFinish finish, LaidFace laid, Transform placement, Seq<Placed<MasonryOpening>> openings) {
+        double joint = UnitLayout.Of(finish.Design).Last.Map(static layout => layout.Numbers.Beside).IfNone(0d);
+        Seq<ArcPolygon> regions = openings.Map(opening => Lining(laid.Onto * placement * opening.ToModel, opening.Value.Outline).Inflated(joint))
+            .Fold(Seq(laid.Outline), (held, ring) => held.Bind(region => region.Difference(ring, laid.Slack)).Strict());
+        Plane frame = new(laid.Standing * Point3d.Origin, laid.Standing * Vector3d.XAxis, laid.Standing * Vector3d.YAxis);
+        double outward = double.Sign(frame.ZAxis * (placement * laid.Face.Frame.ZAxis)) * laid.PerMeter;
+        return regions.MapM(region => (laid with { Outline = region }).Laid(finish)).Map(read => read.Bind(static part => part.Pieces)
+            .Filter(static piece => piece.Outline.Area > Sliver * piece.Size.Length * piece.Size.Height)
+            .Map(piece => (piece, new OutlineSolid(frame, new Interval(-outward * Inward(piece), outward * piece.Projection)) { Scale = laid.PerMeter })).Strict());
+
+        static ArcPolygon Lining(Transform onto, ArcPolygon outline) {
+            (Point3d middle, Vector3d along) = (onto * Point3d.Origin, onto * Vector3d.XAxis);
+            return outline.Placed(new Complex(middle.X, middle.Y), new Complex(along.X, along.Y));
+        }
+
+        double Inward(MaterialPiece piece) => Seq(piece.Depth, piece.Size.Depth).Find(static depth => depth > 0d).IfNone((piece.Size.Length - joint) / 2d);
+    }
 
     private static Action<ObjectAttributes> Drawn(StudioState state, MaterialDesign design, MaterialPiece piece) {
         Option<string> lot = piece.Lot.Bind(static held => held.Name);

@@ -43,6 +43,8 @@
 #define SURFACE(meaning) DESCRIBED(meaning, "surface", meaning)
 #define WORD(meaning) DESCRIBED(meaning, "word", meaning)
 #define COUNTS(list) ANNOTATED("counts", list)
+#define RECORD(type) ANNOTATED("record", #type)
+#define KINDS(enumeration) ANNOTATED("kinds", #enumeration)
 #define SUPPLIED(meaning) DESCRIBED(meaning, "supplied", meaning)
 #define SLOT(kind) ANNOTATED("slot", #kind)
 #define UCUM(code) ANNOTATED("ucum", code)

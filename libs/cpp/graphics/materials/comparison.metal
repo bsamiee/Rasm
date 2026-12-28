@@ -54,6 +54,7 @@ auto gloss_steps(const thread metal_surface_properties& a, const thread metal_su
     return lobe_step(shining, float2(a.roughness, b.roughness), a.anisotropy, b.anisotropy)
            + lobe_step(metal::min(a.coat.a, b.coat.a), float2(a.coat_roughness, b.coat_roughness), a.coat_anisotropy, b.coat_anisotropy)
            + lobe_step(metal::min(a.haze.a, b.haze.a), float2(a.haze_roughness, b.haze_roughness), a.haze_anisotropy, b.haze_anisotropy)
+           + metal::min(a.haze.a * a.haze_within, b.haze.a * b.haze_within) * metal::distance(a.haze_lean, b.haze_lean)
            + lobe_step(metal::min(a.fuzz.a, b.fuzz.a), float2(a.fuzz_roughness, b.fuzz_roughness), a.fuzz_lean, b.fuzz_lean) + shining * metal::abs(a.retroreflection - b.retroreflection)
            + metal::abs(a.diffuse_roughness - b.diffuse_roughness);
 }

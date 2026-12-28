@@ -44,8 +44,6 @@ internal sealed record Mount {
 
     public Stage Stage => Laid.Stage;
 
-    internal Waits Waits => Theme.Host.Waits;
-
     public SolvedTheme Theme => Laid.Theme;
 
     public HashMap<Key, AccessibilityTree> Accessibility => Laid.Accessibility;
@@ -112,6 +110,8 @@ internal sealed record Mount {
 
     public (Mount Next, Dispatch Dispatch) Focus(Option<Key> node, NodaTime.Duration now)
         => Completed(Begun.Refocused(node.Bind(Laid.Resolved)), now);
+
+    internal (Mount Next, Dispatch Dispatch) Answered(Func<Mount, Mount> step, NodaTime.Duration now) => Completed(step(Begun), now);
 
     public Option<SKSize> Preferred(Key pane, SKSize offered) => Laid.Preferred(pane, offered);
 

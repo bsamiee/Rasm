@@ -56,7 +56,12 @@
         "stretching_course": { "span": [0, 1, 0], "inside": "stretchers" },
         "lapped_course": { "span": [0, 1, 0], "inside": "lapped" },
         "heading_course": { "span": [0, 1, 0], "inside": "headers" },
-        "edge_course": { "span": [0, 0, 1], "inside": "on_edge" }
+        "edge_course": { "span": [0, 0, 1], "inside": "on_edge" },
+        "even_course": { "span": [0, 1, 0], "inside": "even" },
+        "odd_course": { "span": [0, 1, 0], "inside": "odd" },
+        "stretching_leaf": { "span": [0, 0, 1], "inside": "stretchers" },
+        "heading_leaf": { "span": [1, 0, 0], "inside": "headers" },
+        "plug_end": { "span": [0.33333334, 0, 0], "kind": "plug" }
     },
     "material_division": {
         "courses": { "name": "courses", "axis": "up", "joint": "bed" },
@@ -90,7 +95,12 @@
         "open_joint": { "name": "+", "kind": "open_joint" },
         "glazed_end": { "name": "+", "kind": "glazed" },
         "plain_tile": { "base": "lying", "name": ".", "kind": "plain", "longest": 4 },
-        "glazed_tile": { "base": "lying", "name": "+", "kind": "glazed", "longest": 4 }
+        "glazed_tile": { "base": "lying", "name": "+", "kind": "glazed", "longest": 4 },
+        "upright_end": { "base": "standing", "kind": "header" }
+    },
+    "material_bond_drawing": {
+        "squares": { "across": [0, 1, 0], "rise": [0, 1, 0], "perpend": "perpend", "bed": "bed" },
+        "pockets": { "base": "squares", "columns": 3, "plan": 1, "across": [0.5, 0, 0], "rise": [0.5, 0, 0], "bed": "perpend", "letters": ["lying", { "base": "lying", "name": "=" }, "upright_end", { "base": "upright_end", "name": "!" }, { "name": "o", "kind": "cavity" }] }
     },
     "material_bond": {
         "running": {
@@ -168,18 +178,7 @@
             "base": "flemish",
             "synonyms": ["diapering", "burnt headers"],
             "kinds": { "[6]": "burnt" },
-            "drawings": [
-                {
-                    "name": "lozenges",
-                    "columns": 8,
-                    "across": [0.75, 0, 0],
-                    "rise": [0, 1, 0],
-                    "perpend": "perpend",
-                    "bed": "bed",
-                    "letters": [{ "name": "." }, { "name": "#", "kind": "burnt", "instead": "header" }],
-                    "marks": ["....#.#.", "...#...#", "#.#.....", ".#......", "#.#.....", "...#...#", "....#.#.", ".....#.."]
-                }
-            ],
+            "drawings": [{ "base": "squares", "name": "lozenges", "columns": 8, "across": [0.75, 0, 0], "letters": [{ "name": "." }, { "name": "#", "kind": "burnt", "instead": "header" }], "marks": ["....#.#.", "...#...#", "#.#.....", ".#......", "#.#.....", "...#...#", "....#.#.", ".....#.."] }],
             "diaper": "lozenges"
         },
         "monk": {
@@ -350,81 +349,18 @@
         "english_one_and_half": {
             "base": "english",
             "source": "Mitchell 1904, pp. 62-65, rule 4",
-            "divisions": [
-                {
-                    "base": "courses",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "stretching" },
-                        { "span": [0, 1, 0], "inside": "heading" }
-                    ]
-                },
-                {
-                    "name": "stretching",
-                    "axis": "through",
-                    "joint": "collar",
-                    "units": [
-                        { "span": [0, 0, 1], "inside": "stretchers" },
-                        { "span": [1, 0, 0], "inside": "headers" }
-                    ]
-                },
-                {
-                    "name": "heading",
-                    "axis": "through",
-                    "joint": "collar",
-                    "units": [
-                        { "span": [1, 0, 0], "inside": "headers" },
-                        { "span": [0, 0, 1], "inside": "stretchers" }
-                    ]
-                },
-                "stretchers",
-                "headers"
-            ]
+            "divisions": [{ "base": "courses", "units": ["even_course", "odd_course"] }, { "base": "leaves", "name": "even", "units": ["stretching_leaf", "heading_leaf"] }, { "base": "leaves", "name": "odd", "units": ["heading_leaf", "stretching_leaf"] }, "stretchers", "headers"]
         },
-        "english_two": {
-            "base": "english_one_and_half",
-            "divisions": {
-                "stretching": {
-                    "units": [
-                        { "span": [0, 0, 1], "inside": "stretchers" },
-                        { "span": [1, 0, 0], "inside": "headers" },
-                        { "span": [0, 0, 1], "inside": "stretchers" }
-                    ]
-                },
-                "heading": { "units": [{ "span": [1, 0, 0], "inside": "headers" }] }
-            }
-        },
+        "english_two": { "base": "english_one_and_half", "divisions": { "even": { "units": ["stretching_leaf", "heading_leaf", "stretching_leaf"] }, "odd": { "units": ["heading_leaf"] } } },
         "single_flemish": {
             "base": "flemish",
             "synonyms": ["Flemish face on English backing"],
             "source": "Mitchell 1904, pp. 62-64: facing headers cut in half",
             "kinds": { "[6]": "snapped_header" },
             "divisions": [
-                {
-                    "base": "courses",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "stretching" },
-                        { "span": [0, 1, 0], "inside": "heading" }
-                    ]
-                },
-                {
-                    "name": "stretching",
-                    "axis": "through",
-                    "joint": "collar",
-                    "units": [
-                        { "span": [0, 0, 1], "inside": "stretcher_first" },
-                        { "span": [1, 0, 0], "inside": "headers" }
-                    ]
-                },
-                {
-                    "name": "heading",
-                    "axis": "through",
-                    "joint": "collar",
-                    "units": [
-                        { "span": [0, 0, 1], "inside": "header_first" },
-                        { "span": [0, 0, 1], "inside": "middle" },
-                        { "span": [0, 0, 1], "inside": "stretchers" }
-                    ]
-                },
+                { "base": "courses", "units": ["even_course", "odd_course"] },
+                { "base": "leaves", "name": "even", "units": [{ "span": [0, 0, 1], "inside": "stretcher_first" }, "heading_leaf"] },
+                { "base": "leaves", "name": "odd", "units": [{ "span": [0, 0, 1], "inside": "header_first" }, { "span": [0, 0, 1], "inside": "middle" }, "stretching_leaf"] },
                 { "name": "stretcher_first", "units": ["stretcher", { "base": "header", "kind": "snapped_header" }] },
                 { "name": "header_first", "units": ["stretcher", { "base": "header", "kind": "snapped_header" }] },
                 "headers",
@@ -437,49 +373,11 @@
             "source": "12th Canadian Masonry Symposium, paper 151, p. 4: Flemish on both faces, upright pockets for bars, at least one and a half bricks thick. The places follow from a lap of a quarter length",
             "kinds": { "[6]": "cavity" },
             "drawings": [
-                {
-                    "name": "even",
-                    "columns": 3,
-                    "plan": 1,
-                    "across": [0.5, 0, 0],
-                    "rise": [0.5, 0, 0],
-                    "perpend": "perpend",
-                    "bed": "perpend",
-                    "letters": [
-                        { "name": "-", "kind": "stretcher", "joined": "along" },
-                        { "name": "=", "kind": "stretcher", "joined": "along" },
-                        { "name": "|", "kind": "header", "joined": "up" },
-                        { "name": "!", "kind": "header", "joined": "up" },
-                        { "name": "o", "kind": "cavity" }
-                    ],
-                    "marks": ["!==", "!o|", "--|"]
-                },
-                {
-                    "name": "odd",
-                    "columns": 3,
-                    "plan": 1,
-                    "across": [0.5, 0, 0],
-                    "rise": [0.5, 0, 0],
-                    "perpend": "perpend",
-                    "bed": "perpend",
-                    "letters": [
-                        { "name": "-", "kind": "stretcher", "joined": "along" },
-                        { "name": "=", "kind": "stretcher", "joined": "along" },
-                        { "name": "|", "kind": "header", "joined": "up" },
-                        { "name": "!", "kind": "header", "joined": "up" },
-                        { "name": "o", "kind": "cavity" }
-                    ],
-                    "marks": ["==!", "|o!", "|--"]
-                }
+                { "base": "pockets", "name": "even", "marks": ["!==", "!o|", "--|"] },
+                { "base": "pockets", "name": "odd", "marks": ["==!", "|o!", "|--"] }
             ],
             "divisions": [
-                {
-                    "base": "courses",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "even" },
-                        { "span": [0, 1, 0], "inside": "odd" }
-                    ]
-                },
+                { "base": "courses", "units": ["even_course", "odd_course"] },
                 { "name": "even", "drawing": "even" },
                 { "name": "odd", "drawing": "odd", "shift": [0.25, 0, 0] }
             ]
@@ -530,34 +428,18 @@
             "synonyms": ["jali", "honeycomb wall", "fakhr o madin", "moshabbak", "فخر و مدین", "مشبک"],
             "source": "Shekofteh and others 2015, p. 94, for the technique. A bearing of a quarter brick is the usual honeycomb",
             "kinds": { "[6]": "cavity" },
-            "divisions": [
-                {
-                    "base": "courses",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "even" },
-                        { "span": [0, 1, 0], "inside": "odd" }
-                    ]
-                },
-                { "base": "stretchers", "name": "even", "endings": [], "units": ["stretcher", { "span": [0.5, 0, 0], "kind": "cavity" }] },
-                { "base": "stretchers", "name": "odd", "shift": [0.75, 0, 0], "endings": [], "units": ["stretcher", { "span": [0.5, 0, 0], "kind": "cavity" }] }
-            ]
+            "divisions": { "stretchers": { "endings": [], "units": ["stretcher", { "span": [0.5, 0, 0], "kind": "cavity" }] }, "lapped": { "shift": [0.75, 0, 0], "first": [], "endings": [], "units": ["stretcher", { "span": [0.5, 0, 0], "kind": "cavity" }] } }
         },
         "samanid_weave": {
-            "base": "running",
+            "base": "double_stretcher",
             "synonyms": ["ajor-kari-ye hasiri", "آجرکاری حصیری"],
-            "source": "Tomb of the Samanids, Bukhara: Mohammadi and others 2015, p. 37, bricks in groups of three. Those turned on their corner fill the gaps, and a gap of half a brick follows from a lap of a quarter on each side",
+            "source": "Tomb of the Samanids, Bukhara: Mohammadi and others 2015, p. 37, bricks in groups of three. Those turned on their corner fill the gaps. A stack and a gap take 387 mm and two tiers 291 mm over 20 repeats, studies/evidence/references/brickwork.md",
             "kinds": { "[6]": "cornerwise" },
-            "divisions": [
-                {
-                    "base": "courses",
-                    "units": [
-                        { "span": [0, 1, 0], "count": 3, "inside": "even" },
-                        { "span": [0, 1, 0], "count": 3, "inside": "odd" }
-                    ]
-                },
-                { "base": "stretchers", "name": "even", "endings": [], "units": ["stretcher", { "span": [0.5, 0, 0], "kind": "cornerwise" }] },
-                { "base": "stretchers", "name": "odd", "shift": [0.75, 0, 0], "endings": [], "units": ["stretcher", { "span": [0.5, 0, 0], "kind": "cornerwise" }] }
-            ]
+            "divisions": {
+                "courses": { "units": { "[0]": { "count": 3 }, "[1]": { "count": 3 } } },
+                "stretchers": { "endings": [], "units": ["stretcher", { "span": [0.55, 0, 0], "kind": "cornerwise" }] },
+                "lapped": { "shift": [0.775, 0, 0], "first": [], "endings": [], "units": ["stretcher", { "span": [0.55, 0, 0], "kind": "cornerwise" }] }
+            }
         },
         "plugged": {
             "synonyms": ["brick-end plugs", "koluk-band", "tupi", "kur-band", "کلوک‌بند", "توپی ته‌آجری"],
@@ -569,22 +451,27 @@
                 { "name": "course", "axis": "along", "cut": "middle", "joint": "perpend", "advance": [0.5, 0.5, 0], "least": [0.5, 0, 0], "units": ["stretcher", { "span": [0, 1, 0], "kind": "plug" }] }
             ]
         },
+        "plugged_pairs": {
+            "base": "plugged",
+            "synonyms": ["double courses with plugs"],
+            "source": "Magoki Attori, Bukhara, twelfth century: two courses in line, the next two half a brick on, and in every open rising joint a carved plug as tall as the pair. studies/evidence/references/brickwork.md",
+            "divisions": [
+                { "name": "courses", "units": [{ "span": [0, 2, 0], "inside": "course" }] },
+                {
+                    "name": "course",
+                    "units": [
+                        { "base": "stretcher", "inside": "pair" },
+                        { "span": [0, 1, 0], "kind": "plug" }
+                    ]
+                },
+                { "base": "courses", "name": "pair", "units": [{ "span": [0, 1, 0] }] }
+            ]
+        },
         "raised_headers": {
             "base": "plugged",
             "source": "Bakirer 1980, METU JFA 6(2), p. 153-157",
             "kinds": ["header", "raised", "plug"],
-            "drawings": [
-                {
-                    "name": "lozenges",
-                    "columns": 8,
-                    "across": [0, 0.5, 0.5],
-                    "rise": [0, 1, 0],
-                    "perpend": "perpend",
-                    "bed": "bed",
-                    "letters": [{ "name": "." }, { "name": "#", "kind": "raised", "instead": "header" }],
-                    "marks": ["...#.#..", "..#...#.", ".#.....#", "#.......", ".#.....#", "..#...#.", "...#.#..", "....#..."]
-                }
-            ],
+            "drawings": [{ "base": "squares", "name": "lozenges", "columns": 8, "across": [0, 0.5, 0.5], "letters": [{ "name": "." }, { "name": "#", "kind": "raised", "instead": "header" }], "marks": ["...#.#..", "..#...#.", ".#.....#", "#.......", ".#.....#", "..#...#.", "...#.#..", "....#..."] }],
             "diaper": "lozenges",
             "divisions": { "course": { "advance": [0, 0.5, 0.5], "least": [0, 0, 0], "units": ["header", { "span": [0, 1, 0], "kind": "plug" }] } }
         },
@@ -594,12 +481,10 @@
             "kinds": ["stretcher", "raised"],
             "drawings": [
                 {
+                    "base": "squares",
                     "name": "cross",
                     "columns": 6,
                     "across": [0, 0, 1],
-                    "rise": [0, 1, 0],
-                    "perpend": "perpend",
-                    "bed": "bed",
                     "letters": [
                         { "name": ".", "inside": "ground", "joined": "along" },
                         { "name": "#", "kind": "raised" }
@@ -629,27 +514,9 @@
                     ]
                 },
                 { "name": "pairs", "axis": "along", "joint": "perpend", "units": [{ "span": [0.6666667, 0, 0], "kind": "half_bat" }] },
-                {
-                    "name": "whole",
-                    "axis": "along",
-                    "joint": "perpend",
-                    "shift": [-0.5, 0, 0],
-                    "units": [
-                        { "span": [1, 0, 0], "kind": "stretcher" },
-                        { "span": [0.33333334, 0, 0], "kind": "plug" }
-                    ]
-                },
+                { "name": "whole", "axis": "along", "joint": "perpend", "shift": [-0.5, 0, 0], "units": ["stretcher", "plug_end"] },
                 { "name": "split", "axis": "along", "joint": "perpend", "shift": [0.33333334, 0, 0], "units": [{ "span": [0.6666667, 0, 0], "kind": "half_bat" }] },
-                {
-                    "name": "end",
-                    "axis": "along",
-                    "joint": "perpend",
-                    "shift": [-0.16666667, 0, 0],
-                    "units": [
-                        { "span": [0.33333334, 0, 0], "kind": "plug" },
-                        { "span": [1, 0, 0], "kind": "stretcher" }
-                    ]
-                }
+                { "name": "end", "axis": "along", "joint": "perpend", "shift": [-0.16666667, 0, 0], "units": ["plug_end", "stretcher"] }
             ]
         },
         "lozenge_joints": {
@@ -660,12 +527,9 @@
             "kinds": ["stretcher", "open_joint"],
             "drawings": [
                 {
+                    "base": "squares",
                     "name": "lozenges",
                     "columns": 16,
-                    "across": [0, 1, 0],
-                    "rise": [0, 1, 0],
-                    "perpend": "perpend",
-                    "bed": "bed",
                     "letters": ["brick_run", "open_joint"],
                     "marks": [
                         ".+...+.....+...+",
@@ -696,13 +560,10 @@
             "source": "Minaret of Saraban, Isfahan: Shekofteh and others 2015, p. 94, fig. 11, and Smith 1936, Manars, pp. 326-335",
             "drawings": [
                 {
+                    "base": "squares",
                     "name": "panel",
                     "columns": 32,
                     "step": 16,
-                    "across": [0, 1, 0],
-                    "rise": [0, 1, 0],
-                    "perpend": "perpend",
-                    "bed": "bed",
                     "letters": ["brick_run", "open_joint"],
                     "marks": [
                         "+...+...+...+...+...+...+...+...",
@@ -740,16 +601,7 @@
             "synonyms": ["banna'i", "بنایی"],
             "source": "Bakirer 1980, METU JFA 6(2), p. 155-156: glazed bricks sorted into stepped lozenges",
             "drawings": [
-                {
-                    "name": "lozenges",
-                    "columns": 12,
-                    "across": [0, 1, 0],
-                    "rise": [0, 1, 0],
-                    "perpend": "perpend",
-                    "bed": "bed",
-                    "letters": ["brick_run", "glazed_end"],
-                    "marks": [".....+.+....", "....+...+...", "...+.....+..", "..+.......+.", ".+.........+", "+...........", ".+.........+", "..+.......+.", "...+.....+..", "....+...+...", ".....+.+....", "......+....."]
-                }
+                { "base": "squares", "name": "lozenges", "columns": 12, "letters": ["brick_run", "glazed_end"], "marks": [".....+.+....", "....+...+...", "...+.....+..", "..+.......+.", ".+.........+", "+...........", ".+.........+", "..+.......+.", "...+.....+..", "....+...+...", ".....+.+....", "......+....."] }
             ],
             "divisions": [{ "drawing": "lozenges" }]
         },
@@ -761,12 +613,9 @@
             "kinds": ["plain", "glazed"],
             "drawings": [
                 {
+                    "base": "squares",
                     "name": "text",
                     "columns": 16,
-                    "across": [0, 1, 0],
-                    "rise": [0, 1, 0],
-                    "perpend": "perpend",
-                    "bed": "bed",
                     "letters": ["plain_tile", "glazed_tile"],
                     "marks": [
                         "+++.+++++++++++.",
@@ -795,7 +644,7 @@
             "source": "Bakirer 1980, METU JFA 6(2), p. 157-160: bricks lying and upright, each course one thickness and joint further along",
             "joints": ["perpend", "bed"],
             "kinds": ["stretcher", "upright"],
-            "drawings": [{ "name": "steps", "columns": 7, "step": 1, "across": [0, 1, 0], "rise": [0, 1, 0], "perpend": "perpend", "bed": "bed", "letters": ["lying", "standing"], "marks": ["----|||"] }],
+            "drawings": [{ "base": "squares", "name": "steps", "columns": 7, "step": 1, "letters": ["lying", "standing"], "marks": ["----|||"] }],
             "divisions": [{ "drawing": "steps" }]
         },
         "hazarbaf_zigzag": {
@@ -811,18 +660,33 @@
             "kinds": ["stretcher", "soldier", "sunk"],
             "drawings": [
                 {
+                    "base": "squares",
                     "name": "lozenges",
                     "columns": 16,
                     "across": [0.33333334, 0, 0],
-                    "rise": [0, 1, 0],
-                    "perpend": "perpend",
-                    "bed": "bed",
                     "letters": [
                         { "name": "-", "kind": "stretcher", "joined": "along", "longest": 3 },
                         { "name": "|", "kind": "soldier", "joined": "up" },
                         { "name": "o", "kind": "sunk", "joined": "along" }
                     ],
-                    "marks": ["oo||---|||---||o", "o||---|||||---||", "||---|||-|||---|", "|---|||---|||---", "---|||-----|||--", "--|||---|---|||-", "-|||---|||---|||", "|||---||o||---||", "||---||ooo||---|", "|||---||o||---||", "-|||---|||---|||", "--|||---|---|||-", "---|||-----|||--", "|---|||---|||---", "||---|||-|||---|", "o||---|||||---||"]
+                    "marks": [
+                        "oo||---|||---||o",
+                        "o||---|||||---||",
+                        "||---|||-|||---|",
+                        "|---|||---|||---",
+                        "---|||-----|||--",
+                        "--|||---|---|||-",
+                        "-|||---|||---|||",
+                        "|||---||o||---||",
+                        "||---||ooo||---|",
+                        "|||---||o||---||",
+                        "-|||---|||---|||",
+                        "--|||---|---|||-",
+                        "---|||-----|||--",
+                        "|---|||---|||---",
+                        "||---|||-|||---|",
+                        "o||---|||||---||"
+                    ]
                 }
             ],
             "divisions": [{ "drawing": "lozenges" }]
@@ -854,46 +718,12 @@
             "base": "basket_weave",
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
             "kinds": ["shiner", "sailor", "half_bat"],
-            "drawings": [{ "name": "squares", "columns": 4, "across": [0.5, 0, 0], "rise": [0.5, 0, 0], "perpend": "perpend", "bed": "bed", "letters": ["lying_shiner", "standing_sailor", "half_bat"], "marks": ["--||", "||||", "||--"] }],
+            "drawings": [{ "base": "squares", "name": "squares", "columns": 4, "across": [0.5, 0, 0], "rise": [0.5, 0, 0], "letters": ["lying_shiner", "standing_sailor", "half_bat"], "marks": ["--||", "||||", "||--"] }],
             "divisions": [{ "drawing": "squares" }]
         },
         "double_basket": { "base": "single_basket", "drawings": { "squares": { "marks": ["--||", "--||", "||--", "||--"] } } },
         "pinwheel": { "base": "single_basket", "synonyms": ["whirling square"], "drawings": { "squares": { "columns": 3, "marks": ["--|", "|o|", "|--"] } } },
         "uneven": { "base": "running", "synonyms": ["random lengths"], "divisions": { "stretchers": { "scatter": [0.15, 0, 0] }, "lapped": { "scatter": [0.15, 0, 0] } } },
-        "checker": {
-            "base": "stack",
-            "synonyms": ["checkerboard"],
-            "kinds": ["plain", { "name": "dark" }],
-            "divisions": [
-                {
-                    "base": "courses",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "even" },
-                        { "span": [0, 1, 0], "inside": "odd" }
-                    ]
-                },
-                {
-                    "name": "even",
-                    "axis": "along",
-                    "cut": "ends",
-                    "joint": "perpend",
-                    "units": [
-                        { "span": [1, 0, 0], "kind": "plain" },
-                        { "span": [1, 0, 0], "kind": "dark" }
-                    ]
-                },
-                {
-                    "name": "odd",
-                    "axis": "along",
-                    "cut": "ends",
-                    "joint": "perpend",
-                    "units": [
-                        { "span": [1, 0, 0], "kind": "dark" },
-                        { "span": [1, 0, 0], "kind": "plain" }
-                    ]
-                }
-            ]
-        },
         "triple_basket": { "base": "single_basket", "drawings": { "squares": { "columns": 6, "across": [0.3333333, 0, 0], "rise": [0.3333333, 0, 0], "letters": { "-": { "longest": 3 }, "|": { "longest": 3 } }, "marks": ["---|||", "---|||", "---|||", "|||---", "|||---", "|||---"] } } },
         "parquet_herringbone": { "synonyms": ["herringbone of any length"], "tiling": { "outlines": [{ "corners": [{}, { "place": [1, 0, 0, 1] }] }, { "corners": [{ "place": [1, 0, 0, 0] }, { "place": [1, 1, 1, 0] }] }], "along": [0, -1, 0, 1], "up": [1, 1, 1, -1] } },
         "versailles": {
@@ -999,11 +829,6 @@
                     { "corners": [{ "place": [0.2071068, 0, 0, 0] }, { "place": [0.25, 0, 0, -0.1035534] }, { "place": [0.5, 0, 0, 0] }, { "place": [0.25, 0, 0, 0.1035534] }], "kind": "petal" },
                     { "corners": [{ "place": [0.1464466, 0, 0, 0.1464466] }, { "place": [0.25, 0, 0, 0.1035534] }, { "place": [0.3535534, 0, 0, 0.3535534] }, { "place": [0.1035534, 0, 0, 0.25] }], "kind": "petal" },
                     { "corners": [{ "place": [0, 0, 0, 0.2071068] }, { "place": [0.1035534, 0, 0, 0.25] }, { "place": [0, 0, 0, 0.5] }, { "place": [-0.1035534, 0, 0, 0.25] }], "kind": "petal" },
-                    { "corners": [{ "place": [-0.1464466, 0, 0, 0.1464466] }, { "place": [-0.1035534, 0, 0, 0.25] }, { "place": [-0.3535534, 0, 0, 0.3535534] }, { "place": [-0.25, 0, 0, 0.1035534] }], "kind": "petal" },
-                    { "corners": [{ "place": [-0.2071068, 0, 0, 0] }, { "place": [-0.25, 0, 0, 0.1035534] }, { "place": [-0.5, 0, 0, 0] }, { "place": [-0.25, 0, 0, -0.1035534] }], "kind": "petal" },
-                    { "corners": [{ "place": [-0.1464466, 0, 0, -0.1464466] }, { "place": [-0.25, 0, 0, -0.1035534] }, { "place": [-0.3535534, 0, 0, -0.3535534] }, { "place": [-0.1035534, 0, 0, -0.25] }], "kind": "petal" },
-                    { "corners": [{ "place": [0, 0, 0, -0.2071068] }, { "place": [-0.1035534, 0, 0, -0.25] }, { "place": [0, 0, 0, -0.5] }, { "place": [0.1035534, 0, 0, -0.25] }], "kind": "petal" },
-                    { "corners": [{ "place": [0.1464466, 0, 0, -0.1464466] }, { "place": [0.1035534, 0, 0, -0.25] }, { "place": [0.3535534, 0, 0, -0.3535534] }, { "place": [0.25, 0, 0, -0.1035534] }], "kind": "petal" },
                     {
                         "corners": [
                             { "place": [0.6464466, 0, 0, 0.6464466] },
@@ -1018,12 +843,11 @@
                         "kind": "star"
                     },
                     { "corners": [{ "place": [0.5, 0, 0, 0] }, { "place": [0.75, 0, 0, 0.1035534] }, { "place": [0.6464466, 0, 0, 0.3535534] }, { "place": [0.5, 0, 0, 0.4142136] }, { "place": [0.3535534, 0, 0, 0.3535534] }, { "place": [0.25, 0, 0, 0.1035534] }], "kind": "hexagon" },
-                    { "corners": [{ "place": [0.25, 0, 0, -0.1035534] }, { "place": [0.3535534, 0, 0, -0.3535534] }, { "place": [0.5, 0, 0, -0.4142136] }, { "place": [0.6464466, 0, 0, -0.3535534] }, { "place": [0.75, 0, 0, -0.1035534] }, { "place": [0.5, 0, 0, 0] }], "kind": "hexagon" },
-                    { "corners": [{ "place": [0, 0, 0, 0.5] }, { "place": [-0.1035534, 0, 0, 0.75] }, { "place": [-0.3535534, 0, 0, 0.6464466] }, { "place": [-0.4142136, 0, 0, 0.5] }, { "place": [-0.3535534, 0, 0, 0.3535534] }, { "place": [-0.1035534, 0, 0, 0.25] }], "kind": "upright_hexagon" },
-                    { "corners": [{ "place": [0.1035534, 0, 0, 0.25] }, { "place": [0.3535534, 0, 0, 0.3535534] }, { "place": [0.4142136, 0, 0, 0.5] }, { "place": [0.3535534, 0, 0, 0.6464466] }, { "place": [0.1035534, 0, 0, 0.75] }, { "place": [0, 0, 0, 0.5] }], "kind": "upright_hexagon" }
+                    { "corners": [{ "place": [0, 0, 0, 0.5] }, { "place": [-0.1035534, 0, 0, 0.75] }, { "place": [-0.3535534, 0, 0, 0.6464466] }, { "place": [-0.4142136, 0, 0, 0.5] }, { "place": [-0.3535534, 0, 0, 0.3535534] }, { "place": [-0.1035534, 0, 0, 0.25] }], "kind": "upright_hexagon" }
                 ],
                 "along": [1, 0, 0, 0],
-                "up": [0, 0, 0, 1]
+                "up": [0, 0, 0, 1],
+                "symmetry": { "turns": 2, "mirrored": 1 }
             }
         },
         "octagon": {
@@ -1056,10 +880,8 @@
                 "outlines": [
                     {
                         "corners": [
-                            { "place": [0, 0, 0.5, 0], "bulge": 0.4142136 },
-                            { "place": [0.5, 0, 0, 0], "bulge": 0.4142136 },
-                            { "place": [1, 0, 0.5, 0], "bulge": 0.4142136 },
-                            { "place": [0.5, 0, 1, 0], "bulge": 0.4142136 }
+                            { "place": [-0.5, 0, 0, 0], "bulge": 1 },
+                            { "place": [0.5, 0, 0, 0], "bulge": 1 }
                         ]
                     }
                 ],
@@ -1073,43 +895,22 @@
                 "outlines": [
                     {
                         "corners": [
-                            { "place": [0, 0, 0.5, 0], "bulge": 0.4142136 },
-                            { "place": [0.5, 0, 0, 0], "bulge": 0.4142136 },
-                            { "place": [1, 0, 0.5, 0], "bulge": 0.4142136 },
-                            { "place": [0.5, 0, 1, 0], "bulge": 0.4142136 }
+                            { "place": [-0.5, 0, 0, 0], "bulge": 1 },
+                            { "place": [0.5, 0, 0, 0], "bulge": 1 }
                         ],
                         "kind": "dot"
                     },
                     {
                         "corners": [
-                            { "place": [1, 0, 0.5, 0], "bulge": 0.4142136 },
-                            { "place": [1.5, 0, 0, 0], "bulge": 0.4142136 },
-                            { "place": [2, 0, 0.5, 0], "bulge": 0.4142136 },
-                            { "place": [1.5, 0, 1, 0], "bulge": 0.4142136 }
-                        ],
-                        "kind": "plain"
-                    },
-                    {
-                        "corners": [
-                            { "place": [0.5, 0, 1.3660254, 0], "bulge": 0.4142136 },
-                            { "place": [1, 0, 0.8660254, 0], "bulge": 0.4142136 },
-                            { "place": [1.5, 0, 1.3660254, 0], "bulge": 0.4142136 },
-                            { "place": [1, 0, 1.8660254, 0], "bulge": 0.4142136 }
-                        ],
-                        "kind": "plain"
-                    },
-                    {
-                        "corners": [
-                            { "place": [1.5, 0, 1.3660254, 0], "bulge": 0.4142136 },
-                            { "place": [2, 0, 0.8660254, 0], "bulge": 0.4142136 },
-                            { "place": [2.5, 0, 1.3660254, 0], "bulge": 0.4142136 },
-                            { "place": [2, 0, 1.8660254, 0], "bulge": 0.4142136 }
+                            { "place": [0.5, 0, 0, 0], "bulge": 1 },
+                            { "place": [1.5, 0, 0, 0], "bulge": 1 }
                         ],
                         "kind": "plain"
                     }
                 ],
                 "along": [2, 0, 0, 0],
-                "up": [1, 0, 1.7320508, 0]
+                "up": [1, 0, 1.7320508, 0],
+                "symmetry": { "turns": 6 }
             }
         },
         "roundel": {
@@ -1118,10 +919,8 @@
                 "outlines": [
                     {
                         "corners": [
-                            { "place": [-0.2909, 0, 0, 0], "bulge": 0.4142136 },
-                            { "place": [0, 0, -0.2909, 0], "bulge": 0.4142136 },
-                            { "place": [0.2909, 0, 0, 0], "bulge": 0.4142136 },
-                            { "place": [0, 0, 0.2909, 0], "bulge": 0.4142136 }
+                            { "place": [-0.2909, 0, 0, 0], "bulge": 1 },
+                            { "place": [0.2909, 0, 0, 0], "bulge": 1 }
                         ],
                         "kind": "plain"
                     },
@@ -1162,6 +961,67 @@
                 "along": [1, 0, 0, 0],
                 "up": [0.5, 0, 0, 0.5]
             }
+        },
+        "checker": {
+            "synonyms": ["checkerboard"],
+            "joints": ["perpend", "bed"],
+            "kinds": ["plain", { "name": "dark" }],
+            "drawings": [
+                {
+                    "base": "squares",
+                    "name": "squares",
+                    "columns": 2,
+                    "across": [1, 0, 0],
+                    "letters": [
+                        { "name": ".", "kind": "plain" },
+                        { "name": "+", "kind": "dark" }
+                    ],
+                    "marks": [".+", "+."]
+                }
+            ],
+            "divisions": [{ "drawing": "squares" }]
+        },
+        "graduated": {
+            "synonyms": ["diminishing courses"],
+            "joints": ["perpend", "bed"],
+            "kinds": ["stretcher"],
+            "divisions": [
+                {
+                    "base": "courses",
+                    "units": [
+                        { "span": [0, 1.275, 0], "inside": "slates" },
+                        { "span": [0, 1.2196, 0], "inside": "slates" },
+                        { "span": [0, 1.1643, 0], "inside": "slates" },
+                        { "span": [0, 1.1089, 0], "inside": "slates" },
+                        { "span": [0, 1.0536, 0], "inside": "slates" },
+                        { "span": [0, 0.9982, 0], "inside": "slates" },
+                        { "span": [0, 0.9429, 0], "inside": "slates" },
+                        { "span": [0, 0.8875, 0], "inside": "slates" },
+                        { "span": [0, 0.8321, 0], "inside": "slates" },
+                        { "span": [0, 0.8018, 0], "inside": "slates" },
+                        { "span": [0, 0.7714, 0], "inside": "slates" },
+                        { "span": [0, 0.7411, 0], "inside": "slates" },
+                        { "span": [0, 0.7107, 0], "inside": "slates" },
+                        { "span": [0, 0.6804, 0], "inside": "slates" },
+                        { "span": [0, 0.65, 0], "inside": "slates" }
+                    ]
+                },
+                {
+                    "name": "slates",
+                    "axis": "along",
+                    "cut": "last",
+                    "joint": "perpend",
+                    "stray": [1, 0, 0],
+                    "shuffled": 1,
+                    "units": [
+                        { "span": [0.4, 0, 0], "kind": "stretcher" },
+                        { "span": [0.7, 0, 0], "kind": "stretcher" },
+                        { "span": [1, 0, 0], "kind": "stretcher" },
+                        { "span": [1.3, 0, 0], "kind": "stretcher" },
+                        { "span": [1.75, 0, 0], "kind": "stretcher" }
+                    ]
+                }
+            ]
         }
     }
 }

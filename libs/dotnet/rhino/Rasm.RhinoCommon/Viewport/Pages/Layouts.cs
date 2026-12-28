@@ -171,16 +171,17 @@ public static class Layouts {
 
     // --- [MARKS]
 
-    [Description("What the details of a page show cut and hatched, by the materials of the sheet's practice, with a sample of each at the scale of its detail. A legend takes it")]
+    [Description("What the details of a page show of the materials of the practice, with samples at their scales, for a legend. A cut counts by its section style, hatched or not")]
     public static IO<Seq<(string Name, DrawingMarks Sample)>> Key(RhinoDoc doc, RhinoPageView page, Sheet sheet)
         => (from details in Details.Read(new DetailSource.Page(page))
             let scales = details.Choose(static detail => detail.State.Scale).Strict()
-            from shown in details.MapM(detail => Details.Hatches(doc, detail.Id).Map(hatches => detail.State.Scale.ToSeq().Bind(scale => sheet.Convention.Materials
-                .Filter(material => hatches.Exists(hatch => scales.Exists(at => HatchPatterns.Table.Names.Equals(hatch.Pattern.Name, HatchPatterns.Name(material, at)))))
+            from shown in details.MapM(detail => Details.Seen(doc, detail.Id).Map(seen => detail.State.Scale.ToSeq().Bind(scale => sheet.Convention.Materials
+                .Filter(material => seen.SectionStyles.Exists(name => SectionStyles.Table.Names.Equals(name, material.Name))
+                    || seen.Hatches.Exists(hatch => scales.Exists(at => HatchPatterns.Table.Names.Equals(hatch.Pattern.Name, HatchPatterns.Name(material, at)))))
                 .Map(material => material.Key(sheet.At(scale)))).Strict()))
             select shown.Flatten()).Bracket().OnMainThread;
 
-    [Description("Marks as objects of Rhino in one block, on a page, or in the model where none is named. State marks for the model at their size there. Pens and hatches keep their size on paper in both")]
+    [Description("Marks as objects of Rhino in one block, on a page or, without one, in the model at the size you state them. Pens and hatches keep their size on paper in both")]
     public static IO<Unit> Draw(RhinoDoc doc, DrawingMarks marks, MarkStyle style, Option<RhinoPageView> page = default)
         => Commits.Write(doc,
             from layer in style.Layer.Find(doc.Layers)
@@ -216,7 +217,8 @@ public static class Layouts {
             select unit);
 
     private static XxHash128 Hashed(XxHash128 stream, DrawingMarks marks)
-        => stream.Rows(marks.Strokes, static (held, stroke) => Outlined(held.Text(stroke.Style.Type.Key).Integer(stroke.Style.Rounded ? 1 : 0).Number(Millimeters(stroke.Style.Width.Width)).Number(Ink(stroke.Style)), stroke.Points))
+        => stream.Rows(marks.Strokes, static (held, stroke) => Outlined(
+                held.Text(stroke.Style.Type.Key).Integer(stroke.Style.Rounded ? 1 : 0).Number(Millimeters(stroke.Style.Width.Width)).Number(Ink(stroke.Style)), stroke.Points))
             .Rows(marks.Labels, static (held, label) => Outlined(held.Text(label.Text).Number(Millimeters(label.Height)).Integer((int)label.Anchor), [label.At]))
             .Rows(marks.Fills, static (held, area) => Outlined(Hashed(held, area.Fill), area.Outline));
 
@@ -245,14 +247,9 @@ public static class Layouts {
 
         IO<GeometryPair> Stroked(StrokeStyle style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> points)
             => from curve in Drawn(points)
-               from linetype in style.IsContinuous
-                   ? IO.pure(BuiltInLinetype.Continuous.Index)
-                   : Linetypes.Table.Put(doc, Linetypes.Name(style), Linetypes.Standard(style).Edits).Map(static row => row.Index)
+               from stroked in Linetypes.Worn(doc, style)
                let fitted = onPage ? style.FitScale(Quantities.From(curve.GetLength(), units), closed: curve.IsClosed).Map(static factor => factor.ToDouble()) : None
-               from worn in Dressed(style.Width, Ink(style), [
-                   Step.Set(static (ObjectAttributes held) => held.LinetypeSource, ObjectLinetypeSource.LinetypeFromObject),
-                   Step.Set(static (ObjectAttributes held) => held.LinetypeIndex, linetype),
-                   Step.Set(static (ObjectAttributes held) => held.LinetypePatternScale, fitted.IfNone(1d))])
+               from worn in Dressed(Ink(style), stroked.Add(Step.Set(static (ObjectAttributes held) => held.LinetypePatternScale, fitted.IfNone(1d))))
                select new GeometryPair(curve, Some(worn));
 
         IO<Seq<GeometryPair>> Filled(HatchFill fill, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline)
@@ -263,9 +260,9 @@ public static class Layouts {
                        .Bind(row => HatchPatterns.Table.Put(doc, row.Key, row.Edits)).Map(static row => row.Index)
                from hatches in Scopes.Acquired(Calls.Many(() => Hatch.Create(boundary, pattern, 0d, 1d, tolerance)))
                from worn in fill switch {
-                   HatchFill.Lined { Pen: var pen } => Dressed(pen, 1d, []),
-                   HatchFill.Tinted { Screening: var screening } => Dressed(None, screening.DecimalFractions.ToDouble(), []),
-                   HatchFill.Spanning => Dressed(None, 1d, []),
+                   HatchFill.Lined { Pen: var pen } => pen.Traverse(width => Linetypes.Worn(doc, width)).As().Bind(held => Dressed(1d, held.IfNone([]))),
+                   HatchFill.Tinted { Screening: var screening } => Dressed(screening.DecimalFractions.ToDouble(), []),
+                   HatchFill.Spanning => Dressed(1d, []),
                }
                select hatches.Map(hatch => new GeometryPair(hatch, Some(worn)));
 
@@ -280,19 +277,16 @@ public static class Layouts {
                    }),
                    Step.Set(static (TextEntity held) => held.TextHeight, Quantities.As(height, units)),
                    Step.Set(static (TextEntity held) => held.DimensionScale, 1d)])
-               from worn in Dressed(None, 1d, [])
+               from worn in Dressed(1d, [])
                select new GeometryPair(entity, Some(worn));
 
         IO<PolylineCurve> Drawn(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> points) => use(() => new PolylineCurve(points.Map(Placed)));
 
         Point3d Placed((UnitsNet.Length X, UnitsNet.Length Y) at) => new(Quantities.As(at.X, units), Quantities.As(at.Y, units), 0d);
 
-        IO<ObjectAttributes> Dressed(Option<LineWidth> pen, double ink, Seq<Step<ObjectAttributes>> further)
+        IO<ObjectAttributes> Dressed(double ink, Seq<Step<ObjectAttributes>> further)
             => use(doc.CreateDefaultAttributes).Bind(held => EditStage.InPlace<ObjectAttributes>().Apply(held,
                 Step.Set(static (ObjectAttributes worn) => worn.LayerIndex, layer.Index).Cons(further)
-                + pen.ToSeq().Bind(static width => Seq(
-                    Step.Set(static (ObjectAttributes worn) => worn.PlotWeightSource, ObjectPlotWeightSource.PlotWeightFromObject),
-                    Step.Set(static (ObjectAttributes worn) => worn.PlotWeight, PlotWeight.Of(width).ToHost())))
                 + (ink < 1d
                     ? Seq(
                         Step.Set(static (ObjectAttributes worn) => worn.ColorSource, ObjectColorSource.ColorFromObject),

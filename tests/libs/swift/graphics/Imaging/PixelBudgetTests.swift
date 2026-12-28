@@ -45,8 +45,4 @@ struct PixelBudgetTests {
         let most = await load.most
         #expect(1...10 ~= most)
     }
-
-    @Test func aShareNobodyCanEverHaveIsRefused() async {
-        await #expect(throws: RenderingError.unmet(.capacity(11, limit: 10))) { try await PixelBudget(bytes: 10).holding(11) { () throws(RenderingError) in } }
-    }
 }

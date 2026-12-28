@@ -27,7 +27,7 @@ typedef struct SUBJECT(pattern) simulation_reaction_parameters {
     simulation_reaction_model model;
     float spacing PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance between neighboring marks of a grown pattern, or between the arms of a spiral");
     float speed PARAMETER(
-        parameter_unit_meter_per_second, 0.0F, __FLT_MAX__, "Speed at which a straight front takes bare ground. One around a small start is about a fifth slower, and one along the grain faster");
+        parameter_unit_meter_per_second, 0x1p-126F, __FLT_MAX__, "Speed at which a straight front takes bare ground. One around a small start is about a fifth slower, and one along the grain faster");
     packed_float2 rates PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Feed and kill of Gray and Scott, or the threshold a pulse has to pass and how fast the ground recovers behind it")
         LANES("feed or threshold", "kill or recovery");
     float ratio PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the slower substance over that of the faster") USUAL(0.25F, 0.5F);

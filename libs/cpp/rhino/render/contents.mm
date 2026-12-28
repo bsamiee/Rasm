@@ -10,7 +10,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string_view>
+#include <string>
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
@@ -132,18 +132,18 @@ extern "C" rhino_status rhino_content_data_register(rhino_content_data_key key) 
 
 extern "C" rhino_status rhino_content_data_read(const CRhRdkContent* content, rhino_content_data_key key, rhino_rows bytes) noexcept {
     return values::boundary(
-        [&key](const CRhRdkContent& target, const rhino_rows& receiver) {
-            return with_data(target, key, [&receiver](const Data_key&, auto prior) {
-                return present(prior, values::Rhino_error::missing).transform([&receiver](const CRhRdkContent::ICustomUserData& data) {
+        bytes,
+        [&key](const CRhRdkContent& target) {
+            return with_data(target, key, [](const Data_key&, auto prior) static {
+                return present(prior, values::Rhino_error::missing).transform([](const CRhRdkContent::ICustomUserData& data) static {
                     CRhRdkVariant held;
                     data.Write(held);
                     const ON_String text{held.AsString()};
-                    values::deliver(receiver, std::string_view{text.Array(), text.UnsignedLength()});
+                    return std::string{text.Array(), text.UnsignedLength()};
                 });
             });
         },
-        borrowed(content),
-        values::receiver_of(bytes));
+        borrowed(content));
 }
 
 extern "C" rhino_status rhino_content_data_write(const CRhRdkContent* content, rhino_content_data_key key, const uint8_t* _Nullable data, size_t count) noexcept {
@@ -201,7 +201,7 @@ extern "C" rhino_status rhino_content_serializer_read(rhino_text extension, bool
 
 namespace {
 
-auto with_selector(std::uint32_t document, rhino_content_kind kind, auto operate) -> std::expected<void, values::Rhino_error> {
+auto with_selector(std::uint32_t document, rhino_content_kind kind, auto operate) {
     return values::require_main_thread().and_then([&] {
         return build_from(
             [&](const CRhinoDoc& doc, CRhRdkContent::Kinds selected) {
@@ -217,14 +217,11 @@ auto with_selector(std::uint32_t document, rhino_content_kind kind, auto operate
 }
 
 extern "C" rhino_status rhino_content_selection_read(uint32_t document, rhino_content_kind kind, rhino_rows ids) noexcept {
-    return values::boundary(
-        [=](const rhino_rows& receiver) {
-            return with_selector(document, kind, [&](const CRhRdkSdkContentSelector& selector) {
-                return filled(CRhRdkInstanceIdArray{}, values::Rhino_error::declined, std::bind_front(&CRhRdkSdkContentSelector::GetSelection, std::cref(selector)))
-                    .transform([&receiver](const CRhRdkInstanceIdArray& selected) { values::deliver(receiver, selected); });
-            });
-        },
-        values::receiver_of(ids));
+    return values::boundary(ids, [=] {
+        return with_selector(document, kind, [](const CRhRdkSdkContentSelector& selector) static {
+            return filled(CRhRdkInstanceIdArray{}, values::Rhino_error::declined, std::bind_front(&CRhRdkSdkContentSelector::GetSelection, std::cref(selector)));
+        });
+    });
 }
 
 extern "C" rhino_status rhino_content_selection_set(uint32_t document, rhino_content_kind kind, const rhino_uuid* _Nullable ids, size_t count) noexcept {

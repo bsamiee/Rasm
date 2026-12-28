@@ -173,7 +173,9 @@ inline auto material_identity::operator()(const Field_site, const Read read) con
     const auto drawn = [&] {
         const uint owner = mixed_word(mixed_word(held.object.object) + held.object.instance);
         const float4 draw = unit_draws(own, seed, uint(source), owner);
-        const float rank = correlated_draw(draw.x, float3(held.unit.center).xy, float2(reach), coherence, float2(held.unit.period), branch(seed, 1U));
+        constexpr float2 upward(0.6F, 0.8F);
+        const float3 center(held.unit.center);
+        const float rank = correlated_draw(draw.x, center.xy + center.z * upward, float2(reach), coherence, float2(held.unit.period), branch(seed, 1U));
         return float4(rank, normal_quantile(rank), draw.y, draw.z);
     };
     return Field_sample(named != 0U ? float4(float(own == named), 0.0F, 0.0F, 0.0F) : drawn());

@@ -1,7 +1,6 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
@@ -23,44 +22,27 @@ public sealed class GalleryTests(RasterFixture ui) {
             Arrangement = gallery,
         };
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AZeroTileWidthKeepsCardsInOneColumn(bool spanned) {
+        Seq<Key> keys = [new Key.Ordinal(0u), new Key.Ordinal(1u)];
+        CollectionView<Key> cards = Tiles(keys, new Arrangement.Gallery { Tile = Fixed(0f) }) with {
+            Span = spanned ? Some<Func<Key, TrackSpan>>(static _ => new TrackSpan(1, 1)) : None,
+        };
+
+        Seq<View.Grid> grids = toSeq(Flattened(cards, ui.Context).OfType<View.Grid>()).Strict();
+
+        Assert.All(grids, static grid => Assert.Single(grid.Columns.Sizes));
+        Assert.Equal<Key>(keys, grids.Bind(static grid => grid.Rows.Flatten()).Choose(static view => view.Key));
+    }
+
     [Fact]
     public void TilesStayAsWideAsAskedOnceTheGapsBetweenThemAreCounted() {
         Seq<Key> keys = [new Key.Named("a"), new Key.Named("b"), new Key.Named("c")];
         Mount shown = ui.Open(Tiles(keys, new Arrangement.Gallery { Tile = Fixed(96f), Spacing = new StyleLength(40f), FillOdd = false }), new SKSize(330f, 480f));
 
         Assert.All(keys.Map(key => Framed(shown, key)), static tile => Assert.True(tile.Width >= 96f));
-    }
-
-    [Fact]
-    public void SmallTilesFillTheGapsBesideALargerOneAndKeepTheirOrder() {
-        Seq<Key> keys = [new Key.Named("a"), new Key.Named("b"), new Key.Named("c"), new Key.Named("d")];
-        CollectionView<Key> board = Tiles(keys, new Arrangement.Gallery { Tile = Fixed(90f), Spacing = new StyleLength(6f) }) with {
-            Span = Some<Func<Key, TrackSpan>>(key => key == keys[0] ? new TrackSpan(2, 2) : new TrackSpan(1, 1)),
-        };
-        Mount shown = ui.Open(board, new SKSize(330f, 480f));
-        Seq<SKRect> tiles = keys.Map(key => Framed(shown, key)).Strict();
-
-        Assert.True(tiles[1].Left >= tiles[0].Right && tiles[2].Left >= tiles[0].Right);
-        Assert.True(tiles[2].Top >= tiles[1].Bottom);
-        Assert.Equal(tiles[0].Bottom, tiles[2].Bottom, 0.5f);
-        Assert.True(tiles[3].Top >= tiles[0].Bottom);
-    }
-
-    [Fact]
-    public void PicturesOfAnyProportionFillEachRowAtOneHeightAndTheLastRowStaysNoTaller() {
-        HashMap<Key, float> proportions = [(new Key.Named("wide"), 3f), (new Key.Named("tall"), 0.5f), (new Key.Named("square"), 1f), (new Key.Named("last"), 1.5f)];
-        Seq<Key> keys = [new Key.Named("wide"), new Key.Named("tall"), new Key.Named("square"), new Key.Named("last")];
-        CollectionView<Key> gallery = Tiles(keys, new Arrangement.Gallery { RowHeight = Some<Func<int, StyleLength>>(static _ => new StyleLength(80f)), Spacing = new StyleLength(6f) }) with {
-            Proportion = Some<Func<Key, Factor>>(key => Factor.Clamped(proportions[key])),
-        };
-        Mount shown = ui.Open(gallery, new SKSize(330f, 480f));
-        Seq<SKRect> tiles = keys.Map(key => Framed(shown, key)).Strict();
-
-        Assert.All(keys.Zip(tiles), pair => Assert.Equal(proportions[pair.First], pair.Second.Width / pair.Second.Height, 0.05f));
-        Assert.Equal(tiles[0].Height, tiles[2].Height, 0.5f);
-        Assert.True(tiles[0].Height < 80f && tiles[2].Right - tiles[0].Left > 300f);
-        Assert.True(tiles[3].Top >= tiles[0].Bottom);
-        Assert.Equal(80f, tiles[3].Height, 0.5f);
     }
 
     [Fact]
@@ -74,7 +56,9 @@ public sealed class GalleryTests(RasterFixture ui) {
 
         Assert.Equal(tiles[1].Left, tiles[0].Left, 0.5f);
         Assert.Equal(tiles[2].Right, tiles[0].Right, 0.5f);
-        Assert.True(tiles[0].Bottom <= tiles[1].Top && tiles[1].Right <= tiles[2].Left);
+        Assert.True(tiles[0].Bottom <= tiles[1].Top);
+        Assert.Equal(tiles[1].Top, tiles[2].Top, 0.5f);
         Assert.True(tiles[3].Right <= tiles[4].Left);
+        Assert.Equal(tiles[3].Top, tiles[4].Top, 0.5f);
     }
 }

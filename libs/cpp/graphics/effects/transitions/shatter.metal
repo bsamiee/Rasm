@@ -60,8 +60,19 @@ struct Shard_outline {
     }
 };
 
-struct Pane_norm : Euclidean_norm {
+struct Pane_norm {
     static constexpr auto window(const int) -> int { return 32; }
+
+    static constexpr auto quadratic() -> bool { return Euclidean_norm::quadratic(); }
+
+    static constexpr auto ball() -> float { return Euclidean_norm::ball(); }
+
+    auto limits(const int rank) const -> float2 { return Euclidean_norm{}.limits(rank); }
+
+    template <typename Number, size_t L>
+    auto operator()(const metal::array<Number, L> at, const Number spin) const -> Number {
+        return Euclidean_norm{}(at, spin);
+    }
 };
 
 struct Shard_site {

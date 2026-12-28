@@ -66,20 +66,12 @@ public sealed class Layers : CurrentTable<Layer> {
 
     protected override Seq<Step<Layer>> At(Guid parent, string name) => base.At(parent, name).Add(Step.Set(static (Layer row) => row.ParentLayerId, parent));
 
-    public override IO<Option<Layer>> TryFind(RhinoDoc doc, ComponentRef<Layer> address)
+    protected override IO<Option<Layer>> Located(RhinoDoc doc, ComponentRef<Layer> address, bool deleted)
         => address switch {
-            string path => IO.lift(() => TryFound(doc, path)).OnMainThread,
-            Guid or int => base.TryFind(doc, address),
+            string path when deleted => IO.lift(() => Conversions.Rows(doc.Layers).Find(layer => layer.IsDeleted && Names.Equals(layer.FullPath, path))).OnMainThread,
+            string path => IO.lift(() => Conversions.Present(doc.Layers.FindByFullPath(path, RhinoMath.UnsetIntIndex)).Bind(index => Optional(doc.Layers.FindIndex(index)))).OnMainThread,
+            Guid or int => base.Located(doc, address, deleted),
         };
-
-    public override IO<Layer> Find(RhinoDoc doc, ComponentRef<Layer> address)
-        => address switch {
-            string path => IO.lift(() => TryFound(doc, path).ToFin(Fault.Of(RhinoReason.Missing, path))).OnMainThread,
-            Guid or int => base.Find(doc, address),
-        };
-
-    private static Option<Layer> TryFound(RhinoDoc doc, string path)
-        => Conversions.Present(doc.Layers.FindByFullPath(path, RhinoMath.UnsetIntIndex)).Bind(index => Optional(doc.Layers.FindIndex(index)));
 
     private static Seq<Layer> Lineage(Layer layer) => toSeq(LanguageExt.List.unfold(layer, static held => Optional(held.ParentLayer(rootLevelParent: false)))).Strict();
 
@@ -102,13 +94,6 @@ public sealed class Layers : CurrentTable<Layer> {
                     made => IO.lift(() => Calls.Each(made.Rev(), (index, at) => Fault.Unless(
                         doc.Layers[index].IsDeleted || doc.Layers.Purge(index, quiet: true), RhinoReason.Declined, index, at))).Map(unit))
                 select created.Map(index => doc.Layers[index].Id).Strict());
-
-    protected override IO<Layer> Deleted(RhinoDoc doc, ComponentRef<Layer> address)
-        => address switch {
-            string path => IO.lift(() => Conversions.Rows(doc.Layers)
-                .Find(layer => layer.IsDeleted && Names.Equals(layer.FullPath, path)).ToFin(Fault.Of(RhinoReason.Missing, path))),
-            Guid or int => base.Deleted(doc, address),
-        };
 
     public static IO<Unit> Select(RhinoDoc doc, Seq<ComponentRef<Layer>> addresses, bool deselect = true)
         => addresses.MapM(address => Table.Find(doc, address))

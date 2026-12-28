@@ -50,7 +50,7 @@ typedef struct viewport_texture {
 typedef struct SUBJECT(form) viewport_board {
     shading_camera_view camera;
     viewport_plane plane MEANING("Lower left corner of the board and the ways along its edges");
-    packed_float2 size MEANING("Meters across the board and up it");
+    packed_float2 size PARAMETER(parameter_unit_meter, 0x1p-126F, 0x1.FFFFFEp127F, "Width of the board and height of it") LANES("width", "height");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its cover the picture keeps");
     float hidden PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that it keeps behind a surface");
     float back PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that it keeps seen from behind, where it shows its mirror image");

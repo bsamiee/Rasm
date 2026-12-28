@@ -23,11 +23,37 @@ public sealed class AffineMapTests {
             Expect.Close(new Vector3D<double>(x, y, z), local, 1e-9, static (a, b) => (a - b).Length());
         });
 
+    [Theory]
+    [InlineData(0d, 0d)]
+    [InlineData(1e-300, 1e100)]
+    public void ACollapsedAxisOrOverflowingInverseCannotDefineAPlacement(double scale, double offset)
+        => Expect.FailedReason(AffineMap.Validated(new(scale, 0, 0), new(0, 1, 0), new(0, 0, 1), new(offset, 0, 0)), GeometryReason.Singular);
+
     [Fact]
-    public void ACollapsedAxisCannotDefineAPlacement()
-        => Expect.FailedReason(AffineMap.Validated(new(0, 0, 0), new(0, 1, 0), new(0, 0, 1), default), GeometryReason.Singular);
+    public void OverflowDuringCompositionIsReportedBeforeAPlacementCanBeUsed() {
+        AffineMap magnify = AffineMap.Validated(new(1e200, 0, 0), new(0, 1, 0), new(0, 0, 1), default).ThrowIfFail();
+
+        Expect.FailedReason(magnify.Then(magnify), GeometryReason.OutOfRange);
+    }
 
     // --- [DISTANCES]
+
+    [Theory]
+    [InlineData(1e-120)]
+    [InlineData(1e120)]
+    public void ReflectionsPreserveUnsignedScaleEvenWhenTheVolumeCannotBeRepresented(double scale) {
+        AffineMap map = AffineMap.Validated(new(scale, 0, 0), new(0, -scale, 0), new(0, 0, scale), default).ThrowIfFail();
+
+        Assert.Equal(1d, map.PrincipalStretches().ToFin().ThrowIfFail().Mean / scale, 1e-12);
+    }
+
+    [Fact]
+    public void AFiniteMeanStretchCannotHideAnUnrepresentablePrincipalStretch() {
+        const double Axis = 0.75d * double.MaxValue;
+        AffineMap map = AffineMap.Validated(new(Axis, Axis / 2d, 0d), new(Axis / 2d, Axis, 0d), new(0d, 0d, Axis), default).ThrowIfFail();
+
+        Assert.True(map.PrincipalStretches().IsNone);
+    }
 
     [Fact]
     public void EqualAxisLengthsCannotHideShearFromADistanceField() {

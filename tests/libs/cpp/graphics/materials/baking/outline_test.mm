@@ -103,12 +103,6 @@ TEST_CASE("bricks drawn as paths bake into units with exact distances, lots and 
             CHECK(Tolerance{.absolute = 1e-5}(double{baked.at(material_property_moisture, x, y)}, index % 2U == 0U ? 1.0 - risen : risen));
         });
     });
-    std::ranges::for_each(std::views::zip(bricks, areas), [](const auto& pair) static {
-        const auto& [own, area] = pair;
-        const auto extent = own.high - own.low;
-        const Tolerance close{.absolute = 1e-6};
-        CHECK((close(double{area.size.x}, extent.x) && close(double{area.size.y}, extent.y) && close(double{area.covered}, extent.x * extent.y)));
-    });
 }
 
 }

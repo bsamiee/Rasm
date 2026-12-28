@@ -122,8 +122,9 @@ struct Face_bearings {
         const auto drawn = [&] {
             const float3 ahead = safe_normalize(float3(0.0F, 0.0F, 1.0F) - up * up.z);
             const float2 turned = bearing(place.bearing);
-            const float3 north = ahead * turned.x + metal::cross(ahead, up) * turned.y;
-            return Face_bearings{north, up, metal::cross(up, north)};
+            const float rightward = held.surroundings.rightward;
+            const float3 north = ahead * turned.x + metal::cross(ahead, up) * (rightward * turned.y);
+            return Face_bearings{north, up, metal::cross(up, north) * rightward};
         };
         const auto stood = [&] {
             const metal::float3x3 axes = surface_axes(held.site);

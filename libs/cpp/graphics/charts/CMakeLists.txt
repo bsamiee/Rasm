@@ -1,5 +1,4 @@
 project(rasm-charts VERSION 0.1.0 DESCRIPTION "Draw columns of data in a frame on a page or a plane of a model, as colored pictures, bins, marks, bars, series and flow")
-include("${CMAKE_CURRENT_LIST_DIR}/../shading/listing/listing.cmake")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

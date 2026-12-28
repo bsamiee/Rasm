@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.IO.Hashing;
 using System.Reflection;
 using BitFaster.Caching;
@@ -63,7 +64,7 @@ internal sealed record ComputeProgram(IMTLComputePipelineState State, string Nam
     public void Dispose() => State.Dispose();
 }
 
-internal readonly record struct PresentKey(PassAttachments Pass, string Vertex, string Fragment, Option<metal_pixel_alpha> Alpha, bool Blends, bool Metal4) {
+internal readonly record struct PresentKey(PassAttachments Pass, string Vertex, string Fragment, Option<metal_pixel_alpha> Alpha, bool Blends) {
     internal Seq<(int Index, uint Value)> Constants => Alpha.ToSeq().Map(static alpha => (InternalMetalTypes.present_constant_alpha, (uint)alpha)).Strict();
 
     internal (MTLBlendFactor Source, MTLBlendFactor Destination) Factors
@@ -88,8 +89,8 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
 
     // --- [PIPELINES]
 
-    internal IO<Lifetime<ComputeProgram>> Kernel(KernelRecord record)
-        => IO.lift(() => Cached(_kernels, (record.Library, Entry: record.Function, record.Constants, record.Steps), key => Compiled(key.Library, key.Entry, key.Constants, key.Steps, (_, archive, function, linked) => {
+    internal IO<Lifetime<ComputeProgram>> Kernel(KernelRecord record, bool compiles = true)
+        => IO.lift(() => Held(_kernels, (record.Library, Entry: record.Function, record.Constants, record.Steps), record.Name, compiles, key => Compiled(key.Library, key.Entry, key.Constants, key.Steps, (_, archive, function, linked) => {
             using MTL4PipelineOptions reflected = new() { ShaderReflection = MTL4ShaderReflection.BindingInfo };
             using MTL4ComputePipelineDescriptor descriptor = new() { Label = key.Entry, Options = reflected, ComputeFunctionDescriptor = function };
             linked.Iter(steps => descriptor.StaticLinkingDescriptor = steps);
@@ -98,8 +99,8 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
                 compiler => (ComputeProgram.Of(compiler.CreateComputePipelineState(descriptor, compilerTaskOptions: null, out NSError? error), key.Entry), error), key);
         })));
 
-    internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelRecord record, MTLPixelFormat target)
-        => IO.lift(() => Cached(_draws, (record.Library, Entry: record.Function, record.Constants, record.Steps, Target: target),
+    internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelRecord record, MTLPixelFormat target, bool compiles = true)
+        => IO.lift(() => Held(_draws, (record.Library, Entry: record.Function, record.Constants, record.Steps, Target: target), record.Name, compiles,
             key => Compiled(key.Library, key.Entry, key.Constants, key.Steps, (library, archive, function, linked) => {
                 return Described(library, KernelRecord.Kernel(ShaderFunction.ImagingPresentVertex).Entry).Bind(Linked);
 
@@ -120,7 +121,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         });
 
     internal Fin<Lifetime<IMTLRenderPipelineState>> Presenting(PresentKey present)
-        => Cached(_presents, present, key => key.Metal4 ? PresentedByMetal4(key) : PresentedByMetal3(key));
+        => Cached(_presents, present, key => key.Pass.Metal4 ? PresentedByMetal4(key) : PresentedByMetal3(key));
 
     private Fin<IMTLRenderPipelineState> PresentedByMetal4(PresentKey key)
         => Compiled(typeof(PipelineCache).Assembly, key.Fragment, key.Constants, [], (library, archive, fragment, _) => Described(library, key.Vertex).Bind(vertex => {
@@ -155,6 +156,10 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             return Refused(device.CreateRenderPipelineState(descriptor, out NSError error), error, key);
         }));
     }
+
+    [Description("A pipeline made before, or compiled now where its caller can wait for that")]
+    private static Fin<Lifetime<T>> Held<TKey, T>(IScopedCache<TKey, T> cache, TKey key, string name, bool compiles, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable
+        => compiles ? Cached(cache, key, create) : cache.ScopedTryGet(key, out Lifetime<T>? held) ? held : Fault.Of(MetalReason.Unsupported, name);
 
     internal static Fin<Lifetime<T>> Cached<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable
         => cache.ScopedTryGet(key, out Lifetime<T>? held)

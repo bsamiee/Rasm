@@ -5,6 +5,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Sessions;
@@ -51,6 +52,8 @@ public sealed record SessionLayout(Key Tool) {
     public HashSet<Key> Pinned { get; init; }
     public HashSet<Key> Linked { get; init; }
     public HashMap<Key, string> Queries { get; init; }
+    [Description("What a person selected in a text that is only read, with the length the text had")]
+    public HashMap<Key, (int Anchor, int Focus, CaretAffinity Affinity, int Length)> Selected { get; init; }
     public Key Query => new Key.Named(nameof(Queries)).Under(Tool);
 }
 
@@ -79,6 +82,13 @@ public static class SessionLayouts {
 
         public Bound<string> Query(Key key)
             => layout.Setting(key, nameof(SessionLayout.Queries), held => held.Queries.Find(key), (held, text) => held with { Queries = held.Queries.AddOrUpdate(key, text) });
+
+        [Description("Holds nothing once the text is no longer as long as it was")]
+        public Bound<TextSelection> Selected(Key key, string text)
+            => layout.Setting(key, nameof(SessionLayout.Selected),
+                held => held.Selected.Find(key).Filter(kept => kept.Length == text.Length)
+                    .Map(kept => new TextSelection(text, kept.Anchor, kept.Focus) { Affinity = kept.Affinity }),
+                (held, selection) => held with { Selected = held.Selected.AddOrUpdate(key, (selection.Anchor, selection.Focus, selection.Affinity, selection.Length)) });
 
         public Bound<HashMap<Key, float>> Sized(Key key)
             => layout.Setting(key, nameof(SessionLayout.Sized), static held => Some(held.Sized), static (held, sized) => held with { Sized = sized });

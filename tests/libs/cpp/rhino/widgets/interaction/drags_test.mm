@@ -76,18 +76,24 @@ TEST_CASE("Components solved from a drag place their part where the drag took it
     }
 }
 
-TEST_CASE("A magnet follows each change to the marks, limit, rows and view its nearest value rests on", "[rhino][input][magnet]") {
+TEST_CASE("A magnet snaps to the nearest offered value and recomputes its anchors when any input they read changes", "[rhino][input][magnet]") {
     ON::Begin();
     const auto rows = std::make_shared<Rows>();
     rows->styles.emplace_back().pickbox_radius = 2.0;
     rows->parts.emplace_back().motions.count = 1U;
     rows->components.resize(2U);
-    rows->detents = {{.at = 20.0}};
-    rows->components.front().detents.count = 1U;
-    rows->motions = {{.plane = values::plane_record(ON_Plane::World_xy), .components = {.count = 2U}, .axes = 3U, .kind = rhino_motion_kind_translate}};
-    rows->rulers = {0U};
-    rows->primitives = {{.shape = rhino_ruler{.component = {.count = 1U}}}};
-    rows->owners = {0U};
+    rows->detents.push_back({.at = 20.0, .name = {}});
+    rows->components.front().detents.count = static_cast<std::uint32_t>(rows->detents.size());
+    auto& motion = rows->motions.emplace_back();
+    motion.plane = values::plane_record(ON_Plane::World_xy);
+    motion.axes = 3U;
+    motion.components.count = static_cast<std::uint32_t>(rows->components.size());
+    motion.kind = rhino_motion_kind_translate;
+    rhino_ruler ruler{};
+    ruler.component.count = 1U;
+    rows->rulers = {0U, 1U};
+    rows->primitives.assign(rows->rulers.size(), Primitive{.shape = ruler});
+    rows->owners.resize(rows->primitives.size());
     Drag drag{};
     drag.inverse = ON_Xform::IdentityTransformation;
     drag.sampled = drag.start = ON_3dPoint::Origin;
@@ -95,36 +101,63 @@ TEST_CASE("A magnet follows each change to the marks, limit, rows and view its n
     auto& evaluation = drag.base.evaluation;
     evaluation.screen = ON_Xform::IdentityTransformation;
     evaluation.placements.emplace_back().frame.sized = ON_Xform::IdentityTransformation;
-    evaluation.built.resize(1U);
+    evaluation.built.resize(rows->primitives.size());
     const Reader reader{drag.base.snapshot, evaluation, 0U};
-    auto& marks = reader.cache(0U).marks;
-    marks.key.emplace();
-    marks.lines = {ON_Line{ON_3dPoint::Origin, ON_3dPoint{0.0, 1.0, 0.0}}};
+    auto& first = reader.cache(0U).marks;
+    auto& second = reader.cache(1U).marks;
+    first.key.emplace().ruler = reader.cache(0U).key;
+    second.key.emplace().ruler = reader.cache(1U).key;
+    first.lines.emplace_back(ON_3dPoint::Origin, ON_3dPoint{0.0, 1.0, 0.0});
+    first.stations = {{.value = -5.0, .major = false}, {.value = 10.0, .major = false}};
     const auto snap = [&](double x, double y = 0.0, double maximum = 25.0) {
         std::array trial{x, y};
         const auto pull = attract(reader, reader, drag, 0U, trial, ON_Interval{-10.0, maximum});
         CHECK(trial == std::array{x, y});
-        return pull.transform([](const Magnet& magnet) static { return magnet.value; });
+        return pull;
     };
-    marks.stations = {{.value = -5.0, .major = false}, {.value = 10.0, .major = false}};
-    CHECK(snap(9.0) == 10.0);
-    marks.stations.back().value = 15.0;
-    CHECK_FALSE(snap(9.0));
+    const Magnet detent{.rows = rows, .detent = 0U, .ruler = {}, .component = 0U, .value = rows->detents.front().at};
+    REQUIRE(snap(9.0) == Magnet{.rows = rows, .detent = {}, .ruler = 0U, .component = 0U, .value = 10.0});
 
-    CHECK_FALSE(snap(19.0, 0.0, 19.0));
-    CHECK(snap(19.0) == 20.0);
-    CHECK(snap(19.0, 8.0) == 20.0);
+    SECTION("Marks of a newly reached ruler replace the cached anchors") {
+        first.stations = {{.value = -5.0, .major = false}};
+        second.lines = first.lines;
+        second.stations = {{.value = 10.0, .major = false}};
+        CHECK(snap(9.0) == Magnet{.rows = rows, .detent = {}, .ruler = 1U, .component = 0U, .value = 10.0});
+    }
 
-    const auto revised = std::make_shared<Rows>(*rows);
-    revised->detents.front().at = 18.0;
-    drag.base.snapshot.rows = revised;
-    CHECK(snap(19.0) == 18.0);
+    SECTION("A mark moved beyond the pickbox stops attracting at the same mark count") {
+        first.stations = {{.value = -5.0, .major = false}, {.value = 15.0, .major = false}};
+        CHECK_FALSE(snap(9.0));
+    }
 
-    evaluation.screen = ON_Xform::DiagonalTransformation(4.0, 1.0, 1.0);
-    CHECK_FALSE(snap(19.0));
-    CHECK(snap(15.25) == 15.0);
-    drag.sampled = ON_3dPoint{4.0, 0.0, 0.0};
-    CHECK_FALSE(snap(15.25));
+    SECTION("A ruler the pointer is beyond the pickbox of offers no marks") {
+        drag.sampled = ON_3dPoint{4.0, 0.0, 0.0};
+        CHECK_FALSE(snap(10.0));
+    }
+
+    SECTION("A detent outside the limit is skipped until the limit covers it") {
+        CHECK_FALSE(snap(19.0, 0.0, 19.0));
+        CHECK(snap(19.0) == detent);
+    }
+
+    SECTION("A coupled component moves every anchor with it") {
+        REQUIRE(snap(19.0) == detent);
+        CHECK(snap(19.0, 8.0) == detent);
+    }
+
+    SECTION("The pickbox is measured in screen units") {
+        evaluation.screen = ON_Xform::DiagonalTransformation(4.0, 1.0, 1.0);
+        CHECK_FALSE(snap(19.0));
+        CHECK(snap(19.75) == detent);
+    }
+
+    SECTION("Revised rows replace the cached anchors") {
+        REQUIRE(snap(19.0) == detent);
+        const auto revised = std::make_shared<Rows>(*rows);
+        revised->detents.front().at = 19.0;
+        drag.base.snapshot.rows = revised;
+        CHECK(snap(19.0) == Magnet{.rows = revised, .detent = 0U, .ruler = {}, .component = 0U, .value = 19.0});
+    }
 }
 
 }

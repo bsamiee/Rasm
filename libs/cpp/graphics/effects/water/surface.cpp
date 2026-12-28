@@ -12,7 +12,7 @@
 #include <span>
 
 #include "data/outcomes/borrowed.hpp"
-#include "graphics/effects/scene.hpp"
+#include "graphics/effects/seen_scene.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 
@@ -26,6 +26,7 @@ using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -63,10 +64,9 @@ auto frame_of(const effect_water_scene& scene, const Seen_scene& seen) -> effect
 auto planned(const effect_water_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return accepted(scene.view)
         .and_then([&] { return within("bands.count", scene.bands.count, 0.0, effect_water_most_bands); })
-        .and_then([&] { return within("window.rings", scene.window.rings, 0.0, effect_water_most_rings); })
+        .and_then([&] { return within_limits(scene, scene.window.rings); })
         .and_then([&] { return within("lamp_count", scene.lamp_count, 0.0, effect_water_most_lamps); })
-        .and_then([&] { return within("steps", scene.steps, 1.0, 128.0); })
-        .and_then([&] { return within("samples", scene.samples, 1.0, 32.0); })
+        .and_then([&] { return within_limits(scene, scene.steps, scene.samples); })
         .and_then([&] { return within("ripples.highest", double{scene.ripples.highest}, 0.0, scheduling::greatest_finite); })
         .transform([&] {
             Plan plan{request, effect_water_role_picture};

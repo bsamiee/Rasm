@@ -23,6 +23,7 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
@@ -30,19 +31,17 @@ using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto carried(const imaging_hatching_work& work, std::span<const Hatch_layer> layers, bool moves) -> std::expected<void, scheduling_refusal> {
     const auto& course = work.hatching.course;
     return every(within("layer_count", work.layer_count, 0.0, hatch_most_layers),
-        within("hatching.course.smoothing", course.smoothing, 0.0, 1.0),
-        within("hatching.course.faint", course.faint, 0.0, greatest_finite),
+        within_limits(work, course.smoothing, course.faint),
         within("hatching.course.motion.span", moves ? std::abs(double{course.motion.span}) : 1.0, least_normal, greatest_finite))
         .and_then([&] {
-            return each_row(layers, [](const Hatch_layer& layer, std::uint32_t row) static {
-                return every(within("layers.spacing", layer.spacing, least_normal, greatest_finite, row), within("layers.pitch", layer.pitch, least_normal, greatest_finite, row));
-            });
+            return each_row(layers, [](const Hatch_layer& layer, std::uint32_t row) static { return entry_within_limits<&imaging_hatching_work::layers>(layer, row, layer.spacing, layer.pitch); });
         });
 }
 

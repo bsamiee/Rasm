@@ -86,9 +86,7 @@ internal static class EffectRows {
 
     internal static Seq<Effect> Visible(EffectChain stack) => stack.Effects.Filter(effect => !stack.IsBase(effect)).Rev();
 
-    private static Key EffectNameKey(Effect effect) => new Key.Named(nameof(EffectKind.Name)).Under(PanelInterface.KeyOf(effect.Id));
-
-    internal static Key FilmKey(Effect effect) => new Key.Named(nameof(Films)).Under(PanelInterface.KeyOf(effect.Id));
+    internal static Key DifferenceKey(Effect effect) => new Key.Named(nameof(EffectDifference)).Under(PanelInterface.KeyOf(effect.Id));
 
     internal static Key ProofKey(Effect effect) => new Key.Named(nameof(RenderPicture.Proof)).Under(PanelInterface.KeyOf(effect.Id));
 
@@ -104,12 +102,6 @@ internal static class EffectRows {
             Preview = view.Preview.Filter(preview => preview is not PicturePreview.Layer layer || layer.Id != effect),
         };
 
-    internal static Property<Effect, float> Mix { get; } = Property.Of(static (Effect held) => held.Mix.Value);
-
-    extension(EffectKind kind) {
-        internal Option<Property<Effect>> Strength => kind.Main || Some<Property<Effect>>(Mix).Filter(_ => kind.Mixes);
-    }
-
     internal static (Property<Effect> Value, bool Varied) DisplayedStrength(Effect effect, Property<Effect> main) {
         Property<Effect, (double First, double Second)> endpoints = EffectVariation.EndsOf(main);
         return endpoints.Read(effect).IsSome ? (endpoints, true) : (main, false);
@@ -119,14 +111,14 @@ internal static class EffectRows {
         => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.Two"), held => VariationTool.Open(workspace, held, setting))
             .Styled(icon: Overlays.IconFor("Two"));
 
-    internal static Items<Workspace, Effect> Films(Snapshot<Workspace> snapshot, Arrangement.List layout, Option<Func<Effect, View>> detail = default) {
+    internal static Items<Workspace, Effect> List(Snapshot<Workspace> snapshot, Func<Effect, View>? detail = null) {
         CultureInfo culture = snapshot.Format.Culture;
         Property<Workspace, Seq<Key>> opened = Property.Of(static (Workspace workspace) => workspace.View.Open)
             .Mapped(static open => open.Map(PanelInterface.KeyOf), static keys => keys.Traverse(PanelInterface.IdOf).As());
         return new Items<Workspace, Effect>(new Property<Workspace, Seq<Effect>>(new Key.Named(nameof(EffectChain.Effects)), Wording.Write(LocalText.Culture, "Picture.Effects"),
             static workspace => Some(Visible(workspace.Stack))) {
-            Write = Some<Func<Workspace, Seq<Effect>, Fin<Workspace>>>(static (workspace, films) =>
-                workspace.Stack.Edited(effect => !workspace.Stack.IsBase(effect), films.Rev()).Map(stack => workspace with { Stack = stack })),
+            Write = Some<Func<Workspace, Seq<Effect>, Fin<Workspace>>>(static (workspace, effects) =>
+                workspace.Stack.Edited(effect => !workspace.Stack.IsBase(effect), effects.Rev()).Map(stack => workspace with { Stack = stack })),
         }) {
             Removable = false,
             Identity = Some<Func<Effect, Key>>(static effect => PanelInterface.KeyOf(effect.Id)),
@@ -138,15 +130,11 @@ internal static class EffectRows {
                 string disclosure = Wording.Write(culture, open ? "Picture.Shut" : "Picture.Open");
                 IO<Unit> ToggleSettings(Effect held)
                     => Workspace.Write(workspace.Document, view => view.Open.Exists(id => id == held.Id) ? Shut(view, held.Id) : Shut(view, held.Id) with { Open = view.Open.Add(held.Id) });
-                Option<Property<Effect>> strength = effect.Kind.Strength;
-                Option<Command<Effect>.Run> test = strength.Filter(_ => missing.IsEmpty && workspace.Picture.Frame.IsSome).Map(main => Row.Run<Effect>(Wording.Write(culture, "Picture.Test"),
-                    held => Test(workspace, held, main.Key)).Styled(icon: Overlays.IconFor("Steps")));
-                Option<Command<Effect>.Run> vary = effect.Kind.Main.Filter(main => EffectVariation.Of(effect, main.Key).Exists(static varied => varied.Applies)).Map(main => Variation(workspace, main.Key));
                 Fraction ink = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f);
                 View name = new View.Flex(PhysicalAxis.Horizontal,
                     new View.Layers { Style = new(StyleRole.Chevron) { States = open ? [StyleState.Chosen] : [] } },
                     new View.Text(effect.Kind.Name) { Role = TypeRole.Label }) {
-                    Key = EffectNameKey(effect),
+                    Key = new Key.Named(nameof(EffectKind.Name)).Under(PanelInterface.KeyOf(effect.Id)),
                     Align = UnitPoint.Leading,
                     Gap = Gap.Inner,
                     Style = new(None) { Opacity = ink },
@@ -161,17 +149,20 @@ internal static class EffectRows {
                         Style = new(None) { Opacity = ink },
                         Behavior = Behavior.None with { Help = new View.Text(power) },
                     })),
-                    Value = strength.Map(main => {
+                    Value = effect.Kind.Strength.Map(main => {
                         (Property<Effect> shown, bool varied) = DisplayedStrength(effect, main);
                         return shown.Open(new Readout(shown, effect.Kind.Name, name, open, varied, ink));
                     }),
                     Actions = [
-                        .. test.ToSeq(), .. vary.ToSeq(),
+                        .. effect.Kind.Strength.Filter(_ => missing.IsEmpty && workspace.Picture.Frame.IsSome).Map<Command<Effect>>(main => Row.Run<Effect>(Wording.Write(culture, "Picture.Test"),
+                            held => Test(workspace, held, main.Key)).Styled(icon: Overlays.IconFor("Steps"))).ToSeq(),
+                        .. effect.Kind.Main.Filter(main => EffectVariation.Of(effect, main.Key).Exists(static varied => varied.Applies))
+                            .Map<Command<Effect>>(main => Variation(workspace, main.Key)).ToSeq(),
                         Row.Change<Effect>(power, static held => held with { On = !held.On }),
                         Row.Run<Effect>(disclosure, held => ToggleSettings(held)),
                         .. Some(effect).Filter(static held => held.Kind is not EffectKind<ImageFormation>).Map<Command<Effect>>(_ =>
                             Row.Run<Effect>(Wording.Write(culture, "Views.Duplicate"), held => workspace.Apply(new EffectEdit.Insert(
-                                held with { Id = Guid.CreateVersion7() }, Some(workspace.Stack.Effects.TakeWhile(film => film.Id != held.Id).Count + 1))))).ToSeq(),
+                                held with { Id = Guid.CreateVersion7() }, Some(workspace.Stack.Effects.TakeWhile(prior => prior.Id != held.Id).Count + 1))))).ToSeq(),
                         Row.Change<Effect>(Wording.Write(culture, "Picture.Reset"), held => LookLibrary.Basis(workspace.BaseLook, held) with { Id = held.Id, On = held.On }),
                         Row.Run<Effect>(Wording.Write(culture, "Picture.SaveEffect"), held =>
                             FinishingPanel.Interface.Ask(workspace.Document, new Question<Looks.Look.Single>(Wording.Write(culture, "Picture.SaveEffect"),
@@ -197,14 +188,14 @@ internal static class EffectRows {
                         Gap = Gap.Inner, Align = UnitPoint.Leading,
                     }.Stretched(PhysicalAxis.Horizontal);
                     return open
-                        ? new View.Flex(PhysicalAxis.Vertical, caption.Cons(detail.Map(draw => draw(effect).Stretched(PhysicalAxis.Horizontal)).ToSeq())) {
+                        ? new View.Flex(PhysicalAxis.Vertical, caption.Cons(Optional(detail).Map(draw => draw(effect).Stretched(PhysicalAxis.Horizontal)).ToSeq())) {
                             Gap = Gap.Inset,
                             Style = new(s_open) { Rules = s_openStyle },
                         }.Stretched(PhysicalAxis.Horizontal)
                         : caption;
                 }));
             },
-        }.Styled(arrangement: layout with {
+        }.Styled(arrangement: new Arrangement.List() {
             ExpandSelection = true,
             RowHeight = Sizing.Content with { Limits = new(new StyleLength { Controls = 1.5f }, None) },
         });
@@ -226,7 +217,8 @@ internal static class EffectRows {
             new Items<EffectChain, Effect>(Property.Of(static (EffectChain stack) => stack.Effects) with {
                 Write = Some<Func<EffectChain, Seq<Effect>, Fin<EffectChain>>>(static (stack, effects) => stack.Edited(static _ => true, effects)),
             }) {
-                Added = Some<Command<EffectChain>>(Row.Choose<EffectChain, EffectKind>(Wording.Write(LocalText.Culture, "Picture.AddEffect"), EffectGallery.Available, EffectGallery.Inserted) with {
+                Added = Some<Command<EffectChain>>(Row.Choose<EffectChain, EffectKind>(Wording.Write(LocalText.Culture, "Picture.AddEffect"), EffectGallery.Available,
+                    static (stack, kind) => stack.TryInsert(kind.First).Map(static trial => trial.Stack)) with {
                     Face = static (_, kind) => new Item<EffectKind>(kind.Name) { Section = Some(kind.Family.Caption) },
                 }),
                 Face = static (_, effect) => new Item<Effect>(effect.Kind.Name) {

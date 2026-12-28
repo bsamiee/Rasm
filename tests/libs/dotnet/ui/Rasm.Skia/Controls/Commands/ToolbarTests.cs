@@ -33,10 +33,15 @@ public sealed class ToolbarTests(RasterFixture ui) {
     }
 
     [Fact]
-    public void AButtonRunsForEveryTargetOnlyWhenPressed() {
+    public void AnOperationPreparesOneActionPerTargetAndRunsThemOnlyOnPress() {
+        Atom<Seq<int>> prepared = Atom(Seq<int>());
         Atom<Seq<int>> ran = Atom(Seq<int>());
-        View button = Button(new Command<int>.Run(target => Fin.Succ(Observe(ran)(target))) { Name = "Export" }, 3, 5);
+        View button = Button(new Command<int>.Run(target => {
+            _ = prepared.Swap(prior => prior.Add(target));
+            return Observe(ran)(target);
+        }) { Name = "Export" }, 3, 5);
 
+        Assert.Equal<int>([3, 5], prepared.Value);
         Assert.Empty(ran.Value);
         _ = Assert.IsType<Interaction.Press>(Assert.Single(button.Behavior.Interaction.ToSeq())).Run(SKRect.Empty).Run();
         Assert.Equal<int>([3, 5], ran.Value);

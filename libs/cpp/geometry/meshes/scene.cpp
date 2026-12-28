@@ -316,6 +316,28 @@ auto shaped(std::span<const mesh_body> bodies, const Progress& progress, std::sp
     return require(rejected == rows.end(), mesh_status_invalid).and_then(identify).and_then(make);
 }
 
+auto corner_areas(const Eigen::Matrix3f& places) -> Eigen::Vector3f {
+    const Eigen::Matrix3d corners = places.cast<double>();
+    const auto side = [&](int from, int to) -> Eigen::Vector3d { return corners.col(to) - corners.col(from); };
+    const double doubled = side(0, 1).cross(side(0, 2)).norm();
+    const Eigen::Vector3d spans{side(0, 1).dot(side(0, 2)), side(1, 2).dot(side(1, 0)), side(2, 0).dot(side(2, 1))};
+    int widest{};
+    const double least = spans.minCoeff(&widest);
+    const auto beside = [&](int corner) {
+        const int other = 3 - widest - corner;
+        const double near = side(corner, widest).squaredNorm();
+        return 0.125 * (least < 0.0 ? near * doubled / spans[corner] : (near * spans[other] + side(corner, other).squaredNorm() * least) / doubled);
+    };
+    const auto shared = [&] -> Eigen::Vector3f {
+        const int next = (widest + 1) % 3;
+        const int last = (widest + 2) % 3;
+        const double first = beside(next);
+        const double second = beside(last);
+        return (first * Eigen::Vector3d::Unit(next) + second * Eigen::Vector3d::Unit(last) + (0.5 * doubled - first - second) * Eigen::Vector3d::Unit(widest)).cast<float>();
+    };
+    return doubled > 0.0 ? shared() : Eigen::Vector3f::Zero();
+}
+
 // --- [PLACEMENTS]
 
 auto placed(const mesh_placement& stated) -> std::optional<Placed> {
@@ -650,6 +672,15 @@ extern "C" mesh_status mesh_shape_edges_read(const mesh_shape* shape,
             *edges = (*held.stated_edges).data();
             *count = (*held.stated_edges).size();
             *sides = held.edges().sides.empty() ? nullptr : held.edges().sides.front().data();
+        });
+    });
+}
+
+extern "C" mesh_status mesh_shape_areas_read(const mesh_shape* shape, const uint32_t* _Nullable cancelled, double* _Nullable share, packed_float3* _Nullable areas) noexcept {
+    return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
+        const auto& held = *shape->held;
+        return elements(areas, held.triangles.size()).and_then([&](std::span<packed_float3> rows) {
+            return each(rows.size(), sites_per_task, progress, [&](std::size_t triangle) { rows[triangle] = packed(corner_areas(held.corners(static_cast<std::uint32_t>(triangle)))); });
         });
     });
 }

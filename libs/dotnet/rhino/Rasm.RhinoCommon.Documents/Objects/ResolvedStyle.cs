@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
+using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
 
@@ -67,7 +68,7 @@ public sealed record ResolvedStyle(Color DrawColor, Color PlotColor, PlotWeight 
 
     // --- [RESOLUTION]
 
-    private static unsafe Fin<ResolvedStyle> Resolved(
+    private static Fin<ResolvedStyle> Resolved(
         RhinoDoc doc, PlacedObject piece, Option<Guid> viewport, Option<ClippingPlaneObject> clipper, ObjectAttributes own, Option<ObjectAttributes> around) {
         ObjectAttributes stated = piece.Object.Attributes;
         Layer layer = doc.Layers[stated.LayerIndex];
@@ -78,16 +79,17 @@ public sealed record ResolvedStyle(Color DrawColor, Color PlotColor, PlotWeight 
         (own.ColorSource, own.ObjectColor) = (ObjectColorSource.ColorFromObject, drawn);
         Color plotted = Worn(stated.PlotColorSource is ObjectPlotColorSource.PlotColorFromParent).ComputedPlotColor(doc, view);
         (own.PlotColorSource, own.PlotColor) = (ObjectPlotColorSource.PlotColorFromObject, plotted);
-        Fin<bool> visible = Native.Available
-            ? Native.Value<bool>(piece.Owner.Id, shown => DocumentNative.rhino_object_per_viewport_visible(doc.RuntimeSerialNumber, piece.Owner.RuntimeSerialNumber, view, shown))
-            : true;
-        return from section in Sectioned()
-               from shown in visible
-               select new ResolvedStyle(drawn, plotted, weight, linetype, piece.Object.GetMaterial(ComponentIndex.Unset, Utilities.DefaultRenderPlugInId, own), section) {
-                   LinetypeScale = stated.LinetypePatternScale,
-                   Hatch = piece.Object is HatchObject { HatchGeometry: { } hatch } ? Some(Filled(hatch)) : None,
-                   Visible = shown && piece.Shows(viewport),
-               };
+        return Sectioned().Map(section =>
+            new ResolvedStyle(drawn, plotted, weight, linetype, piece.Object.GetMaterial(ComponentIndex.Unset, Utilities.DefaultRenderPlugInId, own), section) {
+                LinetypeScale = stated.LinetypePatternScale,
+                Hatch = piece.Object is HatchObject { HatchGeometry: { } hatch } ? Some(Filled(hatch)) : None,
+                Visible = piece.Shows(viewport) && viewport.ForAll(Active),
+            });
+
+        bool Active(Guid id) {
+            using RhinoViewport? seen = RhinoViewport.FromId(id);
+            return seen is null || piece.Owner.IsActiveInViewport(seen);
+        }
 
         ObjectAttributes Worn(bool byParent) => byParent ? around.IfNone(own) : own;
 

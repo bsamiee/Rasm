@@ -42,9 +42,13 @@ public abstract class Table<T> where T : ModelComponent {
 
     protected virtual Seq<Step<T>> At(Guid parent, string name) => [Step.Set(static (T row) => row.Name, name)];
 
-    public virtual IO<Option<T>> TryFind(RhinoDoc doc, ComponentRef<T> address) => IO.lift(() => Host(doc)).Bind(table => address.TryFind(table)).OnMainThread;
+    protected virtual IO<Option<T>> Located(RhinoDoc doc, ComponentRef<T> address, bool deleted)
+        => IO.lift(() => Host(doc)).Bind(table => address.TryFind(table, deleted)).OnMainThread;
 
-    public virtual IO<T> Find(RhinoDoc doc, ComponentRef<T> address) => IO.lift(() => Host(doc)).Bind(table => address.Find(table)).OnMainThread;
+    public IO<Option<T>> TryFind(RhinoDoc doc, ComponentRef<T> address) => Located(doc, address, deleted: false);
+
+    public IO<T> Find(RhinoDoc doc, ComponentRef<T> address, bool deleted = false)
+        => Located(doc, address, deleted).Bind(found => IO.lift(found.ToFin(address.Missing)));
 
     private static Func<Guid, Option<T>> Found(RhinoDoc doc) => id => Optional(doc.Manifest.FindId<T>(id));
 
@@ -69,7 +73,7 @@ public abstract class Table<T> where T : ModelComponent {
             }), nameof(Nested)));
 
     internal Seq<object?> Content(T row)
-        => _settings.Value.Map(setting => setting.Read(row)).Add(ComponentContent.UserData(row)).Add(ComponentContent.Digest(row).ToNullable()).Strict();
+        => _settings.Value.Map(setting => setting.Read(row)).Add(ComponentContent.Digest(row).Match<object?>(Some: static digest => digest, None: () => ComponentContent.UserData(row))).Strict();
 
     private static bool Same(Seq<object?> left, Seq<object?> right) => left.Zip(right).ForAll(static pair => Conversions.Same(pair.First, pair.Second));
 
@@ -100,7 +104,6 @@ public abstract class Table<T> where T : ModelComponent {
 
     public IO<T> Put(RhinoDoc doc, ComponentRef<T> address, Seq<Step<T>> edits, bool reference = false)
         => Commits.Write(doc, Insertion(reference).Bind(insert => address.Put(
-            Find(doc, address),
             TryFind(doc, address),
             row => Edited(doc, row, edits).Bind(changed => changed ? Find(doc, row.Id) : IO.pure(row)),
             key => Placed(doc, key).Bind(place => Added(doc, insert, At(place.Parent, place.Name) + edits)))).Bracket());
@@ -201,12 +204,10 @@ public abstract class Table<T> where T : ModelComponent {
                (prior, _) => IO.lift(() => Fault.Unless(Restore.Exists(restore => restore(doc, index)) || Insert(doc, prior) >= 0, RhinoReason.Declined, key)))
            select identity;
 
-    protected virtual IO<T> Deleted(RhinoDoc doc, ComponentRef<T> address) => IO.lift(() => Host(doc)).Bind(table => address.Find(table, deleted: true));
-
     public IO<T> Undelete(RhinoDoc doc, ComponentRef<T> address)
         => Commits.Write(doc,
             from restore in IO.lift(() => Restore.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Undelete), typeof(T)))))
-            from row in Deleted(doc, address)
+            from row in Find(doc, address, deleted: true)
             let index = row.Index
             from restored in EditTransaction.Created(Calls.Accepted(() => restore(doc, index)), _ => Dropped(doc, index))
             from live in Find(doc, index)

@@ -62,7 +62,8 @@ internal import simd
         switch pictures[.motion] {
         case nil: return [.plan(try plan(.first, output, nil))]
         case .some:
-            let drawn = try textures.streamed(owner, for: key, like: input, by: clock, in: frame, into: &graph) { step, picture, stream, _ throws(RenderingError) in try plan(step, picture, stream) }
+            let drawn = try textures.streamed(owner, for: key, like: input, by: clock, in: frame, into: &graph) { step, picture, stream, _, _ throws(RenderingError) in try plan(step, picture, stream)
+            }
             return try ImagePresentation.copy(drawn.picture, into: output)
         }
     }
@@ -84,9 +85,7 @@ internal import simd
     public var drivers: EffectDriver { guides.drivers }
     public var authoredColors: [EffectColor] { [ink, paper] }
 
-    private var isStraight: Bool {
-        (course.following == 0 || layers.isEmpty) && guides.pictures.isEmpty && grounds.isEmpty && layers.allSatisfy { layer in layer.crowding == .zero }
-    }
+    private var isStraight: Bool { (course.following == 0 || layers.isEmpty) && guides.pictures.isEmpty && grounds.isEmpty && layers.allSatisfy { layer in layer.crowding == .zero } }
 
     private var failure: RenderingError? {
         let isDrawable = layers.count <= Int(hatch_most_layers) && layers.allSatisfy { layer in layer.spacing > 0 && layer.pitch > 0 }
@@ -105,8 +104,7 @@ internal import simd
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        EffectDraw(
-            record(), payload: Data(elements: layers), colors: [ink, paper].map { color in color.displayP3(in: frame.context) }, picture: map.map(FieldPicture.image), refusal: failure)
+        EffectDraw(record(), payload: RecordRows(layers), colors: [ink, paper].map { color in color.displayP3(in: frame.context) }, picture: map.map(FieldPicture.image), refusal: failure)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -124,8 +122,7 @@ internal import simd
                     step, drawing, stream throws(RenderingError) in
                     var record = record
                     record.course = guides.course(course, at: step)
-                    return try record.plan(
-                        of: own.compactMapValues(\.self), led: guides.pictures, in: layers, over: grounds, into: drawing, on: stream, step: stream.map { _ in step.index })
+                    return try record.plan(of: own.compactMapValues(\.self), led: guides.pictures, in: layers, over: grounds, into: drawing, on: stream, step: stream.map { _ in step.index })
                 }
             }
     }

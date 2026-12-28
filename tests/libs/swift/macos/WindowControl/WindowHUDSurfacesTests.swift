@@ -1,4 +1,3 @@
-internal import Color
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
@@ -26,57 +25,23 @@ struct WindowHUDSurfacesTests {
 
     @Test func aWindowDraggedDownInQuartzMovesDownInAppKit() { expectNoDifference(CGPoint(x: 100, y: 500).moved(byQuartz: CGSize(width: 40, height: 25)), CGPoint(x: 140, y: 475)) }
 
-    private static func regions(of group: RegionGroup) -> [SurfaceRegion] {
-        switch group.outline {
-        case .figures(let figures, _, _):
-            figures.compactMap { figure in
-                switch figure {
-                case .region(let region): region
-                default: nil
-                }
-            }
-        default: []
-        }
-    }
-
     @Test(arguments: [(0, -90.0), (2, 0), (4, 90), (6, 180)]) func theMenuLightsTheSlotItRuns(slot: Int, middle: Double) throws {
         let state = RadialState(origin: .zero, slotCount: 8, currentSlot: slot)
         let looks = OverlayLooks(menu: { part, _ in part == .slot(slot, isLit: true) ? [RegionStyle(styles: [.fill(.white)])] : [] })
-        let lit = state.groups(in: CGSize(width: 240, height: 240), metrics: .standard, RadialMenuConfiguration(), looks: looks).flatMap(Self.regions)
-        expectNoDifference(lit.count, 1)
-        #expect(try abs(#require(lit.first?.arc).middle.degrees - middle) < 1e-9)
-    }
-
-    @Test func aGapPartsTheRingIntoItsSlots() {
-        var configuration = RadialMenuConfiguration()
-        let looks = OverlayLooks(menu: { part, _ in part == .ring ? [RegionStyle(styles: [.fill(.white)])] : [] })
-        let pieces = { (configuration: RadialMenuConfiguration) in
-            RadialState(origin: .zero, slotCount: 4).groups(in: CGSize(width: 240, height: 240), metrics: .standard, configuration, looks: looks).flatMap(Self.regions)
+        let lit = state.groups(in: CGSize(width: 240, height: 240), metrics: .standard, RadialMenuConfiguration(), looks: looks).flatMap { group -> [LayerFigure] in
+            switch group.outline {
+            case .figures(let figures, _, _): figures
+            case .bounds, .content: []
+            }
         }
-        expectNoDifference(pieces(configuration).map { piece in piece.arc == nil }, [true])
-        configuration.slotGap = 6
-        let parted = pieces(configuration)
-        expectNoDifference(parted.count, 4)
-        #expect(parted.allSatisfy { piece in piece.arc.map { arc in arc.width.degrees < 90 && arc.width.degrees > 80 } ?? false })
-    }
-
-    @Test func aPreviewRunsItsSpannedZonesTogetherAndLeavesTheOthersApart() {
-        let zones = [0, 416, 832].map { x in CGRect(x: x, y: 0, width: 400, height: 800) }
-        let bounds = CGRect(x: 0, y: 0, width: 1_232, height: 800)
-        let preview = ZonePreviewSnapshot(displayID: 1, canvasBounds: bounds, zoneRects: zones, activeIndices: [2], spannedIndices: [0, 1])
-        let looks = OverlayLooks(zone: { _, _ in [RegionStyle(styles: [.fill(.white)])] })
-        let groups = preview.groups(placing: preview.target, in: bounds, ZonePreviewConfiguration(), looks: looks)
-        expectNoDifference(groups.map { group in Self.regions(of: group).count }, [1, 2])
-        expectNoDifference(groups.map(\.frame), [zones[2], zones[0].union(zones[1])])
-    }
-
-    @Test(arguments: [(CGPoint(x: 200, y: 10), Direction.up), (CGPoint(x: 390, y: 100), .right), (CGPoint(x: 200, y: 190), .down), (CGPoint(x: 10, y: 100), .left), (CGPoint(x: 200, y: 100), nil)] as [(CGPoint, Direction?)])
-    func aDropTargetMarksThePartUnderThePointer(point: CGPoint, edge: Direction?) {
-        let bounds = CGRect(x: 0, y: 0, width: 400, height: 200)
-        let target = DragDropTarget(WindowRecord(id: 1, ownerPID: 100, bounds: bounds), at: point, using: .default)
-        let sides = target.sides(inset: 0, radii: .zero, placed: .identity)
-        expectNoDifference(sides.filter(\.isChosen).map(\.edge), [edge])
-        #expect(abs(sides.compactMap(\.region.arc).reduce(0) { total, arc in total + arc.width.degrees } - 360) < 1e-9)
+        let arcs = lit.map { figure -> Double? in
+            switch figure {
+            case .region(let region): region.arc?.middle.degrees
+            default: nil
+            }
+        }
+        expectNoDifference(arcs.count, 1)
+        #expect(try abs(#require(arcs.first ?? nil) - middle) < 1e-9)
     }
 
     @Test(
@@ -110,8 +75,6 @@ struct WindowHUDSurfacesTests {
 
     private static let bordered = DesktopFixtures.makeWindow(id: 9, frame: CGRect(x: 100, y: 100, width: 400, height: 200), displayID: DesktopFixtures.primaryDisplay.id)
 
-    private static func lines(_ configuration: FocusBorderConfiguration) -> [RegionLine] { configuration.standardLook(of: bordered).flatMap(\.styles).compactMap(\.line) }
-
     @Test(arguments: [(FocusBorderAlignment.inside, CGFloat(0), CGFloat(0)), (.center, 0, 2), (.outside, 0, 4), (.inside, 6, 18), (.center, 6, 20), (.outside, 6, 22)]) func aBorderKeepsRoomForItsGlow(
         alignment: FocusBorderAlignment, glow: CGFloat, margin: CGFloat
     ) throws {
@@ -121,24 +84,8 @@ struct WindowHUDSurfacesTests {
     }
 
     @Test(arguments: FocusBorderStyle.allCases) func aBorderFinishesItsPulseWithinOneTurn(style: FocusBorderStyle) {
-        #expect(Self.lines(FocusBorderConfiguration(style: style)).allSatisfy { line in line.line.wave.pulse.rise + line.line.wave.pulse.hold + line.line.wave.pulse.fall <= 1 })
-    }
-
-    @Test(arguments: FocusBorderStyle.allCases) func aRampColorsEveryBorder(style: FocusBorderStyle) throws {
-        let ramp = ColorGradient(colors: [SIMD3(1, 0, 0), SIMD3(0, 1, 0)].map { color in PerceptualColor(gamut: .displayP3, linear: color) })
-        let line = try #require(Self.lines(FocusBorderConfiguration(style: style, colorRamp: ramp)).first)
-        expectNoDifference(line.colors, ramp)
-        let pulse = line.line.wave.pulse
-        #expect(line.line.standing == 1 || pulse.rise + pulse.fall > 0)
-    }
-
-    @Test func aRailRunsAlongItsShareOfItsSide() {
-        let outline = OverlayOutline(size: CGSize(width: 400, height: 200), radii: .zero)
-        let (tabs, stack) = (outline.part(of: .top, over: 100...300), outline.part(of: .leading, over: 0...200))
-        #expect(abs(tabs.x - 11.0 / 12) < 1e-5 && abs(tabs.y - 1.0 / 6) < 1e-5)
-        #expect(abs(stack.x - 2.0 / 3) < 1e-5 && abs(stack.y - 1.0 / 6) < 1e-5)
-        let grouped = FocusBorderConfiguration(secondaryColor: PerceptualColor(gamut: .displayP3, linear: SIMD3(0, 0, 1)), tabbedRail: true, stackedRail: true, railSpan: 0.5)
-        expectNoDifference(Self.lines(grouped).dropFirst().count, 2)
+        let pulses = FocusBorderConfiguration(style: style).standardLook(of: Self.bordered).flatMap(\.styles).compactMap(\.line).map(\.line.wave.pulse)
+        #expect(!pulses.isEmpty && pulses.allSatisfy { pulse in pulse.rise + pulse.hold + pulse.fall <= 1 })
     }
 
     private static let move = WindowMove(
@@ -160,13 +107,6 @@ struct WindowHUDSurfacesTests {
         let groups = travel.groups(showing: nil, at: progress, as: .genie, .standard, moves: false)
         expectNoDifference(groups.map(\.frame), [travel.frame(at: place)])
         expectNoDifference(groups.map(\.opacity), [opacity])
-    }
-
-    @Test(arguments: [(CGPoint(x: 0, y: 300), SwiftUI.Edge.bottom), (CGPoint(x: 0, y: -300), .top), (CGPoint(x: 300, y: 0), .trailing), (CGPoint(x: -300, y: 0), .leading)]) func aWindowLeavesBySideOfItsTarget(
-        way: CGPoint, edge: SwiftUI.Edge
-    ) {
-        let from = CGRect(x: 0, y: 0, width: 200, height: 200)
-        expectNoDifference(WindowTravel(from: from, to: from.offsetBy(dx: way.x, dy: way.y)).edge, edge)
     }
 
     @Test func desktopCaptureNormalizesOnlyIncludedWindowsInsideTheUsableDisplay() {

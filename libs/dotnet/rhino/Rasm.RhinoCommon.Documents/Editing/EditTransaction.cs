@@ -28,9 +28,7 @@ public sealed class EditTransaction {
         internal Option<(GeometryBase Geometry, ObjectAttributes Attributes)> Copy { get; set; }
     }
 
-    private sealed class DocumentWrites(uint document) {
-        internal uint Document { get; } = document;
-
+    private sealed record DocumentWrites(uint Document) {
         internal Dictionary<Guid, uint> Revisions { get; } = [];
 
         internal System.Collections.Generic.HashSet<Guid> Restyled { get; } = [];
@@ -139,8 +137,7 @@ public sealed class EditTransaction {
                 coversObjects ? edit.Covered(Reverting(held)) : Reverting(held), _ => held.Revert, recorded: false, created: false)),
             None: () => acquired.Bind(Reverting).Bracket()));
 
-        IO<T> Reverting(DocumentHold held)
-            => write.Catch(error => held.Revert.MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<T>(error)).As();
+        IO<T> Reverting(DocumentHold held) => write.Ensuring(outcome => outcome.IsFail ? held.Revert : unitIO);
     }
 
     private IO<T> Covered<T>(IO<T> write) => (IO.lift(() => { _covers++; }) >> write).Ensuring(IO.lift(() => { _covers--; }));

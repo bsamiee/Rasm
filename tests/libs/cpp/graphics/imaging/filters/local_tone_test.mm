@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <ranges>
+#include <vector>
 
 #include "metal/operation.hpp"
 
@@ -16,11 +17,46 @@ extern "C" {
 
 namespace imaging {
 
+namespace {
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+constexpr std::uint32_t side = 256;
+constexpr float gray = 0.18F;
+
+auto toned(const test::metal::Operation_stage& stage, id<MTLTexture> scene, float reach, packed_float2 lift) -> std::vector<std::array<float, 4>> {
+    const Tone_by_area settings{
+        .tone =
+            {.light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
+                .pivot = std::log2(gray),
+                .contrast = {1.0F, 1.0F},
+                .lift = lift,
+                .reach = reach,
+                .detail = {1.0F, 1.0F},
+                .edge = 1.0F,
+                .darkest = -9.0F,
+                .brightest = 6.0F},
+        .area = 0.25F
+    };
+    return stage.picture(imaging_local_tone_plan, settings, local_tone_role_picture, {{local_tone_role_scene, scene}});
+}
+
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
+TEST_CASE("Local tone without a change returns every pixel exactly", "[gpu][filters]") {
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{side, side};
+        const auto scene = stage.plane([](std::uint32_t x, std::uint32_t) static {
+            const float light = gray * (x < side / 2U ? 0.125F : 8.0F);
+            return std::array{light, light, 0.5F * gray, 0.5F};
+        });
+        CHECK(toned(stage, scene, 2.0F, {0.0F, 0.0F}) == stage.texels(scene));
+    }
+}
+
 TEST_CASE("Shadows and highlights take half of their lift at its reach, evenly up to the edge between them", "[gpu][filters]") {
-    constexpr std::uint32_t side = 256;
-    constexpr float gray = 0.18F;
     const auto reach = GENERATE(2.75F, 3.0F, 3.4F);
     const auto lift = GENERATE(0.0F, -2.0F);
     CAPTURE(reach, lift);
@@ -31,20 +67,7 @@ TEST_CASE("Shadows and highlights take half of their lift at its reach, evenly u
             const float light = gray * std::exp2(stops(x));
             return std::array{light, light, light, 1.0F};
         });
-        const Tone_by_area settings{
-            .tone =
-                {.light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
-                    .pivot = std::log2(gray),
-                    .contrast = {1.0F, 1.0F},
-                    .lift = {2.0F, lift},
-                    .reach = reach,
-                    .detail = {1.0F, 1.0F},
-                    .edge = 1.0F,
-                    .darkest = -9.0F,
-                    .brightest = 6.0F},
-            .area = 0.25F
-        };
-        const auto actual = stage.picture(imaging_local_tone_plan, settings, local_tone_role_picture, {{local_tone_role_scene, scene}});
+        const auto actual = toned(stage, scene, reach, {2.0F, lift});
         std::ranges::for_each(std::views::indices(side), [&](std::uint32_t x) {
             CAPTURE(x);
             const float gained = std::log2(actual[side / 2U * side + x][1] / gray) - stops(x);

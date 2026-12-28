@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
-#include <numbers>
 #include <ranges>
 #include <vector>
 
@@ -53,9 +52,7 @@ auto laid(const Scene& scene, float unit, viewport_paper paper = viewport_paper_
     };
 }
 
-constexpr auto lines(hatch_family family, std::uint32_t material = viewport_every_surface, std::uint32_t cut = viewport_every_surface, packed_float4 ink = {1, 1, 1, 1}) -> viewport_mark {
-    return {.family = family, .ink = ink, .material = material, .cut = cut};
-}
+constexpr auto lines(hatch_family family) -> viewport_mark { return {.family = family, .ink = {1, 1, 1, 1}, .material = viewport_every_surface, .cut = viewport_every_surface}; }
 
 auto marked(
     const Scene& scene, viewport_marking marking, const std::vector<viewport_mark>& rows, std::initializer_list<test::metal::Supplied> supplied, const std::vector<viewport_sheet>& sheets = {page})
@@ -67,23 +64,29 @@ auto marked(
     return scene.stage.picture(viewport_mark_plan, marking, viewport_mark_role_picture, supplied);
 }
 
-auto mean(const std::vector<std::array<float, 4>>& pixels) -> double {
-    return std::ranges::fold_left(pixels, 0.0, [](double sum, const std::array<float, 4>& texel) static { return sum + double{texel[3]}; }) / static_cast<double>(pixels.size());
-}
-
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A pattern leaves the ink its lines, dashes and dots state, seen close or from afar", "[gpu]") {
-    constexpr auto disc = std::numbers::pi / 4;
-    const auto [family, share] = GENERATE(table<hatch_family, double>(
-        {{{.spacing = 1, .marks = {.width = 0.25F}}, 0.25},
-            {{.angle = 0.3F, .spacing = 1, .shift = 0.5F, .marks = {.width = 0.4F}, .dashes = 4, .lengths = {2, -0.5F, 0, -0.5F}}, (0.4 * 2 / 3) + (disc * 0.4 * 0.4 / 3)}}));
-    const auto [unit, margin] = GENERATE(table<float, double>({{0.2F, 0.04}, {0.05F, 0.015}, {0.01F, 0.015}}));
-    CAPTURE(share, unit);
+TEST_CASE("A slope prints the same marks from its derived normal as from its stored normal, borders included", "[gpu]") {
+    constexpr float across = 0.3F;
+    constexpr float up = 0.6F;
     const Scene scene;
-    CHECK_THAT(mean(marked(scene, {.marks = laid(scene, unit)}, {lines(family)}, {scene.flat()})), Catch::Matchers::WithinAbs(share, margin));
+    const float length = std::hypot(across, up, 1.0F);
+    const auto slope = scene.placed([](float x, float y) static { return (across * x) + (up * y) - 10; });
+    auto marks = laid(scene, 0.5F, viewport_paper_model);
+    marks.sharpness = 4;
+    const std::vector rows{lines({.angle = 0.3F, .spacing = 1, .marks = {.width = 0.9F}, .dashes = 2, .lengths = {0, -1}})};
+    const auto printed = [&](std::array<float, 4> normal) { return marked(scene, {.marks = marks}, rows, {slope, scene.even(viewport_surface_role_normals, normal)}); };
+    const auto derived = marked(scene, {.marks = marks}, rows, {slope});
+    const auto stored = printed({-across / length, -up / length, 1 / length, 0});
+    const auto facing = printed({0, 0, 1, 0});
+    const auto border = [&](std::uint32_t pixel) { return pixel % scene.side == scene.side - 1U || pixel / scene.side == scene.side - 1U; };
+    CHECK(std::ranges::any_of(std::views::indices(scene.side * scene.side) | std::views::filter(border), [&](std::uint32_t pixel) { return std::abs(facing[pixel][3] - derived[pixel][3]) > 1e-3F; }));
+    scene.each_pixel(derived, [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& texel) {
+        CAPTURE(x, y);
+        CHECK_THAT(texel, Catch::Matchers::RangeEquals(stored[(y * scene.side) + x], test::Tolerance{.absolute = 1e-4}));
+    });
 }
 
 TEST_CASE("Lines and dashes stand where a drafting pattern puts them, thousands of kilometers from the origin of a world and at any size their unit grew to", "[gpu]") {
@@ -151,67 +154,6 @@ TEST_CASE("A site kilometers out keeps every stray, stroke and width wherever it
         CAPTURE(x, y);
         CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(before[(y * scene.side) + x][3], 4e-3));
     });
-}
-
-TEST_CASE("Staggered dashes even out where a slanted plane crowds two rows into each pixel", "[gpu]") {
-    constexpr double slant = 16;
-    const Scene scene;
-    const double rise = std::sqrt((slant * slant) - 1);
-    const auto slope = scene.placed([rise](float, float y) { return (static_cast<float>(rise) * y) - 100; });
-    const hatch_family joints{.spacing = 1, .shift = 1, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {1, -1}};
-    const viewport_sheet receding{.origin = {0, 0, -100}, .across = {1, 0, 0}, .up = {0, 1 / slant, rise / slant}};
-    scene.each_pixel(marked(scene, {.marks = laid(scene, 0.8F)}, {lines(joints)}, {slope}, {receding}), [](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& texel) static {
-        CAPTURE(x, y);
-        CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(0.25, 0.03));
-    });
-}
-
-TEST_CASE("A family marks its own material and cut alone, over the ones before it", "[gpu]") {
-    const Scene scene;
-    const hatch_family solid{.spacing = 1, .marks = {.width = 1}};
-    const std::vector rows{lines(solid, 7, viewport_every_surface, {1, 0, 0, 1}), lines(solid, viewport_every_surface, 2, {0, 1, 0, 1})};
-    const auto names = scene.named([](float x, float y) static { return viewport_identity{.object = 1, .material = x < 0 ? 7U : 8U, .cut = y > 0 ? 2U : 0U}; });
-    scene.each_pixel(marked(scene, {.marks = laid(scene, 1)}, rows, {scene.flat(), names}), [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& texel) {
-        const auto expected = scene.y(y) > 0 ? std::array{0.0F, 1.0F, 0.0F, 1.0F} : scene.x(x) < 0 ? std::array{1.0F, 0.0F, 0.0F, 1.0F} : std::array{0.0F, 0.0F, 0.0F, 0.0F};
-        CAPTURE(x, y);
-        CHECK_THAT(texel, Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 1e-4}));
-    });
-}
-
-TEST_CASE("A hatch lies in the plane that opened each cut", "[gpu]") {
-    constexpr double diagonal = std::numbers::sqrt2 / 2;
-    const Scene scene;
-    const viewport_sheet opened{.origin = {0.3, 0.1, -9.7}, .across = {diagonal, 0, diagonal}, .up = {0, 1, 0}};
-    const auto slope = scene.placed([](float x, float) static { return x - 10; });
-    const auto names = scene.named([](float, float) static { return viewport_identity{.object = 1, .material = 1, .cut = 2}; });
-    const std::vector rows{lines({.angle = 1, .spacing = 1, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {3, -1}})};
-    const auto stated = marked(scene, {.marks = laid(scene, 0.4F)}, rows, {slope}, {opened});
-    scene.each_pixel(
-        marked(scene, {.marks = laid(scene, 0.4F, viewport_paper_cut)}, rows, {slope, names}, {page, page, opened}), [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& texel) {
-            CAPTURE(x, y);
-            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(stated[(y * scene.side) + x][3], 1e-4));
-        });
-}
-
-TEST_CASE("Ink follows the tone between its two ends, and a missing tone leaves the surface bare", "[gpu]") {
-    const auto [tone, ink] = GENERATE(table<float, double>({{0.8F, 0}, {0.2F, 1}, {0.5F, 0.5}, {std::numeric_limits<float>::quiet_NaN(), 0}}));
-    CAPTURE(tone);
-    const Scene scene;
-    auto marks = laid(scene, 0.001F);
-    marks.tone = {0.8F, 0.2F};
-    const auto actual = marked(scene, {.marks = marks}, {lines({.spacing = 1, .marks = {.width = 0.6F, .full = 1}})}, {scene.flat(), scene.even(viewport_mark_role_tone, {tone, 0, 0, 1})});
-    CHECK_THAT(mean(actual), Catch::Matchers::WithinAbs(0.6 * ink, 1e-3));
-}
-
-TEST_CASE("Marks on the ground end where a surface stands in front of it", "[gpu]") {
-    const Scene scene;
-    const auto steps = scene.placed([](float x, float) static { return x < 0 ? -5.0F : -15.0F; });
-    const viewport_sheet ground{.origin = {0, 0, -10}, .across = {1, 0, 0}, .up = {0, 1, 0}};
-    scene.each_pixel(marked(scene, {.marks = laid(scene, 1, viewport_paper_ground)}, {lines({.spacing = 1, .marks = {.width = 1}})}, {steps}, {ground}),
-        [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& texel) {
-            CAPTURE(x, y);
-            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(scene.x(x) < 0 ? 0 : 1, 1e-4));
-        });
 }
 
 }

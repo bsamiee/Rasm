@@ -17,6 +17,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "glyphs.h"
+#include "graphics/scheduling/limits.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/paths.h"
@@ -33,6 +34,9 @@ namespace {
 
 using scheduling::every;
 using scheduling::greatest_finite;
+using scheduling::kept_within;
+using scheduling::least_normal;
+using scheduling::limits_of;
 using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -560,30 +564,11 @@ struct Hatcher {
 };
 
 auto ruled(const vector_hatch& hatch, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
-    constexpr auto widest = std::numeric_limits<float>::max();
-    constexpr auto least = std::numeric_limits<float>::min();
-    const auto& family = hatch.family;
-    const auto lengths = std::span{family.lengths}.first(std::min(family.dashes, std::uint32_t{hatch_most_dashes}));
+    const auto lengths = std::span{hatch.family.lengths}.first(std::min(hatch.family.dashes, std::uint32_t{hatch_most_dashes}));
     const auto period = std::ranges::fold_left(lengths, 0.0, [](double sum, float length) static { return sum + std::abs(double{length}); });
-    const std::array limits{
-        Limit{"hatches.family.spacing", family.spacing, least, widest},
-        Limit{"hatches.family.angle", family.angle, -widest, widest},
-        Limit{"hatches.family.shift", family.shift, -widest, widest},
-        Limit{"hatches.family.dashes", family.dashes, 0, hatch_most_dashes},
-        Limit{"hatches.family.lengths", period, family.dashes > 0U ? least : 0.0F, widest},
-        Limit{"hatches.family.marks.length", family.marks.length, 0, widest},
-        Limit{"hatches.family.marks.unevenness", family.marks.unevenness, 0, 1},
-        Limit{"hatches.family.marks.leaning", family.marks.leaning, 0, 0.5},
-        Limit{"hatches.drift", hatch.drift, 0, 0.5},
-        Limit{"hatches.clearance.x", hatch.clearance.x, 0, widest},
-        Limit{"hatches.clearance.y", hatch.clearance.y, 0, widest},
-        Limit{"hatches.scatter.x", hatch.scatter.x, 0, 1},
-        Limit{"hatches.scatter.y", hatch.scatter.y, 0, 1},
-        Limit{"hatches.bow", hatch.bow, 0, 0.5},
-        Limit{"hatches.joined", hatch.joined, 0, 1},
-        Limit{"hatches.rounding", hatch.rounding, 0, 1}
-    };
-    return limited(limits, row);
+    return every(kept_within(std::as_bytes(std::span{&hatch, 1UZ}), limits_of<vector_hatch>(), row),
+        within("family.spacing", hatch.family.spacing, least_normal, greatest_finite, row),
+        within("family.lengths", period, lengths.empty() ? 0.0 : least_normal, greatest_finite, row));
 }
 
 auto hatched(std::span<const vector_hatch> hatches, const vector_paths& area, vector_fill_rule rule) -> std::expected<Path_record, scheduling_refusal> {
@@ -597,7 +582,7 @@ auto hatched(std::span<const vector_hatch> hatches, const vector_paths& area, ve
         return ruled(hatch, row).and_then([&] {
             const Hatcher hatcher{.hatch = hatch, .outline = outline, .rule = rule};
             const auto least = double{hatch.family.spacing} * (hatcher.most() + static_cast<double>(made.verbs.size())) / static_cast<double>(vector_curve_limit);
-            return within("hatches.family.spacing", hatch.family.spacing, least, greatest_finite, row).transform([&] {
+            return within("family.spacing", hatch.family.spacing, least, greatest_finite, row).transform([&] {
                 std::ranges::for_each(std::views::repeat(hatcher, outline.empty() ? 0 : 1), [&](const Hatcher& held) { held.cover(made); });
                 return std::move(made);
             });

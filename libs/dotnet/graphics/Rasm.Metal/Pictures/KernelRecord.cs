@@ -94,7 +94,11 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
 
     [Description("Works over a shape, whose header stands in the record and whose steps stand behind it")]
     internal static Fin<KernelRecord> Shaped(DistanceField field, Matrix3x2 frame, Func<metal_field_program_parameters, KernelRecord> record)
-        => DistanceProgram.Of(field, frame).Map(shape => (Head: record(shape.Header), Steps: Walked(shape))).Map(static drawn => drawn.Head with { Record = drawn.Head.Record.Followed(drawn.Steps) });
+        => Plain(field, frame).Map(shape => (Head: record(shape.Header), Steps: Walked(shape))).Map(static drawn => drawn.Head with { Record = drawn.Head.Record.Followed(drawn.Steps) });
+
+    [Description("Steps of a shape for a kernel that binds no picture of distances")]
+    internal static Fin<DistanceProgram> Plain(DistanceField field, Matrix3x2 frame)
+        => DistanceProgram.Of(field, frame).Bind(static shape => Fault.Unless(shape.Distances.IsNone, ImagingReason.Unsupported, nameof(DistanceField.Traced)).Map(_ => shape));
 
     internal static Seq<BoundRecord<KernelSource>> Walked(DistanceProgram shape) => shape.Steps.Map(static step => BoundRecord.Of<metal_field_instruction_parameters, KernelSource>(step)).Strict();
 
@@ -121,14 +125,14 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
 
     internal IO<Unit> Encode(
         CommandStream stream, Seq<Option<IMTLTexture>> textures, Seq<(int Buffer, int Offset, IMTLTexture Texture)> handles = default, Option<MTLRegion> coverage = default)
-        => (from program in use(stream.Pipelines.Kernel(this))
+        => (from program in use(stream.Kernel(this))
             from buffers in IO.lift(program.Value.Placed(MTLBindingType.Buffer, Arguments(Buffers, handles)))
             from encoded in Encoded(stream, program.Value, textures.Map(static (texture, index) => texture.Map(image => (Slot: (nuint)index, Held: image))).Choose(identity).Strict(),
                 buffers, handles, coverage)
             select encoded).Bracket();
 
     internal IO<Unit> Encode(CommandStream stream, Seq<KernelArgument> written, Seq<KernelArgument> read, Seq<(int Buffer, int Offset, IMTLTexture Texture)> handles = default) {
-        return (from program in use(stream.Pipelines.Kernel(this))
+        return (from program in use(stream.Kernel(this))
                 from textures in IO.lift(Placed(program.Value, MTLBindingType.Texture, Textures(written), Textures(read)))
                 from buffers in IO.lift(Placed(program.Value, MTLBindingType.Buffer, Stored(written), Arguments(Stored(read), handles)))
                 from encoded in Encoded(stream, program.Value, textures.Choose(static bound => bound.Held.Map(image => (bound.Slot, Held: image))).Strict(), buffers, handles, None)
@@ -186,7 +190,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
         MTLRegion covered = coverage.IfNone(new MTLRegion(default, destination.DispatchSize));
         WorkKey work = Work([source]);
         Seq<IMTLTexture> tables = handles.Map(static handle => handle.Texture).Distinct().Strict();
-        return (from pipeline in use(stream.Pipelines.Drawing(Called(ShaderFunction.ImagingColorProgramDrawn), destination.PixelFormat))
+        return (from pipeline in use(stream.Drawing(Called(ShaderFunction.ImagingColorProgramDrawn), destination.PixelFormat))
                 from argument in Argument(destination.Device, Arguments([], handles)[0], 0)
                 from drawn in stream.Regions(work, (nuint)covered.Size.Width, (nuint)covered.Size.Height, new MTLSize(1, 1, 1)).IterM(piece => Drawn(piece, pipeline.Value, argument))
                 select drawn).Bracket();

@@ -1,4 +1,3 @@
-include("${CMAKE_CURRENT_LIST_DIR}/../shading/listing/listing.cmake")
 file(GLOB_RECURSE listing_documents CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/*.json")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

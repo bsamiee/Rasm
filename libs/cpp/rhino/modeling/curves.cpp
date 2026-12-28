@@ -246,12 +246,7 @@ extern "C" rhino_status rhino_curve_symmetrize(const ON_Geometry* curve, const r
 }
 
 extern "C" rhino_status rhino_curve_symmetries_read(const ON_Geometry* curve, double tolerance, double angle_tolerance_radians, rhino_rows planes) noexcept {
-    return values::boundary(
-        [=](const rhino_rows& receiver) {
-            return build_from(reflection_planes, values::as<ON_NurbsCurve>(curve), values::positive(tolerance), values::positive(angle_tolerance_radians))
-                .transform([&receiver](const ON_SimpleArray<ON_Plane>& mirrors) { values::deliver(receiver, mirrors); });
-        },
-        values::receiver_of(planes));
+    return values::boundary(planes, [=] { return build_from(reflection_planes, values::as<ON_NurbsCurve>(curve), values::positive(tolerance), values::positive(angle_tolerance_radians)); });
 }
 
 // --- [OVERLAPS]
@@ -361,19 +356,22 @@ auto solve(const ON_Surface& surface, std::span<const rhino_surface_node> nodes,
         });
 }
 
-auto samples_of(const Surface_path& path, std::span<const rhino_surface_node> nodes) -> std::vector<rhino_surface_sample> {
-    const auto sample = [](const ON_2dPoint& uv, double parameter) static { return rhino_surface_sample{.uv = {.x = uv.x, .y = uv.y}, .parameter = parameter, .node = -1, .reserved = 0U}; };
-    auto rows = std::views::zip_transform(sample, path.uv, path.parameters) | std::ranges::to<std::vector>();
+auto solved_nodes(const Surface_path& path, std::span<const rhino_surface_node> nodes) -> std::vector<rhino_surface_node> {
+    const auto solved = [](const ON_2dPoint& uv, double parameter) static {
+        return rhino_surface_node{.uv = {.x = uv.x, .y = uv.y}, .parameter = parameter, .node = -1, .fixed = false, .reserved = {}};
+    };
+    auto rows = std::views::zip_transform(solved, path.uv, path.parameters) | std::ranges::to<std::vector>();
     auto fixed = std::views::indices(static_cast<int>(nodes.size())) | std::views::filter([nodes](int node) { return nodes[static_cast<std::size_t>(node)].fixed; });
     std::ranges::for_each(std::views::zip(fixed, path.anchors), [&rows](const auto& pair) {
         const auto& [node, anchor] = pair;
-        rows[static_cast<std::size_t>(anchor)].node = node;
+        auto& row = rows[static_cast<std::size_t>(anchor)];
+        row.node = node;
+        row.fixed = true;
     });
     return rows;
 }
 
-auto solve_curve(
-    const ON_Surface& surface, std::span<const rhino_surface_node> nodes, const rhino_surface_curve_options& options, std::optional<const rhino_rows&> samples, std::optional<ON_Geometry*&> curve)
+auto solve_curve(const ON_Surface& surface, std::span<const rhino_surface_node> nodes, const rhino_surface_curve_options& options, const rhino_rows& solved, std::optional<ON_Geometry*&> curve)
     -> std::expected<void, values::Rhino_error> {
     return require(!curve || ON_IsValidPositiveNumber(options.fitting_tolerance), values::Rhino_error::invalid)
         .and_then([&options] { return level_tolerances(options); })
@@ -381,9 +379,10 @@ auto solve_curve(
         .and_then([&](const Surface_path& path) {
             return decode_optional(curve, [&](ON_Geometry*&) {
                 return values::adopt(std::unique_ptr<ON_NurbsCurve>{RhinoFitPointsOnSurface(surface, path.uv, options.fitting_tolerance, options.periodic)});
-            }).transform([&](std::optional<std::unique_ptr<ON_Geometry>> fitted) {
-                std::ranges::for_each(samples, [&](const rhino_rows& receiver) { values::deliver(receiver, samples_of(path, nodes)); });
-                std::ranges::for_each(fitted, [&curve](std::unique_ptr<ON_Geometry>& geometry) { *curve = geometry.release(); });
+            }).and_then([&](std::optional<std::unique_ptr<ON_Geometry>> fitted) {
+                return values::answer(solved, solved_nodes(path, nodes)).transform([&] {
+                    std::ranges::for_each(fitted, [&curve](std::unique_ptr<ON_Geometry>& geometry) { *curve = geometry.release(); });
+                });
             });
         });
 }
@@ -394,12 +393,12 @@ extern "C" rhino_status rhino_surface_curve_solve(const ON_Geometry* surface,
     const rhino_surface_node* _Nullable nodes,
     size_t count,
     const rhino_surface_curve_options* options,
-    rhino_rows samples,
+    rhino_rows solved,
     ON_Geometry* _Nullable* _Nullable curve) noexcept {
     const auto fitted = values::cleared(curve);
     return values::boundary(
-        [&, receiver = values::receiver_of(samples)](const rhino_surface_curve_options& request) {
-            return build_from([&](const ON_Surface& base, std::span<const rhino_surface_node> rough) { return solve_curve(base, rough, request, receiver, fitted); },
+        [&](const rhino_surface_curve_options& request) {
+            return build_from([&](const ON_Surface& base, std::span<const rhino_surface_node> rough) { return solve_curve(base, rough, request, solved, fitted); },
                 values::as<ON_Surface>(surface),
                 values::elements_of(nodes, count));
         },

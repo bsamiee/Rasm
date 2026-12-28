@@ -67,6 +67,7 @@ struct Surface_relief {
     float4 wall = float4(0.0F);
     float wall_depth = 0.0F;
     float wall_share = 1.0F;
+    float wall_from = 0.0F;
 };
 
 // --- [SURFACES]
@@ -144,7 +145,7 @@ struct Lit_surface {
                     roughness * roughness
                 };
             };
-            return depth > 0.0F && depth < deepest && reached >= 0.0F && reached < relief.wall_depth ? mirrored() : Inner_wall{};
+            return depth > 0.0F && depth < deepest && reached >= relief.wall_from && reached < relief.wall_depth ? mirrored() : Inner_wall{};
         };
         const bool holds_wall = metal::min(surface.transmission.a, relief.wall_depth) > 0.0F && metal::any(toward != 0.0F) && (side > 0.0F || !walks);
         const float2 upward(1.0F, side * handedness);
@@ -155,11 +156,13 @@ struct Lit_surface {
                 &metal_surface_properties::haze_anisotropy,
                 &metal_surface_properties::coat_anisotropy,
                 &metal_surface_properties::fuzz_lean,
+                &metal_surface_properties::haze_lean,
                 &metal_surface_properties::coat>(surface,
                 surface.anisotropy * upward,
                 surface.haze_anisotropy * upward,
                 surface.coat_anisotropy * upward,
                 surface.fuzz_lean * upward,
+                side * surface.haze_lean * upward,
                 float4(metal::powr(surface.coat.rgb, float3(pooled)), surface.coat.a)),
             .frame = base,
             .coat_frame = coat,

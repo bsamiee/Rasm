@@ -101,12 +101,12 @@ public static unsafe class Attributes {
             .Map(static rows => toHashMap(rows.GroupBy(static row => row.Attributes)
                 .Select(static held => (held.Key, toHashMap(held.Select(static row => (row.Viewport, row.Mode)))))));
 
+    internal static Fin<uint> Edit(ObjectAttributes staged, object subject, rhino_attributes_edit edit)
+        => Native.Value<uint>(subject, crc => Native.Sent<rhino_attributes_edit, rhino_status>(edit,
+            stated => DocumentNative.rhino_attributes_edit_apply((ON_3dmObjectAttributes*)Native.NonConstPointer(staged), stated, crc)), staged, subject);
+
     public static IO<uint> EditDecal(ObjectAttributes staged, DecalEdit edit) {
-        IO<uint> Apply(Func<rhino_decal_edit> change)
-            => IO.lift(() => Native.Value<uint>(edit, crc => {
-                rhino_decal_edit description = change();
-                return DocumentNative.rhino_attributes_decal_edit_apply((ON_3dmObjectAttributes*)Native.NonConstPointer(staged), &description, crc);
-            }, staged, edit));
+        IO<uint> Apply(Func<rhino_attributes_edit> change) => IO.lift(() => Edit(staged, edit, change()));
 
         return (edit switch {
             DecalEdit.Add add => use(Calls.Of(() => Decal.Create(add.Value)))
@@ -125,12 +125,12 @@ public static unsafe class Attributes {
                 .Bracket()
                 .Map(static _ => 0u),
             DecalEdit.Update update => Apply(() => new() {
-                kind = rhino_decal_edit_kind.update, crc = update.Crc, data = new() { decal = (ON_Decal*)update.Value.ConstPointer() },
+                kind = rhino_attributes_edit_kind.decal_update, decal_crc = update.Crc, data = new() { decal = (ON_Decal*)update.Value.ConstPointer() },
             }),
-            DecalEdit.Move move => Apply(() => new() { kind = rhino_decal_edit_kind.transform, crc = move.Crc, data = new() { transform = move.By } }),
-            DecalEdit.Show show => Apply(() => new() { kind = rhino_decal_edit_kind.show, crc = show.Crc, data = new() { visible = show.Visible } }),
-            DecalEdit.Order order => Apply(() => new() { kind = rhino_decal_edit_kind.order, crc = order.Crc, data = new() { position = order.Position } }),
-            DecalEdit.Cull => Apply(static () => new() { kind = rhino_decal_edit_kind.cull }),
+            DecalEdit.Move move => Apply(() => new() { kind = rhino_attributes_edit_kind.decal_transform, decal_crc = move.Crc, data = new() { transform = move.By } }),
+            DecalEdit.Show show => Apply(() => new() { kind = rhino_attributes_edit_kind.decal_show, decal_crc = show.Crc, data = new() { visible = show.Visible } }),
+            DecalEdit.Order order => Apply(() => new() { kind = rhino_attributes_edit_kind.decal_order, decal_crc = order.Crc, data = new() { position = order.Position } }),
+            DecalEdit.Cull => Apply(static () => new() { kind = rhino_attributes_edit_kind.decal_cull }),
         }).OnMainThread;
     }
 }
@@ -206,7 +206,7 @@ public static unsafe class AttributeSteps {
     public static Step<ObjectAttributes> MarkupId(Option<Guid> id) {
         Guid wanted = Conversions.Unset(id);
         return Step.Write<ObjectAttributes>(staged => Native.Available
-            ? IO.lift(() => Native.Value<byte>(wanted, _ => DocumentNative.rhino_attributes_markup_set((ON_3dmObjectAttributes*)Native.NonConstPointer(staged), wanted), staged)).Map(unit)
+            ? IO.lift(() => Attributes.Edit(staged, wanted, new() { kind = rhino_attributes_edit_kind.markup, data = new() { markup = wanted } })).Map(unit)
             : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(MarkupId)))) with {
             Holds = Some<Func<ObjectAttributes, bool>>(row => row.MarkupId == wanted),
         };
@@ -243,8 +243,9 @@ public static unsafe class AttributeSteps {
                 ? IO.fail<DisplayModeDescription>(Fault.Of(RhinoReason.Invalid, wanted))
                 : use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(wanted)))).As()
             .Bind(description => Native.Available
-                ? IO.lift(() => Native.Value<byte>((mode, id), _ => DocumentNative.rhino_attributes_display_mode_set(
-                    (ON_3dmObjectAttributes*)Native.NonConstPointer(staged), id, Conversions.Unset(mode)), staged)).Map(unit)
+                ? IO.lift(() => Attributes.Edit(staged, (mode, id), new() {
+                    kind = rhino_attributes_edit_kind.display_mode, data = new() { display_mode = new() { viewport = id, mode = Conversions.Unset(mode) } },
+                })).Map(unit)
                 : description.Match(
                     Some: value => IO.lift(() => {
                         _ = staged.SetDisplayModeOverride(value, id);

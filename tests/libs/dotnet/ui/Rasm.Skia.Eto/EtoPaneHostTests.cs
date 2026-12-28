@@ -8,7 +8,6 @@ using Rasm.Editing.Properties;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Hosting;
-using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
@@ -163,9 +162,9 @@ public sealed class EtoPaneHostTests {
             page.Show(new Size(100, 80));
             Drawable view = page.Host.Docked;
             page.Host.Present(page.Host.Pane(new Key.Ordinal(1u), PanePlane.Docked, SKRect.Create(17f, 29f, 30f, 20f)));
-            Atom<Seq<HostSignal.Received>> primary = Atom(Seq<HostSignal.Received>());
-            page.Host.Listen(signal => signal is HostSignal.Received { Event: InputEvent.Pointer { Button: var button } } received && button == PointerButton.Primary
-                ? primary.SwapIO(prior => prior.Add(received)).Map(static _ => true)
+            Atom<Seq<InputEvent.Pointer>> primary = Atom(Seq<InputEvent.Pointer>());
+            page.Host.Listen(signal => signal is InputEvent.Pointer pointer && pointer.Button == PointerButton.Primary
+                ? primary.SwapIO(prior => prior.Add(pointer)).Map(static _ => true)
                 : IO.pure(value: false)).Run();
             Control.ICallback callbacks = (Control.ICallback)((ICallbackSource)view).Callback;
             PointF press = new(21f, 36f);
@@ -183,7 +182,7 @@ public sealed class EtoPaneHostTests {
 
                 Assert.All(primary.Value, static heard => Assert.True(heard.Pane.IsNone));
                 Assert.Equal([(EditPhase.Begin, new SKPoint(21f, 36f)), (EditPhase.Commit, new SKPoint(90f, 70f))],
-                    primary.Value.Map(static heard => Assert.IsType<InputEvent.Pointer>(heard.Event)).Map(static pointer => (pointer.Phase, pointer.At)));
+                    primary.Value.Map(static pointer => (pointer.Phase, pointer.At)));
                 Assert.False(view.IsMouseCaptured);
             } finally {
                 view.ReleaseMouseCapture();
@@ -197,14 +196,14 @@ public sealed class EtoPaneHostTests {
             Key pane = new Key.Ordinal(1u);
             page.Host.Present(page.Host.Pane(pane, PanePlane.Above, SKRect.Create(17f, 29f, 30f, 20f)));
             Drawable surface = Assert.IsType<Drawable>(page.Popup.Content);
-            Atom<Seq<HostSignal.Received>> hovers = Atom(Seq<HostSignal.Received>());
-            page.Host.Listen(signal => signal is HostSignal.Received { Event: InputEvent.Hover } received
-                ? hovers.SwapIO(prior => prior.Add(received)).Map(static _ => true)
+            Atom<Seq<InputEvent>> hovers = Atom(Seq<InputEvent>());
+            page.Host.Listen(signal => signal is InputEvent.Hover hover
+                ? hovers.SwapIO(prior => prior.Add(hover)).Map(static _ => true)
                 : IO.pure(value: false)).Run();
 
             ((Control.ICallback)((ICallbackSource)surface).Callback).OnMouseMove(surface, new MouseEventArgs(MouseButtons.None, Keys.None, new PointF(4f, 7f)));
 
-            Assert.Equal(new HostSignal.Received(new InputEvent.Hover(new SKPoint(21f, 36f))) { Pane = pane }, Assert.Single(hovers.Value));
+            Assert.Equal(new InputEvent.Hover(new SKPoint(21f, 36f)) { Pane = pane }, Assert.Single(hovers.Value));
         });
 
     [Fact]

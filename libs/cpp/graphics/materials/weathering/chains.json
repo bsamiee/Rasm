@@ -24,7 +24,11 @@
                 { "stage": "material_frost_damage", "base": "soft_brick", "frosts": { "field": "frost" }, "years": { "field": "years" } },
                 { "stage": "material_fading", "base": "sunlit", "lightfastness": { "field": "lightfastness" }, "brightness": { "field": "light" }, "filtered": { "field": "light", "lane": "y" }, "sun": 0.0, "years": { "field": "years" } },
                 { "stage": "material_dust", "base": "open_ledge", "fall": { "field": "fallout", "lane": "z" }, "rains": { "field": "rain", "lane": "y" }, "washed": { "field": "rain", "lane": "z" }, "years": { "field": "years" } },
-                { "stage": "material_community", "base": "town_wall", "years": { "age": { "field": "years" }, "damp": { "field": "air", "lane": "z" }, "rain": { "field": "rain" }, "rains": { "field": "rain", "lane": "y" }, "drying": { "field": "drying" }, "light": { "field": "growing_light" }, "fallout": { "field": "fallout", "lane": "z" } } }
+                {
+                    "stage": "material_community",
+                    "base": "town_wall",
+                    "years": { "age": { "field": "years" }, "damp": { "field": "air", "lane": "z" }, "rain": { "field": "rain" }, "rains": { "field": "rain", "lane": "y" }, "drying": { "field": "drying" }, "light": { "field": "growing_light" }, "fallout": { "field": "fallout", "lane": "z" } }
+                }
             ]
         },
         "aged_wall": {

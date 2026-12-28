@@ -108,6 +108,17 @@ static inline int32_t appearance_step(const float value, const int32_t steps) {
     return step < steps ? step : steps - 1;
 }
 
+static inline Appearance_color appearance_grown(const Appearance_color held, const Appearance_color more) {
+    const Appearance_color grown = {{held.lab.x + more.share * more.lab.x, held.lab.y + more.share * more.lab.y, held.lab.z + more.share * more.lab.z}, held.share + more.share};
+    return grown;
+}
+
+static inline Appearance_color appearance_averaged(const Appearance_color sum) {
+    const float share = sum.share > 0.0F ? sum.share : 1.0F;
+    const Appearance_color mean = {{sum.lab.x / share, sum.lab.y / share, sum.lab.z / share}, sum.share};
+    return mean;
+}
+
 static inline int32_t appearance_nearest(const Appearance_color* _Nonnull const colors, const int32_t count, const packed_float3 lab) {
     int32_t nearest = 0;
     float least = __FLT_MAX__;
@@ -126,22 +137,17 @@ static inline int32_t appearance_binned(const float* _Nonnull const planes, cons
         bins[at] = none;
     }
     for (int32_t at = 0; at < count; at++) {
-        const packed_float3 lab = {planes[at], planes[count + at], planes[2 * count + at]};
-        const float share = planes[3 * count + at];
-        const int32_t red = appearance_step(1.25F * lab.y + 0.5F, appearance_chroma_steps);
-        const int32_t yellow = appearance_step(1.25F * lab.z + 0.5F, appearance_chroma_steps);
-        const int32_t bin = (appearance_step(lab.x, appearance_lightness_steps) * appearance_chroma_steps + red) * appearance_chroma_steps + yellow;
-        const Appearance_color held = bins[bin];
-        const Appearance_color grown = {{held.lab.x + share * lab.x, held.lab.y + share * lab.y, held.lab.z + share * lab.z}, held.share + share};
-        bins[bin] = grown;
+        const Appearance_color pixel = {{planes[at], planes[count + at], planes[2 * count + at]}, planes[3 * count + at]};
+        const int32_t red = appearance_step(1.25F * pixel.lab.y + 0.5F, appearance_chroma_steps);
+        const int32_t yellow = appearance_step(1.25F * pixel.lab.z + 0.5F, appearance_chroma_steps);
+        const int32_t bin = (appearance_step(pixel.lab.x, appearance_lightness_steps) * appearance_chroma_steps + red) * appearance_chroma_steps + yellow;
+        bins[bin] = appearance_grown(bins[bin], pixel);
     }
     int32_t kept = 0;
     for (int32_t at = 0; at < steps; at++) {
-        const Appearance_color held = bins[at];
-        const float share = held.share > 0.0F ? held.share : 1.0F;
-        const Appearance_color mean = {{held.lab.x / share, held.lab.y / share, held.lab.z / share}, held.share};
-        bins[kept] = mean;
-        kept = held.share > 0.0F ? kept + 1 : kept;
+        const float share = bins[at].share;
+        bins[kept] = appearance_averaged(bins[at]);
+        kept = share > 0.0F ? kept + 1 : kept;
     }
     return kept;
 }
@@ -172,18 +178,12 @@ static inline int32_t appearance_gathered(const Appearance_color* _Nonnull const
             sums[at] = none;
         }
         for (int32_t at = 0; at < count; at++) {
-            const Appearance_color bin = bins[at];
-            const int32_t near = appearance_nearest(colors, held, bin.lab);
-            const Appearance_color sum = sums[near];
-            const Appearance_color grown = {{sum.lab.x + bin.share * bin.lab.x, sum.lab.y + bin.share * bin.lab.y, sum.lab.z + bin.share * bin.lab.z}, sum.share + bin.share};
-            sums[near] = grown;
+            const int32_t near = appearance_nearest(colors, held, bins[at].lab);
+            sums[near] = appearance_grown(sums[near], bins[at]);
         }
         for (int32_t at = 0; at < held; at++) {
-            const Appearance_color sum = sums[at];
-            const float share = sum.share > 0.0F ? sum.share : 1.0F;
-            const Appearance_color mean = {{sum.lab.x / share, sum.lab.y / share, sum.lab.z / share}, sum.share};
-            colors[at] = sum.share > 0.0F ? mean : colors[at];
-            colors[at].share = sum.share;
+            colors[at] = sums[at].share > 0.0F ? appearance_averaged(sums[at]) : colors[at];
+            colors[at].share = sums[at].share;
         }
     }
     int32_t from = held;
@@ -199,12 +199,7 @@ static inline int32_t appearance_gathered(const Appearance_color* _Nonnull const
             least = apart < least ? apart : least;
         }
         if (from > 0) {
-            const Appearance_color one = colors[into];
-            const Appearance_color other = colors[from];
-            const float share = one.share + other.share;
-            const float mix = share > 0.0F ? other.share / share : 0.0F;
-            const Appearance_color both = {{one.lab.x + mix * (other.lab.x - one.lab.x), one.lab.y + mix * (other.lab.y - one.lab.y), one.lab.z + mix * (other.lab.z - one.lab.z)}, share};
-            colors[into] = both;
+            colors[into] = appearance_averaged(appearance_grown(appearance_grown(none, colors[into]), colors[from]));
             held--;
             colors[from] = colors[held];
         }

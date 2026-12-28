@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Drawing;
 using System.Numerics;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
@@ -35,17 +37,27 @@ internal static class Lenses {
         ]);
 
     internal static IO<Unit> Glared(Target target, ImageFilter.Glare pass)
-        => target.Scope.Record(nameof(Planners.imaging_glare_plan), pins => Gained(pass.Scene.Parameters(
-            glare_spread: default(imaging_glare_spread), glare_radian: (float)pass.Radian, glare_stored: default(shading_color_encoding), glare_destination: default(shading_color_encoding),
-            working: pass.Working, pins: pins), float.Exp2(pass.Scene.Highlights)), (imaging_glare_role.picture, target.Destination), [
-                (imaging_glare_role.scene, target.Source), (imaging_glare_role.coverage, pass.From), (imaging_glare_role.distance, pass.Distance), (imaging_glare_role.dirt, pass.Soil),
-            ]);
+        => target.Scope.Record(nameof(Planners.imaging_glare_plan), pins => Stated(pass, pins), (pass.Gathers ? imaging_glare_role.far : imaging_glare_role.picture, target.Destination), [
+            (imaging_glare_role.scene, target.Source), (imaging_glare_role.coverage, pass.From), (imaging_glare_role.distance, pass.Distance), (imaging_glare_role.dirt, pass.Soil),
+            (imaging_glare_role.far, pass.Gathers ? None : pass.Far),
+        ]);
 
-    private static imaging_glare_scene Gained(imaging_glare_scene scene, float gain) => scene with { glare = scene.glare with { tint = gain * scene.glare.tint } };
+    [Description("How a glare draws the part of a picture it names, for the reach its plan states")]
+    internal static unsafe Fin<PlannedOperation> Planned(ImageFilter.Glare pass)
+        => pass.Window.ToFin(Fault.Of(ImagingReason.Missing, nameof(pass.Window))).Map(whole => new PlannedOperation(
+            BundledNativeLibrary.Export(nameof(Planners.imaging_glare_plan)), pins => (nint)pins.Of<imaging_glare_scene>(new[] { Stated(pass, pins) }), whole.Extent, [
+                new PlannedResource((uint)imaging_glare_role.scene, None, Filled: true),
+                .. pass.Far.Map(static _ => new PlannedResource((uint)imaging_glare_role.far, None, Filled: true)).ToSeq(),
+            ]) { Wanted = 1UL << (int)imaging_glare_role.picture });
+
+    private static imaging_glare_scene Stated(ImageFilter.Glare pass, PinnedMemory pins)
+        => pass.Scene.Parameters(
+            glare_spread: default(imaging_glare_spread), glare_radian: (float)pass.Radian, glare_stored: default(shading_color_encoding), glare_destination: default(shading_color_encoding),
+            halvings: (uint)pass.Halvings, origin: pass.Window.Corner, whole: pass.Window.Size, working: pass.Working, pins: pins);
 
     internal static IO<Unit> Selected(Target target, ImageFilter.BrightPass pass)
         => target.Scope.Record(nameof(Planners.imaging_glare_plan), _ => new imaging_glare_scene {
-            glare = new imaging_glare { threshold = pass.Threshold, knee = pass.Knee, tint = Vector3.One, opacity = 1f },
+            glare = new imaging_glare { threshold = pass.Threshold, knee = pass.Knee, highlights = pass.Highlights, tint = Vector3.One, opacity = 1f }, strength = 1f, size = 1f,
         }, (imaging_glare_role.source, target.Destination), [(imaging_glare_role.scene, target.Source), (imaging_glare_role.coverage, pass.From)]);
 
     internal static IO<Unit> Spread(CommandScope scope, ProceduralField.Spread spread, MPSImage destination)
@@ -60,28 +72,25 @@ internal static class Lenses {
         };
 }
 
-internal static unsafe class Flares {
-    internal static IO<Unit> Drawn(CommandScope scope, ProceduralField.Flare flare, MPSImage destination) {
+internal static class Flares {
+    internal static IO<Unit> Drawn(CommandScope scope, ProceduralField.Flare flare, MPSImage destination)
+        => scope.Record(nameof(Planners.imaging_flare_plan), pins => Stated(flare, pins), (imaging_flare_role.light, destination), [
+            (imaging_flare_role.scene, flare.Scene), (imaging_flare_role.coverage, flare.From), (imaging_flare_role.depth, flare.Depth), (imaging_flare_role.aperture, flare.Opening),
+        ]);
+
+    private static unsafe imaging_flare_scene Stated(ProceduralField.Flare flare, PinnedMemory pins) {
+        FlareScene settings = flare.Settings;
         shading_camera_pose camera = flare.Camera.Map(static held => held.Parameters()).IfNone(default(shading_camera_pose));
         imaging_lamp[] lamps = [.. flare.Lamps.Map(lamp => {
             Anchor_parameters seen = new() { camera = camera, flags = lamp.Foremost ? imaging_anchor_flags.foremost : imaging_anchor_flags.none };
             return lamp.Lamp.Parameters(anchor: lamp.Place.Match(
                 Left: pixel => seen with { position = pixel }, Right: target => seen with { target = target, flags = seen.flags | imaging_anchor_flags.target }));
         })];
-        return scope.Record(nameof(Planners.imaging_flare_plan), pins => Stated(flare, camera.lens, lamps, pins), (imaging_flare_role.light, destination), [
-            (imaging_flare_role.scene, flare.Scene), (imaging_flare_role.source, flare.Source), (imaging_flare_role.depth, flare.Depth),
-            (imaging_flare_role.aperture, flare.Opening), (imaging_flare_role.before, flare.Before),
-        ]);
-    }
-
-    private static imaging_flare_scene Stated(ProceduralField.Flare flare, shading_camera_lens view, imaging_lamp[] lamps, PinnedMemory pins) {
-        FlareScene settings = flare.Settings;
         imaging_flare_scene scene = settings.Parameters(
-            flare_lens_projection: view, flare_lens_pupil_iris_circumradius: settings.Flare.Lens.Pupil.Iris.Circumradius,
+            flare_lens_projection: flare.View.Map(static view => view.Parameters()).IfNone(default(shading_camera_lens)), flare_lens_pupil_iris_circumradius: settings.Flare.Lens.Pupil.Iris.Circumradius,
             flare_lens_glass_seed: new HashSeed(settings.Flare.Lens.Glass.Seed, 0u, 0u).Parameters(), flare_seconds: flare.Seconds, flare_elements: (uint)settings.Elements.Count,
-            lamps: settings.Elements.IsEmpty && settings.Glass.Faces.IsEmpty ? default(imaging_lamp_rows)
-                : new imaging_lamp_rows { first = pins.Of<imaging_lamp>(lamps), count = (uint)lamps.Length },
-            pins: pins, working: flare.Working, shafts_lamp: lamps.FirstOrDefault(), shafts_seed: flare.Draw.Parameters());
+            lamps: new imaging_lamp_rows { first = pins.Of<imaging_lamp>(lamps), count = (uint)lamps.Length }, shafts_lamp: default(imaging_lamp), shafts_seed: flare.Draw.Parameters(),
+            halvings: (uint)flare.Halvings, origin: flare.Window.Corner, whole: flare.Window.Size, pins: pins, working: flare.Working);
         return lamps is [] ? scene with { shafts = default(imaging_shafts) } : scene;
     }
 }
@@ -90,9 +99,17 @@ internal static class Sensors {
     internal static IO<Unit> Captured(Target target, ImageFilter.Captured pass)
         => target.Scope.Record(nameof(Planners.imaging_sensor_plan),
             _ => pass.Camera.Parameters(working: pass.Working, seed: pass.Frame.Parameters(),
-                origin: pass.Window.Map(static held => new metal_grid_origin { x = (uint)held.Origin.X, y = (uint)held.Origin.Y }).IfNone(default(metal_grid_origin)),
-                whole: pass.Window.Map(static held => new metal_grid_origin { x = (uint)held.Extent.Width, y = (uint)held.Extent.Height }).IfNone(default(metal_grid_origin))),
+                origin: pass.Window.Corner, whole: pass.Window.Size),
             (imaging_sensor_role.picture, target.Destination), [
                 (imaging_sensor_role.scene, target.Source), (imaging_sensor_role.infrared, pass.Infrared), (imaging_sensor_role.lamp, pass.Lamp),
             ]);
+}
+
+internal static class PictureWindows {
+    extension(Option<(PixelExtent Extent, Point Origin)> window) {
+        internal metal_grid_origin Corner => window.Map(static held => new metal_grid_origin { x = (uint)held.Origin.X, y = (uint)held.Origin.Y }).IfNone(default(metal_grid_origin));
+
+        [Description("Size of the whole picture, 0 where all of it is drawn")]
+        internal metal_grid_origin Size => window.Map(static held => new metal_grid_origin { x = (uint)held.Extent.Width, y = (uint)held.Extent.Height }).IfNone(default(metal_grid_origin));
+    }
 }

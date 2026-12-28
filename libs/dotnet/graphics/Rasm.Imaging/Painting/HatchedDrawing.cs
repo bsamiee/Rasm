@@ -29,7 +29,8 @@ public sealed record HatchedDrawing(
 
     public static HatchedDrawing Default { get; } = new([hatch_layer_engraved, hatch_layer_engraved_crossing]);
     public static HatchedDrawing AlongForm { get; } = Default with { Form = Some(new FormGuides()), Toning = 1f };
-    public static HatchedDrawing Burin { get; } = AlongForm with {
+    [Description("Engraving after Hendrick Goltzius. Where the second family of lines breaks off toward the light, dots stand in the lozenges between the two")]
+    public static HatchedDrawing DotAndLozenge { get; } = AlongForm with {
         Layers = [hatch_layer_engraved, hatch_layer_engraved_crossing with { marks = hatch_layer_engraved_crossing.marks with { breaking = 0.7f }, counted = 1u }, hatch_layer_engraved_dots],
     };
     public static HatchedDrawing Pen { get; } = AlongForm with { Layers = [hatch_layer_pen, hatch_layer_pen with { marks = hatch_layer_pen.marks with { onset = 0.25f }, angle = 0.9f }] };
@@ -89,9 +90,9 @@ public sealed record HatchedDrawing(
                    Layers.Count is >= 1 and <= hatch_most_layers && float.IsNormal(scale) && scale > 0f && float.IsFinite(closest) && float.IsFinite(Bend), ImagingReason.Range,
                    (Layers.Count, Spacing, Bend))
                from map in Map.Traverse(context.Image).As()
-               from form in Form.Traverse(guides => guides.Measured(seen, 0.5f * closest, context)).As()
+               from lead in Form.Traverse(guides => guides.Led(seen, light, 0.5f * closest, context)).As()
                let drawn = new Picture.Filtered(seen, new ImageFilter.Hatched(laid, context.Working.Linear(Ink), context.Working.Linear(Paper), context.Working) {
-                   Hand = Hand, Form = form, Following = form.IsSome ? Following : 0f, Contrast = Contrast, Toning = Toning, Seed = uint.CreateTruncating(Seed),
+                   Hand = Hand, Lead = lead.IfNone(static () => new FormLead()), Following = Form.IsSome ? Following : 0f, Smoothing = 0.5d * closest, Contrast = Contrast, Toning = Toning, Seed = uint.CreateTruncating(Seed),
                    Relief = map.Map(frame => (Relief.Map(height: Hatch_relief.height, normal: Hatch_relief.normal), Picture.Of(frame), Bend)),
                })
                select Some<EffectResult>(drawn.Converted(light, context.Encoding));

@@ -1,120 +1,184 @@
+using System.ComponentModel;
 using System.Globalization;
-using System.Runtime.CompilerServices;
-using BitFaster.Caching.Lru;
+using System.Text;
+using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
+using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
+using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Interactions;
+using Rasm.Skia.Layout;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Traversals;
 using Rasm.Typography;
-using Rasm.Unicode;
-using SuperLinq;
 
 namespace Rasm.Skia.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class TextFlow {
-    private static readonly FastConcurrentLru<Seq<string>, TextFlow> s_flows = new(capacity: 32);
+internal sealed class SourceText {
+    private const int ScriptBlock = 7;
 
     private readonly int[] _starts;
+    private readonly int[] _ends;
 
-    public Seq<string> Parts { get; }
-    public string Content { get; }
+    internal string Content { get; }
+    internal int Count => _starts.Length;
+    internal string this[int part] => Content[_starts[part].._ends[part]];
+    internal string Scripts => field ??= string.Concat(Content.EnumerateRunes().Where(static rune => !rune.IsAscii)
+        .DistinctBy(static rune => rune.Value >> ScriptBlock).Select(static rune => rune.ToString()).Prepend("0"));
+    internal Interaction.Choose Lines => field ??= new(toSeq(Range(0, Count)).Map(CodeView.LineKey).Strict());
 
-    private TextFlow(Seq<string> parts) {
-        Parts = parts;
-        Content = string.Join('\n', parts.AsEnumerable());
-        _starts = [.. parts.Offsets(0, static (at, part) => at + part.Length + 1, static (_, at) => at)];
+    private SourceText(string content, Seq<(int Start, int End)> parts)
+        => (Content, _starts, _ends) = (content, [.. parts.Map(static part => part.Start)], [.. parts.Map(static part => part.End)]);
+
+    internal static SourceText Of(string file)
+        => new(file, toSeq(LanguageExt.List.unfold(0, start => start > file.Length ? Option<((int Start, int End), int)>.None
+            : file.AsSpan(start).IndexOfAny('\r', '\n') switch {
+                < 0 => Some(((Start: start, End: file.Length), file.Length + 1)),
+                var length => Some(((Start: start, End: start + length),
+                    start + length + (file.AsSpan(start + length).StartsWith("\r\n", StringComparison.Ordinal) ? 2 : 1))),
+            })).Strict());
+
+    internal static SourceText Of(Seq<string> parts)
+        => new(string.Join('\n', parts.AsEnumerable()),
+            parts.Offsets(0, static (at, part) => at + part.Length + 1, static (part, at) => (Start: at, End: at + part.Length)).Strict());
+
+    // --- [PLACES]
+
+    internal int PartAt(int offset) => int.Clamp(_starts.UpperBound(offset) - 1, 0, int.Max(0, Count - 1));
+
+    internal System.Range Bounded(System.Range parts) {
+        int start = int.Clamp(parts.Start.GetOffset(Count), 0, Count);
+        return start..int.Clamp(parts.End.GetOffset(Count), start, Count);
     }
 
-    public static TextFlow Of(Seq<string> parts) => s_flows.GetOrAdd(parts, static held => new(held));
+    internal Seq<System.Range> Matches(Search find, CultureInfo culture)
+        => find.Terms.IsEmpty ? [] : toSeq(Range(0, Count)).Bind(part => Matches(part, find, culture)).Strict();
 
-    public Option<int> PartAt(int offset)
-        => Parts.IsEmpty ? None : Some(_starts.AsSpan().BinarySearch(offset) switch { < 0 and var next => int.Max(0, ~next - 1), var exact => exact });
+    internal Seq<System.Range> Matches(int part, Search find, CultureInfo culture)
+        => find.Ranges(this[part], culture).Map(hit => (_starts[part] + hit.Start.Value)..(_starts[part] + hit.End.Value));
 
-    public Seq<System.Range> Matches(Search find, CultureInfo culture)
-        => toSeq(Range(0, Parts.Count)).Bind(part => Located(find, part, culture)).Strict();
+    // --- [SELECTION]
 
-    public Option<TextSelection> Next(Search find, TextSelection from, CultureInfo culture, bool backward = false) {
-        (int start, int end) = from.Range;
-        int count = Parts.Count;
-        return PartAt(backward ? start : end).Bind(first => toSeq(Range(0, count + 1)).Choose(step => {
-            Seq<System.Range> hits = Located(find, (int)(((long)first + (backward ? count - step : step)) % count), culture);
-            return (backward ? hits.Rev() : hits).Find(hit => step > 0 || (backward ? hit.End.Value <= start : hit.Start.Value >= end));
-        }).Head).Map(hit => new TextSelection(Content, hit.Start.Value, hit.End.Value) { Affinity = CaretAffinity.Trailing });
-    }
+    internal TextSelection Whole(int part) => new(Content, _starts[part], _ends[part]) { Affinity = CaretAffinity.Trailing };
 
-    private Seq<System.Range> Located(Search find, int part, CultureInfo culture) {
-        int start = _starts[part];
-        return find.Ranges(Parts[part], culture).Map(hit => (start + hit.Start.Value)..(start + hit.End.Value));
-    }
+    internal IO<Unit> Reached(Option<Bound<TextSelection>> selection, int part)
+        => selection.Map(bound => bound.Write(EditPhase.Commit, new TextSelection(Content, _ends[part], _ends[part]))).IfNone(unitIO);
 
-    internal View.Text Selectable(View.Text text, int part, Bound<TextSelection> selection)
-        => string.Equals(text.Content, Parts[part], StringComparison.Ordinal) ? text with {
-            Behavior = text.Behavior with {
-                Interaction = new Interaction.Select(selection with {
-                    Value = selection.Value.Filter(held => string.Equals(held.Text, Content, StringComparison.Ordinal)) || Some(new TextSelection(Content, 0, 0)),
-                }) { Start = _starts[part] },
-            },
-        } : text;
+    internal View.Text Selectable(View.Text text, int part, Option<Bound<TextSelection>> selection)
+        => selection.Map(bound => text with {
+            Behavior = text.Behavior with { Interaction = new Interaction.Select(bound) { Start = _starts[part] } },
+        }).IfNone(text);
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+internal sealed record Folding(HashMap<int, int> Folds, HashMap<int, int> Closed, Func<int, Option<IO<Unit>>> Toggle) {
+    [Description("Rows in sight, going from the first row of a closed fold to the one after its last")]
+    internal static Seq<int> Shown(int count, HashMap<int, int> closed)
+        => toSeq(LanguageExt.List.unfold(0, row => row < count ? Some((row, closed.Find(row).IfNone(row + 1))) : Option<(int, int)>.None)).Strict();
+}
 
-internal static class SourceText {
-    private static readonly ConditionalWeakTable<StyleRole, StyleRole> s_marked = [];
+[Description("What a file, a comparison and a page share: words to find, a selection and folds, each kept by the session where the caller holds none")]
+internal sealed class Reader {
+    private static readonly Messages s_words = Messages.Of(typeof(CodeView).Assembly);
 
-    internal static System.Range Bounded(System.Range range, int length) {
-        int start = int.Clamp(range.Start.GetOffset(length), 0, length);
-        return start..int.Clamp(range.End.GetOffset(length), start, length);
+    private readonly BuildContext _context;
+    private readonly Key _owner;
+    private readonly Option<Bound<SessionLayout>> _layout;
+    private readonly Option<Bound<string>> _query;
+
+    internal CultureInfo Culture { get; }
+    internal Search Find { get; }
+
+    internal Reader(BuildContext context, Key owner, Search find, Option<Bound<string>> query, bool searchable) {
+        (_context, _owner, _layout, Culture) = (context, owner, context.Layout.Filter(static held => held.Settable), context.Format.Culture);
+        _query = query || (searchable ? _layout.Map(layout => layout.Query(new Key.Named(nameof(Find)).Under(owner)) with { Name = Say("Find") }) : None);
+        Find = _query.Bind(static held => held.Value).Filter(static text => text.AsSpan().ContainsAnyExcept('*')).Map(text => new Search(find.Terms.Add(text))).IfNone(find);
     }
 
-    internal static Seq<int> Spanned(System.Range lines) => toSeq(Range(lines.Start.Value, lines.End.Value - lines.Start.Value));
+    internal string Say(string text, params Seq<(string Name, MessageValue Value)> arguments) => s_words.Write(Culture, text, arguments);
 
-    internal static Seq<int> Outside(Seq<System.Range> hidden, int count)
-        => toSeq(toSeq(hidden.OrderBy(static range => range.Start.Value))
-            .Fold(Seq<System.Range>(), static (held, next) => held.Last.Filter(prior => next.Start.Value <= prior.End.Value).Match(
-                Some: prior => held.Init.Add(prior.Start..int.Max(prior.End.Value, next.End.Value)),
-                None: () => held.Add(next)))
-            .Prepend(0..0).Append(count..count)
-            .Window(2, static pair => Spanned(pair[0].End..pair[1].Start))).Flatten().Strict();
+    // --- [TEXT]
 
-    internal static StyleSheet Faced(StyleRole role, TextStyle textStyle) => new([(role, ViewStyle.Empty with { TextStyle = textStyle })]);
+    internal Option<Bound<TextSelection>> Selecting(Option<Bound<TextSelection>> stated, string content, string side = nameof(TextSelection))
+        => (stated || _layout.Map(layout => layout.Selected(new Key.Named(side).Under(_owner), content))).Map(bound => bound with {
+            Value = bound.Value.Filter(held => string.Equals(held.Text, content, StringComparison.Ordinal)) || Some(new TextSelection(content, 0, 0)),
+        });
 
-    internal static (Seq<Span> Runs, StyleSheet Rules) Marked(string source, Seq<Span> runs, Search find, StyleSheet styles, CultureInfo culture,
-        Seq<(System.Range Range, Option<StyleRole> Role, HashSet<StyleState> States)> marks = default) {
-        Seq<(System.Range Range, Option<StyleRole> Role, HashSet<StyleState> States)> hits = find.Ranges(source, culture)
-            .Map(static hit => (Range: hit, Role: Some(StyleRole.Mark), States: HashSet<StyleState>()));
-        Lazy<Seq<int>> stops = new(() => TextBoundaries.Graphemes(source));
-        bool simple = !source.AsSpan().ContainsAnyExceptInRange('\0', '\x7f') && !source.Contains("\r\n", StringComparison.Ordinal);
-        Seq<(int Start, int End, Option<StyleRole> Role, HashSet<StyleState> States)> ranges = (marks + hits).Map(mark => {
-            System.Range range = Bounded(mark.Range, source.Length);
-            return simple || range.Start.Value == range.End.Value ? (range.Start.Value, range.End.Value, mark.Role, mark.States)
-                : (TextBoundaries.Nearest(stops.Value, range.Start.Value), TextBoundaries.Nearest(stops.Value, range.End.Value, after: true), mark.Role, mark.States);
-        }).Filter(static range => range.Item1 < range.Item2).Strict();
-        return ranges.IsEmpty ? (runs, StyleSheet.Empty) : Painted();
+    [Description("A line as written. Spans that lost or changed a letter of it are left out, so what a person reads is what they copy")]
+    internal Seq<Span> Written(string source, Seq<Span> spans, Seq<LineMark> marks)
+        => Find.Marked(source, string.Equals(string.Concat(spans.Map(static span => span.Text)), source, StringComparison.Ordinal) ? spans : [source],
+            marks.Choose(static mark => (mark.Range || mark.Role.Map(static _ => System.Range.All)).Map(at => (at, mark.Role, mark.States))).Strict(), Culture);
 
-        (Seq<Span>, StyleSheet) Painted() {
-            Seq<(Span Span, Option<StyleRole> Shaded)> parts = Span.Cut(runs, ranges.Bind(static range => Seq(range.Start, range.End)))
-                .Offsets(0, static (at, run) => at + run.Text.Length, (run, at) => {
-                    Seq<(int Start, int End, Option<StyleRole> Role, HashSet<StyleState> States)> over = ranges.Filter(range => range.Start <= at && range.End >= at + run.Text.Length);
-                    Span styled = over.Fold(run, static (span, mark) => span with {
-                        Role = mark.Role.Filter(static role => role != StyleRole.Mark) || span.Role,
-                        States = span.States.Union(mark.States),
-                    });
-                    return over.Exists(static mark => mark.Role == Some(StyleRole.Mark))
-                        ? styled.Role.Filter(static role => role != StyleRole.Mark).Match(
-                            Some: origin => {
-                                StyleRole shade = s_marked.GetOrAdd(origin, static role => new(role));
-                                return (styled with { Role = shade }, Some(shade));
-                            }, None: () => (styled with { Role = StyleRole.Mark }, None))
-                        : (styled, None);
-                }).Strict();
-            ViewStyle mark = styles.Resolve(StyleRole.Mark);
-            return (parts.Map(static part => part.Span), new StyleSheet(toHashMap(parts.Choose(static part => part.Shaded).Distinct()
-                .Map(role => (role, ViewStyle.Empty with { TextStyle = mark.TextStyle, TextPaint = mark.TextPaint, States = mark.States })))));
-        }
+    // --- [FOLDS]
+
+    internal Folding Folded(HashMap<int, int> folds, Func<int, Key> keyOf, Option<Bound<HashSet<Key>>> stated, Option<int> seen, Func<int, IO<Unit>> leaves, bool starts = false) {
+        HashSet<Key> turned = (stated.Map(static bound => bound.Value) || _layout.Map(static layout => layout.Value.Map(static held => held.Unfolded))).Bind(identity).IfNone([]);
+        return new(folds, folds.Filter((row, end) => Closes(row) && !Holds(row, end)), row => folds.Find(row).Bind(end => Holds(row, end)
+            ? Some((Closes(row) ? unitIO : Turn(row).IfNone(unitIO)) >> leaves(row)) : Turn(row)));
+
+        Key Named(int row) => stated.IsSome ? keyOf(row) : keyOf(row).Under(_owner);
+
+        bool Closes(int row) => turned.Contains(Named(row)) != starts;
+
+        bool Holds(int row, int end) => seen.Exists(at => at > row && at < end);
+
+        Option<IO<Unit>> Turn(int row) => stated.Match(
+            Some: bound => bound.Settable
+                ? Some(bound.Edited(new Edit<HashSet<Key>>(EditPhase.Commit, held => held.SymmetricExcept([Named(row)])) { Value = turned })) : None,
+            None: () => _layout.Map(layout => layout.Unfolded(Named(row)).Write(EditPhase.Commit, !turned.Contains(Named(row)))));
     }
+
+    internal static Seq<View> Chevron(Folding folding, int row, Func<int, string> label)
+        => folding.Folds.IsEmpty ? [] : [Buttons.Disclosure(folding.Folds.Find(row).Map(_ => folding.Closed.Find(row).IsNone), folding.Toggle(row),
+            label: folding.Folds.Find(row).Map(end => label(end - row)))];
+
+    internal Seq<View> Hidden(Folding folding, int row)
+        => folding.Closed.Find(row).Map(end => Badge($"\u2026 +{Culture.Figure(end - row - 1)}", folding.Toggle(row), Say("Lines.Hidden", ("count", end - row - 1)))).ToSeq();
+
+    internal static View Badge(string text, Option<IO<Unit>> run, string label)
+        => Buttons.Pressable([new View.Text(text) { MaxLines = 1 }], run.Map<Interaction>(static act => new Interaction.Press(_ => act)), new() { Label = label }, role: StyleRole.Badge);
+
+    // --- [SEARCH]
+
+    internal Seq<(Bound<TextSelection> Into, System.Range At)> Found(SourceText text, Option<Bound<TextSelection>> selection)
+        => selection.Map(bound => _context.Remembered((Text: text, Find, Culture), static given => given.Text.Matches(given.Find, given.Culture)).Map(at => (Into: bound, At: at)).Strict()).IfNone([]);
+
+    internal View Searched(View body, Seq<(Bound<TextSelection> Into, System.Range At)> hits, Seq<View> beside = default) {
+        Option<int> current = Standing(static (hit, held) => (hit.Start.Value, hit.End.Value) == held.Range);
+        return _query.Map<View>(query => new View.Flex(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Horizontal, [
+            new TextField(query) { Kind = ControlKind.Search, Submitted = Some<Func<string, IO<Unit>>>(_ => Step(1).IfNone(unitIO)) }.Stretched(PhysicalAxis.Horizontal),
+            .. query.Value.Exists(static text => text.Length > 0) ? Counted().Cons(Steps("Find.Previous", "Find.Next", Step)) : [],
+            .. beside,
+        ]) {
+            Style = StyleRole.Toolbar,
+            Align = UnitPoint.Center,
+            Width = Sizing.Fill,
+            Accessibility = new() { Role = AccessibilityRole.Toolbar, Label = Say("Find") },
+        }, body) { Gap = Gap.Row }.Grown()).IfNone(body);
+
+        View Counted() => new View.Text(current.Map(at => Say("Find.At", ("index", at + 1), ("count", hits.Count))).IfNone(() => Say("Find.Count", ("count", hits.Count)))) {
+            Role = TypeRole.Note,
+            Accessibility = new() { Role = AccessibilityRole.Status, Live = LiveRegion.Polite },
+        };
+
+        Option<IO<Unit>> Step(int by)
+            => hits.IsEmpty ? None : hits.At(Wrapped(current.Map(at => at + by).IfNone(() => Standing(static (hit, held) => hit.Start.Value >= held.Range.End).IfNone(0) - (by < 0 ? 1 : 0))))
+                .Bind(static hit => hit.Into.Value.Map(held => hit.Into.Write(EditPhase.Commit, held.WithRange(hit.At.Start.Value, hit.At.End.Value, CaretAffinity.Trailing))));
+
+        int Wrapped(int at) => (at + hits.Count) % hits.Count;
+
+        Option<int> Standing(Func<System.Range, TextSelection, bool> stands)
+            => hits.Map(static (hit, index) => (Hit: hit, Index: index)).Find(row => row.Hit.Into.Value.Exists(held => stands(row.Hit.At, held))).Map(static row => row.Index);
+    }
+
+    internal Seq<View> Steps(string previous, string next, Func<int, Option<IO<Unit>>> step)
+        => Seq((Label: previous, By: -1), (Label: next, By: 1)).Map<View>(way => Buttons.Pressable(
+            [new View.Layers { Style = ElementStyle.Styled(StyleRole.Chevron, new ViewStyle { Turn = 90f * way.By }) }],
+            step(way.By).Map<Interaction>(static run => new Interaction.Press(_ => run)), new() { Label = Say(way.Label) })).Strict();
 }

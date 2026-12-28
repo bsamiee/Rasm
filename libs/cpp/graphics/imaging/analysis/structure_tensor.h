@@ -47,10 +47,10 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_structure_role 
 } imaging_structure_role;
 
 typedef struct SUBJECT(pattern) imaging_structure {
-    float deviation PARAMETER(parameter_unit_pixel, 0.0F, 4096.0F, "Pixels over which directions are averaged") USUAL(1.0F, 8.0F);
+    float deviation PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Pixels over which directions are averaged") USUAL(1.0F, 8.0F);
     float faint PARAMETER(parameter_unit_one,
         0.0F,
-        1.0F,
+        __FLT_MAX__,
         "Change for each pixel below which a place shows no direction of its own and takes the one around it. A drawn stroke this many times stronger reaches as many times farther")
         USUAL(0.003F, 0.03F);
 } imaging_structure;

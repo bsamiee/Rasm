@@ -2,7 +2,7 @@ internal import ChartsLayout
 public import CoreGraphics
 internal import Foundation
 internal import MemberwiseInit
-internal import Rendering
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 
@@ -55,7 +55,9 @@ extension ChartFrame {
         return SIMD2(Double(values.x) + across.origin, Double(values.y) + up.origin)
     }
 
-    func record(in area: CGRect) -> chart_frame {
+    func record(in area: CGRect) -> chart_frame { stated(in: area).held }
+
+    private func stated(in area: CGRect) -> chart_frame {
         let radius = min(area.width, area.height) / 2
         return switch layout {
         case .rectangular:
@@ -67,4 +69,10 @@ extension ChartFrame {
                 sweep: Float(sweep.radians), layout: .round)
         }
     }
+}
+
+extension ChartFrame: Ranged {
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { stated(in: frame.bounds).refusals }
+
+    public func refusals(of layers: [any ChartLayer], in frame: EffectFrame) -> [RenderingError.Refusal] { refusals(in: frame) + layers.flatMap { layer in layer.refusals(in: frame) } }
 }

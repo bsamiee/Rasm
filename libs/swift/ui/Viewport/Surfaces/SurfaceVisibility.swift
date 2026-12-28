@@ -19,7 +19,7 @@ public import ViewportLayout
     public var record: viewport_reflection = .ground
 }
 
-extension viewport_occlusion: NativeRecord {}
+extension viewport_occlusion: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

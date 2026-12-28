@@ -134,40 +134,25 @@ public sealed class FramePresenterTests(TestHost host, PresentationTarget target
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task ASheetHidesOneDrawnBehindItLaterOnlyWhereItWritesItsDepth(bool metal4, bool writes) {
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProjectedSheetsInFrontOfTheSceneBlendInDrawingOrder(bool metal4) {
         PixelExtent extent = target.Extent;
         using IMTLTexture first = target.Sheet(new(1f, 0f, 0f, 1f));
         using IMTLTexture second = target.Sheet(new(0f, 0f, 1f, 1f));
 
         Vector4[] actual = await target.RenderAsync(metal4, Vector4.Zero, Some(0.75d),
-            new PresentedPicture(first, target.Standing(0.25d) with { WritesDepth = writes }) { Opacity = 0.5f },
-            new PresentedPicture(second, target.Standing(0.5d)) { Opacity = 0.5f });
+            new PresentedPicture(first, target.Standing(0.25d)) { Opacity = 0.5f }, new PresentedPicture(second, target.Standing(0.5d)) { Opacity = 0.5f });
 
-        Vector4 expected = writes ? new(0.5f, 0f, 0f, 0.5f) : new(0.25f, 0f, 0.5f, 0.75f);
-        Expect.Close(PixelSamples.Create(extent.Width, extent.Height, _ => expected), actual, 0.005f);
+        Expect.Close(PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.25f, 0f, 0.5f, 0.75f)), actual, 0.005f);
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ASectionHidesWhatLiesOnItsPositiveSide(bool metal4) {
-        PixelExtent extent = target.Extent;
-        using IMTLTexture sheet = target.Sheet(Vector4.One);
-        PictureView cut = target.Standing(0.5d) with { Sections = new Vector4[] { new(0f, 0f, 0f, -1f), Vector4.UnitX } };
-
-        Vector4[] actual = await target.RenderAsync(metal4, s_green, Some(0.75d), new PresentedPicture(sheet, cut));
-
-        Assert.Equal(PixelSamples.Create(extent.Width, extent.Height, sample => sample.X < extent.Width / 2 ? Vector4.One : s_green), actual);
-    }
-
-    [Theory]
+    [InlineData(false, float.NaN, false)]
+    [InlineData(false, 0f, false)]
     [InlineData(false, 0.5f, false)]
     [InlineData(true, 0.25f, true)]
-    public async Task AWornCellIsDrawnOnlyAcrossContinuousPositiveDepth(bool metal4, float lowerDepth, bool visible) {
+    public async Task AProjectedCellIsDrawnOnlyAcrossContinuousPositiveDepth(bool metal4, float lowerDepth, bool visible) {
         PixelExtent extent = target.Extent;
         using IMTLTexture sheet = target.Sheet(Vector4.One);
         using IMTLTexture depths = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height,

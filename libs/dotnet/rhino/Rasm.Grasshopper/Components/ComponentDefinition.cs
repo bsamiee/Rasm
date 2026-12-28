@@ -18,7 +18,10 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
     public ThreadingState Threading { get; init; } = ThreadingState.MultiThreaded;
     public NameIconMode IconMode { get; init; }
     public MetaMixing Mixing { get; init; } = MixingBehaviour.Default;
+
+    [System.ComponentModel.Description("Answers an iteration whose inputs stayed the same with its last result. A function over all iterations is sent the changed ones alone, so it reads each by itself")]
     public bool KeepsIterations { get; init; }
+
     public SolvePhases Phases { get; init; } = new();
     public Option<Action<SolutionData, DisplayBag, CancellationToken>> Display { get; init; }
     public Seq<ViewportWidget> Widgets { get; init; }

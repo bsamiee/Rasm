@@ -1,12 +1,16 @@
+using System.Globalization;
+using System.Numerics;
 using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
 using Arches.Viewport.Inspection;
 using Arches.Walls;
 using CsCheck;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Geometry.Statics;
 using Rasm.Masonry;
-using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
 
 namespace Arches.Tests;
@@ -18,73 +22,166 @@ public sealed class StandingTests {
 
     private static Arch Semicircle => new(ArchShape.First(ArchType.Semicircular), Span);
 
+    private static ArchState InMetres(Arch arch) => new(arch, [], 1d);
+
     private static Task<Fin<RingStability>> SolvedAsync(Arch arch) => Expect.RunSafeAsync(ThrustSolutions.Solve(arch));
+
+    private static async Task<string> SaidAsync(Arch arch)
+        => (await SolvedAsync(arch)).Match(
+            Succ: standing => ThrustSolutions.Sentence(standing, new QuantityFormat(CultureInfo.InvariantCulture), arch),
+            Fail: error => ThrustSolutions.Unavailable(arch, error));
+
+    private static async Task<Detent> MarkedAsync(ArchState state, string name) {
+        _ = await ThrustSolutions.Places(state).RunAsync(TestContext.Current.CancellationToken);
+        return Assert.Single(Assert.IsType<Domain<double>.Measured>(ArchParameters.Ring.Domain(state)).Scale.Detents, mark => string.Equals(mark.Name, name, StringComparison.Ordinal));
+    }
 
     // --- [THICKNESS]
 
-    private static async Task<double> MarkedAsync(Arch arch, string name)
-        => Assert.Single(await ThrustSolutions.Places(new ArchState(arch, [], 1d)).RunAsync(TestContext.Current.CancellationToken),
-            mark => string.Equals(mark.Name, name, StringComparison.Ordinal)).At;
-
-    private static async Task<BedPressure> LimitAsync(Arch arch) => (await SolvedAsync(arch)).Map(static standing => standing.Limiting).IfFail(BedPressure.Departure);
-
-    private static Task<BedPressure> LimitAsync(Arch arch, double crown) => LimitAsync(ArchParameters.Ring.Written(new ArchState(arch, [], 1d), crown).ThrowIfFail().Arch);
-
     [Fact]
-    public async Task ADryHalfRingThinsToTheThicknessMilankovitchFoundForItsRadius() {
-        const double OfRadius = 0.1075;
-        Assert.Equal(OfRadius / (2d - OfRadius), await MarkedAsync(Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 99 } }, "Thinnest that stands") / Span.Length, 0.0001);
+    public async Task NinetyNineDryVoussoirsLoseEquilibriumAtThePublishedLeastThickness() {
+        ArchState state = InMetres(Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 99 } });
+        Assert.Equal(0.0568, (await MarkedAsync(state, "Thinnest that stands")).At / Span.Length, 0.0001);
+        Arch thin = ArchParameters.Ring.Written(state, 0.0566 * Span.Length).ThrowIfFail().Arch;
+        Arch thick = ArchParameters.Ring.Written(state, 0.057 * Span.Length).ThrowIfFail().Arch;
+        RingStability departed = (await SolvedAsync(thin)).ThrowIfFail();
+        Assert.False(departed.Stands);
+        Assert.NotEmpty(departed.Line.Departures(ThrustBand.Ring));
+        Assert.StartsWith("No compression line fits the ring", await SaidAsync(thin), StringComparison.Ordinal);
+        RingStability edge = (await SolvedAsync(thick)).ThrowIfFail();
+        Assert.True(edge.Stands);
+        Assert.StartsWith("Resultant near a bed edge", await SaidAsync(thick), StringComparison.Ordinal);
+        Assert.Equal(100, edge.Line.Joints.Count);
+        JointThrust hinge = Optional(edge.Line.Joints.Take(50).MinBy(static joint => joint.Eccentricity)).ToFin().ThrowIfFail();
+        Assert.Equal(54.5, double.RadiansToDegrees(hinge.At.Phase) - 90d, 2d);
     }
 
-    public static TheoryData<ArchRing, double, string, BedPressure, BedPressure> Marks
-        => new() {
-            { new ArchRing(1d, 2d) { Count = 99 }, 0d, "Thinnest that stands", BedPressure.Departure, BedPressure.Edge },
-            { new ArchRing(1d, 2d) { Count = 31 }, 9d, "Thinnest that stands", BedPressure.Departure, BedPressure.Edge },
-            { new ArchRing(1d, 2d) { Count = 13, Taper = 1.4, KeyWidth = 1.75, Keystone = true, Projection = 0.5 }, 0d,
-                "Middle third", BedPressure.Eccentric, BedPressure.Central },
-        };
+    [Fact]
+    public async Task TheMiddleThirdMarkCarriesTheActualKeyAndTaperInsideEveryBedsCentralThird() {
+        ArchState state = InMetres(Semicircle with {
+            Ring = new ArchRing(1d, 2d) { Count = 13, Taper = 1.4, KeyWidth = 1.75, Keystone = true, Projection = 0.5 },
+        });
+        double middle = (await MarkedAsync(state, "Middle third")).At;
+        Arch arch = ArchParameters.Ring.Written(state, middle).ThrowIfFail().Arch;
+        RingStability standing = (await SolvedAsync(arch)).ThrowIfFail();
+        Assert.StartsWith("Compression in the middle third", await SaidAsync(arch), StringComparison.Ordinal);
+        Assert.Equal(14, standing.Line.Joints.Count);
+        Assert.All(standing.Line.Joints, static joint => {
+            double share = Complex.Abs(joint.At - joint.Joint.Intrados) / Complex.Abs(joint.Joint.Span);
+            Assert.InRange(share, 1d / 3d - 1e-6, 2d / 3d + 1e-6);
+            Assert.True(joint.Normal > 0d);
+        });
+        Assert.Contains(standing.Line.Joints, static joint => double.Abs(joint.Eccentricity) >= 0.33);
+        Arch below = ArchParameters.Ring.Written(state, 0.99 * middle).ThrowIfFail().Arch;
+        Assert.NotEmpty((await SolvedAsync(below)).ThrowIfFail().Line.Departures(ThrustBand.MiddleThird));
+    }
 
-    [Theory]
-    [MemberData(nameof(Marks), DisableDiscoveryEnumeration = true)]
-    public async Task AMarkIsTheThicknessWhereThePressureThatLimitsTheRingChanges(ArchRing ring, double wall, string mark, BedPressure below, BedPressure above) {
-        Arch arch = Semicircle with { Ring = ring, Wall = Conversions.Present(wall > 0d, new ArchWall(wall, 2d)) };
-        double at = await MarkedAsync(arch, mark);
-        Assert.Equal((below, above), (await LimitAsync(arch, 0.99 * at), await LimitAsync(arch, 1.01 * at)));
+    [Fact]
+    public async Task TheLeastThicknessUnderAWallIsTheBoundaryForThatLoadAlone() {
+        ArchState bare = InMetres(Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 31 } });
+        ArchState loaded = InMetres(bare.Arch with { Wall = new ArchWall(9d, 2d) });
+        Detent dry = await MarkedAsync(bare, "Thinnest that stands");
+        Detent walled = await MarkedAsync(loaded, "Thinnest that stands");
+        Assert.NotEqual(dry.At, walled.At, 4);
+        Arch less = ArchParameters.Ring.Written(loaded, walled.At * 0.99).ThrowIfFail().Arch;
+        Arch more = ArchParameters.Ring.Written(loaded, walled.At * 1.01).ThrowIfFail().Arch;
+        Assert.False((await SolvedAsync(less)).ToOption().Exists(static solution => solution.Stands));
+        Assert.StartsWith("No compression", await SaidAsync(less), StringComparison.Ordinal);
+        Assert.StartsWith("Resultant near a bed edge", await SaidAsync(more), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AThinHorseshoeCannotAdvertiseSupportInTheMiddleThird() {
+        Arch arch = new(ArchShape.First(ArchType.Horseshoe), Span) { Ring = new ArchRing(10d / 12d, 1d) };
+        Assert.False((await SolvedAsync(arch)).ToOption().Exists(static solution => solution.Stands));
+        Assert.DoesNotContain(await ThrustSolutions.Places(InMetres(arch)).RunAsync(TestContext.Current.CancellationToken), static mark => mark.Name is "Middle third");
     }
 
     // --- [THRUST]
 
     [Fact]
-    public Task TwoRingsSolvedTogetherEachStateTheirOwnWeightAndPush()
+    public async Task AForceMarkerResolvesTheSolvedBedOnItsOwnBayAndOwner() {
+        Arch arch = Semicircle with { Ring = new ArchRing(1.4d, 1d) { Count = 13, Keystone = true, KeyWidth = 1.5d } };
+        RingSection section = arch.Section.ToFin().ThrowIfFail();
+        RingStability solution = (await SolvedAsync(arch)).ThrowIfFail();
+        Guid owner = Guid.NewGuid();
+        const int Bay = 2;
+        int ordinal = section.Ring.Count / 2;
+        Key marker = ThrustDrawing.BedKey(owner, Bay, ordinal);
+        (int pickedBay, int pickedBed) = ThrustDrawing.SelectedBed(Some(marker), owner).ToFin().ThrowIfFail();
+        BedThrust bed = solution.Beds.At(pickedBed).ToFin().ThrowIfFail();
+
+        Assert.Equal(Bay, pickedBay);
+        Assert.Same(solution.Line.Joints[ordinal], bed.Result);
+        Expect.Close(section.Inner(section.Beds[ordinal]), bed.Result.Joint.Intrados, 1e-9);
+        Expect.Close(section.Outer(section.Beds[ordinal]), bed.Result.Joint.Extrados, 1e-9);
+        Assert.True(Complex.Abs(section.Sections[ordinal].Joint.Intrados - bed.Result.Joint.Intrados) > 1e-3);
+        Assert.True(ThrustDrawing.SelectedBed(Some(marker), Guid.NewGuid()).IsNone);
+        Assert.True(solution.Beds.At(section.Beds.Count).IsNone);
+    }
+
+    [Theory]
+    [InlineData(1d)]
+    [InlineData(0.3048d)]
+    public async Task AFlatArchReportsTheLeastThrustInTheMiddleThirdEvenWhenTheUpperBoundIsUnbounded(double metres) {
+        ArchShape shape = ArchShape.First(ArchType.Flat);
+        ArchSpan span = Span.Reaching(4d / metres).ThrowIfFail();
+        Arch arch = new(shape, span) { Ring = RingProportions.Of(shape.Type).Sized(span.Length, metres) };
+        RigidBlockRing ring = arch.Section.ToFin().Bind(static section => section.Loaded()).ThrowIfFail();
+        (Option<ThrustLine> least, Option<ThrustLine> greatest) = ring.Range(ThrustBand.MiddleThird, TestContext.Current.CancellationToken).ThrowIfFail();
+        RingStability standing = (await SolvedAsync(arch)).ThrowIfFail();
+
+        Assert.True(greatest.IsNone);
+        Assert.Equal(ThrustBand.MiddleThird, standing.LeastWithin.ToFin().ThrowIfFail());
+        Assert.Empty(standing.Line.Departures(ThrustBand.MiddleThird));
+        Assert.Equal(least.ToFin().ThrowIfFail().Thrust, standing.Line.Thrust, 1e-8);
+    }
+
+    [Fact]
+    public Task SimultaneousRingEditsBalanceTheWeightAndMomentOfEachSeparateArch()
         => Gen.Int[7, 24].Select(Gen.Int[7, 11]).SampleAsync(static async (pairs, percent) => {
-            Seq<(int Count, double Crown)> rings = [(2 * pairs, percent / 100d), (4 * pairs, 0.15)];
-            RingStability[] solved = await Fixtures.TogetherAsync([.. rings.Map<Func<Task<RingStability>>>(static ring => async () =>
-                (await SolvedAsync(Semicircle with { Ring = new ArchRing(10d * ring.Crown, 1d) { Count = ring.Count } })).ThrowIfFail())]);
-            Assert.All(solved, (ring, index) => {
-                double radius = 0.5 + rings[index].Crown;
+            int count = 2 * pairs;
+            Arch first = Semicircle with { Ring = new ArchRing(percent / 10d, 1d) { Count = count } };
+            Arch second = first with { Ring = new ArchRing(1.5, 3d) { Count = 2 * count } };
+            RingStability[] results = await Fixtures.TogetherAsync(
+                async () => (await SolvedAsync(first)).ThrowIfFail(),
+                async () => (await SolvedAsync(second)).ThrowIfFail());
+            Assert.All(results, (solved, index) => {
+                (int stones, double radius) = index is 0 ? (count, 0.5 + percent / 100d) : (2 * count, 0.65);
                 double weight = double.Pi * (radius * radius - 0.25) / 2d;
+                double tolerance = weight * 0.0002;
+                Seq<JointThrust> beds = solved.Line.Joints;
+                Assert.Equal(stones + 1, beds.Count);
                 double halfMoment = (radius * radius * radius - 0.125) / 3d;
-                Seq<JointThrust> beds = ring.Line.Joints;
-                double push = (-beds[0].At.Real * weight / 2d - halfMoment) / beds[rings[index].Count / 2].At.Imaginary;
-                Assert.Equal(weight, ring.Weight, weight * 0.0002);
-                Assert.Equal(push / weight, ring.Push, 0.0002);
+                double reaction = (-beds[0].At.Real * weight / 2d - halfMoment) / beds[stones / 2].At.Imaginary;
+                Assert.True(reaction > 0d);
+                Assert.Equal(reaction / weight, solved.Push, 0.0002);
+                Assert.Equal(weight, solved.Weight, tolerance);
+                Assert.All(beds, (bed, at) => {
+                    double share = (double)at / stones;
+                    double moment = halfMoment * double.SinPi(share);
+                    Assert.InRange(Complex.Abs(bed.At), 0.5 - 1e-8, radius + 1e-8);
+                    Assert.Equal(weight * (0.5 - share), bed.Force.Imaginary, tolerance);
+                    Assert.Equal(reaction, bed.Force.Real, tolerance);
+                    Assert.Equal(0d, (bed.At * Complex.FromPolarCoordinates(1d, double.Pi * share)).Imaginary, 1e-8);
+                    Assert.Equal(beds[0].At.Real * weight / 2d + moment, (Complex.Conjugate(bed.At) * bed.Force).Imaginary, tolerance);
+                });
             });
         }, iter: 6);
 
     [Fact]
-    public async Task AFlatArchStandsInTheMiddleThirdThoughNothingBoundsItsGreatestPush() {
-        RingStability standing = (await SolvedAsync(new Arch(ArchShape.First(ArchType.Flat), Span) { Ring = new ArchRing(1d, 2.5) })).ThrowIfFail();
-        Assert.Equal(Some(ThrustBand.MiddleThird), standing.LeastWithin);
-        Assert.True(standing.PushRange.ToFin().ThrowIfFail().Greatest.IsNone);
-        Assert.Empty(standing.Line.Departures(ThrustBand.MiddleThird));
-    }
-
-    [Fact]
     public async Task ATurnedOverArchCannotStandUnderDownwardGravity() {
         Arch hanging = Semicircle with { Shape = ArchShape.First(ArchType.Semicircular).Risen(-0.5), Ring = new ArchRing(1.5, 2d) };
+        Assert.True((await SolvedAsync(hanging)).IsFail);
+        Assert.Equal("No compression-only line at the beds", await SaidAsync(hanging));
+        Assert.Empty(await ThrustSolutions.Places(InMetres(hanging)).RunAsync(TestContext.Current.CancellationToken));
+
         Arch shallow = new(ArchShape.First(ArchType.Segmental).Risen(-0.3), Span) { Ring = new ArchRing(0.8, 2d) };
-        await Assert.AllAsync(Seq(hanging, shallow), static async arch => Assert.Equal(BedPressure.Departure, await LimitAsync(arch)));
-        Assert.Empty(await ThrustSolutions.Places(new ArchState(hanging, [], 1d)).RunAsync(TestContext.Current.CancellationToken));
+        RingStability wedged = (await SolvedAsync(shallow)).ThrowIfFail();
+        Assert.False(wedged.Stands);
+        Assert.True(wedged.Weight > 0d);
+        Assert.NotEmpty(wedged.Line.Departures(ThrustBand.Ring));
+        Assert.StartsWith("No compression line fits the ring", await SaidAsync(shallow), StringComparison.Ordinal);
     }
 
     // --- [WALLS]
@@ -92,9 +189,13 @@ public sealed class StandingTests {
     [Fact]
     public async Task GrowingTheWallAddsOnlyTheStripAboveTheSameLoadedRing() {
         Arch arch = Semicircle with { Ring = new ArchRing(2d, 2d) { Count = 40 }, Stilt = 1.5 };
-        using Brep wall = Brep.CreateFromBox(new BoundingBox(-10d, 0d, 0d, 10d, 2d, 10d));
+        using Brep wall = Assert.IsType<Brep>(Brep.CreateFromBox(new BoundingBox(-10d, 0d, 0d, 10d, 2d, 10d)));
         ArchWall fit = WallFit.Around(wall, arch, ModelGrid.Model).ToFin().ThrowIfFail();
-        ArchWall taller = fit with { Stations = fit.Stations.Map(static station => station with { CrestElevation = station.CrestElevation + 3d }).Strict() };
+        ArchWall taller = fit with {
+            Top = fit.Top + 3d,
+            CrestElevation = fit.CrestElevation.Map(static crest => crest + 3d),
+            Stations = fit.Stations.Map(static station => station with { CrestElevation = station.CrestElevation + 3d }).Strict(),
+        };
         double lower = (await SolvedAsync(arch with { Wall = fit })).ThrowIfFail().Weight * 100d;
         double upper = (await SolvedAsync(arch with { Wall = taller })).ThrowIfFail().Weight * 100d;
         double missingSectors = 49d * (double.Pi - 40d * double.SinPi(1d / 40d));
@@ -103,11 +204,13 @@ public sealed class StandingTests {
     }
 
     [Fact]
-    public async Task AWalledHorseshoeCarriesTheWallOverItsWidestPartThoughItsFeetOverhang() {
+    public async Task AWalledHorseshoeCountsOnlyUpwardSpandrelLoadWithoutFailingOverhangingFeet() {
         Arch walled = new(ArchShape.First(ArchType.Horseshoe), Span) { Ring = new ArchRing(1.5, 2d) { Count = 15 }, Wall = new ArchWall(12d, 2d) };
         RingStability solved = (await SolvedAsync(walled)).ThrowIfFail();
         double strip = (await SolvedAsync(walled with { Wall = new ArchWall(15d, 2d) })).ThrowIfFail().Weight - solved.Weight;
-        Assert.Equal(0.3 * (3d * double.Sqrt(0.5) / 2d + 0.3), strip, 0.00005);
+        double width = 3d * double.Sqrt(0.5) / 2d + 0.3;
+        Assert.Equal(0.3 * width, strip, 0.00005);
+        Assert.Equal(16, solved.Line.Joints.Count);
         Assert.All(solved.Line.Joints, static joint => Assert.True(joint.Normal > 0d));
     }
 }

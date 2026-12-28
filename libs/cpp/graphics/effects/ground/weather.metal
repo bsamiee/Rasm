@@ -1,4 +1,4 @@
-#include "graphics/effects/scene.h"
+#include "graphics/effects/seen_scene.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/random/sequences.h"

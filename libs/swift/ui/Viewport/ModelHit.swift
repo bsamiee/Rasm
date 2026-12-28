@@ -94,8 +94,8 @@ struct PickedSamples {
     private let identities: [SIMD2<UInt32>]
 
     init(of planes: SurfacePlanes, from pose: CameraPose, through camera: Camera) {
-        let (positions, identities) = (Self.texels(of: planes.positions, SIMD4<Float>.zero), Self.texels(of: planes.identities, SIMD2<UInt32>.zero))
-        side = planes.positions.width
+        let (positions, identities) = (planes.positions.map { texture in Self.texels(of: texture, SIMD4<Float>.zero) } ?? [], Self.texels(of: planes.identities, SIMD2<UInt32>.zero))
+        side = planes.identities.width
         names = zip(positions, identities).map { position, identity in position.w > 0 ? identity.x : nil }
         depths = positions.map { position in position.w > 0 ? simd_dot(camera.world(simd_make_float3(position)) - pose.eye, pose.forward) : .infinity }
         normals = Self.texels(of: planes.normals, .zero)
@@ -191,8 +191,11 @@ extension ModelScene {
             case nil: throw .unmet(.parameters)
             case let camera?:
                 let planes = try [0, 1].map { _ throws(RenderingError) in
-                    let textures = try SurfacePlanes.descriptors(width: side, height: side, storage: .shared).map { descriptor throws(RenderingError) in try device.texture(descriptor, label: "Viewport.Picked") }
-                    return SurfacePlanes(textures)
+                    let positions = SurfacePlanes.descriptor(.rgba32Float, width: side, height: side, storage: .shared)
+                    let textures = try (SurfacePlanes.descriptors(width: side, height: side, storage: .shared) + [positions]).map { descriptor throws(RenderingError) in
+                        try device.texture(descriptor, label: "Viewport.Picked")
+                    }
+                    return SurfacePlanes(textures.dropLast(), positions: textures.last)
                 }
                 let submission = try await Self.ring(on: device).submit(label: "Viewport.Picking") { graph throws(RenderingError) in
                     bodies.numbering.reside(in: &graph)

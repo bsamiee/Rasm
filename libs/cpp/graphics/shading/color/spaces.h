@@ -209,6 +209,18 @@ static inline auto bright_light(const float3 color, const float threshold, const
     return peak > 0.0F && passed > 0.0F ? color * (metal::isinf(peak) ? 1.0F : passed / peak) : float3(0.0F);
 }
 
+// --- [HIGHLIGHTS]
+
+static inline auto highlights_raised(const float4 color, const float stops) -> float4 {
+    const float peak = safe_div(metal::max3(color.r, color.g, color.b), color.a);
+    return float4(color.rgb / (1.0F - (1.0F - metal::exp2(-stops)) * metal::saturate(peak)), color.a);
+}
+
+static inline auto highlights_lowered(const float4 color, const float stops) -> float4 {
+    const float peak = safe_div(metal::max3(color.r, color.g, color.b), color.a);
+    return float4(color.rgb / (1.0F + (1.0F - metal::exp2(-stops)) * metal::clamp(peak, 0.0F, metal::exp2(stops))), color.a);
+}
+
 // --- [GAMUT]
 
 static inline auto tristimulus(const float2 chromaticity) -> float3 { return float3(chromaticity, 1.0F - chromaticity.x - chromaticity.y) / chromaticity.y; }

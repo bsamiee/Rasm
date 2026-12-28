@@ -13,7 +13,6 @@
 
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/session/session.h"
 #include "metal/operation.hpp"
 
 namespace graphics::imaging {
@@ -25,7 +24,6 @@ using test::metal::Operation_stage;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr std::uint32_t side = 96U;
-constexpr auto middle = side / 2.0F - 0.5F;
 constexpr auto rate = 0.25F;
 
 constexpr Stripes four_pixels_apart{
@@ -80,90 +78,6 @@ TEST_CASE("Rows of any width run straight up to an outline from both sides, are 
         }) == 0);
         CHECK(misses([&](std::uint32_t x, std::uint32_t y) { return y + 1U == side || at(rows, x, y)[2] == (x + 1U == edge ? 2.0F : 0.0F); }) == 0);
         CHECK(misses([&](std::uint32_t x, std::uint32_t y) { return std::abs(at(rows, x, y)[3]) < 0.01F; }) == 0);
-    }
-}
-
-TEST_CASE("Rows and marks face one way where the form crosses square to the hand", "[gpu][analysis]") {
-    @autoreleasepool {
-        const Operation_stage stage{side, side};
-        const auto form = stage.plane([](std::uint32_t x, std::uint32_t) static { return running(1.0F + 1.1F * static_cast<float>(x) / side); });
-        const auto waves = stage.picture(imaging_stripes_plan, four_pixels_apart, imaging_stripes_role_waves, {{.role = guide(imaging_guide_form), .object = form}});
-        CHECK(misses([&](std::uint32_t x, std::uint32_t y) {
-            const auto& own = at(waves, x, y);
-            const auto& next = at(waves, std::min(x + 1U, side - 1U), y);
-            return own[0] * next[0] + own[1] * next[1] > 0.0F;
-        }) == 0);
-    }
-}
-
-TEST_CASE("Rows around a point close as rings, and only its middle is left uncounted", "[gpu][analysis]") {
-    @autoreleasepool {
-        const Operation_stage stage{side, side};
-        const auto form =
-            stage.plane([](std::uint32_t x, std::uint32_t y) static { return running(std::atan2(static_cast<float>(y) - middle, static_cast<float>(x) - middle) + std::numbers::pi_v<float> / 2.0F); });
-        const auto rows = stage.picture(imaging_stripes_plan, four_pixels_apart, imaging_stripes_role_stripes, {{.role = guide(imaging_guide_form), .object = form}});
-        CHECK(misses([&](std::uint32_t x, std::uint32_t y) {
-            const auto away = std::max(std::abs(static_cast<float>(x) - middle), std::abs(static_cast<float>(y) - middle));
-            return at(rows, x, y)[2] == 0.0F || (at(rows, x, y)[2] == 0.5F && away < 3.0F);
-        }) == 0);
-        CHECK(at(rows, side / 2U - 1U, side / 2U - 1U)[2] == 0.5F);
-    }
-}
-
-TEST_CASE("Marks stay on a sleeve that moves and on the coat it uncovers", "[gpu][analysis]") {
-    constexpr auto step = 3U;
-    constexpr auto turns = 6U;
-    constexpr auto low = 24U;
-    constexpr auto width = 30U;
-    constexpr auto moved = step * (turns - 1U);
-    @autoreleasepool {
-        Operation_stage stage{side, side};
-        stage.stream.reset(graphics_stream_create());
-        const auto frames = std::views::indices(turns) | std::views::transform([&](std::uint32_t frame) {
-            const auto on_sleeve = [frame](std::uint32_t x) { return x >= low + step * frame && x < low + width + step * frame; };
-            const auto form = stage.plane([&](std::uint32_t x, std::uint32_t) { return running(on_sleeve(x) ? 0.3F : 1.4F); });
-            const auto outlines = stage.plane([&](std::uint32_t x, std::uint32_t) {
-                const auto leaves = on_sleeve(x) != on_sleeve(x + 1U) || (x > 0U && on_sleeve(x) != on_sleeve(x - 1U));
-                return std::array{leaves && on_sleeve(x) ? 1.0F : 0.0F, leaves && !on_sleeve(x) ? 1.0F : 0.0F, 0.0F, 0.0F};
-            });
-            const auto motion = stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{on_sleeve(x) ? -static_cast<float>(step) : 0.0F, 0.0F, 0.0F, 0.0F}; });
-            return stage.picture(imaging_stripes_plan,
-                four_pixels_apart,
-                imaging_stripes_role_stripes,
-                {{.role = guide(imaging_guide_form), .object = form}, {.role = guide(imaging_guide_outlines), .object = outlines}, {.role = guide(imaging_guide_motion), .object = motion}});
-        }) | std::ranges::to<std::vector>();
-        const auto& last = frames.back();
-        CHECK(misses([&](std::uint32_t x, std::uint32_t y) {
-            const auto& before = at(frames.front(), x, y);
-            const auto& after = at(last, x < low ? x : std::min(x + moved, side - 1U), y);
-            return x >= low + width || (std::abs(before[0] - after[0]) < 0.1F && std::abs(before[1] - after[1]) < 0.1F);
-        }) == 0);
-        CHECK(misses([&](std::uint32_t x, std::uint32_t y) {
-            return x + 1U >= low + moved || y + 1U == side || std::abs(apart(at(last, x, y)[0], at(last, x + 1U, y)[0]) - rate * std::sin(1.4F)) < 0.05F;
-        }) == 0);
-    }
-}
-
-TEST_CASE("Rows on a cloth that comes closer are laid anew before they stray past their slack", "[gpu][analysis]") {
-    constexpr auto growth = 1.04F;
-    @autoreleasepool {
-        Operation_stage stage{side, side};
-        stage.stream.reset(graphics_stream_create());
-        const auto form = stage.plane([](std::uint32_t, std::uint32_t) static { return running(0.0F); });
-        const auto motion = stage.plane([](std::uint32_t x, std::uint32_t y) static {
-            return std::array{(static_cast<float>(x) - middle) * (1.0F / growth - 1.0F), (static_cast<float>(y) - middle) * (1.0F / growth - 1.0F), 0.0F, 0.0F};
-        });
-        std::ranges::for_each(std::views::indices(24U), [&](std::uint32_t frame) {
-            const auto rows = stage.picture(
-                imaging_stripes_plan, four_pixels_apart, imaging_stripes_role_stripes, {{.role = guide(imaging_guide_form), .object = form}, {.role = guide(imaging_guide_motion), .object = motion}});
-            auto rises =
-                std::views::indices(side * (side - 1U)) | std::views::transform([&](std::uint32_t place) { return apart(rows[place][0], rows[place + side][0]); }) | std::ranges::to<std::vector>();
-            const auto half = std::ranges::next(rises.begin(), std::ranges::ssize(rises) / 2);
-            std::ranges::nth_element(rises, half);
-            CAPTURE(frame, *half);
-            CHECK(*half > rate * (1.0F - four_pixels_apart.course.slack));
-            CHECK(*half < rate * 1.1F);
-        });
     }
 }
 

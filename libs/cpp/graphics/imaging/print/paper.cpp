@@ -71,7 +71,7 @@ auto highest(const Print_job& job) -> float {
     const float crushed = paper.crushing.count > 0U ? paper.crushing.slope * paper.crushing.size : 0.0F;
     const float waved = 2.0F * std::ranges::fold_left(laid(sheet.waves) | std::views::transform(&Paper_waves::height), 0.0F, std::plus{});
     const float marked = tallest(laid(sheet.marks) | std::views::transform(&Paper_marks::height));
-    return curled + creased + lipped + fastened + crushed + waved + marked + paper.plate_mark.depth + paper.burn.flake_lift + (stock.weight / stock.density);
+    return curled + creased + lipped + fastened + crushed + waved + marked + paper.plate_mark.depth + paper.burn.flake_lift + (stock.grade.weight / stock.grade.density);
 }
 
 auto shown_whole(const Print_job& job, const Sheet_view& view) -> bool {
@@ -107,7 +107,9 @@ auto surfaced(Plan& plan, const Print_job& job, const Sheet_view& view, const Sh
                     films.lamp,
                     handed(print_role_beneath),
                     handed(print_role_beneath_relief),
-                    handed(print_role_back)},
+                    handed(print_role_back),
+                    plan.supplied(print_role_stock),
+                    plan.supplied(print_role_stock_light)},
             .records = {job.seen(view), job.seen(films.around), job.rows()}});
 }
 
@@ -125,10 +127,11 @@ auto Print_job::seen(const Sheet_view& view) const -> Record {
 }
 
 auto Print_job::rows() const -> Record {
-    return Record{sheet.paper, laid(sheet.folds), laid(sheet.curls), laid(sheet.rips), laid(sheet.points), laid(sheet.fasteners), laid(sheet.waves), laid(sheet.marks)};
+    const auto stated = [&](const auto&... lists) { return Record{Whole_sheet{sheet.paper, {nullptr, static_cast<std::uint32_t>(laid(lists).size()), 0U}...}, laid(lists)...}; };
+    return stated(sheet.folds, sheet.curls, sheet.rips, sheet.points, sheet.fasteners, sheet.waves, sheet.marks);
 }
 
-auto Print_job::bends() const -> bool { return sheet.paper.fold_count + sheet.paper.curl_count > 0U; }
+auto Print_job::bends() const -> bool { return !laid(sheet.folds).empty() || !laid(sheet.curls).empty(); }
 
 auto Print_job::carries() const -> float { return tallest(laid(sheet.marks) | std::views::transform(&Paper_marks::carrying)); }
 
@@ -156,35 +159,23 @@ auto Print_job::around(const Sheet_view& view, float reach, float texel, bool tu
     return {.center = {across.middle, down.middle}, .texel = texel, .columns = across.texels, .rows = down.texels};
 }
 
-auto counted(Whole_sheet sheet) -> Whole_sheet {
-    const auto rows = [](const auto& list) static { return static_cast<std::uint32_t>(laid(list).size()); };
-    sheet.paper.fold_count = rows(sheet.folds);
-    sheet.paper.curl_count = rows(sheet.curls);
-    sheet.paper.rip_count = rows(sheet.rips);
-    sheet.paper.point_count = rows(sheet.points);
-    sheet.paper.fastener_count = rows(sheet.fasteners);
-    sheet.paper.wave_count = rows(sheet.waves);
-    sheet.paper.mark_count = rows(sheet.marks);
-    return sheet;
-}
-
 auto handled(const Print_job& job) -> std::expected<void, scheduling_refusal> {
-    const auto& paper = job.sheet.paper;
+    const auto& [paper, folds, curls, rips, points, fasteners, waves, marks] = job.sheet;
     const auto drawn = [&] {
-        return each_row(laid(job.sheet.rips), [&](const auto& rip, std::uint32_t row) {
-            return every(within("rips.count", rip.count, 2.0, double{paper_limit_rip_points}, row),
-                within("rips.first", rip.first, 0.0, static_cast<double>(paper.point_count) - rip.count, row),
-                within("rips.straying", rip.straying, least_normal, greatest_finite, row));
+        return each_row(laid(rips), [&](const auto& rip, std::uint32_t row) {
+            return every(within("sheet.rips.count", rip.count, 2.0, double{paper_limit_rip_points}, row),
+                within("sheet.rips.first", rip.first, 0.0, static_cast<double>(laid(points).size()) - rip.count, row),
+                within("sheet.rips.straying", rip.straying, least_normal, greatest_finite, row));
         });
     };
-    return every(within("fold_count", paper.fold_count, 0.0, double{paper_limit_folds}),
-        within("curl_count", paper.curl_count, 0.0, double{paper_limit_curls}),
-        within("rip_count", paper.rip_count, 0.0, double{paper_limit_rips}),
-        within("fastener_count", paper.fastener_count, 0.0, double{paper_limit_fasteners}),
-        within("wave_count", paper.wave_count, 0.0, double{paper_limit_waves}),
-        within("mark_count", paper.mark_count, 0.0, double{paper_limit_marks}),
-        within("sheet.size", std::min(paper.size.x, paper.size.y), least_normal, greatest_finite),
-        within("process.stock.density", job.process.stock.density, least_normal, greatest_finite),
+    return every(within("sheet.folds", laid(folds).size(), 0.0, double{paper_limit_folds}),
+        within("sheet.curls", laid(curls).size(), 0.0, double{paper_limit_curls}),
+        within("sheet.rips", laid(rips).size(), 0.0, double{paper_limit_rips}),
+        within("sheet.fasteners", laid(fasteners).size(), 0.0, double{paper_limit_fasteners}),
+        within("sheet.waves", laid(waves).size(), 0.0, double{paper_limit_waves}),
+        within("sheet.marks", laid(marks).size(), 0.0, double{paper_limit_marks}),
+        within("sheet.paper.size", std::min(paper.size.x, paper.size.y), least_normal, greatest_finite),
+        within("process.stock.grade.density", job.process.stock.grade.density, least_normal, greatest_finite),
         within("process.stock.fiber", job.process.stock.fiber, least_normal, greatest_finite))
         .and_then(drawn);
 }
@@ -192,7 +183,7 @@ auto handled(const Print_job& job) -> std::expected<void, scheduling_refusal> {
 // --- [SHEET]
 
 auto rip_paths(Plan& plan, const Print_job& job) -> Resource {
-    const auto ripped = job.sheet.paper.rip_count;
+    const auto ripped = static_cast<std::uint32_t>(laid(job.sheet.rips).size());
     return ripped > 0U ? plan.run({.function = "imaging_rip_paths", .grid = {1U, ripped, 1U}, .cut = scheduling_axis_flags_y},
                              plane(scheduling_format_rgba32_float, rip_table_width, ripped),
                              {.records = {job.plated(), Record{}, job.rows()}})
@@ -214,7 +205,7 @@ auto light_sheet(Plan& plan, const Print_job& job, const Sheet_view& view, Resou
     constexpr float lowest = 0.02F;
     constexpr float texels = 256.0F;
     const auto surface = surfaced(plan, job, view, form, films);
-    const auto& light = job.sheet.paper.light;
+    const auto& light = job.light;
     const float tall = highest(job);
     const float level = std::hypot(light.toward.x, light.toward.y);
     const float cast = level > 0.0F && light.ambient < 1.0F ? tall * level / std::max(light.toward.z, lowest * std::hypot(level, light.toward.z)) : 0.0F;

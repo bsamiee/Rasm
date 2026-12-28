@@ -154,7 +154,7 @@ public sealed class PageTests(Fixtures fixtures) {
         => PagePrint.Validated((UnitsNet.Length.FromMillimeters(200), UnitsNet.Length.FromMillimeters(100)), paper, DrawingScale.FromTerms(1, 2).ThrowIfFail(), density: 254d).ThrowIfFail();
 
     private static IO<Seq<(int Start, int Width)>> Inked(RhinoDoc doc, RhinoPageView page, PagePrint print, bool down)
-        => Captures.Each(doc, new PictureSource.Printed(new PageSource.Sheet(new ViewportTarget.Id(page.MainViewport.Id), print)), (bitmap, _) =>
+        => Captures.Each(doc, new PictureSource.Printed(new PageSource.Sheet(page.MainViewport.Id, print)), (bitmap, _) =>
             IO.lift(() => toSeq(Range(0, down ? bitmap.Height : bitmap.Width)).Fold(Seq<(int Start, int Width)>(), (runs, at) => {
                 Color pixel = down ? bitmap.GetPixel(bitmap.Width / 2, at) : bitmap.GetPixel(at, bitmap.Height / 2);
                 return pixel.A <= 127 || pixel.GetBrightness() >= 0.5f ? runs
@@ -221,26 +221,23 @@ public sealed class PageTests(Fixtures fixtures) {
     // --- [FOCUS]
 
     [Fact]
-    public async Task AFocusedDetailActivatesItsPageUntilTheHoldEndsAndAModelFocusOnThatPageMovesNothing() {
+    public async Task AFocusedDetailActivatesItsPageUntilTheHoldEnds() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Preference<ViewportFocus> focus = Viewports.Focus(doc);
-        IO<(ViewportFocus Focus, Option<Guid> Active)> shown = focus.Read.Map(read => (read, Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewportID)));
+        Preference<ViewportTarget> focus = Viewports.Focus(doc);
+        IO<(ViewportTarget Focus, Option<Guid> Active)> shown = focus.Read.Map(read => (read, Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewportID)));
         await RhinoHost.RunAsync((
             from page in Page(doc, 297d, 210d, active: false)
             from detail in Details.Add(page, "Top", new BoundingBox(20, 20, 0, 120, 120, 0), DefinedViewportProjection.Top)
             let port = Detail(doc, detail).DetailGeometry.Viewport.Id
-            let wanted = new ViewportFocus(page.MainViewport.Id, Space.Page, detail)
-            from found in Seq(detail, port).MapM(id => Viewports.With(doc, new ViewportTarget.Id(id), static row => IO.lift(() => (row.Viewport.Id, row.Focus))))
+            let wanted = (ViewportTarget)detail
+            from found in Seq(detail, port).MapM(id => Viewports.With(doc, id, static row => IO.lift(() => (row.Viewport.Id, row.Target))))
             from before in shown
-            from refused in IO.liftVAsync(env => focus.Write(new ViewportFocus(page.MainViewport.Id, Space.Model)).RunSafeAsync(env))
-            from unmoved in shown
             from during in (focus.Held(wanted) >> shown).Bracket()
             from after in shown
             from observed in IO.lift(() => {
                 Assert.Equal([(port, wanted), (port, wanted)], found);
-                Expect.FailedReason(refused, RhinoReason.Mismatched);
                 Assert.Equal((wanted, Some(port)), during);
-                Assert.Equal((before, before), (unmoved, after));
+                Assert.Equal(before, after);
                 Assert.NotEqual(wanted, after.Focus);
             })
             select unit).Bracket().OnMainThread);

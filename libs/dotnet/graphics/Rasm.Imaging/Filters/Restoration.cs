@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.Linq.Expressions;
 using System.Numerics;
 using Rasm.Editing.Properties;
@@ -8,13 +9,12 @@ using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
-using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
-using Rasm.Imaging.Warping;
 using UnitsNet;
 using UnitsNet.Units;
 using Wacton.Unicolour;
@@ -32,9 +32,13 @@ public sealed record Deband(
 
     bool IEffect<Deband>.Idle => (float)Radius is 0f && Dither is 0f;
 
+    public Option<EffectReach> Reach(EffectContext context) => new EffectReach((int)double.Ceiling(Spread(context)) + 1);
+
+    private double Spread(EffectContext context) => double.Min(Radius.Pixels(context.Canvas), int.Max(context.Canvas.Width, context.Canvas.Height));
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Some(context.Replacement(new Finishing.Debanding(
-            input, (float)double.Min(Radius.Pixels(context.Canvas), int.Max(context.Extent.Width, context.Extent.Height)), Threshold, Dither) {
+        => Some(context.Replacement(new Finishing.Debanding(input, (float)Spread(context), Threshold, Dither) {
+            Origin = context.Origin,
             Stored = context.Depth.Bind(static depth => depth.Levels).Map(static levels => 1f / levels.MaxCode).IfNone(1f / byte.MaxValue),
             Curve = context.Signal is Transfer.Linear ? context.Display.Encoding.Transfer : new Transfer.Linear(), Working = context.Working,
         }));
@@ -50,6 +54,8 @@ public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction), Range(
     public Angle Hue { get; init; } = Angle.FromDegrees(288d);
     [Description("Hues removed on each side")]
     public Angle HueWidth { get; init; } = Angle.FromDegrees(60d);
+
+    public Option<EffectReach> Reach(EffectContext context) => new EffectReach((int)double.Ceiling(Radius.Pixels(context.Canvas)) + 1);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Amount is 0f || (float)Radius is 0f ? Option<EffectResult>.None
@@ -103,48 +109,7 @@ public closed record Dehaze : IEffect<Dehaze> {
     }
 }
 
-public sealed record DustRemoval(
-    [property: Description("Stops a speck stands out before it counts")][property: Range(0f, 8f), Usual(0.1d, 2d)] float Threshold = 0.3f) : IEffect<DustRemoval> {
-    public static DustRemoval Default { get; } = new();
-
-    [Description("Half width of the largest speck or scratch")]
-    public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(4d));
-    [Description("Times the texture around it a speck has to stand out")]
-    [Range(0f, 64f)] public float Isolation { get; init; } = 6f;
-    [Range(0f, 1f)] public float Dark { get; init; } = 1f;
-    [Range(0f, 1f)] public float Bright { get; init; } = 1f;
-
-    [Description("Compares a frame of a shot with the one before and the one after it, moved onto it, and fills from them, so fine things of the scene stay and grain is real. A still needs this off")]
-    public bool Frames { get; init; }
-
-    public EffectNeeds Needs => Frames ? new EffectNeeds { Shot = true, Time = true } : EffectNeeds.None;
-
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        double radius = double.Round(Radius.Pixels(context.Canvas), MidpointRounding.ToEven);
-        ImageFilter.Defects spots = new(Threshold, context.Working) { Spots = (float)radius, Isolation = Isolation, Dark = Dark, Bright = Bright, Reach = (float)(5d * radius) };
-        Picture alone = Filled(spots, []);
-        return radius is 0d || this is { Dark: 0f, Bright: 0f } ? Option<EffectResult>.None : Some<EffectResult>(Beside() switch {
-            [] => alone,
-            [var first, ..] frames => Filled(spots with { Frames = Some((Bound(first), Bound(frames[^1]))) }, frames.Map(static held => new RepairDonor(held.Frame, Recorded: true) {
-                Motion = Some((held.Motion, ShadingTypes.motion_field_displacement(1f), 1f)),
-            })),
-        });
-
-        Picture Filled(ImageFilter.Defects marks, Seq<RepairDonor> donors) => new Picture.Filtered(input, new ImageFilter.Repair(new Picture.Filtered(input, marks)) { Donors = donors });
-
-        Seq<(Picture Frame, Picture Motion)> Beside()
-            => Frames
-                ? Seq(-1, 1).Choose(step => context.Ahead(context.Number + step, None).ToOption())
-                    .Map(held => (Frame: held.Input, Motion: context.Field(new Reprojection.Flow(alone, held.Input, FlowSettings.Default)))).Strict()
-                : [];
-
-        Picture Bound((Picture Frame, Picture Motion) held)
-            => BlendingMode.Normal.Composite(
-                alone, held.Frame.Through(new Warp(new WarpMap.Offsets(held.Motion.Opaque, new Matrix4x4(Matrix3x2.CreateScale(1f / context.Extent.ShortSide)) with { M33 = 0f }))),
-                1f, [new Mask(MaskOperation.Multiply, new MaskKey(imaging_measure.blue), Some(held.Motion), Inverted: false)]);
-    }
-}
-
+[Description("Takes out the noise of a camera, a film or a scan, as strong as it is measured in the picture. Detail that stands out of it stays")]
 public sealed record NoiseRemoval(
     [property: Description("Strength on light and dark, where 1 matches the measured noise")][property: Range(0f, 8f)] float Luminance = 1f,
     [property: Description("Strength on color, where 1 matches the measured noise")][property: Range(0f, 8f)] float Chroma = 2f) : IEffect<NoiseRemoval>, IDomains<NoiseRemoval> {
@@ -158,23 +123,37 @@ public sealed record NoiseRemoval(
     [Description("Halvings the noise is searched over. Coarse blotches need more")]
     [Range(1, 12)] public int Levels { get; init; } = 5;
 
-    [Description("Noise measured once, as of a camera at one sensitivity or of a whole picture drawn in windows. Measured in each picture when unset")]
+    [Description("Light at which the picture stopped recording, so a clipped lamp tells nothing of the noise")]
+    [Range(0f, float.MaxValue, MinimumIsExclusive = true)] public Option<float> Clipping { get; init; }
+
+    [Description("Noise measured before, as of a camera at one sensitivity. Measured in each picture when unset")]
     public Option<NoiseProfile> Profile { get; init; }
 
-    private ImageFilter Quieting => new ImageFilter.NoiseReduction(Luminance, Chroma, Levels) { Profile = Profile };
+    private Option<NoiseProfile> Known => Profile.Filter(static held => !held.Sizes.IsEmpty);
 
-    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Quieting).ToOption());
+    private float Clipped => Clipping.IfNone(float.PositiveInfinity);
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => this is { Luminance: 0f, Chroma: 0f } ? Option<EffectResult>.None : Some<EffectResult>(new Picture.Filtered(input, Quieting));
+    private ImageFilter.NoiseReduction Quieting => new(Luminance, Chroma, Levels) { Profile = Profile, Clipping = Clipped };
+
+    public bool Idle => this is { Luminance: 0f, Chroma: 0f };
+
+    public Option<EffectReach> Reach(EffectContext context)
+        => context.Reads.Bind(reads => reads(Quieting with { Profile = Known || Some(NoiseProfile.Even(Levels)) }).ToOption());
+
+    public Option<Func<PixelStream, IRenderer, IO<NoiseRemoval>>> Measuring()
+        => Known.IsSome ? None : Some<Func<PixelStream, IRenderer, IO<NoiseRemoval>>>((picture, renderer) =>
+            from squares in picture.Sampled(side: 1 << 10, most: 4)
+            from found in renderer.Measured(Picture.Of(squares).Read(new Measurement.Noise(Levels) { Clipping = Clipped }).ToOption())
+            select this with { Profile = found || Profile });
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Some<EffectResult>(new Picture.Filtered(input, Quieting));
 }
 
-[Description("Takes something out of a picture and fills its place")]
+[Description("Takes dust, a scratch or a thing in the way out of a picture and fills its place")]
 public closed record Healing : IEffect<Healing> {
-    [Description("Patches of the picture itself, as a wall is mended with its own bricks")]
+    [Description("Patches of the picture itself, which keep its grain, as a wall is mended with its own bricks")]
     public sealed record Matched : Healing {
-        [Description("Distance a patch may lie away")] public ShortSideLength Reach { get; init; } = ShortSideLength.Create(0.25f);
-        [Description("Width of the widest place to fill")] public ShortSideLength Widest { get; init; } = ShortSideLength.Create(0.1f);
+        [Description("Distance a patch may lie away")] public ShortSideLength Reach { get; init; } = ShortSideLength.Create(0.1f);
         [Description("Direction of the courses patches are taken from, as of brick")] public Angle Course { get; init; } = Angle.Zero;
         [Description("Distance a patch may lie beside its own course. Everywhere within reach when unset")] public Option<ShortSideLength> Aside { get; init; }
         [Description("Pixels from the middle of a patch to its side")][Range(1, 4)] public int Radius { get; init; } = 3;
@@ -187,39 +166,70 @@ public closed record Healing : IEffect<Healing> {
     [Description("Another place of the picture, as a clone stamp takes it")]
     public sealed record Cloned([property: Description("Way to that place, right and down in short sides of the picture")] Vector2 Offset) : Healing;
 
+    [Description("The same place in the frames before and after, moved onto this one, as behind a wire or a bird. The light around it where neither shows it")]
+    public sealed record Recorded : Healing;
+
     [Description("The light around the place alone, for spots in smooth areas")]
     public sealed record Smoothed : Healing;
 
-    public static Healing Default { get; } = new Matched();
-    public static Seq<EffectLook<Healing>> Looks { get; } = [new(nameof(Matched), Default), new(nameof(Cloned), new Cloned(new Vector2(0.1f, 0f))), new(nameof(Smoothed), new Smoothed())];
+    private static readonly Coverage s_spot = new CoverageSource.Shape(ShapePrimitive.Default with { Width = ShortSideLength.Create(0.04f), Height = ShortSideLength.Create(0.04f) }, ShortSideLength.Create(0.004f));
+
+    public static Healing Default { get; } = new Matched { Holes = Coverage.Dust, Reach = ShortSideLength.Create(0.02f) };
+
+    public static Seq<EffectLook<Healing>> Looks { get; } = [
+        new("Dust", Default), new("Negative", Default with { Holes = new CoverageSource.Dust { Dark = 0f } }), new("Film", new Recorded { Holes = new CoverageSource.Dust { Frames = true } }),
+        new(nameof(Matched), new Matched()), new(nameof(Cloned), new Cloned(new Vector2(0.1f, 0f))), new(nameof(Recorded), new Recorded()), new(nameof(Smoothed), new Smoothed()),
+    ];
 
     [Description("What is taken out")]
-    public Coverage Holes { get; init; } = new CoverageSource.Shape(ShapePrimitive.Default with { Width = ShortSideLength.Create(0.04f), Height = ShortSideLength.Create(0.04f) }, ShortSideLength.Create(0.004f));
+    public Coverage Holes { get; init; } = s_spot;
+
+    [Description("Width across the widest place to fill. As wide as the shape or the dust it takes out when unset, and open for any other place")]
+    public Option<ShortSideLength> Widest { get; init; }
 
     [Description("Where the grain of the picture arose, so grain from a darker place arrives as strong as it has to be")]
     public RepairStage Stage { get; init; } = RepairStage.Density;
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        return from place in Holes.Plane(input, context)
-               from allowed in this is Matched { Source: var source } ? source.Plane(input, context) : Fin.Succ(Option<Picture>.None)
-               select place.Map(EffectResult (plane) => new Picture.Filtered(input, Filled(new ImageFilter.Repair(Marked(plane)) { Stage = Stage }, allowed)));
+    public EffectNeeds Needs => EffectNeeds.FromSettings(this) + (this is Recorded ? new EffectNeeds { Shot = true, Time = true } : EffectNeeds.None);
 
-        ImageFilter Filled(ImageFilter.Repair repair, Option<Picture> allowed)
-            => this switch {
-                Matched matched => repair with {
-                    Patches = new PatchSearch(Pixels(matched.Reach), Pixels(matched.Widest)) {
-                        Course = matched.Course, Aside = matched.Aside.Map(Pixels), Radius = matched.Radius, Spread = matched.Spread, Rounds = matched.Rounds, Within = allowed,
-                        Seed = unchecked((uint)matched.Seed),
-                    },
+    [Description("A look that states a way to fill leaves the place a person chose")]
+    public Healing Over(Healing held) => Holes == s_spot ? this with { Holes = held.Holes, Widest = held.Widest } : this;
+
+    public Option<EffectReach> Reach(EffectContext context)
+        => from reads in context.Reads.Filter(_ => this is not Recorded)
+           from holes in Holes.Reach(context)
+           from source in Patches.Reach(context)
+           from filled in reads(Filled(new Picture.Frame(), new Picture.Frame(), Patches.Layers.IsEmpty ? None : Some<Picture>(new Picture.Frame()), context)).ToOption()
+           select (holes | source) + filled;
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => from place in Holes.Plane(input, context)
+           from allowed in Patches.Plane(input, context)
+           select place.Map(EffectResult (plane) => new Picture.Filtered(input, Filled(input, plane, allowed, context)));
+
+    private Coverage Patches => this is Matched { Source: var source } ? source : Coverage.Whole;
+
+    private ImageFilter.Repair Filled(Picture input, Picture place, Option<Picture> allowed, EffectContext context) {
+        ImageFilter.Repair around = new(new Picture.Positional(place, new PositionalOperation.Channels(place, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.InputRed))) {
+            Stage = Stage, Widest = Widest.Map(Pixels) || Holes.Across(context).Map(static across => (float)across), Origin = context.Origin,
+        };
+        return this switch {
+            Matched matched => around with {
+                Patches = new PatchSearch(Pixels(matched.Reach)) {
+                    Course = matched.Course, Aside = matched.Aside.Map(Pixels), Radius = matched.Radius, Spread = matched.Spread, Rounds = matched.Rounds, Within = allowed,
+                    Seed = unchecked((uint)matched.Seed),
                 },
-                Cloned cloned => repair with { Donors = [new RepairDonor(input, Recorded: false) { Offset = Vector2.Round(cloned.Offset * context.Canvas.ShortSide) }] },
-                Smoothed => repair,
-            };
+            },
+            Cloned cloned => around with { Donors = [new RepairDonor(input, Recorded: false) { Offset = Vector2.Round(cloned.Offset * context.Canvas.ShortSide) }] },
+            Recorded => around with {
+                Donors = context.Beside(new Picture.Filtered(input, around)).Map(static held => new RepairDonor(held.Frame, Recorded: true) {
+                    Motion = Some((held.Motion, ShadingTypes.motion_field_displacement(1f), 1f)),
+                }),
+            },
+            Smoothed => around,
+        };
 
         float Pixels(ShortSideLength length) => (float)length.Pixels(context.Canvas);
-
-        static Picture Marked(Picture plane)
-            => new Picture.Positional(plane, new PositionalOperation.Channels(plane, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.InputRed));
     }
 }
 
@@ -264,15 +274,33 @@ public closed record Deblurring : IEffect<Deblurring> {
 
     public EffectNeeds Needs => this is Pictured { Path: var path } ? new EffectNeeds { Images = path.ToSeq() } : EffectNeeds.None;
 
+    public Option<EffectReach> Reach(EffectContext context)
+        => from reads in context.Reads
+           from restoring in Restoring(context).ToOption()
+           from reach in reads(restoring.Filter).ToOption()
+           select reach * restoring.Times;
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from spread in this switch {
-            Focus focus => new PointSpread.Bokeh(focus.Pupil, new Vector4((float)focus.Radius.Pixels(context.Canvas))).Drawn(context.Extent),
-            Shake shake => PointSpread.Shaken((float)shake.Length.Pixels(context.Canvas) * new Vector2(float.Cos((float)shake.Direction.Radians), float.Sin((float)shake.Direction.Radians))),
-            Pictured { Path: var path } => path.ToFin(Fault.Of(ImagingReason.Missing, nameof(Pictured.Path))).Bind(context.Image).Map(frame => Picture.Of(frame, context.Encoding)),
-        }
-           select Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.Deblurred(spread) {
-               Noise = Noise, Smoothness = Smoothness, Overshoot = Overshoot, Clipping = Clipping.IfNone(float.PositiveInfinity), Rounds = Rounds,
-           }));
+        => from restoring in Restoring(context)
+           from sharp in context.Smaller(input, restoring.Times, smaller => new Picture.Filtered(smaller(input), restoring.Filter))
+           select Some<EffectResult>(sharp);
+
+    [Description("The filter, and how many times smaller each way the picture has to be for a blur wider than it can undo. A picture blurred so widely holds no finer detail than that")]
+    private Fin<(int Times, ImageFilter.Deblurred Filter)> Restoring(EffectContext context) {
+        double across = this switch {
+            Focus focus => 2d * focus.Radius.Pixels(context.Canvas) * focus.Pupil.Reach,
+            Shake shake => shake.Length.Pixels(context.Canvas),
+            Pictured => 0d,
+        };
+        int times = int.Max(1, (int)double.Ceiling(across / (ImageFilter.Deblurred.MostTaps - 1)));
+        return (this switch {
+            Focus focus => new PointSpread.Bokeh(focus.Pupil, new Vector4((float)focus.Radius.Pixels(context.Canvas) / times)).Drawn(context.Canvas).Map(static Blur (spread) => spread),
+            Shake { Direction: var direction } => Fin.Succ<Blur>((float)(across / times) * new Vector2(float.Cos((float)direction.Radians), float.Sin((float)direction.Radians))),
+            Pictured { Path: var path } => path.ToFin(Fault.Of(ImagingReason.Missing, nameof(Pictured.Path))).Bind(context.Image).Map(Blur (frame) => Picture.Of(frame, context.Encoding)),
+        }).Map(blur => (times, new ImageFilter.Deblurred(blur) {
+            Noise = Noise, Smoothness = Smoothness, Overshoot = Overshoot, Clipping = Clipping.IfNone(float.PositiveInfinity), Rounds = Rounds,
+        }));
+    }
 }
 
 [Description("Cuts a subject out along its hair, frees its colors of what lay behind it, and shows it over a picture, a color or nothing")]
@@ -320,6 +348,9 @@ public closed record Finishing : ProceduralField {
         [Description("Curve from the light of the picture to that code, linear for a picture that holds codes already")]
         public Transfer Curve { get; init; } = new Transfer.Linear();
         public Gamut Working { get; init; } = Gamut.StandardRgb;
+
+        [Description("Place of this picture in the whole one, so a part of it takes the grain of the whole")]
+        public Point Origin { get; init; }
     }
 
     public sealed record Antialiasing(Picture Picture, Option<Picture> Protection, Vector3 Luminance, bool Encoded, float Threshold, int Search) : Finishing;

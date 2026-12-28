@@ -10,7 +10,7 @@
 #include <numbers>
 
 #include "data/outcomes/borrowed.hpp"
-#include "graphics/effects/scene.hpp"
+#include "graphics/effects/seen_scene.hpp"
 #include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hpp"
@@ -27,12 +27,12 @@ using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -142,17 +142,12 @@ auto drawable(const effect_drops_scene& scene) -> std::expected<void, scheduling
         within("drops.size.y", drops.size.y, 0.001, 100.0),
         within("drops.contact.x", drops.contact.x, 0.05, 3.0),
         within("drops.contact.y", drops.contact.y, drops.contact.x, 3.0),
-        within("drops.tension", drops.tension, least_normal, greatest_finite),
-        within("drops.viscosity", drops.viscosity, least_normal, greatest_finite),
-        within("drops.capacity", drops.capacity, 16U, effect_drops_most),
-        within("drops.angle", drops.angle, least_normal, 3.0),
+        within_limits(scene, drops.tension, drops.viscosity, drops.capacity, drops.angle, scene.elapsed, scene.time),
         within("part.x", part.x, 0.0, drops.size.x),
         within("part.y", part.y, 0.0, drops.size.y),
         within("part.z", part.z, part.w > 0.0F ? least_normal : 0.0, drops.size.x),
         within("part.w", part.w, part.z > 0.0F ? least_normal : 0.0, drops.size.y),
-        within("elapsed", scene.elapsed, 0.0, 0.1),
-        within("stroke_count", scene.stroke_count, 0U, effect_drops_most_strokes),
-        within("time", scene.time, -greatest_finite, greatest_finite));
+        within("stroke_count", scene.stroke_count, 0U, effect_drops_most_strokes));
 }
 
 // --- [PASSES]

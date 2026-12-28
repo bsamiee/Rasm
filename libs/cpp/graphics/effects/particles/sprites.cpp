@@ -37,6 +37,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -101,9 +102,7 @@ auto listed(Plan& plan, const effect_sprites& drawing, const Tiles& tiles, const
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto drawable(const effect_sprites& drawing, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    return every(within("tiles", drawing.tiles, 4.0, effect_sprite_tile_limit),
-        within("rounds", drawing.rounds, 1.0, effect_sprite_round_limit),
-        within("support", drawing.support, 1.0, 8.0),
+    return every(within_limits(drawing, drawing.tiles, drawing.rounds, drawing.support),
         within("capacity", static_cast<double>(drawing.capacity) * drawing.tiles, 0.0, std::numeric_limits<std::uint32_t>::max()),
         sized(request));
 }

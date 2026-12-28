@@ -102,18 +102,24 @@ static inline auto row_record(const device uchar* const row) -> Record {
 
 template <typename Record, typename Host, typename... Type>
 [[gnu::always_inline]] static inline auto row_followed(
-    const device uchar* const row, const Record stated, const Field_types<void, Type...> types, const Field_site at, const float2 extent, const Host host) -> Followed_row<Record> {
+    const device uchar* const row, const Record stated, const Field_types<void, Type...> types, const Field_site at, const simulation_shape shape, const Host host) -> Followed_row<Record> {
     const uint chain = reinterpret_cast<const device simulation_row*>(row)->chain;
     const auto driven = [&]() __attribute__((always_inline)) {
         const device uchar* const fields = row + chain;
+        const float2 reach = float3(shape.extent).xy;
         Followed_row<Record> taken{stated, float4(1.0F)};
         thread uchar* const bytes = reinterpret_cast<thread uchar*>(&taken.record);
-        fields_read(fields, types, at, host(Field_textures::behind(fields, extent)), 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
-            const device field_follower* const following = read.followers() + read.step().own;
-            each(Steps<field_controls_limit>(uint(read.step().followers)), [&](const uint index) { following[index].control().store(following[index].answer(found), bytes); });
-            taken.followed = read.step().result != 0U ? found.value : taken.followed;
-            return count + 1U;
-        });
+        fields_read(fields,
+            types,
+            at,
+            host(Field_textures::behind(fields, 2.0F * reach, float3(shape.center).xy - reach)),
+            0U,
+            [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
+                const device field_follower* const following = read.followers() + read.step().own;
+                each(Steps<field_controls_limit>(uint(read.step().followers)), [&](const uint index) { following[index].control().store(following[index].answer(found), bytes); });
+                taken.followed = read.step().result != 0U ? found.value : taken.followed;
+                return count + 1U;
+            });
         return taken;
     };
     return chain != 0U ? driven() : Followed_row<Record>{stated, float4(1.0F)};
@@ -121,7 +127,7 @@ template <typename Record, typename Host, typename... Type>
 
 template <typename Record>
 [[gnu::always_inline]] static inline auto row_followed(const device uchar* const row, const Record stated, const simulation_shape shape, const Field_site at) -> Followed_row<Record> {
-    return row_followed(row, stated, shared_fields(), at, 2.0F * float3(shape.extent).xy, [&](const Field_textures textures) { return Shape_fields{textures, shape}; });
+    return row_followed(row, stated, shared_fields(), at, shape, [&](const Field_textures textures) { return Shape_fields{textures, shape}; });
 }
 
 #endif

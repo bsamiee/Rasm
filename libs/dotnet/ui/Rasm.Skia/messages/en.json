@@ -107,6 +107,7 @@
     "InputAction.Confirm": "Confirm",
     "InputAction.Cancel": "Cancel",
     "InputAction.ShowMenu": "Show menu",
+    "InputAction.Focus": "Focus",
     "InputAction.ScrollToVisible": "Scroll into view",
     "InputAction.Increment": "Increase",
     "InputAction.Decrement": "Decrease",

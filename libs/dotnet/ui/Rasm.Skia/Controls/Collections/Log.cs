@@ -13,7 +13,6 @@ using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Text;
 using SuperLinq;
 
 namespace Rasm.Skia.Controls.Collections;
@@ -53,7 +52,8 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
         Option<LocalTimePattern> stamp = Stamp.Map(pattern => pattern.WithCulture(culture));
         (Seq<(LogEntry Entry, int Count)> runs, Seq<(EventLevel Level, int Count)> counts)
             = context.Remembered(new LogContents(Levels.Bind(static levels => levels.Value), Grouped, Entries), LogContents.Read);
-        Option<LineGeometry> measure = Wrap ? Some(LineGeometry.Measure(context, TypeRole.Body, padding: context.Theme.Points(Gap.Row))) : None;
+        Option<Func<(LogEntry Entry, int Count), float>> estimate = Wrap ? Some(context.Remembered((Heights: context.Heights(TypeRole.Body), Room: context.Theme.Points(Gap.Row)),
+            static given => new Func<(LogEntry Entry, int Count), float>(run => given.Heights(run.Entry.Message) + given.Room))) : None;
         View listed = new CollectionView<(LogEntry Entry, int Count)>(Bound.ReadOnly(Key.IfNone(static () => new Key.Named(nameof(Log))), Readout.Words.Write(culture, nameof(Log)), runs),
             run => new Item<(LogEntry Entry, int Count)>(run.Entry.Message).Styled(presentation: Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(
                 _ => Line(culture, asked, stamp, run))),
@@ -68,8 +68,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
             Lifted = Some<Func<Seq<Seq<(LogEntry Entry, int Count)>>, DataTransfer>>(moving => string.Join('\n', moving.Flatten().Map(run => string.Join(' ',
                 Stamped(stamp, run.Entry).ToSeq() + run.Entry.Source.ToSeq() + Seq(run.Entry.Message)
                 + run.Entry.Fields.ToSeq().Map(static field => $"{field.Key}={field.Value}"))))),
-            Estimate = measure.Map<Func<(LogEntry Entry, int Count), float>>(static geometry => run =>
-                run.Entry.Message.Split('\n').Sum(line => geometry.Height(line.Length) - geometry.Padding) + geometry.Padding),
+            Estimate = estimate,
         }.Grown();
         return Levels.Map<View>(levels => new Flex(PhysicalAxis.Vertical, Bar(levels, counts, culture), listed).Grown()).IfNone(listed);
     }

@@ -13,8 +13,8 @@
                 "seed": 1
             },
             "body": { "body": { "color": [0.76, 0.755, 0.73], "roughness": 0.92, "ior": 1.5 }, "porosity": 0.6, "relief": 0.00018, "pitch": 0.006, "hurst": 0.86, "mottle": 0.015, "patch": 0.1, "mottle_hurst": 0.74, "seed": 2 },
-            "fissures": { "color": [0.24, 0.23, 0.21], "dark": [0.1, 0.095, 0.085], "opacity": 0.75, "size": 0.0032, "share": 0.055, "relief": -1.2, "raggedness": 0.35, "grading": 0.15, "running": 5.0, "roughness": 0.95, "halvings": 2, "seed": 3, "opening": 1.0 },
-            "pinholes": { "color": [0.09, 0.085, 0.08], "dark": [0.05, 0.048, 0.045], "opacity": 0.9, "size": 0.0014, "share": 0.03, "relief": -2.0, "grading": 0.1, "roughness": 0.95, "halvings": 1, "seed": 4, "opening": 1.0 },
+            "fissures": { "color": [0.24, 0.23, 0.21], "dark": [0.1, 0.095, 0.085], "opacity": 0.75, "marks": { "base": "specks", "share": 0.05657, "size": 0.0192, "depth": 0.6, "stretch": 2.585, "raggedness": 0.35, "grading": 0.15, "halvings": 2, "seed": 3 }, "roughness": 0.95, "opening": 1.0 },
+            "pinholes": { "color": [0.09, 0.085, 0.08], "dark": [0.05, 0.048, 0.045], "opacity": 0.9, "marks": { "base": "specks", "share": 0.03046, "size": 0.0014, "depth": 1.0, "raggedness": 0.0, "grading": 0.1, "halvings": 1, "seed": 4 }, "roughness": 0.95, "opening": 1.0 },
             "rail": { "color": [0.8, 0.8, 0.79], "roughness": 0.35, "ior": 1.5 },
             "rail_rise": 0.0005
         },
@@ -31,8 +31,8 @@
             "source": "studies/evidence/masonry/cement.md, Round holes of 8 mm at 18 mm, 15.5% open, 12.6% with a plain rim on a 600 mm tile",
             "tiles": { "tolerance": { "tilt": [0.0005, 0.0005] }, "edge": { "width": 0.0005, "depth": 0.0004 }, "seed": 11 },
             "body": { "body": { "color": [0.8, 0.8, 0.78], "roughness": 0.75 }, "porosity": 0.1, "relief": 2e-5, "seed": 12 },
-            "fissures": { "share": 0.0 },
-            "pinholes": { "share": 0.0 },
+            "fissures": { "marks": { "share": 0.0 } },
+            "pinholes": { "marks": { "share": 0.0 } },
             "perforation": { "spacing": [0.018, 0.018], "margin": [0.034, 0.034] },
             "bore": 0.0125,
             "radius": 0.004,
@@ -44,8 +44,8 @@
             "source": "studies/evidence/masonry/cement.md, Wood wool in strands of 1.0 mm, panel 600 mm wide. Strand length, curl and color are estimates",
             "tiles": { "tolerance": { "tilt": [0.001, 0.001] }, "edge": { "width": 0.005, "depth": 0.005 }, "seed": 21 },
             "body": { "body": { "color": [0.2, 0.18, 0.15], "roughness": 0.95 }, "porosity": 0.7, "relief": 0.0012, "pitch": 0.012, "hurst": 0.74, "seed": 22 },
-            "fissures": { "share": 0.0 },
-            "pinholes": { "share": 0.0 },
+            "fissures": { "marks": { "share": 0.0 } },
+            "pinholes": { "marks": { "share": 0.0 } },
             "wool": {
                 "strands": { "length": 0.09, "length_spread": 1.0, "width": 0.001, "width_spread": 0.2, "depth": 0.0009, "depth_spread": 0.8, "curvature": 12.0, "curvature_spread": 60.0, "orientation_spread": 3.1416, "density": 2.6, "density_spread": 0.4, "taper": 0.02, "stiffness": 1.0, "seed": 23 },
                 "color": [0.55, 0.47, 0.34],
@@ -56,7 +56,7 @@
             }
         },
         "coarse_wood_wool": { "base": "wood_wool", "source": "studies/evidence/masonry/cement.md, Wood wool in strands of 3.0 mm", "wool": { "strands": { "length": 0.14, "width": 0.003, "depth": 0.0014, "curvature": 8.0, "curvature_spread": 35.0, "density": 2.2, "seed": 24 } } },
-        "needled": { "base": "fissured", "source": "Pressed fiber needled without fissures. Hole size and share are those of the fissured tile, estimates, as no source opened gives them", "fissures": { "share": 0.0 }, "pinholes": { "share": 0.05, "halvings": 2 } },
+        "needled": { "base": "fissured", "source": "Pressed fiber needled without fissures. Hole size and share are those of the fissured tile, estimates, as no source opened gives them", "fissures": { "marks": { "share": 0.0 } }, "pinholes": { "marks": { "share": 0.05129, "halvings": 2 } } },
         "sagging": { "base": "fissured", "source": "A tile that sagged under damp. The sag is an estimate", "tiles": { "crown": { "rise": [-0.006, -0.006], "fullness": 2.0, "share": 1.0, "rolls": 1 } } },
         "punched_square": { "base": "punched_round", "source": "studies/evidence/masonry/cement.md, Square holes of 8 mm at 18 mm, 19.8% open", "corner": 0.0 }
     }

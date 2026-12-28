@@ -65,10 +65,9 @@ struct Particle_rows {
         const device uchar* const row, const simulation_particle particle, const simulation_particle_home home, const simulation_shape shape, const float width = 0.0F) const
         -> Followed_row<Row_words> {
         const Field_site at({.point = float3(particle.position), .dx = float3(width, 0.0F, 0.0F), .dy = float3(0.0F, width, 0.0F)}, time, shutter);
-        return row_followed(
-            row, row_record<Row_words>(row), Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER), simulation_particle_reading>(), at, 2.0F * float3(shape.extent).xy, [&](const Field_textures textures) {
-                return Particle_fields{{textures, shape}, particle, home};
-            });
+        return row_followed(row, row_record<Row_words>(row), Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER), simulation_particle_reading>(), at, shape, [&](const Field_textures textures) {
+            return Particle_fields{{textures, shape}, particle, home};
+        });
     }
 };
 

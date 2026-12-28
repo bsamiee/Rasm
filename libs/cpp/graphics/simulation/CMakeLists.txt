@@ -3,7 +3,6 @@ project(rasm-simulation VERSION 0.1.0 DESCRIPTION "Solve and draw fluids, fire, 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 include(metallib)
-include("${CMAKE_CURRENT_LIST_DIR}/../shading/listing/listing.cmake")
 
 # --- [PATHS] ----------------------------------------------------------------------------
 

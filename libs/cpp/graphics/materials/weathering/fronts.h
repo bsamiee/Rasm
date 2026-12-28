@@ -72,24 +72,24 @@ static_assert(sizeof(material_preference) == 56U && sizeof(material_line_source)
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/location.h"
 
-static inline auto along_gravity(const float2 gravity, const float2 way) -> float2 { return metal::float2x2(float2(gravity.y, -gravity.x), gravity) * way; }
-
 static inline auto lies_flat(const Surface_location at) -> bool { return metal::all(float2(at.dx.z, at.dy.z) == 0.0F); }
 
 struct Ground_frame {
-    metal::float3x3 axes MEANING("Across, down and out of the face, the same on every chart of an object, and those of the material where it lies in its plane");
-    float2 gravity MEANING("Its pull along the first two, shorter the flatter the face lies");
+    metal::float3x3 axes MEANING("Right, down and out for someone who faces the surface upright, the same on every chart of an object, and those of the material where it lies in its plane");
+    metal::float2x2 pull MEANING("That right and down along the first two, shorter the flatter the face lies");
     bool flat;
 
     static auto of(const Surface_state held) -> Ground_frame {
-        const float2 pull = held.surroundings.facing.xy;
+        const auto& around = held.surroundings;
+        const metal::float3x3 raster = surface_axes(held.site);
+        const metal::float2x2 seen(around.along_gravity(float2(1.0F, 0.0F)), around.along_gravity(float2(0.0F, 1.0F)));
+        const float slant = metal::length(seen[1]);
+        const auto level = [&]() -> Ground_frame { return {metal::float3x3(1.0F), metal::float2x2((raster * float3(seen[0], 0.0F)).xy, (raster * float3(seen[1], 0.0F)).xy), true}; };
         const auto bent = [&]() -> Ground_frame {
-            const metal::float3x3 raster = surface_axes(held.site);
-            const float slant = metal::length(pull);
-            const float3 down = raster * float3(safe_div(pull, float2(slant), float2(0.0F, 1.0F)), 0.0F);
-            return {metal::float3x3(metal::cross(down, raster[2]), down, raster[2]), float2(0.0F, slant), false};
+            const auto unit = [&](const int side, const float2 usual) { return raster * float3(safe_div(seen[side], float2(slant), usual), 0.0F); };
+            return {metal::float3x3(unit(0, float2(around.rightward, 0.0F)), unit(1, float2(0.0F, 1.0F)), raster[2]), metal::float2x2(slant), false};
         };
-        return lies_flat(held.site) ? Ground_frame{metal::float3x3(1.0F), pull, true} : bent();
+        return lies_flat(held.site) ? level() : bent();
     }
 };
 
@@ -178,7 +178,7 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
 
 [[gnu::always_inline]] inline auto material_fronts::drawn(const Surface_state held, const Dual<2> vigor) const -> Front_ground {
     const Ground_frame frame = Ground_frame::of(held);
-    const Nucleation field = Nucleation::laid(sites, seed, along_gravity(frame.gravity, drift), scoring, held.period.length, frame.flat);
+    const Nucleation field = Nucleation::laid(sites, seed, frame.pull * drift, scoring, held.period.length, frame.flat);
     const float stretch = metal::sqrt(1.0F + field.carry);
     const metal::float2x2 turned = rotation(field.axis);
     const float longest = grain > 0.0F ? grain : sites.spacing;

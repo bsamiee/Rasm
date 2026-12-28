@@ -126,14 +126,8 @@ typedef struct SUBJECT(form) material_tufts {
     float curls PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Turns it winds through from foot to tip") USUAL(0.5F, 5.0F);
     float compression PARAMETER(parameter_unit_one, 0.0F, 0.99F, "Thickness a strand loses to its width under feet and press") USUAL(0.0F, 0.6F);
 #ifdef __METAL_VERSION__
-    static constexpr constant float triangular MEANING("Farthest a triangular draw strays, in standard deviations") = 2.4495F;
     static constexpr constant float widest MEANING("Farthest two of them stray together") = 3.4641F;
     static constexpr constant float farthest MEANING("Farthest a strand strays from its course, in standard deviations") = 1.9568F;
-
-    template <typename T>
-    static auto strayed(const float deviation, const T draw) -> T {
-        return (deviation * triangular) * triangular_quantile(draw);
-    }
 
     template <typename T>
     auto carried(const T slope, const T least, const float tall, const float upright) const -> T {
@@ -216,9 +210,7 @@ struct Nap_lie {
     }
 
     [[gnu::always_inline]] auto combed(const metal_surface_properties surface, const Surface_location at) const -> metal_surface_properties {
-        const metal::float3x3 axes = surface_axes(at);
-        const float3 tip(leaning(), 0.0F);
-        return with<&metal_surface_properties::fuzz_lean>(surface, float2(metal::dot(axes[0], tip), metal::dot(axes[1], tip)));
+        return with<&metal_surface_properties::fuzz_lean>(surface, leaning() * raster_plane(at));
     }
 
     friend auto operator+(const Nap_lie a, const Nap_lie b) -> Nap_lie { return {a.lean + b.lean, a.change + b.change}; }
@@ -420,7 +412,7 @@ struct Tuft_search {
     auto reaches(const Tuft own, const float2 point) const -> bool {
         const float steep = metal::length(own.growth.lean);
         const float fan = material_tufts::widest * tufts.disorder;
-        const float tall = own.growth.length * (1.0F + material_tufts::triangular * tufts.height_spread);
+        const float tall = own.growth.length * (1.0F + triangular_reach * tufts.height_spread);
         const float upright = metal::rsqrt(1.0F + steep * steep);
         const float forward = tufts.carried(steep + fan, 0.0F, tall, upright);
         const float2 offset = point - own.center;
@@ -453,7 +445,7 @@ struct Tuft_search {
             };
             const float turned = tufts.nested > 1U ? nesting() : chance.y;
             const uint yarn = looped ? grid.key(float2(place.x, 0.0F), seed, 6U).x : key.x;
-            const float length = growth.length * metal::max(1.0F + material_tufts::strayed(tufts.unevenness, unit_draws(key).z), 0.0F);
+            const float length = growth.length * metal::max(1.0F + tufts.unevenness * triangular_draw(unit_draws(key).z), 0.0F);
             const Tuft_growth own = with<&Tuft_growth::length>(growth, length);
             return {metal::min(length, growth.cut) > 0.0F ? uint(metal::ceil(drawn)) : 0U, index, key, yarn, place, center, bearing(M_PI_2_F + tufts.turn * (2.0F * turned - 1.0F)), own, looped};
         };
@@ -470,9 +462,9 @@ struct Tuft_search {
         const float2 place = sown(item) + metal::sqrt(many - 1.0F) / many * (draw.xy - 0.5F);
         const float2 ground = tufts.spread * grid.pitch;
         const Tuft_growth growth = tuft.growth;
-        const float kept = metal::mix(tufts.trodden, 1.0F, float(more.x < growth.standing)) * metal::max(1.0F + material_tufts::strayed(tufts.height_spread, draw.z), 0.0F);
+        const float kept = metal::mix(tufts.trodden, 1.0F, float(more.x < growth.standing)) * metal::max(1.0F + tufts.height_spread * triangular_draw(draw.z), 0.0F);
         const float length = growth.length * kept;
-        const float2 leaning = growth.lean + material_tufts::strayed(tufts.disorder, float2(draw.w, more.y));
+        const float2 leaning = growth.lean + tufts.disorder * triangular_draw(float2(draw.w, more.y));
 
         struct Lay {
             float2 crest;
@@ -776,9 +768,9 @@ inline auto material_tufts::around(const float2 point, const Lattice_repeat grid
     const float many = float(strands);
     const float strand_width = width(yarn.thickness);
     const float seen = strand_width / metal::max(pixel, strand_width);
-    const float loosened = triangular * disorder + 3.0F * longest.disorder;
+    const float loosened = triangular_reach * disorder + 3.0F * longest.disorder;
     const float upright = metal::rsqrt(1.0F + metal::length_squared(longest.lean));
-    const float tallest = longest.length * (1.0F + triangular * unevenness) * (1.0F + triangular * height_spread);
+    const float tallest = longest.length * (1.0F + triangular_reach * unevenness) * (1.0F + triangular_reach * height_spread);
     const float2 least = metal::max(metal::abs(longest.lean) - loosened, 0.0F).yx;
     const float jitter = metal::sqrt(many - 1.0F) / many;
     const float2 course = float(longest.looped > 0.0F) * 0.5F * reach * grid.pitch.y * float2(metal::sin(metal::min(turn, M_PI_2_F)), 1.0F);

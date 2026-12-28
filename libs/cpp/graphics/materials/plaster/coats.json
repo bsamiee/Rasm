@@ -165,7 +165,7 @@
                     "patch": 0.25,
                     "mottle_hurst": 0.51,
                     "seed": 31,
-                    "spots": { "color": [0.2, 0.19, 0.17], "dark": [0.1, 0.095, 0.085], "opacity": 0.7, "size": 0.003, "share": 0.004, "relief": -0.5, "raggedness": 0.25, "roughness": 0.9, "halvings": 1, "seed": 32, "opening": 1.0 }
+                    "spots": { "color": [0.2, 0.19, 0.17], "dark": [0.1, 0.095, 0.085], "opacity": 0.7, "marks": { "base": "specks", "share": 0.004008, "size": 0.003, "depth": 0.25, "raggedness": 0.25, "halvings": 1, "seed": 32 }, "roughness": 0.9, "opening": 1.0 }
                 }
             },
             "tool": { "base": "trowel", "pass": [0.45, 0.225], "bow": 4.0, "feather": 0.02, "bead": 0.00015, "load": 0.15, "burnish": 0.35, "darkening": -0.1, "seed": 33 },

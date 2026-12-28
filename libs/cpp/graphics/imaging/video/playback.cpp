@@ -7,12 +7,12 @@
 #include <cstdint>
 #include <expected>
 #include <limits>
-#include <numbers>
 #include <ranges>
 #include <utility>
 #include <vector>
 
 #include "displays.h"
+#include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "signals.h"
@@ -35,7 +35,9 @@ using scheduling::plane;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::until_faded;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -141,8 +143,7 @@ auto viewable(const imaging_video& video) -> std::expected<void, scheduling_refu
         within("display.screen.face.size.y", screen.face.size.y, least_normal, greatest_finite),
         within("display.screen.layout.count", screen.layout.count, 0.0, display_aperture_capacity),
         within("display.beam.lines", video.display.beam.lines, 0.0, 8192.0 / rows),
-        within("view.distance", video.view.distance, least_normal, greatest_finite),
-        within("view.zoom", video.view.zoom, least_normal, greatest_finite));
+        within_limits(video, video.view.distance, video.view.zoom));
 }
 
 auto accepted(const imaging_video& video) -> std::expected<void, scheduling_refusal> {
@@ -235,11 +236,10 @@ auto until_settled(const Video_receiver& receiver, const Video_raster& raster) -
     return raster.field_sync > 0U ? std::max({1.0, settled * (1.0 + double{receiver.flywheel}) / raster.lines, eased / fields}) : std::numeric_limits<double>::infinity();
 }
 
-auto until_faded(double share, double bits) -> double { return share < 1.0 ? bits * std::numbers::ln2 / -std::log(share) : std::numeric_limits<double>::infinity(); }
-
 auto until_answered(const Display_response& response, float interval) -> double {
     constexpr auto half_digits = 11.0;
-    const auto left = [&](float slowness) { return std::lerp(std::exp(-double{interval} / std::max(double{slowness}, least_normal)), 1.0, double{response.residue}); };
+    const auto lagging = [&](float slowness) { return interval > 0.0F ? std::exp(-double{interval} / std::max(double{slowness}, least_normal)) : 0.0; };
+    const auto left = [&](float slowness) { return std::lerp(lagging(slowness), 1.0, double{response.residue}); };
     const std::array times{response.rise.x, response.rise.y, response.rise.z, response.fall.x, response.fall.y, response.fall.z};
     const auto [fastest, slowest] = std::ranges::minmax(times);
     return until_faded(std::max(left(slowest), double{response.overdrive} * (1.0 - left(fastest))), half_digits);
@@ -473,10 +473,8 @@ auto planned(const imaging_video& video, const scheduling_request& request) -> P
     };
     const auto [light, image] = !transmits(video) || plan.holds(imaging_video_role_shown) ? given() : transmitted(plan, studio_of(video));
     const auto shown = [&](const auto& machine) { machine(plan, room_of(video, request, image), light); };
-    const auto enlarged = [&] {
-        plan.run({.function = "imaging_cubic_upsample"}, as_role(imaging_video_role_seen, plane(scheduling_format_any, request.width, request.height)), {.resources = {light}});
-    };
-    !displays(video) ? enlarged() : video.display.beam.lines > 0U ? shown(scanned_by_beam) : shown(held_by_cells);
+    const auto fitted = [&] { resized(plan, light, image, as_role(imaging_video_role_seen, plan.picture(scheduling_format_any))); };
+    !displays(video) ? fitted() : video.display.beam.lines > 0U ? shown(scanned_by_beam) : shown(held_by_cells);
     return plan;
 }
 

@@ -329,19 +329,19 @@ template <typename Read>
         const float widest = metal::max(metal::length_squared(steps[0] * size), metal::length_squared(steps[1] * size));
         const uint level = uint(metal::clamp(0.5F * metal::log2(metal::max(widest, 1.0F)) + 0.5F, 0.0F, float(metal::max(source.levels(), 1U) - 1U)));
         const auto stood = [&](const float3 middle) __attribute__((always_inline)) {
-            const float3 size = metal::max(metal::floor(source.extent() / float(1U << level)), 1.0F);
-            const float3 grid = within.point / box * size - middle;
+            const float3 dimensions = metal::max(metal::floor(size / float(1U << level)), 1.0F);
+            const float3 grid = within.point / box * dimensions - middle;
             const float3 base = metal::floor(grid);
             const float3 share = grid - base;
-            const auto reached = [&](const uint axis) { return wrapped_index(past[axis], int(base[axis]) + int2(0, 1), int(size[axis])); };
+            const auto reached = [&](const uint axis) { return wrapped_index(past[axis], int(base[axis]) + int2(0, 1), int(dimensions[axis])); };
             const metal::array<int2, 3> cells{{reached(0U), reached(1U), reached(2U)}};
             return unrolled<0, 8>(metal::float4x4(0.0F), [&](const int corner, const metal::float4x4 held) __attribute__((always_inline)) {
                 const int3 far(corner & 1, (corner >> 1) & 1, corner >> 2);
                 const int3 cell(cells[0U][far.x], cells[1U][far.y], cells[2U][far.z]);
-                const float3 weight = metal::select(1.0F - share, share, far == 1);
-                const float3 side = size * metal::select(float3(-1.0F), float3(1.0F), far == 1);
+                const float3 blend = metal::select(1.0F - share, share, far == 1);
+                const float3 side = dimensions * metal::select(float3(-1.0F), float3(1.0F), far == 1);
                 const float4 stored = metal::all(cell >= 0) ? source.read(cell, level) : float4(0.0F);
-                const float4 weights(side.x * weight.y * weight.z, weight.x * side.y * weight.z, weight.x * weight.y * side.z, weight.x * weight.y * weight.z);
+                const float4 weights(side.x * blend.y * blend.z, blend.x * side.y * blend.z, blend.x * blend.y * side.z, blend.x * blend.y * blend.z);
                 return held + metal::float4x4(stored * weights.x, stored * weights.y, stored * weights.z, stored * weights.w);
             });
         };

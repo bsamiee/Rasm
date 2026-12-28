@@ -315,17 +315,20 @@ struct Lens_reflections {
 [[kernel]] void imaging_lamp_measure(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> scene [[texture(1)]],
     metal::texture2d<float, metal::access::read> depth [[texture(2)]],
-    constant imaging_lamp* lamps [[buffer(0)]]) {
+    constant imaging_lamp* lamps [[buffer(0)]],
+    constant imaging_flare_part& placement [[buffer(1)]]) {
     constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position();
+    const imaging_flare_part part = placement;
     const imaging_lamp lamp = lamps[position.x];
     const float3 source = anchor_point(lamp.anchor);
     const bool pictured = !metal::is_null_texture(scene);
     const float2 extent = float2(pictured ? texture_extent(scene) : texture_extent(depth));
+    const float2 middle = part.placed(source.xy) * extent / float2(part.whole);
     const float radius = lamp.radius * metal::min(extent.x, extent.y);
     const Steps<uint(imaging_lamp_taps)> taps(metal::max(4.0F * M_PI_F * radius * radius, 64.0F));
     const Lamp_sample seen = fold(taps, Lamp_sample{float4(0.0F), 0.0F}, [&](const uint index, const Lamp_sample held) {
-        const float2 at = source.xy + radius * fibonacci_point(index, taps.count).disc();
+        const float2 at = middle + radius * fibonacci_point(index, taps.count).disc();
         const bool inside = metal::all(at >= 0.0F && at < extent);
         const bool shown = inside && (metal::is_null_texture(depth) || clear_of(depth, uint2(at), source.z));
         const float4 light = shown ? float4(pictured ? scene.sample(linear, at).rgb : float3(0.0F), 1.0F) : float4(0.0F);
@@ -346,33 +349,36 @@ struct Lens_reflections {
     constant imaging_lamp* lamps [[buffer(1)]],
     constant uint& place [[buffer(2)]],
     constant imaging_flare_element* elements [[buffer(3)]],
+    constant imaging_flare_part& placement [[buffer(4)]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]],
     const uint lane [[thread_index_in_threadgroup]]) {
     threadgroup uint rows[Lens_reflections::words];
     const uint2 position = grid_position();
+    const imaging_flare_part part = placement;
     const imaging_flare flare = parameters;
     const imaging_lamp lamp = lamps[place];
-    const float2 extent = float2(texture_extent(output));
-    const float2 at = shading::sample_position(position);
+    const float2 extent(part.whole);
+    const float2 at = part.placed(shading::sample_position(position));
     const float3 source = anchor_point(lamp.anchor);
+    const float2 middle = part.placed(source.xy);
     const float4 stated = metal::isnan(source.z) ? float4(0.0F) : float4(float3(lamp.light), 1.0F);
     const float4 shown = read_or(measured, uint2(place, 0U), stated);
     const bool lit = metal::any(shown.rgb > 0.0F);
     const auto glass = opening_glass(opening, flare.lens.pupil.iris.circumradius);
     const auto reflected = [&] {
-        const Lens_reflections reflections = Lens_reflections::of(flare.lens, table, source.xy, lamp.radius, extent);
+        const Lens_reflections reflections = Lens_reflections::of(flare.lens, table, middle, lamp.radius, extent);
         const float2 half_size = 0.5F * float2(size);
         const uint lanes = size.x * size.y;
         each(Steps<Lens_reflections::words>((Lens_reflections::words + lanes - 1U - lane) / lanes), [&](const uint turn) {
             const uint word = lane + turn * lanes;
-            rows[word] = reflections.near(word, float2(position - local) + half_size, half_size);
+            rows[word] = reflections.near(word, part.placed(float2(position - local) + half_size), half_size);
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         return flare.reflected * reflections.light(at, rows, glass);
     };
     const auto drawn = [&] {
-        const Flare_view view = Flare_view::of(flare, lamp.radius, source.xy, shown.a, at, extent);
+        const Flare_view view = Flare_view::of(flare, lamp.radius, middle, shown.a, at, extent);
         return flare_elements(view, flare.elements, glass, elements);
     };
     const float3 traced = lit && flare.reflected > 0.0F && lamp.radius > 0.0F && !metal::is_null_texture(table) ? reflected() : float3(0.0F);
@@ -382,12 +388,15 @@ struct Lens_reflections {
 [[kernel]] void imaging_ghost_draw(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> before [[texture(1)]],
     metal::texture2d<float, metal::access::sample> levels [[texture(2)]],
-    constant imaging_ghost_copies& parameters [[buffer(0)]]) {
+    constant imaging_ghost_copies& parameters [[buffer(0)]],
+    constant imaging_flare_part& placement [[buffer(1)]]) {
     constexpr metal::sampler outside_dark(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_zero);
     const uint2 position = grid_position();
+    const imaging_flare_part part = placement;
     const imaging_ghost_copies ghosts = parameters;
-    const float2 extent = float2(texture_extent(output));
-    const float2 offset = pixel_offset(position, extent);
+    const float2 extent(part.whole);
+    const float2 offset = part.placed(shading::sample_position(position)) - 0.5F * extent;
+    const float texels = float(texture_extent(levels).x) / extent.x;
     const Steps<uint(imaging_ghost_limit)> steps(ghosts.count);
     const float3 light = fold(steps, float3(0.0F), [&](const uint copy, const float3 held) {
         const float share = float(copy) / float(metal::max(steps.count, 2U) - 1U);
@@ -399,7 +408,7 @@ struct Lens_reflections {
         const auto imaged = [&] {
             const float2 middle = 0.5F * (low + high) / (size * extent);
             const float deviation = metal::max(metal::min(extent.x, extent.y) * metal::mix(ghosts.softness.x, ghosts.softness.y, share), 0.866F) / metal::abs(size);
-            const auto shifted = [&](const float shift) { return levels.sample(outside_dark, (1.0F + shift) * middle + 0.5F, metal::level(imaging_downsample_level(deviation))).rgb; };
+            const auto shifted = [&](const float shift) { return levels.sample(outside_dark, (1.0F + shift) * middle + 0.5F, metal::level(imaging_downsample_level(texels * deviation))).rgb; };
             const float3 seen = ghosts.shift == 0.0F ? shifted(0.0F) : float3(shifted(-ghosts.shift).r, shifted(0.0F).g, shifted(ghosts.shift).b);
             const float3 coating = metal::select(float3(1.0F - ghosts.modulation), float3(1.0F), copy % 3U == uint3(0U, 1U, 2U));
             return metal::max(1.0F - metal::length_squared(2.0F * middle), 0.0F) * area.x * area.y * coating * seen;
@@ -420,14 +429,17 @@ struct Lens_reflections {
 [[kernel]] void imaging_shafts_gather(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> before [[texture(1)]],
     metal::texture2d<float, metal::access::sample> levels [[texture(2)]],
-    constant imaging_shafts& parameters [[buffer(0)]]) {
+    constant imaging_shafts& parameters [[buffer(0)]],
+    constant imaging_flare_part& placement [[buffer(1)]]) {
     constexpr metal::sampler clamped(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position();
-    const float2 extent = float2(texture_extent(output));
+    const imaging_flare_part part = placement;
     const imaging_shafts shafts = parameters;
-    const auto tap = [&](const float2 at, const float radius, const float2) {
-        const auto read = [&] { return levels.sample(clamped, at / extent, metal::level(imaging_downsample_level(0.5F * radius))); };
-        return metal::all(at >= 0.0F && at < extent) ? read() : float4(0.0F, 0.0F, 0.0F, 1.0F);
+    const float texels = float(texture_extent(levels).x) / part.whole.x;
+    const auto tap = [&](const float2 point, const float radius, const float2) {
+        const float2 at = part.placed(point) / float2(part.whole);
+        const auto read = [&] { return levels.sample(clamped, at, metal::level(imaging_downsample_level(0.5F * texels * radius))); };
+        return metal::all(at >= 0.0F && at < 1.0F) ? read() : float4(0.0F, 0.0F, 0.0F, 1.0F);
     };
-    output.write(read_or(before, position, float4(0.0F)) + shaft_light(shafts, shading::sample_position(position), metal::min(extent.x, extent.y), tap), position);
+    output.write(read_or(before, position, float4(0.0F)) + shaft_light(shafts, shading::sample_position(position), part.side(), tap), position);
 }

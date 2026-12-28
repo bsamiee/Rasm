@@ -146,7 +146,7 @@ internal import SwiftUI
                 case 0: ()
                 default:
                     let flow = try velocity(through: box, at: step, showing: content, of: textures, in: frame, into: &graph)
-                    let births = try Optional(placed).arguments(at: step.time, over: frame.bounds.size.extent, reading: light, stream: "ribbons", on: history.device) { made throws(RenderingError) in
+                    let births = try Optional(placed).arguments(at: frame.context.looped(step).time, over: frame.bounds.size.extent, reading: light, stream: "ribbons", on: history.device) { made throws(RenderingError) in
                         try graph.standing(for: made, in: textures, of: frame.at(step.time))
                     }
                     let flight = effect_ribbon_flight(
@@ -171,7 +171,7 @@ internal import SwiftUI
             (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .private)
             let flow = try graph.texture(descriptor, label: "Effects.Ribbons.Flow")
             let place = box.camera == nil ? FieldBox(SIMD3(frame.bounds.size.extent, 0)) : FieldBox(box.size, at: box.corner)
-            let passes = try Pass.fields([FieldTarget(field, into: flow)], over: place, time: step.time, shutter: step.seconds, content: content) { made throws(RenderingError) in
+            let passes = try Pass.fields([FieldTarget(field, into: flow)], over: place, time: frame.context.looped(step).time, shutter: step.seconds, content: content) { made throws(RenderingError) in
                 try graph.standing(for: made, in: textures, of: frame.at(step.time))
             }.passes
             try graph.encode(passes)

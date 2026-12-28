@@ -2,6 +2,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
+using Rhino;
+using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Events;
@@ -10,24 +12,41 @@ namespace Rasm.RhinoCommon.Documents.Tests.Events;
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class ReadModelTests {
+    private static int Standing(RhinoDoc doc) => doc.Objects.ObjectCount(new ObjectEnumeratorSettings());
+
     [Fact]
-    public async Task AChangeDuringTheInitialReadIsReadAgainBeforeAnyoneSeesAValue() {
+    public async Task AChangeDuringTheInitialReadCannotFallBetweenReadingAndSubscribing() {
+        Atom<uint> marks = Atom(0u);
+        ReadModel<int> model = new(HostEvent.Of(marks), doc =>
+            from count in IO.lift(() => Standing(doc))
+            from added in when(count is 0, IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+                .Bind(_ => marks.SwapIO(_ => doc.RuntimeSerialNumber)).Map(unit)).As()
+            select count);
+
+        Assert.Equal((1, Some(1)), await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc => model.In(doc).Map(live => (Standing(doc), live.Value))))));
+    }
+
+    [Fact]
+    public async Task AReopeningReadCannotOverwriteTheRefreshDeliveredBeforeItReturns() {
         Atom<uint> marks = Atom(0u);
         Atom<int> reads = Atom(0);
         ReadModel<int> model = new(HostEvent.Of(marks), doc =>
             from ordinal in reads.SwapIO(static value => value + 1)
-            from changed in when(ordinal is 1, marks.SwapIO(_ => doc.RuntimeSerialNumber).Map(unit) >> MainLoop.Turn).As()
+            from nested in when(ordinal is 2, marks.SwapIO(_ => doc.RuntimeSerialNumber).Map(unit) >> MainLoop.Turn).As()
             select ordinal);
 
-        Option<int> visible = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc => model.In(doc).Map(static live => live.Value))));
-        Assert.Equal((2, Some(2)), (reads.Value, visible));
+        Option<int> visible = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+            from initial in model.In(doc).Bracket()
+            from reopened in model.In(doc)
+            select reopened.Value)));
+        Assert.Equal((3, Some(3)), (reads.Value, visible));
     }
 
     [Fact]
     public async Task OnlyVisibleReadersShareOneRefreshPerTurnForTheirDocument() {
         Atom<uint> marks = Atom(0u);
         Atom<int> reads = Atom(0);
-        ReadModel<int> model = new(HostEvent.Of(marks), doc => reads.SwapIO(static n => n + 1).Map(_ => doc.Objects.Count));
+        ReadModel<int> model = new(HostEvent.Of(marks), doc => reads.SwapIO(static n => n + 1).Map(_ => Standing(doc)));
         (Option<int> foreign, Option<int> refreshed, Option<int> hidden, Option<int> reopened, int total) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
             from first in Scopes.Owned(model.In(doc))
             from second in Scopes.Owned(model.In(doc))
@@ -65,7 +84,7 @@ public sealed class ReadModelTests {
     [Fact]
     public async Task AReaderKeepsRefreshingAfterTheSessionThatReadFirstCloses() {
         Atom<uint> marks = Atom(0u);
-        ReadModel<int> model = new(HostEvent.Of(marks), static doc => IO.lift(() => doc.Objects.Count));
+        ReadModel<int> model = new(HostEvent.Of(marks), static doc => IO.lift(() => Standing(doc)));
         Option<int> visible = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
             from scope in IO.env
             from owner in IO.lift(static () => Session.Current)

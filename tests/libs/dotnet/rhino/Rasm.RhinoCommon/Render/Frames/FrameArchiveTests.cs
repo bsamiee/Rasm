@@ -38,7 +38,7 @@ public sealed class FrameArchiveTests(Fixtures fixtures) {
             [new RenderOwnerId(RenderWindow.StandardChannels.ObjectIds, 7, [owner])]).ThrowIfFail();
 
         _ = await RhinoHost.RunAsync(RhinoHost.Native(
-            from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
+            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
             from kept in FrameArchive.Keep(new RenderedView(source, doc, camera) { Window = Some(window), Time = Some(NodaTime.Duration.FromSeconds(3)) },
                 Gamut.StandardRgb, TimeProvider.System, [(print, None), (small, Some(24))])
             from whole in FrameArchive.Read(print).Bind(archive =>

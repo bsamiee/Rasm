@@ -14,6 +14,7 @@ using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 
 namespace Darkroom.Filmstrips;
 
@@ -24,42 +25,41 @@ internal static class ViewTimeline {
     private const float Needle = 8f;
 
     internal static View Of(Workspace workspace, RunTimeline timeline, Seq<(QueuedRender Item, float Start, float End)> spans, Key key,
-        Snapshot<Workspace> snapshot, Option<Key> active, bool working, Option<AnimationSeries> completed)
-        => spans.Last.Map(last => working ? Progress(workspace, timeline, spans, snapshot.Format.Culture, last.End)
-            : completed.Map<View>(series => FrameTrack(series, Property.Of(static (Workspace state) => state.View.Moment).In(snapshot), key, snapshot.Format.Culture))
-                .IfNone(() => Estimates(workspace, timeline, spans, key, snapshot.Format.Culture, snapshot.Hovered || active)))
-            .IfNone(static () => new View.Layers());
-
-    private static View.Flex Progress(Workspace workspace, RunTimeline timeline, Seq<(QueuedRender Item, float Start, float End)> spans,
-        CultureInfo culture, float width) {
+        Snapshot<Workspace> snapshot, Option<Key> active, bool working, Option<AnimationSeries> completed) {
         HashMap<Guid, RunTimeline.Row> rows = toHashMap(timeline.Rows.Map(static row => (row.Entry.Id, row)));
-        Seq<Positioned> bars = spans.Bind(span => rows.Find(span.Item.Id).Map(row => {
-            Fraction share = Fraction.Clamped(row.Share);
-            Positioned bar = new(new Vector2(span.Start / width, 0.375f), QueueSession.Bar(workspace, span.Item, Sizing.Fill, share, workspace.Run.Rendering)) {
+        Seq<(RunTimeline.Row Row, float Start, float End)> timed = spans.Choose(span => rows.Find(span.Item.Id).Map(row => (row, span.Start, span.End))).Strict();
+        return timed.IsEmpty ? new View.Layers()
+            : working ? Progress(workspace, timeline, timed, snapshot.Format.Culture)
+            : completed.Map<View>(series => FrameTrack(series, Property.Of(static (Workspace state) => state.View.Moment).In(snapshot), key, snapshot.Format.Culture))
+                .IfNone(() => Estimates(workspace, timeline, timed, key, snapshot.Format.Culture, snapshot.Hovered || active));
+    }
+
+    private static View.Flex Progress(Workspace workspace, RunTimeline timeline, Seq<(RunTimeline.Row Row, float Start, float End)> spans, CultureInfo culture) {
+        float width = spans[^1].End;
+        Seq<Positioned> bars = spans.Bind(span => {
+            Fraction share = Fraction.Clamped(span.Row.Share);
+            Positioned bar = new(new Vector2(span.Start / width, 0.375f), QueueSession.Bar(workspace, span.Row.Entry, Sizing.Fill, share, workspace.Run.Rendering)) {
                 Span = new Vector2((span.End - span.Start) / width, 0.25f),
             };
-            return row.Active
+            return span.Row.Active
                 ? Seq(bar, new Positioned(new Vector2(float.Lerp(span.Start, span.End, (float)share) / width, 0.5f), new View.Layers {
                     Width = PanelInterface.Fixed(Needle), Height = PanelInterface.Fixed(Needle),
                     Style = new(StyleRole.Accent) { Rules = new([(StyleRole.Accent, new ViewStyle { Shape = new Shape.Capsule() })]) },
                 }) { Align = UnitPoint.Center })
                 : Seq(bar);
-        }).IfNone([]));
+        });
         return new View.Flex(PhysicalAxis.Vertical,
             new View.Plotted(PlotPlane.Cartesian.Unit, bars) { Width = Sizing.Fill, Height = PanelInterface.Fixed(Needle) },
-            Clock(timeline, DarkroomPlugIn.Zone, culture, Some(Placement(timeline, spans, width)))) { Gap = Gap.Row };
+            Clock(timeline, DarkroomPlugIn.Zone, culture, Some(Placement(timeline, spans)))) { Gap = Gap.Row };
     }
 
-    private static Func<float, float> Placement(RunTimeline timeline, Seq<(QueuedRender Item, float Start, float End)> spans, float width) {
-        HashMap<Guid, float> durations = toHashMap(timeline.Rows.Map(row => (row.Entry.Id, timeline.Span(row))));
-        Seq<(float Start, float End, float At, float Time)> travel = spans.Fold(
-            (End: 0f, Timed: Seq<(float Start, float End, float At, float Time)>()), (state, span) => {
-                float time = durations.Find(span.Item.Id).Filter(static value => value is > 0f and < float.PositiveInfinity).IfNone(0f);
-                return time > 0f ? (state.End + time, state.Timed.Add((span.Start, span.End, state.End, time))) : state;
-            }).Timed;
+    private static Func<float, float> Placement(RunTimeline timeline, Seq<(RunTimeline.Row Row, float Start, float End)> spans) {
+        Seq<(float Start, float End, float Time)> timed = spans.Map(span => (span.Start, span.End, Time: timeline.Span(span.Row)))
+            .Filter(static span => span.Time is > 0f and < float.PositiveInfinity).Strict();
+        Seq<(float Start, float End, float Time, float At)> travel = timed.Offsets(0f, static (at, span) => at + span.Time, static (span, at) => (span.Start, span.End, span.Time, At: at)).Strict();
         float total = travel.Last.Map(static span => span.At + span.Time).IfNone(0f);
         return share => travel.Find(span => share * total <= span.At + span.Time)
-            .Map(span => float.Lerp(span.Start, span.End, float.Clamp((share * total - span.At) / span.Time, 0f, 1f)) / width)
+            .Map(span => float.Lerp(span.Start, span.End, float.Clamp((share * total - span.At) / span.Time, 0f, 1f)) / spans[^1].End)
             .IfNone(share);
     }
 
@@ -136,41 +136,29 @@ internal static class ViewTimeline {
     internal static bool Excluded(Workspace workspace, QueuedRender entry)
         => !entry.Active || workspace.Run.Skipped(entry.Id).IsSome || workspace.Run.Missing(entry.Id).IsSome;
 
-    private static View Estimates(Workspace workspace, RunTimeline timeline, Seq<(QueuedRender Item, float Start, float End)> spans, Key frames, CultureInfo culture, Option<Key> hover) {
+    private static View Estimates(Workspace workspace, RunTimeline timeline, Seq<(RunTimeline.Row Row, float Start, float End)> spans, Key frames, CultureInfo culture, Option<Key> hover) {
         bool overview = spans.Count > 12;
-        AxisRange domain = AxisRange.Validated(0f, spans[^1].End).ThrowIfFail();
-        Option<Key> chosen = hover.Filter(key => spans.Exists(span => PanelInterface.KeyOf(span.Item.Id) == key)) || workspace.View.Entry.Map(PanelInterface.KeyOf);
-        HashMap<Guid, RunTimeline.Row> rows = toHashMap(timeline.Rows.Map(static row => (row.Entry.Id, row)));
-        Seq<(QueuedRender Item, Key Key, Option<NodaTime.Duration> Time, bool Away, AxisRange Span)> timings = spans.Map(span => (
-            span.Item, Key: PanelInterface.KeyOf(span.Item.Id),
-            Time: rows.Find(span.Item.Id).Bind(static row => row.Duration),
-            Away: Excluded(workspace, span.Item),
-            Span: AxisRange.Validated(span.Start, span.End).ThrowIfFail())).Strict();
+        Option<Key> chosen = hover.Filter(key => spans.Exists(span => PanelInterface.KeyOf(span.Row.Entry.Id) == key)) || workspace.View.Entry.Map(PanelInterface.KeyOf);
         Option<Guid> selected = chosen.Bind(static key => PanelInterface.IdOf(key).ToOption());
-        Seq<(Key Key, Cue Cue, View Face)> bars = timings.Map(row => {
-            Option<string> label = !row.Item.Active ? Some(Wording.Write(culture, "Views.Off"))
-                : row.Away ? Some(Wording.Write(culture, "Views.LeftOut"))
-                : row.Time.Map(time => Wording.FormatSpan(time, culture));
-            Sizing width = PanelInterface.Fixed(row.Span.Span);
-            View bar = QueueSession.Bar(workspace, row.Item, width, row.Away ? Fraction.MinValue : Fraction.MaxValue, selected) with {
-                Width = width,
-                Height = PanelInterface.Fixed(2f),
-            };
-            View face = new View.Flex(PhysicalAxis.Vertical, Seq(bar)
-                + label.Filter(_ => !overview || chosen == Some(row.Key)).Map<View>(text => new View.Fitted(
-                    new View.Text(text) { Role = chosen == Some(row.Key) ? TypeRole.Value : TypeRole.Note, MaxLines = 1 }, new View.Layers())).ToSeq()) {
+        Seq<(Key Key, Cue Cue, View Face)> bars = spans.Map(span => {
+            QueuedRender entry = span.Row.Entry;
+            Key key = PanelInterface.KeyOf(entry.Id);
+            bool away = Excluded(workspace, entry);
+            Option<string> label = away ? Some(Wording.Write(culture, entry.Active ? "Views.LeftOut" : "Views.Off")) : span.Row.Duration.Map(time => Wording.FormatSpan(time, culture));
+            Sizing width = PanelInterface.Fixed(span.End - span.Start);
+            View bar = QueueSession.Bar(workspace, entry, width, away ? Fraction.MinValue : Fraction.MaxValue, selected) with { Height = PanelInterface.Fixed(2f) };
+            return (key, (Cue)new Cue.Clip(AxisRange.Validated(span.Start, span.End).ThrowIfFail()), (View)new View.Flex(PhysicalAxis.Vertical, Seq(bar)
+                + label.Filter(_ => !overview || chosen == Some(key)).Map<View>(text => new View.Fitted(
+                    new View.Text(text) { Role = chosen == Some(key) ? TypeRole.Value : TypeRole.Note, MaxLines = 1 }, new View.Layers())).ToSeq()) {
                 Width = width, Height = PanelInterface.Fixed(Height),
                 Align = UnitPoint.Top, Gap = Gap.Inner,
-            };
-            return (row.Key, (Cue)new Cue.Clip(row.Span), face);
-        });
-        Seq<Option<NodaTime.Duration>> included = timings.Filter(static row => !row.Away).Map(static row => row.Time).Strict();
-        string total = timeline.Duration.Map(time => Wording.FormatSpan(time, culture))
-            .IfNone(() => Wording.Write(culture, "Queue.NoTime"));
-        return Track(frames, domain, bars) with {
+            });
+        }).Strict();
+        return Track(frames, AxisRange.Validated(0f, spans[^1].End).ThrowIfFail(), bars) with {
             Chosen = Some(Bound.ReadOnly<Selection>(frames, "", new Selection.One(chosen))),
             Ends = overview ? Some((
-                Wording.Write(culture, "Views.Count", ("total", spans.Count), ("chosen", included.Count)), total)) : None,
+                Wording.Write(culture, "Views.Count", ("total", spans.Count), ("chosen", spans.Count(span => !Excluded(workspace, span.Row.Entry)))),
+                timeline.Duration.Map(time => Wording.FormatSpan(time, culture)).IfNone(() => Wording.Write(culture, "Queue.NoTime")))) : None,
         };
     }
 

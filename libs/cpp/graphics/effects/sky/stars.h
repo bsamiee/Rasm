@@ -14,13 +14,17 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+#else
+#include <stdint.h>
+
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { effect_sky_most_stars = 1048576 };
 
-enum { effect_star_most_visits = 2048, effect_star_most_spikes = 64 };
+enum { effect_star_most_visits = 2048, effect_star_most_cells = 4, effect_star_most_spikes = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -76,10 +80,10 @@ typedef struct SUBJECT(light) effect_star_spread {
     float halo_falloff PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Half the power of distance the halo falls by") USUAL(1.2F, 3.0F);
     float spikes PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light in the spikes") USUAL(0.0F, 0.3F);
     float spike_length PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Distance at which a spike has half its light") USUAL(0.001F, 0.03F);
-    float spike_width PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Width of a spike over that of the core") USUAL(0.5F, 2.0F);
+    float spike_width PARAMETER(parameter_unit_one, 1.0e-6F, INFINITY, "Width of a spike over that of the core") USUAL(0.5F, 2.0F);
     float spike_count PARAMETER(parameter_unit_one, 0.0F, effect_star_most_spikes, "Spikes of each star") USUAL(4.0F, 8.0F);
     float spike_angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the spikes, one for the whole instrument") USUAL(-3.1415927F, 3.1415927F);
-    float floor PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light under which a star ends") USUAL(1.0e-5F, 1.0e-3F) SUBJECT(quality);
+    float floor PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Light under which a star ends") USUAL(1.0e-5F, 1.0e-3F) SUBJECT(quality);
 } effect_star_spread;
 
 typedef struct SUBJECT(light) effect_star_field {
@@ -105,6 +109,13 @@ typedef struct SUBJECT(light) effect_star_field {
     float dimming PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture's own light the sky takes");
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of stars, clusters and the way they move about the middle of the picture") USUAL(-3.1415927F, 3.1415927F);
 } effect_star_field;
+
+typedef struct effect_star_shares {
+    float core MEANING("Share of its light in the disc of a star");
+    float halo;
+    float halo_height MEANING("Light in the middle of the halo, over that of the whole star");
+    float spike_height MEANING("Light in the middle of a spike, over the same");
+} effect_star_shares;
 
 static_assert(sizeof(effect_star_spread) == 56U && alignof(effect_star_spread) == 8U);
 static_assert(sizeof(effect_star_field) == 696U && alignof(effect_star_field) == 8U);
@@ -135,6 +146,29 @@ MEANING("Logarithm to base 10 of the stars over the whole sky that are brighter 
     return effect_sky_counted_stars.first + past * (effect_sky_counted_stars.rise - effect_sky_counted_stars.bend * past);
 }
 
+static inline float effect_star_light(const float size, const float gain) { return 6.2831853F * size * size * gain; }
+
+static inline effect_star_shares effect_star_shared(const effect_star_spread spread, const float size) {
+    const float width = __builtin_fmaxf(spread.spike_width, __FLT_MIN__) * size;
+    const float lit = spread.spike_count * (1.5707964F * spread.spike_length) * (2.5066283F * width);
+    const float spikes = lit > 0.0F ? spread.spikes : 0.0F;
+    const float halo = spread.halo_radius > 0.0F && spread.halo_falloff > 1.0F ? spread.halo : 0.0F;
+    const float middle = halo > 0.0F ? (spread.halo_falloff - 1.0F) / (3.1415927F * spread.halo_radius * spread.halo_radius) : 0.0F;
+    const effect_star_shares shares = {1.0F - halo - spikes, halo, halo * middle, lit > 0.0F ? spikes / lit : 0.0F};
+    return shares;
+}
+
+MEANING("Farthest a star shows from its middle before its light falls to the floor, by the halo and spikes of its spread") [[gnu::always_inline]] static inline float effect_star_modeled_reach(
+    const effect_star_spread spread, const float size, const float gain, const float pixel) {
+    const effect_star_shares shares = effect_star_shared(spread, size);
+    const float light = effect_star_light(size, gain) / spread.floor;
+    const float squared = size * size + pixel * pixel;
+    const float core = __builtin_sqrtf(squared * 2.0F * __builtin_logf(__builtin_fmaxf(light * shares.core / (6.2831853F * squared), 1.0F))) + pixel;
+    const float halo = shares.halo > 0.0F ? spread.halo_radius * __builtin_sqrtf(__builtin_powf(__builtin_fmaxf(light * shares.halo_height, 1.0F), 1.0F / spread.halo_falloff) - 1.0F) : 0.0F;
+    const float spikes = spread.spike_length * __builtin_sqrtf(__builtin_fmaxf(light * shares.spike_height, 1.0F) - 1.0F);
+    return __builtin_fmaxf(core, __builtin_fmaxf(halo, spikes));
+}
+
 #ifdef __METAL_VERSION__
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -143,15 +177,6 @@ constexpr constant metal::float3x3 galactic_axes(
     float3(-0.0548755604F, -0.8734370902F, -0.4838350155F), float3(0.4941094279F, -0.4448296300F, 0.7469822445F), float3(-0.8676661490F, -0.1980763734F, 0.4559837762F));
 constexpr constant float3 ecliptic_pole(0.0F, -0.3977772F, 0.9174821F);
 constexpr constant metal::array<float, 7> star_temperatures{{3000.0F, 3900.0F, 5300.0F, 6000.0F, 7300.0F, 10000.0F, 25000.0F}};
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Star_shares {
-    float core;
-    float halo;
-    float halo_height;
-    float spike_height;
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -252,37 +277,18 @@ static inline auto night_light(const float3 ray, const float3 sun, const constan
 
 // --- [REACH]
 
-static inline auto star_shares(const effect_star_spread spread, const float size) -> Star_shares {
-    const float width = metal::max(spread.spike_width, FLT_MIN) * size;
-    const float lit = spread.spike_count * (0.5F * M_PI_F * spread.spike_length) * (metal::sqrt(math_tau) * width);
-    const float spikes = lit > 0.0F ? spread.spikes : 0.0F;
-    const float halo = spread.halo_radius > 0.0F && spread.halo_falloff > 1.0F ? spread.halo : 0.0F;
-    return {1.0F - halo - spikes, halo, halo * safe_div(spread.halo_falloff - 1.0F, M_PI_F * spread.halo_radius * spread.halo_radius), safe_div(spikes, lit)};
-}
-
-static inline auto star_total(const float size, const float gain) -> float { return math_tau * size * size * gain; }
-
 static inline auto star_recorded(const effect_star_spread spread) -> bool { return spread.instrument_radius > 0.0F && !metal::is_null_texture(spread.instrument); }
 
 [[gnu::always_inline]] static inline auto star_reach(const effect_star_spread spread, const float size, const float gain, const float pixel) -> float {
-    const float light = star_total(size, gain);
-    const auto modeled = [&] {
-        const Star_shares shares = star_shares(spread, size);
-        const float width = metal::length(float2(size, pixel));
-        const float3 heights = metal::max(light * float3(shares.core / (math_tau * width * width), shares.halo_height, shares.spike_height) / spread.floor, 1.0F);
-        const float core = width * metal::sqrt(2.0F * metal::log(heights.x)) + pixel;
-        const float halo = shares.halo > 0.0F ? spread.halo_radius * metal::sqrt(metal::powr(heights.y, 1.0F / spread.halo_falloff) - 1.0F) : 0.0F;
-        const float spikes = spread.spike_length * metal::sqrt(heights.z - 1.0F);
-        return metal::max3(core, halo, spikes);
-    };
     const auto recorded = [&] {
+        const float light = effect_star_light(size, gain);
         const float texel = 2.0F * spread.instrument_radius / float(spread.instrument.get_width());
         const auto ranked = [&] {
             return texel * float(partition_point<14U>(0U, spread.reach.get_width(), [&](const uint ring) { return spread.reach.read(uint2(ring, 0U)).r * light > spread.floor * texel * texel; }));
         };
         return metal::is_null_texture(spread.reach) ? spread.instrument_radius : ranked();
     };
-    return star_recorded(spread) ? recorded() + pixel : modeled();
+    return star_recorded(spread) ? recorded() + pixel : effect_star_modeled_reach(spread, size, gain, pixel);
 }
 
 // --- [SPREAD]
@@ -300,7 +306,7 @@ static inline auto star_core(const float2 offset, const float2 along, const floa
     return normal_density(across) * metal::max(mass, 0.0F) / (size * span);
 }
 
-static inline auto star_glare(const effect_star_spread spread, const Star_shares shares, const float2 offset, const float span, const float size) -> float3 {
+static inline auto star_glare(const effect_star_spread spread, const effect_star_shares shares, const float2 offset, const float span, const float size) -> float3 {
     constexpr float3 wavelengths(0.61F / 0.55F, 1.0F, 0.465F / 0.55F);
     const float squared = metal::length_squared(offset);
     const auto scattered = [&] {
@@ -417,7 +423,7 @@ struct Star_walk {
         const auto shone = [&]() __attribute__((always_inline)) {
             const float edge = 1.0F - squared / (radius * radius);
             const auto modeled = [&] {
-                const Star_shares shares = star_shares(spread, star.size);
+                const effect_star_shares shares = effect_star_shared(spread, star.size);
                 const float width = metal::length(float2(star.size, pixel * metal::rsqrt(12.0F)));
                 const float core = moving ? star_core(offset, smear / length, length, width) : star_core(offset, star.size, pixel);
                 return shares.core * core + star_glare(spread, shares, delta, length, star.size) * (edge * edge);
@@ -428,14 +434,14 @@ struct Star_walk {
             };
             const float depth = air(turn * star.site);
             const float3 swung = record.twinkle > 0.0F ? star_twinkle(record, record.stars.time, star.key, depth) : float3(1.0F);
-            return tint(star.draw.x) * passed(depth) * swung * (star_recorded(spread) ? recorded() : modeled()) * (star_total(star.size, star.gain) * star.share);
+            return tint(star.draw.x) * passed(depth) * swung * (star_recorded(spread) ? recorded() : modeled()) * (effect_star_light(star.size, star.gain) * star.share);
         };
         return squared < radius * radius && star.gain > 0.0F ? shone() : float3(0.0F);
     }
 
     template <typename Read, typename Read_cluster, typename Tint>
     [[gnu::always_inline]] auto operator()(const float2 at, const Read read, const Read_cluster read_cluster, const Tint tint) const -> float3 {
-        constexpr float widest = 4.0F;
+        constexpr float widest = float(effect_star_most_cells);
         const metal_scatter_parameters elements = record.stars;
         const float remaining = metal::max(1.0F - metal::max(approach(), 0.0F), FLT_EPSILON);
         const auto radius = [&](const float size, const float gain, const Scatter_lattice lattice) { return metal::min(star_reach(record.spread, size, gain, pixel), widest * lattice.pitch); };
@@ -454,7 +460,7 @@ struct Star_walk {
         const auto averaged = [&](const float3 held, const float count, const Scatter_lattice lattice, const float3 color) {
             const Scatter_numbers there = read(elements, at);
             const float2 values = metal::max(float2(there.size, there.gain), 0.0F);
-            return held + color * passed(air(turn * at)) * (count * lattice.scale * lattice.scale * star_total(values.x, values.y));
+            return held + color * passed(air(turn * at)) * (count * lattice.scale * lattice.scale * effect_star_light(values.x, values.y));
         };
         const Population_view view{at, pixel * pixel, record.crowding};
         return Population{{elements, record.clusters, record.cluster}}.fold<effect_star_most_visits>(view, reach, read, read_cluster, float3(0.0F), lit, mean, averaged, sweep);
@@ -481,5 +487,25 @@ template <typename Layer, typename Element>
     const float4 under = site.linear(site.color);
     return site.shown(float4((1.0F - record.dimming) * under.rgb + under.a * seen, under.a));
 }
+
+#else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+[[gnu::nothrow]] MEANING("Whether a pixel of a picture this wide and high can visit every place the field asks for. Past that the picture would miss stars. "
+                         "Where not, the refusal names the control to change, its value and the nearest one that passes") bool
+effect_star_field_fits(const effect_star_field* field, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

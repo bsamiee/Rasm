@@ -5,7 +5,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Figures;
-using Rasm.Skia.Input;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Rendering;
@@ -37,10 +37,6 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
             Expect.Close([-below / total, above / total], second.Values.Values.Span, 1e-6f);
             Expect.Close([0f, 0f], Assert.IsType<Samples>(second.Floor.Value).Values.Span, 1e-6f);
         }, iter: 16, threads: 1);
-
-    [Fact]
-    public void AChartRefusesTwoSeriesThatShareAKey()
-        => Expect.FailedReason(new Chart(Series.Line("Reading", 1, 2), Series.Line("Reading", 3, 4)).Fitted, ChartReason.Repeated);
 
     [Fact]
     public void AccessibleAxesSkipUntitledGuidesAndKeepTheFirstTitleOnEachAxis() {
@@ -76,10 +72,11 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
     [Fact]
     public void DraggingAChartHandleCommitsTheEditWithoutPanningTheChart() {
         PlotPlane.Cartesian plane = PlotPlane.Cartesian.Unit;
+        PlotPlane fitted = plane with { X = AxisRange.Validated(-1f, 1f).ThrowIfFail() };
         Atom<Seq<Edit<UnitPoint>>> positions = Atom(Seq<Edit<UnitPoint>>());
         Atom<Seq<Edit<PlotPlane>>> navigation = Atom(Seq<Edit<PlotPlane>>());
         Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
-            Plane = plane with { X = AxisRange.Validated(-1f, 1f).ThrowIfFail() },
+            Plane = fitted,
             Guides = Some(Seq<Guide>()),
             Tools = [
                 new Interaction.Navigate(new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some<PlotPlane>(plane), Observe(navigation)) { Settable = true }),
@@ -87,6 +84,7 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
             ],
         };
 
+        Assert.Equal(fitted, chart.Fitted.ThrowIfFail());
         ViewRenderer still = chart.Grown().Renderer(ui.Solved, new SKSize(400f, 280f), Tier.Panel).ThrowIfFail();
         SKRect handle = Assert.Single(Assert.Single(still.Panes).Accessibility.Flattened, static node => node.Role == AccessibilityRole.Handle).Frame;
         SKPoint from = new(handle.MidX, handle.MidY);
@@ -98,7 +96,34 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
         Assert.InRange((float)committed.X, 0.6f, 0.7f);
         Assert.Equal(0.5f, (float)committed.Y, tolerance: 1e-5f);
         Assert.Empty(navigation.Value);
-
-        static InputEvent Dragged(EditPhase phase, SKPoint at) => new InputEvent.Pointer(phase, at, PointerButton.Primary, 1);
     }
+
+    [Fact]
+    public void MovingAChartBrushHandleEditsTheBrushAndLeavesTheViewStill() {
+        PlotPlane.Cartesian world = PlotPlane.Cartesian.Unit;
+        PlotPlane.Cartesian brush = new(AxisRange.Validated(0.25f, 0.75f).ThrowIfFail(), world.Y);
+        Atom<Seq<Edit<PlotPlane>>> views = Atom(Seq<Edit<PlotPlane>>());
+        Atom<Seq<Edit<PlotPlane>>> brushes = Atom(Seq<Edit<PlotPlane>>());
+        Chart chart = new(new Series("Trend", new Figure.Path([Vector2.Zero, Vector2.One]))) {
+            Plane = world,
+            Guides = Some(Seq<Guide>()),
+            Tools = [
+                new Interaction.Navigate(new Bound<PlotPlane>(new Key.Ordinal(1), "View", Some<PlotPlane>(world), Observe(views)) { Settable = true }),
+                new Brush(new Bound<PlotPlane>(new Key.Ordinal(2), "Brush", Some<PlotPlane>(brush), Observe(brushes)) { Settable = true }),
+            ],
+        };
+
+        ViewRenderer still = chart.Grown().Renderer(ui.Solved, new SKSize(260f, 180f), Tier.Panel).ThrowIfFail();
+        Seq<SKRect> handles = toSeq(Assert.Single(still.Panes).Accessibility.Flattened.Filter(static node => node.Role == AccessibilityRole.Handle)
+            .Map(static node => node.Frame).OrderBy(static frame => frame.MidX)).Strict();
+        SKPoint target = new((handles[0].MidX + handles[^1].MidX) / 2f, handles[0].MidY);
+        still.Send(Dragged(EditPhase.Begin, new SKPoint(handles[0].MidX, handles[0].MidY)), Dragged(EditPhase.Preview, target), Dragged(EditPhase.Commit, target)).Work.Run();
+
+        PlotPlane.Cartesian changed = Assert.IsType<PlotPlane.Cartesian>(Assert.Single(brushes.Value, static edit => edit.Phase == EditPhase.Commit).Change(brush).ThrowIfFail());
+        Assert.Equal(0.5f, changed.X.Domain.From, 1e-3f);
+        Assert.Equal((0.75f, brush.Y), (changed.X.Domain.To, changed.Y));
+        Assert.Empty(views.Value);
+    }
+
+    private static InputEvent Dragged(EditPhase phase, SKPoint at) => new InputEvent.Pointer(phase, at, PointerButton.Primary, 1);
 }

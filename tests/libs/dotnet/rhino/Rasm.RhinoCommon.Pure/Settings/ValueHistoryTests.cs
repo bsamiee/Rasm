@@ -28,8 +28,8 @@ public sealed class ValueHistoryTests {
         Assert.Equal(ValueHistory.Initial, merged.Committed(two.Diff(zero), start + window, capacity: 10, window));
         ValueHistory split = merged.Committed(two.Diff(zero), last + window, capacity: 10, window);
         Assert.Equal(Seq((2, 0), (0, 2)), split.Done.Map(static entry => (
-            entry.Diff.Before().Recalled("gain", -1).ThrowIfFail(),
-            entry.Diff.After().Recalled("gain", -1).ThrowIfFail())));
+            entry.Diff.Before().Recalled("gain", -1).ThrowIfFail().State,
+            entry.Diff.After().Recalled("gain", -1).ThrowIfFail().State)));
     }
 
     [Fact]
@@ -39,7 +39,7 @@ public sealed class ValueHistoryTests {
             ValueHistory history = levels.Zip(levels.Skip(1)).Aggregate(ValueHistory.Initial, (held, pair) =>
                 held.Committed(ValueSet.Fields("gain", pair.First).Diff(ValueSet.Fields("gain", pair.Second)), Instant.FromUnixTimeSeconds(0), capacity, NodaTime.Duration.Zero));
             Assert.Equal(levels[..^1].TakeLast(capacity).Reverse(), history.Done.Select(entry =>
-                Assert.Single(history.Toward(entry.Serial).ToSeq()).Recalled("gain", -1).ThrowIfFail()));
+                Assert.Single(history.Toward(entry.Serial).ToSeq()).Recalled("gain", -1).ThrowIfFail().State));
         });
 
     // --- [HISTORY_EDITS]

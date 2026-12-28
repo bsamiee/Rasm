@@ -1,5 +1,4 @@
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
@@ -29,13 +28,7 @@ namespace {
 constexpr std::uint32_t side = 64;
 constexpr shading_weather_spell dry{.wind = {.roughness = 0.03F, .gust_length = 20, .gust_life = 10}, .fall = {.temperature = 262}, .seconds = 3600, .drying = 0.5F, .air = 283};
 
-auto raining(float rate) -> shading_weather_spell {
-    auto spell = dry;
-    spell.fall.rate = rate;
-    return spell;
-}
-
-auto asphalt_from_above(shading_weather_storm storm, double hours) -> effect_ground_weather_scene {
+auto asphalt_from_above(const shading_weather_storm& storm, double hours) -> effect_ground_weather_scene {
     return {
         .time = 3600 * hours,
         .storm = storm,
@@ -69,30 +62,11 @@ auto mean_of(const std::vector<std::array<float, 4>>& pixels, std::size_t lane) 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A shower wets the ground through, and two dry days take it away", "[gpu][ground]") {
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{side, side};
-        const auto moisture = [&](double hours) { return mean_of(settled(stage, asphalt_from_above({.spells = {raining(8), dry}, .count = 2}, hours)), 0U); };
-        CHECK_THAT(moisture(1), WithinAbs(1.0, 1e-3));
-        CHECK_THAT(moisture(49), WithinAbs(0.0, 1e-3));
-    }
-}
-
-TEST_CASE("Water that runs down a slope is as thick as Nusselt gives", "[gpu][ground]") {
-    const auto slope = GENERATE(0.5235988F, 1.2F);
-    CAPTURE(slope);
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{side, side};
-        const auto scene = asphalt_from_above({.spells = {raining(20)}, .count = 1}, 1);
-        const double flow = 20 / 3.6e6 * std::cos(double{slope}) * double{scene.ground.soil.run};
-        CHECK_THAT(mean_of(settled(stage, scene, {facing(stage, slope)}), 1U), WithinRel(1000 * std::cbrt(3 * 1e-6 * flow / (9.81 * std::sin(double{slope}))), 0.02));
-    }
-}
-
 TEST_CASE("Snow lies as deep as its water over its density, leaves a wall bare and thaws by the rates of Pellicciotti et al. 2005", "[gpu][ground]") {
     @autoreleasepool {
         const test::metal::Operation_stage stage{side, side};
-        auto snow = raining(2);
+        auto snow = dry;
+        snow.fall.rate = 2;
         snow.fall.frozen = 1;
         snow.seconds = 5 * 3600;
         snow.air = 268;

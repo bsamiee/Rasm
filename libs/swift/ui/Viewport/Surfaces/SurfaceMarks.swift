@@ -58,7 +58,9 @@ extension SurfaceMarks.Row {
         return [Self(first, ink: ink), Self(second, ink: ink)]
     }
 
-    public static func dots(angle: Angle = .zero, diameter: Float, ink: SIMD4<Float>) -> [Self] { [Self(.dots.with { family in (family.angle, family.marks.width) = (Float(angle.radians), diameter) }, ink: ink)] }
+    public static func dots(angle: Angle = .zero, diameter: Float, ink: SIMD4<Float>) -> [Self] {
+        [Self(.dots.with { family in (family.angle, family.marks.width) = (Float(angle.radians), diameter) }, ink: ink)]
+    }
 
     public static func grid(every major: Float, minor: SIMD4<Float>, heavy: SIMD4<Float>, horizontal: SIMD4<Float>, vertical: SIMD4<Float>, width: Float, heavyWidth: Float) -> [Self] {
         let alone: Float = 0x1p20
@@ -72,8 +74,7 @@ extension SurfaceMarks.Row {
 
 extension viewport_plane {
     fileprivate var sheet: viewport_sheet {
-        viewport_sheet(
-            origin: (Double(origin.x), Double(origin.y), Double(origin.z)), across: (Double(across.x), Double(across.y), Double(across.z)), up: (Double(up.x), Double(up.y), Double(up.z)))
+        viewport_sheet(origin: (Double(origin.x), Double(origin.y), Double(origin.z)), across: (Double(across.x), Double(across.y), Double(across.z)), up: (Double(up.x), Double(up.y), Double(up.z)))
     }
 }
 
@@ -81,9 +82,7 @@ extension SurfaceMarks {
     func plan(over surface: SurfacePicture, toned light: (any MTLTexture)?, into ink: any MTLTexture) throws(RenderingError) -> Pass.Plan? {
         let camera = surface.camera
         let drawn = rows.compactMap { row in
-            (row.material.map(surface.number) ?? viewport_every_surface).map { material in
-                viewport_mark(family: row.family, ink: row.ink, material: material, cut: row.faces.number)
-            }
+            (row.material.map(surface.number) ?? viewport_every_surface).map { material in viewport_mark(family: row.family, ink: row.ink, material: material, cut: row.faces.number) }
         }
         let sheets = [plane?.sheet ?? record.frame.sheet] + surface.cuts.map(\.sheet)
         let (scene, visible) = ((camera.origin.x, camera.origin.y, camera.origin.z), camera.visibleHeight ?? 0)

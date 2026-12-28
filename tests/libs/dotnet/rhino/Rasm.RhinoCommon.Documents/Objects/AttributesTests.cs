@@ -1,5 +1,6 @@
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -15,7 +16,7 @@ public sealed class AttributesTests {
     // --- [EDITS]
 
     [Fact]
-    public async Task ATextEditChangesAndRemovesTheNamedKeysOfTheObjectsGivenStepsAlone() {
+    public async Task SelectiveAttributeEditUpdatesAndRemovesKeysWithoutTouchingOtherObjects() {
         (Seq<Guid> placed, Seq<Guid> changed, Seq<(string?, string?, string?)> texts) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from attributes in use(static () => new ObjectAttributes())
             from placed in IO.lift(() => {
@@ -31,6 +32,24 @@ public sealed class AttributesTests {
 
         Assert.Equal(placed[0], Assert.Single(changed));
         Assert.Equal(Seq<(string?, string?, string?)>(("after", null, "other-key"), ("before", "obsolete", "other-key")), texts);
+    }
+
+    [Fact]
+    public async Task ARefusedAttributeStepReportsTheUnfilteredTargetIndexWithoutPublishingEarlierSteps() {
+        (Guid id, Fin<Seq<Guid>> refused, string kept) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from locked in use(static () => new ObjectAttributes { Mode = ObjectMode.Locked })
+            from attributes in use(static () => new ObjectAttributes { Name = "original" })
+            let skipped = doc.Objects.AddPoint(Point3d.Origin, locked)
+            let id = doc.Objects.AddPoint(new Point3d(1, 2, 3), attributes)
+            from result in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([skipped, id]), static _ => [
+                Step.Set(static (ObjectAttributes row) => row.Name, "changed"),
+                Step.Of<ObjectAttributes>(static _ => false),
+            ]).Try().Run().As()
+            select (id, result, Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Name)));
+
+        Fault<RhinoReason> fault = refused.RequireFailure().Single<Fault<RhinoReason>>();
+        Assert.Equal((Some(RhinoReason.Declined), Some(1), id), (fault.Reason, fault.Index, Assert.IsType<Guid>(fault.Subject)));
+        Assert.Equal("original", kept);
     }
 
     [Fact]
@@ -67,20 +86,19 @@ public sealed class AttributesTests {
     // --- [VIEWPORT_OVERRIDES]
 
     [Fact]
-    public async Task HiddenDetailOverridesReplaceTheOldSetAndLeaveADisplayModeAlone() {
+    public async Task HiddenDetailOverridesReplaceJustTheOldSet() {
         (Guid retained, Guid added, Guid visible) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         (Seq<Guid> hidden, Guid mode) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from attributes in use(static () => new ObjectAttributes())
+            from shaded in use(Calls.Of(static () => DisplayModeDescription.GetDisplayMode(DisplayModeDescription.ShadedId)))
             from id in IO.lift(() => {
+                attributes.SetDisplayModeOverride(shaded, visible);
                 attributes.AddHideInDetailOverride(Guid.Empty);
                 attributes.AddHideInDetailOverride(Guid.NewGuid());
                 attributes.AddHideInDetailOverride(retained);
                 return doc.Objects.AddPoint(Point3d.Origin, attributes);
             })
-            from modified in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [
-                AttributeSteps.DisplayMode(Some(DisplayModeDescription.ShadedId), Some(visible)),
-                AttributeSteps.HiddenInDetails([retained, added, retained]),
-            ])
+            from modified in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [AttributeSteps.HiddenInDetails([retained, added, retained])])
             let updated = Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes
             select (toSeq(updated.GetHideInDetailOverrides()).Strict(), updated.GetDisplayModeOverride(visible))));
 

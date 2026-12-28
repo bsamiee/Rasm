@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
@@ -37,6 +38,11 @@ public closed record CameraSource {
             Viewports.Changed(doc).PerTurn().Within(_ => read.Bind(view => IO.lift(() => deliver(view)))))
             .Distinct(static _ => unit, static view => view).Signal().Feed);
     }
+
+    [Description("The cameras of several viewports, without one that has no valid camera")]
+    public static IO<Seq<(Guid Viewport, CameraView Camera)>> Read(RhinoDoc doc, ViewportSet viewports)
+        => Viewports.Resolve(doc, viewports).Map(rows => rows.Choose(row => Viewed(doc, row.Viewport).ToOption().Map(camera => (row.Id, camera))).Strict())
+            .Bracket().OnMainThread;
 
     public static IO<CameraView> Read(RhinoDoc doc, ViewportRef row)
         => IO.lift(() => Viewed(doc, row.Viewport));

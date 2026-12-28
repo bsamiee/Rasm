@@ -111,7 +111,7 @@ auto Fluid::scene(const simulation_fluid_scene& given, double frame) const -> st
             .bodies = borrowed(given.bodies.first, given.bodies.count) | std::ranges::to<std::vector>(),
             .follows = follows,
             .drives = drives(given, static_cast<float>(frame), content),
-            .needs = {.named = named(*follows), .passing = given.passing != 0U}
+            .needs = {.named = named(follows->textures(), "follows"), .passing = given.passing != 0U}
         };
         const auto begun = std::ranges::fold_left(made.sources, frame, [&](double held, const simulation_fluid_source& source) {
             const auto start = static_cast<double>(source.active.x) + frame;

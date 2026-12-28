@@ -46,7 +46,7 @@ internal static class StandardLooks {
                     Highlights = ToneZones.Default.Zones.Highlights with { Red = 1.055f, Blue = 0.96f, Master = 0.95f, Start = 1.25f, Width = 5.5f },
                 },
             }),
-            Stock(GlareScene.Halation with { Glare = GlareScene.Halation.Glare with { Threshold = 0.94f } }, 0.63f, key: Halation),
+            Stock(GlareScene.Halation with { Glare = GlareScene.Halation.Glare with { Threshold = 0.94f }, Size = 0.86f }, 0.63f, key: Halation),
             Bloom(share: 0.09f, threshold: 1.6f, reach: 0.09f),
             Grain(1f, 1f, FilmStock.Vision3_500t), Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Tungsten)))),
             "Soft Print", static effect => effect switch {

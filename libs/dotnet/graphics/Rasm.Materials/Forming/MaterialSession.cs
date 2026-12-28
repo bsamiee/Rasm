@@ -11,7 +11,8 @@ namespace Rasm.Materials.Forming;
 
 [Description("What a raster and a sampler share: turns, edits, cancelling, and a share of every texture they were planned from")]
 internal sealed unsafe class MaterialSession : IDisposable {
-    internal delegate (material_status Status, nint Made) CreateCall(material_program* program, material_instance* instance, material_error** error);
+    internal delegate (material_status Status, nint Made) CreateCall(
+        material_program* program, material_instance* instance, material_domain* domain, material_environment* environment, material_error** error);
 
     internal delegate material_status DesignCall(nint address, material_program* program, material_instance* instance, material_error** error);
 
@@ -44,9 +45,16 @@ internal sealed unsafe class MaterialSession : IDisposable {
         }, program.Native);
     }
 
-    internal static Fin<MaterialSession> Of(MaterialProgram program, MaterialDomain domain, CreateCall create, Action<nint> destroy)
-        => program.Design.Bound.Bind(design => Instanced(program, design, domain.Instance, (form, instance) =>
-            program.Library.Created((_, error) => create(form, instance, error), domain, made => new MaterialSession(made, destroy, program, domain))));
+    [Description("Plans a domain and forms nothing yet, and answers the domain as it was planned")]
+    internal static Fin<(MaterialSession Session, material_domain Domain)> Of(MaterialProgram program, MaterialDomain domain, CreateCall create, Action<nint> destroy) {
+        using PinnedMemory pins = new();
+        material_domain planned = domain.Parameters(program, pins);
+        material_environment around = domain.Surroundings.Parameters(program.Library, pins);
+        return program.Design.Bound.Bind(design => Instanced(program, design, domain.Instance, (form, instance) => program.Library.Created((_, error) => {
+            (material_domain over, material_environment beside) = (planned, around);
+            return create(form, instance, &over, &beside, error);
+        }, domain, made => (new MaterialSession(made, destroy, program, domain), planned))));
+    }
 
     private static Seq<SurfaceTexture> Kept(Seq<SurfaceTexture> textures) => textures.Choose(static texture => texture.Retain()).Strict();
 

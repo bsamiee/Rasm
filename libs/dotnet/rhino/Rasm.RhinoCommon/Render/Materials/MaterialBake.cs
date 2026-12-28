@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.IO.Hashing;
 using System.Numerics;
@@ -230,6 +231,16 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
                 .Bind(stored => IO.lift(() => (MaterialTexture.Colored(slot.Role) ? MaterialSampling.Recoded(stored, Gamma, 1f) : Fin.Succ(stored)).Map(static pixels => Some(pixels)))))
             : IO.pure(Option<PixelFrame>.None);
 
+    [Description("The properties of a repeat as this machine or another last formed them, at the width they were formed for. Those asked for alone are read, or all where none is named. What Rhino has no slot for is missing")]
+    public IO<MaterialMaps> Maps(params Seq<material_property> properties)
+        => MaterialSampling.Restored(Lit(toSeq(Slots).Filter(static slot => !slot.OverDisplacement)), Picture, (Emission, Relief, ScatteringRadius), properties)
+            .Map(maps => maps with { Placement = new MapPlacement.Tile(Conversions.Present(Width > 0d, Width).Map(Meters)) });
+
+    [Description("Slots with the level of a color in linear light, as its picture is read")]
+    internal Seq<MaterialSlot> Lit(Seq<MaterialSlot> slots) => slots.Map(slot => Powered(slot, Gamma)).Strict();
+
+    private static MaterialSlot Powered(MaterialSlot slot, float power) => slot with { Level = Leveled(slot.Role, new Vector4(slot.Level[0], slot.Level[1], slot.Level[2], 1f), power) };
+
     [Description("Texels of its pictures, or none where every slot is the same everywhere")]
     internal IO<Option<PixelExtent>> Extent
         => Files.Head.Traverse(static file => Imaging.Files.ImageFile.Open(file.To(), static image => image.Pixels(new()).Map(static pixels => pixels.Extent))).As();
@@ -237,7 +248,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
     internal IO<MaterialBake> Coded(float gamma) {
         MaterialBake next = this with { Gamma = gamma };
         return gamma == Gamma || !IsAvailable ? IO.pure(this) : InBackground(toSeq(Slots).MapM(slot => MaterialTexture.Colored(slot.Role) switch {
-            true => Recoded(slot with { Level = Leveled(slot.Role, new Vector4(slot.Level[0], slot.Level[1], slot.Level[2], 1f), Gamma / gamma) }),
+            true => Recoded(Powered(slot, Gamma / gamma)),
             false => IO.pure(slot),
         }).Map(slots => next with { Slots = [.. slots] }));
 

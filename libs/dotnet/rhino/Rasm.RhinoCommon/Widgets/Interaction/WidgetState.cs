@@ -86,7 +86,7 @@ public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, Option<Guid>, IO<Unit>
             select unit).OnMainThread);
 
     private static GumballRequest InViewport(GumballRequest asked, Option<Guid> viewport)
-        => asked with { Viewport = viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)) | asked.Viewport };
+        => asked with { Viewport = viewport.Map<ViewportTarget>(static id => id) | asked.Viewport };
 
     private static IO<Unit> Writable(Bound field) => IO.lift(Fault.Unless(field.Settable, RhinoReason.Declined, field.Key));
 }
@@ -407,7 +407,7 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
     // --- [HOLDING]
 
     private IO<T> Held<T>(RhinoDoc doc, Prompt<T> prompt, Func<TState, IO<T>> answered, Property<TState> value, ShownWidget shown, Store<TState> store)
-        => from view in Viewports.With(doc, Viewport.IfNone(static () => new ViewportTarget.Active()), static active => IO.pure(Some(active.Viewport.Id)))
+        => from view in Viewports.With(doc, Viewport.IfNone(static () => ViewportTarget.Active), static active => IO.pure(Some(active.Viewport.Id)))
                | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<Guid>.None))
            from widget in shown.Defined
            from state in store.Now

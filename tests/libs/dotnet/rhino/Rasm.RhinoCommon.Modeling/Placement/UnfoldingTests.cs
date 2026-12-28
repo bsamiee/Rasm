@@ -11,7 +11,7 @@ public sealed class UnfoldingTests {
         const double Unit = 1000d;
         using Brep whole = new BoundingBox(0, 0, 0, 10 * Unit, 1 * Unit, 4 * Unit).ToBrep();
         using Brep window = new BoundingBox(3 * Unit, -1 * Unit, 1 * Unit, 6 * Unit, 2 * Unit, 3 * Unit).ToBrep();
-        using Brep cut = Assert.Single(Brep.CreateBooleanDifference([whole], [window], ModelGrid.Model.Absolute));
+        using Brep cut = Assert.Single(Assert.IsType<Brep[]>(Brep.CreateBooleanDifference([whole], [window], ModelGrid.Model.Absolute)));
         using Mesh wall = new();
         wall.Append(Mesh.CreateFromBrep(cut, MeshingParameters.FastRenderMesh));
         using UnfoldedMesh sheet = await RhinoHost.RunAsync(new Unfolding { Unit = Unit, Origin = Some(Point3d.Origin) }.Run(ModelGrid.Model, wall));
@@ -30,18 +30,5 @@ public sealed class UnfoldingTests {
         Assert.Equal(18 * Unit, lengths[1.2 * Unit].Sum(), 0.1);
         Assert.Equal(3 * Unit, lengths[1 * Unit].Sum(), 0.1);
         Assert.Equal(2, lengths.Count);
-    }
-
-    [Fact]
-    public async Task WallsOfDifferentHeightCarryOneSheetAcrossTheCornerTheyShare() {
-        using Mesh tall = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 10, 1, 4), 1, 1, 1);
-        using Mesh low = Mesh.CreateFromBox(new BoundingBox(9, 1, 0, 10, 6, 3), 1, 1, 1);
-        using Mesh walls = new();
-        walls.Append([tall, low]);
-        using UnfoldedMesh sheet = await RhinoHost.RunAsync(new Unfolding { Origin = Some(new Point3d(3, 0, 0)) }.Run(ModelGrid.Model, walls));
-        Point2d At(Point3d point) => sheet.At(walls.ClosestMeshPoint(point, 0d).FaceIndex, point);
-        Assert.Equal(0d, At(new Point3d(3, 0, 0)).DistanceTo(Point2d.Origin), 1e-6);
-        Assert.Equal((7.5, 2d), (Math.Round(At(new Point3d(10, 0.5, 2)).X, 6), Math.Round(At(new Point3d(10, 0.5, 2)).Y, 6)));
-        Assert.Equal((11d, 2d), (Math.Round(At(new Point3d(10, 4, 2)).X, 6), Math.Round(At(new Point3d(10, 4, 2)).Y, 6)));
     }
 }

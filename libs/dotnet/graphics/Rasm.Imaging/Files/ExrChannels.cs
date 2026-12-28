@@ -6,7 +6,6 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using TinyEXR;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Files;
 
@@ -165,9 +164,8 @@ internal static class ExrHeader {
             displayWindow: Window(new Rectangle(Point.Empty, new Size(shape.Extent.Width, shape.Extent.Height)), file.DisplayOrigin),
             tiles: file.Tiles.Map(static tiles => new TileDescription((uint)tiles.Edge, (uint)tiles.Edge, tiles.Levels ? TileLevelMode.MipmapLevels : TileLevelMode.OneLevel)).ValueUnsafe(),
             name: partName.ValueUnsafe(),
-            chromaticities: encoding.Map(static held => held.Gamut.Configuration.Rgb).Map(static rgb => new Chromaticities(
-                (float)rgb.ChromaticityR.X, (float)rgb.ChromaticityR.Y, (float)rgb.ChromaticityG.X, (float)rgb.ChromaticityG.Y,
-                (float)rgb.ChromaticityB.X, (float)rgb.ChromaticityB.Y, (float)rgb.WhitePoint.Chromaticity.X, (float)rgb.WhitePoint.Chromaticity.Y)).ToNullable(),
+            chromaticities: encoding.Map(static held => held.Gamut.Coordinates.Map(static at => (float)at).Strict())
+                .Map(static at => new Chromaticities(at[0], at[1], at[2], at[3], at[4], at[5], at[6], at[7])).ToNullable(),
             attributes: [
                 .. metadata.Stamp.Map(static stamp => Attribute(CapDate, stamp)).ToSeq(),
                 .. metadata.Software.Map(static software => Attribute(Software, software)).ToSeq(),
@@ -191,14 +189,9 @@ internal static class ExrHeader {
     // --- [READING]
 
     internal static FileMetadata Metadata(Header header) {
-        Option<string> stamp = Text(header, CapDate);
-        Option<DateTimeOffset> created =
-            from held in stamp
-            from offset in header.TryGetFloatAttribute(UtcOffset, out float seconds) && float.Abs(seconds) <= TimeSpan.FromHours(14).TotalSeconds
-                ? Some(TimeSpan.FromSeconds(-seconds)) : None
-            from stamped in FileMetadata.Stamped(held, offset)
-            select stamped;
-        return FileMetadata.Of(Text(header, Software), Seq((stamp, (FileMetadata.Empty with { Created = created }).Zone)),
+        Option<TimeSpan> offset = header.TryGetFloatAttribute(UtcOffset, out float seconds) && float.Abs(seconds) <= TimeSpan.FromHours(14).TotalSeconds
+            ? Some(TimeSpan.FromSeconds(-seconds)) : None;
+        return FileMetadata.Of(Text(header, Software), Seq((Text(header, CapDate), offset)),
             header.TryGetFloatAttribute(XDensity, out float density) ? Some((double)density) : None,
             toSeq(header.Attributes.Where(static attribute => attribute.TypeName is "string" && attribute.Name is not (CapDate or Software or InteropId))
                 .Select(static attribute => (attribute.Name, Encoding.UTF8.GetString(attribute.Data)))));
@@ -213,8 +206,7 @@ internal static class ExrHeader {
         => (header.TryGetIntAttribute("acesImageContainerFlag", out int aces) && aces is 1 ? Gamut.OfInterop("lin_ap0_scene") : Option<Gamut>.None)
             | Text(header, InteropId).Bind(Gamut.OfInterop)
             | Optional(header.Chromaticities).Match(
-                Some: static stated => Gamut.Of(
-                    new(stated.RedX, stated.RedY), new(stated.GreenX, stated.GreenY), new(stated.BlueX, stated.BlueY), new WhitePoint(stated.WhiteX, stated.WhiteY)).ToOption(),
+                Some: static stated => Gamut.Of([stated.RedX, stated.RedY, stated.GreenX, stated.GreenY, stated.BlueX, stated.BlueY, stated.WhiteX, stated.WhiteY]).ToOption(),
                 None: static () => Some(Gamut.StandardRgb));
 
     private static Option<string> Text(Header header, string name)

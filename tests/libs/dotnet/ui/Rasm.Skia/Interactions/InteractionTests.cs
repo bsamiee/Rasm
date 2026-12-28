@@ -129,21 +129,23 @@ public sealed class InteractionTests(RasterFixture ui) {
         (Mount shown, Atom<Seq<Edit<float>>> edits) = Slid(PhysicalAxis.Vertical, 30f);
         AccessibilityNode grip = Assert.Single(shown.Accessibility[Pane].Flattened, static node => node.Role == AccessibilityRole.Slider);
 
-        _ = Dispatch(shown, (new InputEvent.Perform(act, new EventTarget.Element(grip.Key)), 1, None));
+        _ = Dispatch(shown, (new InputEvent.Act(grip.Key, act), 1, None));
 
         Assert.Equal(expected, Latest(edits, 30f), 1e-3f);
     }
 
-    public static TheoryData<float, KeyModifiers, float, Option<DetentKind>> Stops
+    public static TheoryData<float, KeyModifiers, float, Option<bool>> Stops
         => new() {
-            { 101f, KeyModifiers.None, 50f, Some(DetentKind.Alignment) },
-            { 199f, KeyModifiers.None, 100f, Some(DetentKind.Limit) },
+            { 101f, KeyModifiers.None, 50f, Some(false) },
+            { 199f, KeyModifiers.None, 100f, Some(true) },
+            { 1f, KeyModifiers.None, 0f, Some(true) },
             { 101f, KeyModifiers.Option, 50.5f, None },
+            { 199f, KeyModifiers.Option, 99.5f, None },
         };
 
     [Theory]
     [MemberData(nameof(Stops), DisableDiscoveryEnumeration = true)]
-    public void ADragAnnouncesTheKindOfStopOnceUnlessOptionBypassesIt(float offset, KeyModifiers modifiers, float expected, Option<DetentKind> kind) {
+    public void ADragAnnouncesTheKindOfStopOnceUnlessOptionBypassesIt(float offset, KeyModifiers modifiers, float expected, Option<bool> limit) {
         (Mount shown, Atom<Seq<Edit<float>>> edits) = Slid(PhysicalAxis.Horizontal, 20f);
         SKRect frame = Framed(shown, s_slider);
         Mount down = Dispatch(shown, (Pointer(EditPhase.Begin, new SKPoint(frame.Left + 40f, frame.MidY)) with { Modifiers = modifiers }, 1, None));
@@ -152,7 +154,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         (Mount moved, Dispatch first) = down.Receive(Pane, target, NodaTime.Duration.FromMilliseconds(10));
         Dispatch repeated = moved.Receive(Pane, target, NodaTime.Duration.FromMilliseconds(20)).Dispatch;
 
-        Assert.Equal(kind.ToSeq(), first.Requests.OfType<HostRequest.Haptic>().Select(static haptic => haptic.Kind));
+        Assert.Equal(limit.ToSeq(), first.Requests.OfType<HostRequest.Haptic>().Select(static haptic => haptic.AtLimit));
         Assert.Empty(repeated.Requests.OfType<HostRequest.Haptic>());
         first.Effects.Iter(static effect => effect.Run());
         Assert.Equal(expected, Assert.Single(edits.Value).Change(20f).ThrowIfFail(), 1e-3f);
@@ -241,35 +243,6 @@ public sealed class InteractionTests(RasterFixture ui) {
     // --- [GRIPS]
 
     [Fact]
-    public void MovingAChartBrushHandleEditsTheBrushAndLeavesTheViewStill() {
-        Atom<Seq<Edit<PlotPlane>>> viewEdits = Atom(Seq<Edit<PlotPlane>>());
-        Atom<Seq<Edit<PlotPlane>>> brushEdits = Atom(Seq<Edit<PlotPlane>>());
-        PlotPlane.Cartesian world = PlotPlane.Cartesian.Unit;
-        PlotPlane.Cartesian brush = new(AxisRange.Validated(0.25f, 0.75f).ThrowIfFail(), world.Y);
-        Chart chart = new(new Series(new Key.Ordinal(0u), "Trend", new Figure.Path([Vector2.Zero, Vector2.One]))) {
-            Plane = Some<PlotPlane>(world),
-            Guides = Some(Seq<Guide>()),
-            Navigation = Some(new Bound<PlotPlane>(new Key.Named(nameof(world)), nameof(world), Some<PlotPlane>(world), Observe(viewEdits)) { Settable = true }),
-            Brush = Some(new Brush(new Bound<PlotPlane>(new Key.Named(nameof(brush)), nameof(brush), Some<PlotPlane>(brush), Observe(brushEdits)) { Settable = true })),
-        };
-        Mount mounted = ui.Open(new View.Layers(chart) { Width = Fixed(260f), Height = Fixed(180f) }, new SKSize(400f, 300f));
-        Seq<AccessibilityNode> handles = mounted.Accessibility[Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Handle);
-        SKRect lower = Assert.Single(handles, static node => node.Path.Last == Some(Grips.Keyed(0))).Frame;
-        SKRect higher = Assert.Single(handles, static node => node.Path.Last == Some(Grips.Keyed(1))).Frame;
-        SKPoint origin = new(lower.MidX, lower.MidY);
-        SKPoint target = new((lower.MidX + higher.MidX) / 2f, lower.MidY);
-        _ = Dispatch(mounted, (Pointer(EditPhase.Begin, origin), 1, None), (Pointer(EditPhase.Preview, target), 10, None),
-            (Pointer(EditPhase.Commit, target), 20, None));
-
-        PlotPlane.Cartesian changed = Assert.IsType<PlotPlane.Cartesian>(
-            Assert.Single(brushEdits.Value, static edit => edit.Phase == EditPhase.Commit).Change(brush).ThrowIfFail());
-        Assert.Equal(0.5f, changed.X.Domain.From, 1e-3f);
-        Assert.Equal(0.75f, changed.X.Domain.To);
-        Assert.Equal(brush.Y, changed.Y);
-        Assert.Empty(viewEdits.Value);
-    }
-
-    [Fact]
     public void TranslatingARectangleThroughTheFrameEdgePreservesItsSize() {
         UnitRect original = new(new UnitPoint(Fraction.Clamped(0.125f), Fraction.Clamped(0.25f)),
             new UnitPoint(Fraction.Clamped(0.625f), Fraction.Clamped(0.5f)));
@@ -315,7 +288,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         AccessibilityNode left = Assert.Single(start.Accessibility[Pane].Flattened,
             static node => node.Role == AccessibilityRole.Handle && node.Path.Last == Some(Grips.Keyed(0)));
 
-        _ = Dispatch(start, (new InputEvent.Perform(InputAction.Home, new EventTarget.Element(left.Key)), 1, None));
+        _ = Dispatch(start, (new InputEvent.Act(left.Key, InputAction.Home), 1, None));
 
         PlotPlane.Cartesian moved = Assert.IsType<PlotPlane.Cartesian>(Assert.Single(edits.Value).Change(view).ThrowIfFail());
         Assert.Equal((expected, 0.75f, view.Y), (moved.X.Domain.From, moved.X.Domain.To, moved.Y));
@@ -339,7 +312,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         Mount start = ui.Open(plot, new SKSize(400f, 300f));
         Key key = Assert.Single(start.Accessibility[Pane].Flattened).Key;
 
-        _ = Dispatch(start, (new InputEvent.Perform(act, new EventTarget.Element(key)), 1, None));
+        _ = Dispatch(start, (new InputEvent.Act(key, act), 1, None));
 
         PlotPlane.Track moved = Assert.IsType<PlotPlane.Track>(Assert.Single(edits.Value).Change(view).ThrowIfFail());
         Assert.Equal((from, to), (moved.Axis.Domain.From, moved.Axis.Domain.To));

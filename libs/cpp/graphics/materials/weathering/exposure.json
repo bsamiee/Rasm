@@ -9,7 +9,6 @@
                 "ground": { "scale": 0.0027, "travel": 0.5, "gathering": 1.0, "soaking": 3.0, "drying": 0.001, "shedding": 2.0, "repose": 0.7, "strength": 3.2, "selectivity": 4.5, "beating": 0.014, "rounding": 0.002, "capacity": 0.02, "abrasion": 0.3, "settling": 12.0 }
             },
             "finest": 0.001,
-            "run": 0.15,
             "reach": 0.05
         },
         "rain_worn_stone": { "base": "wall_rain", "source": "studies/materials.md, What one storm takes: 300 years of 25 storms, near 20 um a year from limestone of hardness 0.3", "weather": { "storm": { "storms": 7500.0 }, "ground": { "shedding": 6.0, "rounding": 0.01 } } },

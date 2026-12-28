@@ -48,9 +48,11 @@ public sealed unsafe class MaterialProgram : IDisposable {
     private readonly Func<MaterialImage, IO<PixelFrame>> _opened;
 
     internal NativeResource Native { get; }
-    internal MaterialLibrary Library { get; }
     internal MaterialPictures Pictures { get; }
 
+    public MaterialLibrary Library { get; }
+
+    [Description("As that library holds it")]
     public MaterialDesign Design { get; }
 
     [Description("Width at which the material shows itself")]
@@ -118,8 +120,8 @@ public sealed unsafe class MaterialProgram : IDisposable {
         });
 
     [Description("Forms properties of a domain into memory at once, all stored ones where none is named")]
-    public IO<MaterialMaps> Bake(MaterialDomain domain, Seq<material_property> properties = default, Option<IProgress<double>> progress = default)
-        => (from raster in use(Raster(domain))
+    public IO<MaterialMaps> Bake(MaterialDomain domain, Seq<material_property> properties = default, float memory = 0f, WorkPace? pace = null, Option<IProgress<double>> progress = default)
+        => (from raster in use(Raster(domain, memory, pace))
             from maps in raster.Maps(properties, progress: progress)
             select maps).Bracket();
 

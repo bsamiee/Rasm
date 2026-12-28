@@ -19,27 +19,20 @@ public enum CurveSnaps {
     Drawn = (int)rhino_snap_curve_flags.drawn,
 }
 
-[SmartEnum]
-public sealed partial class CurveExtent {
-    public static readonly CurveExtent Segment = new(rhino_snap_curve_extent.segment);
-    public static readonly CurveExtent Infinite = new(rhino_snap_curve_extent.infinite);
-    public static readonly CurveExtent Ray = new(rhino_snap_curve_extent.ray);
-
-    internal rhino_snap_curve_extent Lowered { get; }
+public enum CurveExtent {
+    Segment = (int)rhino_snap_curve_extent.segment,
+    Infinite = (int)rhino_snap_curve_extent.infinite,
+    Ray = (int)rhino_snap_curve_extent.ray,
 }
 
-public closed record TrackShape {
+internal closed record TrackShape {
     public sealed record Geometry(Curve Curve) : TrackShape;
     public sealed record Path(Primitive.Path Value) : TrackShape;
     public sealed record Circular(Arc Arc) : TrackShape;
-    public sealed record Stationed : TrackShape {
-        public Seq<(double Share, Point3d Point)> Stations { get; }
-
-        internal Stationed(Seq<(double Share, Point3d Point)> stations) => Stations = stations;
-    }
+    public sealed record Stationed(Seq<(double Share, Point3d Point)> Stations) : TrackShape;
 }
 
-public sealed record TrackMapping(ScaleCurve Curve, Interval Domain, Scalar From, Scalar To) {
+internal sealed record TrackMapping(ScaleCurve Curve, Interval Domain, Scalar From, Scalar To) {
     private Interval Span => new(Curve.Warped(Domain.T0), Curve.Warped(Domain.T1));
 
     internal bool Variable => Span.IsValid && double.IsNormal(Span.Length) && (From, To) switch {
@@ -59,36 +52,17 @@ public sealed record TrackMapping(ScaleCurve Curve, Interval Domain, Scalar From
             : station == To ? Domain.T1
             : Curve.Unwarped(Span.T0 + Span.Length * ((station - From) / (To - From)));
 
-    internal double Forward(ScalarScope scope, double value) => Mapped(scope, value, requireSpan: false).IfNone(double.NaN);
-
-    internal Option<double> Mapped(ScalarScope scope, double value, bool requireSpan = true)
-        => (Span, new Interval(From.Value(scope), To.Value(scope))) switch {
-            ( { IsValid: true, Length: var spanLength } span, { IsValid: true, Length: var outputLength } output)
-                when double.IsNormal(spanLength) && (!requireSpan || double.IsNormal(outputLength))
-                && Rhino.RhinoMath.IsValidDouble(value)
-                && span.NormalizedParameterAt(Curve.Warped(value)) is var fraction && Rhino.RhinoMath.IsValidDouble(fraction)
-                => Conversions.Present(output.ParameterAt(fraction)),
-            (var span, { IsValid: true } output) when !requireSpan && !(span.IsValid && double.IsNormal(span.Length))
-                => Conversions.Present(output.T0),
-            _ => None,
-        };
-
-    internal double Reverse(ScalarScope scope, double station)
-        => (Span, new Interval(From.Value(scope), To.Value(scope))) switch {
-            ( { IsValid: true, Length: var spanLength } span, { IsValid: true, Length: var outputLength } output)
-                when double.IsNormal(spanLength) && double.IsNormal(outputLength) && Rhino.RhinoMath.IsValidDouble(station)
-                => Curve.Unwarped(span.ParameterAt(output.NormalizedParameterAt(station))),
-            _ => double.NaN,
-        };
+    internal Option<double> Mapped(ScalarScope scope, double value)
+        => double.IsNormal(To.Value(scope) - From.Value(scope)) ? Conversions.Present(Forward(value).Value(scope)) : None;
 }
 
 public sealed record Track {
-    public TrackShape Shape { get; private init; }
+    internal TrackShape Shape { get; private init; }
     public Scalar From { get; init; }
     public Scalar To { get; init; }
     public ScaleCurve Scaling { get; init; } = new ScaleCurve.Linear();
     public bool ByLength { get; init; } = true;
-    public Seq<TrackMapping> Mappings { get; private init; }
+    internal Seq<TrackMapping> Mappings { get; private init; }
     private Option<double> CapturedLength { get; init; }
 
     private static readonly ConditionalWeakTable<TrackShape, Lazy<Curve>> s_curves = [];
@@ -103,7 +77,10 @@ public sealed record Track {
 
     public static Track Along(Arc arc) => new(new TrackShape.Circular(arc), 0d, arc.Angle);
 
-    public Track Calibrated(params Seq<TrackMapping> mappings) => mappings.IsEmpty ? this : this with { Mappings = (mappings + Mappings).Strict() };
+    public Track Calibrated(Interval values, Scalar from, Scalar to, Option<ScaleCurve> curve = default)
+        => Calibrated(new TrackMapping(curve.IfNone(static () => new ScaleCurve.Linear()), values, from, to));
+
+    internal Track Calibrated(TrackMapping mapping) => this with { Mappings = mapping.Cons(Mappings).Strict() };
 
     internal (Scalar From, Scalar To) Domain => (Source(From), Source(To));
 
@@ -179,56 +156,40 @@ public sealed record Track {
 
     // --- [STATIONS]
 
-    private Interval Warped(ScalarScope scope) => new(Scaling.Warped(From.Value(scope)), Scaling.Warped(To.Value(scope)));
-
-    private Fin<double> Share(ScalarScope scope, Interval range, double value)
-        => Mappings.Fold(Conversions.Present(value), (station, mapping) => station.Bind(at => mapping.Mapped(scope, at)))
-            .Bind(station => Conversions.Present(Scaling.Warped(station)))
-            .Bind(at => range.IsValid && double.IsFinite(range.Length)
-                ? Conversions.Present(range.Length is 0d ? 0d : range.NormalizedParameterAt(at))
-                : None)
-            .ToFin(Fault.Of(RhinoReason.OutOfRange, (range, value)));
-
-    public Fin<Plane> At(double value, Option<ScalarScope> scope = default) {
-        ScalarScope evaluated = scope.IfNone(ScalarScope.Still);
-        return OnCurve(evaluated, curve => Located(evaluated, curve, value));
+    private Scalar Share(Scalar station) {
+        Scalar start = Scaling.Warped(From);
+        Scalar length = Scaling.Warped(To) - start;
+        Scalar moving = (length > 0d) + (length < 0d);
+        return moving * (Scaling.Warped(station) - start) / (length + (1d - moving));
     }
+
+    private Fin<double> Share(ScalarScope scope, double value)
+        => Mappings.Fold(Conversions.Present(value), (station, mapping) => station.Bind(at => mapping.Mapped(scope, at)))
+            .Bind(station => Conversions.Present(Share(station).Value(scope))).ToFin(Fault.Of(RhinoReason.OutOfRange, (From, To, value)));
+
+    public Fin<Plane> At(double value, Option<ScalarScope> scope = default) => At(Seq(value), scope).Map(static frames => frames[0]);
 
     public Fin<Seq<Plane>> At(Seq<double> values, Option<ScalarScope> scope = default) {
         ScalarScope evaluated = scope.IfNone(ScalarScope.Still);
         return values.IsEmpty ? Seq<Plane>() : OnCurve(evaluated, curve => Located(evaluated, curve, values));
     }
 
-    internal Fin<Plane> Located(ScalarScope scope, Curve curve, double value)
-        => Parameter(scope, curve, Warped(scope), value).Bind(parameter => Frame(curve, parameter));
+    internal Fin<Plane> Located(ScalarScope scope, Curve curve, double value) => Located(scope, curve, Seq(value)).Map(static frames => frames[0]);
 
-    private Fin<Seq<Plane>> Located(ScalarScope scope, Curve curve, Seq<double> values) {
-        Interval range = Warped(scope);
-        bool closed = curve.IsClosed;
-        return from shares in values.TraverseM(value => Share(scope, range, value).Map(share => Bounded(share, closed))).As()
-               from parameters in ByLength ? Measured(curve, shares) : shares.Map(curve.Domain.ParameterAt).Strict()
-               from frames in parameters.TraverseM(parameter => Frame(curve, parameter)).As()
-               select frames;
-    }
+    internal Fin<Seq<Plane>> Located(ScalarScope scope, Curve curve, Seq<double> values)
+        => Parameters(scope, curve, values).Bind(parameters => parameters.TraverseM(parameter => Frame(curve, parameter)).As());
+
+    private Fin<double> Parameter(ScalarScope scope, Curve curve, double value) => Parameters(scope, curve, Seq(value)).Map(static found => found[0]);
+
+    private Fin<Seq<double>> Parameters(ScalarScope scope, Curve curve, Seq<double> values)
+        => values.TraverseM(value => Share(scope, value).Map(share => Bounded(share, curve.IsClosed))).As()
+            .Bind(shares => ByLength ? Measured(curve, shares) : shares.Map(curve.Domain.ParameterAt).Strict());
 
     private static Fin<Seq<double>> Measured(Curve curve, Seq<double> shares) {
         double[] ordered = [.. shares.Distinct().Order()];
-        return Optional(curve.NormalizedLengthParameters(ordered, absoluteTolerance: 0d))
-            .Filter(found => found.Length == ordered.Length)
-            .ToFin(Fault.Of(RhinoReason.Declined, shares))
-            .Bind(parameters => shares.TraverseM(share => Mapped(parameters, share)).As());
-
-        Fin<double> Mapped(double[] parameters, double share)
-            => System.Array.BinarySearch(ordered, share) is >= 0 and var index
-                ? parameters[index] : Fault.Of(RhinoReason.Declined, share);
+        return Optional(curve.NormalizedLengthParameters(ordered, absoluteTolerance: 0d)).Filter(found => found.Length == ordered.Length)
+            .Map(found => shares.Map(share => found[System.Array.BinarySearch(ordered, share)]).Strict()).ToFin(Fault.Of(RhinoReason.Declined, shares));
     }
-
-    private Fin<double> Parameter(ScalarScope scope, Curve curve, Interval range, double value)
-        => Share(scope, range, value).Bind<double>(share => Bounded(share, curve.IsClosed) switch {
-            > 0d and < 1d and var bounded when ByLength => curve.NormalizedLengthParameter(bounded, out double result)
-                ? result : Fault.Of(RhinoReason.Declined, bounded),
-            var bounded => curve.Domain.ParameterAt(bounded),
-        });
 
     private static double Bounded(double share, bool closed) => closed ? share - double.Floor(share) : double.Clamp(share, 0d, 1d);
 
@@ -258,37 +219,31 @@ public sealed record Track {
             TrackShape.Stationed { Stations: var stations } => (stations[0].Point, stations[^1].Point),
         };
 
-    private Func<Scalar, ScalarPoint> Straight(ScalarPoint from, ScalarPoint to) => at => from.Toward(to, Shared(at, closed: false));
+    private Func<Scalar, ScalarPoint> Straight(ScalarPoint from, ScalarPoint to) => at => from.Toward(to, Shared(at).Max(0d).Min(1d));
 
-    private Func<Scalar, ScalarPoint> Polar(Arc arc) => at => ScalarPoint.Polar(arc.Plane, arc.Radius, arc.StartAngle + arc.Angle * Shared(at, arc.IsCircle));
+    private Func<Scalar, ScalarPoint> Polar(Arc arc)
+        => at => ScalarPoint.Polar(arc.Plane, arc.Radius, arc.StartAngle + arc.Angle * (arc.IsCircle ? Shared(at) : Shared(at).Max(0d).Min(1d)));
 
-    private Scalar Shared(Scalar at, bool closed) {
-        Scalar start = Scaling.Warped(From);
-        Scalar length = Scaling.Warped(To) - start;
-        Scalar moving = (length > 0d) + (length < 0d);
-        Scalar station = Mappings.Fold(at, static (value, mapping) => mapping.Forward(value));
-        Scalar share = moving * (Scaling.Warped(station) - start) / (length + (1d - moving));
-        return closed ? share : share.Max(0d).Min(1d);
-    }
+    private Scalar Shared(Scalar at) => Share(Mappings.Fold(at, static (value, mapping) => mapping.Forward(value)));
 
     // --- [PROJECTION]
 
     public Fin<(double Value, Plane Frame)> Project(Point3d point, Option<double> near = default, Option<ScalarScope> scope = default, bool local = true) {
         ScalarScope evaluated = scope.IfNone(ScalarScope.Still);
         return OnCurve(evaluated, curve =>
-            from reached in Reached(evaluated, curve, Warped(evaluated), point, near, local)
+            from reached in Reached(evaluated, curve, point, near, local)
             from frame in Frame(curve, reached.Parameter)
             select (reached.Value, Frame: frame));
     }
 
-    private Fin<(double Value, double Parameter)> Reached(ScalarScope scope, Curve curve, Interval range, Point3d point, Option<double> near, bool local)
-        => from parameter in Nearest(scope, curve, range, point, local ? near : None)
-           from value in MeasuredValue(scope, curve, range, parameter, near)
+    private Fin<(double Value, double Parameter)> Reached(ScalarScope scope, Curve curve, Point3d point, Option<double> near, bool local)
+        => from parameter in Nearest(scope, curve, point, local ? near : None)
+           from value in MeasuredValue(scope, curve, parameter, near)
            select (value, parameter);
 
-    private Fin<double> Nearest(ScalarScope scope, Curve curve, Interval range, Point3d point, Option<double> near) {
+    private Fin<double> Nearest(ScalarScope scope, Curve curve, Point3d point, Option<double> near) {
         return Conversions.Present(point).ToFin(Fault.Of(RhinoReason.Invalid, point)).Bind(valid => near.Match(
-            Some: value => Parameter(scope, curve, range, value).Bind<double>(seed => curve.LocalClosestPoint(valid, seed, out double found)
+            Some: value => Parameter(scope, curve, value).Bind<double>(seed => curve.LocalClosestPoint(valid, seed, out double found)
                 ? Across(valid, found) : Fault.Of(RhinoReason.Declined, (point, seed))),
             None: () => curve.ClosestPoint(valid, out double found) ? found : Fault.Of(RhinoReason.Declined, point)));
 
@@ -306,8 +261,9 @@ public sealed record Track {
         }
     }
 
-    private Fin<double> MeasuredValue(ScalarScope scope, Curve curve, Interval range, double parameter, Option<double> near) {
+    private Fin<double> MeasuredValue(ScalarScope scope, Curve curve, double parameter, Option<double> near) {
         Interval domain = curve.Domain;
+        Interval range = new(Scaling.Warped(From.Value(scope)), Scaling.Warped(To.Value(scope)));
         return from _ in Fault.Unless(range.IsValid && double.IsNormal(range.Length), RhinoReason.OutOfRange, range)
                from share in (ByLength, parameter) switch {
                    (true, var at) when at <= domain.T0 => 0d,
@@ -319,10 +275,10 @@ public sealed record Track {
                    _ => domain.NormalizedParameterAt(parameter),
                }
                from wound in near.Filter(_ => curve.IsClosed).Match(
-                   Some: value => Share(scope, range, value).Map(reference => share + double.Round(reference - share, MidpointRounding.AwayFromZero)),
+                   Some: value => Share(scope, value).Map(reference => share + double.Round(reference - share, MidpointRounding.AwayFromZero)),
                    None: () => share)
                from value in Mappings.Rev().Fold(Conversions.Present(Scaling.Unwarped(range.ParameterAt(wound))),
-                       (held, mapping) => held.Bind(at => Conversions.Present(mapping.Reverse(scope, at))))
+                       (held, mapping) => held.Bind(at => Conversions.Present(mapping.Reverse(at).Value(scope))))
                    .ToFin(Fault.Of(RhinoReason.OutOfRange, (range, wound)))
                select value;
     }
@@ -331,10 +287,9 @@ public sealed record Track {
 
     internal Fin<double> Moved(ScalarScope scope, double value, Point3d start, Point3d end, bool snapped, Option<double> near = default)
         => OnCurve(scope, curve => {
-            Interval range = Warped(scope);
             Option<double> reference = near | Some(value);
-            return (snapped ? end : Parameter(scope, curve, range, value).Map(parameter => curve.PointAt(parameter) + (end - start)))
-                .Bind(at => Reached(scope, curve, range, at, reference, local: !snapped)).Map(static reached => reached.Value);
+            return (snapped ? end : Parameter(scope, curve, value).Map(parameter => curve.PointAt(parameter) + (end - start)))
+                .Bind(at => Reached(scope, curve, at, reference, local: !snapped)).Map(static reached => reached.Value);
         });
 }
 

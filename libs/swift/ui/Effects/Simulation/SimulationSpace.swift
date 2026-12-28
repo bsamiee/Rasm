@@ -55,7 +55,7 @@ extension SimulationSpace.Grid {
         (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .private)
         let picture = try graph.texture(descriptor, label: "Effects.Simulation.Laid")
         let side = SIMD2(size.x, size.y)
-        let passes = try Pass.fields([FieldTarget(field, into: picture)], over: FieldBox(side), time: step.time, shutter: step.seconds, content: content) { made throws(RenderingError) in
+        let passes = try Pass.fields([FieldTarget(field, into: picture)], over: FieldBox(side), time: frame.context.looped(step).time, shutter: step.seconds, content: content) { made throws(RenderingError) in
             try graph.standing(for: made, in: textures, of: frame.at(step.time))
         }.passes
         try graph.encode(passes)
@@ -80,7 +80,7 @@ extension SimulationSpace.Grid {
         let targets = try followed.map { followed throws(RenderingError) in
             (role: followed.role, target: FieldTarget(followed.field, into: try graph.texture(descriptor(followed.format), label: "Effects.Simulation.Field")))
         }
-        let passes = try Pass.fields(targets.map(\.target), over: FieldBox(size), time: step.time, shutter: step.seconds, content: content) { made throws(RenderingError) in
+        let passes = try Pass.fields(targets.map(\.target), over: FieldBox(size), time: frame.context.looped(step).time, shutter: step.seconds, content: content) { made throws(RenderingError) in
             try graph.standing(for: made, in: textures, of: frame.at(step.time))
         }.passes
         try graph.encode(passes)

@@ -115,6 +115,12 @@ public closed record PixelContent {
 
     public PixelContent Encoded(Option<ColorEncoding> encoding) => this switch { Values values => values, Colors colors => colors with { Stated = encoding } };
 
+    [Description("What the colors mean once they are converted. Their headroom counts in the white of the new encoding")]
+    internal PixelContent Converted(ColorEncoding target)
+        => this is Colors { Headroom: > 1f } colors
+            ? colors with { Stated = target, Headroom = float.Max(1f, colors.Headroom * colors.Stated.Map(stated => stated.RelativeWhite(target)).IfNone(1f)) }
+            : Encoded(target);
+
     public XxHash128 AppendDigest(XxHash128 hash)
         => (this is Values { Whole: true } ? hash.Flag(true) : hash).Optional(this is Colors colors ? Some(colors) : None, static (digest, color) =>
             digest.Text(color.Alpha.Key).Single(color.Headroom).Optional(color.Stated, static (current, encoding) => encoding.AppendDigest(current)));
@@ -215,6 +221,25 @@ public sealed class PixelFrame {
                 static (sum, sample) => sum + Vector256.WidenLower(sample.AsVector128().ToVector256Unsafe())) / _pixels.Length;
             return new((float)mean[0], (float)mean[1], (float)mean[2], (float)mean[3]);
         }
+    }
+
+    [Description("Light of the pixels in whole rows of the picture, each by its brightest channel over black: the most of it, and its sum")]
+    internal (float Most, double Sum) Light(int top, int bottom) {
+        Func<Vector3, Vector3> light = Content.Encoding.Map(static encoding => encoding.Transfer.Response(encoding.Gamut).Light).IfNone(static signal => signal);
+        (float Most, double Sum)[] rows = new (float, double)[bottom - top];
+        _ = Parallel.For(top, bottom, y => {
+            using SpanOwner<float> samples = SpanOwner<float>.Allocate(3 * Extent.Width);
+            Samples(y, samples.Span);
+            (float most, double sum) = (0f, 0d);
+            foreach (Vector3 signal in MemoryMarshal.Cast<float, Vector3>(samples.Span)) {
+                Vector3 color = light(signal);
+                float level = float.MaxNumber(0f, float.MaxNumber(color.X, float.MaxNumber(color.Y, color.Z)));
+                (most, sum) = (float.Max(most, level), sum + level);
+            }
+
+            rows[y - top] = (most, sum);
+        });
+        return rows.Aggregate((Most: 0f, Sum: 0d), static (held, row) => (float.Max(held.Most, row.Most), held.Sum + row.Sum));
     }
 
     // --- [CREATION]
@@ -340,7 +365,7 @@ public sealed class PixelFrame {
 
     public Fin<PixelFrame> Converted(ColorEncoding target)
         => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => stated == target ? this
-            : new PixelFrame(Origin, Size, Extent, Content.Encoded(target), block => ((ReadOnlySpan<Vector4>)_pixels).Into(MemoryMarshal.Cast<float, Vector4>(block),
+            : new PixelFrame(Origin, Size, Extent, Content.Converted(target), block => ((ReadOnlySpan<Vector4>)_pixels).Into(MemoryMarshal.Cast<float, Vector4>(block),
                 new Encoding(stated, target, Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Associated))) { Damage = Damage });
 
     // --- [COPIES]

@@ -81,7 +81,7 @@ public closed record WidgetHost {
 
         internal Option<Func<ViewportRef, bool>> Accepts { get; private init; }
 
-        internal bool Restricted => In is not ViewportSet.Every { Filter: ViewTypeFilter.All, Details: true } || Accepts.IsSome;
+        internal bool Restricted => In is not ViewportSet.Every { Filter: ViewTypeFilter.All, Details: true, Group.IsSome: false } || Accepts.IsSome;
 
         public Overlay Where(Func<ViewportRef, bool> accepts)
             => this with { Accepts = Some(Accepts.Map<Func<ViewportRef, bool>>(prior => view => prior(view) && accepts(view)).IfNone(accepts)) };
@@ -97,7 +97,7 @@ public closed record WidgetHost {
 
         internal IO<HashSet<ViewportIdentity>> Sites
             => Documents.Bind(documents => documents.MapM(doc => Resolve(this, doc)
-                    .Map(static rows => rows.Choose(static row => row.Identity).Strict()).Bracket()))
+                    .Map(static rows => rows.Choose(static row => ViewportIdentity.Of(row.View, row.Id)).Strict()).Bracket()))
                 .Map(static ports => toHashSet(ports.Bind(static ids => ids)));
 
         internal HostEvent<Unit> Changed
@@ -155,7 +155,7 @@ public closed record WidgetHost {
             Overlay { Restricted: true } overlay => overlay.Sites.Map(sites =>
                 sites.Filter(site => site.Id == viewport) is { IsEmpty: false } matching && open()
                     ? Some(matching.ForAll(adopted)) : Option<bool>.None),
-            Overlay or DocumentObject or Unselectable or Grips => IO.lift(() => Viewports.With(Held, viewport, row => row.Identity.Filter(_ => open()).Map(adopted))),
+            Overlay or DocumentObject or Unselectable or Grips => IO.lift(() => Viewports.Read(Held, viewport, row => ViewportIdentity.Of(row.View, row.Id).Filter(_ => open()).Map(adopted))),
         }).OnMainThread;
 
     // --- [MOUNTING]
@@ -309,7 +309,7 @@ public closed record WidgetHost {
             DocumentObject => WidgetNeeds.DocumentObject,
             Unselectable => WidgetNeeds.UnselectableObject,
             Grips => WidgetNeeds.GripStatus | (deletesGrips ? WidgetNeeds.GripDeletion : WidgetNeeds.None),
-            Overlay { In: ViewportTarget and not ViewportTarget.Active } => WidgetNeeds.OneViewport,
+            Overlay { In: ViewportTarget } overlay when !overlay.In.FollowsActive => WidgetNeeds.OneViewport,
             Overlay or Drawn => WidgetNeeds.None,
         }) | (widget.ParticipatesInOutput ? WidgetNeeds.Output : WidgetNeeds.None), (needs, row) => needs
             | (row.First is { Input: not PartInput.Passive } or { Click.IsSome: true } or { Secondary.IsSome: true } ? WidgetNeeds.Keys : WidgetNeeds.None)

@@ -55,7 +55,7 @@ public static class PictureContours {
             DistanceField.Shape({ Apex: var apex, Roundness: 0f } shape, var half) when shape.Kind == ShapeKind.Triangle => [() => new PolylineCurve([
                 new Point3d(-half.X, -half.Y, 0d), new Point3d(half.X, -half.Y, 0d), new Point3d(apex * half.X, half.Y, 0d), new Point3d(-half.X, -half.Y, 0d),
             ])],
-            DistanceField.Empty or DistanceField.Shape or DistanceField.Capsule or DistanceField.Placed or DistanceField.Inverted or DistanceField.Outlined or DistanceField.Repeated
+            DistanceField.Empty or DistanceField.Shape or DistanceField.Capsule or DistanceField.Traced or DistanceField.Placed or DistanceField.Inverted or DistanceField.Outlined or DistanceField.Repeated
                 or DistanceField.Joined => [],
         };
 

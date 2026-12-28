@@ -73,9 +73,7 @@ public sealed record Publication(string Body, string Designation, string Title) 
 
     // --- [SHEETS]
 
-    public static readonly Publication Iso5455 = new(InternationalOrganization, "ISO 5455:1979", "Scales") {
-        Adoptions = [new(JapaneseAssociation, "JIS Z 8314:1998", "製図－尺度")],
-    };
+    public static readonly Publication Iso5455 = new(InternationalOrganization, "ISO 5455:1979", "Scales") { Adoptions = [new(JapaneseAssociation, "JIS Z 8314:1998", "製図－尺度")] };
     public static readonly Publication Iso5457 = new(InternationalOrganization, "ISO 5457:1999", "Sizes and layout of drawing sheets") {
         Adoptions = [
             new(BritishStandards, "BS EN ISO 5457:1999", "Sizes and layout of drawing sheets"),

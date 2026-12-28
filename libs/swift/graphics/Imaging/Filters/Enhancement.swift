@@ -6,11 +6,7 @@ public import ShadingLayout
 
 // --- [EDGES] ---------------------------------------------------------------------------
 
-extension Edge_matte: SingleImageKernel {
-    public static let function = "imaging_edge_matte"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(reach.isFinite && reach >= 0, .parameters) }
-}
+extension Edge_matte: SingleImageKernel { public static let function = "imaging_edge_matte" }
 
 // --- [TONES] ---------------------------------------------------------------------------
 

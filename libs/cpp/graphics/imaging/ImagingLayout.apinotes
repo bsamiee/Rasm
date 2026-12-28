@@ -37,7 +37,6 @@ Tags:
     - { Name: Video_wiring, EnumKind: CFClosedEnum }
     - { Name: Video_scan_mode, EnumKind: CFClosedEnum }
     - { Name: Video_drive, EnumKind: CFClosedEnum }
-    - { Name: Gradient_kind_code, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_domain_code, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_limit, EnumKind: CFClosedEnum }
     - { Name: Transport_code, EnumKind: CFClosedEnum }

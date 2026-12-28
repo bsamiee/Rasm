@@ -69,11 +69,6 @@ public import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension effect_aurora_curtains {
-    public static let arc = unsafe effect_aurora_arc.curtains
-    public static let curtain = unsafe effect_aurora_curtain.curtains
-}
-
 extension [field_waypoint] {
     public static func curtains(through strokes: [SIMD2<Float>]...) -> Self {
         strokes.reduce(into: []) { way, stroke in

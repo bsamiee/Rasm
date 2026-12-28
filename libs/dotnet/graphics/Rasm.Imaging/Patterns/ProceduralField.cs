@@ -1,9 +1,6 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
-using System.Text.Json;
-using MathNet.Numerics.Distributions;
-using MathNet.Numerics.Random;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -17,7 +14,6 @@ using Rasm.Imaging.Video;
 using Rasm.Imaging.Volumes;
 using Rasm.Imaging.Warping;
 using UnitsNet;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Patterns;
 
@@ -28,46 +24,30 @@ public sealed record VaryingNumber(float Value, float Least = 0f, Option<Picture
 
     internal bool Whole => Value is 1f && !IsVarying;
 
-    public float Magnitude => float.Abs(IsVarying ? float.MaxMagnitude(Value, Value * Least) : Value);
-}
+    [Description("What it follows, between the share it keeps where the picture is 0 and the whole of it where the picture is 1. None where it is the same everywhere")]
+    public Option<(Field Field, FieldAnswer Answer)> Followed
+        => Coverage.Filter(_ => IsVarying).Map(picture => (Field.Of(Some(picture)), FieldAnswer.Straight((0f, Value * Least), (1f, Value))));
 
-[SmartEnum<string>]
-public sealed partial class GradientKind {
-    public static readonly GradientKind Linear = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Linear)));
-    public static readonly GradientKind Radial = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Radial)));
-    public static readonly GradientKind Angular = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Angular)));
-    public static readonly GradientKind Box = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Box)));
+    public float Magnitude => float.Abs(IsVarying ? float.MaxMagnitude(Value, Value * Least) : Value);
 }
 
 public closed record ProceduralField {
 
     // --- [NOISE]
 
-    public sealed record Normals(HashSeed Seed, Option<int> Lines) : ProceduralField;
-
-    public sealed record Tiled(Picture Tile, Matrix3x2 Frame, Option<HashSeed> Seed) : ProceduralField;
-
-    [Description("Patches of every size up to their reach, which share an area as soil, wear and thin cover do. Lengths count in short sides of the picture")]
-    public sealed record Patches(
-        [property: Description("Distance across the largest patches")] float Reach,
-        [property: Description("Share of the area they cover")] float Share, HashSeed Seed) : ProceduralField {
-        [Description("Distance across the smallest specks")] public float Finest { get; init; } = 0.0005f;
-        [Description("Power of frequency by which their energy falls. 2 gives every size an equal part, more leaves smoother borders")] public float Exponent { get; init; } = 2f;
-        [Description("0 for patches as dense at their border as inside, 1 for patches that begin at nothing")] public float Rise { get; init; } = 1f;
-        [Description("Length of a patch over its width")] public float Stretch { get; init; } = 1f;
-    }
-
     public sealed record NoiseMask(int Frames = 1, Noise_mask_domain_code Domain = Noise_mask_domain_code.uniform, uint Seed = 0u) : ProceduralField {
         public float Deviation { get; init; } = 1.9f;
         public float Persistence { get; init; } = 1.9f;
     }
 
-    public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed) : ProceduralField;
-
     public sealed record DensityLayer(
         NoiseSource Source, NoiseSource Bend, float Warp, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding,
         Option<VortexField> Vortex, Option<FieldEnvelope> Envelope, Option<float> Extinction, float Contrast, Vector2 Lighting, float Shadow,
-        float Lit, float Risen, float Level, float Bank) : ProceduralField;
+        float Lit, float Risen, float Level, float Bank) : ProceduralField {
+        [Description("Lengths the matter is carried to the right for each it stands higher")] public float Lean { get; init; }
+        [Description("Place of a sun behind it and the distance of the eye before it, in lengths of the matter, with the light added around that sun and how closely it gathers there")]
+        public Option<(Vector3 Sun, float Light, float Gathering)> Backlight { get; init; }
+    }
 
     // --- [GUIDES]
 
@@ -86,6 +66,8 @@ public closed record ProceduralField {
         public Option<Picture> Depth { get; init; }
         public Seq<Option<Picture>> Faces { get; init; }
         public Option<Picture> Galaxy { get; init; }
+        [Description("Share of the electrons of an aurora over its current, in red")] public Option<Picture> Electrons { get; init; }
+        [Description("Share of their energy there, in red")] public Option<Picture> Energy { get; init; }
         public Seq<KernelVolume> Volumes { get; init; }
     }
 
@@ -118,25 +100,18 @@ public closed record ProceduralField {
 
     // --- [LIGHTS]
 
-    public sealed record ReferenceScene(ReferenceLighting Lighting, int Seed) : ProceduralField {
-        public Seq<Highlight> Highlights {
-            get {
-                Xoshiro256StarStar random = new(Seed, threadSafe: false);
-                return Lighting.Highlights + toSeq(Range(0, Lighting.Dapples)).Map(_ => new Highlight(
-                    new Vector2((float)ContinuousUniform.Sample(random, -1d, 1d), (float)ContinuousUniform.Sample(random, -1d, 1d)),
-                    (float)ContinuousUniform.Sample(random, 8d, 22d), (float)ContinuousUniform.Sample(random, 0.3d, 0.8d), Lighting.Tint)).Strict();
-            }
-        }
-    }
+    public sealed record ReferencePicture(ReferenceLighting Lighting) : ProceduralField;
 
     [Description("Light a lens and the air add to a picture, linear. Alpha holds the share of the picture its shafts hold back")]
     public sealed record Flare(FlareScene Settings, Seq<PlacedLamp> Lamps, Gamut Working) : ProceduralField {
-        [Description("Camera that sees its lamps, unset where each stands at a pixel")] public Option<Camera> Camera { get; init; }
-        [Description("Linear picture a lamp is measured in")] public Option<Picture> Scene { get; init; }
-        [Description("Light that casts shafts and shows in the glass, as ImageFilter.BrightPass gives it")] public Option<Picture> Source { get; init; }
+        [Description("Camera that sees its lamps, unset where each stands at a pixel. In a part of a picture it sees that part")] public Option<Camera> Camera { get; init; }
+        [Description("View of the whole picture, in which the axis of the lens lies")] public Option<Projection> View { get; init; }
+        [Description("Size of the whole picture and the first pixel of this part in it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Times the whole picture was halved to its scene, coverage and depth")] public int Halvings { get; init; }
+        [Description("All of the picture, linear, in which lamps are measured and whose bright light casts shafts and shows in the glass")] public Option<Picture> Scene { get; init; }
+        [Description("Share of its light each place of the scene may give")] public Option<Picture> From { get; init; }
         [Description("Meters to each surface, which hides a lamp behind it")] public Option<Picture> Depth { get; init; }
         [Description("Picture hung in the opening of the lens")] public Option<Picture> Opening { get; init; }
-        [Description("Light to add to")] public Option<Picture> Before { get; init; }
         [Description("Time that moves the rays of a star")] public float Seconds { get; init; }
         [Description("Draw of the samples along its shafts")] public HashSeed Draw { get; init; }
     }
@@ -165,24 +140,10 @@ public closed record ProceduralField {
 
     // --- [PATTERNS]
 
-    public sealed record RampGradient(RampTable Colors, ColorEncoding Encoding, GradientKind Kind, Matrix3x2 Frame, Vector2 Extent) : ProceduralField;
-
-    public sealed record Stripes(RampTable Colors, ColorEncoding Encoding, WaveProfile Profile, Matrix3x2 Frame, Angle Bend,
-        float Wavelength, float Start, float Duty, float Radial) : ProceduralField;
-
-    public sealed record CornerColors(Unicolour TopLeft, Unicolour TopRight, Unicolour BottomRight, Unicolour BottomLeft, float Ease, ColorEncoding Encoding) : ProceduralField;
-
-    public sealed record ColorFieldLayer(Picture Points, float Falloff, float Grain, float Hue, HashSeed Seed) : ProceduralField;
-
-    public sealed record Grid(Patterns.Grid Settings, Matrix3x2 Frame, float Band, HashSeed Seed, ColorEncoding Encoding) : ProceduralField;
-
-    // --- [SHAPES]
-
-    public sealed record Distance(DistanceField Field, Matrix3x2 Frame) : ProceduralField;
-
-    public sealed record Focus(DistanceField Region, Matrix3x2 Frame, float Feather, int Power, float Cap) : ProceduralField;
-
-    public sealed record ShapeLayer(ShapeStyle Style, Picture Distances, Matrix3x2 Frame, float Band, HashSeed Seed, ColorEncoding Encoding) : ProceduralField;
+    [Description("Colors that run together from points, each by its place as a share of the picture and its light beside its alpha. Linear Rec.709")]
+    public sealed record ColorFieldLayer(Seq<(Vector2 At, Vector4 Light)> Points, float Falloff, float Grain, HashSeed Seed) : ProceduralField {
+        [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    }
 
     [Description("A scene seen through the volumes around it. Linear Rec.709")]
     public sealed record Volumes(VolumeScene Settings, Camera Camera, double Time, uint Stream) : ProceduralField {
@@ -205,6 +166,12 @@ public closed record ProceduralField {
         public Option<Picture> Depth { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there. Rain then falls alike on both sides of a border")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
         [Description("Light of that larger picture at any size. Without it drops show this part alone")] public Option<Picture> Whole { get; init; }
+    }
+
+    [Description("A picture in the light its own bright parts shed. Linear Rec.709")]
+    public sealed record IndirectLight(Filters.IndirectLight Settings, Picture Scene) : ProceduralField {
+        [Description("Share of its light each pixel sheds, in red")] public Option<Picture> Sources { get; init; }
+        [Description("Share of light each pixel holds back, in red")] public Option<Picture> Walls { get; init; }
     }
 
     [Description("A scene with water in it. Linear Rec.709")]
@@ -266,5 +233,7 @@ public closed record ProceduralField {
         public float Grain { get; init; }
         public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
         public Vector2 Speeds { get; init; }
+        [Description("Gives the way from each pixel to the one it takes, in pixels right and down with 1 in the third lane, in place of the damaged picture")]
+        public bool Moves { get; init; }
     }
 }

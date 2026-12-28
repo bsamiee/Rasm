@@ -62,12 +62,9 @@ final class LitModel: Sendable {
 
     private struct State: Sendable {
         var wanted: Subject?
-        var drawn: Subject?
-        var drawing: Task<Result<Void, RenderingError>, Never>?
+        var drawing: Task<Void, Never>?
         var shown: Shown?
-        var refused: (subject: Subject, error: RenderingError)?
-
-        var overtaken: Task<Result<Void, RenderingError>, Never>? { drawn != wanted && shown?.subject == drawn ? drawing : nil }
+        var refused: RenderingError?
     }
 
     private let shared: SharedLight
@@ -76,43 +73,26 @@ final class LitModel: Sendable {
     init(_ shared: SharedLight) { self.shared = shared }
 
     func shown(for subject: Subject) throws(RenderingError) -> (light: Shown?, isRefining: Bool) {
-        let held = state.withLock { held in
-            held.wanted = subject
-            let isWhole = held.shown.map { shown in shown.picture.isFinished && shown.subject == subject } ?? false
-            let refused = held.refused.flatMap { refused in refused.subject == subject ? refused.error : nil }
-            let isStarting = held.drawn == nil && !isWhole && refused == nil
-            held.drawn = isStarting ? subject : held.drawn
-            return (shown: held.shown, refused: refused, isStarting: isStarting, isWhole: isWhole, overtaken: held.overtaken)
+        let (held, overtaken) = state.withLock { held in
+            let isNew = held.wanted != subject
+            let overtaken = isNew ? held.drawing : nil
+            held = isNew ? State(wanted: subject, drawing: Task { [self] in await follow(subject) }, shown: held.shown) : held
+            return (held, overtaken)
         }
-        held.overtaken?.cancel()
-        switch held.isStarting {
-        case true: Task { [self] in await follow(subject) }
-        case false: ()
-        }
+        overtaken?.cancel()
         switch held.refused {
         case let error?: throw error
-        case nil: return (held.shown, !held.isWhole)
+        case nil: return (held.shown, held.shown.map { shown in !shown.picture.isFinished || shown.subject != subject } ?? true)
         }
     }
 
-    private func follow(_ first: Subject) async {
-        var subject = first
-        while let following = await next(after: subject) { subject = following }
-    }
-
-    private func next(after subject: Subject) async -> Subject? {
-        let drawing = Task { [self] in await Result { () async throws(RenderingError) in try await draw(subject) } }
-        state.withLock { held in held.drawing = drawing }
-        let outcome = await drawing.value
-        return state.withLock { held in
-            held.drawing = nil
-            held.refused =
-                switch outcome {
-                case .success, .failure(.cancelled): nil
-                case .failure(let error): (subject, error)
-                }
-            held.drawn = held.wanted == subject ? nil : held.wanted
-            return held.drawn
+    private func follow(_ subject: Subject) async {
+        let outcome = await Result { () async throws(RenderingError) in try await draw(subject) }
+        state.withLock { held in
+            switch outcome {
+            case .failure(let error) where error != .cancelled && held.wanted == subject: held.refused = error
+            case .success, .failure: ()
+            }
         }
     }
 
@@ -123,14 +103,9 @@ final class LitModel: Sendable {
         case nil: throw .unmet(.parameters)
         case let camera?:
             try await shared.viewport.draw(
-                subject.shapes(from: origin), .camera(camera), by: subject.light.studio, width: subject.size.x, height: subject.size.y, quality: subject.light.quality, isIdentified: true
-            ) { [self] picture in
-                let overtaken = state.withLock { held in
-                    held.shown = Shown(picture, of: subject, from: camera)
-                    return held.overtaken
-                }
-                overtaken?.cancel()
-            }
+                subject.shapes(from: origin), .camera(camera), by: subject.light.studio, width: subject.size.x, height: subject.size.y, quality: subject.light.quality, isIdentified: true,
+                after: state.withLock(\.shown)?.picture
+            ) { [self] picture in state.withLock { held in held.shown = Shown(picture, of: subject, from: camera) } }
         }
     }
 }

@@ -12,7 +12,32 @@ namespace Rasm.Skia.Interactions;
 
 [Description("What a drag or the clipboard carries: items, each by the keys that lead to it, files, text or a color")]
 public readonly union DataTransfer(Seq<Seq<Key>>, Seq<FileSystemInfo>, string, Unicolour) {
+    private static readonly Atom<(Option<(string Token, DataTransfer Held)> Dragged, Option<(string Token, DataTransfer Held)> Copied)> s_lent =
+        Atom((Option<(string Token, DataTransfer Held)>.None, Option<(string Token, DataTransfer Held)>.None));
+
+    [Description("Format of the text that stands for a value on a clipboard or a drag, beside the formats other applications read")]
+    public const string Format = "private.interface-transfer";
+
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Value}");
+
+    [Description("Text to write under Format, where no other format holds the value whole. It stands for the value until the next drag or the next copy")]
+    public Option<string> Lend(bool copied = false) => this is Seq<Seq<Key>> or Unicolour ? Some(Lent(this, copied)) : None;
+
+    [Description("The value a text read under Format stands for, while this process holds it")]
+    public static Option<DataTransfer> Read(Option<string> token)
+        => Seq(s_lent.Value.Dragged, s_lent.Value.Copied).Somes().Find(lent => token == Some(lent.Token)).Map(static lent => lent.Held);
+
+    public static Option<DataTransfer> Files(IEnumerable<string> paths) {
+        Seq<FileSystemInfo> entries = toSeq(paths).Filter(static path => path.Length > 0)
+            .Map(static FileSystemInfo (path) => Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path)).Strict();
+        return entries.IsEmpty ? None : Some<DataTransfer>(entries);
+    }
+
+    private static string Lent(DataTransfer value, bool copied) {
+        string token = Guid.NewGuid().ToString("N");
+        _ = s_lent.Swap(held => copied ? (held.Dragged, Some((token, value))) : (Some((token, value)), held.Copied));
+        return token;
+    }
 }
 
 [SmartEnum]

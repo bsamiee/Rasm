@@ -8,6 +8,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -47,6 +48,7 @@ struct Heap {
     Lock lock{};
     std::atomic<std::uint64_t> interval{};
     std::uint64_t opened{};
+    Counters events{};
     std::uint64_t unsized{};
     std::uint64_t count{};
     std::uint64_t bytes{};
@@ -109,6 +111,8 @@ auto clear() noexcept -> void {
     attach();
     auto& state = heap();
     const std::scoped_lock held{state.lock};
+    const auto before = events();
+    state.events = before.merged(before, std::minus{});
     state.unsized = state.count = state.bytes = 0U;
     state.live = state.base = state.peak = 0;
     state.sites.fill({});
@@ -118,6 +122,7 @@ auto start() noexcept -> void {
     auto& state = heap();
     const std::scoped_lock held{state.lock};
     state.base = state.live;
+    state.events = state.events.merged(events(), std::minus{});
     state.interval.store(++state.opened, std::memory_order_relaxed);
 }
 
@@ -125,15 +130,13 @@ auto stop() noexcept -> Heap_recording {
     auto& state = heap();
     const std::scoped_lock held{state.lock};
     state.interval.store(0U, std::memory_order_relaxed);
-    return {
-        .counters =
-            {.alloc_count = static_cast<double>(state.count),
-                .alloc_bytes = static_cast<double>(state.bytes),
-                .live_bytes = static_cast<double>(state.live),
-                .peak_bytes = static_cast<double>(state.peak)},
-        .sites = state.sites,
-        .unsized = state.unsized
-    };
+    state.events = state.events.merged(events(), std::plus{});
+    auto counters = state.events;
+    counters.alloc_count = static_cast<double>(state.count);
+    counters.alloc_bytes = static_cast<double>(state.bytes);
+    counters.live_bytes = static_cast<double>(state.live);
+    counters.peak_bytes = static_cast<double>(state.peak);
+    return {.counters = counters, .sites = state.sites, .unsized = state.unsized};
 }
 
 }

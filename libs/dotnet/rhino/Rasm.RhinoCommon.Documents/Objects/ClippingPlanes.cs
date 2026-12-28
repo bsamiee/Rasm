@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -83,13 +84,9 @@ public static unsafe class ClippingPlanes {
 
     // --- [DYNAMIC_DISPLAY]
 
-    public static IO<bool> DynamicDisplay(RhinoDoc doc, Guid id)
-        => IO.lift(() => Native.Value<bool>(id, enabled => DocumentNative.rhino_clipping_dynamic_display_read(
-            new rhino_object { document = doc.RuntimeSerialNumber, id = id }, enabled))).OnMainThread;
-
-    public static IO<Unit> SetDynamicDisplay(RhinoDoc doc, Guid id, bool enabled)
-        => IO.lift(() => Native.Value<byte>(id, _ => DocumentNative.rhino_clipping_dynamic_display_set(
-            new rhino_object { document = doc.RuntimeSerialNumber, id = id }, enabled))).Map(unit).OnMainThread;
+    [Description("Whether the plane cuts while it is dragged, after setting it where a choice is given")]
+    public static IO<bool> DynamicDisplay(RhinoDoc doc, Guid id, Option<bool> enabled = default)
+        => IO.lift(() => Native.Value<bool>(id, held => Native.Sent(enabled, stated => DocumentNative.rhino_clipping_dynamic_display_set(Native.Address(doc, id), stated, held)))).OnMainThread;
 
     // --- [STEPS]
 

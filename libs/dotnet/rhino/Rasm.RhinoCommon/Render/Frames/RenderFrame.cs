@@ -15,6 +15,7 @@ using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Render.Frames;
 
@@ -282,7 +283,11 @@ public sealed class RenderFrame : IRenderedFrame {
         => IO.lift(() => RenderSession.Command(session, rhino_render_session_command.dispose)) | @catch(static error => error.Only(RhinoReason.Missing), unitIO);
 
     private static unsafe rhino_status Created(RhinoDoc doc, ViewInfo view, Size pixels, Guid* session) {
-        rhino_render_view held = Captures.Viewed(view);
+        rhino_render_view held = new() {
+            viewport = (ON_Viewport*)Interop.NativeNonConstPointer(view.Viewport),
+            blur = (rhino_focal_blur)view.FocalBlurMode, blur_distance = view.FocalBlurDistance, blur_aperture = view.FocalBlurAperture,
+            blur_jitter = view.FocalBlurJitter, blur_samples = view.FocalBlurSampleCount,
+        };
         return HostNative.rhino_render_window_create(doc.RuntimeSerialNumber, &held, pixels.Width, pixels.Height, session);
     }
 

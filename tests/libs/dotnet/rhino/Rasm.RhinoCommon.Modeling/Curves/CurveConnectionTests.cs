@@ -10,6 +10,7 @@ public sealed class CurveConnectionTests {
     [Theory]
     [InlineData(BlendContinuity.Tangency, BlendContinuity.Curvature)]
     [InlineData(BlendContinuity.G3, BlendContinuity.G3)]
+    [InlineData(BlendContinuity.G4, BlendContinuity.G4)]
     public async Task BulgesRequireOneContinuityThroughCurvature(BlendContinuity left, BlendContinuity right) {
         using LineCurve first = new(Point3d.Origin, new Point3d(4, 0, 0));
         using LineCurve second = new(new Point3d(6, 2, 0), new Point3d(6, 8, 0));

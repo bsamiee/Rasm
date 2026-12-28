@@ -30,7 +30,7 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
             let points = Seq(SteppedScene.OnBlock, SteppedScene.OnSlab)
             let pixels = points.Map(port.WorldToClient).Map(static at => new System.Drawing.Point((int)at.X, (int)at.Y)).Strict()
             let crop = Rectangle.FromLTRB(pixels[1].X - 2, pixels[0].Y - 2, pixels[0].X + 3, pixels[1].Y + 3)
-            let target = new ViewportTarget.Serial(view.RuntimeSerialNumber)
+            let target = ViewportTarget.Of(view)
             from read in DepthReading.Read(doc, cropped ? new DepthSource.Drawn(target, Some(port.Size), Some(crop)) { IncludeColor = true } : new DepthSource.Captured(target, []), reading =>
                 IO.lift(() => reading.Samples(pixels)).Map(hits => (Hits: hits.Somes().Strict(), Picture: reading.Picture.Map(static drawn => drawn.Size))))
             from located in IO.lift(() => {

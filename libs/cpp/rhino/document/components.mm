@@ -6,7 +6,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -18,10 +17,8 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <type_traits>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
@@ -38,11 +35,13 @@
 #include "rhino/geometry.h"
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
+#include "rhino/pixels.h"
+#include "rhino/pixels.hpp"
 #include "rhino/text.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
-using data::outcomes::each;
+using data::outcomes::fold;
 using data::outcomes::One_of;
 using data::outcomes::Overloaded;
 using data::outcomes::present;
@@ -52,10 +51,6 @@ using data::outcomes::traverse;
 namespace rhino::document {
 
 namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto line_profile = std::tuple{&ON_Linetype::LineCapStyle, &ON_Linetype::LineJoinStyle, &ON_Linetype::Width, &ON_Linetype::WidthUnits, &ON_Linetype::AlwaysModelDistances};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -77,137 +72,6 @@ struct User_data_cursor {
     friend auto operator==(const User_data_cursor&, const User_data_cursor&) noexcept -> bool = default;
 };
 
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [USER_DATA]
-
-namespace {
-
-auto user_strings_of(const ON_Object& object [[clang::lifetimebound]]) -> std::span<const ON_UserString> {
-    return borrowed(ON_UserStringList::FromObject(&object))
-        .transform([](const ON_UserStringList& list) static -> std::span<const ON_UserString> { return list.m_e; })
-        .value_or(std::span<const ON_UserString>{});
-}
-
-auto archived_user_data_of(const ON_Object& object [[clang::lifetimebound]]) {
-    return std::ranges::subrange{User_data_cursor{.current = object.FirstUserData()}, User_data_cursor{}}
-           | std::views::filter([](const ON_UserData& entry) static { return ON_UserStringList::Cast(&entry) == nullptr && entry.Archive(); });
-}
-
-auto payload_of(const ON_UserData& entry [[clang::lifetimebound]])
-    -> std::variant<std::reference_wrapper<const ON_XMLUserData>, std::reference_wrapper<const ON_UnknownUserData>, std::reference_wrapper<const ON_UserData>> {
-    const auto* const xml = dynamic_cast<const ON_XMLUserData*>(&entry);
-    const auto* const unknown = ON_UnknownUserData::Cast(&entry);
-    const auto held = [](const auto& payload) static -> decltype(payload_of(entry)) { return std::cref(payload); };
-    return xml != nullptr ? held(*xml) : (unknown != nullptr ? held(*unknown) : held(entry));
-}
-
-auto unknown_bytes_of(const ON_UnknownUserData& unknown [[clang::lifetimebound]]) -> std::span<const std::byte> {
-    return values::bytes_of(unknown.m_buffer, static_cast<std::size_t>(std::max(0, unknown.m_sizeof_buffer))).value_or(std::span<const std::byte>{});
-}
-
-auto user_data_entry_same(const ON_UserData& lhs, const ON_UserData& rhs) -> bool {
-    const auto same_payload = Overloaded{
-        [](std::reference_wrapper<const ON_XMLUserData> left, std::reference_wrapper<const ON_XMLUserData> right) static {
-            return left.get().XMLRootForRead().DataCRC(0U, true) == right.get().XMLRootForRead().DataCRC(0U, true);
-        },
-        [](std::reference_wrapper<const ON_UnknownUserData> left, std::reference_wrapper<const ON_UnknownUserData> right) static {
-            return left.get().m_unknownclass_uuid == right.get().m_unknownclass_uuid && left.get().m_sizeof_buffer == right.get().m_sizeof_buffer
-                   && std::ranges::equal(unknown_bytes_of(left.get()), unknown_bytes_of(right.get()));
-        },
-        [](std::reference_wrapper<const ON_UserData> left, std::reference_wrapper<const ON_UserData> right) static {
-            return left.get().UserDataClassUuid() == right.get().UserDataClassUuid() && left.get().DataCRC(0U) == right.get().DataCRC(0U);
-        },
-        []<typename Left, typename Right>(std::reference_wrapper<Left>, std::reference_wrapper<Right>) static { return false; }
-    };
-    return lhs.m_userdata_uuid == rhs.m_userdata_uuid && lhs.m_application_uuid == rhs.m_application_uuid && lhs.m_userdata_xform == rhs.m_userdata_xform
-           && std::visit(same_payload, payload_of(lhs), payload_of(rhs));
-}
-
-auto user_content_same(const ON_Object& lhs, const ON_Object& rhs) -> bool {
-    const auto same_string = [](const ON_UserString& left, const ON_UserString& right) static {
-        return values::view_of(left.m_key) == values::view_of(right.m_key) && values::view_of(left.m_string_value) == values::view_of(right.m_string_value);
-    };
-    return std::ranges::is_permutation(user_strings_of(lhs), user_strings_of(rhs), same_string)
-           && std::ranges::is_permutation(archived_user_data_of(lhs), archived_user_data_of(rhs), user_data_entry_same);
-}
-
-}
-
-// --- [LINES]
-
-namespace {
-
-auto taper_of(const ON_Linetype& line [[clang::lifetimebound]]) -> std::span<const ON_2dPoint> {
-    return borrowed(line.TaperPoints()).transform([](const ON_SimpleArray<ON_2dPoint>& points) static -> std::span<const ON_2dPoint> { return points; }).value_or(std::span<const ON_2dPoint>{});
-}
-
-auto line_shapes(const ON_Linetype& line) -> ON_SimpleArray<const ON_LinetypeShape*> {
-    ON_SimpleArray<const ON_LinetypeShape*> shapes;
-    line.GetLinetypeShapes(shapes);
-    return shapes;
-}
-
-}
-
-// --- [EQUALITY]
-
-namespace {
-
-struct Same_content {
-    auto operator()(const ON_3dmObjectAttributes& first, const ON_3dmObjectAttributes& second) const -> bool {
-        const auto without_styles = [](ON_3dmObjectAttributes held) static {
-            held.RemoveCustomLinetype();
-            held.RemoveCustomSectionStyle();
-            return held;
-        };
-        const bool shared = first.CustomLinetype() == second.CustomLinetype() && first.CustomSectionStyle() == second.CustomSectionStyle();
-        return (shared ? first == second
-                       : same(first.CustomLinetype(), second.CustomLinetype()) && same(first.CustomSectionStyle(), second.CustomSectionStyle()) && without_styles(first) == without_styles(second))
-               && user_content_same(first, second);
-    }
-
-    auto operator()(const ON_DimStyle& first, const ON_DimStyle& second) const -> bool { return first.ParentId() == second.ParentId() && first.ContentHash() == second.ContentHash(); }
-
-    auto operator()(const ON_HatchPattern& first, const ON_HatchPattern& second) const -> bool {
-        return first.ParentId() == second.ParentId() && ON_HatchPattern::Compare(first, second) == 0 && values::view_of(first.Description()) == values::view_of(second.Description());
-    }
-
-    auto operator()(const ON_Linetype& first, const ON_Linetype& second) const -> bool {
-        const auto same_geometry = [](const ON_Geometry* left, const ON_Geometry* right) static { return left == right || (left != nullptr && right != nullptr && RhinoCompareGeometry(left, right)); };
-        const auto same_shape = [same_geometry](const ON_LinetypeShape* left, const ON_LinetypeShape* right) {
-            return left == right || (left != nullptr && right != nullptr && ON_CompareDouble(left->LocalOffset(), right->LocalOffset()) == 0 && same_geometry(left->Geometry(), right->Geometry()));
-        };
-        const bool same_profile = std::apply([&](auto... member) { return (std::is_eq(std::invoke(member, first) <=> std::invoke(member, second)) && ...); }, line_profile);
-        return same_profile && std::ranges::equal(first.Segments(), second.Segments()) && std::ranges::equal(taper_of(first), taper_of(second))
-               && first.LinetypeShapeCount() == second.LinetypeShapeCount()
-               && (first.LinetypeShapeCount() == 0
-                   || (ON_CompareDouble(first.ShapeSpacing(), second.ShapeSpacing()) == 0 && ON_CompareDouble(first.ShapeGap(), second.ShapeGap()) == 0
-                       && first.ShapeLocalOffset() == second.ShapeLocalOffset() && std::ranges::equal(line_shapes(first), line_shapes(second), same_shape)));
-    }
-
-    auto operator()(const ON_SectionStyle& first, const ON_SectionStyle& second) const -> bool {
-        return first.SectionAttributesEqual(second) && same(first.BoundaryLinetype(), second.BoundaryLinetype());
-    }
-
-    template <std::derived_from<ON_ModelComponent> Kind>
-    auto same(const Kind* _Nullable first, const Kind* _Nullable second) const -> bool {
-        return first == second
-               || (first != nullptr && second != nullptr && (first->Id() == second->Id() || ON_UuidIsNil(first->Id()) || ON_UuidIsNil(second->Id()))
-                   && ON_ModelComponent::CompareNameExact(*first, *second) == 0 && (*this)(*first, *second) && user_content_same(*first, *second));
-    }
-
-    auto same(const ON_3dmObjectAttributes* _Nonnull first, const ON_3dmObjectAttributes* _Nonnull second) const -> bool { return first == second || (*this)(*first, *second); }
-};
-
-}
-
-// --- [HASHES]
-
-namespace {
-
 struct Digest {
     ON_SHA1 hashed{};
 
@@ -226,9 +90,20 @@ struct Digest {
         return std::ranges::fold_left(hashes, self << hashes.size(), [](const Digest& digest, const auto& hash) static { return digest.bytes(std::as_bytes(std::span{hash})); });
     }
 
+    auto written(this const Digest& self, std::predicate<ON_BinaryArchive&> auto write) -> Digest {
+        return values::with_archive([&write](ON_BinaryArchive& archive) { return require(std::invoke(write, archive), values::Rhino_error::failed); },
+            [&self](std::span<const std::uint8_t> held) { return std::expected<Digest, values::Rhino_error>{self.bytes(std::as_bytes(held))}; })
+            .value_or(self << false);
+    }
+
     auto user_content(this const Digest& self, const ON_Object& object) -> Digest {
-        return self.unordered(user_strings_of(object), [](const ON_UserString& entry) static { return Digest{} << entry.m_key << entry.m_string_value; })
-            .unordered(archived_user_data_of(object), [](const ON_UserData& entry) static { return Digest{} << entry; });
+        const auto texts = borrowed(ON_UserStringList::FromObject(&object))
+                               .transform([](const ON_UserStringList& list) static -> std::span<const ON_UserString> { return list.m_e; })
+                               .value_or(std::span<const ON_UserString>{});
+        const auto archived = [](const ON_UserData& entry) static { return ON_UserStringList::Cast(&entry) == nullptr && entry.Archive(); };
+        return self.unordered(texts, [](const ON_UserString& entry) static { return Digest{} << entry.m_key << entry.m_string_value; })
+            .unordered(std::ranges::subrange{User_data_cursor{.current = object.FirstUserData()}, User_data_cursor{}} | std::views::filter(archived),
+                [](const ON_UserData& entry) static { return Digest{} << entry; });
     }
 
     // --- [SCALARS]
@@ -293,32 +168,33 @@ struct Digest {
     }
 
     auto operator<<(const ON_UserData& entry) const -> Digest {
-        const Digest head = *this << entry.m_userdata_uuid << entry.m_application_uuid << entry.m_userdata_xform;
-        return payload_of(entry).visit(Overloaded{
-            [&head](std::reference_wrapper<const ON_XMLUserData> xml) { return head << xml.get().XMLRootForRead().DataCRC(0U, true); },
-            [&head](std::reference_wrapper<const ON_UnknownUserData> unknown) {
-                return (head << unknown.get().m_unknownclass_uuid << unknown.get().m_sizeof_buffer).bytes(unknown_bytes_of(unknown.get()));
-            },
-            [&head](std::reference_wrapper<const ON_UserData> other) { return head << other.get().UserDataClassUuid() << other.get().DataCRC(0U); }
-        });
+        const Digest head = *this << entry.m_userdata_uuid << entry.m_application_uuid << entry.UserDataClassUuid() << entry.m_userdata_xform;
+        const auto xml = borrowed(dynamic_cast<const ON_XMLUserData*>(&entry));
+        return xml ? head << xml->XMLRootForRead().DataCRC(0U, true) : head.written([&entry](ON_BinaryArchive& archive) { return entry.Write(archive); });
+    }
+
+    auto operator<<(const ON_Geometry& geometry) const -> Digest {
+        return written([&geometry](ON_BinaryArchive& archive) { return archive.WriteObject(geometry); });
     }
 
     // --- [STYLES]
 
     auto operator<<(const ON_LinetypeSegment& segment) const -> Digest { return *this << segment.m_length << segment.m_seg_type; }
 
-    auto operator<<(const ON_LinetypeShape& shape) const -> Digest {
-        return *this << shape.LocalOffset() << borrowed(shape.Geometry()).transform([](const ON_Geometry& geometry) static { return geometry.DataCRC(0U); }).value_or(0U);
-    }
+    auto operator<<(const ON_LinetypeShape& shape) const -> Digest { return *this << shape.LocalOffset() << borrowed(shape.Geometry()); }
 
     auto operator<<(const ON_Linetype& linetype) const -> Digest {
-        const Digest profiled = std::apply([&](auto... member) { return ((*this << linetype.Name()) << ... << std::invoke(member, linetype)); }, line_profile);
-        const Digest counted = profiled << linetype.Segments() << taper_of(linetype) << linetype.LinetypeShapeCount();
-        const auto with_shapes = [&linetype, &counted] {
-            const Digest spaced = counted << linetype.ShapeSpacing() << linetype.ShapeGap() << linetype.ShapeLocalOffset();
-            return spaced.rows(line_shapes(linetype) | std::views::transform([](const ON_LinetypeShape* shape) static { return borrowed(shape); }) | std::views::join);
+        const auto taper =
+            borrowed(linetype.TaperPoints()).transform([](const ON_SimpleArray<ON_2dPoint>& points) static -> std::span<const ON_2dPoint> { return points; }).value_or(std::span<const ON_2dPoint>{});
+        const Digest profiled = *this << linetype.Name() << linetype.LineCapStyle() << linetype.LineJoinStyle() << linetype.Width() << linetype.WidthUnits() << linetype.AlwaysModelDistances()
+                                      << linetype.Segments() << taper << linetype.LinetypeShapeCount();
+        const auto with_shapes = [&linetype, &profiled] {
+            ON_SimpleArray<const ON_LinetypeShape*> shapes;
+            linetype.GetLinetypeShapes(shapes);
+            const Digest spaced = profiled << linetype.ShapeSpacing() << linetype.ShapeGap() << linetype.ShapeLocalOffset();
+            return spaced.rows(shapes | std::views::transform([](const ON_LinetypeShape* shape) static { return borrowed(shape); }) | std::views::join);
         };
-        return (linetype.LinetypeShapeCount() > 0 ? with_shapes() : counted).user_content(linetype);
+        return (linetype.LinetypeShapeCount() > 0 ? with_shapes() : profiled).user_content(linetype);
     }
 
     auto operator<<(const ON_SectionStyle& style) const -> Digest {
@@ -379,91 +255,65 @@ struct Digest {
     }
 };
 
-struct Component {
-    std::variant<std::reference_wrapper<const ON_3dmObjectAttributes>,
-        std::reference_wrapper<const ON_DimStyle>,
-        std::reference_wrapper<const ON_HatchPattern>,
-        std::reference_wrapper<const ON_Linetype>,
-        std::reference_wrapper<const ON_SectionStyle>>
-        held;
+}
 
-    static auto of(const ON_Object* _Nullable lent [[clang::lifetimebound]]) -> std::expected<Component, values::Rhino_error> {
-        return present(lent, values::Rhino_error::invalid).and_then([](const ON_Object& object) static {
-            const auto found = as<ON_3dmObjectAttributes>(object)
-                                   .or_else([&object] { return as<ON_DimStyle>(object); })
-                                   .or_else([&object] { return as<ON_HatchPattern>(object); })
-                                   .or_else([&object] { return as<ON_Linetype>(object); })
-                                   .or_else([&object] { return as<ON_SectionStyle>(object); });
-            return present(found, values::Rhino_error::mismatched);
-        });
-    }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    auto same(const Component& other) const -> bool {
-        return std::visit(
-            Overloaded{
-                []<typename Kind>(std::reference_wrapper<const Kind> first, std::reference_wrapper<const Kind> second) static { return Same_content{}.same(&first.get(), &second.get()); },
-                []<typename First, typename Second>(std::reference_wrapper<First>, std::reference_wrapper<Second>) static { return false; }
-            },
-            held,
-            other.held);
-    }
+// --- [HASHES]
 
-    auto hash() const -> rhino_sha1 {
-        static_assert(sizeof(rhino_sha1) == sizeof(ON_SHA1_Hash::m_digest));
-        const Digest digest = held.visit(Overloaded{
-            [](std::reference_wrapper<const ON_3dmObjectAttributes> attributes) static { return Digest{} << attributes.get(); },
-            []<std::derived_from<ON_ModelComponent> Kind>(std::reference_wrapper<const Kind> component) static { return Digest{} << component.get().Id() << component.get(); }
-        });
-        return std::bit_cast<rhino_sha1>(std::to_array(digest.hashed.Hash().m_digest));
-    }
+namespace {
 
-private:
-    template <std::derived_from<ON_Object> Kind>
-    static auto as(const ON_Object& object [[clang::lifetimebound]]) -> std::optional<Component> {
-        return borrowed(Kind::Cast(&object)).transform([](const Kind& found) static { return Component{std::cref(found)}; });
-    }
-};
+auto hash_of(const ON_Object& object) -> std::expected<rhino_sha1, values::Rhino_error> {
+    static_assert(sizeof(rhino_sha1) == sizeof(ON_SHA1_Hash::m_digest));
+    const Digest identified = Digest{} << borrowed(ON_ModelComponent::Cast(&object)).transform([](const ON_ModelComponent& component) static { return component.Id(); }).value_or(ON_nil_uuid);
+    const auto as = [&]<typename Kind>(std::in_place_type_t<Kind>) { return borrowed(Kind::Cast(&object)).transform([&identified](const Kind& held) { return identified << held; }); };
+    const auto digested = as(std::in_place_type<ON_3dmObjectAttributes>)
+                              .or_else([&as] { return as(std::in_place_type<ON_DimStyle>); })
+                              .or_else([&as] { return as(std::in_place_type<ON_HatchPattern>); })
+                              .or_else([&as] { return as(std::in_place_type<ON_Linetype>); })
+                              .or_else([&as] { return as(std::in_place_type<ON_SectionStyle>); });
+    return present(digested, values::Rhino_error::mismatched).transform([](const Digest& digest) static { return std::bit_cast<rhino_sha1>(std::to_array(digest.hashed.Hash().m_digest)); });
+}
 
 }
 
-extern "C" rhino_status rhino_component_same(const ON_Object* first, const ON_Object* second, bool* same) noexcept {
-    return values::boundary(borrowed(same), [first, second] { return build_from(&Component::same, Component::of(first), Component::of(second)); });
-}
-
-extern "C" rhino_status rhino_component_hash_read(const ON_Object* component, rhino_sha1* hash) noexcept {
-    return values::boundary(borrowed(hash), [component] { return Component::of(component).transform(&Component::hash); });
-}
+extern "C" rhino_status rhino_component_hash_read(const ON_Object* component, rhino_sha1* hash) noexcept { return values::boundary(borrowed(hash), hash_of, borrowed(component)); }
 
 // --- [ATTRIBUTES]
 
+namespace {
+
 auto is_display_mode(const ON_DisplayMaterialRef& ref) -> bool { return ref.m_display_material_id != ON_DisplayMaterialRef::m_invisible_in_detail_id; }
 
-auto display_modes_of(std::span<const std::reference_wrapper<const ON_3dmObjectAttributes>> attributes) -> std::vector<rhino_display_mode_override> {
-    std::vector<rhino_display_mode_override> overrides;
-    std::ranges::for_each(std::views::indices(attributes.size()), [&](std::size_t index) {
-        overrides.append_range(attributes[index].get().m_dmref | std::views::filter(is_display_mode) | std::views::transform([index](const ON_DisplayMaterialRef& ref) {
-            return rhino_display_mode_override{
-                .attributes = static_cast<std::uint32_t>(index), .viewport = std::bit_cast<rhino_uuid>(ref.m_viewport_id), .mode = std::bit_cast<rhino_uuid>(ref.m_display_material_id)
-            };
-        }));
-    });
-    return overrides;
+auto display_modes_of(const std::vector<std::reference_wrapper<const ON_3dmObjectAttributes>>& attributes) -> std::vector<rhino_display_mode_override> {
+    return std::views::indices(attributes.size())
+           | std::views::transform([&attributes](std::size_t index) {
+                 return attributes[index].get().m_dmref | std::views::filter(is_display_mode) | std::views::transform([index](const ON_DisplayMaterialRef& ref) {
+                     return rhino_display_mode_override{
+                         .attributes = static_cast<std::uint32_t>(index), .viewport = std::bit_cast<rhino_uuid>(ref.m_viewport_id), .mode = std::bit_cast<rhino_uuid>(ref.m_display_material_id)
+                     };
+                 });
+             })
+           | std::views::join
+           | std::ranges::to<std::vector>();
 }
 
-auto erase_display_modes(ON_3dmObjectAttributes& attributes, const ON_UUID& viewport) -> std::expected<void, values::Rhino_error> {
-    auto& refs = attributes.m_dmref;
-    const auto removed = std::ranges::remove_if(refs, [&viewport](const ON_DisplayMaterialRef& ref) { return is_display_mode(ref) && ref.m_viewport_id == viewport; });
-    refs.SetCount(refs.Count() - static_cast<int>(removed.size()));
-    return {};
-}
-
-auto add_display_mode(ON_3dmObjectAttributes& attributes, const ON_UUID& viewport, const ON_UUID& mode) -> std::expected<void, values::Rhino_error> {
-    return require(mode != ON_DisplayMaterialRef::m_invisible_in_detail_id, values::Rhino_error::invalid).and_then([&] {
-        ON_DisplayMaterialRef entry;
-        entry.m_viewport_id = viewport;
-        entry.m_display_material_id = mode;
-        return require(attributes.AddDisplayMaterialRef(entry) || std::ranges::contains(attributes.m_dmref, entry), values::Rhino_error::declined);
-    });
+auto set_display_mode(ON_3dmObjectAttributes& attributes, const rhino_display_mode_override& stated) -> std::expected<void, values::Rhino_error> {
+    ON_DisplayMaterialRef entry;
+    entry.m_viewport_id = std::bit_cast<ON_UUID>(stated.viewport);
+    entry.m_display_material_id = std::bit_cast<ON_UUID>(stated.mode);
+    const auto erase = [&] -> std::expected<void, values::Rhino_error> {
+        auto& refs = attributes.m_dmref;
+        const auto removed = std::ranges::remove_if(refs, [&entry](const ON_DisplayMaterialRef& ref) { return is_display_mode(ref) && ref.m_viewport_id == entry.m_viewport_id; });
+        refs.SetCount(refs.Count() - static_cast<int>(removed.size()));
+        return {};
+    };
+    const auto add = [&] {
+        return require(is_display_mode(entry), values::Rhino_error::invalid).and_then([&] {
+            return require(attributes.AddDisplayMaterialRef(entry) || std::ranges::contains(attributes.m_dmref, entry), values::Rhino_error::declined);
+        });
+    };
+    return ON_UuidIsNil(entry.m_display_material_id) ? erase() : add();
 }
 
 auto move_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, std::int32_t position) -> std::expected<void, values::Rhino_error> {
@@ -495,73 +345,64 @@ auto modify_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, std
     });
 }
 
-auto edit_decals(ON_3dmObjectAttributes& attributes, const rhino_decal_edit& edit) -> std::expected<std::uint32_t, values::Rhino_error> {
-    ON_DecalObjectAttributesWrapper decals{attributes};
-    const auto edited = values::visit_enumerator(edit.kind,
+auto edit_attributes(ON_3dmObjectAttributes& attributes, const rhino_attributes_edit& edit) -> std::expected<std::uint32_t, values::Rhino_error> {
+    const auto& data = edit.data;
+    const auto done = [] static -> std::uint32_t { return ON_NIL_DECAL_CRC; };
+    const auto decals = [&attributes](auto change) {
+        ON_DecalObjectAttributesWrapper held{attributes};
+        return std::invoke(change, held).transform([&attributes](std::uint32_t crc) {
+            attributes.UserDataChanged(ON_3dmObjectAttributes::UserDataType::Decals);
+            return crc;
+        });
+    };
+    const auto modified = [&](auto modify) { return decals([&](ON_DecalObjectAttributesWrapper& held) { return modify_decal(held, edit.decal_crc, modify); }); };
+    return values::visit_enumerator(edit.kind,
         Overloaded{
-            [&](magic_enum::enum_constant<rhino_decal_edit_kind_update>) {
-                return present(edit.data.decal, values::Rhino_error::invalid).and_then([&](const ON_Decal& decal) { return store_decal(decals, edit.crc, decal); });
-            },
-            [&](magic_enum::enum_constant<rhino_decal_edit_kind_transform>) {
-                return values::check(std::bit_cast<ON_Xform>(edit.data.transform)).and_then([&](const ON_Xform& by) {
-                    return modify_decal(decals, edit.crc, [&by](ON_Decal& decal) { decal.ApplyTransformation(by); });
+            [&](magic_enum::enum_constant<rhino_attributes_edit_kind_decal_update>) {
+                return present(data.decal, values::Rhino_error::invalid).and_then([&](const ON_Decal& decal) {
+                    return decals([&](ON_DecalObjectAttributesWrapper& held) { return store_decal(held, edit.decal_crc, decal); });
                 });
             },
-            [&](magic_enum::enum_constant<rhino_decal_edit_kind_show>) { return modify_decal(decals, edit.crc, [&edit](ON_Decal& decal) { decal.SetIsVisible(edit.data.visible); }); },
-            [&](magic_enum::enum_constant<rhino_decal_edit_kind_order>) { return move_decal(decals, edit.crc, edit.data.position).transform([&] { return edit.crc; }); },
-            [&](magic_enum::enum_constant<rhino_decal_edit_kind_cull>) {
-                return require(decals.CullIdenticalDecals(), values::Rhino_error::declined).transform([] static { return ON_NIL_DECAL_CRC; });
+            [&](magic_enum::enum_constant<rhino_attributes_edit_kind_decal_transform>) {
+                return values::check(std::bit_cast<ON_Xform>(data.transform)).and_then([&](const ON_Xform& by) { return modified([&by](ON_Decal& decal) { decal.ApplyTransformation(by); }); });
+            },
+            [&](magic_enum::enum_constant<rhino_attributes_edit_kind_decal_show>) { return modified([&data](ON_Decal& decal) { decal.SetIsVisible(data.visible); }); },
+            [&](magic_enum::enum_constant<rhino_attributes_edit_kind_decal_order>) {
+                return decals([&](ON_DecalObjectAttributesWrapper& held) { return move_decal(held, edit.decal_crc, data.position).transform([&edit] { return edit.decal_crc; }); });
+            },
+            [&](magic_enum::enum_constant<rhino_attributes_edit_kind_decal_cull>) {
+                return decals([&done](ON_DecalObjectAttributesWrapper& held) { return require(held.CullIdenticalDecals(), values::Rhino_error::declined).transform(done); });
+            },
+            [&](magic_enum::enum_constant<rhino_attributes_edit_kind_display_mode>) { return set_display_mode(attributes, data.display_mode).transform(done); },
+            [&](magic_enum::enum_constant<rhino_attributes_edit_kind_parental_control>) {
+                const auto& [parent, parent_layer, limits, _] = data.parental_control;
+                return build_from([&](const ON_3dmObjectAttributes& above, const ON_Layer& layer) { attributes.ApplyParentalControl(above, layer, limits); },
+                    present(parent, values::Rhino_error::invalid),
+                    present(parent_layer, values::Rhino_error::invalid))
+                    .transform(done);
+            },
+            [&](magic_enum::enum_constant<rhino_attributes_edit_kind_markup>) -> std::expected<std::uint32_t, values::Rhino_error> {
+                attributes.SetMarkupId(std::bit_cast<ON_UUID>(data.markup));
+                return done();
             }
         });
-    return edited.transform([&attributes](std::uint32_t crc) {
-        attributes.UserDataChanged(ON_3dmObjectAttributes::UserDataType::Decals);
-        return crc;
-    });
 }
 
-}
-
-extern "C" rhino_status rhino_attributes_decal_edit_apply(ON_3dmObjectAttributes* attributes, const rhino_decal_edit* edit, uint32_t* crc) noexcept {
-    return values::boundary(borrowed(crc), edit_decals, borrowed(attributes), borrowed(edit));
 }
 
 extern "C" rhino_status rhino_attributes_display_modes_read(const ON_3dmObjectAttributes* _Nonnull const* _Nullable attributes, size_t count, rhino_rows overrides) noexcept {
-    return values::boundary(
-        [attributes, count](const rhino_rows& receiver) {
-            return values::bounded_count<std::uint32_t>(count)
-                .and_then([&](std::uint32_t) { return values::elements_of(attributes, count); })
-                .and_then([](std::span<const ON_3dmObjectAttributes* const> held) static {
-                    return traverse(held, [](const ON_3dmObjectAttributes* lent) static { return present(lent, values::Rhino_error::invalid); });
-                })
-                .transform([&receiver](const std::vector<std::reference_wrapper<const ON_3dmObjectAttributes>>& read) { values::deliver(receiver, display_modes_of(read)); });
-        },
-        values::receiver_of(overrides));
+    return values::boundary(overrides, [attributes, count] {
+        return values::bounded_count<std::uint32_t>(count)
+            .and_then([&](std::uint32_t) { return values::elements_of(attributes, count); })
+            .and_then([](std::span<const ON_3dmObjectAttributes* const> held) static {
+                return traverse(held, [](const ON_3dmObjectAttributes* lent) static { return present(lent, values::Rhino_error::invalid); });
+            })
+            .transform(display_modes_of);
+    });
 }
 
-extern "C" rhino_status rhino_attributes_display_mode_set(ON_3dmObjectAttributes* attributes, rhino_uuid viewport, rhino_uuid mode) noexcept {
-    return values::boundary([view = std::bit_cast<ON_UUID>(viewport), wanted = std::bit_cast<ON_UUID>(mode)](
-                                ON_3dmObjectAttributes& target) { return ON_UuidIsNil(wanted) ? erase_display_modes(target, view) : add_display_mode(target, view, wanted); },
-        borrowed(attributes));
-}
-
-extern "C" rhino_status rhino_attributes_parental_control_apply(ON_3dmObjectAttributes* attributes, const ON_3dmObjectAttributes* parent, const ON_Layer* parent_layer, uint32_t limits) noexcept {
-    return values::boundary(
-        [limits](ON_3dmObjectAttributes& target, const ON_3dmObjectAttributes& above, const ON_Layer& layer) -> std::expected<void, values::Rhino_error> {
-            target.ApplyParentalControl(above, layer, limits);
-            return {};
-        },
-        borrowed(attributes),
-        borrowed(parent),
-        borrowed(parent_layer));
-}
-
-extern "C" rhino_status rhino_attributes_markup_set(ON_3dmObjectAttributes* attributes, rhino_uuid markup) noexcept {
-    return values::boundary(
-        [markup](ON_3dmObjectAttributes& target) -> std::expected<void, values::Rhino_error> {
-            target.SetMarkupId(std::bit_cast<ON_UUID>(markup));
-            return {};
-        },
-        borrowed(attributes));
+extern "C" rhino_status rhino_attributes_edit_apply(ON_3dmObjectAttributes* attributes, const rhino_attributes_edit* edit, uint32_t* decal_crc) noexcept {
+    return values::boundary(borrowed(decal_crc), edit_attributes, borrowed(attributes), borrowed(edit));
 }
 
 // --- [LINETYPES]
@@ -581,23 +422,20 @@ auto set_linetype_taper(ON_Linetype& target, std::span<const rhino_point2d> poin
     return points.empty() ? remove() : apply();
 }
 
-auto read_linetype_shapes(const ON_Linetype& target, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
+auto shapes_of(const ON_Linetype& linetype) -> std::expected<values::Geometry_rows<double>, values::Rhino_error> {
     ON_SimpleArray<const ON_LinetypeShape*> found;
-    const auto count = static_cast<std::size_t>(std::max(0, target.GetLinetypeShapes(found)));
-    std::vector<rhino_linetype_shape> rows;
-    std::vector<std::unique_ptr<ON_Geometry>> copies;
-    rows.reserve(count);
-    copies.reserve(count);
-    return each(found, [&](const auto& slot) {
-        return present(slot, values::Rhino_error::failed).and_then([&](const ON_LinetypeShape& shape) {
+    linetype.GetLinetypeShapes(found);
+    return fold(found, values::Geometry_rows<double>{}, [](values::Geometry_rows<double> held, const ON_LinetypeShape* slot) static {
+        return present(slot, values::Rhino_error::failed).and_then([&held](const ON_LinetypeShape& shape) {
             return present(shape.Geometry(), values::Rhino_error::failed)
                 .and_then([](const ON_Geometry& geometry) static { return values::adopt(std::unique_ptr<ON_Geometry>{geometry.Duplicate()}, values::Rhino_error::out_of_memory); })
                 .transform([&](std::unique_ptr<ON_Geometry> copy) {
-                    rows.push_back({.local_offset = shape.LocalOffset()});
-                    copies.push_back(std::move(copy));
+                    held.rows.push_back(shape.LocalOffset());
+                    held.geometry.push_back(std::move(copy));
+                    return std::move(held);
                 });
         });
-    }).and_then([&] { return values::deliver(receiver, rows, std::span{copies}); });
+    });
 }
 
 }
@@ -606,7 +444,148 @@ extern "C" rhino_status rhino_linetype_taper_set(ON_Linetype* linetype, const rh
     return values::boundary([points, count](ON_Linetype& target) { return values::elements_of(points, count).and_then(std::bind_front(set_linetype_taper, std::ref(target))); }, borrowed(linetype));
 }
 
-extern "C" rhino_status rhino_linetype_shapes_read(const ON_Linetype* linetype, rhino_rows shapes) noexcept {
-    return values::boundary(read_linetype_shapes, borrowed(linetype), values::receiver_of(shapes));
+extern "C" rhino_status rhino_linetype_shapes_read(const ON_Linetype* linetype, rhino_rows offsets) noexcept { return values::boundary(offsets, shapes_of, borrowed(linetype)); }
+
+// --- [BLOCKS]
+
+namespace {
+
+template <auto Count, typename Table, typename Row = std::remove_cvref_t<decltype(std::declval<const Table&>()[0])>>
+auto live_row(const Table& table [[clang::lifetimebound]], int index) -> std::optional<const Row&> {
+    const auto found = borrowed(index >= 0 && index < std::invoke(Count, table) ? &table[index] : nullptr);
+    return found && found->Index() == index && !found->IsDeleted() ? found : std::nullopt;
 }
+
+auto builtin_linetype(int index) -> std::optional<const ON_Linetype&> {
+    static constexpr std::array builtins{
+        &ON_Linetype::Continuous,
+        &ON_Linetype::ByLayer,
+        &ON_Linetype::ByParent,
+        &ON_Linetype::Hidden,
+        &ON_Linetype::Dashed,
+        &ON_Linetype::DashDot,
+        &ON_Linetype::Center,
+        &ON_Linetype::Border,
+        &ON_Linetype::Dots
+    };
+    const auto found = std::ranges::find_if(builtins, [index](const ON_Linetype* item) { return item->Index() == index; });
+    return found == builtins.end() ? std::nullopt : std::optional<const ON_Linetype&>{**found};
+}
+
+auto settings_of(const CRhinoDoc& doc, const ON_Layer& layer, values::Text_rows& texts) -> std::expected<rhino_layer_settings, values::Rhino_error> {
+    const bool has_plot = layer.m_plot_color != ON_Color::UnsetColor;
+    const auto material = live_row<&CRhinoMaterialTable::MaterialCount>(doc.m_material_table, layer.RenderMaterialIndex());
+    const int index = layer.LinetypeIndex();
+    const std::optional<const ON_Linetype&> linetype = index < 0 ? builtin_linetype(index) : live_row<&CRhinoLinetypeTable::LinetypeCount>(doc.m_linetype_table, index);
+    const auto section = borrowed(layer.CustomSectionStyle()).or_else([&] -> std::optional<const ON_SectionStyle&> {
+        return borrowed(layer.SectionStyleIndex() < 0 ? nullptr : doc.SectionStyleTable().SectionStyleFromIndex(layer.SectionStyleIndex(), false));
+    });
+    return build_from(
+        [&](rhino_text line_name, rhino_text section_name) {
+            return rhino_layer_settings{
+                .color = {.argb = values::argb_of(layer.Color())},
+                .plot_color = has_plot ? rhino_color{.argb = values::argb_of(layer.m_plot_color)} : rhino_color{},
+                .plot_weight_mm = layer.PlotWeight(),
+                .render_material_id = std::bit_cast<rhino_uuid>(material ? material->RdkMaterialInstanceId() : ON_nil_uuid),
+                .linetype_name = line_name,
+                .section_style_name = section_name,
+                .linetype_index = index,
+                .visible = layer.IsVisible(),
+                .locked = layer.IsLocked(),
+                .model_visible = layer.ModelIsVisible(),
+                .persistent_visibility = layer.PersistentVisibility(),
+                .new_detail_on = layer.PerViewportIsVisibleInNewDetails(),
+                .has_plot_color = has_plot,
+                .reserved = {}
+            };
+        },
+        texts.try_view(linetype, [](const ON_Linetype& held) static { return held.Name(); }),
+        texts.try_view(section, [](const ON_SectionStyle& held) static { return held.Name(); }));
+}
+
+auto definition_index(const CRhinoInstanceDefinitionTable& table, rhino_uuid id) -> std::expected<int, values::Rhino_error> {
+    const int found = table.FindInstanceDefinition(std::bit_cast<ON_UUID>(id));
+    return found >= 0 ? std::expected<int, values::Rhino_error>{found} : std::unexpected{values::Rhino_error::missing};
+}
+
+auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino_uuid id, values::Text_rows& texts, std::int32_t& refused)
+    -> std::expected<std::vector<rhino_linked_layer>, values::Rhino_error> {
+    const auto& table = doc.m_instance_definition_table;
+    return definition_index(table, id).and_then([&table](int index) { return present(table[index], values::Rhino_error::missing); }).and_then([&](const CRhinoInstanceDefinition& definition) {
+        const auto read = [&](const ON_ReferencedComponentSettings& settings) {
+            const auto& layers = doc.m_layer_table;
+            const auto current_layer = [&layers](int index) {
+                const auto& layer = layers[index];
+                return borrowed(layer.Index() == index && !layer.IsDeleted() ? &layer : nullptr);
+            };
+            auto paired = std::views::indices(layers.LayerCount()) | std::views::transform(current_layer) | std::views::join | std::views::transform([&settings](const ON_Layer& current) {
+                return borrowed(settings.FindReferenceFileLayer(current.Id())).transform([&current](const ON_Layer& original) {
+                    return std::pair<const ON_Layer&, const ON_Layer&>{original, current};
+                });
+            }) | std::views::join;
+            return traverse(paired, [&](const auto& pair) {
+                const auto& [original, current] = pair;
+                return build_from(
+                    [&current](const rhino_layer_settings& stored, const rhino_layer_settings& installed) {
+                        return rhino_linked_layer{.id = std::bit_cast<rhino_uuid>(current.Id()), .reference_file = stored, .current = installed};
+                    },
+                    settings_of(doc, original, texts),
+                    settings_of(doc, current, texts));
+            });
+        };
+        const auto nested = [](const ON_ReferencedComponentSettings& parent, const rhino_uuid& child) static {
+            return present(parent.NestedLinkedIdefSettings(std::bit_cast<ON_UUID>(child)), values::Rhino_error::missing);
+        };
+        const auto root = borrowed(definition.LinkedIdefReferenceComponentSettings());
+        return !root && path.empty() ? std::expected<std::vector<rhino_linked_layer>, values::Rhino_error>{std::in_place}
+                                     : present(root, values::Rhino_error::missing)
+                                           .and_then([&](const ON_ReferencedComponentSettings& held) { return fold(path, std::cref(held), nested, values::naming(refused)); })
+                                           .and_then(read);
+    });
+}
+
+auto edit_definition(std::uint32_t document, rhino_uuid definition, const rhino_text& name, auto edit) {
+    return document_at(document).and_then([&](CRhinoDoc& doc) {
+        auto& table = doc.m_instance_definition_table;
+        return build_from(std::bind_front(edit, std::ref(table)), definition_index(table, definition), values::optional_text(name));
+    });
+}
+
+}
+
+extern "C" rhino_status rhino_block_linked_layers_read(uint32_t document, rhino_uuid definition, const rhino_uuid* _Nullable nested, size_t count, rhino_rows layers, int32_t* refused) noexcept {
+    return values::boundary(
+        layers,
+        [=](values::Text_rows& texts, std::int32_t& named) {
+            return build_from(std::bind_back(linked_layers, definition, std::ref(texts), std::ref(named)), document_at(document), values::elements_of(nested, count));
+        },
+        values::cleared(refused, -1));
+}
+
+extern "C" rhino_status rhino_block_promote(uint32_t document, rhino_uuid definition, rhino_text name) noexcept {
+    return values::boundary([=] {
+        return edit_definition(document, definition, name, [](CRhinoInstanceDefinitionTable& table, int index, const std::optional<ON_wString>& kept) static {
+            return require(table.PromoteTenuousInstanceDefinition(index, kept ? kept->Array() : nullptr), values::Rhino_error::declined);
+        });
+    });
+}
+
+extern "C" rhino_status rhino_block_linked_copy(uint32_t document, rhino_uuid definition, rhino_text name, bool update, rhino_uuid* copy) noexcept {
+    return values::boundary(borrowed(copy), [=] {
+        return edit_definition(document, definition, name, [document, update](CRhinoInstanceDefinitionTable& table, int index, const std::optional<ON_wString>& stated) {
+            const int created = table.CopyLinkedReferenceStyleBlockDefinition(index, stated ? stated->Array() : nullptr, update);
+            return require(created >= 0, values::Rhino_error::declined).and_then([&] { return document_at(document); }).and_then([created](const CRhinoDoc& live) {
+                const auto* const made = live.IsClosing() ? nullptr : live.m_instance_definition_table[created];
+                return present(made != nullptr && made->Index() == created && !made->IsDeleted() ? made : nullptr, values::Rhino_error::missing)
+                    .transform([](const CRhinoInstanceDefinition& block) static { return std::bit_cast<rhino_uuid>(block.Id()); });
+            });
+        });
+    });
+}
+
+extern "C" rhino_status rhino_block_cyclic_purge(uint32_t document, int32_t* purged) noexcept {
+    return values::boundary(
+        borrowed(purged), [document] { return document_at(document).and_then([](CRhinoDoc& found) static { return values::bounded_count<std::int32_t>(found.PurgeCyclicInstanceReferences()); }); });
+}
+
 }

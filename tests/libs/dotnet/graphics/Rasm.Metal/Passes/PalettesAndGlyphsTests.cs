@@ -28,18 +28,19 @@ public sealed class PalettesAndGlyphsTests {
         Expect.Close(expected, [.. actual.View.Span], 0.01f);
     }
 
-    [Fact]
-    public async Task PaletteReductionUsesNoMoreSwatchesThanItsBudget() {
-        const int Swatches = 130;
+    [Theory]
+    [InlineData(2)]
+    [InlineData(130)]
+    public async Task PaletteReductionUsesNoMoreSwatchesThanItsBudget(int swatches) {
         PixelExtent extent = PixelExtent.Validated(64, 16).ThrowIfFail();
         Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, sample =>
             new(sample.X / (float)extent.Width, sample.Y / (float)extent.Height, (sample.X + sample.Y) / (float)(extent.Width + extent.Height), 1f)), extent).Opaque;
-        Picture reduced = new Picture.Quantized(source, new QuantizationScheme.Palettized(Swatches, Dither.Off, 1f));
+        Picture reduced = new Picture.Quantized(source, new QuantizationScheme.Palettized(swatches, Dither.Off, 1f));
 
         PixelFrame actual = await TestHost.Renderer.Rendered(reduced, extent).RunAsync(TestContext.Current.CancellationToken);
 
         Vector4[] pixels = [.. actual.View.Span];
-        Assert.InRange(pixels.Distinct().Count(), 2, Swatches);
+        Assert.InRange(pixels.Distinct().Count(), 2, swatches);
     }
 
     [Fact]

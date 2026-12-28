@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 
+#include "data/outcomes/lookup.hpp"
+
 namespace graphics::emulation {
 
 namespace {
@@ -64,14 +66,8 @@ constexpr auto formats = std::to_array<Format>(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto layout_of(std::uint32_t format) -> std::optional<Texel_layout> {
-    const auto* const found = std::ranges::find(formats, format, &Format::number);
-    return found != formats.end() ? std::optional{found->layout} : std::nullopt;
-}
+auto layout_of(std::uint32_t format) -> std::optional<Texel_layout> { return data::outcomes::find(formats, format, &Format::number).transform(&Format::layout); }
 
-auto format_of(const Texel_layout& layout) -> std::uint32_t {
-    const auto* const found = std::ranges::find(formats, layout, &Format::layout);
-    return found != formats.end() ? found->number : 0U;
-}
+auto format_of(const Texel_layout& layout) -> std::uint32_t { return data::outcomes::find(formats, layout, &Format::layout).transform(&Format::number).value_or(0U); }
 
 }

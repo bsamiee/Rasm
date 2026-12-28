@@ -1,5 +1,8 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.Testing;
@@ -10,78 +13,55 @@ namespace Rasm.Materials.Tests.Designs;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MaterialDesignTests(Fixtures fixtures) : IDisposable {
+    private static readonly material_texture s_authored = new() { color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), roughness = 0.25f, ior = 1.75f, film_ior = 1.375f };
+
     private readonly MaterialLibrary _library = MaterialLibrary.Open().Run();
 
     public void Dispose() => _library.Dispose();
 
-    // --- [EDITS]
-
     [Fact]
-    public async Task AWallOfMixedLotsWithAPaintedRepairAndOneWetnessComesBackFromItsFileUnchanged() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        string file = Path.Join(folder.FullName, "wall.json");
-        MaterialDesign wall = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_clinker, _library).ThrowIfFail();
-        MaterialControl<material_fired_clay> clay = wall.Control<material_fired_clay>("wall");
-        MaterialRows lots = clay.Rows(static (ref material_fired_clay stage) => ref stage.units.lots);
-        MaterialDesign design = wall.Edit(
-            lots.Set(("red", new material_lot { share = 6f }), ("pale", new material_lot { share = 3f }), ("burnt", new material_lot { share = 1f })),
-            clay.Rows(static (ref material_fired_clay stage) => ref stage.kiln.lots).Set(
-                ("red", new material_fired_lot { temperature = -20f }), ("pale", new material_fired_lot { temperature = -90f }), ("burnt", new material_fired_lot { temperature = 80f })),
-            MaterialEdit.Field("repair", new field_stroke()),
-            MaterialEdit.Add("render", MaterialPresets.material_plaster_limewash, StageList.Weathered, on: "wall"),
-            MaterialEdit.Add("patched", MaterialPresets.material_layer_fill, StageList.Weathered, on: "wall", with: "render"),
-            wall.Control("patched", static (ref material_layer stage) => ref stage.share).Follow("repair"),
-            wall.Control("patched", static (ref material_layer stage) => ref stage.thickness).Follow("repair", (0d, 0f), (1d, 0.004f)),
-            MaterialEdit.Add("leaks", MaterialPresets.material_leaks_rust, StageList.Weathered),
-            MaterialEdit.Add("growth", MaterialPresets.material_growth_algae, StageList.Weathered),
-            MaterialEdit.Field("wetness", new field_value { value = new(0.4f), most = 1f }),
-            wall.Control("leaks", static (ref material_leaks stage) => ref stage.film).Follow("wetness", (0d, 0f), (1d, 0.0004f)),
-            wall.Control("growth", static (ref material_growth stage) => ref stage.cover.soaking).Follow("wetness", (0d, 0f), (0.3d, 0.1f), (1d, 0.8f))).ThrowIfFail();
+    public void ControlsOutsideTheirLimitsAreRefusedByName() {
+        Fault<MaterialReason> refused = Expect.FailedReason(MaterialDesign.Of("sheet", s_authored with { ior = 9f }, _library), MaterialReason.Outside);
 
-        _ = await design.Save(file).RunAsync(token);
-        MaterialDesign opened = await MaterialDesign.Open(file, _library).RunAsync(token);
-
-        Assert.Empty(opened.At(folder.FullName).Differences(design.At(folder.FullName)).ThrowIfFail().Rows);
-        Assert.Equal([0.6, 0.3, 0.1], lots.Weights(opened).Map(static shares => shares.Rows.Map(static row => row.Part)).IfNone([]), static (expected, actual) => double.Abs(expected - actual) < 1e-6);
-        Assert.Equal(2, opened.Followers("wetness").Count);
+        Assert.Equal("formed[0].ior", Assert.IsType<MaterialRefusal>(refused.Subject).Place);
     }
 
     [Fact]
-    public void ARefusedEditNamesItsControlItsReasonAndItsLimitsAndLeavesTheOthersOut() {
-        MaterialDesign design = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_clinker, _library).ThrowIfFail();
-        MaterialControl<float> heat = design.Control("wall", static (ref material_fired_clay stage) => ref stage.kiln.temperature);
-        MaterialControl<float> heart = design.Control("wall", static (ref material_fired_clay stage) => ref stage.kiln.heart);
+    public void AControlOfOneLaneStatesItsPlaceItsScalarAndItsEnds() {
+        MaterialDesign sheet = MaterialDesign.Of("sheet", s_authored, _library).ThrowIfFail();
+        MaterialControl<float> film = sheet.Control("sheet", static (ref material_texture stage) => ref stage.film);
 
-        Fault<MaterialReason> refused = Expect.FailedReason(design.Edit(heart.Set(0.5f), heat.Set(9000f)), MaterialReason.Outside);
-
-        Assert.Equal(new MaterialRefusal("formed[0].kiln.temperature") { Limits = (800d, 2000d) }, refused.Subject);
-    }
-
-    [Fact]
-    public void AControlTakenToAFieldAndBackKeepsItsNumberAndTheFieldsPoints() {
-        MaterialDesign design = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_clinker, _library).ThrowIfFail();
-        MaterialControl<float> heart = design.Control("wall", static (ref material_fired_clay stage) => ref stage.kiln.heart);
-
-        Driven<float> following = heart.In(design.Edit(heart.Set(0.25f), MaterialEdit.Field("fuel", new field_value { most = 1f }), heart.Follow("fuel", (0d, 0f), (1d, 0.75f))).ThrowIfFail()).IfNone(0f);
-        Driven<float> held = heart.In(design.Edit(MaterialEdit.Field("fuel", new field_value { most = 1f }), heart.Set(following), heart.Hold()).ThrowIfFail()).IfNone(0f);
-
-        Assert.Equal((0.25f, true, false), (following.Value, following.Follows, held.Follows));
-        Assert.Equal(0.25f, held.Value);
-        Assert.Equal<(double, float)>([(0d, 0f), (1d, 0.75f)], held.Followed.Bind(static field => field.Response.Knots).Map(static knot => (knot.At, knot.Value)));
-    }
-
-    [Fact]
-    public void AFieldDrivesTheOneMemberItWasGivenAndNoneBesideIt() {
-        MaterialDesign skin = MaterialDesign.Of("skin", new material_texture { film = 0.42f, film_ior = 1.33f }, _library).ThrowIfFail();
-
-        MaterialStep driven = skin.Edit(
-            MaterialEdit.Field("drying", new field_value { most = 1f }),
-            skin.Control("skin", static (ref material_texture stage) => ref stage.film).Follow("drying", (0d, 0.25f), (1d, 0.75f))).ThrowIfFail().Step("skin").IfNone(static () => throw new InvalidOperationException());
+        MaterialDesign design = sheet.Edit(MaterialEdit.Field("drying", new field_value { most = 1f }), film.Follow("drying", (0d, 0.25f), (1d, 0.75f))).ThrowIfFail();
+        MaterialStep driven = design.Step("sheet").IfNone(static () => throw new InvalidOperationException());
+        Driven<float> control = film.In(design).IfNone(0f);
 
         Assert.Equal(["film"], driven.Following("drying"));
-        Assert.Equal(Some<Seq<double>>([1.33f]), driven.Lanes("film_ior"));
         Assert.Equal(Some(((int)Marshal.OffsetOf<material_texture>(nameof(material_texture.film)), 1, parameter_scalar.float32)),
             MaterialListing.Current.Place(driven.Stage, "film").Map(static place => (place.Offset, place.Parameter.Lanes, ((MaterialParameter.Valued)place.Parameter).Scalar)));
+        Assert.Equal<(double, float)>([(0d, 0.25f), (1d, 0.75f)], control.Followed.Bind(static field => field.Response.Knots).Map(static knot => (knot.At, knot.Value)));
+    }
+
+    [Fact]
+    public void ASurfaceUsedTwiceIsFormedOnceAndBeforeWhatReadsIt() {
+        MaterialDesign design = MaterialDesign.Of(
+            MaterialEdit.Add("stone", s_authored) + MaterialEdit.Add("joined", default(material_mixture)) + MaterialEdit.Add("wet", s_authored, StageList.With("joined"), on: "stone"),
+            _library).ThrowIfFail();
+
+        Assert.Equal(["stone", "wet", "joined"], design.Steps.Choose(static step => step.Name));
+    }
+
+    [Fact]
+    public async Task ADesignKeepsItsNumberWhereverItsPicturesLieAndANamedStateHasItsOwn() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        MaterialDesign held = MaterialDesign.Of("sheet", s_authored, _library).Bind(static sheet => sheet.Edit(
+            MaterialEdit.Field("halves", new field_picture { sampling = field_sampling.nearest }),
+            MaterialEdit.Set($"halves.{nameof(field_picture.picture)}", PixelFrame.Row([new Vector4(0.25f), new Vector4(0.75f)], new PixelContent.Values()).ThrowIfFail()),
+            MaterialEdit.Set("sheet.roughness", 0.75d).In("worn"))).ThrowIfFail();
+
+        MaterialDesign saved = await held.Save(await fixtures.PathAsync("sheet.json")).RunAsync(token);
+        UInt128 number = await held.Identity.RunAsync(token);
+
+        Assert.Equal(number, await saved.Identity.RunAsync(token));
+        Assert.NotEqual(number, await held.In("worn").ThrowIfFail().Identity.RunAsync(token));
     }
 }

@@ -17,6 +17,7 @@
 #include <variant>
 #include <vector>
 
+#include "captures.h"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/requirements.hpp"
@@ -95,15 +96,23 @@ struct Offscreen_shot {
     std::span<const ON_PlaneEquation> sections{};
     std::optional<const ON_3dmView&> focus{};
     std::optional<const rhino_frame_mask&> mask{};
+    CDisplayPipelineAttributes::ContextsForDrawToDC context{CDisplayPipelineAttributes::ContextsForDrawToDC::kViewCapture};
     bool conduits{};
     std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> before_frame{};
     std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> in_frame{};
-    std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> after_frame{};
 };
 
 class Offscreen {
 public:
     auto draw(CRhinoDoc& document, const CRhinoViewport& source, const Offscreen_shot& shot) [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error>;
+
+    auto renderer() const -> std::shared_ptr<RhRdk::Realtime::DisplayMode> { return pipeline_ ? pipeline_->RealtimeDisplayMode() : nullptr; }
+
+    auto follows(const CRhinoViewport& source) const -> bool {
+        return data::outcomes::borrowed(source.DisplayPipeline())
+            .transform([this](const CRhinoDisplayPipeline& shown) { return pipeline_ && pipeline_->ClonedFrom() == shown.RuntimeSerialNumber(); })
+            .value_or(false);
+    }
 
 private:
     CRhinoViewport target_{};
@@ -183,24 +192,28 @@ private:
 
 // --- [STATE]
 
+class View_render;
+
 struct Settings;
 
 auto restore_settings(const std::shared_ptr<Settings>& held) noexcept -> std::expected<void, values::Rhino_error>;
 
 struct Displays {
-    static constexpr std::uint32_t pool_count{3U};
+    static constexpr std::uint32_t pool_count{4U};
 
     const std::stop_token closing;
     values::Slot_map<std::shared_ptr<Drawing>> drawings;
     values::Slot_map<std::shared_ptr<values::Live_registration>> registrations;
     values::Slot_map<std::shared_ptr<Settings>> settings;
+    values::Slot_map<std::shared_ptr<View_render>> renders;
 
     explicit Displays(std::uint32_t first_pool, std::stop_token session = {})
-        : closing{std::move(session)}, drawings{first_pool}, registrations{first_pool + 1U}, settings{first_pool + 2U} {}
+        : closing{std::move(session)}, drawings{first_pool}, registrations{first_pool + 1U}, settings{first_pool + 2U}, renders{first_pool + 3U} {}
 
     auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
         return handle.pool == drawings.serial()        ? drawings.remove(handle)
                : handle.pool == registrations.serial() ? registrations.take(handle).transform(values::Live_registration::retire)
+               : handle.pool == renders.serial()       ? renders.remove(handle)
                                                        : settings.take(handle).and_then(restore_settings);
     }
 };
@@ -279,6 +292,12 @@ auto deliver_image(const CRhinoDib& image, const rhino_rows& receiver, std::opti
 
 auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplayPipelineAttributes& attributes, ON_2iSize size, const rhino_frame_mask& request)
     -> std::expected<void, values::Rhino_error>;
+
+// --- [CAPTURES]
+
+auto start_render(Displays& displays, const rhino_view_capture& request) -> std::expected<rhino_handle, values::Rhino_error>;
+
+auto read_render(const Displays& displays, const rhino_rows& receiver, rhino_handle render, rhino_view_layer layer) -> std::expected<void, values::Rhino_error>;
 
 // --- [DRAWINGS]
 

@@ -218,12 +218,15 @@ extension TransientPool {
             zip(places, isEnding).forEach { place, isEnding in (isEnding ? place?.allocation : nil).map { giveBack($0) } }
             return clears + [pass]
         }
-        let supplied = zip(resources, places).filter { $0.0.source == .caller }.map { ($0.role, $1) }
-        let following = zip(zip(resources, places), isLent).filter { next, isLent in next.0.source == .next && !isLent }.map(\.0)
-        let copies = following.filter { next, _ in !supplied.contains { $0.0 == next.role } }.compactMap { next, place in
-            place.flatMap { source in plan.writing[next.role].flatMap { target in Pass.copy(from: source, to: target, bytes: next.content.bytes) } }
+        let settled = zip(resources, zip(places, isLent)).compactMap { resource, place -> (resource: PlanResource, place: Pass.Plan.Resource)? in
+            place.1 ? nil : place.0.map { held in (resource, held) }
         }
-        let made = (supplied + following.map { ($0.role, $1) }).compactMap { role, place in place.map { (role, $0) } }
+        let supplied = Set(resources.filter { resource in resource.source == .caller }.map(\.role))
+        let following = settled.filter { entry in entry.resource.source == .next }
+        let copies = following.compactMap { next, place -> Pass? in
+            supplied.contains(next.role) ? nil : plan.writing[next.role].flatMap { target in Pass.copy(from: place, to: target, bytes: next.content.bytes) }
+        }
+        let made = (settled.filter { entry in entry.resource.source == .caller } + following).map { resource, place -> (UInt32, Pass.Plan.Resource) in (resource.role, place) }
         return (preparing + passes.flatMap(\.self) + copies, Dictionary(made) { first, _ in first }, kept)
     }
 
@@ -251,21 +254,23 @@ extension TransientPool {
         }
     }
 
-    private mutating func prepare(
-        _ resource: PlanResource, of plan: Pass.Plan, changing changes: inout PlanChanges, history: FrameHistory
-    ) throws(RenderingError) -> (Pass.Plan.Resource, [Pass]) {
+    private mutating func prepare(_ resource: PlanResource, of plan: Pass.Plan, changing changes: inout PlanChanges, history: FrameHistory) throws(RenderingError) -> (Pass.Plan.Resource, [Pass]) {
         switch unsafe resource.made {
         case nil: throw .unmet(.requiredInput)
         case let making?:
             let read = unsafe statedResources(of: making.pointee).filter { $0.source == .caller && $0.role != resource.role }
-            let versions = read.map { plan.reading[$0.role]?.version }
-            let key = versions.contains(nil) ? nil : PreparedResources.Key(identity: resource.identity, versions: versions.compactMap(\.self))
-            switch key.flatMap({ changes.prepared[$0] ?? history.prepared[$0] }) {
+            let versions = read.compactMap { input -> UInt64? in plan.reading[input.role]?.version }
+            let key = versions.count == read.count ? PreparedResources.Key(identity: resource.identity, versions: versions) : nil
+            switch key.flatMap({ key in changes.prepared[key] ?? history.prepared[key] }) {
             case let held?: return (held, [])
             case nil:
-                let made = key == nil ? try lend(resource.content, .kept, storage: .private) : try resource.content.made(on: device)
+                let made =
+                    switch key {
+                    case nil: try lend(resource.content, .kept, storage: .private)
+                    case _?: try resource.content.made(on: device)
+                    }
                 let passes = try unsafe lower(making.pointee, of: plan, filling: [resource.role: made], following: [:], changing: &changes, history: history).passes
-                key.map { changes.prepared[$0] = made }
+                key.map { key in changes.prepared[key] = made }
                 return (made, passes)
             }
         }
@@ -314,9 +319,7 @@ extension TransientPool {
         let compare = unsafe MTLCompareFunction(rawValue: UInt(draw.comparison.rawValue)) ?? .always
         let depth = unsafe listed(draw.depth, 1).first
         let state = RenderState(depthStencil: try depth.map { depth throws(RenderingError) in try device.depthStencilState(compare, writes: depth.access != .read) })
-        let targets = unsafe listed(draw.targets, draw.target_count).map { target in
-            RenderRequest.Attachment(blend: PipelineBlendMode(target.blend), writeMask: target.access == .read ? [] : .all)
-        }
+        let targets = unsafe listed(draw.targets, draw.target_count).map { target in RenderRequest.Attachment(blend: PipelineBlendMode(target.blend), writeMask: target.access == .read ? [] : .all) }
         let (geometry, object) = unsafe (String(cString: draw.vertex), draw.object.map { name in unsafe String(cString: name) })
         let (inputs, outputs) = (try unsafe arguments(of: step, at: .vertex, in: places), try unsafe arguments(of: step, at: .main, in: places))
         let (size, origin, threads, counted) = unsafe (MTLSize(step.grid), step.origin, groupSize(of: step), counts(of: step, in: places))
@@ -368,9 +371,7 @@ extension TransientPool {
 
 // --- [DECODING] ------------------------------------------------------------------------
 
-@unsafe private func listed<Item>(_ first: UnsafePointer<Item>?, _ count: Int) -> [Item] {
-    unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : count))
-}
+@unsafe private func listed<Item>(_ first: UnsafePointer<Item>?, _ count: Int) -> [Item] { unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : count)) }
 
 @unsafe private func texts(_ first: UnsafePointer<UnsafePointer<CChar>>?, _ count: Int) -> [String] { unsafe listed(first, count).map { name in unsafe String(cString: name) } }
 
@@ -378,8 +379,8 @@ private func statedResources(of plan: scheduling_plan) -> [PlanResource] { unsaf
 
 private func constants(of step: scheduling_pass) -> [Int: FunctionConstantValue] {
     let stated = unsafe listed(step.constants, step.constant_count)
-    return Dictionary(stated.map { constant in (Int(constant.index), FunctionConstantValue(type: MTLDataType(rawValue: UInt(constant.type.rawValue)) ?? MTLDataType.none, bits: constant.value)) }) { _, last in
-        last
+    return Dictionary(stated.map { constant in (Int(constant.index), FunctionConstantValue(type: MTLDataType(rawValue: UInt(constant.type.rawValue)) ?? MTLDataType.none, bits: constant.value)) }) {
+        _, last in last
     }
 }
 
@@ -472,9 +473,7 @@ extension scheduling_primitive {
 }
 
 extension FunctionLinkage {
-    fileprivate init(_ stated: scheduling_pass) {
-        unsafe self.init(texts(stated.linked, stated.linked_count), chain: stated.chain.map { chain in unsafe Chain(chain.pointee) })
-    }
+    fileprivate init(_ stated: scheduling_pass) { unsafe self.init(texts(stated.linked, stated.linked_count), chain: stated.chain.map { chain in unsafe Chain(chain.pointee) }) }
 }
 
 extension FunctionLinkage.Chain {

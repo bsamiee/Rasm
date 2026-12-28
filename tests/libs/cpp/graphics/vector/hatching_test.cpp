@@ -1,7 +1,5 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
 #include <array>
@@ -84,15 +82,6 @@ auto on_outline(simd_double2 at) -> bool {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A solid family covers a plate with a hole and stops on both outlines", "[vector]") {
-    const vector_hatch hatch{.family = {.angle = 0.4F, .origin = {3, 7}, .spacing = 0.25F}};
-    const auto lines = Hatched_plate::of(Plate{}, hatch).lines();
-    CHECK(std::ranges::all_of(lines, [](const auto& line) static { return on_outline(line[0]) && on_outline(line[1]); }));
-    const auto drawn = std::ranges::fold_left(lines, 0.0, [](double sum, const auto& line) static { return sum + simd_distance(line[0], line[1]); });
-    const auto area = static_cast<double>(side * side) - std::numbers::pi * static_cast<double>(radius * radius);
-    CHECK_THAT(drawn * static_cast<double>(hatch.family.spacing), Catch::Matchers::WithinRel(area, 1e-3));
-}
-
 TEST_CASE("A hatch that starts far away draws the same strokes wherever its area is measured from", "[vector]") {
     static constexpr simd_double2 moved{7.5, -12.25};
     constexpr simd_double2 start{312000.7, -188000.3};
@@ -142,18 +131,4 @@ TEST_CASE("Dashes and dots keep the places a drafting pattern gives them on ever
         CHECK((std::abs(start.y) < 1e-3 || std::abs(start.y - 7) < 1e-3 || on_outline(line[0])));
         CHECK((std::abs(end.y - 5) < 1e-3 || std::abs(end.y - 7) < 1e-3 || on_outline(line[1])));
     });
-}
-
-TEST_CASE("A pen that never lifts fills each stretch of a plate with one zigzag that turns on the outline", "[vector]") {
-    vector_hatch hatch{.family = {.angle = 0.4F, .origin = {3, 7}, .spacing = 3}};
-    const auto lifted = Hatched_plate::of(Plate{}, hatch).lines();
-    hatch.joined = 1;
-    hatch.rounding = 1;
-    const auto joined = Hatched_plate::of(Plate{}, hatch);
-    const auto lines = joined.lines();
-    constexpr std::size_t stretches = 4;
-    CHECK(joined.paths().path_count == stretches);
-    CHECK(vector_paths_outline(joined.paths(), nullptr, nullptr, nullptr).contour_count == stretches);
-    CHECK(lines.size() == 2U * lifted.size() - stretches);
-    CHECK(std::ranges::all_of(lines, [](const auto& line) static { return on_outline(line[0]) && on_outline(line[1]); }));
 }

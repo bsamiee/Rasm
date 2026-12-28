@@ -51,7 +51,7 @@
         "clay": {
             "base": "fine_mortar",
             "source": "Clay in a fine bead. No source opened gives a bare clay bead, so its size is an estimate. Color studies/evidence/masonry/cement.md, Munsell 5YR 4/4",
-            "beads": { "height": 0.006, "slump": 0.0005, "tone": 0.03, "seam": 0.0015, "seed": 7 },
+            "beads": { "height": 0.006, "slump": 0.0005, "seam": 0.0015, "seed": 7 },
             "bulge": 0.0025,
             "fullness": 2.0,
             "sag": 0.25,

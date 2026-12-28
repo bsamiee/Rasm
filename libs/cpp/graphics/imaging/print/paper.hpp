@@ -56,6 +56,7 @@ struct Print_job {
     Print_process process;
     std::vector<Print_plate> plates;
     Whole_sheet sheet;
+    Sheet_light light;
 
     auto plated() const -> scheduling::Record;
     auto seen(const Sheet_view& view) const -> scheduling::Record;
@@ -84,7 +85,6 @@ struct Printed_films {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto counted(Whole_sheet sheet) -> Whole_sheet;
 auto handled(const Print_job& job) -> std::expected<void, scheduling_refusal>;
 auto rip_paths(scheduling::Plan& plan, const Print_job& job) -> scheduling::Resource;
 auto formed(scheduling::Plan& plan, const Print_job& job, const Sheet_view& view, scheduling::Resource paths, bool finished) -> Sheet_planes;

@@ -56,6 +56,9 @@ def enumerations: declared("EnumDecl") | INDEX(.name) | map_values(.name as $typ
     }]))
 });
 
+def kinds($book): [.inner[] | select(.kind == "EnumDecl" and .name == null) | .inner[]? | select(.kind == "EnumConstantDecl") | {value: (first(.inner[]? | select(.kind == "ConstantExpr") | .value | tonumber) // null), notes: annotations}] as $added
+    | $book.enumerations | .field_kind.cases += $added | map_values([.cases[]? | select(.notes.record != null) | {key: .notes.record[0], value}] | from_entries | select(. != {}));
+
 def functions($prefixes): INDEX(declared("FunctionDecl")[] | select(.storageClass != "static" and (.name as $name | any($prefixes[]; . as $prefix | $name | startswith($prefix)))); .name)
     | map_values({result: held, parameters: [.inner[]? | select(.kind == "ParmVarDecl") | {name} + held]});
 
@@ -81,7 +84,7 @@ def accepted($own; faults): ([faults] | unique | map(.severity = if .path == nul
 def scalars($records; $enumerations):
     ($enumerations.parameter_scalar.cases | map({key: .notes.scalar[0], value: {scalar: .name, lane: .notes.scalar[0], lanes: 1}}) | from_entries) as $types
     | $types + (declared("TypedefDecl") | map(.name as $name | (.type | .desugaredQualType // .qualType) | capture("^(?<lane>.*) __attribute__\\(\\((?:__)?ext_vector_type(?:__)?\\((?<lanes>\\d+)\\)\\)\\)$")
-            | $types[{"unsigned int": "uint32_t", int: "int32_t", "unsigned short": "uint16_t", "unsigned char": "uint8_t"}[.lane] // .lane] as $lane | select($lane != null) | {key: $name, value: ($lane + {lanes: (.lanes | tonumber)})}) | from_entries)
+            | .lanes as $count | $types[{"unsigned int": "uint32_t", int: "int32_t", "unsigned short": "uint16_t", "unsigned char": "uint8_t"}[.lane] // .lane] // {lane} | {key: $name, value: (. + {lanes: ($count | tonumber)})}) | from_entries)
         + ($records | with_entries(select(.key | test("^(packed|simd)_")) | .value.fields[0].type as $lane
         | select($lane != null and $types[$lane] != null and all(.value.fields[]; .type == $lane and .pointer == 0 and .count == null))
         | .value |= ($types[$lane] + {lanes: (.fields | length)})));
@@ -108,7 +111,7 @@ def member($book; $fields; $held): ($held and ($fields | bare)) as $operands | .
             part: (if $slot == "rows" then first($record.fields[] | select(.pointer == 1) | .type) else null end)}
         elif ($record.fields // [] | map(.type)) == ["uint64_t"] then {kind: "picture"}
         elif $enum != null then $scalar + {kind: "choice", enumeration: $type, flags: (if $enum.flags then true else null end), cases: $enum.cases}
-        elif $scalar != null then $scalar + {part: $notes.entry[0], lane_names: $notes.lanes, kind: (first("color", "field", "surface", "word", "entry" | select($notes[.] != null)) // "number")}
+        elif $scalar.scalar != null then $scalar + {part: $notes.entry[0], lane_names: $notes.lanes, kind: (first("color", "field", "surface", "word", "entry" | select($notes[.] != null)) // "number")}
         elif $record != null then {kind: "part", part: $type}
         else error("holds a \($type), neither a scalar of parameter.h nor a record declared in full") end)
     | .subject //= (if .kind == "color" then "color" elif .seed then "variation" else null end) | del(.lane)
@@ -153,8 +156,10 @@ def book($given; joined; claimed): ($given.own | paths) as $own | records as $re
 
 # --- [INTERFACE]
 
-def interface($book; $prefixes; $roots; $named): functions($prefixes) as $functions
+def interface($book; $prefixes; $roots; $named): functions($prefixes) as $functions | kinds($book) as $kinds | [$prefixes[] | "\(.)interface"] as $tables
     | def vector: ($book.scalars[.].lanes // 1) > 1 and $book.records[.] == null;
+      def members: .[] | select(IN($tables[]) | not) | $book.records[.]?.fields[]?;
+      def held: [members | .type, .notes.record[0], ($kinds[.notes.kinds[0]? // ""]? // {} | keys[]) | values];
       def lanes: . as $record | $book.scalars[$record] as $scalar | {size: ("sizeof(\($record))" | measure), alignment: ("alignof(\($record))" | measure),
           fields: [range($scalar.lanes) | {name: (["x", "y", "z", "w"][.] // "s\(.)"), offset: ("\(.) * sizeof(\($scalar.lane))" | measure), kind: "field", type: $scalar.lane, pointer: 0, count: 1}]};
       def layout: . as $record | (first($prefixes[] | select("\(.)interface" == $record)) // null) as $table | if $book.records[$record] == null then {} else {
@@ -162,16 +167,16 @@ def interface($book; $prefixes; $roots; $named): functions($prefixes) as $functi
           fields: [$book.records[$record].fields | to_entries[] | .key as $index | .value
               | {name, offset: ((if $book.scalars[$record] != null then "\($index) * sizeof(\(.type))" else "offsetof(\($record), \(.name))" end) | measure)}
                 + (if $table != null then {kind: "function"} + ($functions["\($table)\(.name)"] // error("no declaration for \($table)\(.name)"))
-                   else {kind: "field", type, pointer, count: (.count // 1)} end)]
+                   else {kind: "field", type, pointer, count: (.count // 1), record: .notes.record[0], kinds: .notes.kinds[0]} | present end)]
       } end;
-      ([$functions[] | (.result, .parameters[]) | .type] + ($roots | map(select($book.records[.] != null))) | unique
-          | until(([$prefixes[] | "\(.)interface"]) as $tables | ([.[] | select(IN($tables[]) | not) | $book.records[.]?.fields[]? | .type] - .) == [];
-              ([$prefixes[] | "\(.)interface"]) as $tables | . + [.[] | select(IN($tables[]) | not) | $book.records[.]?.fields[]? | .type] | unique)) as $reached
+      ([$functions[] | (.result, .parameters[]) | .type] + ([$roots[], ($kinds[$named[]] // {} | keys[])] | map(select($book.records[.] != null))) | unique | until(held - . == []; . + held | unique)) as $reached
+    | ($named + [$reached | members | .notes.kinds[0] | values] | unique) as $enumerated
     | if $reached == [] then {} else {interface: {
         digest: $book.digest,
         functions: ($functions | with_entries(.key as $name | .value += ("\($name | rtrimstr("_plan"))_role" as $role | if ($name | endswith("_plan")) and $book.enumerations[$role] != null then {roles: $role} else {} end))),
         records: ($reached | map(select(vector) | {key: ., value: lanes}) + map(select(in($book.records)) | {key: ., value: layout}) | from_entries),
         scalars: (($reached | map(select(vector | not))) + ($reached | map(select(vector) | $book.scalars[.].lane)) | unique - ($book.records | keys) - ["void", "char", "bool", "size_t"] | map({key: ., value: {measured: "SCALAR_TYPE(\(.))"}}) | from_entries),
-        cases: ($reached + $named + [$functions | keys[] | "\(rtrimstr("_plan"))_role"] | unique | map(select(in($book.enumerations)) | . as $enum | {
+        kinds: ($kinds | with_entries(select(IN(.key; $enumerated[])))),
+        cases: ($reached + $enumerated + [$functions | keys[] | "\(rtrimstr("_plan"))_role"] | unique | map(select(in($book.enumerations)) | . as $enum | {
             key: $enum, value: ($book.enumerations[$enum].cases | map({key: (.notes.ucum[0] // .name), value}) | from_entries)}) | from_entries)
     }} end;

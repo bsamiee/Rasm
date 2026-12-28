@@ -42,29 +42,54 @@ auto picked(std::span<const test::Placed_primitive> grips, const ON_3dPoint& tar
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("The nearest grip to the pointer is picked, then the front one, a live one before a passive one and past what is hidden", "[rhino][picking]") {
-    const auto [first, second, presence, winner] = GENERATE(table<test::Placed_primitive, test::Placed_primitive, rhino_presence_flags, std::optional<std::uint32_t>>(
-        {{{.origin = {0.0, 0.0, 8.0}}, {.origin = {0.0, 0.0, 2.0}}, rhino_presence_flags_none, 0U},
-            {{.origin = {0.5, 0.0, 8.0}}, {.origin = {0.0, 0.0, 2.0}}, rhino_presence_flags_none, 1U},
-            {{.origin = {0.0, 0.0, 8.0}}, {.origin = {0.5, 0.0, 2.0}, .input = test::Placed_primitive::command(rhino_input_kind_press)}, rhino_presence_flags_none, 1U},
-            {{.origin = {0.0, 0.0, 8.0}, .visible = false}, {.origin = {0.0, 0.0, 2.0}}, rhino_presence_flags_none, 1U},
-            {{.origin = {0.0, 0.0, 8.0}, .flags = rhino_part_flags_disabled}, {.origin = {0.0, 0.0, 2.0}}, rhino_presence_flags_none, 1U},
-            {{.origin = {0.0, 0.0, 8.0}}, {.origin = {0.0, 0.0, 2.0}}, rhino_presence_flags_hidden, std::nullopt}}));
-    CAPTURE(first.origin.x, first.visible, first.flags, second.origin.x, second.input.kind, presence);
-    const auto hit = picked(std::array{first, second}, ON_3dPoint::Origin, {.presence = presence});
-    CHECK(hit.transform([](const Hit& held) static { return held.part; }) == winner);
+TEST_CASE("Pointer distance takes precedence over camera depth when grips overlap", "[rhino][picking]") {
+    const auto [first, second, winner] =
+        GENERATE(table<ON_3dPoint, ON_3dPoint, std::uint32_t>({{ON_3dPoint{0.5, 0.0, 8.0}, ON_3dPoint{0.0, 0.0, 2.0}, 1U}, {ON_3dPoint{0.0, 0.0, 8.0}, ON_3dPoint{0.0, 0.0, 2.0}, 0U}}));
+    CAPTURE(first.x, first.z, second.x, second.z);
+    const std::array origins{first, second};
+    const auto hit = picked(std::array{test::Placed_primitive{.origin = first}, test::Placed_primitive{.origin = second}});
+    REQUIRE(hit.has_value());
+    CHECK(hit->part == winner);
+    CHECK(hit->origin == origins[winner]);
+    CHECK_THAT(hit->distance, Catch::Matchers::WithinAbs(0.0, 1.0e-8));
+    CHECK_THAT(hit->depth, Catch::Matchers::WithinAbs(top.eye - origins[winner].z, 1.0e-8));
+}
+
+TEST_CASE("An interactive grip within reach takes precedence over a passive grip under the pointer", "[rhino][picking]") {
+    const auto [kind, winner] = GENERATE(table<rhino_input_kind, std::uint32_t>({{rhino_input_kind_passive, 1U}, {rhino_input_kind_press, 0U}}));
+    CAPTURE(kind);
+    const auto hit = picked(std::array{
+        test::Placed_primitive{.origin = {0.0, 0.0, 8.0}, .input = test::Placed_primitive::command(kind)},
+        test::Placed_primitive{.origin = {0.5, 0.0, 2.0}, .input = test::Placed_primitive::command(rhino_input_kind_press)}
+    });
+    REQUIRE(hit.has_value());
+    CHECK(hit->part == winner);
+    CHECK_FALSE(hit->passive);
+}
+
+TEST_CASE("A hidden or disabled grip yields the hit to the one behind it unless the entire list is hidden", "[rhino][picking]") {
+    const auto [flags, visible, presence, expected] = GENERATE(table<rhino_part_flags, bool, rhino_presence_flags, std::optional<std::uint32_t>>(
+        {{rhino_part_flags_none, false, rhino_presence_flags_none, 1U},
+            {rhino_part_flags_disabled, true, rhino_presence_flags_none, 1U},
+            {rhino_part_flags_disabled, true, rhino_presence_flags_hidden, std::nullopt}}));
+    CAPTURE(flags, visible, presence);
+    const std::array grips{test::Placed_primitive{.origin = {0.0, 0.0, 8.0}, .flags = flags, .visible = visible}, test::Placed_primitive{.origin = {0.0, 0.0, 2.0}}};
+    const auto hit = picked(grips, ON_3dPoint::Origin, {.presence = presence});
+    CHECK(hit.transform([](const Hit& held) static { return held.part; }) == expected);
 }
 
 TEST_CASE("A burst is picked within reach of its place and reports that place in the world", "[rhino][picking]") {
+    const auto origin = GENERATE(ON_3dPoint{0.5, -2.0, 3.0}, ON_3dPoint{-4.0, 1.0, 0.0});
+    CAPTURE(origin.x, origin.y, origin.z);
     const std::array grips{test::Placed_primitive{
-        .origin = {-4.0, 1.0, 3.0}, .primitive = {.data = {.burst = {.at = {.x = {.constant = 1.0}, .y = {.constant = 2.0}}, .span = 1.0, .count = 1U}}, .kind = rhino_primitive_kind_burst}
+        .origin = origin, .primitive = {.data = {.burst = {.at = {.x = {.constant = 1.0}, .y = {.constant = 2.0}}, .span = 1.0, .count = 1U}}, .kind = rhino_primitive_kind_burst}
     }};
-    const ON_3dPoint place{-3.0, 3.0, 3.0};
+    const ON_3dPoint place = origin + ON_3dVector{1.0, 2.0, 0.0};
     const auto hit = picked(grips, place);
     REQUIRE(hit.has_value());
     CHECK_THAT(hit->distance, Catch::Matchers::WithinAbs(0.0, 1.0e-8));
     CHECK_THAT(hit->selection_point.DistanceTo(place), Catch::Matchers::WithinAbs(0.0, 1.0e-8));
-    CHECK_FALSE(picked(grips, place + ON_3dVector{0.0, 2.0 * pickbox_radius / top.pixels_per_unit, 0.0}));
+    CHECK_FALSE(picked(grips, place - ON_3dVector{0.0, 2.0 * pickbox_radius / top.pixels_per_unit, 0.0}));
 }
 
 TEST_CASE("A ruler is picked only on the copy that draws it while a path is picked on every copy", "[rhino][picking]") {
@@ -94,6 +119,7 @@ TEST_CASE("Each copy of a repeated grip is turned about its part before it is mo
     }};
     const auto hit = picked(grips, origin + point);
     REQUIRE(hit.has_value());
+    CHECK(hit->part == 0U);
     CHECK_THAT(hit->distance, Catch::Matchers::WithinAbs(0.0, 1.0e-8));
     CHECK_THAT(hit->depth, Catch::Matchers::WithinAbs(top.eye - (origin.z + point.z), 1.0e-8));
 }

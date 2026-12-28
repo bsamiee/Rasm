@@ -45,6 +45,7 @@ struct Shown {
 };
 
 constexpr std::array clock_pieces{Piece{.radix = 60.0, .separator = L":"}, Piece{.radix = 60.0, .separator = L":"}};
+constexpr std::span<const Piece> minute_pieces = std::span{clock_pieces}.first<1>();
 constexpr std::array arc_pieces{Piece{.radix = 60.0, .separator = L"°"}, Piece{.radix = 60.0, .separator = L"′"}};
 constexpr std::array foot_pieces{Piece{.radix = 12.0, .separator = L"'"}};
 constexpr std::array overflowing_pieces{Piece{.radix = 1e308, .separator = L":"}};
@@ -97,41 +98,46 @@ TEST_CASE("A measurement without a value or past what can be rounded shows the u
     CHECK(values::view_of(actual) == L"unset");
 }
 
-TEST_CASE("A typed measure reads each of its units under one leading minus, and an item in any letter case", "[rhino][format]") {
-    const auto [shown, written, expected] = GENERATE(table<Shown, const wchar_t*, double>(
-        {{{.kind = rhino_format_kind_split, .pieces = clock_pieces}, L"0:00:30.0", 30.0},
-            {{.kind = rhino_format_kind_split, .pieces = clock_pieces}, L"-0:00:30.0", -30.0},
-            {{.kind = rhino_format_kind_split, .suffix = L"″", .pieces = arc_pieces}, L"-1°01′01.5″", -3661.5},
-            {{.kind = rhino_format_kind_split, .suffix = L"\"", .pieces = foot_pieces}, L"2'05.38\"", 29.38},
-            {{.kind = rhino_format_kind_item, .items = metals}, L"cOpPeR", 1.0}}));
-    CAPTURE(written);
-    const auto rows = rows_of(shown);
-    const auto parsed = parse(rows, rows.formats.front(), ON_wString{written}, std::nullopt);
+TEST_CASE("A leading minus applies to every unit of a mixed measure", "[rhino][format]") {
+    const auto [suffix, pieces, written, magnitude] = GENERATE(table<const wchar_t*, std::span<const Piece>, const wchar_t*, double>(
+        {{L"", clock_pieces, L"0:00:30.0", 30.0}, {L"″", arc_pieces, L"1°01′01.5″", 3600.0 + 60.0 + 1.5}, {L"\"", foot_pieces, L"2'05.38\"", 2.0 * 12.0 + 5.38}}));
+    const bool negative = GENERATE(false, true);
+    CAPTURE(written, negative);
+    const auto rows = rows_of({.kind = rhino_format_kind_split, .digits = 2, .suffix = suffix, .pieces = pieces});
+    const auto parsed = parse(rows, rows.formats.front(), ON_wString{negative ? L"-" : L""} + written, std::nullopt);
     REQUIRE(parsed.has_value());
-    CHECK_THAT(*parsed, Catch::Matchers::WithinAbs(expected, 1e-10));
+    CHECK_THAT(*parsed, Catch::Matchers::WithinAbs(negative ? -magnitude : magnitude, 1e-10));
 }
 
 TEST_CASE("Text that states no value is refused with the reason its field shows", "[rhino][format]") {
     const auto [shown, written, reason] = GENERATE(table<Shown, const wchar_t*, Parse_error>(
-        {{{.kind = rhino_format_kind_split, .pieces = clock_pieces}, L"1:-30:00", Parse_error::invalid},
-            {{.kind = rhino_format_kind_split, .pieces = clock_pieces}, L"1:NaN:00", Parse_error::invalid},
+        {{{.kind = rhino_format_kind_split, .pieces = minute_pieces}, L"1:-30", Parse_error::invalid},
+            {{.kind = rhino_format_kind_split, .pieces = minute_pieces}, L"1:abc", Parse_error::invalid},
+            {{.kind = rhino_format_kind_split, .pieces = minute_pieces}, L"1:NaN", Parse_error::invalid},
+            {{.kind = rhino_format_kind_split, .pieces = minute_pieces}, L"1:Inf", Parse_error::invalid},
             {{.kind = rhino_format_kind_split, .pieces = overflowing_pieces}, L"2:30", Parse_error::invalid},
             {{.kind = rhino_format_kind_number, .factor = 100.0, .suffix = L"%"}, L"7/0%", Parse_error::divide_by_zero},
-            {{.kind = rhino_format_kind_number, .factor = 1e-300, .suffix = L"%"}, L"10000000000%", Parse_error::invalid},
-            {{.kind = rhino_format_kind_item, .items = metals}, L"1", Parse_error::invalid}}));
+            {{.kind = rhino_format_kind_number, .factor = 1e-300, .suffix = L"%"}, L"10000000000%", Parse_error::invalid}}));
     CAPTURE(written);
     const auto rows = rows_of(shown);
     CHECK(parse(rows, rows.formats.front(), ON_wString{written}, std::nullopt) == std::unexpected{reason});
 }
 
+TEST_CASE("Item selection ignores letter case and refuses numeric indices", "[rhino][format]") {
+    const auto rows = rows_of({.kind = rhino_format_kind_item, .items = metals});
+    CHECK(parse(rows, rows.formats.front(), ON_wString{L"cOpPeR"}, std::nullopt) == 1.0);
+    CHECK(parse(rows, rows.formats.front(), ON_wString{L"1"}, std::nullopt) == std::unexpected{Parse_error::invalid});
+}
+
 // --- [TICKS]
 
 TEST_CASE("Regular graduations write as many decimals as their step has", "[rhino][format]") {
-    const auto [step, value, expected] = GENERATE(table<double, double, const wchar_t*>({{2.0, -6.0, L"-6"}, {0.25, 1.5, L"1.50"}, {0.01, 0.0, L"0.00"}, {0.125, 0.75, L"0.750"}}));
+    const auto [step, digits] = GENERATE(table<double, int>({{2.0, 0}, {0.25, 2}, {0.01, 2}, {0.125, 3}}));
+    const auto value = step * GENERATE(-3.0, 0.0, 6.0);
     CAPTURE(step, value);
     const auto rows = rows_of({.kind = rhino_format_kind_number, .digits = -1});
     const auto actual = tick_writer_of(rows, {.step = step}, std::nullopt)({.value = value, .index = 0.0});
-    CHECK(values::view_of(actual) == expected);
+    CHECK(values::view_of(actual) == std::format(L"{:.{}f}", value, digits));
 }
 
 TEST_CASE("Sexagesimal tick precision follows degree, minute and second graduations", "[rhino][format]") {

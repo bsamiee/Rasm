@@ -44,6 +44,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -90,9 +91,14 @@ auto shop_of(const Print_proof& proof, const scheduling_request& request) -> Sho
     process.count = static_cast<std::uint32_t>(plates.size());
     process.size = std::min(process.size.x, process.size.y) > 0.0F ? process.size : proof.sheet.paper.size;
     process.texel_size = process.texel_size > 0.0F ? process.texel_size : process.size.x / static_cast<float>(request.width);
-    auto sheet = counted(proof.sheet);
+    process.stock.flecks = includes(request.held, print_role_stock) ? Paper_marks{} : process.stock.flecks;
+    auto sheet = proof.sheet;
     sheet.paper.seed = process.paper;
-    return {.proof = proof, .job = {.process = process, .plates = plates | std::views::transform(worn) | std::ranges::to<std::vector>(), .sheet = sheet}, .groups = (process.count + 3U) / 4U};
+    return {
+        .proof = proof,
+        .job = {.process = process, .plates = plates | std::views::transform(worn) | std::ranges::to<std::vector>(), .sheet = sheet, .light = proof.light},
+        .groups = (process.count + 3U) / 4U
+    };
 }
 
 auto job_of(const Shop& shop, Print_process process, auto kept) -> Record {
@@ -142,9 +148,9 @@ auto printable(std::span<const Print_plate> plates, float side) -> std::expected
 }
 
 auto exposable(const Plate_setter* _Nullable setter) -> std::expected<void, scheduling_refusal> {
-    return within("setter", setter != nullptr ? 1.0 : 0.0, 1.0, 1.0).and_then([&] { return within("setter.resolution", setter->resolution, least_normal, greatest_finite); }).and_then([&] {
-        return within("setter.first_column", setter->first_column % 8U, 0.0, 0.0);
-    });
+    return setter == nullptr
+               ? within("setter", 0.0, 1.0, 1.0)
+               : within("setter.resolution", setter->resolution, least_normal, greatest_finite).and_then([&] { return within("setter.first_column", setter->first_column % 8U, 0.0, 0.0); });
 }
 
 auto stays_bare(const scheduling_request& request) -> bool {
@@ -160,7 +166,7 @@ auto carried(const Print_proof& proof, const scheduling_request& request, const 
         within("columns", proof.columns, 1.0, grid_longest_side),
         within("rows", proof.rows, 1.0, grid_longest_side),
         within("process.size", std::min(shop.job.process.size.x, shop.job.process.size.y), least_normal, greatest_finite),
-        within("slack", proof.slack, 0.0, 1.0),
+        within_limits(proof, proof.slack),
         within("motion.span", includes(request.held, print_role_motion) ? std::abs(double{proof.motion.span}) : 1.0, least_normal, greatest_finite))
         .and_then([&] { return printable(shop.job.plates, std::max(shop.job.process.size.x, shop.job.process.size.y)); })
         .and_then([&] { return includes(request.wanted, print_role_bits) ? exposable(proof.setter) : accepted; });

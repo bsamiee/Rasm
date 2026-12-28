@@ -7,10 +7,12 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Controls.Forms;
+using Rhino;
 using Rhino.Render;
 
 namespace Darkroom.Queue;
@@ -75,6 +77,49 @@ internal static class ViewSettings {
     internal static string Named(RenderSize size, Option<CameraView> camera = default)
         => PixelsOf(size, camera).Map(pixels => Wording.Write(LocalText.Culture, "Views.PixelSize", ("w", pixels.Width), ("h", pixels.Height)))
             .IfNone(static () => Wording.Write(LocalText.Culture, "Views.Viewport"));
+
+    // --- [LENS]
+
+    [Description("How much the lens of a view takes in: a measure its camera has, and the value of it. The camera is the one the view is framed with")]
+    internal static Seq<Field<(QueuedRender Entry, CameraView Camera)>> Framing { get; } = [
+        (Row.Of<(QueuedRender Entry, CameraView Camera), CameraMeasure>("Framing", static held => Some(Measured(held)),
+            static (held, measure) => measure.Of(held.Camera).ToFin(Fault.Of(RhinoReason.Unsupported, measure)).Bind(value => Framed(held, new CameraFraming(measure, value))),
+            static held => new Domain<CameraMeasure>.Offered(Measures(held.Camera))) with {
+            Face = static (_, measure) => new Item<CameraMeasure>(Wording.Write(LocalText.Culture, Word(measure))),
+        }).Styled(control: ControlKind.Menu),
+        Row.Of<(QueuedRender Entry, CameraView Camera), double>("Framing Value", static held => Measured(held).Of(held.Camera),
+            static (held, value) => Framed(held, new CameraFraming(Measured(held), value)),
+            static held => new Domain<double>.Measured(Measured(held) switch {
+                CameraMeasure.FieldOfView => Scale.Angle.Within(new Limit(0d) { Excluded = true }, new Limit(double.Pi) { Excluded = true }),
+                CameraMeasure.Extent { Unit: var unit } => Lengths(unit),
+                CameraMeasure.FocalLength => Lengths(LengthUnit.Millimeters),
+            })),
+    ];
+
+    private static Fin<(QueuedRender Entry, CameraView Camera)> Framed((QueuedRender Entry, CameraView Camera) held, CameraFraming framing)
+        => framing.Apply(held.Camera).Map(camera => (held.Entry with { Framing = Some(framing) }, camera));
+
+    private static Seq<CameraMeasure> Measures(CameraView camera)
+        => toSeq(Enum.GetValues<CameraMeasureAxis>()).Bind(axis => Seq<CameraMeasure>(new CameraMeasure.FieldOfView(axis), new CameraMeasure.Extent(axis, camera.Unit)))
+            .Add(new CameraMeasure.FocalLength()).Filter(measure => measure.Of(camera).IsSome).Strict();
+
+    private static CameraMeasure Measured((QueuedRender Entry, CameraView Camera) held) {
+        Seq<CameraMeasure> measures = Measures(held.Camera);
+        return held.Entry.Framing.Map(static framing => framing.Measure).Filter(stated => measures.Exists(measure => measure == stated)).IfNone(() => measures[0]);
+    }
+
+    private static Scale Lengths(LengthUnit unit) => new Scale(new Notation.Number { Suffix = $" {unit.DisplaySymbol}" }).Above(new Limit(0d) { Excluded = true });
+
+    private static string Word(CameraMeasure measure)
+        => measure switch {
+            CameraMeasure.FieldOfView { Axis: CameraMeasureAxis.Horizontal } => "Camera.HorizontalAngle",
+            CameraMeasure.FieldOfView { Axis: CameraMeasureAxis.Vertical } => "Camera.VerticalAngle",
+            CameraMeasure.FieldOfView => "Camera.DiagonalAngle",
+            CameraMeasure.Extent { Axis: CameraMeasureAxis.Horizontal } => "Camera.HorizontalExtent",
+            CameraMeasure.Extent { Axis: CameraMeasureAxis.Vertical } => "Camera.VerticalExtent",
+            CameraMeasure.Extent => "Camera.DiagonalExtent",
+            CameraMeasure.FocalLength => "Camera.FocalLength",
+        };
 
     // --- [FORMATS]
 

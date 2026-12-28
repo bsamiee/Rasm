@@ -58,14 +58,8 @@ public sealed record DrawnCurve(Curve Curve, Option<LineRole> Role) {
              from ids in ObjectEdits.Add(doc, lines + fills.Flatten() + marks)
              select ids).Bracket());
 
-    private static IO<ObjectAttributes> Styled(RhinoDoc doc, StrokeStyle style, ObjectAttributes attributes)
-        => from held in use(attributes.Duplicate)
-           from linetype in (style.IsContinuous ? (LinetypeRef)BuiltInLinetype.Continuous : new ComponentRef<Linetype>(Linetypes.Name(style))).Resolve(doc)
-           from styled in IO.lift(() => {
-               (held.LinetypeSource, held.LinetypeIndex, held.PlotWeightSource, held.PlotWeight) =
-                   (ObjectLinetypeSource.LinetypeFromObject, linetype, ObjectPlotWeightSource.PlotWeightFromObject, PlotWeight.Of(style.Width).ToHost());
-           })
-           select held;
+    private static IO<ObjectAttributes> Styled(RhinoDoc doc, StrokeStyle stroke, ObjectAttributes attributes)
+        => use(attributes.Duplicate).Bind(held => Linetypes.Worn(doc, stroke).Bind(worn => EditStage.InPlace<ObjectAttributes>().Apply(held, worn)));
 
     // --- [SECTIONS]
 

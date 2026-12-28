@@ -1,3 +1,4 @@
+using CsCheck;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Rasm.Editing;
@@ -15,15 +16,21 @@ public sealed class TreeValuesTests {
     // --- [ITEMS]
 
     [Fact]
-    public async Task MappingASparseTreePreservesEmptyBranchesNullSitesAndPerItemMetadata() {
-        Tree<int> source = Garden.TreeFromArrays(Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(2, 5), 1), [[4, 0], [], [8]],
-            [[new(("Piece", 3)), MetaData.Empty], [], [new(("Piece", 7))]], [[false, true], [], [false]]);
-        Tree<double> result = await RhinoHost.RunAsync(source.Each(static value => IO.pure(1d / value)));
-        Assert.Equal(source.Paths, result.Paths);
-        Assert.Equal([2, 0, 1], result.AllTwigs.Select(static twig => twig.LeafCount));
-        Assert.True(result.Twigs[0].NullAt(1));
-        Assert.Equal([(0.25, 3), (0.125, 7)], result.NonNullPears.Select(static pear => (pear.Item, pear.Meta.Get("Piece", out int piece) ? piece : 0)));
-    }
+    public Task MappingASparseTreePreservesEmptyBranchesNullSitesAndPerItemMetadata()
+        => Gen.Int[1, 1000].Select(Gen.Int[1, 1000]).SampleAsync(static async (a, b) => {
+            Tree<int> source = Garden.TreeFromArrays(Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(2, 5), 1), [[a, 0], [], [b]],
+                [[new(("Piece", 3)), MetaData.Empty], [], [new(("Piece", 7))]], [[false, true], [], [false]]);
+            Tree<double> result = await RhinoHost.RunAsync(source.Each(static value => IO.pure(1d / value)));
+            Assert.Equal(source.Paths, result.Paths);
+            Assert.Equal([2, 0, 1], result.AllTwigs.Select(static twig => twig.LeafCount));
+            Assert.True(result.Twigs[0].NullAt(1));
+            Assert.Equal(1d, result.NonNullItems.First() * a, precision: 12);
+            Assert.Equal(1d, result.NonNullItems.Last() * b, precision: 12);
+            Assert.Equal([3, 7], result.NonNullPears.Select(static pear => {
+                Assert.True(pear.Meta.Get("Piece", out int piece));
+                return piece;
+            }));
+        });
 
     [Fact]
     public async Task FailedTreeItemsAreAllReportedInBranchOrderIncludingRepeatedValues() {
@@ -33,34 +40,59 @@ public sealed class TreeValuesTests {
     }
 
     [Fact]
-    public Task ASiteExpressionCountsNullsInItsBranchAndReportsTheTextItCannotRead()
+    public Task SelectingASiteUsesItsPathAndOriginalIndexAcrossNulls()
+        => RhinoHost.RunAsync(
+            from source in IO.lift(static () => Garden.TreeFromArrays(Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(5), 0),
+                [[3], [5, 0, 7], [11]], nulls: [[false], [false, true, false], [false]]))
+            from selected in IO.lift(source.Matching("{6}[2]"))
+            from observed in IO.lift(() => {
+                Assert.Equal(source.Paths[1], Assert.Single(selected.Paths.Forwards));
+                Assert.Equal(7, Assert.Single(selected.AllItems));
+            })
+            select unit);
+
+    [Fact]
+    public Task AnInvalidSiteExpressionReportsTheUnreadableInput()
         => RhinoHost.RunAsync(IO.lift(static () => {
-            Tree<int> source = Garden.TreeFromArrays(Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(5), 0),
-                [[3], [5, 0, 7], [11]], nulls: [[false], [false, true, false], [false]]);
-            Tree<int> selected = source.Matching("{6}[2]").ThrowIfFail();
-            Assert.Equal(source.Paths[1], Assert.Single(selected.Paths.Forwards));
-            Assert.Equal(7, Assert.Single(selected.AllItems));
-            Assert.Equal("{[?", Expect.FailedReason(source.Matching("{[?"), RhinoReason.Unreadable).Subject);
+            Fault<RhinoReason> fault = Expect.FailedReason(Garden.TreeFromList([2, 7]).Matching("{[?"), RhinoReason.Unreadable);
+            Assert.Equal("{[?", fault.Subject);
         }));
 
     // --- [METADATA]
 
     [Fact]
-    public Task TagsReadByNameKeepUnrelatedFieldsAndDropTheOneTheirAuthorClears()
-        => RhinoHost.RunAsync(IO.lift(static () => {
-            Tagged<int, Cut> cut = Tagged.Of<int, Cut>(Garden.Pear(19, new MetaData(("Shop", "West"), ("Piece.Mark", "A"), (nameof(Cut.Revision), 3)))).ThrowIfFail();
-            Assert.Equal(new Cut("A", Some(3)), cut.Meta);
-            MetaData revised = (cut with { Meta = new Cut("B", None) }).ToPear().ThrowIfFail().Meta;
-            Assert.False(revised.ContainsName(nameof(Cut.Revision)));
-            Assert.True(revised.Get("Piece.Mark", out string mark));
-            Assert.True(revised.Get("Shop", out string shop));
-            Assert.Equal(("B", "West"), (mark, shop));
-        }));
+    public Task AnAbsentOptionalTagIsEmptyWhileAnAbsentRequiredTagNamesTheMissingMember()
+        => RhinoHost.RunAsync(IO.lift(static () => Tagged.Of<int, Cut>(Garden.Pear(5, new MetaData(("Piece.Mark", "B"))))).Bind(static read => IO.lift(() => {
+            Assert.Equal(new Cut("B", None), read.Meta);
+            Fault<EditingReason> error = Expect.FailedReason(Tagged.Of<int, Cut>(Garden.Pear(5, MetaData.Empty)), EditingReason.Missing);
+            Assert.Equal(new Key.Named(nameof(Cut.Mark)), error.Subject);
+        })));
 
     [Fact]
-    public Task AnAbsentRequiredTagIsNamedAndANumberOfAnotherTypeIsNotConverted()
-        => RhinoHost.RunAsync(IO.lift(static () => {
-            Assert.Equal(new Key.Named(nameof(Cut.Mark)), Expect.FailedReason(Tagged.Of<int, Cut>(Garden.Pear(5, MetaData.Empty)), EditingReason.Missing).Subject);
-            Assert.True(new MetaField<double>("Count").Read(new MetaData(("Count", 3))).IsNone);
-        }));
+    public Task ClearingARevisionRemovesTheOldTagWithoutErasingAnUnrelatedShopField()
+        => RhinoHost.RunAsync(
+            from cut in IO.lift(static () => Tagged.Of<int, Cut>(Garden.Pear(19, new MetaData(("Shop", "West"), ("Piece.Mark", "A"), (nameof(Cut.Revision), 3)))))
+            from revised in IO.lift((cut with { Meta = new Cut("B", None) }).ToPear())
+            from observed in IO.lift(() => {
+                Assert.Equal(Some(3), cut.Meta.Revision);
+                Assert.False(revised.Meta.ContainsName(nameof(Cut.Revision)));
+                Assert.False(revised.Meta.ContainsName(nameof(Cut.Mark)));
+                Assert.True(revised.Meta.Get("Piece.Mark", out string mark));
+                Assert.True(revised.Meta.Get("Shop", out string shop));
+                Assert.Equal(("B", "West"), (mark, shop));
+            })
+            select unit);
+
+    [Fact]
+    public Task OverlappingMetadataWritesMatchIndependentLastValuesWithoutNumericWidening()
+        => RhinoHost.RunAsync(IO.lift(static () =>
+            Gen.Const(static () => (Atom(new MetaData()), Atom(ImmutableDictionary<string, int>.Empty)))
+                .SampleModelBased(
+                    Gen.OneOf("Count", "Part", "Grade").Select(Gen.Int)
+                        .Operation<Atom<MetaData>, Atom<ImmutableDictionary<string, int>>>(
+                            static (actual, row) => actual.Swap(meta => new MetaField<int>(row.Item1).Write(meta, row.Item2).ThrowIfFail()),
+                            static (model, row) => model.Swap(data => data.SetItem(row.Item1, row.Item2))),
+                    equal: static (actual, model) => model.Value.Count == actual.Value.Count
+                        && model.Value.All(row => actual.Value.Get(row.Key, out int value) && value == row.Value
+                            && new MetaField<double>(row.Key).Read(actual.Value).IsNone))));
 }

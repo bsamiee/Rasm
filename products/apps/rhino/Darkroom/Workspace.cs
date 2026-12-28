@@ -177,22 +177,22 @@ internal sealed record Workspace(
 
     public Workspace CloseSheet() => this with { View = View with { Sheet = new SheetState.Closed(Run.Work.Map(static item => item.Id) || View.Sheet.Seen), Preview = None } };
 
-    public StripContent PictureStrip
-        => LastOpen.Bind(static effect => effect.Kind.Strength.Map<StripContent>(member => new StripContent.Strengths(new StripSource.Strengths(effect.Id, member.Key))))
-            .IfNone(static () => new StripContent.Looks());
+    public StripSource PictureStrip
+        => LastOpen.Bind(static effect => effect.Kind.Strength.Map<StripSource>(member => new StripSource.Strengths(effect.Id, member.Key)))
+            .IfNone(static () => new StripSource.Looks());
 
     public Option<StripContent> Strip(SessionView session)
         => session switch {
             _ when session.Panel == PanelState.Closed || session.Hidden || View.PlacingCamera || ShowsResults || session.Tool == PanelInterface.Files
                 || StripLayout.Of(session).IsNone || HasWordsPill(session) => None,
             _ when View.Sheet is SheetState.Compare && (session.Tool == PanelInterface.Picture || session.Tool == PanelInterface.Views)
-                => Some<StripContent>(new StripContent.Looks()),
+                => Some<StripContent>(new StripContent.Bands(new StripSource.Looks())),
             _ when Run.InProgress => Some<StripContent>(new StripContent.Run()),
             _ when session.Tool == PanelInterface.Views => Some<StripContent>(new StripContent.Views()),
             _ when session.Tool != PanelInterface.Picture || Picture.Frame.IsNone => None,
             _ when View.Held<PictureTool.Stops>().IsSome => Some<StripContent>(new StripContent.Levels()),
             _ when View.ViewsStrip => Some<StripContent>(new StripContent.Views()),
-            _ => Some(PictureStrip),
+            _ => Some<StripContent>(new StripContent.Bands(PictureStrip)),
         };
 
     public PictureKind Shown(SessionView session)
@@ -233,7 +233,7 @@ internal sealed record Workspace(
             CompareSide.Plain => Picture.Frame.IsSome,
             CompareSide.Prior => Picture.RegisteredPrevious.IsSome,
             CompareSide.Look look => Picture.Frame.IsSome && Looks.FindStack(look.Id).IsSome,
-            CompareSide.Model model => Picture.LiveViewport == Some(model.Viewport),
+            CompareSide.Model model => Picture.Viewer.Exists(viewer => viewer.Viewport == model.Viewport),
             CompareSide.Channel channel => Picture.Frame.Exists(frame => frame.Channels.Exists(held => held == channel.Source)),
         };
 
@@ -345,7 +345,7 @@ internal sealed record Workspace(
         => Of(doc).Read.Bind(static found => IO.lift(found.Head.ToFin(Fault.Of(FinishingReason.Missing, nameof(Workspace)))));
 
     internal static StateSource<Workspace> Mounted(RhinoDoc doc) {
-        StateSource<Workspace> state = StateSource.Join(Of(doc), Lights.State(doc),
+        StateSource<Workspace> state = StateSource.Join(Of(doc), SceneLighting.State(doc),
             static (workspace, lights) => workspace with { SceneLights = lights }, static workspace => (workspace with { SceneLights = [] }, workspace.SceneLights));
         return state.Displayed(DeliveryReading.Displayed) with {
             Changed = Source.merge(state.Changed, DeliveryReading.Changed(doc)),

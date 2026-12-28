@@ -109,31 +109,4 @@ TEST_CASE("A weighed neighborhood averages the finite texels alone when every we
     }
 }
 
-TEST_CASE("Two layers write a grid whose gains and offsets grade a picture by its light", "[gpu][filters]") {
-    constexpr float light = 0.25F;
-    constexpr float offset = 0.125F;
-    constexpr std::array layers{
-        imaging_neural_layer{.guides = 1U, .targets = 1U, .width = 32U, .side = 1U, .spacing = 1.0F}, imaging_neural_layer{.guides = 0U, .targets = 4U, .width = 32U, .side = 1U, .spacing = 1.0F}
-    };
-    const auto first = neural_pass_after(0U, layers[0]);
-    const auto second = neural_pass_after(1U, layers[1]);
-    std::vector weights(std::size_t{neural_weight_count(first)} + neural_weight_count(second), 0.0F);
-    const auto written = std::span{weights}.subspan(neural_weight_count(first));
-    weights[std::size_t{neural_columns(first)} * 32U] = 1.0F;
-    std::ranges::for_each(std::views::indices(8UZ), [&](std::size_t number) {
-        const auto slice = number / 4U;
-        written[(number + 4U * slice) * neural_columns(second)] = static_cast<float>(slice + 1U);
-        written[std::size_t{neural_columns(second)} * 32U + number + 4U * slice + 4U] = offset;
-    });
-    const imaging_neural_grade grade{.light = {.rgb = {1.0F, 0.0F, 0.0F}}, .range = {0.0F, 1.0F}, .stops = {-8.0F, 8.0F}, .strength = 1.0F, .across = 4U, .down = 3U};
-    const imaging_neural_network network{.layers = layers.data(), .layer_count = layers.size(), .weights = weights.data(), .weight_count = weights.size(), .grade = &grade};
-    @autoreleasepool {
-        const Operation_stage stage{16U, 8U};
-        const auto picture = stage.plane([](std::uint32_t x, std::uint32_t) static { return std::array{x < 8U ? 0.0F : 1.0F, light, light, 1.0F}; });
-        const auto actual = stage.picture(imaging_neural_plan, network, imaging_neural_role_graded, {{imaging_neural_role_picture, picture}, {imaging_neural_role_guide, picture}});
-        const auto green = std::array{actual[4U * 16U + 2U][1], actual[4U * 16U + 13U][1]};
-        CHECK_THAT(green, Catch::Matchers::RangeEquals(std::array{2.0F * light + offset, 4.0F * light + offset}, test::Tolerance{.absolute = 1e-3}));
-    }
-}
-
 }

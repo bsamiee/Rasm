@@ -52,6 +52,7 @@ public struct EffectContext: Editable, Equatable, Sendable {
     public var interaction: SurfaceInteraction
     public var time: Double
     public var loop: Double? = nil
+    internal var overlap: Double? = nil
     public var theme: ThemeUniforms
     public var appearance: ResolvedAppearance
     public var isRTL: Bool
@@ -113,12 +114,19 @@ public struct EffectContext: Editable, Equatable, Sendable {
 
     private var repeated: Double? { loop.flatMap { seconds in seconds > 0 ? seconds : nil } }
 
-    public func looped(_ time: Double) -> Double { repeated.map { seconds in max(0, time - seconds * (time / seconds + 1e-6).rounded(.down)) } ?? time }
+    private var moment: Double { time - (overlap ?? 0) }
+
+    public func looped(_ time: Double) -> Double {
+        let shown = time - (overlap ?? 0)
+        return repeated.map { seconds in max(0, shown - seconds * (shown / seconds + 1e-6).rounded(.down)) } ?? shown
+    }
+
+    internal func looped(_ step: SimulationStep) -> SimulationStep { SimulationStep(index: step.index, time: looped(step.time - step.seconds) + step.seconds, seconds: step.seconds) }
 
     public func paced(_ perSecond: Double) -> Double { repeated.map { seconds in (perSecond * seconds).rounded() / seconds } ?? perSecond }
 
     internal func cycle(_ perSecond: Double, offset: Double = 0) -> Double {
-        let turns = time * paced(perSecond) + offset
+        let turns = moment * paced(perSecond) + offset
         return turns - turns.rounded(.down)
     }
 
@@ -126,7 +134,7 @@ public struct EffectContext: Editable, Equatable, Sendable {
 
     public func period(_ rate: Double) -> UInt32 {
         let whole = round(of: rate).map(Double.init) ?? Double(UInt64(UInt32.max) + 1)
-        let count = (time * max(0, rate) + 1e-6).rounded(.down)
+        let count = (moment * max(0, rate) + 1e-6).rounded(.down)
         return UInt32(exactly: count - whole * (count / whole).rounded(.down)) ?? 0
     }
 

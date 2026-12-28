@@ -12,6 +12,7 @@ MATERIAL_SPACINGS(material_paper);
 MATERIAL_STAGE(material_paper_coating);
 MATERIAL_STAGE(material_marbling);
 MATERIAL_STAGE(material_impression);
+MATERIAL_STAGE(material_printed_sheet);
 MATERIAL_STAGE(material_corrugation);
 MATERIAL_SPACINGS(material_corrugation);
 MATERIAL_STAGE(material_board_edge);

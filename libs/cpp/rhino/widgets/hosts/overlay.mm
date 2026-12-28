@@ -36,10 +36,10 @@
 #include "entries.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
+#include "rhino/threads.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
@@ -107,8 +107,7 @@ auto dismissal_of(const Overlay& overlay, const ON_UUID& viewport) -> std::optio
         const auto back = std::ranges::find_last_if(parts, is_dismissal);
         return back.empty() ? std::nullopt : Held_part::at(shown, static_cast<std::uint32_t>(back.begin() - parts.begin()));
     }) | std::views::join;
-    const auto first = dismissals.begin();
-    return first == dismissals.end() ? std::nullopt : std::optional{*first};
+    return borrowed(dismissals.begin(), dismissals.end());
 }
 
 auto focus_view(List& list, std::optional<const CRhinoViewport&> viewport) -> std::optional<Evaluation&> {
@@ -1325,8 +1324,8 @@ auto Canvas::Draw(CRhinoDisplayPipeline& pipeline) -> void {
         const values::Protected_region region;
         const auto owner = overlay_.lock();
         const auto state = owner ? lock_scene(owner->display) : nullptr;
-        const auto drawn =
-            viewport::active_viewport_of(pipeline).and_then([&](const CRhinoViewport& active) { return borrowed(state && !output_pass(pipeline) && owner->shows(active) ? &active : nullptr); });
+        const auto drawn = viewport::active_viewport_of(pipeline).and_then(
+            [&](const CRhinoViewport& active) { return borrowed(state && !viewport::output_pass(pipeline) && owner->shows(active) ? &active : nullptr); });
         std::ranges::for_each(drawn, [&](const CRhinoViewport& port) {
             owner->last_at = now;
             const auto showing = [&](const std::shared_ptr<List>& list) { return !waits(*owner, *list, port); };
@@ -1828,7 +1827,7 @@ Overlay::Overlay(std::weak_ptr<Scene> state, std::weak_ptr<const Overlays> shown
 Overlay::~Overlay() noexcept {
     const values::Protected_region region;
     const auto ended = std::exchange(canvas, nullptr);
-    values::Protected_region::end(ended);
+    values::Protected_region::retire(ended);
     values::contain([this] { std::ranges::for_each(borrowed(entry.get()), [this](Entry& current) { current.close(*this, last_at); }); });
     values::contain([this] { abandon(*this, last_at); });
     values::contain([&] { std::ranges::for_each(borrowed(ended.get()), remove_user_interface_object); });

@@ -58,7 +58,7 @@ public enum ModelLevel: Equatable, Sendable {
         case at(SIMD3<Double>)
     }
 
-    case height(over: ModelPlane, every: Float)
+    case height(over: ModelPlane, every: Float, on: ModelMaterial.ID? = nil)
     case value(ClosedRange<Float>, every: Float)
     case shade(Lamp)
 }
@@ -78,7 +78,7 @@ public enum ModelLevel: Equatable, Sendable {
 
 extension viewport_level {
     fileprivate init(_ field: viewport_field, _ kind: viewport_line_flags, first: Float = 0, every interval: Float = .infinity, count: UInt32 = 1) {
-        self.init(plane: viewport_plane(), light: packed_float4(), field: field, kind: kind, first: first, interval: interval, count: count, cut: 0)
+        self.init(plane: viewport_plane(), light: packed_float4(), field: field, kind: kind, first: first, interval: interval, count: count, cut: 0, material: viewport_every_surface)
     }
 
     fileprivate init(_ field: viewport_field, in range: ClosedRange<Float>, every interval: Float, alone value: Float) throws(RenderingError) {
@@ -91,12 +91,15 @@ extension viewport_level {
 }
 
 extension ModelLevel {
-    fileprivate func record(over bounds: BoundingBox, from camera: Camera) throws(RenderingError) -> viewport_level {
+    fileprivate func record(of scene: ModelScene, over bounds: BoundingBox, from camera: Camera) throws(RenderingError) -> viewport_level? {
         switch self {
-        case .height(let plane, let interval):
+        case .height(_, _, let material?) where scene.number(of: material) == nil: return nil
+        case .height(let plane, let interval, let material):
             let (span, start) = (bounds.span(along: plane.normal), simd_dot(plane.origin, plane.normal))
             let range = bounds.isEmpty ? 0...0 : Float(span.least - start)...Float(span.most - start)
-            return try viewport_level(.distance, in: range, every: interval, alone: 0).with { level in level.plane = plane.record(from: camera.origin) }
+            return try viewport_level(.distance, in: range, every: interval, alone: 0).with { level in
+                (level.plane, level.material) = (plane.record(from: camera.origin), material.flatMap(scene.number) ?? viewport_every_surface)
+            }
         case .value(let range, let interval): return try viewport_level(.attribute, in: range, every: interval, alone: range.lowerBound)
         case .shade(.toward(let direction)): return viewport_level(.light, .shade).with { level in level.light = packed_float4(SIMD4(SIMD3<Float>(simd_normalize(direction)), 0)) }
         case .shade(.at(let place)): return viewport_level(.light, .shade).with { level in level.light = packed_float4(SIMD4(camera.scene(place), 1)) }
@@ -110,7 +113,8 @@ extension ModelLines {
     fileprivate func levels(of scene: ModelScene, cut section: ModelSection, from camera: Camera) throws(RenderingError) -> [viewport_level] {
         let cuts = kinds.contains(.cut) ? section.planes.indices.map { plane in viewport_level(.distance, .cut).with { level in level.cut = UInt32(plane + 1) } } : []
         let contours = kinds.contains(.contour) ? [viewport_level(.facing, .contour)] : []
-        return try cuts + contours + levels.map { level throws(RenderingError) in try level.record(over: scene.bounds, from: camera) }
+        let bounds = scene.bounds
+        return try cuts + contours + levels.map { level throws(RenderingError) in try level.record(of: scene, over: bounds, from: camera) }.compactMap(\.self)
     }
 
     var drawsLoose: Bool { pens.contains { pen in pen.visible != nil && !pen.kinds.isDisjoint(with: [.boundary, .mark]) } }
@@ -177,7 +181,7 @@ private struct ModelOutline: Sendable {
         case nil:
             let objects = bodies.scene.objects
             let members = objects.indices.filter { index in !objects[index].isHidden && objects[index].mesh.edgeCount > 0 }
-            let sizes = members.map { index in SIMD3(objects[index].mesh.edgeCount, objects[index].mesh.triangleCount, objects[index].mesh.vertexCount) }
+            let sizes = members.map { index in SIMD3(objects[index].mesh.drawnEdgeCount, objects[index].mesh.triangleCount, objects[index].mesh.vertexCount) }
             let starts = sizes.reductions(SIMD3<Int>.zero) { start, own in start &+ own }
             let rows = members.map { index in bodies.outline(of: index) }
             let topologies = zip(members, starts).map { index, start in objects[index].mesh.topology(after: start) }
@@ -207,7 +211,9 @@ private struct LineRoom: Equatable, Sendable {
             let wanted = needed == 0 && growth > 1 ? held * growth : Int(needed)
             return wanted > held / 4 * 3 ? min(2 * wanted, 1 << 30) : held
         }
-        return Self(segments: room(segments, for: counts.segments), samples: room(samples, for: counts.samples), joints: room(joints, for: counts.joints), ribbons: room(ribbons, for: counts.ribbons))
+        return Self(
+            segments: min(room(segments, for: counts.segments), Int(viewport_most_segments)), samples: room(samples, for: counts.samples), joints: room(joints, for: counts.joints),
+            ribbons: room(ribbons, for: counts.ribbons))
     }
 }
 
@@ -305,7 +311,7 @@ final class ModelInk: Sendable {
         _ lines: ModelLines, of bodies: ModelBodies, over surface: SurfacePicture, cut section: ModelSection, as drawing: Drawing?, into picture: any MTLTexture, graph: inout PassGraph
     ) throws(RenderingError) -> Bool {
         let held = state.withLock(\.self)
-        let room = held.rows?.needed ?? LineRoom.starting(edges: bodies.edgeCount)
+        let room = held.rows?.needed ?? LineRoom.starting(edges: bodies.drawnEdgeCount)
         let known = held.rows.flatMap { rows in rows.room == room ? rows : nil }
         let isKnown = known != nil && drawing != nil && drawing == held.drawing
         let stated = PenRows(lines, materials: bodies.scene.materials.map(\.color), pixel: surface.pixel)
@@ -333,11 +339,10 @@ final class ModelInk: Sendable {
         let outlined = try outline(of: bodies, on: rows.joints.device)
         let levels = try lines.levels(of: bodies.scene, cut: section, from: surface.camera)
         let settings = viewport_lines(
-            bodies: UInt32(outlined.rows.count), edges: UInt32(clamping: outlined.totals.x), triangles: UInt32(clamping: outlined.totals.y), vertices: UInt32(clamping: outlined.totals.z),
-            pens: UInt32(pens.count), levels: UInt32(levels.count), segments: UInt32(rows.room.segments), samples: UInt32(rows.room.samples), joints: UInt32(rows.room.joints),
-            ribbons: UInt32(rows.room.ribbons), crease: lines.crease, spacing: max(lines.spacing / surface.pixel, 0.125), margin: lines.reach(across: surface.pixel), bias: lines.bias,
-            steadied: UInt32(max(0, lines.steadied)), stations: lines.stations, reach: lines.reach(in: .path))
-        let record = try section.record(in: surface.camera, width: size.x, height: size.y)
+            section: try section.record(in: surface.camera, width: size.x, height: size.y), bodies: UInt32(outlined.rows.count), edges: UInt32(clamping: outlined.totals.x),
+            triangles: UInt32(clamping: outlined.totals.y), vertices: UInt32(clamping: outlined.totals.z), pens: UInt32(pens.count), levels: UInt32(levels.count), segments: UInt32(rows.room.segments),
+            samples: UInt32(rows.room.samples), joints: UInt32(rows.room.joints), ribbons: UInt32(rows.room.ribbons), crease: lines.crease, spacing: max(lines.spacing / surface.pixel, 0.125),
+            margin: lines.reach(across: surface.pixel), bias: lines.bias, steadied: UInt32(max(0, lines.steadied)), stations: lines.stations, reach: lines.reach(in: .path))
         let reached = bodies.numbering.materials.map { materials in [PassResourceUsage(resource: materials, access: .read(stages: [.dispatch]))] } ?? []
         let seen: [SurfaceRole: Pass.Plan.Resource?] = [
             SurfaceRole(surface.points.role): .texture(surface.points.texture), SurfaceRole(viewport_surface_role.identities): surface.identities.map { texture in .texture(texture) },
@@ -347,12 +352,11 @@ final class ModelInk: Sendable {
             SurfaceRole(viewport_drawing_role.joints): .buffer(rows.joints), SurfaceRole(viewport_drawing_role.distances): .buffer(rows.distances),
             SurfaceRole(viewport_drawing_role.paths): .buffer(rows.paths), SurfaceRole(viewport_drawing_role.ribbons): .buffer(rows.ribbons), SurfaceRole(viewport_drawing_role.counts): rows.written
         ]
-        let isNotched = section.removal == .beyondEveryPlane
-        return Pass.Plan(reading: seen, writing: written, library: SurfacePicture.library) { [settings, record, pens, levels] request, storage, size, refusal in
+        return Pass.Plan(reading: seen, writing: written, library: SurfacePicture.library) { [settings, pens, levels] request, storage, size, refusal in
             unsafe pens.withUnsafeBufferPointer { pens in
                 unsafe levels.withUnsafeBufferPointer { levels in
                     unsafe pens.baseAddress.map { pens in
-                        unsafe withUnsafePointer(to: viewport_drawing(lines: settings, section: record, pens: pens, levels: levels.baseAddress, notched: isNotched ? 1 : 0, reserved: 0)) { drawing in
+                        unsafe withUnsafePointer(to: viewport_drawing(lines: settings, pens: pens, levels: levels.baseAddress)) { drawing in
                             unsafe viewport_drawing_plan(drawing, request, storage, size, refusal)
                         }
                     } ?? 0

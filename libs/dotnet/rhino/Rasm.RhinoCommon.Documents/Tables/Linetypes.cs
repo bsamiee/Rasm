@@ -1,8 +1,10 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Drafting.Linework;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rhino;
@@ -106,10 +108,10 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     protected override RhinoDocCommonTable<Linetype> Host(RhinoDoc doc) => doc.Linetypes;
 
-    public override IO<Linetype> Find(RhinoDoc doc, ComponentRef<Linetype> address)
+    protected override IO<Option<Linetype>> Located(RhinoDoc doc, ComponentRef<Linetype> address, bool deleted)
         => address switch {
-            int index when index < 0 => IO.lift(() => Conversions.Required(doc.Linetypes.FindIndex(index), subject: index)).OnMainThread,
-            Guid or int or string => base.Find(doc, address),
+            int index when index < 0 => IO.lift(() => Optional(doc.Linetypes.FindIndex(index))).OnMainThread,
+            Guid or int or string => base.Located(doc, address, deleted),
         };
 
     protected override Linetype Fresh() => new();
@@ -210,9 +212,9 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     private static unsafe Fin<Seq<LinetypeShape>> ReadShapes(Linetype linetype)
         => Native.Available
-            ? Native.GeometryRows<rhino_linetype_shape, LinetypeShape>(
+            ? Native.GeometryRows<double, LinetypeShape>(
                     linetype.Name,
-                    (row, geometry) => Conversions.Required(geometry, subject: linetype.Name).Map(held => new LinetypeShape(held, row.local_offset)),
+                    (offset, geometry) => Conversions.Required(geometry, subject: linetype.Name).Map(held => new LinetypeShape(held, offset)),
                     rows => DocumentNative.rhino_linetype_shapes_read((ON_Linetype*)Native.ConstPointer(linetype), *rows),
                     linetype)
             : Native.Unavailable;
@@ -234,6 +236,14 @@ public sealed class Linetypes : CurrentTable<Linetype> {
                 row.DeleteAllUserStrings();
             })),
         ]);
+
+    [Description("What an object wears to be drawn in this stroke at its width. The document gains the linetype where it has none of the name")]
+    public static IO<Seq<Step<ObjectAttributes>>> Worn(RhinoDoc doc, StrokeStyle style)
+        => (style.IsContinuous
+            ? IO.pure<LinetypeRef>(BuiltInLinetype.Continuous)
+            : Table.TryFind(doc, Name(style)).Bind(found => found.Match(Some: IO.pure, None: () => Table.Put(doc, Name(style), Standard(style).Edits)))
+                .Map<LinetypeRef>(static row => new ComponentRef<Linetype>(row.Id)))
+            .Map(line => Seq(AttributeSteps.Linetype(doc, line), AttributeSteps.PlotWeight(PlotWeight.Of(style.Width))));
 
     // --- [TABLES]
 

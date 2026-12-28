@@ -30,7 +30,7 @@ namespace Rasm.RhinoCommon.Render;
 public enum CheckGrade { Refusal, Caution }
 
 public sealed record RenderPlan(RhinoDoc Document, Seq<RenderJob> Jobs, Seq<FileOutput> Outputs) {
-    public ViewportSet Views { get; init; } = new ViewportTarget.Active();
+    public ViewportSet Views { get; init; } = ViewportTarget.Active;
     public long Reserve { get; init; } = 256L << 20;
     public long Required { get; init; }
     public double MemoryShare { get; init; } = 0.8d;

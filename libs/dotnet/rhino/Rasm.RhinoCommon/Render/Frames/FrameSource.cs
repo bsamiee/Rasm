@@ -65,7 +65,7 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
 
     public IO<FrameSample> Resolved(Option<RhinoDoc> document, CameraView camera, UnitPoint point)
         => document.Filter(_ => SharedObjectId || SharedMaterialId).Match(
-            Some: doc => Viewports.With(doc, new ViewportTarget.Active(), row =>
+            Some: doc => Viewports.With(doc, ViewportTarget.Active, row =>
                 from tolerances in Tolerances.Read(doc, Some(Viewports.SpaceIn(Some(row.Viewport))))
                 from info in use(() => new ViewportInfo(row.Viewport))
                 from pose in IO.lift(CameraPose.Of(info))
@@ -233,15 +233,9 @@ public sealed class FrameSource : IRenderedFrame {
 
     private static Fin<Mask> Feathered(PixelExtent size, int feather) {
         Vector2 half = (new Vector2(size.Width, size.Height) - Vector2.One) / (2f * size.ShortSide);
-        DistanceField inside = new DistanceField.Inverted(DistanceField.Shape.Box(half));
-        Matrix3x2 frame = DistanceField.Frame(size, size.Point(UnitPoint.Center.Vector), UnitsNet.Angle.Zero);
-        Picture distance = new Picture.Generated(size, new ProceduralField.Focus(inside, frame, (float)feather / size.ShortSide, Power: 1, Cap: 1f));
-        int steps = int.Clamp((size.ShortSide - 1) / 2, 1, feather);
-        float[] weights = [.. Enumerable.Range(0, steps + 1).Select(inset => 0.5f * (1f - float.CosPi((float)inset / feather)))
-            .SelectMany(static weight => Enumerable.Repeat(weight, 3))];
-        return Lut1D.From(weights, Vector3.Zero, new Vector3((float)steps / feather)).Map(curve =>
-            new Mask(MaskOperation.Multiply, MaskKey.Lightness(Gamut.StandardRgb),
-                Some<Picture>(new Picture.Point(distance, new ColorTransform.ChannelCurve(curve))), Inverted: false));
+        return new DistanceField.Inverted(DistanceField.Shape.Box(half)).Drawn(FieldPlacement.Default, size).Map(inside => new Mask(
+            MaskOperation.Multiply, MaskKey.Value,
+            Some<Picture>(inside.Through(FieldAnswer.Curved(static share => (1f - float.CosPi(share)) / 2f, (float)feather / size.ShortSide)).Measured(size)), Inverted: false));
     }
 
     private static IO<PixelFrame> Spliced(PixelFrame prior, PixelFrame patch, Rectangle area, Option<Mask> mask)

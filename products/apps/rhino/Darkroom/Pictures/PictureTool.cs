@@ -16,7 +16,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.Viewport;
 using Rhino;
 using Rhino.UI;
 using Wacton.Unicolour;
@@ -104,11 +103,10 @@ internal closed record PictureTool {
                 Overlays.Said(Wording.Write(culture, "Pill.Compare")),
                 Sided(new CompareSide.Plain()),
                 .. workspace.Picture.RegisteredPrevious.Map(_ => Sided(new CompareSide.Prior())).ToSeq(),
-                .. workspace.Picture.LiveViewport.Map(viewport => Row.Run<Workspace>(Wording.Write(culture, "Pill.Model"), held =>
-                    from current in ViewportComparison.CurrentOf(held.Document, new ViewportTarget.Active())
-                    from selected in when(current.ViewportId == viewport, Workspace.Write(held.Document, view =>
-                        Adjusted(held with { View = view }, active => active with { Against = new CompareSide.Model(current.Mode.Id, current.ViewportId) }).View)).As()
-                    select unit).Chosen(Against is CompareSide.Model)).ToSeq(),
+                .. workspace.Picture.Viewer.Map(viewer => Row.Run<Workspace>(Wording.Write(culture, "Pill.Model"), held =>
+                    ViewportComparison.CurrentOf(held.Document, viewer.Viewport).Bind(current => Workspace.Write(held.Document, view =>
+                        Adjusted(held with { View = view }, active => active with { Against = new CompareSide.Model(current.Mode.Id, viewer.Viewport) }).View)))
+                    .Chosen(Against is CompareSide.Model)).ToSeq(),
                 Overlays.Folded(nameof(CompareSide.Look), Named<CompareSide.Look>("Strip.Looks"), workspace.Looks.Stacks.Map(look => Sided(new CompareSide.Look(look.Id)))),
                 Overlays.Folded(nameof(RenderChannel), Named<CompareSide.Channel>("Compare.Channels"), toSeq(RenderGuide.Items)
                     .Filter(guide => frame.Exists(held => held.Channels.Exists(channel => channel == guide.Channel)))

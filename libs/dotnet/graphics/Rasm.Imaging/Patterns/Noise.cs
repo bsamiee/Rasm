@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Text;
+using MathNet.Numerics.Distributions;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -162,6 +163,12 @@ public sealed record NoiseSource(
         return noise with { wavelength = width * noise.wavelength, drift = width * noise.drift, seed = (seed with { Seed = unchecked(seed.Seed + Seed) }).Hashed };
     }
 
+    [Description("The noise from 0 to 1 about one half, its scales in the lengths of a place")]
+    public Field Share(HashSeed seed, field_placement place) {
+        Field level = Patterns.Field.Of(Field(1f, seed) with { place = place });
+        return Swing is > 0f and var swing ? level.Through(FieldAnswer.Straight((-0.5f / swing, 0f), (0.5f / swing, 1f))) : level;
+    }
+
     [Description("The noise as it stands at a moment, for a record that reads no time")]
     public field_noise At(double seconds, HashSeed seed) {
         field_noise noise = Field(1f, seed);
@@ -177,6 +184,38 @@ public sealed record NoiseSource(
             evolution = 0f,
             place = new field_placement { origin = new Vector3((float)(DriftX * seconds), (float)(DriftY * seconds), (float)(-turns * depth)) },
         };
+    }
+}
+
+[Description("Patches of every size up to their reach, which share an area as soil, wear and thin cover do. Lengths count in short sides of the picture")]
+public sealed record Patches(
+    [property: Description("Distance across the largest patches")] float Reach,
+    [property: Description("Share of the area they cover")] float Share) {
+    [Description("Distance across the smallest specks")] public float Finest { get; init; } = 0.0005f;
+    [Description("Power of frequency by which their energy falls. 2 gives every size an equal part, more leaves smoother borders")] public float Exponent { get; init; } = 2f;
+    [Description("0 for patches as dense at their border as inside, 1 for patches that begin at nothing")] public float Rise { get; init; } = 1f;
+    [Description("Length of a patch over its width")] public float Stretch { get; init; } = 1f;
+
+    [Description("How far a place lies within a patch, from 0 outside to 1")]
+    public Field Drawn(HashSeed seed) {
+        const float Crest = 3.5f;
+        return this is not { Reach: > 0f, Share: > 0f } ? 0f : Raised((float)Normal.InvCDF(0d, 1d, double.Min(Share, double.BitDecrement(1d))));
+
+        Field Raised(float lift) {
+            Field noise = Field.Of(new field_noise {
+                wavelength = new Vector3(Reach * float.Max(Stretch, 1f), Reach, 0f), basis = metal_noise_basis_code.perlin, seed = seed.Hashed,
+                octaves = new metal_octaves_parameters {
+                    detail = float.Clamp(float.Log2(Reach / Finest), 0f, (float)metal_octaves_limit.count - 1f), roughness = float.Exp2(1f - Exponent / 2f), lacunarity = 2f,
+                },
+            });
+            Field even = noise.Combined(field_operation.above, 1f - Share, field_lane.y);
+            Field height = (noise.Combined(field_operation.greatest, -lift, field_lane.x) + lift) / (Crest + float.Max(lift, 0.5f - Crest));
+            return Rise switch {
+                <= 0f => even,
+                >= 1f => height,
+                var rise => even.Combined(field_operation.over, height, share: rise),
+            };
+        }
     }
 }
 

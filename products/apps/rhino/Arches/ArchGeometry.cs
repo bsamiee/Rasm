@@ -25,7 +25,7 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
 
     public bool IsCrown => Unit.Address is { Place: 0, Course: 0 };
 
-    public Interval Through => new(-Unit.Kind.Projection * Bay.Length, Bay.Ring.Map(static ring => ring.Depth).IfNone(0d));
+    public Interval Through => new(-Unit.Kind.Projection * Bay.Length, Bay.Depth);
 
     public Seq<double> Measures
         => Seq(Through.T0, Through.T1).Bind(depth => Bay.Splayed(Unit.Face, depth).Shell.Bind(corner => {
@@ -173,12 +173,11 @@ internal static class ArchGeometry {
     [Description("What the arch leaves on a wall for whoever lays its bricks. The axes take meters into the model, z into the wall")]
     public static Fin<Placed<MasonryOpening>> Lining(Conditions conditions, Arch bay, uint work, double metres) {
         (double tolerance, double scale) = (conditions.Tolerances.Absolute, bay.Length * metres);
-        double depth = bay.Ring.Map(static ring => ring.Depth).IfNone(0d);
         return from face in Opening(tolerance / bay.Length, bay, bay.Floor)
                from stones in bay.Ring.IsSome ? ArchStone.Of(bay, tolerance) : Seq<ArchStone>()
                select new Placed<MasonryOpening>(bay.Facing.Origin, bay.Facing.XAxis / metres, bay.Up / metres, bay.Inward / metres, new MasonryOpening(face.Placed(0d, scale)) {
-                   Back = Conversions.Present(!bay.Ring.ForAll(static ring => ring.Square), bay.Splayed(face, depth).Placed(0d, scale)),
-                   Depth = depth * metres,
+                   Back = Conversions.Present(!bay.Ring.ForAll(static ring => ring.Square), bay.Splayed(face, bay.Depth).Placed(0d, scale)),
+                   Depth = bay.Depth * metres,
                    Units = stones.Map(stone => stone.Unit.Placed(0d, scale) with { Work = work }).Strict(),
                });
     }

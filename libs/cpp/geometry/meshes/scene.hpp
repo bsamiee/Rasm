@@ -80,19 +80,17 @@ public:
 
     template <std::invocable<const Progress&> Build>
     auto make(const Progress& progress, const Build& build) const -> std::expected<void, mesh_status> {
+        std::unique_lock held{turn_, std::defer_lock};
         const auto turn = [&](bool taken) -> std::expected<std::optional<bool>, mesh_status> {
             constexpr std::chrono::milliseconds patience{20};
-            return data::outcomes::require(taken || !progress.stopped(), mesh_status_cancelled).transform([&] { return taken ? std::nullopt : std::optional{turn_.try_lock_for(patience)}; });
+            return data::outcomes::require(taken || !progress.stopped(), mesh_status_cancelled).transform([&] { return taken ? std::nullopt : std::optional{held.try_lock_for(patience)}; });
         };
         const auto known = [&] {
             progress.advance(1.0);
             return std::expected<void, mesh_status>{};
         };
         const auto built = [&] { return oneapi::tbb::this_task_arena::isolate([&] { return std::invoke(build, progress); }).transform([&](Value&& made) { value_.emplace(std::move(made)); }); };
-        return data::outcomes::iterate(false, turn).and_then([&](bool) {
-            const std::lock_guard held{turn_, std::adopt_lock};
-            return value_ ? known() : built();
-        });
+        return data::outcomes::iterate(false, turn).and_then([&](bool) { return value_ ? known() : built(); });
     }
 
 private:

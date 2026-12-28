@@ -109,8 +109,7 @@ internal static class ArchEditing {
         => (Prompt.Of("Arch of the row to change, or its number", new ObjectRequest(ObjectType.Curve | ObjectType.Brep) {
             Filter = Some<GetObjectGeometryFilter>((found, _, _) => ArchObjects.Definition.OwnerOf(found).Exists(owner => owner.Id == row.Owner)),
             PreSelect = false, DeselectAllBeforePostSelect = false, AlreadySelectedObjectSelect = true,
-        }, picks => IO.lift(() => Conversions.Present(picks[0].SelectionPoint()).Map(at => row.Arch.Stood.Map((bay, index) => (Index: index,
-                Distance: new Line(bay.Span.Start, bay.Span.End).ClosestPoint(at, limitToFiniteSegment: true).DistanceTo(at)))
+        }, picks => IO.lift(() => Conversions.Present(picks[0].SelectionPoint()).Map(at => row.Arch.Stood.Map((bay, index) => (Index: index, Distance: bay.Span.DistanceTo(at)))
                 .MinBy(static bay => bay.Distance).Index).ToFin(Fault.Of(ArchReason.NoArch, row.Owner)))) with {
             Accepts = new() { Values = [AcceptedValue.Of(new Domain<int>.Measured(Scale.Count.Within(1d, row.Bays)), static number => IO.pure(number - 1))] },
         }).Ask(doc);
@@ -120,7 +119,7 @@ internal static class ArchEditing {
     private static Seq<Command<ArchState>> Placing(CommandRun run, Seq<Guid> ids) => [
         .. Seq(("Transform", false), ("Copy", true)).Map(choice => new Command<ArchState>.Run(state =>
             from arches in ArchObjects.Definition.States(run.Document).Read.Map(rows => rows.Filter(row => ids.Exists(row.Owner.Id.Equals)).Map(static row => row.State).Strict())
-            from moved in Transformed(run.Document, ids, state.Arch.Span.Frame, new ViewportTarget.Active(), choice.Item1, choice.Item2, (transform, _) =>
+            from moved in Transformed(run.Document, ids, state.Arch.Span.Frame, ViewportTarget.Active, choice.Item1, choice.Item2, (transform, _) =>
                 Monoid.combine(arches.Map(arch => arch.Moved(transform).Map(static next => ArchPreview.Contour(next, ArchPreview.Previous)).IfFail(Widget.Empty))))
             select moved) { Name = choice.Item1, Shown = _ => run.Mode is RunMode.Interactive }),
     ];
