@@ -185,7 +185,10 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
         const auto images = parts ? mirrored() : Resource::none;
         const auto drawn = composes ? composed(shown, lit, divided, images, parts ? albedos.specular : Resource::none) : lit;
         const auto averaged = [&] {
-            const auto mean = gathered(weighed(accumulation, history.antialiasing, history.frames),
+            auto settings = weighed(accumulation, history.antialiasing, history.frames);
+            settings.certainty = std::numeric_limits<float>::infinity();
+            settings.clip = std::min(settings.clip, frame_history_live.accumulation.clip);
+            const auto mean = gathered(settings,
                 {.light = drawn, .motion = motion},
                 kept(history_role_antialiased, history_role_antialiased),
                 kept(history_role_antialiased_state, history_role_antialiased_state),
