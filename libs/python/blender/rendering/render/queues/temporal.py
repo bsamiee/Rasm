@@ -34,6 +34,7 @@ from rasm.render_jobs.queues.inventory import Frames, JobCamera
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type Blend = Callable[[bpy.types.Scene, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]]
 type Temporal = Callable[[Addon, bpy.types.Scene, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]]
 
 
@@ -72,11 +73,11 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
             def enabled(settings: G) -> Outcome[tuple[JobScope, ...]]:
                 if not settings.enabled:
                     return Ok((scope,))
-                frames = ranged(scene)
+                frames = scope.frames or ranged(scene)
 
                 def split(_: OutputPath) -> tuple[JobScope, ...]:
                     sources = {held for frame in frames.numbers for held in (frame, *frames.neighbors(frame, scope.camera)) if held is not None}
-                    return copy.replace(scope, raw_frames=tuple(sorted(sources))), copy.replace(scope, raw_source=index, prerequisites=(index,))
+                    return copy.replace(scope, raw_frames=tuple(sorted(sources))), copy.replace(scope, raw_source=index, prerequisites=(index,), tile=None)
 
                 return (
                     temporal_layers(scene, scope, frames)
@@ -164,15 +165,7 @@ def simulation_caches(scene: bpy.types.Scene, layers: Iterable[bpy.types.ViewLay
     )
 
 
-def reconstructed(
-    passes: PassSource,
-    blend: Callable[[bpy.types.Scene, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]],
-    /,
-    *,
-    scene: str,
-    frames: Frames,
-    camera: JobCamera,
-) -> PassSource:
+def reconstructed(passes: PassSource, blend: Blend, /, *, scene: str, frames: Frames, camera: JobCamera) -> PassSource:
     """Returns passes whose picture is blended with the frames beside it, none across a camera cut. Other scenes than the named one keep theirs."""
 
     @lru_cache(maxsize=3)

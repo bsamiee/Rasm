@@ -25,7 +25,7 @@ from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Reason
-from rasm.render.errors import OutputReason
+from rasm.render.errors import RenderReason
 from rasm.render.execution.preflight import preflight
 from rasm.render.formats import OutputFormat
 from rasm.render.paths.templates import OutputPath, ScenePaths
@@ -200,7 +200,7 @@ def test_output_format_refuses_preview_and_validates_hdr_video(scene: bpy.types.
     scene.render.image_settings.media_type = "VIDEO"
     scene.render.image_settings.color_depth = "8"
     settled(write(scene.render.ffmpeg, {"format": "MPEG4", "codec": "H264", "encoder": "SOFTWARE"}))
-    expected = Error(OutputReason.UNSUPPORTED_FORMAT) if scene.view_settings.is_hdr else Ok(None)
+    expected = Error(RenderReason.UNSUPPORTED_FORMAT) if scene.view_settings.is_hdr else Ok(None)
     assert preflight(scene).map_error(lambda faults: faults[0].reason) == expected
 
 

@@ -97,7 +97,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
         return accumulated(map(kept, rendered_scenes(scene))).map(lambda _: None)
 
     def remove(self, frame: int, /) -> Outcome[None]:
-        """Removes what is stored of a frame of every scene, once nothing reads it any more."""
+        """Removes what is stored of a frame of every scene, tiles of another size included, once nothing reads it any more."""
         return accumulated(remove_file(path) for path in self.folder.glob(f"*/{frame}_*.exr")).map(lambda _: None)
 
     # --- [TILES]
@@ -117,7 +117,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
 
     def _stored(self, scene: bpy.types.Scene, frame: int, index: int, region: _Region, /) -> Outcome[StoredTile]:
         sample = SceneFrame(frame, scene.frame_subframe if frame == scene.frame_current else 0.0)
-        folder, stem = self.folder / content_hash(str, scene.name).hex(), f"{frame + sample.subframe if sample.subframe else frame}_{index}"
+        folder, stem = self.folder / content_hash(str, scene.name).hex(), f"{frame + sample.subframe if sample.subframe else frame}_{self.tile or 0}_{index}"
         names, (width, height) = _layer_names(scene), region.rendered[2:]
 
         def whole(path: Path) -> Outcome[Multilayer]:

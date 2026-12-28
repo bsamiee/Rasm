@@ -4,6 +4,8 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
+import sys
+from typing import Protocol
 from uuid import uuid4
 
 import bpy
@@ -15,7 +17,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.capture.results import frame_delivery, Queued
 from rasm.render.capture.slots import slots_of
 from rasm.render.capture.stored_passes import StoredPasses
-from rasm.render.execution.render import RenderCall, rendered_scenes
+from rasm.render.execution.render import FrameFinished, render, RenderCall, rendered_scenes
 from rasm.render.execution.replay import PassSource
 from rasm.render.files.unfinished import bring_in, write_aside
 from rasm.render.files.written import native_files, node_files, Written
@@ -23,12 +25,43 @@ from rasm.render.paths.templates import today
 from rasm.render.queues.plans import scene_of
 from rasm.render.queues.queue import Dispatcher
 from rasm.render.queues.records import no_trailing
-from rasm.render.queues.temporal import reconstructed
+from rasm.render.queues.temporal import Blend, reconstructed
 from rasm.render_jobs.queues.inventory import Job, RenderFrames, Task
 from rasm.render_jobs.workers.batches import Batch, receive_batch
 from rasm.render_jobs.workers.commands import RunCommand
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Publish = Callable[[tuple[Written, ...]], Outcome[tuple[Written, ...]]]
+
+
+class FrameRender(Protocol):
+    """Renders a call and passes the files of each frame on to be put in place."""
+
+    def __call__(self, scene: bpy.types.Scene, call: RenderCall, /, *, alone: bool, publish: Publish | None) -> Outcome[tuple[Written, ...]]:
+        """Renders the call, `alone` for a job of one frame."""
+        ...
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [COMMANDS]
+
+
+def work(namespace: str, /) -> None:
+    """Renders the tasks a supervisor sends on standard input in a Blender with no extension, and ends it with status 1 on a fault.
+
+    A script starts it for a queue of `render_queue` through `HostCommands(commands={RunCommand.WORK: ("--python-expr", "...")})`, with this call and its own namespace.
+    """
+
+    def rendered(scene: bpy.types.Scene, call: RenderCall, /, *, alone: bool, publish: Publish | None) -> Outcome[tuple[Written, ...]]:
+        del alone
+        finished: FrameFinished | None = None if publish is None else lambda _frame, files: publish(files)
+        return render(scene, call, namespace=namespace, finished=finished)
+
+    done = receive_batch(partial(open_batch, namespace, rendered))
+    sys.stderr.writelines(f"{fault.message}\n" for fault in done.swap().default_value(()))
+    sys.exit(int(done.is_error()))
 
 
 def commanded(dispatcher: Dispatcher, arguments: RenderFrames, trailing: tuple[str, ...]) -> Outcome[int]:
@@ -36,7 +69,8 @@ def commanded(dispatcher: Dispatcher, arguments: RenderFrames, trailing: tuple[s
 
     def placed(scene: bpy.types.Scene, root: Path) -> Outcome[tuple[Path, ...]]:
         path = dispatcher.routing.pathed.path(scene, today()).bind(lambda held: dispatcher.routing.placed(scene, held.rerooted(root)))
-        return path.bind(lambda _: deliver_frames(dispatcher, scene, RenderCall(frames=arguments.frames), "render"))
+        call = RenderCall(frames=arguments.frames)
+        return path.bind(lambda _: deliver_frames(scene, call, "render", dispatcher.addon.manifest.id, partial(_dispatched, dispatcher), alone=len(arguments.frames) == 1))
 
     match trailing:
         case (output_root,):
@@ -47,10 +81,19 @@ def commanded(dispatcher: Dispatcher, arguments: RenderFrames, trailing: tuple[s
 
 def worked(dispatcher: Dispatcher, trailing: tuple[str, ...]) -> Outcome[int]:
     """Renders the tasks a supervisor sends on standard input."""
-    return no_trailing(RunCommand.WORK, trailing).bind(lambda _: receive_batch(partial(open_batch, dispatcher))).map(lambda _: 0)
+    opened = partial(open_batch, dispatcher.addon.manifest.id, partial(_dispatched, dispatcher), temporal=dispatcher.temporal.map(lambda blend: partial(blend, dispatcher.addon)).to_optional())
+    return no_trailing(RunCommand.WORK, trailing).bind(lambda _: receive_batch(opened)).map(lambda _: 0)
 
 
-def open_batch(dispatcher: Dispatcher, batch: Batch, /) -> Outcome[Callable[[Task], Outcome[tuple[str, ...]]]]:
+def _dispatched(dispatcher: Dispatcher, scene: bpy.types.Scene, call: RenderCall, /, *, alone: bool, publish: Publish | None) -> Outcome[tuple[Written, ...]]:
+    delivery = frame_delivery(dispatcher.addon, scene, layers=call.layers, queued=Queued.STILLS if alone else Queued.FRAMES, publish=publish)
+    return dispatcher.render.rendered(dispatcher.addon, scene, call, finished=delivery)
+
+
+# --- [TASKS]
+
+
+def open_batch(namespace: str, rendered: FrameRender, batch: Batch, /, *, temporal: Blend | None = None) -> Outcome[Callable[[Task], Outcome[tuple[str, ...]]]]:
     """Returns the render of one task of a job in the scene its file holds, which stays loaded between them."""
     job = batch.job
     stored = _stored(job)
@@ -58,30 +101,30 @@ def open_batch(dispatcher: Dispatcher, batch: Batch, /) -> Outcome[Callable[[Tas
     def opened(scene: bpy.types.Scene, passes: PassSource | None) -> Callable[[Task], Outcome[tuple[str, ...]]]:
         def delivered(task: Task) -> Outcome[tuple[str, ...]]:
             call = RenderCall(frames=job.frames.numbers if job.whole_output else (task.frame,), layers=None if job.layer is None else (job.layer,), passes=passes)
-            files = deliver_frames(dispatcher, scene, call, f"{task.job[:16]}_{task.frame}", queued=Queued.STILLS if len(job.frames.numbers) == 1 else Queued.FRAMES)
+            files = deliver_frames(scene, call, f"{task.job[:16]}_{task.frame}", namespace, rendered, alone=len(job.frames.numbers) == 1)
             return files.bind(lambda found: (stored.remove(task.frame) if job.tile is not None and not job.raw_frames else Ok(None)).map(lambda _: tuple(map(str, found))))
 
-        def render(task: Task) -> Outcome[tuple[str, ...]]:
+        def one(task: Task) -> Outcome[tuple[str, ...]]:
             return delivered(task) if task.tile is None else stored.store(scene, task.frame, task.tile).map(lambda _: ())
 
-        return render
+        return one
 
     def kept(scene: bpy.types.Scene) -> Outcome[bpy.types.Scene]:
         """Keeps the scene the renderer has read between the tiles of a frame."""
         return accumulated(write(source.render, {"use_persistent_data": True}) for source in rendered_scenes(scene) if job.tile is not None).map(lambda _: scene)
 
-    return combined(scene_of(job.scene).bind(kept), pass_source(dispatcher, batch)).map(opened)
+    return combined(scene_of(job.scene).bind(kept), _pass_source(batch, temporal)).map(opened)
 
 
-def deliver_frames(dispatcher: Dispatcher, scene: bpy.types.Scene, call: RenderCall, name: str, /, *, queued: Queued = Queued.FRAMES) -> Outcome[tuple[Path, ...]]:
+def deliver_frames(scene: bpy.types.Scene, call: RenderCall, name: str, namespace: str, rendered: FrameRender, /, *, alone: bool) -> Outcome[tuple[Path, ...]]:
     """Renders frames into hidden folders beside their outputs and puts each one in place once it is whole, or a movie once it has its last frame.
 
-    The scene's own picture is written where no File Output node of the add-on holds the delivery. A frame whose picture is there already stays as it is where the scene does not overwrite.
+    The scene's own picture is written where no File Output node labeled in the namespace holds the delivery. A frame whose picture is there already stays as it is where the scene does not overwrite.
 
     Returns:
         Every file in its place, or the faults of the render, a finisher, a reader or a move.
     """
-    addon, settings = dispatcher.addon, scene.render
+    settings = scene.render
     movie = settings.is_movie_format and settings.save_output
     folder = f".{name}_{uuid4().hex}"
     placed: list[Path] = []
@@ -93,19 +136,19 @@ def deliver_frames(dispatcher: Dispatcher, scene: bpy.types.Scene, call: RenderC
 
         return bring_in((file.path for file in files), folder).map(replaced)
 
-    def rendered(routed: tuple[Written, ...]) -> Outcome[tuple[Path, ...]]:
-        chosen = _unwritten(scene, call, own=not routed)
+    def delivered(routed: tuple[Written, ...]) -> Outcome[tuple[Path, ...]]:
         with ExitStack() as scope:
             scope.callback(lambda: seq.iter(lambda slot: slot.clear(None))(slots_of(scene)))
-            finished = frame_delivery(addon, scene, layers=call.layers, queued=queued, publish=None if movie else published)
-            files = chosen.bind(lambda held: Ok(()) if not held.frames else write_aside(scope, scene, folder).bind(lambda _: dispatcher.render.rendered(addon, scene, held, finished=finished)))
+            files = _wanted(scene, call, own=not routed).bind(
+                lambda held: Ok(()) if not held.frames else write_aside(scope, scene, folder).bind(lambda _: rendered(scene, held, alone=alone, publish=None if movie else published))
+            )
             return files.bind(lambda wrote: published(wrote) if movie else Ok(wrote)).map(lambda _: tuple(placed))
 
-    return node_files(scene, addon.manifest.id, animation=True).map(lambda files: tuple(file for file in files if file.output is not None)).bind(rendered)
+    return node_files(scene, namespace, animation=True).map(lambda files: tuple(file for file in files if file.output is not None)).bind(delivered)
 
 
-def _unwritten(scene: bpy.types.Scene, call: RenderCall, /, *, own: bool) -> Outcome[RenderCall]:
-    """Leaves out frames whose picture is there already where the scene keeps it, and the scene's own picture where nodes write the delivery."""
+def _wanted(scene: bpy.types.Scene, call: RenderCall, /, *, own: bool) -> Outcome[RenderCall]:
+    """Leaves out the frames whose picture the scene keeps, and the scene's own picture where nodes write the delivery."""
     settings = scene.render
     if settings.is_movie_format or not own:
         return Ok(call if own or settings.is_movie_format else RenderCall(frames=call.frames, layers=call.layers, passes=call.passes, write=False))
@@ -119,21 +162,24 @@ def _unwritten(scene: bpy.types.Scene, call: RenderCall, /, *, own: bool) -> Out
     return accumulated(map(missing, frames)).map(lambda absent: RenderCall(frames=tuple(frame for frame, wanted in zip(frames, absent, strict=True) if wanted), layers=call.layers, passes=call.passes))
 
 
+# --- [PASSES]
+
+
 def _stored(job: Job, /) -> StoredPasses:
     return StoredPasses(folder=job.raw_path, tile=job.tile, vectors=(job.scene,) if job.raw_frames else ())
 
 
-def pass_source(dispatcher: Dispatcher, batch: Batch, /) -> Outcome[PassSource | None]:
+def _pass_source(batch: Batch, temporal: Blend | None, /) -> Outcome[PassSource | None]:
     """Returns where a job's frames read their passes, `None` for a job that renders them."""
-    match batch.producer:
-        case None:
+    match batch.producer, temporal:
+        case None, _:
             return Ok(_stored(batch.job).read if batch.job.stores_frames else None)
-        case producer:
-            return dispatcher.temporal.to_result_with(lambda: Fault.of(Reason.ABSENT, batch.job.file, member="temporal reconstruction")).map(
-                lambda blend: reconstructed(_stored(producer).read, partial(blend, dispatcher.addon), scene=producer.scene, frames=producer.frames, camera=producer.camera)
-            )
+        case producer, None:
+            return Error(Fault.of(Reason.ABSENT, producer.file, member="temporal reconstruction"))
+        case producer, blend:
+            return Ok(reconstructed(_stored(producer).read, blend, scene=producer.scene, frames=producer.frames, camera=producer.camera))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ()
+__all__ = ["work"]

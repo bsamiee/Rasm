@@ -3,16 +3,18 @@
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 import datetime
+from queue import SimpleQueue
 import subprocess
+from threading import Thread
 from typing import Final, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import seq
+from expression import Error, identity, NOTHING, Ok, Option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
+from rasm.datablocks.errors import bpy_call
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.render.queues.records import PrepareArguments, Refused, REFUSED_DECODER
@@ -47,10 +49,10 @@ class Observed(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class QueueState:
-    """Last queue observation, its native timer, and the preparation process with guaranteed cleanup on exit/cancel."""
+    """Last queue observation, the read under way, and the preparation process with guaranteed cleanup on exit/cancel."""
 
     def __init__(self, addon: Addon) -> None:
-        """Start with the queue's local files and no pending preparation or timer."""
+        """Start with the queue's local files and no pending preparation or read."""
         self.addon = addon
         access = "--online-mode" if bpy.app.online_access else "--offline-mode"
         self.host = HostCommands(
@@ -61,7 +63,9 @@ class QueueState:
             logs=addon.log.handler,
         )
         self.observed: Option[Observed] = NOTHING
-        self.watching: Callable[[], float | None] | None = None
+        self.observe: Callable[[], Outcome[float | None]] = lambda: Ok(None)
+        self.reading: tuple[SimpleQueue[Outcome[Option[Observed]]], Option[tuple[str, int]]] | None = None
+        self.ended: Option[tuple[str, int]] = NOTHING
         self.preparing: tuple[PrepareArguments, subprocess.Popen[bytes]] | None = None
 
     def started(self, arguments: PrepareArguments, process: subprocess.Popen[bytes]) -> None:
@@ -95,9 +99,9 @@ class QueueState:
             case None:
                 return Ok(NOTHING)
 
-    def refused(self, plan: str, refusal: Refused, /) -> Outcome[Refused]:
+    def refused(self, plan: str, refusal: Refused, /, *, timeout: datetime.timedelta = datetime.timedelta(seconds=30)) -> Outcome[Refused]:
         """Record why the plan could not be prepared."""
-        return RecordFile(path=self.host.files.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).write(refusal).map(lambda _: refusal)
+        return RecordFile(path=self.host.files.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).write(refusal, timeout=timeout).map(lambda _: refusal)
 
     def exited(self) -> Option[tuple[str, int]]:
         """Release an exited process and return the plan and exit status."""
@@ -108,17 +112,24 @@ class QueueState:
             case _:
                 return NOTHING
 
-    @property
-    def timer(self) -> Option[Callable[[], float | None]]:
-        """Active Blender timer for this queue."""
-        return option.of_optional(self.watching).filter(bpy.app.timers.is_registered)
+    def read(self, observation: Callable[[], Outcome[Option[Observed]]], /) -> None:
+        """Runs a read on a thread of its own, which nothing waits for, so a drive that went away never holds Blender."""
+        answer = SimpleQueue[Outcome[Option[Observed]]]()
+        self.reading = answer, self.ended
+        Thread(target=lambda: answer.put(bpy_call(self.host.files.folder, observation).bind(identity)), daemon=True).start()
+
+    def step(self) -> Outcome[float | None]:
+        """Goes on with what is observed."""
+        return self.observe()
+
+    def watch(self, observe: Callable[[], Outcome[float | None]], /) -> None:
+        """Observes on Blender's main loop until the step answers `None`, once however often it is asked for."""
+        self.observe = observe
+        self.addon.scheduler.repeat(self.step, after=1.0)
 
     def close(self) -> Outcome[None]:
-        """Cancel pending preparation and unregister the progress timer."""
-        cancelled = self.cancel()
-        seq.iter(bpy.app.timers.unregister)(self.timer.to_list())
-        self.watching = None
-        return cancelled.map(lambda _: None)
+        """Cancel pending preparation."""
+        return self.cancel().map(lambda _: None)
 
     @classmethod
     @contextmanager
@@ -129,12 +140,6 @@ class QueueState:
             yield state
         finally:
             addon.log.faults(state.close())
-
-    def watched(self, tick: Callable[[], float | None]) -> None:
-        """Start the progress timer if it is idle."""
-        if self.timer.is_none():
-            bpy.app.timers.register(tick, first_interval=1.0, persistent=True)
-            self.watching = tick
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

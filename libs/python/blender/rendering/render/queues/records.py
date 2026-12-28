@@ -1,17 +1,13 @@
 """Preparation requests and what refused them."""
 
-from collections.abc import Callable
-from itertools import chain, starmap
 from pathlib import Path
-from shutil import rmtree
 from typing import Final, Self
 
 from expression import Error, Ok, Option, option
-from expression.extra.result import catch
 import msgspec
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.files import remove_file
+from rasm.records.files import remove_folder
 from rasm.render_jobs.workers.commands import RunCommand
 from rasm.render_jobs.workers.targets import Target
 
@@ -52,17 +48,8 @@ class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
 
     def released(self) -> Outcome[None]:
         """Removes the captured blend and its temporary directory."""
-
-        def discard(operation: Callable[[Path], None], path: Path) -> Outcome[None]:
-            match catch(operation, exception=OSError)(path):
-                case Ok() | Error(error=FileNotFoundError()):
-                    return Ok(None)
-                case Error(error):
-                    return Error(Fault.of(Reason.UNWRITABLE, path, error))
-
-        files = self.capture.to_list()
-        directories = (*((Path.rmdir, file.parent) for file in files), *((rmtree, self.staging(Path(source))) for source in option.of_optional(self.source).to_list()))
-        return accumulated(chain(map(remove_file, files), starmap(discard, directories))).map(lambda _: None)
+        folders = (*(file.parent for file in self.capture.to_list()), *(self.staging(Path(source)) for source in option.of_optional(self.source).to_list()))
+        return accumulated(map(remove_folder, folders)).map(lambda _: None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

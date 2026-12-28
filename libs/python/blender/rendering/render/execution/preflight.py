@@ -28,10 +28,9 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.render.errors import OutputReason
+from rasm.render.errors import RenderReason
 from rasm.render.paths.templates import OutputPath, Pathed
 from rasm.render.resolution.regions import Framing
-from rasm.render.session_errors import SessionReason
 from rasm.render.view_layers.selection import used
 from rasm.render_jobs.outputs import NumberKey, Output, TextKey
 from rasm.render_jobs.queues.inventory import Frames
@@ -158,7 +157,7 @@ def preflight_ocio() -> Outcome[None]:
     colorspace = bpy.data.colorspace
     status = ((colorspace.is_failed_opencolorio_config, "OpenColorIO configuration failed to load"), (colorspace.is_missing_opencolorio_config, "OpenColorIO colorspace, display, or view missing"))
     config = colorspace.ocio_config_path or colorspace.ocio_config_source
-    return accumulated(Error(Fault.of(SessionReason.INVALID_OCIO_CONFIG, config, member=message)) for failed, message in status if failed).map(lambda _: None)
+    return accumulated(Error(Fault.of(RenderReason.INVALID_OCIO_CONFIG, config, member=message)) for failed, message in status if failed).map(lambda _: None)
 
 
 def _movie(scene: bpy.types.Scene, /) -> Outcome[None]:
@@ -170,11 +169,11 @@ def _movie(scene: bpy.types.Scene, /) -> Outcome[None]:
         case False, _, _:
             return Ok(None)
         case True, "HARDWARE", _ if not encoder.hardware_encoder_available:
-            return Error(Fault.of(OutputReason.UNSUPPORTED_FORMAT, encoder, member="hardware FFmpeg encoder unavailable on this host"))
+            return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, encoder, member="hardware FFmpeg encoder unavailable on this host"))
         case True, _, True if encoder.codec not in HDR_CODECS:
-            return Error(Fault.of(OutputReason.UNSUPPORTED_FORMAT, encoder.codec, member=f"HDR video requires codec in {', '.join(sorted(HDR_CODECS))}"))
+            return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, encoder.codec, member=f"HDR video requires codec in {', '.join(sorted(HDR_CODECS))}"))
         case True, _, True if settings.color_depth not in HDR_DEPTHS:
-            return Error(Fault.of(OutputReason.UNSUPPORTED_FORMAT, settings.color_depth, member=f"HDR video requires color depth in {', '.join(sorted(HDR_DEPTHS))}"))
+            return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, settings.color_depth, member=f"HDR video requires color depth in {', '.join(sorted(HDR_DEPTHS))}"))
         case _:
             return Ok(None)
 

@@ -41,7 +41,7 @@ from rasm.render.execution.preflight import file_audit, Preflight, preflight, te
 from rasm.render.execution.renderers import NativeRenderer, Renderer
 from rasm.render.files.routing import RoutingRow
 from rasm.render.queues.controls import cancel_shutdown, open_log, pack_blend, post_test_notice, resume, stop
-from rasm.render.queues.plans import Dispatch, JobScope, Plan, PLAN_DECODER, ranged, scene_of
+from rasm.render.queues.plans import Dispatch, JobScope, Plan, PLAN_DECODER, ranged, scene_of, usual_frames
 from rasm.render.queues.preferences import Queued, QueuePreferences
 from rasm.render.queues.progress import Observed, QUEUES
 from rasm.render.queues.queue import Dispatcher
@@ -81,12 +81,13 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
         def summary(call: Call[Dispatch]) -> Outcome[str]:
             def counts(scope: JobScope) -> Outcome[tuple[int, int]]:
-                return scene_of(scope.scene).map(lambda scene: (len(numbers := ranged(scene).numbers), len(set(scope.raw_frames).difference(numbers))))
+                return scene_of(scope.scene).map(lambda scene: (len(numbers := (scope.frames or ranged(scene)).numbers), len(set(scope.raw_frames).difference(numbers))))
 
             def described(preferences: QueuePreferences, frames: tuple[tuple[int, int], ...]) -> str:
                 delivery = sum(count for count, _ in frames)
                 extra = sum(count for _, count in frames)
-                return "\n".join((type(preferences.target).__name__, f"{len(frames)} jobs, {delivery} delivery frames", *((f"{extra} additional temporal source renders",) if extra else ())))
+                rendered = f"{delivery} stills" if delivery == len(frames) else f"{len(frames)} jobs, {delivery} frames"
+                return "\n".join((type(preferences.target).__name__, rendered, *((f"{extra} additional temporal source renders",) if extra else ())))
 
             def planned(dispatcher: Dispatcher) -> Outcome[tuple[tuple[int, int], ...]]:
                 plan = dispatcher.planned(call.context, call.properties, datetime.datetime.now(datetime.UTC), revising=dispatcher.planning)
@@ -94,9 +95,14 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
             return self.bound(call.addon).bind(lambda dispatcher: combined(dispatcher.preference.read(call.addon), planned(dispatcher)).map(described))
 
-        return Operator.of(Dispatch, icon="RENDER_ANIMATION", condition=Preflight.condition, options=frozenset(), invoke=Popup[Dispatch].dialog(message=summary, fields=("scope",)))(
-            with_service(self.bound, dispatch)
-        )
+        return Operator.of(
+            Dispatch,
+            icon="RENDER_ANIMATION",
+            condition=Preflight.condition,
+            options=frozenset(),
+            invoke=Popup[Dispatch].dialog(message=summary, fields=("scope", "frames", "tile")),
+            seed=lambda _properties, _event, _addon: option.of_optional(bpy.context.scene).map(lambda scene: {"frames": usual_frames(scene).name}).default_value({}),
+        )(with_service(self.bound, dispatch))
 
     @cached_property
     def controls(self) -> tuple[Operator, ...]:
@@ -122,6 +128,10 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         return combined(self.sets.bound(addon), RoutingRow.bound(addon), QueueRun.record.attachment.bound(addon)).map(
             lambda sets, routing, run: Dispatcher(addon, QUEUES[addon], sets, routing, run, self.render, self.planning, self.preparing.or_else(self.planning), self.preference, self.temporal)
         )
+
+    def submitted(self, addon: Addon, plan: Plan, /) -> Outcome[None]:
+        """Sends a plan a script built, as the dialog sends its own."""
+        return self.bound(addon).bind(lambda dispatcher: submit_plan(dispatcher, plan)).map(lambda _: None)
 
     @staticmethod
     def cli(dispatcher: Dispatcher) -> tuple[CliCommand[PrepareArguments], CliCommand[Run | Program], CliCommand[tuple[str, ...]], CliCommand[RenderFrames]]:
@@ -210,12 +220,17 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
 def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Finished]:
     """Plan render jobs and prepare their files in a background process before submission."""
-    context, addon, moment = call.context, call.addon, datetime.datetime.now(datetime.UTC)
-    day = moment.astimezone().date()
-    pathed = dispatcher.routing.pathed
+    planned = dispatcher.planned(call.context, call.properties, datetime.datetime.now(datetime.UTC), revising=dispatcher.preparing)
+    return planned.bind(partial(submit_plan, dispatcher))
+
+
+def submit_plan(dispatcher: Dispatcher, plan: Plan, /) -> Outcome[Finished]:
+    """Audits every job of a plan, then prepares their files in a background process and sends them where the preferences say."""
+    context, addon = bpy.context, dispatcher.addon
+    day, pathed = plan.moment.astimezone().date(), dispatcher.routing.pathed
 
     def audited(scope: JobScope, scene: bpy.types.Scene) -> Outcome[None]:
-        frames = ranged(scene)
+        frames = scope.frames or ranged(scene)
         match scope.camera:
             case MarkedCamera(camera=camera, markers=markers) as bound:
                 gaps = tuple(next(run) for missing, run in groupby(frames.numbers, key=lambda frame: bound.at(frame).is_none()) if missing)
@@ -229,28 +244,23 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Finished]:
                     option
                     .of_optional(bpy.data.objects.get(name))
                     .to_result_with(partial(Fault.of, Reason.ABSENT, bpy.data.objects, member=name))
-                    .bind(lambda found: typed(bpy.types.Camera, binding, found.data))
+                    .bind(lambda found, binding=binding: typed(bpy.types.Camera, binding, found.data))
                     for binding, name in bindings
                 ),
             )),
             pathed.path(scene, day).bind(partial(templated, scene=scene, frames=frames, layer=scope.layer)),
-            option.of_optional(scope.layer).map(lambda name: layer_of(scene, name).map(lambda _: None)).default_value(Ok(None)),
-            FrameSize.framing(dispatcher.addon, scene).bind(lambda framing: preflight(scene, framing=framing)),
+            Ok(None) if scope.layer is None else layer_of(scene, scope.layer).map(lambda _: None),
+            FrameSize.framing(addon, scene).bind(lambda framing: preflight(scene, framing=framing)),
         ).map(lambda *_: None)
 
-    def planned(plan: Plan, preferences: QueuePreferences, manager: bpy.types.WindowManager, host_preferences: bpy.types.Preferences) -> Outcome[Finished]:
+    def sent(preferences: QueuePreferences, manager: bpy.types.WindowManager, host_preferences: bpy.types.Preferences) -> Outcome[Finished]:
         return combined(file_audit(), accumulated(scene_of(scope.scene).bind(partial(audited, scope)) for scope in plan.scopes)).bind(
             lambda *_: launched(dispatcher, plan, preferences, manager, host_preferences.filepaths.render_output_directory)
         )
 
     return (
-        combined(
-            dispatcher.planned(context, call.properties, moment, revising=dispatcher.preparing),
-            dispatcher.preference.read(addon),
-            context_member(context, bpy.types.WindowManager),
-            context_member(context, bpy.types.Preferences),
-        )
-        .bind(planned)
+        combined(dispatcher.preference.read(addon), context_member(context, bpy.types.WindowManager), context_member(context, bpy.types.Preferences))
+        .bind(sent)
         .bind(lambda done: dispatcher.watched().map(lambda _: done))
     )
 
