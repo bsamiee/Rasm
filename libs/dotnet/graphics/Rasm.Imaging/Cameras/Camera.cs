@@ -58,7 +58,8 @@ public sealed partial record LensFocus {
                 ImagingReason.Range, this)
             .Map(_ => this);
 
-    private Lens_focus Optics => new() {
+    [Description("The focus in meters and radians, as kernels and scenes read it")]
+    public Lens_focus Optics => new() {
         focal_length = (float)FocalLength.Meters, f_number = FNumber, sensor_height = (float)SensorHeight.Meters, distance = (float)Distance.Meters,
         tilt = new Vector2((float)TiltAcross.Radians, (float)TiltUp.Radians), curvature = (float)Curvature.InverseMeters,
     };

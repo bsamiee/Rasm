@@ -12,6 +12,7 @@ using Rasm.Materials.Forming;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
+using Rasm.Metal.Pipelines;
 
 namespace Rasm.Materials.Metal;
 
@@ -212,6 +213,13 @@ public sealed record DepthRange(UnitsNet.Length Zero, UnitsNet.Length One) {
         return new() { scale = (float)(last - first), offset = (float)first, empty = zero > one ? 0f : 1f, reciprocal = even ? 0u : 1u };
     }
 
+    [Description("Distance along the view that a number of the depth plane stands for, none where nothing stands, as to focus on the place a person picks")]
+    public Option<UnitsNet.Length> At(float stored, LensProjection lens) {
+        shading_camera_depth coding = Parameters(lens);
+        double line = (double)coding.scale * stored + coding.offset;
+        return stored != coding.empty && line > 0d ? Some(Meters(coding.reciprocal is 0u ? line : 1d / line)) : None;
+    }
+
     private static UnitsNet.Length Meters(double distance) => UnitsNet.Length.FromMeters(distance);
 }
 
@@ -231,7 +239,7 @@ public sealed record SceneFraming(Vector3 Toward) {
     internal material_view Parameters => new() { toward = Toward, up = Up.IfNone(Vector3.Zero), distance = Distance, share = Share };
 }
 
-[Description("A framing of the scene, or a camera in meters from its origin, whose lens keeps its window at any size of the picture")]
+[Description("A framing of the scene, which is sharp throughout, or a camera in meters from its origin, whose lens keeps its window at any size of the picture. A camera with a focus blurs what stands before and behind it, by any method, and its planes beside the light stay sharp")]
 public readonly union SceneCamera(SceneFraming, Camera);
 
 // --- [SAMPLING]
@@ -276,10 +284,11 @@ public sealed record SceneSampling {
     [Description("What decides the light of a picture, whose samples gather for as long as it stays")]
     internal SceneSampling Gathering => this with { Samples = 0u, Step = 0u };
 
-    internal material_shot Shot(shading_camera_view view, UnitsNet.Luminance white) {
+    internal material_shot Shot(Camera camera, DepthRange depth, UnitsNet.Luminance white) {
         material_sampling sampling = _held with { white_luminance = (float)white.CandelasPerSquareMeter };
         return new() {
-            view = view with { jitter = Jitter.IfNone(Vector2.Zero) },
+            view = camera.Metric() with { depth = depth.Parameters(camera.Lens), jitter = Jitter.IfNone(Vector2.Zero) },
+            focus = camera.Focus.Map(static focus => focus.Optics).IfNone(default(Lens_focus)),
             centered = Jitter.IsSome ? 1u : 0u,
             sampling = Method switch {
                 SceneMethod.Shaded { Sharp: var sharp } => sampling with { method = sharp ? material_method.formed : material_method.shaded },
