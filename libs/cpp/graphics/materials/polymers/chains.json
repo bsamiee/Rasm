@@ -517,7 +517,7 @@
             ]
         },
         "bath_suds": {
-            "synonyms": ["bubble bath", "soap foam", "dish suds"],
+            "synonyms": ["bubble bath", "soap foam", "dish suds", "lather"],
             "source": "A raft of suds parting over a quarter of a meter of water in a white tub. Reach and share of the raft assumed",
             "width": 0.3,
             "fields": { "raft": { "stage": "material_patches", "share": 0.75, "size": 0.25, "finest": 0.01, "hurst": 0.8, "border": 0.004, "seed": 31 } },
