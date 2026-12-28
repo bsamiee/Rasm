@@ -116,9 +116,8 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
         const Surface_state clay = before.clay;
         const Pigment coat = color.dispersed(1.0F) * depth;
         const auto surface = recolored(clay.surface, mix(clay.bands(), (dry ? coat + soaked : coat).over(clay.bands()), share.value));
-        return with<&Dressed_clay::clay, &Dressed_clay::mixture>(before,
-            clay.with<&Surface_state::surface>(surface).raised(section(mark.edge) * thickness),
-            dry ? mixture : with<&Glaze_mixture::under>(mixture, mixture.under + soaked * carried));
+        return with<&Dressed_clay::clay, &Dressed_clay::mixture>(
+            before, clay.with<&Surface_state::surface>(surface).raised(section(mark.edge) * thickness), dry ? mixture : with<&Glaze_mixture::under>(mixture, mixture.under + soaked * carried));
     };
     const auto filled = [&] {
         const Glaze_mixture held = mixture.holding(color, film.ior, share.value);
@@ -191,7 +190,8 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
         });
     };
     const auto dressed = [&](const Glaze_mixture mixture, const material_film film) {
-        return decorated(piece, false, Dressed_clay{piece, mixture}, [&](const Dressed_clay before, const material_decoration figure, const Motif_trace mark) { return figure.laid(before, mark, film); });
+        return decorated(
+            piece, false, Dressed_clay{piece, mixture}, [&](const Dressed_clay before, const material_decoration figure, const Motif_trace mark) { return figure.laid(before, mark, film); });
     };
     const auto enameled = [&](const Surface_state ground, const Dual<2> kept, const float ior, const float reduction) {
         return decorated(ground, true, ground, [&](const Surface_state before, const material_decoration figure, const Motif_trace mark) { return figure.fixed(before, kept, mark, ior, reduction); });
@@ -202,8 +202,7 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
         const material_film film = fired.coat.film;
         const Dressed_clay bare = dressed(fired.mixture, film);
         const Dual<2> poured = max(bare.load + glaze.pour(piece.stock, glaze.melt.seed) * (1.0F / film.total()), 0.0F);
-        const Film_laying laying = with<&Film_laying::place, &Film_laying::load, &Film_laying::margin>(
-            laid_over(bare.clay, film), piece.stock, poured * (1.0F - own.bare(piece.stock)), bare.margin);
+        const Film_laying laying = with<&Film_laying::place, &Film_laying::load, &Film_laying::margin>(laid_over(bare.clay, film), piece.stock, poured * (1.0F - own.bare(piece.stock)), bare.margin);
         const Surface_state coated = glaze.over(bare.clay.with<&Surface_state::edge>(frame.rim(held)), fired, laying, bare.mixture, [&](const Surface_state glass, const Dual<2> kept) {
             return enameled(glass, kept, film.ior, fired.mixture.reduction);
         });
