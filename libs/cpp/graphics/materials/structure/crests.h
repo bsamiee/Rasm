@@ -1,11 +1,14 @@
 #pragma once
 
+#include "graphics/materials/stage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/sample.h"
+#include "graphics/shading/fields/site.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
@@ -13,23 +16,29 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_crests {
-    float wavelength PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance between crests along the way that formed them, 0 for none") USUAL(0.03F, 30.0F);
-    float index PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Wavelength over height, 0 for none") USUAL(4.0F, 25.0F);
-    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Way the wind, the water or the flow ran");
-    float run PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Length of a crest over the wavelength before it forks, bends or ends on its neighbor") USUAL(2.0F, 20.0F);
-    float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of half a turn the crests spread over") USUAL(0.05F, 0.5F);
-    float sharpness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Brink over a flat trough at 1, sand at 0.5, straight flanks at 0, round ropes with creases between them at -1");
-    float repose PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Steepest slope of the lee flank, 0 where both flanks are alike") USUAL(0.5F, 0.6F);
-    float flows PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the tongues that ran down the lee flank over the height of the crest, most of it halfway down") USUAL(0.0F, 0.15F);
-    float tongue PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between those tongues along the crest") USUAL(0.01F, 0.5F);
-    uint32_t seed MEANING("Draw of the crests");
+typedef struct ROLE(field, 1.0F) material_crests {
+    float wavelength PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance between crests along the way that formed them, 0 for none") USUAL(0.03F, 30.0F) SUBJECT(pattern);
+    float index PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Wavelength over height, 0 for none") USUAL(4.0F, 25.0F) SUBJECT(relief);
+    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Way the wind, the water or the flow ran") SUBJECT(pattern);
+    float run PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Length of a crest over the wavelength before it forks, bends or ends on its neighbor") USUAL(2.0F, 20.0F) SUBJECT(pattern);
+    float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of half a turn the crests spread over") USUAL(0.05F, 0.5F) SUBJECT(pattern);
+    float sharpness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Brink over a flat trough at 1, sand at 0.5, straight flanks at 0, round ropes with creases between them at -1") SUBJECT(relief);
+    float repose PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Steepest slope of the lee flank, 0 where both flanks are alike") USUAL(0.5F, 0.6F) SUBJECT(relief);
+    float flows PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the tongues that ran down the lee flank over the height of the crest, most of it halfway down") USUAL(0.0F, 0.15F)
+        SUBJECT(relief);
+    float tongue PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between those tongues along the crest") USUAL(0.01F, 0.5F) SUBJECT(pattern);
+    uint32_t seed SEED("Draw of the crests");
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return wavelength > 0.0F && index > 0.0F; }
 
     auto height() const -> float { return active() ? wavelength / index : 0.0F; }
 
     auto operator()(const Surface_location at, const metal::float3x3 bend = metal::float3x3(0.0F)) const -> Dual<2>;
+
+    template <typename Read>
+    auto operator()(const Field_site at, const Read) const -> Field_sample {
+        return (*this)(at.location());
+    }
 #endif
 } material_crests;
 

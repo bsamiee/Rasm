@@ -1,5 +1,7 @@
 #pragma once
 
+#include "graphics/materials/structure/crests.h"
+#include "graphics/materials/structure/roughness.h"
 #include "identity.h"
 #include "reading.h"
 #include "surroundings.h"
@@ -15,7 +17,9 @@
     APPLY(material_shelter) \
     APPLY(material_curvature) \
     APPLY(material_facing) \
-    APPLY(material_edge)
+    APPLY(material_edge) \
+    APPLY(material_patches) \
+    APPLY(material_crests)
 
 #ifdef __METAL_VERSION__
 
