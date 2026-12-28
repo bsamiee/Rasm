@@ -1,0 +1,161 @@
+internal import ChartsLayout
+internal import CoreGraphics
+internal import Darwin
+internal import Effects
+internal import Fixtures
+@unsafe @preconcurrency internal import Metal
+internal import Rendering
+internal import ShadingLayout
+internal import SwiftUI
+internal import Synchronization
+internal import Vector
+internal import VectorLayout
+internal import simd
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private let linear = EffectContext(destination: .extendedLinearSRGB)
+private let unit = ChartFrame(across: ChartAxis(from: 0, to: 1), up: ChartAxis(from: 0, to: 1))
+let heat: [SIMD4<Float>] = [SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)]
+
+private func scattered(_ count: Int, on device: any MTLDevice) throws(RenderingError) -> (across: ChartColumn, up: ChartColumn) {
+    var random = SeededGenerator(seed: UInt64(count))
+    let places = (0..<(2 * count)).map { _ in Float.random(in: 0..<1, using: &random) }
+    return (try ChartColumn(Array(places.prefix(count)), on: device), try ChartColumn(Array(places.suffix(count)), on: device))
+}
+
+private func treemap(_ leaves: Int, on device: any MTLDevice) throws(RenderingError) -> BarLayer {
+    let side = Int(Double(leaves).squareRoot())
+    let step = 1 / Float(side)
+    let children = (0..<leaves).map { index in
+        let (across, up, hue) = (step * Float(index % side), step * Float(index / side), Float(index % 17) / 17)
+        return TreemapTile(across: across...(across + step), up: up...(up + step), color: .light(SIMD4(0.2 + 0.7 * hue, 0.9 - 0.5 * hue, 0.75 - 0.5 * hue, 1)))
+    }
+    let root = TreemapTile(across: 0...1, up: 0...1, color: .light(SIMD4(0.15, 0.2, 0.28, 1)), children: children)
+    var layer = try BarLayer([root], rising: 0.6, light: BarLayer.Cushions([], light: SIMD3(0.5, 0.6, 1)), on: device)
+    layer.edge.gap = SIMD2(4, 4)
+    return layer
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Workload {
+    private static func chart<Layer: ChartLayer>(
+        _ regime: String, in frame: ChartFrame = unit, _ layer: @escaping @Sendable (Stage) async throws(any Error) -> Layer
+    ) -> Self {
+        Self(String(describing: Layer.self), regime) { stage in
+            let (layer, session) = (try await layer(stage), ComputeEffectSession(device: stage.device))
+            return { _, graph throws(RenderingError) in try frame.encode([layer], into: stage.output, size: CGSize(width: 1_920, height: 1_080), in: linear, session: session, graph: &graph) }
+        }.shows(light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1)
+    }
+
+    // --- [WORKLOADS]
+
+    @ListBuilder<Workload> static var charts: [Self] {
+        let samples = 131_072
+        let running = ChartFrame(across: ChartAxis(from: 0, to: Double(samples)), up: ChartAxis(from: -1, to: 1))
+        chart("40-lines-of-131072", in: running) { stage in
+            let lines = try (0..<40).map { line throws(RenderingError) in
+                let level = Float(line) / 40
+                let values = (0..<samples).map { index -> Float in
+                    let place = Float(index)
+                    return 0.6 * sin(0.01 * place) + 0.2 * cos(0.037 * place) + 0.2 * level
+                }
+                return SeriesLayer.Line(try ChartColumn(values, on: stage.device), width: 2.5, color: .light(SIMD4(0.2, 0.78, 1, 1)))
+            }
+            return SeriesLayer(lines, bands: [SeriesLayer.Band(upper: 0, colors: ColorScale(-1...1, colors: heat))])
+        }.with { series in series.costs = [.timed, .instructions] }
+        chart("bars-of-131072", in: running) { stage in
+            let values = (0..<samples).map { index -> Float in
+                let place = Float(index)
+                return sin(0.015 * place) * (0.4 + 0.5 * abs(cos(0.002 * place)))
+            }
+            return WaveformLayer(try ChartColumn(values, on: stage.device), playhead: 0.35, played: .light(SIMD4(0.25, 0.85, 0.55, 1)), remaining: .light(SIMD4(0.45, 0.48, 0.54, 0.7)))
+        }
+        Self("SeriesLayer", "40-lines-in-chalk-1-live") { stage in
+            let level = { @Sendable (line: Int, count: Int) -> [Float] in
+                let middle = 0.05 * Float(line) - 1
+                return (0..<count).map { index in middle + 0.02 * sin(0.003 * Float(index)) }
+            }
+            let still = try (1..<40).map { line throws(RenderingError) in
+                SeriesLayer.Line(try ChartColumn(level(line, 2 * samples), on: stage.device), width: 3, medium: .chalk, color: .light(SIMD4(0.9, 0.9, 0.85, 1)))
+            }
+            let (signal, session) = (try ChartSignal<Float>(keeping: samples, on: stage.device), ComputeEffectSession(device: stage.device))
+            try signal.append(level(0, samples))
+            return { step, graph throws(RenderingError) in
+                let live = SeriesLayer.Line(try signal.append([Float](repeating: -1, count: 512)), width: 3, medium: .chalk, color: .light(SIMD4(1, 0.8, 0.3, 1)))
+                let start = Double(512 * (step + 1) % samples)
+                let shown = ChartFrame(across: ChartAxis(from: start, to: start + Double(samples)), up: ChartAxis(from: -1.1, to: 1.1))
+                try shown.encode([SeriesLayer([live] + still)], into: stage.output, size: CGSize(width: 1_920, height: 1_080), in: linear, session: session, graph: &graph)
+            }
+        }.with { chalk in chalk.costs = [.timed, .instructions] }.shows(light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1)
+
+        // --- [MARKS]
+
+        chart("131072-points") { stage in
+            let places = try scattered(131_072, on: stage.device)
+            return BinLayer(across: places.across, up: places.up, colors: ColorScale(0...16, colors: heat))
+        }
+        chart("16384-marks") { stage in
+            let places = try scattered(16_384, on: stage.device)
+            let kinds = try ChartColumn((0..<16_384).map { index in UInt8(index % 4) }, on: stage.device)
+            let rows = MarkLayer.Rows(across: places.across, up: places.up, radius: .number(4), color: .colors(kinds, of: heat.map(EffectColor.light)))
+            return MarkLayer(rows, crowding: MarkLayer.Crowding(.init(handover: .zero, thinning: 0.5), cells: ChartCells(size: 16)))
+        }.with { marks in marks.costs = [.timed, .instructions] }
+        let spans: KeyValuePairs<String, Double> = ["cells": 1, "marks": 0.002]
+        spans.map { name, span in
+            chart("10-million-as-\(name)", in: ChartFrame(across: ChartAxis(from: 0.3, to: 0.3 + span), up: ChartAxis(from: 0.3, to: 0.3 + span))) { stage in
+                let places = try scattered(10_000_000, on: stage.device)
+                let rows = MarkLayer.Rows(across: places.across, up: places.up, radius: .number(2), color: .color(.light(SIMD4(0.2, 0.78, 1, 1))))
+                return MarkLayer(rows, crowding: MarkLayer.Crowding(.init(handover: SIMD2(8, 64), thinning: 0), colors: ColorScale(0...4_000, colors: heat)))
+            }
+        }
+        chart("treemap-of-1024") { stage in try treemap(1_024, on: stage.device) }
+        Self("RadialGauge", "24-ticks-and-a-glow") { stage in
+            let gauge = RadialGauge(
+                0.35, width: 0.12, ramp: [.light(SIMD4(0, 1, 1, 1)), .light(SIMD4(0, 0, 1, 1)), .light(SIMD4(0.2, 0, 0.2, 1))], track: .light(SIMD4(0.2, 0.2, 0.2, 0.3)),
+                ticks: .init(count: 24, length: 0.05, color: .white), glow: .init(radius: 24, strength: 0.5), margin: 0.05)
+            let session = ComputeEffectSession(device: stage.device)
+            return { _, graph throws(RenderingError) in
+                try gauge.frame.encode(gauge.layers, into: stage.output, size: CGSize(width: 1_920, height: 1_080), in: linear, session: session, graph: &graph)
+            }
+        }.with { gauge in gauge.costs = [.timed, .instructions] }.shows(light: 0.005...1, detail: 1e-3...1, changed: 0.9...1)
+
+        // --- [PICTURES]
+
+        chart("128-cells") { stage in
+            var colors = ColorScale(0...1, colors: heat)
+            (colors.scale, colors.smoothing) = (colors.scale.banded(into: 8), 0.3)
+            let field = try await stage.waves(SIMD2(128, 128))
+            return PictureLayer(ChartPicture(field, across: 0...1, up: 0...1), colors: colors, edge: chart_edge(corners: SIMD4(repeating: 2), gap: SIMD2(1, 1), least: .zero))
+        }
+        Self("PictureRing", "512-bins-a-column") { stage in
+            let columns = try [Float(-80), 0].map { level throws(RenderingError) in try ChartColumn([Float](repeating: level, count: 512), on: stage.device) }
+            let ring = Mutex(try PictureRing(columns: 256, rows: 512, on: stage.device))
+            let session = ComputeEffectSession(device: stage.device)
+            let frame = ChartFrame(across: ChartAxis(from: 0, to: 256), up: ChartAxis(from: 1, to: 512, transfer: .logarithmic))
+            return { step, graph throws(RenderingError) in
+                let next = try ring.withLock { ring throws(RenderingError) in
+                    let appended = try ring.appending(columns[step.isMultiple(of: 8) ? 1 : 0])
+                    ring = appended.next
+                    return appended
+                }
+                try graph.encode(next.pass)
+                let picture = ChartPicture(next.next.texture, across: 0...256, up: -0.5...511.5, columns: next.next.columns)
+                try frame.encode(
+                    [PictureLayer(picture, colors: ColorScale(-80...0, colors: heat))], into: stage.output, size: CGSize(width: 1_920, height: 1_080), in: linear, session: session, graph: &graph)
+            }
+        }.shows(light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1)
+        chart("8-points-apart") { stage in
+            let flow = FlowField(ChartPicture(try await stage.vortex(), across: 0...1, up: 0...1), second: .down)
+            return TrailLayer(flow, time: 0.5, speed: 0.1, spacing: 8, colors: ColorScale(0...1, colors: heat))
+        }
+        chart("32-steps") { stage in
+            let flow = FlowField(ChartPicture(try await stage.vortex(), across: 0...1, up: 0...1), second: .down)
+            return StreakLayer(flow, colors: ColorScale(0...1, colors: heat), length: 18, grain: 4, steps: 32)
+        }
+        Self(ScaledColors(ColorScale(0...1, colors: heat)), "by-light").shows(light: 0.3...2.5, detail: 0.2...4, changed: 0.8...1)
+        Self(ScaledColors(ColorScale(0.02...0.52, colors: heat), reading: .distance(to: Image(systemName: "square"), by: .init(reach: 2))), "by-distance") { stage in stage.photographs[1] }
+            .shows(light: 0.1...3, detail: 1e-3...5, changed: 0.8...1)
+    }
+}
