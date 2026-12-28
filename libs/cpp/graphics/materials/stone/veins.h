@@ -37,12 +37,11 @@ struct Overlay {
     Dual<2> exposed = 1.0F;
     Dual<2> rise;
     Dual<2> hardness;
+    Dual<2> unstated;
     float3 kept = 1.0F;
     float foremost = 0.0F;
     Dual<2> edge = -FLT_MAX;
     float breadth = INFINITY;
-
-    static auto resistance(const material_constituent mineral) -> float { return mineral.hardness > 0.0F ? mineral.hardness : material_texel_unformed().hardness; }
 
     auto over(const material_constituent below, const Dual<2> share, const Dual<2> relief, const float opacity = 1.0F, const Dual<2> border = -FLT_MAX, const float grain = INFINITY) const -> Overlay {
         const Dual<2> area = saturate(share);
@@ -62,7 +61,8 @@ struct Overlay {
             .gloss = gloss + glossed.value * squared * squared,
             .exposed = exposed * (1.0F - area),
             .rise = rise + glossed * relief,
-            .hardness = hardness + glossed * resistance(below),
+            .hardness = hardness + glossed * below.hardness,
+            .unstated = below.hardness > 0.0F ? unstated : unstated + glossed,
             .kept = kept,
             .foremost = metal::max(foremost, glossed.value),
             .edge = nearest ? border : edge,
@@ -75,6 +75,7 @@ struct Overlay {
     auto constituent() const -> material_constituent {
         const float hidden = 1.0F - transmittance;
         const float covered = 1.0F - exposed.value;
+        const float stated = covered - unstated.value;
         return {
             .color = color / hidden,
             .free_path = safe_div(path, float3(scattered)),
@@ -83,14 +84,14 @@ struct Overlay {
             .ior = index / covered,
             .metalness = conducting / hidden,
             .relief = 0.0F,
-            .hardness = hardness.value / covered
+            .hardness = stated > 0.5F * covered ? hardness.value / stated : 0.0F
         };
     }
 
     auto laid(const Surface_state held, const uint kind) const -> Surface_state {
         return held
             .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::hardness, &Surface_state::constituent_edge, &Surface_state::constituent_breadth>(
-                constituent().surface(held.surface), kind, hardness, edge, breadth)
+                constituent().surface(held.surface), kind, hardness + unstated * held.hardness, edge, breadth)
             .raised(rise);
     }
 };
