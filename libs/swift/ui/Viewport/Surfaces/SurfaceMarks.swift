@@ -79,15 +79,17 @@ extension viewport_plane {
 }
 
 extension SurfaceMarks {
+    var refusals: [RenderingError.Refusal] { record.refusals + rows.flatMap(\.family.refusals) }
+
     func plan(over surface: SurfacePicture, toned light: (any MTLTexture)?, into ink: any MTLTexture) throws(RenderingError) -> Pass.Plan? {
         let camera = surface.camera
         let drawn = rows.compactMap { row in
-            (row.material.map(surface.number) ?? viewport_every_surface).map { material in viewport_mark(family: row.family, ink: row.ink, material: material, cut: row.faces.number) }
+            (row.material.map(surface.number) ?? viewport_every_surface).map { material in viewport_mark(family: row.family.held, ink: row.ink, material: material, cut: row.faces.number) }
         }
         let sheets = [plane?.sheet ?? record.frame.sheet] + surface.cuts.map(\.sheet)
         let (scene, visible) = ((camera.origin.x, camera.origin.y, camera.origin.z), camera.visibleHeight ?? 0)
         let whole = try camera.whole(of: ink)
-        var marks = record
+        var marks = record.held
         (marks.camera, marks.pixel, marks.count) = (try camera.view(of: ink), surface.pixel, UInt32(clamping: drawn.count))
         marks.weights = tone.measure == nil ? record.weights : packed_float3(x: 1, y: 0, z: 0)
         return drawn.isEmpty
@@ -97,8 +99,8 @@ extension SurfaceMarks {
                 drawn.withUnsafeBufferPointer { rows in
                     sheets.withUnsafeBufferPointer { sheets in
                         let marking = unsafe viewport_marking(
-                            marks: marks, rows: rows.baseAddress.unsafelyUnwrapped, sheets: sheets.baseAddress, whole: whole, scene: scene, visible: visible,
-                            sheet_count: UInt32(sheets.count), reserved: 0)
+                            marks: marks, rows: rows.baseAddress.unsafelyUnwrapped, sheets: sheets.baseAddress, whole: whole, scene: scene, visible: visible, sheet_count: UInt32(sheets.count),
+                            reserved: 0)
                         return withUnsafePointer(to: marking) { marking in unsafe viewport_mark_plan(marking, request, storage, size, refusal) }
                     }
                 }

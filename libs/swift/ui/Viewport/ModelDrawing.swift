@@ -269,7 +269,7 @@ struct ModelPicture {
     }
 
     func seen(through pose: CameraPose, width: Int, height: Int, pixel: Float, graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, camera: Camera, isRefining: Bool) {
-        let points = style.marks.map(\.record.outline_width).reduce(style.relief.map { relief in max(relief.near_radius, relief.far_radius) } ?? 0, max)
+        let points = style.marks.map(\.record.held.outline_width).reduce((style.relief?.held).map { relief in max(relief.near_radius, relief.far_radius) } ?? 0, max)
         let neighbors = max(points / pixel, style.lines?.reach(across: pixel) ?? 0)
         let faces = LensFaces(around: pose, width: width, height: height, neighbors: Double(neighbors))
         let picture = try graph.texture(SurfacePlanes.descriptor(.rgba16Float, width: width, height: height), label: "Viewport.Lens")

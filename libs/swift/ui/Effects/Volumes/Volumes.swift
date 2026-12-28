@@ -59,7 +59,7 @@ public import ShadingLayout
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
         volumes.flatMap(\.stated.refusals) + view.refusals + lamps.flatMap(\.record.refusals) + masks.flatMap(\.record.refusals)
-            + shades.compactMap { shade in effect_volume_shade.parameter(\.bias)?.refusal(of: Double(shade.bias)) }
+            + shades.flatMap { shade in effect_volume_shade.refusals(of: shade.bias, at: \.bias) }
     }
 
     // --- [PASSES]

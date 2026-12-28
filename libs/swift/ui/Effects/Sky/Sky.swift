@@ -91,7 +91,7 @@ internal import simd
     }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
-        let stated = [effect_sky_scene.parameter(\.samples)?.refusal(of: Double(samples)), effect_sky_scene.parameter(\.exposure)?.refusal(of: Double(exposure))].compactMap(\.self)
+        let stated = effect_sky_scene.refusals(of: Double(samples), at: \.samples) + effect_sky_scene.refusals(of: exposure, at: \.exposure)
         let above = bodies.flatMap(\.form.refusals) + towns.flatMap(\.refusals) + (night?.form.refusals ?? []) + (aurora?.refusals(in: frame) ?? [])
         return stated + air.refusals + above + fogs.flatMap(\.form.refusals) + (clouds?.refusals ?? [])
     }

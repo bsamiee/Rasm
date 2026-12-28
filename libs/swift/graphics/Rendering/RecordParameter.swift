@@ -85,8 +85,8 @@ extension ListedRecord where Self: BitwiseCopyable {
         return RecordLayout(of: Self.self).fields.first { field in field.offset == place }?.parameter
     }
 
-    public static func refusal(of number: Double, at member: KeyPath<Self, some FieldNumber>) -> RenderingError.Refusal? {
-        parameter(member).flatMap { parameter in parameter.refusal(of: number, at: "\(String(describing: Self.self)).\(parameter.name)") }
+    public static func refusals(of number: some BinaryFloatingPoint, at member: KeyPath<Self, some FieldNumber>) -> [RenderingError.Refusal] {
+        [parameter(member)].compactMap(\.self).compactMap { parameter in parameter.refusal(of: Double(number), at: "\(String(describing: Self.self)).\(parameter.name)") }
     }
 
     public static var layout: RecordLayout { RecordLayout(of: Self.self) }

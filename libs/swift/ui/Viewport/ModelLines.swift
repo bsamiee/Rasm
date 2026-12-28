@@ -108,6 +108,12 @@ extension ModelLevel {
 }
 
 extension ModelLines {
+    var refusals: [RenderingError.Refusal] {
+        let strokes = pens.flatMap(\.strokes).compactMap(\.self)
+        return viewport_lines.refusals(of: crease, at: \.crease) + viewport_lines.refusals(of: bias, at: \.bias) + medium.refusals + strokes.flatMap(\.style.refusals)
+            + strokes.flatMap(\.sketch.refusals)
+    }
+
     private var kinds: viewport_line_flags { pens.reduce(into: []) { held, pen in held.formUnion(pen.kinds) } }
 
     fileprivate func levels(of scene: ModelScene, cut section: ModelSection, from camera: Camera) throws(RenderingError) -> [viewport_level] {
@@ -341,8 +347,8 @@ final class ModelInk: Sendable {
         let settings = viewport_lines(
             section: try section.record(in: surface.camera, width: size.x, height: size.y), bodies: UInt32(outlined.rows.count), edges: UInt32(clamping: outlined.totals.x),
             triangles: UInt32(clamping: outlined.totals.y), vertices: UInt32(clamping: outlined.totals.z), pens: UInt32(pens.count), levels: UInt32(levels.count), segments: UInt32(rows.room.segments),
-            samples: UInt32(rows.room.samples), joints: UInt32(rows.room.joints), ribbons: UInt32(rows.room.ribbons), crease: lines.crease, spacing: max(lines.spacing / surface.pixel, 0.125),
-            margin: lines.reach(across: surface.pixel), bias: lines.bias, steadied: UInt32(max(0, lines.steadied)), stations: lines.stations, reach: lines.reach(in: .path))
+            samples: UInt32(rows.room.samples), joints: UInt32(rows.room.joints), ribbons: UInt32(rows.room.ribbons), crease: lines.crease, spacing: lines.spacing / surface.pixel,
+            margin: lines.reach(across: surface.pixel), bias: lines.bias, steadied: UInt32(clamping: lines.steadied), stations: lines.stations, reach: lines.reach(in: .path))
         let reached = bodies.numbering.materials.map { materials in [PassResourceUsage(resource: materials, access: .read(stages: [.dispatch]))] } ?? []
         let seen: [SurfaceRole: Pass.Plan.Resource?] = [
             SurfaceRole(surface.points.role): .texture(surface.points.texture), SurfaceRole(viewport_surface_role.identities): surface.identities.map { texture in .texture(texture) },
@@ -356,7 +362,7 @@ final class ModelInk: Sendable {
             pens.withUnsafeBufferPointer { pens in
                 levels.withUnsafeBufferPointer { levels in
                     unsafe pens.baseAddress.map { pens in
-                        unsafe withUnsafePointer(to: viewport_drawing(lines: settings, pens: pens, levels: levels.baseAddress)) { drawing in
+                        unsafe withUnsafePointer(to: viewport_drawing(lines: settings.held, pens: pens, levels: levels.baseAddress)) { drawing in
                             unsafe viewport_drawing_plan(drawing, request, storage, size, refusal)
                         }
                     } ?? 0

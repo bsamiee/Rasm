@@ -22,6 +22,14 @@ public import ViewportLayout
     public var relief: Float = 1
     public var seed: UInt32 = 0
 
+    var refusals: [RenderingError.Refusal] { record.refusals }
+
+    fileprivate var record: viewport_texture {
+        viewport_texture(
+            camera: .init(), frame: .init(), tile: Float(tile), turn: Float(turn.radians), sharpness: sharpness, shifting: shifting, turning: turning ?? shifting, blend: blend, relief: relief,
+            material: 0, map: map, seed: seed)
+    }
+
     fileprivate var isRaised: Bool {
         switch map {
         case .color, .opaque: false
@@ -61,9 +69,8 @@ extension SurfacePicture {
 
     private func plan(laying texture: SurfaceTexture, on material: UInt32, into laid: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         let upright = viewport_sheet(origin: (0, 0, 0), across: (1, 0, 0), up: (0, 0, 1))
-        let record = viewport_texture(
-            camera: try camera.view(of: laid), frame: .init(), tile: Float(texture.tile), turn: Float(texture.turn.radians), sharpness: texture.sharpness, shifting: texture.shifting,
-            turning: texture.turning ?? texture.shifting, blend: texture.blend, relief: texture.relief, material: material, map: texture.map, seed: texture.seed)
+        var record = texture.record.held
+        (record.camera, record.material) = (try camera.view(of: laid), material)
         let own: [SurfaceRole: Pass.Plan.Resource?] = [
             SurfaceRole(viewport_texture_role.picture): .texture(texture.picture, version: texture.version),
             SurfaceRole(viewport_texture_role.under): texture.isRaised ? nil : color.map { color in .texture(color) }
