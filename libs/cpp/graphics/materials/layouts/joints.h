@@ -61,7 +61,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
     material_mix mortar;
     material_joint joint;
     float missing PARAMETER(parameter_unit_one, 0.0F, 0.999F, "Share of the joint its mortar fell out of") USUAL(0.0F, 0.1F);
-    float cavity PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Depth left where it fell out") USUAL(0.005F, 0.03F);
+    float cavity PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Greatest depth left where it fell out, reached only across a broad loss") USUAL(0.005F, 0.03F);
     float crumble PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between places it fell out") USUAL(0.02F, 0.1F);
     float parting PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance over which mortar holds to a unit, 0 letting it fall out anywhere") USUAL(0.001F, 0.01F);
     float smear PARAMETER(parameter_unit_one, 0.0F, 0.999F, "Share of the arris mortar was left on") USUAL(0.0F, 0.2F);
@@ -198,17 +198,8 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
 
 [[gnu::always_inline]] inline auto material_pointing::laid(const Surface_state& held) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
-        constexpr float beside = 0.1F;
-        const auto strayed = [&]() __attribute__((always_inline)) {
-            const Dual_vector<2, 2> facing = border_normal(held.site, held.edge);
-            const float along = run / patch_distance;
-            const float across = beside * along;
-            const Dual<2> level = rough<3U>(held.site, float3(along, across, across), brownian, branch(seed, 4U));
-            const Dual<2> upright = rough<3U>(held.site, float3(across, along, across), brownian, branch(seed, 5U));
-            return (level * abs(facing[1]) + upright * abs(facing[0])) * stray;
-        };
         const Surface_state bed = joint.bedded(held);
-        return stray * run > 0.0F ? bed.raised(-strayed()) : bed;
+        return stray * run > 0.0F ? bed.raised(-stray * rough<2U>(held.site, float3(run / patch_distance), brownian, branch(seed, 4U))) : bed;
     });
 }
 
@@ -248,7 +239,7 @@ inline auto material_pointing::batched(const Surface_state& held) const -> float
     const float bare = normal_quantile(1.0F - metal::clamp(smear, FLT_EPSILON, 1.0F - FLT_EPSILON));
     const bool beside = smear > 0.0F && reach > 0.0F && behind < metal::min(1.0F, farthest_deviation - bare);
     const auto mixed = [&](const Surface_state& ground, const Matrix_face face) __attribute__((always_inline)) -> Surface_state {
-        const float depth = safe_div(ground.coat.value - held.bed.value, metal::max(held.gap.value, grain));
+        const float depth = safe_div(bed.coat.value - held.bed.value, metal::max(held.gap.value, grain));
         const Surface_state plain = mortar.formed(ground.with<&Surface_state::edge>(Dual<2>(-FLT_MAX)), with<&Matrix_face::profile>(face, depth));
         const float tone = batched(held);
         return tone != 1.0F ? plain.with<&Surface_state::surface>(recolored(plain.surface, plain.surface.base.rgb * tone)) : plain;
@@ -264,22 +255,24 @@ inline auto material_pointing::batched(const Surface_state& held) const -> float
     const auto worked = [&](const Surface_state& face) __attribute__((always_inline)) {
         const auto fallen = [&] {
             const Dual<2> detached = parting > 0.0F ? smootherstep(saturate(held.edge * (1.0F / parting))) : Dual<2>(1.0F);
-            const Dual<2> failed = patches(rough(held.site, crumble, hurst, branch(seed, 1U)), missing, 1.0F / farthest_deviation);
-            return failed * detached * cavity;
+            const float span = crumble / patch_distance;
+            const float relief = safe_div(cavity, change_across(cavity, span, hurst));
+            const Dual<2> loose = rough(held.site, span, hurst, branch(seed, 1U), metal::max(grain, finest_relief)) + normal_quantile(missing);
+            return detached * min(positive_part(loose) * relief, cavity);
         };
-        const Dual<2> hole = missing * crumble > 0.0F ? fallen() : Dual<2>();
+        const Dual<2> hole = missing * crumble * cavity > 0.0F ? fallen() : Dual<2>();
         const Surface_state recessed = bed.with<&Surface_state::constituent>(held.constituent + 1U).raised(-(hole + shrunk(held)));
         const Dual<2> pressure = (1.0F - saturate(hole * safe_div(1.0F, cavity))) * tooling;
         const auto tooled = [&] {
             const float width = metal::max(grain, finest_relief);
-            const Dual<2> breadth = max(width, held.gap);
+            const float breadth = width / mortar.aggregate.packing.volume;
             const Dual<2> x = plane_axis(held.site, float2(1.0F, 0.0F)) / breadth;
             const Dual<2> y = plane_axis(held.site, float2(0.0F, 1.0F)) / breadth;
             const auto path = placed(Dual_vector<3, 2>{{{x, y, held.edge / width}}});
-            return gradient_noise(branch(seed, 3U))(path) * pressure * (mortar.exposure.recess * mortar.aggregate.packing.volume);
+            return positive_part(gradient_noise(branch(seed, 3U))(path)) * pressure * (1.0F - pressure) * (mortar.exposure.recess * mortar.aggregate.packing.volume);
         };
         const Dual<2> drag = pressure.value * mortar.exposure.recess * mortar.aggregate.packing.volume * grain > 0.0F ? tooled() : Dual<2>();
-        const Surface_state filling = mixed(recessed, {.pressed = pressure, .openness = 1.0F - pressure, .standing = 1.0F - pressure}).raised(drag);
+        const Surface_state filling = mixed(recessed, {.pressed = pressure, .openness = 1.0F - pressure, .standing = 1.0F - pressure}).raised(-drag);
         const float room = metal::abs(held.gap_depth) - joint.recess;
         const Dual<2> left = room > 0.0F && cavity >= room && grain > 0.0F ? 1.0F - smoothstep(metal::max(room - grain, 0.0F), room, hole) : Dual<2>(1.0F);
         return pointed(face, filling, joint.recess, left);
