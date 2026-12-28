@@ -19,11 +19,11 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.effects.inputs import interface_input, read_value
 from rasm.compositing.sequencer.strips import sequencer_compositor_groups
 from rasm.datablocks.evaluation.updates import when_updated
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.interfaces.controls import Part, parts
 from rasm.nodes.settings.ramps import ColorRamp
 from rasm.nodes.trees.sockets import interface_sockets
-from rasm.nodes.trees.writes import written_member
 from rasm.rasters.color.processors import called, space_processor
 from rasm.records.faults import accumulated, completed, converted_value, Outcome
 from rasm.records.transactions import commit
@@ -74,7 +74,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                         read_value(owner)
                         .bind(lambda value: converted_value(tuple[float, float, float, float], owner, value))
                         .bind(recolor)
-                        .bind(lambda value: written_member(rollback, holder, ("value",), value))
+                        .bind(lambda value: holder().bind(lambda live: write(live, {"value": value}, scope=rollback)).map(bool))
                         for holder in holders
                         for owner in holder().to_option().to_list()
                     )

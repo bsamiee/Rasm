@@ -16,7 +16,7 @@ from rasm.blend_files.assets.metadata import AssetMetadata
 from rasm.blend_files.assets.publishing import publish_assets
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -77,7 +77,7 @@ def save_effect(call: Call[Saving]) -> Outcome[OperatorResult]:
             return result.map(recorded)
 
         return (
-            written(target_group, ("allow_usage_in_scene_compositor_effect",), value=True)
+            write(target_group, {"allow_usage_in_scene_compositor_effect": True})
             .bind(lambda _: publish_assets(target_folder, bpy.path.clean_name(name), {target_group: metadata}, namespace=addon.manifest.id, keep_marked=True))
             .bind(lambda job: addon.scheduler.run(job.then(finished)).map(lambda _: Finished(reports=(("INFO", f"{'Saved' if published else 'Publishing'} {name} to {job.target}"),))))
         )

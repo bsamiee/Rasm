@@ -12,16 +12,16 @@ from typing_extensions import TypeForm
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna, RnaPath
+from rasm.datablocks.rna.paths import prefixes
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition, RnaOwner
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import Choice, MenuItem
 from rasm.nodes.interfaces.panels import InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.keys import KeyedTree, runtime_properties
-from rasm.nodes.trees.writes import written_member
 from rasm.records.faults import accumulated, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
@@ -74,7 +74,7 @@ def inputs_of(entry: CompositorOwner) -> Outcome[BpyStruct]:
 
 def interface_input(entry: CompositorOwner, identifier: str) -> Outcome[BpyStruct]:
     """Resolves live entry input by interface socket identifier."""
-    return runtime_properties(entry, "inputs", identifier)
+    return runtime_properties(entry, f"inputs.{identifier}")
 
 
 def entry_input(addon: Addon, entry: CompositorOwner, *path: Step) -> Outcome[BpyStruct]:
@@ -92,7 +92,7 @@ def entry_value(addon: Addon, entry: CompositorOwner, *path: Step) -> Outcome[Va
 
 def read_value(owner: BpyStruct, /) -> Outcome[Value]:
     """Read the native value of one compositor input."""
-    return Descriptor.resolve(owner, ("value",), bpy.types.Property).map(lambda descriptor: descriptor.read(owner))
+    return Descriptor.resolve(owner, "value", bpy.types.Property).map(lambda descriptor: descriptor.read(owner))
 
 
 def entry_values[T](addon: Addon, entry: CompositorOwner, keys: Iterable[Identifier], read: Callable[[Identifier, Value], Outcome[T]]) -> Outcome[Mapping[Identifier, T]]:
@@ -131,14 +131,12 @@ def chosen[C: Choice](values: Mapping[Identifier, Value], choices: Iterable[C], 
 
 def valued(snapshot_value: Snapshot) -> Mapping[Identifier, Value]:
     """Returns the input values of a capture by item key."""
-    return {rna(key): held for key, owner in snapshot_value.tree.rows if key for name, held in owner.rows if name == ("value",)}
+    return {key: held for key, owner in snapshot_value.tree.rows if key for name, held in owner.rows if name == "value"}
 
 
 def snapshot(values: Mapping[Identifier, Value], /) -> Snapshot:
     """Returns the capture holding input values by item key, the inverse of `valued`."""
-    return regrouped(
-        Snapshot(struct="SceneCompositorEffectInterfaceInputs", tree=Tree(roots=(), rows=())), {(key,): Node[Value, RnaPath, RnaPath](rows=((("value",), held),)) for key, held in values.items()}
-    )
+    return regrouped(Snapshot(struct="SceneCompositorEffectInterfaceInputs", tree=Tree(roots=(), rows=())), {key: Node[Value, str, str](rows=(("value", held),)) for key, held in values.items()})
 
 
 def projected(values: Snapshot, routes: Iterable[tuple[Identifier, Identifier]], /) -> Snapshot:
@@ -147,10 +145,10 @@ def projected(values: Snapshot, routes: Iterable[tuple[Identifier, Identifier]],
     return regrouped(
         values,
         {
-            (target, *path[1:]): msgspec.structs.replace(owner, children=tuple((target, *child[1:]) for child in owner.children))
+            f"{target}{path.removeprefix(source)}": msgspec.structs.replace(owner, children=tuple(f"{target}{child.removeprefix(source)}" for child in owner.children))
             for path, owner in values.tree.rows
-            if path and isinstance(path[0], str)
-            for target in targets.get(path[0], ())
+            for source in prefixes(path)[:1]
+            for target in targets.get(source, ())
         },
     )
 
@@ -161,17 +159,17 @@ def rebased(values: Snapshot, *routes: tuple[Identifier, Identifier]) -> Snapsho
         values,
         (
             (key, item_key(target, key.removeprefix(source).removeprefix("_")))
-            for key in dict.fromkeys(rna(path[:1]) for path, _ in values.tree.rows if path)
+            for key in dict.fromkeys(source for path, _ in values.tree.rows for source in prefixes(path)[:1])
             for source, target in routes
             if under(source, key)
         ),
     )
 
 
-def regrouped(snapshot_value: Snapshot, owners: Mapping[RnaPath, Node[Value, RnaPath, RnaPath]]) -> Snapshot:
+def regrouped(snapshot_value: Snapshot, owners: Mapping[str, Node[Value, str, str]]) -> Snapshot:
     """Returns snapshot holding owners in order as the children of its root owner."""
     nested = frozenset(child for owner in owners.values() for child in owner.children)
-    return msgspec.structs.replace(snapshot_value, tree=Tree(roots=((),), rows=(((), Node[Value, RnaPath, RnaPath](children=tuple(key for key in owners if key not in nested))), *owners.items())))
+    return msgspec.structs.replace(snapshot_value, tree=Tree(roots=("",), rows=(("", Node[Value, str, str](children=tuple(key for key in owners if key not in nested))), *owners.items())))
 
 
 def captured(addon: Addon, entry: CompositorOwner, prefix: Identifier = "") -> Outcome[Snapshot]:
@@ -201,20 +199,19 @@ def restored(addon: Addon, entry: CompositorOwner, values: Snapshot) -> Outcome[
 
 def entered(addon: Addon, entry: CompositorOwner, values: Mapping[Identifier, Value]) -> Outcome[bool]:
     """Writes entry input values by interface key over one addressing pass, answering whether any changed."""
-    return KeyedTree.used_by(entry, addon.manifest.id).bind(lambda keys: assigned(entry, keys, values))
+    return KeyedTree.used_by(entry, addon.manifest.id).bind(lambda keys: keys.write(entry, values))
 
 
 def defaulted(addon: Addon, entry: CompositorOwner, prefix: Identifier = "", *, values: Mapping[Identifier, Value] | None = None, keep: frozenset[Identifier] = frozenset()) -> Outcome[bool]:
     """Writes supplied values and native defaults to input keys under a prefix, keeping excluded keys."""
     return KeyedTree.used_by(entry, addon.manifest.id).bind(
-        lambda keys: assigned(
+        lambda keys: keys.write(
             entry,
-            keys,
             {
                 key: values[key] if values is not None and key in values else descriptor.read(socket)
                 for key, socket in input_sockets(keys).items()
                 if key not in keep and under(prefix, key)
-                for descriptor in Descriptor.resolve(socket, ("default_value",), bpy.types.Property).to_option().to_list()
+                for descriptor in Descriptor.resolve(socket, "default_value", bpy.types.Property).to_option().to_list()
             },
         )
     )
@@ -222,7 +219,7 @@ def defaulted(addon: Addon, entry: CompositorOwner, prefix: Identifier = "", *, 
 
 def assigned(entry: CompositorOwner, keys: KeyedTree, values: Mapping[Identifier, Value], /) -> Outcome[bool]:
     with ExitStack() as rollback:
-        return commit(accumulated(written_member(rollback, partial(keys.bound, entry, key), ("value",), value) for key, value in values.items()).map(any), rollback)
+        return commit(accumulated(keys.bound(entry, key).bind(lambda live: write(live, {"value": value}, scope=rollback)).map(bool) for key, value in values.items()).map(any), rollback)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -16,10 +16,9 @@ from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.blocks import copy_id, remove_ids
 from rasm.datablocks.ids.ownership import OwnershipTag, property_identifier
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
-from rasm.datablocks.rna.structs import BpyStruct, owning_id
+from rasm.datablocks.rna.structs import owning_id
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import differing, sequenced, written
+from rasm.datablocks.rna.writes import differing, write
 from rasm.nodes.errors import NodeReason
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.graphs import Graph, GroupDefinition, Link, Node, ZonePair
@@ -33,7 +32,7 @@ from rasm.nodes.trees.layout import arrange_tree
 from rasm.nodes.trees.links import endpoints, links_of, preserve_links, reconcile_links, rerouted, SocketAddress, top_first
 from rasm.nodes.trees.matching import same_steps
 from rasm.nodes.trees.traversal import predecessors, successors
-from rasm.nodes.trees.writes import applied_changes, recalled, remembered, written_member
+from rasm.nodes.trees.writes import applied_changes, recalled, remembered
 from rasm.records import transactions
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -52,7 +51,7 @@ PLACEMENT: Final = frozenset({"location", "location_absolute"})
 class Stated(msgspec.Struct, frozen=True, array_like=True):
     """Members and socket values the last declaration gave a node, and whether its key came from them."""
 
-    members: tuple[RnaPath, ...] = ()
+    members: tuple[str, ...] = ()
     sockets: tuple[tuple[str, bool], ...] = ()
     derived: bool = True
 
@@ -198,7 +197,7 @@ class Reconciliation:
             self.groups[type(live), OwnershipTag(key=group.key, source=of, slot=slot)] = live
             return self.define(group, live).map(lambda _: live)
 
-        return group.ownership.adopt(self.namespace, tree, source=of, slot=slot, scope=Some(self.resources)).bind(fill)
+        return group.ownership.adopt(self.namespace, tree, source=of, slot=slot, scope=self.resources).bind(fill)
 
     def place(self, group: GroupDefinition, node: bpy.types.Node, /) -> Outcome[bool]:
         """Gives a group node its definition, leaving one a person attached."""
@@ -212,7 +211,7 @@ class Reconciliation:
                 return Ok(changed)
             for host in owning_id(node, bpy.types.NodeTree).to_list():
                 self._watch(host)
-            self.rollback.callback(written, node, ("node_tree",), attached)
+            self.rollback.callback(write, node, {"node_tree": attached})
             self.detached.update(option.of_optional(attached).to_list())
             return set_group_tree(node, tree).map(lambda _: True)
 
@@ -262,7 +261,7 @@ class Reconciliation:
         steps = self._steps(graph, KeyedTree.of(tree, self.namespace), original, wires)
         selected = {key: original[steps[key]] for key in graph.nodes if key in steps}
         contents = graph.contents
-        active = ("is_active_output",)
+        active = "is_active_output"
 
         @cache
         def watch_users() -> None:
@@ -285,7 +284,7 @@ class Reconciliation:
             yield from (
                 self._marked(original[old], msgspec.structs.replace(mark, key=key)) for key, old in steps.items() if key != old for mark in OwnershipTag.read(self.namespace, original[old]).to_list()
             )
-            yield _assign(tree, graph.paths, self.rollback)
+            yield write(tree, graph.members, scope=self.rollback).map(bool)
             ports = tuple(edited_interface(KeyedTree.of(tree, self.namespace), wanted, self.rollback, watch_users) for wanted in (() if interface is None else (interface,)))
             yield from (port.map(lambda edit: edit.changed) for port in ports)
             edits = tuple(port.ok for port in ports if isinstance(port, Ok))
@@ -298,11 +297,11 @@ class Reconciliation:
             yield from (_pair(pair, live, self.rollback) for pair in graph.zones)
             for key, spec in graph.nodes.items():
                 node = selected[key]
-                yield _assign(node, spec.paths, self.rollback)
-                yield self._unstated(node, spec, members=tuple(path for path in Stated.read(node, self.namespace).members if path not in spec.paths and path[0] not in PLACEMENT))
+                yield write(node, spec.members, scope=self.rollback).map(bool)
+                yield self._unstated(node, spec, members=tuple(path for path in Stated.read(node, self.namespace).members if path not in spec.members and path not in PLACEMENT))
                 if spec.parent is not None or node.parent in managed:
                     parent = live.node(spec.parent) if spec.parent is not None else Ok(None)
-                    yield parent.bind(lambda frame: written_member(self.rollback, partial(Ok, node), ("parent",), frame))
+                    yield parent.bind(lambda frame: write(node, {"parent": frame}, scope=self.rollback).map(bool))
             for key, content in contents.items():
                 node = selected[key]
                 filled = self._filled(node, content)
@@ -314,7 +313,7 @@ class Reconciliation:
             yield joined.map(lambda result: result[1])
             yield self._values(graph, keyed())
             yield from (edit.restate() for edit in edits)
-            additions = tuple(node for key, node in selected.items() if node not in managed and all(path[0] not in PLACEMENT for path in graph.nodes[key].paths))
+            additions = tuple(node for key, node in selected.items() if node not in managed and PLACEMENT.isdisjoint(graph.nodes[key].members))
             if additions and not tree.is_runtime_data:
                 yield arrange_tree(tree, self.namespace, nodes=additions)
             yield joined.map(lambda result: self._retire(tree, managed, frozenset(selected.values()), result[0]))
@@ -322,8 +321,8 @@ class Reconciliation:
             self.retired.extend(partial(node.__delitem__, self.namespace) for node in copies if OwnershipTag.read(self.namespace, node).is_some())
 
         for node in tree.nodes:
-            if getattr(node, active[0], False):
-                self.rollback.callback(written, node, active, value=True)
+            if getattr(node, active, False):
+                self.rollback.callback(write, node, {active: True})
         return applied_changes(changes())
 
     def _filled(self, node: bpy.types.Node, content: NodeContent, /) -> Outcome[bool]:
@@ -332,7 +331,7 @@ class Reconciliation:
             case GroupDefinition():
                 return self.place(content, node)
             case NodeSettings():
-                return content.reconcile(node, self.namespace, scope=Some(self.resources), rollback=self.rollback)
+                return content.reconcile(node, self.namespace, scope=self.resources, rollback=self.rollback)
             case _:
                 return Error(Fault.of(Reason.INVALID, node, type(content), member="node content"))
 
@@ -365,7 +364,7 @@ class Reconciliation:
         def alike(key: Identifier, live: Identifier, /) -> bool:
             node, spec = original[live], graph.nodes[key]
             groups = (content for content in spec.content.to_list() if not isinstance(content, NodeSettings))
-            modes = {path: value for path, value in spec.paths.items() if isinstance(value, str)}
+            modes = {path: value for path, value in spec.members.items() if isinstance(value, str)}
             return kindred(key, live) and not differing(node, modes) and all(group.holds(node, self.namespace).default_value(value=False) for group in groups)
 
         @cache
@@ -379,28 +378,28 @@ class Reconciliation:
         sources = {key: tuple(link.source.node for link in feeding.get(key, ())) for key in graph.nodes}
         return known | (same_steps(fresh, sources, feeds, idle, {key: fed.get(key, ()) for key in original}, known, alike=alike, kindred=kindred) if fresh and idle else {})
 
-    def _unstated(self, node: bpy.types.Node, spec: Node, *, members: tuple[RnaPath, ...] = (), sockets: tuple[tuple[str, bool], ...] = ()) -> Outcome[bool]:
+    def _unstated(self, node: bpy.types.Node, spec: Node, *, members: tuple[str, ...] = (), sockets: tuple[tuple[str, bool], ...] = ()) -> Outcome[bool]:
         """Gives a node its own value back for what an earlier declaration stated and this one leaves to it, as a new node of its class holds it."""
         if not (members or sockets):
             return Ok(False)
 
         def restored(fresh: bpy.types.Node) -> Outcome[bool]:
-            values = ((partial(Ok, node), path, descriptor.read(owner)) for path in members for owner, descriptor in Descriptor.located(fresh, path).to_option().to_list())
+            values = {path: descriptor.read(owner) for path in members for owner, descriptor in Descriptor.located(fresh, path).to_option().to_list()}
             defaults = (
-                (SocketAddress(node=node, identifier=name, output=output).socket, ("default_value",), descriptor.read(owner))
+                SocketAddress(node=node, identifier=name, output=output).write(descriptor.read(owner), self.rollback)
                 for name, output in sockets
                 if any(socket.identifier == name for socket in (node.outputs if output else node.inputs))
                 for socket in SocketAddress(node=fresh, identifier=name, output=output).socket().to_option().to_list()
-                for owner, descriptor in Descriptor.located(socket, ("default_value",)).to_option().to_list()
+                for owner, descriptor in Descriptor.located(socket, "default_value").to_option().to_list()
             )
-            return applied_changes(written_member(self.rollback, holder, path, value) for holder, path, value in chain(values, defaults))
+            return applied_changes(chain((write(node, values, scope=self.rollback).map(bool),), defaults))
 
         with ExitStack() as scratch:
 
             def reference(group: bpy.types.NodeTree) -> Outcome[bpy.types.Node]:
                 attached = group_tree(node).to_list()
                 return new_node(group, spec.kind).bind(
-                    lambda fresh: accumulated((_assign(fresh, spec.paths, scratch), *(set_group_tree(fresh, tree).map(lambda _: True) for tree in attached))).map(lambda _: fresh)
+                    lambda fresh: accumulated((write(fresh, spec.members), *(set_group_tree(fresh, tree).map(lambda _: True) for tree in attached))).map(lambda _: fresh)
                 )
 
             def blank(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
@@ -414,11 +413,11 @@ class Reconciliation:
 
         def settled(key: Identifier, spec: Node, rows: tuple[tuple[SocketAddress, Value], ...], /) -> Outcome[bool]:
             node = keyed.nodes[key]
-            stated = Stated(members=tuple(spec.paths), sockets=tuple((address.identifier, address.output) for address, _ in rows), derived=spec.derived)
+            stated = Stated(members=tuple(spec.members), sockets=tuple((address.identifier, address.output) for address, _ in rows), derived=spec.derived)
             dropped = tuple(socket for socket in Stated.read(node, self.namespace).sockets if socket not in stated.sockets)
             return applied_changes((
                 self._unstated(node, spec, sockets=dropped),
-                *(written_member(self.rollback, address.socket, ("default_value",), value) for address, value in rows),
+                *(address.write(value, self.rollback) for address, value in rows),
                 remembered(node, Stated.slot(self.namespace), stated, self.rollback),
             ))
 
@@ -505,7 +504,7 @@ def reconcile_tree(
     /,
     *,
     adopt: Mapping[Identifier, bpy.types.Node] = MappingProxyType({}),
-    scope: Option[ExitStack] = NOTHING,
+    scope: ExitStack | None = None,
 ) -> Outcome[bool]:
     """Brings the tree of a data-block to a declaration in place, keeping the nodes, links and values a person added.
 
@@ -535,7 +534,7 @@ def reconcile_tree(
     return tree_of(holder).bind(edited)
 
 
-def in_edit[T](namespace: str, run: Callable[[Reconciliation], Outcome[T]], scope: Option[ExitStack], /) -> Outcome[T]:
+def in_edit[T](namespace: str, run: Callable[[Reconciliation], Outcome[T]], scope: ExitStack | None, /) -> Outcome[T]:
     """Runs one edit, undoing all of it on a fault and removing what it left behind on success."""
     with ExitStack() as resources, ExitStack() as links, ExitStack() as rollback:
         edit = Reconciliation(namespace, resources, links, rollback)
@@ -546,17 +545,6 @@ def in_edit[T](namespace: str, run: Callable[[Reconciliation], Outcome[T]], scop
             return transactions.commit(Ok(value), resources, scope).bind(lambda published: edit.finish().map(lambda _: published))
 
         return run(edit).bind(commit)
-
-
-def _assign(holder: BpyStruct, wanted: Mapping[RnaPath, Value], rollback: ExitStack, /) -> Outcome[bool]:
-    resolved = {path: Descriptor.located(holder, path) for path in wanted}
-    order = sequenced((descriptor.owner, owner, descriptor, path) for path, result in resolved.items() for owner, descriptor in result.to_option().to_list())
-    if not order:
-        return accumulated(resolved.values()).map(lambda _: False)
-    remaining = {path: wanted[path] for path, result in resolved.items() if result.is_error()}
-    return applied_changes(
-        chain((written_member(rollback, partial(Ok, holder), path, wanted[path]) for _, _, _, path in order), (_assign(holder, pending, rollback) for pending in (remaining,) if pending))
-    )
 
 
 def _drop_loose(tree: bpy.types.NodeTree, reroutes: frozenset[bpy.types.NodeReroute], /) -> None:

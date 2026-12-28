@@ -86,8 +86,8 @@ class Noise(Texture, frozen=True, kw_only=True):
     """Noise Texture node: distorted fractal Perlin noise."""
 
     kind = bpy.types.ShaderNodeTexNoise
-    noise_dimensions: Annotated[str, Descriptor.of(kind, ("noise_dimensions",), bpy.types.EnumProperty)] = "3D"
-    noise_type: Annotated[str, Descriptor.of(kind, ("noise_type",), bpy.types.EnumProperty)] = "FBM"
+    noise_dimensions: Annotated[str, Descriptor.of(kind, "noise_dimensions", bpy.types.EnumProperty)] = "3D"
+    noise_type: Annotated[str, Descriptor.of(kind, "noise_type", bpy.types.EnumProperty)] = "FBM"
     normalize: bool = True
     scale: Number = None
     detail: Number = None
@@ -107,9 +107,9 @@ class Voronoi(Texture, frozen=True, kw_only=True):
     """Voronoi Texture node: fractal cellular distances, colors, and feature points."""
 
     kind = bpy.types.ShaderNodeTexVoronoi
-    voronoi_dimensions: Annotated[str, Descriptor.of(kind, ("voronoi_dimensions",), bpy.types.EnumProperty)] = "3D"
-    feature: Annotated[str, Descriptor.of(kind, ("feature",), bpy.types.EnumProperty)] = "F1"
-    distance: Annotated[str, Descriptor.of(kind, ("distance",), bpy.types.EnumProperty)] = "EUCLIDEAN"
+    voronoi_dimensions: Annotated[str, Descriptor.of(kind, "voronoi_dimensions", bpy.types.EnumProperty)] = "3D"
+    feature: Annotated[str, Descriptor.of(kind, "feature", bpy.types.EnumProperty)] = "F1"
+    distance: Annotated[str, Descriptor.of(kind, "distance", bpy.types.EnumProperty)] = "EUCLIDEAN"
     normalize: bool = False
     scale: Number = None
     detail: Number = None
@@ -140,10 +140,10 @@ class Wave(Texture, frozen=True, kw_only=True):
     kind = bpy.types.ShaderNodeTexWave
     coordinates = ("Vector",)
     result = "Factor"
-    wave_type: Annotated[str, Descriptor.of(kind, ("wave_type",), bpy.types.EnumProperty)] = "BANDS"
-    bands_direction: Annotated[str, Descriptor.of(kind, ("bands_direction",), bpy.types.EnumProperty)] = "X"
-    rings_direction: Annotated[str, Descriptor.of(kind, ("rings_direction",), bpy.types.EnumProperty)] = "X"
-    wave_profile: Annotated[str, Descriptor.of(kind, ("wave_profile",), bpy.types.EnumProperty)] = "SIN"
+    wave_type: Annotated[str, Descriptor.of(kind, "wave_type", bpy.types.EnumProperty)] = "BANDS"
+    bands_direction: Annotated[str, Descriptor.of(kind, "bands_direction", bpy.types.EnumProperty)] = "X"
+    rings_direction: Annotated[str, Descriptor.of(kind, "rings_direction", bpy.types.EnumProperty)] = "X"
+    wave_profile: Annotated[str, Descriptor.of(kind, "wave_profile", bpy.types.EnumProperty)] = "SIN"
     scale: Number = None
     distortion: Number = None
     detail: Number = None
@@ -168,7 +168,7 @@ class Gabor(Texture, frozen=True, kw_only=True):
 
     kind = bpy.types.ShaderNodeTexGabor
     coordinates = ("Vector",)
-    gabor_type: Annotated[str, Descriptor.of(kind, ("gabor_type",), bpy.types.EnumProperty)] = "2D"
+    gabor_type: Annotated[str, Descriptor.of(kind, "gabor_type", bpy.types.EnumProperty)] = "2D"
     scale: Number = None
     frequency: Number = None
     anisotropy: Number = None
@@ -185,7 +185,7 @@ class WhiteNoise(Texture, frozen=True, kw_only=True):
     """White Noise Texture node: a uniform value and color hashed from the coordinates themselves."""
 
     kind = bpy.types.ShaderNodeTexWhiteNoise
-    noise_dimensions: Annotated[str, Descriptor.of(kind, ("noise_dimensions",), bpy.types.EnumProperty)] = "3D"
+    noise_dimensions: Annotated[str, Descriptor.of(kind, "noise_dimensions", bpy.types.EnumProperty)] = "3D"
 
     @property
     @override
@@ -247,7 +247,7 @@ class MapRange(NodeRecord, frozen=True, kw_only=True):
 
     kind = bpy.types.ShaderNodeMapRange
     coordinates = ("Value",)
-    interpolation_type: Annotated[str, Descriptor.of(kind, ("interpolation_type",), bpy.types.EnumProperty)] = "LINEAR"
+    interpolation_type: Annotated[str, Descriptor.of(kind, "interpolation_type", bpy.types.EnumProperty)] = "LINEAR"
     clamp: bool = True
     from_min: Number = None
     from_max: Number = None

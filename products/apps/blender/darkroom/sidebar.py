@@ -31,7 +31,7 @@ from rasm.compositing.effects.records import Entry
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.lights.sun import SceneSun
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.compositor_effects import Enabled
@@ -54,9 +54,9 @@ from .review.viewer import hold_original, IMAGE_SPACE
 # --- [VALUES] ---------------------------------------------------------------------------
 
 CATEGORY: Final = "Darkroom"
-VIEW_SPACE: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, ("type",), bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
-COMPOSITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
-TAB: Final = EditorState.of(bpy.types.Region, {("active_panel_category",): CATEGORY}, "UI")
+VIEW_SPACE: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, "type", bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
+COMPOSITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
+TAB: Final = EditorState.of(bpy.types.Region, {"active_panel_category": CATEGORY}, "UI")
 EFFECT_MENU: Final = effect_chain.rows.commands.menu
 daylight: Final = SceneSun()
 node_previews: Final = NodePreview()
@@ -117,7 +117,7 @@ def show_darkroom(call: Call) -> Outcome[OperatorResult]:
     """Open Darkroom's tab in this editor's sidebar."""
     match call.context.space_data:
         case bpy.types.SpaceView3D() | bpy.types.SpaceImageEditor() | bpy.types.SpaceNodeEditor() as space:
-            return arranged(call, EditorState.of(type(space), {("show_region_ui",): True}), TAB)
+            return arranged(call, EditorState.of(type(space), {"show_region_ui": True}), TAB)
         case _:
             return Error(Fault.of(Reason.UNMET, CATEGORY, member="a 3D View, Image Editor or Compositor"))
 
@@ -129,7 +129,7 @@ def toggle_render_view(call: Call) -> Outcome[OperatorResult]:
         case bpy.types.SpaceImageEditor(), _:
             return arranged(call, Ok(EditorPlacement(ui_type=VIEW3D_HT_header.bl_space_type)))
         case _, bpy.types.Scene(render_image=bpy.types.Image() as result):
-            shown = EditorState.of(bpy.types.SpaceImageEditor, {("image",): result, ("show_region_ui",): True})
+            shown = EditorState.of(bpy.types.SpaceImageEditor, {"image": result, "show_region_ui": True})
             return arranged(call, shown.map(lambda state: EditorPlacement(ui_type=IMAGE_HT_header.bl_space_type, state=state)), TAB)
         case _:
             return Ok(Cancelled(reason="Render the scene first"))
@@ -142,7 +142,7 @@ def toggle_difference(call: Call) -> Outcome[OperatorResult]:
     def toggled(scene: bpy.types.Scene) -> Outcome[OperatorResult]:
         match tuple(difference.entries(call.addon, scene)):
             case (*_, existing):
-                return assigned(existing, {Enabled.PREVIEW.descriptor.member: not existing.enable_for_preview}).map(lambda _: Finished())
+                return write(existing, {Enabled.PREVIEW.descriptor.member: not existing.enable_for_preview}).map(lambda _: Finished())
             case _:
                 return effect_chain.rows.placed(call.addon, scene, difference, Entry(Difference())).map(lambda _: Finished())
 

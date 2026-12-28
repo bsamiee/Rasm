@@ -7,7 +7,7 @@ from functools import cache
 from typing import Final, override, Protocol
 
 import bpy
-from expression import Error, Ok, Option
+from expression import Error, Ok
 from expression.collections import seq
 
 from rasm.addons.addon import Addon
@@ -49,7 +49,7 @@ class PackagedImage(FileImage, frozen=True, kw_only=True):
     """Image inside a USD package that Blender's importer copies out when a node takes it."""
 
     @override
-    def apply(self, live: bpy.types.Node, namespace: str, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
+    def apply(self, live: bpy.types.Node, namespace: str, scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
         return (
             bpy_call(self.path, TEXTURE_IMPORT.get(), str(self.path))
             .bind(lambda file: FileImage(path=file[0], packed=file[1], settings=self.settings).reconcile(live, namespace, scope=scope, rollback=rollback))

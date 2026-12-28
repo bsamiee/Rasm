@@ -7,13 +7,13 @@ from types import MappingProxyType
 from typing import Final, overload
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, Ok, Option, option, Some
 from expression.extra.result import catch
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import embedded_ids
 from rasm.datablocks.rna.structs import rna_definition, struct_at
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 from rasm.records.transactions import commit, remove_on_exit
 
@@ -76,7 +76,7 @@ def remove_item(tree: bpy.types.NodeTree, item: bpy.types.Node | bpy.types.NodeL
     return result.map_error(partial(Fault.of, BlenderReason.REFUSED, tree))
 
 
-def new_group_node(tree: bpy.types.NodeTree, group: bpy.types.NodeTree, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Node]:
+def new_group_node(tree: bpy.types.NodeTree, group: bpy.types.NodeTree, /, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Node]:
     """Adds a group node of the class a tree builds, using a definition."""
     with ExitStack() as rollback:
         made = remove_on_exit(rollback, tree.nodes.remove, node_class(type(tree), bpy.types.ShaderNodeGroup).bind(partial(new_node, tree)))
@@ -92,14 +92,14 @@ def set_group_tree(node: bpy.types.Node, group: bpy.types.NodeTree) -> Outcome[N
         if actual == Some(group):
             return Ok(None)
         refused = Error(Fault.of(BlenderReason.REFUSED, node, member=("node_tree", group.name)))
-        return refused if actual == previous else accumulated((refused, written(node, ("node_tree",), previous.to_optional()))).map(lambda _: None)
+        return refused if actual == previous else accumulated((refused, write(node, {"node_tree": previous.to_optional()}))).map(lambda _: None)
 
-    return written(node, ("node_tree",), group).bind(attached)
+    return write(node, {"node_tree": group}).bind(attached)
 
 
 def group_tree(node: bpy.types.Node, /) -> Option[bpy.types.NodeTree]:
     """Returns the tree a group node points at, Nothing for any other node or an empty group node."""
-    return struct_at(node, ("node_tree",), bpy.types.NodeTree)
+    return struct_at(node, "node_tree", bpy.types.NodeTree)
 
 
 def active_output(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeGroupOutput]:

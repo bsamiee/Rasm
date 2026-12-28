@@ -9,6 +9,7 @@ from typing import overload
 import bpy
 from expression import NOTHING, Option, Some
 
+from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.groups.graphs import Graph, GroupDefinition, INPUTS, Node, OUTPUTS
@@ -16,7 +17,6 @@ from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import StructureType
 from rasm.nodes.interfaces.sockets import NodeInput, Socket
-from rasm.nodes.settings.contents import Members
 from rasm.nodes.trees.reconciliation import in_edit, Reconciliation
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
@@ -29,7 +29,7 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
 
     @staticmethod
     def of(
-        key: Identifier, interface: Interface, outputs: Mapping[Identifier, Input], kind: type[bpy.types.NodeTree], /, *, name: str | None = None, members: Members = MappingProxyType({})
+        key: Identifier, interface: Interface, outputs: Mapping[Identifier, Input], kind: type[bpy.types.NodeTree], /, *, name: str | None = None, members: Mapping[str, Value] = MappingProxyType({})
     ) -> Outcome["NodeGroup"]:
         """Builds the definition whose outputs are expressions over its inputs, each menu input anchored to its items where no output reads it."""
         entered = {INPUTS: Node(kind=bpy.types.NodeGroupInput)} if interface.inputs or interface.panels else {}
@@ -75,10 +75,10 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
     # --- [TREES]
 
     @overload
-    def install(self, namespace: str, /, *, of: Option[bpy.types.ID] = NOTHING, versioned: bool = False, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.NodeTree]: ...
+    def install(self, namespace: str, /, *, of: Option[bpy.types.ID] = NOTHING, versioned: bool = False, scope: ExitStack | None = None) -> Outcome[bpy.types.NodeTree]: ...
     @overload
     def install[T](
-        self, namespace: str, /, *, use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]], of: Option[bpy.types.ID] = NOTHING, versioned: bool = False, scope: Option[ExitStack] = NOTHING
+        self, namespace: str, /, *, use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]], of: Option[bpy.types.ID] = NOTHING, versioned: bool = False, scope: ExitStack | None = None
     ) -> Outcome[T]: ...
     def install[T](
         self,
@@ -88,7 +88,7 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
         use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]] | None = None,
         of: Option[bpy.types.ID] = NOTHING,
         versioned: bool = False,
-        scope: Option[ExitStack] = NOTHING,
+        scope: ExitStack | None = None,
     ) -> Outcome[bpy.types.NodeTree | T]:
         """Makes the definition's tree, or brings the one a namespace holds up to date.
 
@@ -110,7 +110,7 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
 
         return in_edit(namespace, installed, scope)
 
-    def place(self, node: bpy.types.Node, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bool]:
+    def place(self, node: bpy.types.Node, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Gives a live group node the definition, leaving one a person attached."""
         return in_edit(namespace, lambda edit: edit.place(self, node), scope)
 

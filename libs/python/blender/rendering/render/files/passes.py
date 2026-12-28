@@ -14,7 +14,6 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_flag, enum_items
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, set_alpha
@@ -174,9 +173,7 @@ def sources(
 
     def passed(name: str, socket: bpy.types.NodeSocket) -> Outcome[FileSocket]:
         carrier = base_socket(type(socket))
-        dimensions = (
-            Descriptor.resolve(socket, ("default_value",), bpy.types.FloatProperty).map(lambda member: Some(member.prop.array_length)) if carrier is bpy.types.NodeSocketVector else Ok(NOTHING)
-        )
+        dimensions = Descriptor.resolve(socket, "default_value", bpy.types.FloatProperty).map(lambda member: Some(member.prop.array_length)) if carrier is bpy.types.NodeSocketVector else Ok(NOTHING)
         classed = Output.MATTE if _cryptomatte_rank(name) else Output.DATA if role is Role.DATA or carrier is not bpy.types.NodeSocketColor else Output.BEAUTY
         return combined(oriented(name), dimensions).map(lambda expr, dim: sourced(expr, key(type(live), socket.identifier), name, carrier, classed, dim))
 
@@ -253,7 +250,7 @@ def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], spli
                 format=data if override else msgspec.UNSET,
             )
 
-        members: dict[str | RnaPath, Value] = {**{member.path: held for member, held in paths.members.items()}, **chosen.members(("format",))}
+        members: dict[str, Value] = {**{member.path: held for member, held in paths.members.items()}, **chosen.members("format")}
         return Expr(
             kind=bpy.types.CompositorNodeOutputFile,
             inputs=tuple((source.key, source.term) for source in sources),

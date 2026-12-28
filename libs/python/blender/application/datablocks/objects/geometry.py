@@ -14,7 +14,7 @@ from rasm.records.faults import Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-VERTEX: Final = Descriptor.of(bpy.types.MeshVertex, ("co",), bpy.types.FloatProperty).prop
+VERTEX: Final = Descriptor.of(bpy.types.MeshVertex, "co", bpy.types.FloatProperty).prop
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

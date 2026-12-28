@@ -25,10 +25,8 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import Count, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import assigned
-from rasm.datablocks.snapshots.recovery import Recovery
-from rasm.datablocks.snapshots.restoration import BeforeAfter
-from rasm.datablocks.snapshots.storage import RecordProperty
+from rasm.datablocks.rna.writes import write
+from rasm.datablocks.snapshots.recovery import RevertibleEdit
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.fields import Identifier
@@ -43,13 +41,6 @@ CAMERA_VIEW: Final = Equals(descriptor=Descriptor(root=bpy.types.RegionView3D, p
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class BeforeOverscan(msgspec.Struct, frozen=True, kw_only=True):
-    """Framing a scene had before overscan, with the values overscan changed."""
-
-    framing: Framing
-    values: BeforeAfter
-
-
 class Overscan(bpy.types.PropertyGroup):
     """Overscan a whole-frame render grows by."""
 
@@ -60,7 +51,7 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
     """Overscan attachment and stored pre-render state."""
 
     attached: Attached[Overscan]
-    recovery: Recovery[BeforeOverscan]
+    recovery: RevertibleEdit[Framing]
 
     # --- [ACCESS]
 
@@ -72,7 +63,7 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
         """Writes native and attached framing, keeping density unit."""
         return combined(
             framing.snapshot(scene.render.ppm_base).apply(scene.render).outcome,
-            assigned(self.attached.struct(scene), {("overscan",): framing.extent.overscan}) if isinstance(framing.extent, Whole) else Ok(None),
+            write(self.attached.struct(scene), {"overscan": framing.extent.overscan}) if isinstance(framing.extent, Whole) else Ok(None),
         ).map(lambda *_: None)
 
     # --- [RENDERING]
@@ -80,8 +71,8 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
     def grown(self, scene: bpy.types.Scene) -> Outcome[tuple[Framing, tuple[int, int]]]:
         """Grows overscan, recording render and camera writes."""
 
-        def grow(recovery: Option[BeforeOverscan]) -> Outcome[tuple[Framing, tuple[int, int]]]:
-            base = self.read(scene, recovery.map(lambda _: Whole()))
+        def grow(before: Option[Framing]) -> Outcome[tuple[Framing, tuple[int, int]]]:
+            base = self.read(scene, before.map(lambda _: Whole()))
 
             def write(formed: tuple[Framing, tuple[int, int]]) -> Outcome[tuple[Framing, tuple[int, int]]]:
                 frame, window = formed
@@ -91,13 +82,13 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
                 return (
                     render_cameras(scene)
                     .bind(
-                        lambda cameras: self.recovery.recorded(
+                        lambda cameras: self.recovery.apply(
                             scene,
                             (
                                 (scene.render, frame.snapshot(scene.render.ppm_base)),
                                 *((camera, patch) for camera in cameras for factor in base.growth(camera).to_list() for patch in widened(camera, float(factor)).to_list()),
                             ),
-                            lambda values: BeforeOverscan(framing=base, values=values),
+                            detail=base,
                         )
                     )
                     .map(lambda _: output)
@@ -105,7 +96,7 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
 
             return base.rendered().bind(write)
 
-        return self.recovery.stored.read(scene).bind(grow)
+        return self.recovery.detail(scene).bind(grow)
 
     # --- [REGIONS]
 
@@ -158,21 +149,21 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
                     ),
                 ),
             ),
-            Handler(bpy.app.handlers.load_post, lambda: self.bound(addon).bind(lambda framed: accumulated(framed.recovery.reverted(scene) for scene in bpy.data.scenes).map(lambda _: None))),
+            Handler(bpy.app.handlers.load_post, lambda: self.bound(addon).bind(lambda framed: accumulated(framed.recovery.revert(scene) for scene in bpy.data.scenes).map(lambda _: None))),
         )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def framing_recovery(namespace: str, /) -> Recovery[BeforeOverscan]:
+def framing_recovery(namespace: str, /) -> RevertibleEdit[Framing]:
     """Returns the store of what overscan changed on a scene, held until its render ends."""
-    return Recovery(stored=RecordProperty.of(namespace, "framing_recovery", msgspec.msgpack.Decoder(BeforeOverscan)), before_after_of=lambda held: held.values)
+    return RevertibleEdit.of(namespace, "framing_recovery", Framing)
 
 
 def base_framing(scene: bpy.types.Scene, namespace: str, /) -> Outcome[Framing | None]:
     """Returns the framing a scene had before overscan grew it, `None` where nothing did."""
-    return framing_recovery(namespace).stored.read(scene).map(lambda held: held.map(lambda before: before.framing).to_optional())
+    return framing_recovery(namespace).detail(scene).map(lambda held: held.to_optional())
 
 
 def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]) -> Outcome[Rectangle]:
@@ -209,7 +200,7 @@ def camera_border(call: Call) -> Outcome[OperatorResult]:
     return combined(context_member(call.context, bpy.types.Scene), FrameSize().bound(call.addon)).bind(lambda scene, size: size.bordered(scene, Rectangle()))
 
 
-@Operator.of(condition=CAMERA_VIEW & Count(collection=Descriptor(root=bpy.types.ViewLayer, owner=("objects",), prop=bpy.types.LayerObjects.bl_rna.properties["selected"])))
+@Operator.of(condition=CAMERA_VIEW & Count(collection=Descriptor(root=bpy.types.ViewLayer, owner="objects", prop=bpy.types.LayerObjects.bl_rna.properties["selected"])))
 def selection_border(call: Call) -> Outcome[OperatorResult]:
     """Set render region to selection bounds in camera view."""
     return FrameSize().bound(call.addon).bind(lambda framed: framed.selected(call))
@@ -217,4 +208,4 @@ def selection_border(call: Call) -> Outcome[OperatorResult]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BeforeOverscan", "FrameSize", "Framed", "Overscan", "base_framing", "camera_border", "projected_region", "selection_border"]
+__all__ = ["FrameSize", "Framed", "Overscan", "base_framing", "camera_border", "projected_region", "selection_border"]

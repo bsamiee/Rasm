@@ -3,7 +3,6 @@
 from collections.abc import Mapping
 from contextlib import ExitStack
 from functools import partial
-from itertools import chain
 from pathlib import Path
 from types import MappingProxyType
 from typing import override
@@ -17,17 +16,15 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.availability import find_struct
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, struct_at
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import differing
+from rasm.datablocks.rna.writes import differing, write
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.images import load_image
 from rasm.image_data.settings import ImageSettings
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.settings.contents import NodeSettings, stamped_mark
 from rasm.nodes.trees.sockets import socket_at
-from rasm.nodes.trees.writes import applied_changes, written_member
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.records.hashes import ContentHash
 
@@ -42,9 +39,9 @@ class ImageFrames(msgspec.Struct, frozen=True, kw_only=True):
     frame_offset: int
 
     @property
-    def members(self) -> Mapping[RnaPath, Value]:
+    def members(self) -> Mapping[str, Value]:
         """Frame settings by their native member path."""
-        return {(name,): value for name, value in msgspec.structs.asdict(self).items()}
+        return msgspec.structs.asdict(self)
 
 
 class FileImage(NodeSettings, frozen=True, kw_only=True):
@@ -65,16 +62,15 @@ class FileImage(NodeSettings, frozen=True, kw_only=True):
         return combined(framed, shown_image(live).map(shown).default_value(Ok(False))).map(lambda same, read: same and read)
 
     @override
-    def apply(self, live: bpy.types.Node, namespace: str, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
+    def apply(self, live: bpy.types.Node, namespace: str, scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
         def shown(image: bpy.types.Image) -> Outcome[None]:
-            members = {} if self.frames is None else self.frames.members
-            frames = (written_member(rollback, partial(framed_holder, live), path, value) for path, value in members.items())
-            return applied_changes(chain((show_image(live, image, rollback),), frames)).map(lambda _: None)
+            framed = Ok(None) if (frames := self.frames) is None else framed_holder(live).bind(lambda user: write(user, frames.members, scope=rollback)).map(lambda _: None)
+            return show_image(live, image, rollback).bind(lambda _: framed)
 
         def packed(image: bpy.types.Image) -> Outcome[None]:
             return catch(image.pack, exception=RuntimeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, image)).bind(lambda _: shown(image))
 
-        return load_image(self.path, self.settings, use=packed if self.packed else shown, check_existing=not self.packed, scope=scope.to_optional())
+        return load_image(self.path, self.settings, use=packed if self.packed else shown, check_existing=not self.packed, scope=scope)
 
 
 class GeneratedImageSettings(NodeSettings, frozen=True, kw_only=True):
@@ -96,12 +92,12 @@ class GeneratedImageSettings(NodeSettings, frozen=True, kw_only=True):
         return shown_image(live).map(lambda image: self.image.matches(image, namespace)).default_with(empty)
 
     @override
-    def apply(self, live: bpy.types.Node, namespace: str, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
+    def apply(self, live: bpy.types.Node, namespace: str, scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
         def shown(identity: ContentHash, image: Option[bpy.types.Image]) -> Outcome[None]:
             stamp = Some(identity) if image.is_none() else NOTHING
             return show_image(live, image.to_optional(), rollback).bind(lambda _: stamped_mark(namespace, live, stamp))
 
-        return combined(self.image.identity, self.image.acquire(namespace, scope=scope.to_optional())).bind(shown)
+        return combined(self.image.identity, self.image.acquire(namespace, scope=scope)).bind(shown)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -134,9 +130,9 @@ def image_texture(
     return Expr(kind=bpy.types.ShaderNodeTexImage, inputs=inputs, members=members, content=content, socket=0, socket_type=bpy.types.NodeSocketColor)
 
 
-def image_holder(live: bpy.types.Node, /) -> Outcome[tuple[BpyStruct, RnaPath]]:
+def image_holder(live: bpy.types.Node, /) -> Outcome[tuple[BpyStruct, str]]:
     """Finds what holds a node's image: a property of the node, or the `Image` input of a Geometry Nodes one."""
-    return Ok((live, ("image",))) if "image" in live.bl_rna.properties else socket_at(live.inputs, "Image").map(lambda socket: (socket, ("default_value",)))
+    return Ok((live, "image")) if "image" in live.bl_rna.properties else socket_at(live.inputs, "Image").map(lambda socket: (socket, "default_value"))
 
 
 def shown_image(live: bpy.types.Node, /) -> Option[bpy.types.Image]:
@@ -146,7 +142,7 @@ def shown_image(live: bpy.types.Node, /) -> Option[bpy.types.Image]:
 
 def show_image(live: bpy.types.Node, image: bpy.types.Image | None, rollback: ExitStack, /) -> Outcome[bool]:
     """Gives a node an image, which a rollback takes back."""
-    return image_holder(live).bind(lambda held: written_member(rollback, lambda: image_holder(live).map(lambda found: found[0]), held[1], image))
+    return image_holder(live).bind(lambda held: write(held[0], {held[1]: image}, scope=rollback)).map(bool)
 
 
 def framed_holder(live: bpy.types.Node) -> Outcome[bpy.types.ImageUser | bpy.types.CompositorNodeImage | bpy.types.CompositorNodeCryptomatteV2]:

@@ -17,7 +17,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Content, drawing, Layout, separator
-from rasm.addons.layout.presets import PresetList, settings_command, snapshot_matches, step_buttons, StepForm
+from rasm.addons.layout.presets import PresetList, settings_command, step_buttons, StepForm
 from rasm.addons.layout.properties import Property
 from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
@@ -29,7 +29,7 @@ from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.definitions import property_definitions
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.ids.scopes import Scoped
-from rasm.datablocks.rna.structs import BpyStruct, context_member, path_from_context, resolve_path, rna_definition
+from rasm.datablocks.rna.structs import BpyStruct, context_member, path_from_context, property_at, rna_definition
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import PropertyOwner
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -115,7 +115,7 @@ class Form(msgspec.Struct, frozen=True, dict=True):
         def matching(addon: Addon, context: bpy.types.Context, values: tuple[Snapshot, ...]) -> Outcome[tuple[bool, ...]]:
             def checked(attached: Attached[bpy.types.PropertyGroup], host: PropertyOwner) -> Outcome[tuple[bool, ...]]:
                 group = attached.struct(host)
-                return attached.excluded(host, incoming=values).bind(lambda kept: accumulated(snapshot_matches(group, value, kept) for value in values))
+                return attached.excluded(host, incoming=values).bind(lambda kept: accumulated(value.matches(group, kept) for value in values))
 
             return self.held(addon, context).bind(lambda held: checked(*held))
 
@@ -294,7 +294,7 @@ def reset_group(group: bpy.types.PropertyGroup, /) -> bool:
         if isinstance(prop, bpy.types.PointerProperty):
             setattr(group, name, None)
         group.property_unset(name)
-        if not isinstance(prop, bpy.types.PointerProperty) and isinstance(member := resolve_path(group, (name,)), bpy.types.bpy_prop):
+        if not isinstance(prop, bpy.types.PointerProperty) and isinstance(member := property_at(group, name), bpy.types.bpy_prop):
             member.update()
         return True
 

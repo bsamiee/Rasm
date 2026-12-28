@@ -33,7 +33,7 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import BpyStruct, context_member, PropertyCollection
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.color.management import display_view
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Coding, Depth
@@ -264,7 +264,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             def added(settings: DeliverySettings) -> Outcome[OperatorResult]:
                 rows = tuple((settings.deliverables.add(), {"name": name, **values}) for name, values in self.offered.items())
-                return accumulated(assigned(row, {(member,): value for member, value in values.items()}) for row, values in rows).map(lambda _: Finished())
+                return accumulated(write(row, {member: value for member, value in values.items()}) for row, values in rows).map(lambda _: Finished())
 
             return self.settings(call.addon).bind(added)
 

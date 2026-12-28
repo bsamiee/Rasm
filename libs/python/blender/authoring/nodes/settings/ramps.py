@@ -9,7 +9,6 @@ from expression import Some
 import msgspec
 
 from rasm.datablocks.rna.availability import find_struct
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.values import Expr, Input
@@ -62,8 +61,8 @@ class ColorRamp(EditorSettings, frozen=True, kw_only=True):
 
     @property
     @override
-    def points(self) -> Mapping[RnaPath, tuple[Mapping[str, Value], ...]]:
-        return {("elements",): tuple({"position": stop.position, "color": (*stop.color, stop.alpha)} for stop in sorted(self.stops, key=lambda stop: stop.position))}
+    def points(self) -> Mapping[str, tuple[Mapping[str, Value], ...]]:
+        return {"elements": tuple({"position": stop.position, "color": (*stop.color, stop.alpha)} for stop in sorted(self.stops, key=lambda stop: stop.position))}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

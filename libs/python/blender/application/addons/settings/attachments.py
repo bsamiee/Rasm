@@ -24,7 +24,7 @@ from rasm.addons.settings.presets import skipped_paths
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import node_trees
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath
+from rasm.datablocks.rna.paths import prefixes
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import is_stored
 from rasm.datablocks.snapshots.records import Snapshot
@@ -65,36 +65,19 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
     def locks(self, host: PropertyOwner) -> Outcome[frozenset[str]]:
         """Read the locked property paths for the host."""
-        return self._locks(self.struct(host)).map(lambda held: frozenset(map(rna, held)))
+        return self._locks(self.struct(host))
 
-    def _locks(self, group: bpy.types.PropertyGroup, /) -> Outcome[frozenset[RnaPath]]:
+    def _locks(self, group: bpy.types.PropertyGroup, /) -> Outcome[frozenset[str]]:
         return self.lock_store.read(group).map(lambda found: frozenset(path for key in found.default_value(frozenset()) for path in self._lock_path(key).to_option().to_list()))
 
-    def _lock_path(self, key: str, /) -> Outcome[RnaPath]:
-        def member(descriptor: Descriptor) -> RnaPath:
-            return next(
-                (
-                    ancestor.member
-                    for part in range(1, len(descriptor.owner) + 1)
-                    for ancestor in Descriptor.resolve(self.form, descriptor.owner[:part], bpy.types.Property).to_option().to_list()
-                    if ancestor.compound
-                ),
-                descriptor.member,
-            )
-
-        return (
-            parsed_path(key)
-            .to_option()
-            .filter(lambda path: bool(path) and path[0] in property_definitions(self.form))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, self.form, member=key))
-            .bind(lambda path: Descriptor.resolve(self.form, path, bpy.types.Property))
-            .map(member)
-        )
+    def _lock_path(self, key: str, /) -> Outcome[str]:
+        declared = Ok(key).filter_with(lambda path: not property_definitions(self.form).keys().isdisjoint(prefixes(path)[:1]), lambda path: Fault.of(Reason.ABSENT, self.form, member=path))
+        return declared.bind(lambda path: Descriptor.resolve(self.form, path, bpy.types.Property)).map(lambda descriptor: descriptor.whole.path)
 
     def toggled(self, host: PropertyOwner, key: str) -> Outcome[None]:
         """Toggles a lock on an RNA member. Array and collection elements lock the member as a whole."""
         group = self.struct(host)
-        return self._lock_path(key).bind(lambda path: self._locks(group).bind(lambda held: self.lock_store.write(group, frozenset(map(rna, held ^ {path})))))
+        return self._lock_path(key).bind(lambda path: self._locks(group).bind(lambda held: self.lock_store.write(group, held ^ {path})))
 
     # --- [PRESETS]
 
@@ -103,18 +86,18 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         group = self.struct(host)
         return Snapshot.capture(group).bind(lambda current: current.projected(group, current, skipped_paths(group)).map(fst))
 
-    def excluded(self, host: PropertyOwner, *, incoming: tuple[Snapshot, ...] = ()) -> Outcome[frozenset[RnaPath]]:
+    def excluded(self, host: PropertyOwner, *, incoming: tuple[Snapshot, ...] = ()) -> Outcome[frozenset[str]]:
         """Returns paths left untouched by presets, including RNA exclusions in incoming collection rows and live locks."""
         return self._excluded(self.struct(host), incoming)
 
-    def _excluded(self, group: bpy.types.PropertyGroup, incoming: tuple[Snapshot, ...], /) -> Outcome[frozenset[RnaPath]]:
+    def _excluded(self, group: bpy.types.PropertyGroup, incoming: tuple[Snapshot, ...], /) -> Outcome[frozenset[str]]:
         return self._locks(group).map(lambda held: skipped_paths(group, incoming) | held)
 
     def applied(self, host: PropertyOwner, preset: Snapshot) -> Outcome[bool]:
         """Applies the changed, unlocked preset values and returns whether it wrote."""
         group = self.struct(host)
 
-        def apply(current: Snapshot, excluded: frozenset[RnaPath]) -> Outcome[bool]:
+        def apply(current: Snapshot, excluded: frozenset[str]) -> Outcome[bool]:
             return preset.projected(group, current, excluded).bind(lambda pair: pair[0].apply(group).outcome.map(lambda _: True) if pair[1] != current else Ok(False))
 
         return combined(Snapshot.capture(group), self._excluded(group, (preset,))).bind(apply)
@@ -243,7 +226,7 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
                         else Error(Fault.of(Reason.ABSENT, self.form, member=target.identifier))
                     )
 
-        return Descriptor.resolve(self.owner, (name,), bpy.types.PointerProperty).bind(attached)
+        return Descriptor.resolve(self.owner, name, bpy.types.PointerProperty).bind(attached)
 
     def read(self, addon: Addon, host: PropertyOwner) -> Outcome[G]:
         """Return the settings an owner holds."""

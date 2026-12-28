@@ -118,7 +118,7 @@ def place_from_settings(target: bpy.types.Object, existing: Option[bpy.types.Obj
 
         def stand(rig: Rig, at: tuple[Matrix, float]) -> Outcome[StandingRig]:
             pose, reach = at
-            return place_rig(scene, rig, namespace=namespace, target=target, reach=reach, pose=pose, receivers=members if setup.linked else None, center=existing.to_optional(), scope=Some(rollback))
+            return place_rig(scene, rig, namespace=namespace, target=target, reach=reach, pose=pose, receivers=members if setup.linked else None, center=existing.to_optional(), scope=rollback)
 
         def keep(standing: StandingRig) -> Outcome[tuple[bpy.types.Object, ...]]:
             if existing.is_some():

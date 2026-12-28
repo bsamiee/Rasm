@@ -16,8 +16,9 @@ from rasm.blend_files.assets.libraries import AssetLibrary
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned, edited, values_of
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.transactions import commit, unwrap
 
@@ -77,7 +78,7 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
         match self.color_config:
             case None:
                 color = {}
-            case str(preset) if preset in Descriptor.of(bpy.types.BlenderProject, ("ocio_config",), bpy.types.EnumProperty).prop.enum_items:
+            case str(preset) if preset in Descriptor.of(bpy.types.BlenderProject, "ocio_config", bpy.types.EnumProperty).prop.enum_items:
                 color = {"ocio_config": preset}
             case location:
                 color = {"ocio_config": "PATH", "ocio_config_path": str(location)}
@@ -89,7 +90,7 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
                 rollback.callback(setattr, project, "active_variable_index", project.active_variable_index)
                 rollback.callback(setattr, project, "active_asset_library", project.active_asset_library)
                 return commit(
-                    edited(rollback, project, fields, *(("ocio_config_path",) if color else ()))
+                    write(project, fields, scope=rollback)
                     .bind(lambda _: accumulated(_place_variable(project.variables, rollback, name, value) for name, value in self.variables.items()))
                     .bind(lambda _: accumulated(_place_library(library, project, rollback) for library in self.libraries))
                     .bind(lambda _: call_operator(bpy.ops.project.config_save, {}).map(lambda _: project) if project.is_dirty else Ok(project)),
@@ -122,9 +123,9 @@ def _place_library(library: AssetLibrary, project: bpy.types.BlenderProject, sco
             if row is None:
                 return Error(Fault.of(Reason.ABSENT, rows, member=library.name))
             scope.callback(rows.remove, row)
-            return assigned(row, {(name,): value for name, value in library.settings.items()})
+            return write(row, library.settings)
         case row if row.use_remote_url == remote:
-            return edited(scope, row, {"name": library.name, place: location, **library.settings})
+            return write(row, {"name": library.name, place: location, **library.settings}, scope=scope)
         case _:
             return Error(Fault.of(Reason.INVALID, library.uuid, "asset library kind differs from the registered UUID"))
 
@@ -159,7 +160,7 @@ def _place_variable(rows: bpy.types.ProjectVariables, rollback: ExitStack, name:
     value, description = desired if isinstance(desired, tuple) else (desired, prior.description if prior is not None else "")
     kind, fields = _variable_fields(value, description)
     if prior is not None and prior.type == kind:
-        return edited(rollback, prior, fields)
+        return write(prior, fields, scope=rollback).map(lambda _: None)
 
     item = rows.new(name, type=kind)
     if item is None:
@@ -168,22 +169,22 @@ def _place_variable(rows: bpy.types.ProjectVariables, rollback: ExitStack, name:
     with ExitStack() as candidate:
         candidate.callback(rows.remove, item)
 
-        def inserted(_: None) -> Outcome[None]:
+        def inserted(_: object) -> Outcome[None]:
             if prior is None:
                 rollback.enter_context(candidate.pop_all())
                 return Ok(None)
-            old_kind, old_fields = prior.type, values_of(prior, ("value", "description", "subtype"))
+            old_kind, old_fields = prior.type, {name: getattr(prior, name) for name in ("value", "description", "subtype") if name in rna_definition(prior).properties}
 
             def restore() -> None:
-                unwrap(option.of_optional(rows.new(name, type=old_kind)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=name)).bind(lambda row: assigned(row, old_fields)))
+                unwrap(option.of_optional(rows.new(name, type=old_kind)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=name)).bind(lambda row: write(row, old_fields)))
                 rows.move(len(rows) - 1, index)
 
             rows.remove(prior)
             rollback.callback(restore)
             rollback.enter_context(candidate.pop_all())
-            return assigned(item, {("name",): name}).map(lambda _: rows.move(len(rows) - 1, index))
+            return write(item, {"name": name}).map(lambda _: rows.move(len(rows) - 1, index))
 
-        return assigned(item, {(key,): value for key, value in fields.items()}).bind(inserted)
+        return write(item, fields).bind(inserted)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

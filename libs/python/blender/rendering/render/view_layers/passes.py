@@ -17,10 +17,8 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
@@ -28,7 +26,7 @@ from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.links import links_of
 from rasm.nodes.trees.sockets import socket_at
 from rasm.nodes.trees.traversal import nested
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 from rasm.records.transactions import commit
@@ -40,7 +38,7 @@ from rasm.render.view_layers.selection import layer_of, used
 EMISSION, ENVIRONMENT, OCCLUSION, DEPTH = (
     Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties[f"use_pass_{name}"]) for name in ("emit", "environment", "ambient_occlusion", "z")
 )
-ENGINE: Final = Descriptor.of(bpy.types.Scene, ("render", "engine"), bpy.types.EnumProperty)
+ENGINE: Final = Descriptor.of(bpy.types.Scene, "render.engine", bpy.types.EnumProperty)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -135,13 +133,8 @@ class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Reads current view layer and engine RNA, skipping deprecated flags."""
         root = bpy.types.ViewLayer.bl_rna
         structs = (
-            ((), bpy.types.ViewLayer, root.properties),
-            *(
-                ((prop.identifier,), type(fixed), fixed.properties)
-                for prop in root.properties
-                if isinstance(prop, bpy.types.PointerProperty)
-                for fixed in option.of_optional(prop.fixed_type).to_list()
-            ),
+            ("", bpy.types.ViewLayer, root.properties),
+            *((prop.identifier, type(fixed), fixed.properties) for prop in root.properties if isinstance(prop, bpy.types.PointerProperty) for fixed in option.of_optional(prop.fixed_type).to_list()),
         )
         return cls(
             every=tuple(
@@ -215,7 +208,7 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
         available = {
             name: frozenset(flag for flag in flags if flag.owner == data.owner and (motion or flag == data))
             for data in flags
-            if data.prop.identifier == "denoising_store_passes" and (name := engines.get(rna(data.owner))) is not None
+            if data.prop.identifier == "denoising_store_passes" and (name := engines.get(data.owner)) is not None
         }
         if engine is None:
             return Ok(cls(layer=layer, engine_flags=available)) if available else Error(Fault.of(Reason.ABSENT, bpy.types.ViewLayer, member="denoising passes"))
@@ -264,19 +257,15 @@ def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str
     return Some(group.node(linked, "total")) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else NOTHING
 
 
-def _changed(scope: ExitStack, owner: BpyStruct, path: RnaPath, value: Value) -> Outcome[None]:
-    return written(owner, path, value).map(lambda prior: prior.map(lambda held: scope.callback(written, owner, path, held))).map(lambda _: None)
-
-
-def required(scene: bpy.types.Scene, context: bpy.types.Context, requests: tuple[PassRequest, ...], *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def required(scene: bpy.types.Scene, context: bpy.types.Context, requests: tuple[PassRequest, ...], *, scope: ExitStack | None = None) -> Outcome[None]:
     """Resolves requests and writes each required native setting once."""
     engine = scene.render.engine
 
     def enable(rows: tuple[tuple[bpy.types.ViewLayer, frozenset[Descriptor]], ...]) -> Outcome[None]:
         flags = dict.fromkeys((layer, flag.path, True) for layer, selected in rows for flag in sorted(selected, key=lambda member: member.path))
-        precision = ((scene, ("render", "compositor_precision"), "FULL"),) if any(request.precise for request in requests) else ()
+        precision = ((scene, "render.compositor_precision", "FULL"),) if any(request.precise for request in requests) else ()
         with ExitStack() as rollback:
-            return commit(accumulated(_changed(rollback, owner, path, value) for owner, path, value in (*flags, *precision)).map(lambda _: None), rollback, scope)
+            return commit(accumulated(write(owner, {path: value}, scope=rollback) for owner, path, value in (*flags, *precision)).map(lambda _: None), rollback, scope)
 
     def resolved(request: PassRequest) -> Outcome[tuple[bpy.types.ViewLayer, frozenset[Descriptor]]]:
         engines = (Equals(descriptor=ENGINE, accepted=tuple(request.engine_flags)),) if request.engine_flags and engine not in request.engine_flags else ()
@@ -289,7 +278,7 @@ def required(scene: bpy.types.Scene, context: bpy.types.Context, requests: tuple
     return accumulated(map(resolved, requests)).bind(enable)
 
 
-def synced(scene: bpy.types.Scene, *, layers: Iterable[bpy.types.ViewLayer] | None = None, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def synced(scene: bpy.types.Scene, *, layers: Iterable[bpy.types.ViewLayer] | None = None, scope: ExitStack | None = None) -> Outcome[None]:
     """Register shader AOVs and light groups used in the selected render layers."""
 
     @functools.cache
@@ -314,7 +303,7 @@ def synced(scene: bpy.types.Scene, *, layers: Iterable[bpy.types.ViewLayer] | No
 
             aov = option.of_optional(layer.aovs.get(name)).default_with(added)
             return (
-                combined(_changed(rollback, aov, ("name",), name), _changed(rollback, aov, ("type",), kind))
+                write(aov, {"name": name, "type": kind}, scope=rollback)
                 .outcome.filter_with(lambda _: aov.name == name and aov.is_valid, lambda _: Fault.of(BlenderReason.TAKEN, name, member=aov.name))
                 .map(lambda _: None)
             )

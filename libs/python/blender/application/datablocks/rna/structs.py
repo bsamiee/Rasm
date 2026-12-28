@@ -8,7 +8,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.extra.result import catch
 
-from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath, Step
+from rasm.datablocks.rna.paths import item, joined, steps
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -16,7 +16,6 @@ from rasm.records.faults import Fault, Outcome, Reason
 type BpyStruct = bpy.types.bpy_struct[object]
 type PropertyCollection[T] = bpy.types.bpy_prop_collection_idprop[T]
 type RnaOwner = BpyStruct | bpy.types.bpy_prop_collection[BpyStruct]
-type NativeOwner = tuple[RnaOwner, RnaPath]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -55,24 +54,24 @@ def addon_preferences[P: bpy.types.AddonPreferences](context: bpy.types.Context,
 # --- [STRUCTS]
 
 
-def resolve_path(owner: BpyStruct, path: RnaPath, /, *, coerce: bool = False) -> object:
-    """Resolves RNA path steps to the native member or its converted Python value."""
-    return owner.path_resolve(rna(path), coerce)
+def property_at(struct: BpyStruct, path: str, /, *, coerce: bool = False) -> object:
+    """Returns the member itself at a data path, a `bpy_prop` with its own `update` and `as_bytes` among them, or the value it holds with `coerce`."""
+    return struct.path_resolve(path, coerce)
 
 
 @overload
-def struct_at(root: RnaOwner, path: RnaPath) -> Option[RnaOwner]: ...
+def struct_at(root: RnaOwner, path: str) -> Option[RnaOwner]: ...
 @overload
-def struct_at[K](root: RnaOwner, path: RnaPath, kind: type[K]) -> Option[K]: ...
-def struct_at(root: RnaOwner, path: RnaPath, kind: type[object] = object) -> Option[object]:
-    """Returns the struct or collection at relative path, narrowed to kind when given, Nothing for a value, a removed struct, or another kind.
+def struct_at[K](root: RnaOwner, path: str, kind: type[K]) -> Option[K]: ...
+def struct_at(root: RnaOwner, path: str, kind: type[object] = object) -> Option[object]:
+    """Returns the struct or collection at a data path, narrowed to kind when given, Nothing for a value, a removed struct, or another kind.
 
-    Collection root resolves through its holder and the collection member holding it.
+    A collection resolves the path through the struct holding it.
     """
 
-    def resolved(holder: BpyStruct, prefix: RnaPath) -> Option[object]:
+    def resolved(holder: BpyStruct, at: str) -> Option[object]:
         try:
-            value: object = resolve_path(holder, (*prefix, *path))
+            value: object = property_at(holder, at)
         except (ValueError, ReferenceError):
             return NOTHING
         return option.of_optional(try_downcast(kind, value)).filter(lambda held: isinstance(held, bpy.types.bpy_struct | bpy.types.bpy_prop_collection))
@@ -80,10 +79,10 @@ def struct_at(root: RnaOwner, path: RnaPath, kind: type[object] = object) -> Opt
     if not path:
         return option.of_optional(try_downcast(kind, root))
     if not is_collection(root):
-        return resolved(root, ())
+        return resolved(root, path)
     return next(
         (
-            resolved(holder, (prop.identifier,))
+            resolved(holder, joined(prop.identifier, path))
             for holder in option.of_optional(root.data).to_list()
             for prop in rna_definition(holder).properties
             if isinstance(prop, bpy.types.CollectionProperty) and getattr(holder, prop.identifier) == root
@@ -92,12 +91,13 @@ def struct_at(root: RnaOwner, path: RnaPath, kind: type[object] = object) -> Opt
     )
 
 
-def collection_items(owner: RnaOwner, prop: bpy.types.CollectionProperty, /, *, indexed: bool = False) -> tuple[tuple[Step, BpyStruct], ...]:
-    """Reads collection rows with unique native keys or their live indices."""
-    items: tuple[tuple[int, BpyStruct], ...] = tuple((index, item) for index, item in enumerate(getattr(owner, prop.identifier)) if isinstance(item, bpy.types.bpy_struct))
+def collection_items(owner: RnaOwner, prop: bpy.types.CollectionProperty, /, *, indexed: bool = False) -> tuple[tuple[str, BpyStruct], ...]:
+    """Returns each item with its path from the collection, by name where every item holds its own, else by index."""
+    held: tuple[tuple[int, BpyStruct], ...] = tuple((index, entry) for index, entry in enumerate(getattr(owner, prop.identifier)) if isinstance(entry, bpy.types.bpy_struct))
     name = prop.fixed_type.name_property if prop.fixed_type is not None and not indexed else None
-    keys = tuple(getattr(item, name.identifier) for _, item in items) if name is not None else ()
-    return tuple(((key,), item) for key, (_, item) in zip(keys, items)) if keys and all(keys) and len(set(keys)) == len(keys) else items
+    keys = tuple(getattr(entry, name.identifier) for _, entry in held) if name is not None else ()
+    named = bool(keys) and all(keys) and len(set(keys)) == len(keys)
+    return tuple((item(key), entry) for key, (_, entry) in zip(keys, held, strict=True)) if named else tuple((item(index), entry) for index, entry in held)
 
 
 def is_collection(owner: RnaOwner | None, /) -> "TypeIs[bpy.types.bpy_prop_collection[BpyStruct]]":
@@ -108,46 +108,42 @@ def is_collection(owner: RnaOwner | None, /) -> "TypeIs[bpy.types.bpy_prop_colle
 # --- [HOLDERS]
 
 
-def path_from_id(struct: RnaOwner) -> Option[RnaPath]:
-    """Returns path from ID to struct, empty for ID itself.
+def path_from_id(struct: RnaOwner) -> Option[str]:
+    """Returns the data path from an ID to a struct, empty for the ID itself.
 
-    Structs whose type builds no RNA path (`CurveMapping`, `Stereo3dFormat`) take their path through the ancestor they were reached from.
+    A struct whose type builds no path (`CurveMapping`, `Stereo3dFormat`) takes the path of the ancestor it was reached from.
     """
     match struct:
         case bpy.types.ID():
-            return Some(())
+            return Some("")
         case bpy.types.bpy_prop_collection():
             return NOTHING
         case _:
 
-            def parent_path() -> Option[RnaPath]:
+            def parent_path() -> Option[str]:
                 return option.of_optional(next(reversed(struct.rna_ancestors()), None)).bind(partial(held_path, struct))
 
-            return catch(struct.path_from_id, exception=ValueError)().to_option().bind(lambda text: parsed_path(text).to_option()).or_else_with(parent_path)
+            return catch(struct.path_from_id, exception=ValueError)().to_option().filter(lambda path: steps(path).is_ok()).or_else_with(parent_path)
 
 
-def held_path(struct: BpyStruct, parent: BpyStruct) -> Option[RnaPath]:
+def held_path(struct: BpyStruct, parent: BpyStruct) -> Option[str]:
     """Returns path of the pointer member or collection element of parent holding struct, the first holding member read alone."""
 
-    def paths(prop: bpy.types.PointerProperty | bpy.types.CollectionProperty) -> Iterator[RnaPath]:
+    def paths(prop: bpy.types.PointerProperty | bpy.types.CollectionProperty) -> Iterator[str]:
         items = getattr(parent, prop.identifier)
         match prop:
             case bpy.types.PointerProperty():
-                return ((prop.identifier,) for item in (items,) if item == struct)
+                return (prop.identifier for held in (items,) if held == struct)
             case bpy.types.CollectionProperty():
-                return ((prop.identifier, index) for index, item in enumerate(items) if item == struct)
+                return (joined(prop.identifier, item(index)) for index, held in enumerate(items) if held == struct)
 
-    steps = (
+    found = (
         path
         for prop in rna_definition(parent).properties
         if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty) and (kind := target_type(prop)) is not None and isinstance(struct, kind)
         for path in paths(prop)
     )
-    match next(steps, None):
-        case None:
-            return NOTHING
-        case path:
-            return path_from_id(parent).map(lambda base: (*base, *path))
+    return option.of_optional(next(found, None)).bind(lambda path: path_from_id(parent).map(lambda base: joined(base, path)))
 
 
 def path_from_context(owner: RnaOwner, name: str = "", /) -> Option[str]:
@@ -168,16 +164,6 @@ def owning_id[K: bpy.types.ID](struct: BpyStruct, kind: type[K], /) -> Option[K]
     return Some(owner) if isinstance(owner := struct.id_data, kind) else NOTHING
 
 
-def referenced(owner: RnaOwner, struct: RnaOwner, path: RnaPath) -> NativeOwner:
-    """Returns struct as its ID and path, a collection through owner's ID path, else struct itself under an empty path."""
-    source, suffix = (owner, path) if is_collection(struct) else (struct, ())
-    match source:
-        case bpy.types.bpy_struct(id_data=bpy.types.ID() as block):
-            return path_from_id(source).map(lambda at: (block, (*at, *suffix))).default_value((struct, ()))
-        case _:
-            return struct, ()
-
-
 # --- [DEFINITIONS]
 
 
@@ -195,13 +181,14 @@ def rna_definition(struct: object) -> bpy.types.Struct:
             raise TypeError(struct)
 
 
-def definition_at(definition: bpy.types.Struct, steps: RnaPath) -> Option[bpy.types.Struct]:
-    """Returns the definition a path reaches through pointers, collection elements, and a collection's own definition, Nothing past a value."""
+def definition_at(struct: object, path: str) -> Option[bpy.types.Struct]:
+    """Returns the definition a data path reaches from a struct or struct type through pointers, collection items, and a collection's own definition, Nothing past a value."""
+    held_steps = steps(path).default_value((-1,))
 
     def reached(held: bpy.types.Struct, at: int, /) -> Option[bpy.types.Struct]:
-        if at == len(steps):
+        if at == len(held_steps):
             return Some(held)
-        name, *following = steps[at : at + 2]
+        name, *following = held_steps[at : at + 2]
         if not isinstance(name, str):
             return NOTHING
         match catch(held.properties.__getitem__, exception=KeyError)(name).to_option(), following:
@@ -213,7 +200,7 @@ def definition_at(definition: bpy.types.Struct, steps: RnaPath) -> Option[bpy.ty
                 return NOTHING
         return reached(target, at + stride) if target is not None else NOTHING
 
-    return reached(definition, 0)
+    return defined(struct).bind(lambda definition: reached(definition, 0))
 
 
 def target_type(prop: bpy.types.CollectionProperty | bpy.types.PointerProperty, /) -> type[BpyStruct] | None:
@@ -246,7 +233,7 @@ __all__ = [
     "owning_id",
     "path_from_context",
     "path_from_id",
-    "resolve_path",
+    "property_at",
     "rna_definition",
     "struct_at",
 ]

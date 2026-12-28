@@ -15,13 +15,12 @@ import msgspec
 import numpy
 
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.simplification import CHANNELS, fitted, input_shape, Inputs, shorter
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import StructureType
-from rasm.nodes.settings.contents import Membered, Members, NodeContent
+from rasm.nodes.settings.contents import Membered, NodeContent
 from rasm.nodes.trees.editing import group_tree, node_class
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -95,7 +94,7 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
         kind: type[bpy.types.NodeTree],
         parts: Iterable["Graph"] = (),
         *,
-        members: Members = MappingProxyType({}),
+        members: Mapping[str, Value] = MappingProxyType({}),
         nodes: Iterable[tuple[Identifier, Node]] = (),
         links: Iterable[Link] = (),
         zones: Iterable[ZonePair] = (),
@@ -110,9 +109,9 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
             return (Error(Fault.of(Reason.OUTSIDE, kind, key, member=member)) for key in dict.fromkeys(key for key, value in rows if value != index[key]))
 
         def composed(_: object) -> "Graph":
-            paths = {path: value for part in held for path, value in part.paths.items()}
+            overrides = {path: value for part in held for path, value in part.members.items()}
             unique = dict.fromkeys(occurrence for part in held for occurrence in occurrences(part.links))
-            return cls(kind=kind, members=paths, nodes=dict(entries), links=tuple(link for link, _ in unique), zones=pairs)
+            return cls(kind=kind, members=overrides, nodes=dict(entries), links=tuple(link for link, _ in unique), zones=pairs)
 
         conflicts = chain(
             (Error(Fault.of(Reason.OUTSIDE, kind, part.kind, member="tree kind")) for part in held if part.kind is not kind),
@@ -131,18 +130,10 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
     def digest_form(self) -> bytes:
         """Fingerprint of the topology and content, independent of node inventory order."""
         declarations = tuple(
-            (
-                key,
-                node.kind.__name__,
-                ordered_members(node.paths),
-                tuple(node.inputs.items()),
-                tuple(node.outputs.items()),
-                node.content.map(lambda content: content.digest_form).to_optional(),
-                node.parent,
-            )
+            (key, node.kind.__name__, node.members, tuple(node.inputs.items()), tuple(node.outputs.items()), node.content.map(lambda content: content.digest_form).to_optional(), node.parent)
             for key, node in sorted(self.nodes.items())
         )
-        return content_hash(Graph, encode((self.kind.__name__, ordered_members(self.paths), declarations, self.links, self.zones)))
+        return content_hash(Graph, encode((self.kind.__name__, self.members, declarations, self.links, self.zones)))
 
 
 class GroupDefinition(NodeContent, frozen=True, kw_only=True):
@@ -228,7 +219,7 @@ def _lowered(tree: type[bpy.types.NodeTree], roots: tuple[Expr, ...], /) -> Outc
         values = tuple((address, fitted(settled(term), input_shape(expr, address)) if isinstance(term, Expr) else term) for address, term in stated(expr))
         if expr.kind is bpy.types.ShaderNodeOutputMaterial:
             thickness = (
-                (address, Expr(kind=bpy.types.ShaderNodeValue, members={("outputs", 0, "default_value"): float(value)}))
+                (address, Expr(kind=bpy.types.ShaderNodeValue, members={"outputs[0].default_value": float(value)}))
                 for address, value in values
                 if address in {"Thickness", 3} and isinstance(value, int | float)
             )
@@ -260,7 +251,7 @@ def _lowered(tree: type[bpy.types.NodeTree], roots: tuple[Expr, ...], /) -> Outc
     def declaration(expr: Expr) -> tuple[object, ...]:
         return (
             expr.kind.__name__,
-            ordered_members(expr.paths),
+            expr.members,
             wired(expr),
             expr.content.map(lambda content: content.node_form).to_optional(),
             expr.paired.map(lambda partner: keyed(partner.occurrence)).to_optional(),
@@ -284,7 +275,7 @@ def _lowered(tree: type[bpy.types.NodeTree], roots: tuple[Expr, ...], /) -> Outc
 
     def claimed(key: Identifier, expr: Expr) -> Outcome[tuple[Identifier, Node]]:
         literals = {address: term for address, term in wired(expr) if not isinstance(term, End)}
-        return node_class(tree, expr.kind).map(lambda kind: (key, Node(kind=kind, members=expr.paths, inputs=literals, content=expr.content, derived=expr.key.is_none())))
+        return node_class(tree, expr.kind).map(lambda kind: (key, Node(kind=kind, members=expr.members, inputs=literals, content=expr.content, derived=expr.key.is_none())))
 
     links = (Link(source=term, target=End(node=key, socket=address)) for key, expr in placed.items() for address, term in wired(expr) if isinstance(term, End))
     zones = (ZonePair(input_key=keyed(partner.occurrence), output_key=key) for key, expr in placed.items() for partner in expr.paired.to_list())
@@ -292,11 +283,6 @@ def _lowered(tree: type[bpy.types.NodeTree], roots: tuple[Expr, ...], /) -> Outc
 
 
 # --- [DIGESTS]
-
-
-def ordered_members(members: Mapping[RnaPath, Value]) -> tuple[tuple[RnaPath, Value], ...]:
-    """Orders RNA member paths with string and integer steps canonically."""
-    return tuple(sorted(members.items(), key=lambda pair: msgspec.msgpack.encode(pair[0])))
 
 
 def encode(value: object, /) -> bytes:

@@ -101,7 +101,7 @@ def arrange_tree(tree: bpy.types.NodeTree, namespace: str, *, spacing: Spacing =
         return x if boundary is None else max(x, boundary), y
 
     positions = arranged_positions(sizes, links, lambda node: node.parent, origin, spacing=spacing)
-    return accumulated(starmap(LOCATION.write, positions.items())).map(lambda rows: any(row.is_some() for row in rows))
+    return accumulated(starmap(LOCATION.write, positions.items())).map(any)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

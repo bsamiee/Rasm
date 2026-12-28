@@ -6,7 +6,7 @@ from functools import partial
 from typing import Literal
 
 import bpy
-from expression import NOTHING, Ok, Option, option
+from expression import Ok, option
 from expression.extra.result import catch
 
 from rasm.datablocks.errors import BlenderReason
@@ -21,7 +21,7 @@ def copy_id[T: bpy.types.ID](block: T, /) -> Outcome[T]:
     return option.of_optional(block.copy()).to_result_with(lambda: Fault.of(Reason.ABSENT, block, member=block.copy.__name__))
 
 
-def build_id[B: bpy.types.ID, T](made: Outcome[B], fill: Callable[[B], Outcome[T]], scope: Option[ExitStack] = NOTHING, *, data: bpy.types.BlendData | None = None) -> Outcome[T]:
+def build_id[B: bpy.types.ID, T](made: Outcome[B], fill: Callable[[B], Outcome[T]], scope: ExitStack | None = None, *, data: bpy.types.BlendData | None = None) -> Outcome[T]:
     """Fills new data-block, removing it when fill fails or when given scope unwinds."""
 
     def filled(block: B) -> Outcome[T]:

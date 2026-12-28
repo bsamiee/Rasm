@@ -21,7 +21,7 @@ from rasm.addons.settings.forms import hosted_annotations, PropertyCallbacks, sc
 from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
@@ -250,7 +250,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         def invoke(operator: O, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
             def seeded(seed: Callable[[T, bpy.types.Event, Addon], Mapping[str, Value]]) -> Outcome[None]:
                 properties = self.properties(operator)
-                return assigned(properties, {(name,): value for name, value in seed(properties, event, self.addon).items() if not properties.is_property_set(name)})
+                return write(properties, {name: value for name, value in seed(properties, event, self.addon).items() if not properties.is_property_set(name)})
 
             def opened(_: None) -> Outcome[Iterable[str] | None]:
                 try:

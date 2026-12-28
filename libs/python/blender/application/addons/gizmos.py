@@ -25,11 +25,10 @@ from rasm.addons.operators.gestures import Press, Travel
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.addons.theme import display_color, Metrics, Shade, Theme
-from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import OperatorFunction, OperatorValue
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import rna_definition
-from rasm.datablocks.rna.values import assign
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.names import label
 
@@ -480,7 +479,7 @@ def _runs_operators[S](target: Mapping[str, Target[S]] | tuple[OperatorCall, ...
 
 
 def _assigned(struct: bpy.types.Gizmo | bpy.types.OperatorProperties, member: str, value: object, /) -> Outcome[None]:
-    return assign(struct, member, set(value) if isinstance(value, frozenset) else value).map(lambda _: None).map_error(lambda error: Fault.of(BlenderReason.REFUSED, struct, error, member=member))
+    return bpy_call(struct, setattr, struct, member, set(value) if isinstance(value, frozenset) else value)
 
 
 def _operators(gizmo: bpy.types.Gizmo, calls: tuple[ResolvedCall, ...], /) -> Outcome[tuple[bpy.types.OperatorProperties, ...]]:

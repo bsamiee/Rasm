@@ -25,7 +25,6 @@ from rasm.addons.theme import Color
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import combined, Fault, Outcome, Reason
@@ -36,7 +35,7 @@ if TYPE_CHECKING:
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _MASK: Final = Shader(fragment="void main() { fragColor = vec4(to_framebuffer(ink.rgb), 1.0) * (ink.a * texture(image, uv).r); }", uniforms={"ink": "VEC4"}, textures=("image",))
-_IMAGE_SURFACE: Final = Equals(descriptor=Descriptor.of(bpy.types.Area, ("ui_type",), bpy.types.EnumProperty), accepted=("IMAGE_EDITOR", "RENDER_VIEWER"))
+_IMAGE_SURFACE: Final = Equals(descriptor=Descriptor.of(bpy.types.Area, "ui_type", bpy.types.EnumProperty), accepted=("IMAGE_EDITOR", "RENDER_VIEWER"))
 RENDER_VIEWER: Final[Condition] = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["is_render_viewer"]), accepted=(True,))
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -58,9 +57,9 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
     def show_render_view(self, call: Call) -> Outcome[OperatorResult]:
         """Opens the render view and its sidebar tab, applying the declared display settings."""
         category = self.at.category
-        tabbed = EditorState.of(bpy.types.Region, {("active_panel_category",): category}, "UI").map(lambda state: (state,)) if category else Ok(())
+        tabbed = EditorState.of(bpy.types.Region, {"active_panel_category": category}, "UI").map(lambda state: (state,)) if category else Ok(())
         chosen = (("render_stage", self.stage), ("render_display_compositor", self.compositor), ("render_slot", self.slot))
-        settings: dict[RnaPath, Value] = {("show_region_ui",): True, **{(name,): value for name, value in chosen if value is not None}}
+        settings: dict[str, Value] = {"show_region_ui": True, **{name: value for name, value in chosen if value is not None}}
 
         def queued(at: EditorArea, sidebar: EditorState, tab: tuple[EditorState, ...]) -> Outcome[None]:
             return call.addon.scheduler.run(Arrangement(at=at, steps=(sidebar, *tab)))
@@ -79,7 +78,7 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
 
 def image_shown(*kinds: str) -> Condition:
     """Holds while an Image Editor shows an image of one of these types. A Render Viewer counts as showing a render."""
-    matching = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, owner=("image",), prop=rna_definition(bpy.types.Image).properties["type"]), accepted=kinds)
+    matching = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, owner="image", prop=rna_definition(bpy.types.Image).properties["type"]), accepted=kinds)
     return RENDER_VIEWER | matching if "RENDER_RESULT" in kinds else matching
 
 

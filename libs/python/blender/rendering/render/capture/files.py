@@ -14,7 +14,6 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.multilayer import Multilayer
@@ -44,10 +43,10 @@ def exr_format(space: str | None = None, *, layered: bool = False) -> OutputForm
     )
 
 
-def file_output(directory: Path, name: str, format_: OutputFormat) -> Mapping[RnaPath, Value]:
+def file_output(directory: Path, name: str, format_: OutputFormat) -> Mapping[str, Value]:
     """Scope Blender File Output to a literal directory and base name."""
     folder, stem = (os.fsdecode(bpy.path.template_escape(value)) for value in (os.fspath(directory), name))
-    return {Pathed.directory.path: folder, Pathed.file_name.path: stem, **format_.members(("format",))}
+    return {Pathed.directory.path: folder, Pathed.file_name.path: stem, **format_.members("format")}
 
 
 def save_render(scene: bpy.types.Scene, path: Path) -> Outcome[Path]:

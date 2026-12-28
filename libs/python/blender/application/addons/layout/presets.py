@@ -35,8 +35,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import EnumItem, IconedItem, items_or_none
-from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath
-from rasm.datablocks.rna.structs import BpyStruct, context_member, is_collection, rna_definition, RnaOwner, struct_at
+from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
@@ -44,7 +43,6 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.files import remove_file
 from rasm.records.names import label
-from rasm.records.trees import Node
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -116,18 +114,18 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
         owner = scope.owner_type
 
         def current(_addon: Addon, context: bpy.types.Context) -> Outcome[Snapshot]:
-            chosen = accumulated(parsed_path(path).bind(lambda steps: Descriptor.resolve(owner, steps, bpy.types.Property)) for path in paths)
+            chosen = accumulated(Descriptor.resolve(owner, path, bpy.types.Property) for path in paths)
             return combined(context_member(context, owner), chosen).bind(lambda held, selected: Snapshot.capture(held, Some(selected)))
 
         def matching(_addon: Addon, context: bpy.types.Context, stored: tuple[Snapshot, ...]) -> Outcome[tuple[bool, ...]]:
-            return context_member(context, owner).bind(lambda held: accumulated(snapshot_matches(held, value) for value in stored))
+            return context_member(context, owner).bind(lambda held: accumulated(value.matches(held) for value in stored))
 
         def spread(_addon: Addon, context: bpy.types.Context, stored: Snapshot) -> Outcome[OperatorResult]:
             def finished(outcomes: tuple[WriteReport, ...]) -> Outcome[OperatorResult]:
                 if not outcomes:
                     return Ok(Cancelled(reason=bpy.app.translations.pgettext_rpt("No {} in scope").format(owner.__name__)))
                 untaken = dict.fromkeys(path for outcome in outcomes for path in outcome.skipped)
-                absent = (WriteReport(outcome=Error(Fault.of(Reason.ABSENT, owner.__name__, member=rna(path)))) for path in untaken)
+                absent = (WriteReport(outcome=Error(Fault.of(Reason.ABSENT, owner.__name__, member=path))) for path in untaken)
                 return Finished.of(WriteReport.join((*outcomes, *absent)), unchanged="Settings hold preset")
 
             return scope.owners(context).map(lambda owners: tuple(map(stored.apply, owners))).bind(finished)
@@ -394,27 +392,6 @@ def _noted(template: str, path: Path, /) -> Finished:
 
 def _shown(stem: str, /) -> str:
     return stem.replace("_", " ")
-
-
-# --- [MATCHING]
-
-
-def snapshot_matches(root: RnaOwner, snapshot: Snapshot, locked: frozenset[RnaPath] = frozenset(), /) -> Outcome[bool]:
-    """Whether every unlocked member and collection length in a snapshot holds on a live struct, read without a capture."""
-    identifier = rna_definition(root).identifier
-
-    def within(path: RnaPath) -> bool:
-        return any(path[: len(prefix)] == prefix for prefix in locked)
-
-    def sized(path: RnaPath, held: Node[Value, RnaPath, RnaPath]) -> bool:
-        return struct_at(root, path).map(lambda live: not is_collection(live) or len(live) == len(held.children)).default_value(value=False)
-
-    def equal(path: RnaPath, desired: Value) -> bool:
-        return within(path) or Descriptor.located(root, path).to_option().map(lambda found: found[1].equal(found[1].read(found[0]), desired)).default_value(value=False)
-
-    if snapshot.struct != identifier:
-        return Error(Fault.of(Reason.OUTSIDE, root, snapshot.struct, member=identifier))
-    return Ok(all(sized(path, held) and all(equal((*path, *member), value) for member, value in held.rows) for path, held in snapshot.tree.nodes.items() if not within(path)))
 
 
 def _lists[T: msgspec.Struct](listed: Listed[msgspec.Struct], kind: TypeForm[T], /) -> TypeIs[Listed[T]]:

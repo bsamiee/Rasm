@@ -92,7 +92,7 @@ def effect_socket_summary(entry: bpy.types.SceneCompositorEffect) -> tuple[str, 
     """Reads an effect's live inputs by native interface identifier."""
     group = entry.node_group
     sockets = (
-        tuple((socket.identifier, value) for socket in interface_sockets(group, "INPUT") for value in runtime_properties(entry, "inputs", socket.identifier).bind(read_value).to_option().to_list())
+        tuple((socket.identifier, value) for socket in interface_sockets(group, "INPUT") for value in runtime_properties(entry, f"inputs.{socket.identifier}").bind(read_value).to_option().to_list())
         if group is not None
         else ()
     )

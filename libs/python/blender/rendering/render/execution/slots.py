@@ -39,8 +39,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.recovery import Recovery
-from rasm.datablocks.snapshots.restoration import BeforeAfter
+from rasm.datablocks.snapshots.recovery import RevertibleEdit
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
@@ -102,7 +101,7 @@ class RenderBinding(msgspec.Struct, frozen=True):
     held: Attached[RenderOverride]
     framed: Framed
     routing: PassRouting
-    recovery: Recovery[BeforeAfter]
+    recovery: RevertibleEdit
 
     def restored(self, day: datetime.date, scene: bpy.types.Scene) -> Outcome[None]:
         """Reverts scene overrides once its render finishes, then reconciles pass routing to the restored settings on the output path of that day."""
@@ -110,7 +109,7 @@ class RenderBinding(msgspec.Struct, frozen=True):
         def rerouted() -> Outcome[None]:
             return self.routing.reconciled(scene, bpy.context, self.routing.pathed.path(scene, day)).map(lambda _: None)
 
-        return combined(self.framed.recovery.reverted(scene), self.recovery.reverted(scene)).bind(lambda framed, set_up: rerouted() if framed or set_up else Ok(None))
+        return combined(self.framed.recovery.revert(scene), self.recovery.revert(scene)).bind(lambda framed, set_up: rerouted() if framed or set_up else Ok(None))
 
 
 class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -145,7 +144,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def bound(self, addon: Addon) -> Outcome[RenderBinding]:
         """Binds override store, frame size, pass routing, and recovery."""
         return combined(self.override.bound(addon), FrameSize().bound(addon), RoutingRow.bound(addon)).map(
-            lambda override, size, routing: RenderBinding(override, size, routing, Recovery.before_after(addon.manifest.id, "render_restore"))
+            lambda override, size, routing: RenderBinding(override, size, routing, RevertibleEdit.of(addon.manifest.id, "render_restore"))
         )
 
     def render_slot(self, bound: RenderBinding, call: Call[Launch]) -> Outcome[Finished]:
@@ -178,17 +177,17 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 presets = self.presets.loaded(addon, override.preset).map(lambda snapshot: (snapshot,)) if override.use_preset else Ok(())
                 writes = (
                     *((scene, snapshot) for snapshot in presets.default_value(())),
-                    (scene, Snapshot.of(bpy.types.Scene, {("render", "use_stamp_note"): True, ("render", "stamp_note_text"): f"{member} v{version} {content_hash(Snapshot, captured).hex()}"})),
+                    (scene, Snapshot.of(bpy.types.Scene, {"render.use_stamp_note": True, "render.stamp_note_text": f"{member} v{version} {content_hash(Snapshot, captured).hex()}"})),
                     *(
                         (
                             item,
                             Snapshot.of(
                                 bpy.types.Object,
-                                ({("is_shadow_catcher",): True} if override.catcher else {})
+                                ({"is_shadow_catcher": True} if override.catcher else {})
                                 if item.select_get(view_layer=layer)
-                                else {("is_holdout",): True}
+                                else {"is_holdout": True}
                                 if Isolation[override.isolation] is Isolation.HOLDOUT
-                                else {("visible_camera",): False},
+                                else {"visible_camera": False},
                             ),
                         )
                         for item in (scene.objects if override.use_isolation else ())
@@ -196,7 +195,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 )
                 return (
                     presets
-                    .bind(lambda _: bound.recovery.recorded(scene, writes, lambda ends: ends))
+                    .bind(lambda _: bound.recovery.apply(scene, writes))
                     .bind(lambda _: bound.routing.reconciled(scene, call.context, Ok(path)))
                     .bind(lambda _: bound.framed.grown(scene))
                     .map(lambda _: None)
@@ -219,7 +218,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return commit(combined(outcome, bound.restored(day, scene)).map(lambda *_: Finished()), rollback)
 
         def checked(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Finished]:
-            return bound.recovery.stored.read(scene).bind(lambda held: Error(Fault.of(BlenderReason.TAKEN, scene, member=bound.recovery.stored.name)) if held.is_some() else scene_render(scene, layer))
+            return bound.recovery.pending(scene).bind(lambda held: Error(Fault.of(BlenderReason.TAKEN, scene, member=bound.recovery.receipts.name)) if held else scene_render(scene, layer))
 
         def selected(scene: bpy.types.Scene) -> Outcome[Finished]:
             def run_in(layer: bpy.types.ViewLayer) -> Outcome[Finished]:

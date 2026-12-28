@@ -13,7 +13,6 @@ from numpy.typing import NDArray
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import combined, Fault, Outcome, Reason, typed
@@ -36,7 +35,7 @@ def widened(camera: bpy.types.Camera, factor: float) -> Option[Snapshot]:
     return (
         Some(factor)
         .filter(lambda scale: scale > 0.0 and math.isfinite(scale))
-        .map(lambda scale: Snapshot.of(bpy.types.Camera, {**{(path,): size * scale for path, size in optic}, ("shift_x",): camera.shift_x / scale, ("shift_y",): camera.shift_y / scale}))
+        .map(lambda scale: Snapshot.of(bpy.types.Camera, {**{path: size * scale for path, size in optic}, "shift_x": camera.shift_x / scale, "shift_y": camera.shift_y / scale}))
     )
 
 
@@ -65,7 +64,7 @@ def axial_depths(view: Matrix, points: NDArray[numpy.float32], /) -> NDArray[num
 
 
 def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bpy.types.Depsgraph, points: NDArray[numpy.float32], location: Vector, scale: float, /) -> Outcome[None]:
-    near, far, ortho = (Descriptor.of(bpy.types.Camera, (name,), bpy.types.FloatProperty).prop for name in ("clip_start", "clip_end", "ortho_scale"))
+    near, far, ortho = (Descriptor.of(bpy.types.Camera, name, bpy.types.FloatProperty).prop for name in ("clip_start", "clip_end", "ortho_scale"))
     original = item.matrix_world.copy()
     basis = item.matrix_basis.copy()
     scaled = camera.type == "ORTHO"
@@ -87,24 +86,19 @@ def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bp
     def clipped(view: Matrix) -> Outcome[None]:
         depths = axial_depths(view, points)
         low, high = float(depths.min()), float(depths.max())
-        values: dict[RnaPath, Value] = {
-            (near.identifier,): float(numpy.nextafter(numpy.float32(low), numpy.float32(near.hard_min))),
-            (far.identifier,): float(numpy.nextafter(numpy.float32(high), numpy.float32(far.hard_max))),
-            **({(ortho.identifier,): scale} if scaled else {}),
+        values: dict[str, Value] = {
+            near.identifier: float(numpy.nextafter(numpy.float32(low), numpy.float32(near.hard_min))),
+            far.identifier: float(numpy.nextafter(numpy.float32(high), numpy.float32(far.hard_max))),
+            **({ortho.identifier: scale} if scaled else {}),
         }
         after = Snapshot.of(bpy.types.Camera, values)
-        return (
-            combined(
-                Ok((low, high)).filter_with(
-                    lambda span: near.hard_min <= span[0] <= near.hard_max and far.hard_min <= span[1] <= far.hard_max,
-                    lambda span: Fault.of(Reason.OUTSIDE, f"{item!r} clipping", span, member="native camera clip ranges"),
-                ),
-                Ok(scale).filter_with(lambda held: not scaled or held <= ortho.hard_max, lambda held: Fault.of(Reason.OUTSIDE, f"{item!r} framing", held, member=ortho.name)),
-            )
-            .bind(lambda *_: Snapshot.capture(camera, Some(after.selection(camera)), inactive=True))
-            .map(lambda before: rollback.callback(before.apply, camera))
-            .bind(lambda _: after.apply(camera).outcome)
-        )
+        return combined(
+            Ok((low, high)).filter_with(
+                lambda span: near.hard_min <= span[0] <= near.hard_max and far.hard_min <= span[1] <= far.hard_max,
+                lambda span: Fault.of(Reason.OUTSIDE, f"{item!r} clipping", span, member="native camera clip ranges"),
+            ),
+            Ok(scale).filter_with(lambda held: not scaled or held <= ortho.hard_max, lambda held: Fault.of(Reason.OUTSIDE, f"{item!r} framing", held, member=ortho.name)),
+        ).bind(lambda *_: after.apply(camera, scope=rollback).outcome)
 
     with ExitStack() as rollback:
         outcome = catch(fit_pose, exception=ValueError)(original, points, location, near.hard_min).bind(moved).map_error(refused).bind(clipped)

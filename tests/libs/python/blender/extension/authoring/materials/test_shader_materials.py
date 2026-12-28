@@ -11,9 +11,6 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import pytest
-from rasm.nodes.expressions.values import Input
-from rasm.nodes.groups.functions import node_group
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.scenes import emission_plane
@@ -32,8 +29,11 @@ from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sets import Textured
 from rasm.materials.weathering.deposition import deposition
 from rasm.materials.weathering.runoff import runoff
+from rasm.nodes.expressions.values import Input
 from rasm.nodes.geometry.modifiers import attach_modifier, run_node_tool
+from rasm.nodes.groups.functions import node_group
 from rasm.nodes.trees.editing import tree_of
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.testing.outcomes import settled
 from rasm.testing.shaders import material_listing
 from rasm.textures.materials.listing import Listing
@@ -83,7 +83,7 @@ def stored(listing: Listing, /, **values: object) -> MaterialMaps:
 
 def default(socket: bpy.types.NodeSocket) -> NDArray[numpy.float64]:
     """Read a socket's own value as components."""
-    return numpy.ravel(numpy.asarray(settled(Descriptor.resolve(socket, ("default_value",), bpy.types.Property)).read(socket), numpy.float64))
+    return numpy.ravel(numpy.asarray(settled(Descriptor.resolve(socket, "default_value", bpy.types.Property)).read(socket), numpy.float64))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------

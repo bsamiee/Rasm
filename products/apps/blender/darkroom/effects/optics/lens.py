@@ -312,7 +312,7 @@ defocus: Final = CompositorEffect(
     category="Camera & Lens",
     mix=Mix.RESULT,
     synonyms=("blur", "depth of field", "dof", "bokeh", "tilt shift", "lens blur", "aperture", "point spread", "iris"),
-    holds=Holds(cameras=Snapshot.of(bpy.types.Camera, {("dof", "use_dof"): False})),
+    holds=Holds(cameras=Snapshot.of(bpy.types.Camera, {"dof.use_dof": False})),
     registers=(Operator(form=Named, run=match_camera_iris, icon="CAMERA_DATA"),),
 )
 lens_distortion: Final = CompositorEffect(

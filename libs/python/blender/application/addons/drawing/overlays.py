@@ -117,10 +117,7 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
         """Holds the draw handler. The drawing hides with the editor's own overlays unless told not to."""
         space = self.area.space
         switch = (
-            Descriptor
-            .resolve(space, ("overlay", "show_overlays"), bpy.types.BoolProperty)
-            .to_option()
-            .or_else_with(lambda: Descriptor.resolve(space, ("show_overlays",), bpy.types.BoolProperty).to_option())
+            Descriptor.resolve(space, "overlay.show_overlays", bpy.types.BoolProperty).to_option().or_else_with(lambda: Descriptor.resolve(space, "show_overlays", bpy.types.BoolProperty).to_option())
             if self.respect_overlays
             else NOTHING
         )
@@ -180,7 +177,7 @@ def triggered(addon: Addon, triggers: tuple[RedrawTrigger, ...], refresh: Callab
                     case (owner, member):
                         form: Outcome[type[BpyStruct]] = owner.bound(addon).map(lambda attached: attached.form) if isinstance(owner, Attachment) else Ok(owner)
                         return form.bind(
-                            lambda kind: Descriptor.resolve(kind, (member,), bpy.types.Property).map(lambda descriptor: Subscription(kind, (descriptor.prop.identifier,), refresh).held(addon))
+                            lambda kind: Descriptor.resolve(kind, member, bpy.types.Property).map(lambda descriptor: Subscription(kind, (descriptor.prop.identifier,), refresh).held(addon))
                         )
 
             yield accumulated(held(trigger).bind(stack.enter_context) for trigger in triggers).map(lambda _: None)

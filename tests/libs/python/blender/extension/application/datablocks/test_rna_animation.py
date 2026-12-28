@@ -70,7 +70,7 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
     settings = settled(attachment.read(active, scene))
     settings.amount = 2.0
 
-    keyed = Animation(path=(prop_name, "amount"), source=Keyframes(points=((1.0, 10.0), (5.0, 50.0))), modifiers=(FModifier(kind="LIMITS", values={("use_max_y",): True, ("max_y",): 35.0}),))
+    keyed = Animation(path=f"{prop_name}.amount", source=Keyframes(points=((1.0, 10.0), (5.0, 50.0))), modifiers=(FModifier(kind="LIMITS", values={"use_max_y": True, "max_y": 35.0}),))
     assert settled(keyed.apply(scene)) is True
 
     updated: set[int] = set()
@@ -90,14 +90,14 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
     depsgraph.update()
     assert scene.session_uid not in updated
 
-    samples = settled(sample(scene, (prop_name, "amount"), (1.0, 3.0, 5.0)))
+    samples = settled(sample(scene, f"{prop_name}.amount", (1.0, 3.0, 5.0)))
     assert samples == pytest.approx((10.0, 30.0, 35.0), abs=1e-4)
     scene.frame_set(5)
     evaluated = scene.evaluated_get(depsgraph)
     assert getattr(evaluated, prop_name).amount == pytest.approx(35.0)
 
     settled(keyed.clear(scene))
-    unkeyed = settled(sample(scene, (prop_name, "amount"), (1.0, 2.0), proposed=Some(9.5)))
+    unkeyed = settled(sample(scene, f"{prop_name}.amount", (1.0, 2.0), proposed=Some(9.5)))
     assert unkeyed == (9.5, 9.5)
 
     cases = (("counter", ((1.0, 3.2), (2.0, 3.8), (3.0, 99.0)), (1.0, 2.0, 3.0), (3.0, 4.0, 20.0)), ("flag", ((1.0, 0.4), (2.0, 1.0)), (1.0, 2.0), (0.0, 1.0)))
@@ -112,9 +112,9 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
     target = bpy.data.objects.new("Driver target", None)
     target.location = (-1.0, -3.0, 4.0)
     scene.collection.objects.link(target)
-    refused(sample(target, ("location",), (1.0,)), Reason.ABSENT)
+    refused(sample(target, "location", (1.0,)), Reason.ABSENT)
 
-    driven = Animation(path=("location", 0), source=Driver(values={("type",): "SCRIPTED", ("expression",): "frame * 2.0"}))
+    driven = Animation(path="location[0]", source=Driver(values={"type": "SCRIPTED", "expression": "frame * 2.0"}))
     assert settled(driven.apply(target)) is True
     assert settled(driven.apply(target)) is False
     scene.frame_set(7)
@@ -172,8 +172,8 @@ def test_copied_animation_replaces_what_the_target_held_in_another_scene(scene: 
 
 def test_conditions_algebra_and_scopes_skip_runtime_scenes(scene: bpy.types.Scene) -> None:
     """`Condition` combinators (`&`, `|`, `~`) evaluate accurately and `Scenes` scope excludes `is_runtime_data` scenes."""
-    start_is_1 = Equals(descriptor=Descriptor.of(bpy.types.Scene, ("frame_start",), bpy.types.IntProperty), accepted=(1,))
-    has_camera = Present(descriptor=Descriptor.of(bpy.types.Scene, ("camera",), bpy.types.PointerProperty))
+    start_is_1 = Equals(descriptor=Descriptor.of(bpy.types.Scene, "frame_start", bpy.types.IntProperty), accepted=(1,))
+    has_camera = Present(descriptor=Descriptor.of(bpy.types.Scene, "camera", bpy.types.PointerProperty))
     no_render = ~JobRunning(kind="RENDER")
 
     assert start_is_1.holds(bpy.context) is True

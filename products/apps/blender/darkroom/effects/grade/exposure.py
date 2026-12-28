@@ -22,7 +22,6 @@ from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.animation.curves import Animation, Keyframes, numeric_value, sample
 from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, path_from_id
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.expressions.values import Expr, Input, math
@@ -39,7 +38,7 @@ from rasm.render.compositor_effects import Enabled
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-EXPOSURE: Final = Descriptor.of(bpy.types.ColorManagedViewSettings, ("exposure",), bpy.types.FloatProperty).prop
+EXPOSURE: Final = Descriptor.of(bpy.types.ColorManagedViewSettings, "exposure", bpy.types.FloatProperty).prop
 LATER: Final = Socket(key="later_gain", kind=bpy.types.NodeSocketFloat, description="Product of later render-enabled exposure gains mixed by opacity", hide_in_modifier=True, default_value=1.0)
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -94,13 +93,13 @@ def exposed(color: Input, stops: Input) -> Expr:
 
 
 def _products(
-    addon: Addon, entries: Iterable[bpy.types.SceneCompositorEffect], count: int, enabled: Enabled, read: Callable[[BpyStruct, RnaPath], Outcome[tuple[float, ...]]], /
+    addon: Addon, entries: Iterable[bpy.types.SceneCompositorEffect], count: int, enabled: Enabled, read: Callable[[BpyStruct, str], Outcome[tuple[float, ...]]], /
 ) -> Outcome[NDArray[numpy.float64]]:
     keys = (item_key(Exposure.stops), path_key(BLEND, OPACITY))
 
     def samples(entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[tuple[float, ...], ...]]:
         return KeyedTree.used_by(entry, addon.manifest.id).bind(
-            lambda interface: accumulated((*(interface.bound(entry, key).bind(lambda owner: read(owner, ("value",))) for key in keys), read(entry, (enabled.value,))))
+            lambda interface: accumulated((*(interface.bound(entry, key).bind(lambda owner: read(owner, "value")) for key in keys), read(entry, enabled.value)))
         )
 
     def product(found: tuple[tuple[tuple[float, ...], ...], ...]) -> NDArray[numpy.float64]:
@@ -118,7 +117,7 @@ def later(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositor
     return combined(
         entry_input(addon, entry, LATER).bind(lambda held: path_from_id(held).to_result_with(lambda: Fault.of(Reason.ABSENT, held, member="value"))),
         _products(addon, (held for held in exposure.entries(addon, scene) if held.name in following), len(frames), Enabled.RENDER, lambda owner, path: sample(owner, path, frames)),
-    ).map(lambda path, source: (Animation(path=(*path, "value"), source=Keyframes(points=tuple(zip(frames, map(float, source), strict=True)))),))
+    ).map(lambda path, source: (Animation(path=f"{path}.value", source=Keyframes(points=tuple(zip(frames, map(float, source), strict=True)))),))
 
 
 def gain(addon: Addon, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.RENDER) -> Outcome[float]:

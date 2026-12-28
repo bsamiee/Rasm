@@ -10,7 +10,6 @@ import msgspec
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import parsed_path
 from rasm.datablocks.rna.structs import owning_id
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
@@ -53,7 +52,7 @@ def _created[T: bpy.types.ID](block: T, create: Callable[[], bpy.types.ID | None
 
 def overridden_properties(block: bpy.types.ID, /) -> Outcome[tuple[Descriptor[bpy.types.Property], ...]]:
     """Lists the properties a data-block's override changes."""
-    return _override(block).bind(lambda held: accumulated(parsed_path(item.rna_path).bind(lambda path: Descriptor.resolve(block, path, bpy.types.Property)) for item in tuple(held.properties)))
+    return _override(block).bind(lambda held: accumulated(Descriptor.resolve(block, item.rna_path, bpy.types.Property) for item in tuple(held.properties)))
 
 
 def resync_override(

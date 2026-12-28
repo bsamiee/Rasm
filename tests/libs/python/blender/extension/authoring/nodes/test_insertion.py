@@ -3,7 +3,6 @@
 from contextlib import ExitStack
 
 import bpy
-from expression import Some
 
 from rasm.addons.addon import Addon
 from rasm.nodes.groups.definitions import group_input, NodeGroup
@@ -32,9 +31,9 @@ def test_inserted_group_takes_over_every_reader_and_leaves_no_trace_once_undone(
     groups = tuple(bpy.data.node_groups)
 
     with ExitStack() as scope:
-        node = settled(insert_group(tree, group, addon.manifest.id, {"inlet": (0.25, 0.5, 0.75, 1.0)}, after=source, scope=Some(scope)))
-        settled(insert_on_links(source.outputs[0], node, scope=Some(scope)))
-        settled(select_node(node, scope=Some(scope)))
+        node = settled(insert_group(tree, group, addon.manifest.id, {"inlet": (0.25, 0.5, 0.75, 1.0)}, after=source, scope=scope))
+        settled(insert_on_links(source.outputs[0], node, scope=scope))
+        settled(select_node(node, scope=scope))
         assert {link.to_node: (link.from_node, link.is_muted) for link in tree.links} == {node: (source, False), first: (node, False), second: (node, True)}
         assert source.location.x < node.location.x < first.location.x == second.location.x
         assert tree.nodes.active == node

@@ -19,9 +19,8 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.pixels import write_pixels
 from rasm.image_data.settings import ImageSettings
@@ -67,7 +66,7 @@ class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     source: bpy.types.Scene
     input: tuple[int, int] | NDArray[numpy.float32]
     world: Graph | bpy.types.World
-    sun: Mapping[RnaPath, Value] | bpy.types.Light
+    sun: Mapping[str, Value] | bpy.types.Light
     entries: tuple[RoutedEntry, ...] = ()
     place: Callable[[ExitStack, Addon, bpy.types.Scene, bpy.types.Scene, Option[tuple[Raster, Raster]]], Outcome[None]] | None = None
     transparent: bool = True
@@ -112,9 +111,7 @@ def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, rele
                 return Ok(tree)
 
             def redirected(copy: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
-                return accumulated(chain((written(copy.nodes[name], ("mute",), value=True) for name in outputs), (set_group_tree(copy.nodes[name], child) for name, child in changed))).map(
-                    lambda _: copy
-                )
+                return accumulated(chain((write(copy.nodes[name], {"mute": True}) for name in outputs), (set_group_tree(copy.nodes[name], child) for name, child in changed))).map(lambda _: copy)
 
             refused = partial(Fault.of, BlenderReason.REFUSED, tree, member="copy")
             copied_tree = catch(tree.copy, exception=RuntimeError)().map_error(refused).bind(lambda copy: option.of_optional(copy).to_result_with(refused))

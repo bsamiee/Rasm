@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from functools import partial
 
 import bpy
-from expression import NOTHING, Option, Some
+from expression import Some
 from expression.extra.result import catch
 
 from rasm.datablocks.errors import BlenderReason
@@ -22,7 +22,7 @@ from rasm.records.faults import combined, Fault, Outcome
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def show_surface(item: bpy.types.Object, surface: Input, ownership: Ownership[bpy.types.Material], namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Material]:
+def show_surface(item: bpy.types.Object, surface: Input, ownership: Ownership[bpy.types.Material], namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Material]:
     """Shows one surface on an object, in the material a namespace owns for that object.
 
     Args:
@@ -44,7 +44,7 @@ def show_surface(item: bpy.types.Object, surface: Input, ownership: Ownership[bp
         return combined(Graph.of(bpy.types.ShaderNodeTree, output), tree_of(material)).bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: material)
 
     return ownership.acquire(namespace, new_material, source=Some(item), filled=paint, scope=scope).bind(
-        lambda material: ObjectState(material_slots=Some((Snapshot.of(bpy.types.MaterialSlot, {("material",): IdName.of(material)}),))).apply(item).map(lambda _: material)
+        lambda material: ObjectState(material_slots=Some((Snapshot.of(bpy.types.MaterialSlot, {"material": IdName.of(material)}),))).apply(item).map(lambda _: material)
     )
 
 

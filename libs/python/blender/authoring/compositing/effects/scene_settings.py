@@ -4,12 +4,10 @@ from collections.abc import Callable
 from contextlib import ExitStack
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import Ok, Option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.datablocks.rna.paths import RnaPath
-from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import Outcome
@@ -42,7 +40,7 @@ def holding(addon: Addon, scene: bpy.types.Scene) -> Outcome[tuple[RecordPropert
     return store.read(scene).map(lambda values: (store, values))
 
 
-def hold(addon: Addon, scene: bpy.types.Scene, key: Identifier, holds: Holds, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def hold(addon: Addon, scene: bpy.types.Scene, key: Identifier, holds: Holds, *, scope: ExitStack | None = None) -> Outcome[None]:
     """Installs scene and camera requirements with reversible writes under the caller's placement scope."""
 
     def applied(store: RecordProperty[dict[Identifier, Held]], stored: Option[dict[Identifier, Held]]) -> Outcome[None]:
@@ -71,26 +69,25 @@ def hold(addon: Addon, scene: bpy.types.Scene, key: Identifier, holds: Holds, *,
     return Ok(None) if holds == Holds() else holding(addon, scene).bind(lambda pair: applied(*pair))
 
 
-def release(addon: Addon, scene: bpy.types.Scene, key: Identifier, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def release(addon: Addon, scene: bpy.types.Scene, key: Identifier, /, *, scope: ExitStack | None = None) -> Outcome[None]:
     """Releases a scene hold, carrying prior values into later owners and preserving subsequent edits."""
-
-    def values(snapshot: Snapshot) -> dict[RnaPath, Value]:
-        return {(*path, *member): value for path, owner in snapshot.tree.rows for member, value in owner.rows}
 
     def removed(store: RecordProperty[dict[Identifier, Held]], receipts: dict[Identifier, Held], held: Held) -> Outcome[None]:
         prior, installed, position = (held, None, 0) if isinstance(held, Snapshot) else held
-        before = values(prior)
-        after = values(installed) if installed is not None else {}
+        before = prior.values
+        after = installed.values if installed is not None else {}
         remaining = {owner: receipt for owner, receipt in receipts.items() if owner != key}
         later = tuple(
-            (owner, receipt, values(receipt[0]))
+            (owner, receipt, receipt[0].values)
             for owner, receipt in sorted(remaining.items(), key=lambda item: 0 if isinstance(item[1], Snapshot) else item[1][2])
             if not isinstance(receipt, Snapshot) and receipt[2] > position
         )
         successors = {path: owner for owner, _, held_before in reversed(later) for path in held_before if path in before}
         updated: dict[Identifier, Held] = remaining | {
             owner: (
-                Snapshot.of(bpy.types.Scene, held_before | {path: before[path] for path in held_before if successors.get(path) == owner and held_before[path] == after.get(path, held_before[path])}),
+                Snapshot.of(
+                    bpy.types.Scene, {**held_before} | {path: before[path] for path in held_before if successors.get(path) == owner and held_before[path] == after.get(path, held_before[path])}
+                ),
                 receipt[1],
                 receipt[2],
             )
@@ -98,7 +95,7 @@ def release(addon: Addon, scene: bpy.types.Scene, key: Identifier, /, *, scope: 
         }
 
         def restored(current: Snapshot) -> Outcome[None]:
-            actual = values(current)
+            actual = current.values
             change = Snapshot.of(
                 bpy.types.Scene, {path: value for path, value in before.items() if path not in successors and (installed is None or (path in after and path in actual and actual[path] == after[path]))}
             )

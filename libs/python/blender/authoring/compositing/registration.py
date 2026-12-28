@@ -89,7 +89,7 @@ class EffectChain(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def editor(self) -> EntryEditor:
         """Editor of the scene's active effect."""
-        return EntryEditor(rows=self.rows, header=(ENTRY_LOCKS.row(()),), leading=(self.tiles,), trailing=(ENTRY_LOCK_PANEL,))
+        return EntryEditor(rows=self.rows, header=(ENTRY_LOCKS.row(""),), leading=(self.tiles,), trailing=(ENTRY_LOCK_PANEL,))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

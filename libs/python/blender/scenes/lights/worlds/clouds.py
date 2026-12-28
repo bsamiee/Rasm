@@ -6,7 +6,7 @@ from typing import Annotated, Final
 
 import bmesh
 import bpy
-from expression import NOTHING, Option, Some
+from expression import Some
 from expression.extra.result import catch
 from mathutils import Color, Matrix, Vector
 import numpy
@@ -20,7 +20,7 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.objects.creation import owned_object
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.units import length_scale
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.groups.graphs import Graph, OUTPUTS
@@ -97,7 +97,7 @@ def cloud_density(
     return density * profile * ramp(mass_size, edge)
 
 
-def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, addon: Addon, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Object]:
+def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, addon: Addon, /, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Object]:
     """Places an independent native cloud volume that scatters and shadows under scene lighting."""
     name = f"{scene.name} Cloud Layer"
     meters_per_unit = length_scale(scene.unit_settings)
@@ -120,10 +120,7 @@ def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, addon: Addon, /, *, 
 
     def prepared(material: bpy.types.Material) -> Outcome[bpy.types.Material]:
         return (
-            Graph
-            .of(bpy.types.ShaderNodeTree, output)
-            .bind(lambda graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, addon.manifest.id, scope=Some(rollback))))
-            .map(lambda _: material)
+            Graph.of(bpy.types.ShaderNodeTree, output).bind(lambda graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, addon.manifest.id, scope=rollback))).map(lambda _: material)
         )
 
     def meshed(mesh: bpy.types.Mesh) -> Outcome[bpy.types.Mesh]:
@@ -136,15 +133,15 @@ def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, addon: Addon, /, *, 
         return (
             catch(bpy.data.materials.new, exception=RuntimeError)(name)
             .map_error(partial(Fault.of, BlenderReason.REFUSED, name))
-            .bind(lambda material: CLOUD_MATERIAL.adopt(addon.manifest.id, material, source=Some(scene), filled=prepared, scope=Some(rollback)))
+            .bind(lambda material: CLOUD_MATERIAL.adopt(addon.manifest.id, material, source=Some(scene), filled=prepared, scope=rollback))
             .map(mesh.materials.append)
             .map(lambda _: mesh)
         )
 
     with ExitStack() as rollback:
         return commit(
-            owned_object((CLOUD_OBJECT, CLOUD_MESH), name, partial(bpy.data.meshes.new, name), scene.collection, addon.manifest.id, of=Some(scene), scope=Some(rollback), seeded=meshed).bind(
-                lambda pair: written(pair[0], ("location",), tuple(component / meters_per_unit for component in cloud.center)).map(lambda _: pair[0])
+            owned_object((CLOUD_OBJECT, CLOUD_MESH), name, partial(bpy.data.meshes.new, name), scene.collection, addon.manifest.id, of=Some(scene), scope=rollback, seeded=meshed).bind(
+                lambda pair: write(pair[0], {"location": tuple(component / meters_per_unit for component in cloud.center)}).map(lambda _: pair[0])
             ),
             rollback,
             scope,

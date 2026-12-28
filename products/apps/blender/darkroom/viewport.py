@@ -22,9 +22,8 @@ from rasm.addons.screens.arrangements import EditorState
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.review.viewport import viewport_camera
 
@@ -69,9 +68,9 @@ class Style(Enum):
     PREVIOUS = MappingProxyType({})
 
     @property
-    def settings(self) -> Mapping[RnaPath, Value]:
+    def settings(self) -> Mapping[str, Value]:
         """RNA writes applied to one viewport's shading."""
-        return {("shading", member): value for member, value in self.value.items()}
+        return {f"shading.{member}": value for member, value in self.value.items()}
 
 
 class Styled(bpy.types.PropertyGroup):
@@ -120,7 +119,7 @@ def render_from_viewport_camera(call: Call) -> Outcome[OperatorResult]:
             return (
                 viewport_camera(scene, space)
                 .to_result_with(lambda: Fault.of(Reason.UNMET, scene.name, member="camera in this viewport"))
-                .bind(lambda camera: written(scene, ("camera",), camera))
+                .bind(lambda camera: write(scene, {"camera": camera}))
                 .map(lambda prior: Finished() if prior.is_some() else Cancelled(reason="The viewport already uses the scene camera"))
             )
         case _:
@@ -134,6 +133,6 @@ declarations: Final = (
     Append(
         target=VIEW3D_PT_view3d_properties,
         items=(Button(render_from_viewport_camera, text="Use as Scene Camera"),),
-        condition=Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, ("use_local_camera",), bpy.types.BoolProperty)),
+        condition=Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, "use_local_camera", bpy.types.BoolProperty)),
     ),
 )

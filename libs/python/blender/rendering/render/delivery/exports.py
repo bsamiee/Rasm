@@ -106,7 +106,7 @@ class Still(CameraView, Encoding):
         bpy.props.EnumProperty(
             name="Source",
             description="Image the still writes",
-            items=enum_items(item for item in Descriptor.of(bpy.types.Image, ("type",), bpy.types.EnumProperty).prop.enum_items if item.identifier in {"RENDER_RESULT", "COMPOSITING"}),
+            items=enum_items(item for item in Descriptor.of(bpy.types.Image, "type", bpy.types.EnumProperty).prop.enum_items if item.identifier in {"RENDER_RESULT", "COMPOSITING"}),
         ),
     ]
     save_as_render: Annotated[bool, bpy.props.BoolProperty(name="Save as Render", description="Apply view, exposure, and gamma to unformed source", default=True)]

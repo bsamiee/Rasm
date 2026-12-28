@@ -22,6 +22,7 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.panels.viewers import READ
+from rasm.datablocks.rna.paths import beneath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color.management import display_view, display_view_properties
@@ -77,7 +78,7 @@ def unformed(scene: bpy.types.Scene) -> Outcome[Snapshot]:
 
 
 def view_snapshot(view: DisplayView) -> Snapshot:
-    return Snapshot.of(bpy.types.Scene, {path: setting for path, setting in display_view_properties(view).items() if path[0] == "view_settings"})
+    return Snapshot.of(bpy.types.Scene, {path: setting for path, setting in display_view_properties(view).items() if beneath(path, "view_settings")})
 
 
 def store_followed(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, _node: bpy.types.CompositorNodeConvertToDisplay, view: DisplayView) -> Outcome[bool]:

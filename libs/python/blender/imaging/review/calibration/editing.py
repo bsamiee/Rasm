@@ -33,7 +33,7 @@ from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
 from rasm.rasters.camera.panoramas import PanoramaView
@@ -174,7 +174,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Show panorama holding chart."""
         return (
             context_member(call.context, bpy.types.SpaceImageEditor)
-            .bind(lambda space: written(space, ("image",), image))
+            .bind(lambda space: write(space, {"image": image}))
             .map(lambda _: record.positioned(msgspec.structs.replace(record.placement, panorama=None)))
         )
 
@@ -217,7 +217,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     self.charting.placed
                     .write(chart.struct(image), record.positioned(placement))
                     .bind(lambda _: context_member(call.context, bpy.types.SpaceImageEditor))
-                    .bind(lambda space: written(space, ("image",), made))
+                    .bind(lambda space: write(space, {"image": made}))
                     .map(lambda _: done)
                 )
 

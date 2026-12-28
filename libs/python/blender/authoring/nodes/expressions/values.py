@@ -12,7 +12,7 @@ import msgspec.structs
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES, declared_type, StructureType
-from rasm.nodes.settings.contents import Membered, Members, NodeContent
+from rasm.nodes.settings.contents import Membered, NodeContent
 from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
@@ -28,7 +28,7 @@ OUTPUTS: Final[Mapping[str | int, type[bpy.types.NodeSocket]]] = MappingProxyTyp
 ROTATION_AXES: Final[Mapping[object, str]] = MappingProxyType({None: "EULER_XYZ", (1.0, 0.0, 0.0): "X_AXIS", (0.0, 1.0, 0.0): "Y_AXIS", (0.0, 0.0, 1.0): "Z_AXIS"})
 SCALAR_OPERANDS: Final[Mapping[object, int]] = MappingProxyType({"REFRACT": 2, "SCALE": 1})
 SCALAR_SOCKETS: Final = (bpy.types.NodeSocketBool, bpy.types.NodeSocketInt, bpy.types.NodeSocketFloat)
-_VECTOR_OPERATIONS: Final = frozenset(item.identifier for item in Descriptor.of(bpy.types.ShaderNodeVectorMath, ("operation",), bpy.types.EnumProperty).prop.enum_items)
+_VECTOR_OPERATIONS: Final = frozenset(item.identifier for item in Descriptor.of(bpy.types.ShaderNodeVectorMath, "operation", bpy.types.EnumProperty).prop.enum_items)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -69,7 +69,7 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
         socket: str | int = 0,
         socket_type: type[bpy.types.NodeSocket] | None = None,
         structure_type: StructureType = "AUTO",
-        members: Members = MappingProxyType({}),
+        members: Mapping[str, Value] = MappingProxyType({}),
     ) -> "Expr":
         """Builds a native node over its enabled inputs in order and selects an output."""
         shape = socket_type or output_type(kind, socket)

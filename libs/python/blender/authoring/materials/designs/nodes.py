@@ -10,13 +10,13 @@ import bpy
 from expression import Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
-from rasm.nodes.settings.contents import NodeSettings
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.enums import EnumItem, items_or_none
 from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.materials.designs.controls import control_value, hold, is_usual, list_size, nested, Outline, outline, path_steps
+from rasm.nodes.settings.contents import NodeSettings
 from rasm.records.faults import Outcome
 from rasm.records.names import label
 from rasm.textures.materials.listing import Control, Listing, Role, Stage, Value
@@ -441,7 +441,7 @@ class StageSettings(NodeSettings, frozen=True, kw_only=True):
         return Ok(isinstance(live, StageNode) and StageSettings.of(live) == self)
 
     @override
-    def apply(self, live: bpy.types.Node, _namespace: str, _scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
+    def apply(self, live: bpy.types.Node, _namespace: str, _scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
         if isinstance(live, StageNode) and live.stage:
             rollback.callback(StageSettings.of(live).write, live)
         return bpy_call(live, self.write, live)

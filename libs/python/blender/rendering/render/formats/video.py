@@ -1,15 +1,15 @@
 """Native FFmpeg format settings and HDR encoding requirements."""
 
-from functools import partial
+from contextlib import ExitStack
 from typing import Final, Self
 
 import bpy
 from expression import Error, Ok
 import msgspec
 
-from rasm.datablocks.rna.writes import assigned, values_of
-from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, Fault, Faults, Outcome
+from rasm.datablocks.rna.writes import write
+from rasm.records.faults import Fault, Outcome
+from rasm.records.transactions import commit
 from rasm.render.errors import OutputReason
 from rasm.render.formats.images import Settings
 
@@ -56,25 +56,18 @@ class VideoFormat(Settings, frozen=True, kw_only=True):
     def applied(self, settings: bpy.types.FFmpegSettings) -> Outcome[None]:
         """Writes format/codec members before validating hardware encoder availability, rolling back on refusal."""
 
-        def encoded(_: None) -> Outcome[None]:
+        def encoded(_: object) -> Outcome[object]:
             match self.encoder:
                 case msgspec.UnsetType():
                     return Ok(None)
                 case "HARDWARE" if not settings.hardware_encoder_available:
                     return Error(Fault.of(OutputReason.UNSUPPORTED_FORMAT, settings, member="hardware FFmpeg encoder unavailable for selected codec/format"))
                 case encoder:
-                    return assigned(settings, {("encoder",): encoder})
+                    return write(settings, {"encoder": encoder})
 
-        def restored(prior: Snapshot, faults: Faults) -> Outcome[None]:
-            returned = prior.apply(settings).outcome
-            image = assigned(image_settings, image_values) if image_settings is not None else Ok(None)
-            return accumulated((Error(faults), returned, image)).map(lambda _: None)
-
-        scene = settings.id_data
-        image_settings = scene.render.image_settings if isinstance(scene, bpy.types.Scene) else None
-        image_values = values_of(image_settings, ("color_mode", "color_depth")) if image_settings is not None else {}
-        paths = {path: value for path, value in self.members().items() if path != ("encoder",)}
-        return Snapshot.capture(settings, inactive=True).bind(lambda prior: assigned(settings, paths).bind(encoded).or_else_with(partial(restored, prior)))
+        with ExitStack() as rollback:
+            configured = write(settings, {path: value for path, value in self.members().items() if path != "encoder"}, scope=rollback)
+            return commit(configured.bind(encoded).map(lambda _: None), rollback)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

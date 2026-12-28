@@ -25,11 +25,9 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned, written
-from rasm.datablocks.snapshots.records import Snapshot
+from rasm.datablocks.rna.writes import write
 from rasm.lights.panels.worlds import backdrop_panel
 from rasm.lights.worlds.atmosphere import angular_sky, Sky, SKY_DEFAULT
 from rasm.lights.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
@@ -133,28 +131,21 @@ def _authored_environment(tree: bpy.types.NodeTree | None, addon: Addon, /) -> O
     )
 
 
-def _configured_world(world: bpy.types.World, tree: bpy.types.ShaderNodeTree, addon: Addon, environment: Environment, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bool]:
+def _configured_world(world: bpy.types.World, tree: bpy.types.ShaderNodeTree, addon: Addon, environment: Environment, *, scope: ExitStack | None = None) -> Outcome[bool]:
     primary = environment.lighting
     diameter = Some(primary.sky.sun_size).filter(lambda _: angular_sky(primary.source) and primary.sky.sun_disc)
 
     with ExitStack() as rollback:
         return commit(
             world_graph(environment)
-            .bind(lambda graph: reconcile_tree(graph, tree, addon.manifest.id, scope=Some(rollback)))
-            .bind(
-                lambda changed: (
-                    diameter
-                    .map(lambda angle: written(world, ("sun_angle",), angle))
-                    .default_value(Ok(NOTHING))
-                    .map(lambda before: before.map(lambda value: rollback.callback(written, world, ("sun_angle",), value)).is_some() | changed)
-                )
-            ),
+            .bind(lambda graph: reconcile_tree(graph, tree, addon.manifest.id, scope=rollback))
+            .bind(lambda changed: diameter.map(lambda angle: write(world, {"sun_angle": angle}, scope=rollback).map(bool)).default_value(Ok(value=False)).map(lambda moved: moved or changed)),
             rollback,
             scope,
         )
 
 
-def swapped(row: Ownership[bpy.types.World], values: Mapping[RnaPath, Value], scene: bpy.types.Scene, addon: Addon, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.World]:
+def swapped(row: Ownership[bpy.types.World], values: Mapping[str, Value], scene: bpy.types.Scene, addon: Addon, scope: ExitStack | None = None) -> Outcome[bpy.types.World]:
     """Apply the environment settings to the owned world and assign it to the scene."""
     predecessor = option.of_optional(scene.world)
 
@@ -167,29 +158,16 @@ def swapped(row: Ownership[bpy.types.World], values: Mapping[RnaPath, Value], sc
         def displayed(attached: Attached[Environment], world: bpy.types.World) -> Outcome[bpy.types.World]:
             def configured(tree: bpy.types.ShaderNodeTree) -> Outcome[bool]:
                 environment = attached.struct(tree)
-                requested = Snapshot.of(Environment, values)
-                return (
-                    Snapshot
-                    .capture(environment, Some(requested.selection(environment)), inactive=True)
-                    .map(lambda before: rollback.callback(before.apply, environment))
-                    .bind(lambda _: assigned(environment, values))
-                    .bind(lambda _: _configured_world(world, tree, addon, environment, scope=Some(rollback)))
-                )
+                return write(environment, values, scope=rollback).bind(lambda _: _configured_world(world, tree, addon, environment, scope=rollback))
 
-            return (
-                tree_of(world)
-                .bind(configured)
-                .bind(lambda _: written(scene, ("world",), world))
-                .map(lambda _: rollback.callback(written, scene, ("world",), predecessor.to_optional()))
-                .map(lambda _: world)
-            )
+            return tree_of(world).bind(configured).bind(lambda _: write(scene, {"world": world}, scope=rollback)).map(lambda _: world)
 
         def acquired(attached: Attached[Environment]) -> Outcome[bpy.types.World]:
             return (
                 predecessor
                 .filter(lambda world: row.tag(addon.manifest.id, world).is_some())
                 .map(Ok)
-                .default_with(lambda: row.acquire(addon.manifest.id, built, source=predecessor, scope=Some(rollback)))
+                .default_with(lambda: row.acquire(addon.manifest.id, built, source=predecessor, scope=rollback))
                 .bind(partial(displayed, attached))
             )
 
@@ -202,7 +180,7 @@ def reverted(row: Ownership[bpy.types.World], scene: bpy.types.Scene, addon: Add
         option
         .of_optional(scene.world)
         .bind(lambda world: row.tag(addon.manifest.id, world))
-        .map(lambda mark: written(scene, ("world",), mark.source.to_optional()).bind(lambda _: row.purge(addon.manifest.id)).map(Some))
+        .map(lambda mark: write(scene, {"world": mark.source.to_optional()}).bind(lambda _: row.purge(addon.manifest.id)).map(Some))
         .default_value(Ok(NOTHING))
     )
 
@@ -238,7 +216,7 @@ def _world_commands(synchronize: Option[WorldUpdate], /) -> tuple[Operator, Oper
 
         def placed(scene: bpy.types.Scene) -> Outcome[Finished]:
             with ExitStack() as rollback:
-                return commit(swapped(WorldEnvironment.ownership, {}, scene, call.addon, Some(rollback)).bind(lambda _: refreshed(scene, call.addon)).map(lambda _: Finished()), rollback)
+                return commit(swapped(WorldEnvironment.ownership, {}, scene, call.addon, rollback).bind(lambda _: refreshed(scene, call.addon)).map(lambda _: Finished()), rollback)
 
         return context_member(call.context, bpy.types.Scene).bind(placed)
 

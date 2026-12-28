@@ -105,7 +105,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     seed: Callable[[Addon], Outcome[Snapshot]] | None = None
     shader: ClassVar[AllOf] = Equals(
         descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, prop=bpy.types.SpaceNodeEditor.bl_rna.properties["tree_type"]), accepted=(bpy.types.ShaderNodeTree.__name__,)
-    ) & Equals(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree",), prop=bpy.types.ID.bl_rna.properties["is_editable"]))
+    ) & Equals(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner="edit_tree", prop=bpy.types.ID.bl_rna.properties["is_editable"]))
 
     @cached_property
     def calibrations(self) -> Attachment[Calibrating]:
@@ -195,9 +195,9 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 outlet = None if after is None else next((socket for socket in after.outputs if socket.enabled), None)
                 values = {**rows, "gain": math.exp2(calibration.exposure)}
                 with ExitStack() as rollback:
-                    made = insert_group(live.tree, color_matrix.group, call.addon.manifest.id, values, after=after, location=live.cursor, scope=Some(rollback))
-                    routed = made if outlet is None else made.bind(partial(insert_on_links, outlet, scope=Some(rollback)))
-                    return commit(routed.bind(partial(select_node, scope=Some(rollback))), rollback)
+                    made = insert_group(live.tree, color_matrix.group, call.addon.manifest.id, values, after=after, location=live.cursor, scope=rollback)
+                    routed = made if outlet is None else made.bind(partial(insert_on_links, outlet, scope=rollback))
+                    return commit(routed.bind(partial(select_node, scope=rollback)), rollback)
 
             return chosen.edit(placed).map(lambda _: Finished(reports=(*self.conditioned(found.fit), ("INFO", "Inserted calibration matrix"))))
 

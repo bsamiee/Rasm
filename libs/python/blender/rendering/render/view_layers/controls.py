@@ -33,7 +33,7 @@ from rasm.datablocks.objects.collections import walked
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import WriteReport, written
+from rasm.datablocks.rna.writes import write, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.materials.overrides import add_rest_positions, Clay, DataPass, material, ShadingSetup, Utility
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -153,8 +153,7 @@ def view_layer_tint(call: Call[Tinting]) -> Outcome[OperatorResult]:
     held = call.properties
     return combined(context_member(call.context, bpy.types.Scene), LAYER_TAG.bound(call.addon)).bind(
         lambda scene, bound: accumulated(
-            written(bound.struct(layer), ("color",), color)
-            for layer, color in zip(scene.view_layers, colors(len(scene.view_layers), Palette[held.palette], saturation=held.saturation, value=held.value))
+            write(bound.struct(layer), {"color": color}) for layer, color in zip(scene.view_layers, colors(len(scene.view_layers), Palette[held.palette], saturation=held.saturation, value=held.value))
         ).map(lambda priors: Finished() if any(prior.is_some() for prior in priors) else Cancelled(reason=f"View layers of {scene.name} hold palette tags"))
     )
 
@@ -166,12 +165,12 @@ def view_layer_override(setups: dict[str, ShadingSetup], call: Call[Overriding])
     def overridden(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[OperatorResult]:
         def toggled(paint: bpy.types.Material) -> Outcome[None]:
             enabled = layer.material_override != paint
-            return written(layer, ("material_override",), paint if enabled else None).bind(lambda _: described(enabled=enabled))
+            return write(layer, {"material_override": paint if enabled else None}).bind(lambda _: described(enabled=enabled))
 
         def described(*, enabled: bool) -> Outcome[None]:
             match setup:
                 case Utility(passes=passes):
-                    role = LAYER_TAG.read(call.addon, layer).bind(lambda tag: written(tag, ("role",), (Role.DATA if enabled else Role.BEAUTY).name))
+                    role = LAYER_TAG.read(call.addon, layer).bind(lambda tag: write(tag, {"role": (Role.DATA if enabled else Role.BEAUTY).name}))
                     rest = add_rest_positions(scene, call.context) if enabled and DataPass.REFERENCE in passes else Ok(())
                     return combined(role, rest).map(lambda *_: None)
                 case _:

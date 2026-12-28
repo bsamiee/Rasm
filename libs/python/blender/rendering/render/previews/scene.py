@@ -21,10 +21,9 @@ from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import OwnedIds, Ownership, Persistence
 from rasm.datablocks.objects.geometry import bound_corners
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned, written
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
@@ -62,26 +61,26 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         """Captures the copied engine settings with preview samples replacing final samples."""
         samples = option.of_optional(ENGINE_SAMPLES.get(scene.render.engine))
         render = scene.render
-        captured = accumulated(Descriptor.resolve(bpy.types.Scene, final[:1], bpy.types.Property) for final, _preview in samples.to_list()).bind(
+        captured = accumulated(Descriptor.resolve(bpy.types.Scene, final.partition(".")[0], bpy.types.Property) for final, _preview in samples.to_list()).bind(
             lambda owners: Snapshot.capture(scene, Some(owners)) if owners else Ok(Snapshot.of(bpy.types.Scene, {}))
         )
         previewed = accumulated(
             Descriptor.resolve(bpy.types.Scene, preview, bpy.types.Property).bind(
-                lambda held: struct_at(scene, held.owner).map(lambda owner: (final, held.read(owner))).to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member=rna(held.owner)))
+                lambda held: struct_at(scene, held.owner).map(lambda owner: (final, held.read(owner))).to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member=held.owner))
             )
             for final, preview in samples.to_list()
         )
 
-        def effective(snapshot: Snapshot, overrides: tuple[tuple[RnaPath, Value], ...]) -> Snapshot:
+        def effective(snapshot: Snapshot, overrides: tuple[tuple[str, Value], ...]) -> Snapshot:
             return Snapshot.of(
                 bpy.types.Scene,
                 {
-                    ("render", "engine"): render.engine,
-                    ("render", "compositor_device"): render.compositor_device,
-                    ("render", "compositor_precision"): render.compositor_precision,
-                    ("render", "compositor_denoise_device"): render.compositor_denoise_device,
-                    ("render", "compositor_denoise_final_quality"): render.compositor_denoise_preview_quality,
-                    **{(*path, *name): value for path, owner in snapshot.tree.rows for name, value in owner.rows},
+                    "render.engine": render.engine,
+                    "render.compositor_device": render.compositor_device,
+                    "render.compositor_precision": render.compositor_precision,
+                    "render.compositor_denoise_device": render.compositor_denoise_device,
+                    "render.compositor_denoise_final_quality": render.compositor_denoise_preview_quality,
+                    **snapshot.values,
                     **dict(overrides),
                 },
             )
@@ -103,9 +102,9 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             match staging.sun:
                 case bpy.types.Light() as held:
                     undone(light, partial(setattr, light, "data", data))
-                    return written(light, ("data",), held).map(lambda _: None)
+                    return write(light, {"data": held}).map(lambda _: None)
                 case members:
-                    return assigned(light, members)
+                    return write(light, members)
 
         def surfaced(scene: bpy.types.Scene, shape: PreviewMesh) -> Outcome[None]:
             def shown(pair: tuple[bpy.types.Object, bpy.types.Mesh]) -> Outcome[None]:
@@ -113,7 +112,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 undone(item, partial(setattr, item, "hide_render", item.hide_render))
                 undone(mesh, mesh.materials.clear)
                 return (
-                    written(item, ("hide_render",), value=False)
+                    write(item, {"hide_render": False})
                     .bind(
                         lambda _: accumulated(
                             catch(mesh.materials.append, exception=RuntimeError)(material).map_error(partial(Fault.of, BlenderReason.REFUSED, mesh)) for material in staging.material.to_list()
@@ -128,14 +127,14 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             match staging.viewpoint:
                 case CameraPose() as pose:
                     lens, transform = CAMERAS.get((pose, staging.source.render.engine), CAMERAS[pose, None])
-                    clips = {(name,): Descriptor.of(bpy.types.Camera, (name,), bpy.types.FloatProperty).prop.default for name in ("clip_start", "clip_end")}
-                    return combined(assigned(data, {**clips, **lens}), assigned(camera, transform)).map(lambda *_: None)
+                    clips = {name: Descriptor.of(bpy.types.Camera, name, bpy.types.FloatProperty).prop.default for name in ("clip_start", "clip_end")}
+                    return combined(write(data, {**clips, **lens}), write(camera, transform)).map(lambda *_: None)
                 case bpy.types.Object(data=bpy.types.Camera()):
                     return Ok(None)
                 case bpy.types.Object() as subject:
                     rotation = Vector((-0.55, 0.8, -0.5)).to_track_quat("-Z", "Y").to_euler()
                     with bpy.context.temp_override(scene=scene):
-                        return combined(assigned(data, {("type",): "ORTHO"}), assigned(camera, {("rotation_euler",): (rotation.x, rotation.y, rotation.z)})).bind(
+                        return combined(write(data, {"type": "ORTHO"}), write(camera, {"rotation_euler": (rotation.x, rotation.y, rotation.z)})).bind(
                             lambda *_: framed(camera, bound_corners((subject,), graph := bpy.context.evaluated_depsgraph_get()).astype(numpy.float32), graph)
                         )
 
@@ -148,7 +147,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                     world = self.world.acquire(addon.manifest.id, lambda: bpy_call("Preview World", bpy.data.worlds.new, "Preview World")).bind(
                         lambda held: tree_of(held).bind(lambda tree: reconcile_tree(graph, tree, addon.manifest.id)).map(lambda _: held)
                     )
-            return world.bind(lambda held: written(scene, ("world",), held)).map(lambda _: None)
+            return world.bind(lambda held: write(scene, {"world": held})).map(lambda _: None)
 
         def arranged(scene: bpy.types.Scene, optics: tuple[bpy.types.Object, bpy.types.Camera], light: tuple[bpy.types.Object, bpy.types.Light]) -> Outcome[bpy.types.Scene]:
             camera, lens = optics
@@ -166,7 +165,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
 
             return (
                 combined(linked, staging.surface.map(lambda shape: surfaced(scene, shape)).default_value(Ok(None)))
-                .bind(lambda *_: written(scene, ("camera",), selected))
+                .bind(lambda *_: write(scene, {"camera": selected}))
                 .bind(lambda _: combined(lit(*light), aimed(scene, camera, lens), environment(scene)).outcome)
                 .bind(lambda _: compose_preview(addon, staging, scene, release, image_owner=self.image, input_key=self.input_group.key))
                 .map(lambda _: scene)
@@ -177,26 +176,26 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             source = staging.source
             width, height = staging.size
             aspect = staging.rasters.map(lambda pair: float(pair[0].step[0] / pair[0].step[1])).default_value(1.0)
-            settings: dict[RnaPath, Value] = {
-                ("render", "resolution_percentage"): 100,
-                ("render", "fps"): source.render.fps,
-                ("render", "fps_base"): source.render.fps_base,
-                ("render", "frame_map_old"): source.render.frame_map_old,
-                ("render", "frame_map_new"): source.render.frame_map_new,
-                ("render", "film_transparent"): staging.transparent,
-                ("render", "use_compositing"): True,
-                ("render", "use_sequencer"): False,
-                ("render", "use_multiview"): False,
-                ("render", "use_motion_blur"): False,
-                ("render", "use_border"): False,
-                ("render", "use_stamp"): False,
-                ("render", "resolution_x"): max(width, RESOLUTION.hard_min),
-                ("render", "resolution_y"): max(height, RESOLUTION.hard_min),
-                ("render", "pixel_aspect_x"): max(1.0, aspect),
-                ("render", "pixel_aspect_y"): max(1.0, 1.0 / aspect),
+            settings: dict[str, Value] = {
+                "render.resolution_percentage": 100,
+                "render.fps": source.render.fps,
+                "render.fps_base": source.render.fps_base,
+                "render.frame_map_old": source.render.frame_map_old,
+                "render.frame_map_new": source.render.frame_map_new,
+                "render.film_transparent": staging.transparent,
+                "render.use_compositing": True,
+                "render.use_sequencer": False,
+                "render.use_multiview": False,
+                "render.use_motion_blur": False,
+                "render.use_border": False,
+                "render.use_stamp": False,
+                "render.resolution_x": max(width, RESOLUTION.hard_min),
+                "render.resolution_y": max(height, RESOLUTION.hard_min),
+                "render.pixel_aspect_x": max(1.0, aspect),
+                "render.pixel_aspect_y": max(1.0, 1.0 / aspect),
             }
             return (
-                combined(assigned(scene, settings), self.engine(source).bind(lambda snapshot: snapshot.apply(scene).outcome))
+                combined(write(scene, settings), self.engine(source).bind(lambda snapshot: snapshot.apply(scene).outcome))
                 .map(lambda *_: (staging.time or SceneFrame.of(source)).apply(scene))
                 .bind(lambda _: combined(CAMERA_OBJECT.placed(addon, scene), SUN_OBJECT.placed(addon, scene)).bind(partial(arranged, scene)))
             )

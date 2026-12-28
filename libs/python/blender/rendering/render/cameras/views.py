@@ -40,7 +40,7 @@ def view_cameras(scene: bpy.types.Scene, cameras: tuple[bpy.types.Object, ...]) 
     selected = {(camera, view): camera for camera in cameras for view in views}
     if not selected or render.views_format != "MULTIVIEW":
         return Ok(selected)
-    capacity = Descriptor.of(bpy.types.SceneRenderView, ("camera_suffix",), bpy.types.StringProperty).prop.length_max - 1
+    capacity = Descriptor.of(bpy.types.SceneRenderView, "camera_suffix", bpy.types.StringProperty).prop.length_max - 1
     suffixes = sorted((view.camera_suffix.encode() for view in render.views), key=len, reverse=True)
     outputs = tuple((view, view.camera_suffix.encode()) for view in views)
     requests = {

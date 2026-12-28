@@ -28,13 +28,11 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Count, JobRunning
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color.management import display_view, working_space
-from rasm.nodes.settings.contents import member_paths
 from rasm.rasters.color.lattices import Lattice, LATTICE_SIZES, Shaper
 from rasm.rasters.color.processors import color_space, converted
 from rasm.rasters.color.viewing import DisplayView
@@ -104,7 +102,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Strip LUT outputs baked from the active strip's modifiers in its sequencer space."""
 
     lattices: ClassVar[Ownership[bpy.types.Scene]] = Ownership(kind=bpy.types.Scene, key="lattice", persistence=Persistence.RUNTIME, single=False)
-    modifiers: ClassVar[Descriptor] = Descriptor(root=bpy.types.WorkSpace, owner=("sequencer_scene", "sequence_editor", "active_strip"), prop=bpy.types.Strip.bl_rna.properties["modifiers"])
+    modifiers: ClassVar[Descriptor] = Descriptor(root=bpy.types.WorkSpace, owner="sequencer_scene.sequence_editor.active_strip", prop=bpy.types.Strip.bl_rna.properties["modifiers"])
 
     @cached_property
     def strip_baking(self) -> Operator[Baking]:
@@ -134,19 +132,17 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case bpy.types.ImageStrip(
                     colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings() as strip_space
                 ) as strip, bpy.types.ColorManagedSequencerColorspaceSettings() as sequencer:
-                    settings: dict[RnaPath, Value] = {
-                        ("render", "resolution_x"): size[0],
-                        ("render", "resolution_y"): size[1],
-                        ("render", "resolution_percentage"): 100,
-                        ("render", "use_sequencer"): True,
-                        ("render", "use_compositing"): False,
-                        ("render", "filepath"): str(look),
-                        ("frame_end",): frame,
+                    settings: dict[str, Value] = {
+                        "render.resolution_x": size[0],
+                        "render.resolution_y": size[1],
+                        "render.resolution_percentage": 100,
+                        "render.use_sequencer": True,
+                        "render.use_compositing": False,
+                        "render.filepath": str(look),
+                        "frame_end": frame,
                     }
-                    written = color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).bind(
-                        lambda linear: assigned(scene, {**settings, **member_paths(exr_format(linear.getName()).members(("render", "image_settings")))})
-                    )
-                    return combined(written, assigned(sequencer, {("name",): space}), assigned(strip_space, {("name",): space})).bind(
+                    written = color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).bind(lambda linear: write(scene, {**settings, **exr_format(linear.getName()).members("render.image_settings")}))
+                    return combined(written, write(sequencer, {"name": space}), write(strip_space, {"name": space})).bind(
                         lambda *_: accumulated(
                             Snapshot.capture(modifier).bind(lambda snapshot: snapshot.apply(strip.modifiers.new(name=modifier.name, type=modifier.type)).outcome) for modifier in active.modifiers
                         ).map(lambda _: None)
@@ -174,7 +170,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case bpy.types.Strip(id_data=bpy.types.Scene(sequencer_colorspace_settings=bpy.types.ColorManagedSequencerColorspaceSettings(name=space))) as active:
                 return self.sequenced(call, active, space)
             case _:
-                return Error(Fault.of(Reason.ABSENT, self.modifiers.root, member=rna(self.modifiers.owner)))
+                return Error(Fault.of(Reason.ABSENT, self.modifiers.root, member=self.modifiers.owner))
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns lattice ownership, read stamps, and the strip bake command."""

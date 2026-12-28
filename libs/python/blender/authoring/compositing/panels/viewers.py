@@ -32,7 +32,7 @@ from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Condition, JobRunning
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.groups.graphs import End, INPUTS, OUTPUTS
 from rasm.nodes.trees.editing import new_node, remove_item
 from rasm.nodes.trees.keys import KeyedTree
@@ -245,8 +245,8 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         return combined(
-            EditorState.of(bpy.types.SpaceNodeEditor, {("node_tree_sub_type",): "SCENE", ("show_backdrop",): True}),
-            EditorState.of(bpy.types.SpaceImageEditor, {("render_display_compositor",): "ACTIVE_VIEWER"}),
+            EditorState.of(bpy.types.SpaceNodeEditor, {"node_tree_sub_type": "SCENE", "show_backdrop": True}),
+            EditorState.of(bpy.types.SpaceImageEditor, {"render_display_compositor": "ACTIVE_VIEWER"}),
             context_member(call.context, bpy.types.Scene).bind(lambda scene: self.entry(call.addon, scene, chosen.name)),
         ).bind(
             lambda node_state, viewer_state, entry: (
@@ -337,7 +337,7 @@ def connected_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect, keyed
                 )
             ),
             rollback,
-        ).bind(lambda node: written(entry, ("is_active",), value=True).bind(lambda _: written(tree.nodes, ("active",), node)).map(lambda _: None))
+        ).bind(lambda node: write(entry, {"is_active": True}).bind(lambda _: write(tree.nodes, {"active": node})).map(lambda _: None))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

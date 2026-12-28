@@ -9,7 +9,7 @@ from typing import Final
 
 import bpy
 from bpy_extras.io_utils import axis_conversion
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, Ok, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 from mathutils import Matrix, Quaternion, Vector
@@ -31,7 +31,7 @@ from rasm.datablocks.objects.geometry import bound_corners, shaped
 from rasm.datablocks.objects.selection import descendants
 from rasm.datablocks.objects.state import ObjectState, StackEntry
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.lighting_design.rigs.placement import Background, PlacedCard, PlacedLight, PlacedRig, Rig
 from rasm.lights.emitters import light_group
@@ -107,7 +107,7 @@ def place_rig(
     receivers: Iterable[Linked] | None = None,
     gel: Rgb = (1.0, 1.0, 1.0),
     center: bpy.types.Object | None = None,
-    scope: Option[ExitStack] = NOTHING,
+    scope: ExitStack | None = None,
 ) -> Outcome[StandingRig]:
     """Stands a rig in a scene, or changes the one the namespace already stands there.
 
@@ -142,32 +142,30 @@ def place_rig(
 
     def place(at: Matrix, meters: float) -> Outcome[StandingRig]:
         return (
-            combined(rig.place(meters, PyOpenColorIO.GetCurrentConfig()), RIG_COLLECTION.acquire(namespace, lambda: created(Some(scene.collection), name), source=source, scope=Some(rollback)))
+            combined(rig.place(meters, PyOpenColorIO.GetCurrentConfig()), RIG_COLLECTION.acquire(namespace, lambda: created(Some(scene.collection), name), source=source, scope=rollback))
             .bind(lambda placed, home: place_center(home, at, meters).bind(partial(place_parts, placed.filtered(gel), home)))
             .bind(lambda standing: purge_rigs(namespace).map(lambda _: standing))
         )
 
     def place_center(home: bpy.types.Collection, at: Matrix, meters: float) -> Outcome[bpy.types.Object]:
         state = ObjectState(
-            values=Some(Snapshot.of(bpy.types.Object, {("empty_display_type",): "SPHERE", ("empty_display_size",): meters})),
+            values=Some(Snapshot.of(bpy.types.Object, {"empty_display_type": "SPHERE", "empty_display_size": meters})),
             placement=Some(at),
             constraints=Some(
-                {}
-                if target is None
-                else {"Follow": StackEntry(kind="CHILD_OF", values=Some(Snapshot.of(bpy.types.ChildOfConstraint, {("target",): IdName.of(target), ("set_inverse_pending",): True})))}
+                {} if target is None else {"Follow": StackEntry(kind="CHILD_OF", values=Some(Snapshot.of(bpy.types.ChildOfConstraint, {"target": IdName.of(target), "set_inverse_pending": True})))}
             ),
         )
-        held: Outcome[bpy.types.Object] = Ok(center) if center is not None else RIG_EMPTY.acquire(namespace, lambda: spawned(name, None, home), source=source, scope=Some(rollback))
+        held: Outcome[bpy.types.Object] = Ok(center) if center is not None else RIG_EMPTY.acquire(namespace, lambda: spawned(name, None, home), source=source, scope=rollback)
         return held.bind(lambda item: state.apply(item).map(lambda _: item))
 
     def place_parts(placed: PlacedRig, home: bpy.types.Collection, middle: bpy.types.Object) -> Outcome[StandingRig]:
-        undo, reached = Some(rollback), None if receivers is None else tuple(receivers)
-        lights = accumulated(place_light(middle, home, slot, light, namespace, receivers=reached, scope=undo) for slot, light in enumerate(placed.lights))
-        cards = accumulated(place_card(middle, home, slot, card, namespace, scope=undo) for slot, card in enumerate(placed.cards))
+        reached = None if receivers is None else tuple(receivers)
+        lights = accumulated(place_light(middle, home, slot, light, namespace, receivers=reached, scope=rollback) for slot, light in enumerate(placed.lights))
+        cards = accumulated(place_card(middle, home, slot, card, namespace, scope=rollback) for slot, card in enumerate(placed.cards))
         stale = tuple(
             item for row, count in ((RIG_LIGHTS, len(placed.lights)), (RIG_CARDS, len(placed.cards))) for item, tag in row.blocks(namespace, source=middle) if tag.slot.default_value(count) >= count
         )
-        return combined(lights, cards, place_sky(scene, placed.background, middle, namespace, scope=undo)).bind(
+        return combined(lights, cards, place_sky(scene, placed.background, middle, namespace, scope=rollback)).bind(
             lambda lamps, flags, _: remove_ids(stale).map(lambda _: StandingRig(center=middle, lights=lamps, cards=flags))
         )
 
@@ -296,12 +294,12 @@ def rig_reach(bounds: NDArray[numpy.float64], center: Vector, /) -> Outcome[floa
 
 def aim_at(center: bpy.types.Object, location: tuple[float, float, float], values: Snapshot, /) -> ObjectState:
     """Returns the state of an object at meters from a rig's middle that keeps facing it wherever either moves."""
-    aim = Snapshot.of(bpy.types.TrackToConstraint, {("target",): IdName.of(center), ("track_axis",): "TRACK_NEGATIVE_Z", ("up_axis",): "UP_Y"})
+    aim = Snapshot.of(bpy.types.TrackToConstraint, {"target": IdName.of(center), "track_axis": "TRACK_NEGATIVE_Z", "up_axis": "UP_Y"})
     return ObjectState(parent=Some(IdReference.of(center)), values=Some(values), placement=Some(Matrix.Translation(location)), constraints=Some({"Aim": StackEntry(kind="TRACK_TO", values=Some(aim))}))
 
 
 def place_light(
-    center: bpy.types.Object, home: bpy.types.Collection, slot: int, placement: PlacedLight, namespace: str, /, *, receivers: tuple[Linked, ...] | None = None, scope: Option[ExitStack] = NOTHING
+    center: bpy.types.Object, home: bpy.types.Collection, slot: int, placement: PlacedLight, namespace: str, /, *, receivers: tuple[Linked, ...] | None = None, scope: ExitStack | None = None
 ) -> Outcome[bpy.types.Object]:
     """Places one lamp of a rig, or changes the one in its slot, whatever kind either is."""
     name = f"{center.name} {label(placement.light.role.name.lower())}"
@@ -312,28 +310,28 @@ def place_light(
         return link_light(item, RECEIVERS, receivers, center, namespace, replace=True, scope=scope).map(lambda _: None)
 
     def configure(item: bpy.types.Object, light: bpy.types.Light) -> Outcome[bpy.types.Object]:
-        state = aim_at(center, placement.location, Snapshot.of(bpy.types.Object, {("lightgroup",): light_group(item.name)}))
+        state = aim_at(center, placement.location, Snapshot.of(bpy.types.Object, {"lightgroup": light_group(item.name)}))
         return write_light(light, placement, namespace, scope=scope).bind(lambda _: state.apply(item)).bind(lambda _: limit(item)).map(lambda _: item)
 
     new_light = partial(bpy.data.lights.new, name, "POINT")
     return owned_object((RIG_LIGHTS, LIGHT_DATA), name, new_light, home, namespace, of=Some(center), slot=Some(slot), scope=scope).bind(lambda pair: configure(*pair))
 
 
-def place_card(center: bpy.types.Object, home: bpy.types.Collection, slot: int, placement: PlacedCard, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Object]:
+def place_card(center: bpy.types.Object, home: bpy.types.Collection, slot: int, placement: PlacedCard, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Object]:
     """Places one flag or bounce of a rig, or changes the one in its slot. It shades and shows in reflections, never to the camera."""
     name, half = f"{center.name} Card", placement.width / 2.0
     corners = numpy.asarray(numpy.array((half, half / placement.card.aspect, 0.0)) * ((-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)), dtype=numpy.float32)
     surface = Expr(kind=bpy.types.ShaderNodeBsdfDiffuse, inputs=(("Color", (*placement.card.color, 1.0)),), socket="BSDF")
 
     def configure(item: bpy.types.Object, mesh: bpy.types.Mesh) -> Outcome[bpy.types.Object]:
-        state = aim_at(center, placement.location, Snapshot.of(bpy.types.Object, {("visible_camera",): False}))
+        state = aim_at(center, placement.location, Snapshot.of(bpy.types.Object, {"visible_camera": False}))
         return shaped(mesh, corners, ((0, 1, 2, 3),)).bind(lambda _: show_surface(item, surface, CARD_MATERIAL, namespace, scope=scope)).bind(lambda _: state.apply(item)).map(lambda _: item)
 
     new_mesh = partial(bpy.data.meshes.new, name)
     return owned_object((RIG_CARDS, CARD_MESH), name, new_mesh, home, namespace, of=Some(center), slot=Some(slot), scope=scope).bind(lambda pair: configure(*pair))
 
 
-def place_sky(scene: bpy.types.Scene, sky: Background | None, center: bpy.types.Object, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def place_sky(scene: bpy.types.Scene, sky: Background | None, center: bpy.types.Object, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
     """Shows the even sky of a rig over the scene's world and the skies of other rigs, or takes that sky away again when there is none to show."""
     shown, held, key = scene.world, RIG_WORLD.find(namespace, source=Some(center)).to_optional(), property_identifier(namespace, "covered_world")
     name = f"{center.name} Sky"
@@ -346,7 +344,7 @@ def place_sky(scene: bpy.types.Scene, sky: Background | None, center: bpy.types.
         return bpy_call(world, lambda: world.pop(key, None) if below is None else world.__setitem__(key, below)).map(lambda _: None)
 
     def show(world: bpy.types.World | None) -> Outcome[None]:
-        return written(scene, ("world",), world).map(lambda _: seq.iter(lambda undo: undo.callback(written, scene, ("world",), shown))(scope.to_list()))
+        return write(scene, {"world": world}).map(lambda _: seq.iter(lambda undo: undo.callback(write, scene, {"world": shown}))(scope.to_list()))
 
     def uncover(world: bpy.types.World) -> Outcome[None]:
         above = next((other for other, _ in RIG_WORLD.blocks(namespace) if covered(other) == world), None)

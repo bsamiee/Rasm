@@ -13,7 +13,6 @@ import msgspec.structs
 
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.availability import find_struct
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
@@ -29,18 +28,10 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-type Members = Mapping[str | RnaPath, Value] | Mapping[RnaPath, Value] | Mapping[str, Value]
-
-
 class Membered(msgspec.Struct, frozen=True, kw_only=True):
-    """Record holding RNA members under their paths, an identifier given as its one-step path."""
+    """Record holding RNA members by data path."""
 
-    members: Members = MappingProxyType({})
-
-    @property
-    def paths(self) -> Mapping[RnaPath, Value]:
-        """Members by RNA path."""
-        return member_paths(self.members)
+    members: Mapping[str, Value] = MappingProxyType({})
 
 
 class SocketMap(msgspec.Struct, frozen=True, kw_only=True):
@@ -81,10 +72,10 @@ class NodeSettings(NodeContent, frozen=True, kw_only=True):
     """Node state written directly and restored if a later edit fails."""
 
     @abstractmethod
-    def apply(self, live: bpy.types.Node, namespace: str, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
+    def apply(self, live: bpy.types.Node, namespace: str, scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
         """Writes the content, giving new data-blocks to the scope and every restoration to the rollback."""
 
-    def reconcile(self, live: bpy.types.Node, namespace: str, /, *, scope: Option[ExitStack], rollback: ExitStack) -> Outcome[bool]:
+    def reconcile(self, live: bpy.types.Node, namespace: str, /, *, scope: ExitStack | None, rollback: ExitStack) -> Outcome[bool]:
         """Applies a changed declaration, preserving content already in place."""
 
         def change() -> Outcome[bool]:
@@ -129,19 +120,19 @@ class EditorSettings(NodeSettings, frozen=True, kw_only=True):
 
     @property
     @abstractmethod
-    def points(self) -> Mapping[RnaPath, tuple[Mapping[str, Value], ...]]:
+    def points(self) -> Mapping[str, tuple[Mapping[str, Value], ...]]:
         """Members of every point by the path of its collection."""
 
     @property
-    def tree(self) -> Tree[Value, RnaPath, RnaPath]:
+    def tree(self) -> Tree[Value, str, str]:
         """Editor values under their owners, each point collection as long as its declaration."""
         points = self.points
-        held = grouped((path[:-1], path) for path in points)
-        indexed = {path: tuple((*path, index) for index in range(len(rows))) for path, rows in points.items()}
-        children = {**held, **indexed, (): (*held.get((), ()), *filter(None, held))}
-        members = {(): self.members, **{(*path, index): point for path, held in points.items() for index, point in enumerate(held)}}
-        rows = {key: tuple(((name,), value) for name, value in held.items()) for key, held in members.items()}
-        return Tree(roots=((),), rows=tuple((key, Node(rows=rows.get(key, ()), children=children.get(key, ()))) for key in dict.fromkeys((*children, *rows))))
+        held = grouped((path.rpartition(".")[0], path) for path in points)
+        indexed = {path: tuple(f"{path}[{index}]" for index in range(len(rows))) for path, rows in points.items()}
+        children = {**held, **indexed, "": (*held.get("", ()), *filter(None, held))}
+        members = {"": self.members, **{f"{path}[{index}]": point for path, rows in points.items() for index, point in enumerate(rows)}}
+        rows = {key: tuple(held.items()) for key, held in members.items()}
+        return Tree(roots=("",), rows=tuple((key, Node(rows=rows.get(key, ()), children=children.get(key, ()))) for key in dict.fromkeys((*children, *rows))))
 
     @property
     def stamp(self) -> ContentHash:
@@ -168,16 +159,11 @@ class EditorSettings(NodeSettings, frozen=True, kw_only=True):
         return Ok(OwnershipTag.read(namespace, live).bind(lambda mark: mark.content) == Some(self.stamp))
 
     @override
-    def apply(self, live: bpy.types.Node, namespace: str, _scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
+    def apply(self, live: bpy.types.Node, namespace: str, _scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
         return self.drawn(partial(Ok, live), rollback).bind(lambda _: stamped_mark(namespace, live, Some(self.stamp)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def member_paths(members: Members) -> Mapping[RnaPath, Value]:
-    """Returns members by RNA path, an identifier as its one-step path."""
-    return MappingProxyType({(key,) if isinstance(key, str) else key: value for key, value in members.items()})
 
 
 def stamped_mark(namespace: str, live: bpy.types.Node, content: Option[ContentHash]) -> Outcome[None]:
@@ -192,4 +178,4 @@ def stamped_mark(namespace: str, live: bpy.types.Node, content: Option[ContentHa
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ItemSettings", "Members", "NodeContent", "NodeSettings", "SocketMap", "member_paths"]
+__all__ = ["ItemSettings", "NodeContent", "NodeSettings", "SocketMap"]

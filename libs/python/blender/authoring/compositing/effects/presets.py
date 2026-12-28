@@ -19,7 +19,7 @@ from rasm.compositing.effects.scene_settings import hold
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.limits import storable_text
-from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.paths import beneath
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.fields import Identifier, Name
@@ -66,17 +66,17 @@ def recorded(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene) -> Outcom
     ).map(dict[Name, Valued[Entry]])
 
 
-def applied(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene, recipe: Mapping[Name, Valued[Entry]], *, locks: Mapping[Name, frozenset[RnaPath]] = MappingProxyType({})) -> Outcome[None]:
+def applied(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene, recipe: Mapping[Name, Valued[Entry]], *, locks: Mapping[Name, frozenset[str]] = MappingProxyType({})) -> Outcome[None]:
     """Applies sparse named records, keeping locked, unlisted, and user entries, the active entry kept active."""
 
     def merged(current: Mapping[Name, Valued[Entry]]) -> Outcome[None]:
         desired = projected(current, recipe, locks=locks)
-        requested = {name: desired[name] for name in recipe if () not in locks.get(name, ())}
+        requested = {name: desired[name] for name in recipe if "" not in locks.get(name, frozenset())}
         native = {entry.name: entry for entry in scene.compositor_effects}
         kinds = frozenset(type(val.structure.record) for val in desired.values())
         retired = tuple(dict.fromkeys(type(val.structure.record) for val in current.values() if type(val.structure.record) not in kinds))
 
-        prop = Descriptor.of(bpy.types.SceneCompositorEffect, ("name",), bpy.types.StringProperty).prop
+        prop = Descriptor.of(bpy.types.SceneCompositorEffect, "name", bpy.types.StringProperty).prop
         names = accumulated(
             storable_text(prop, name).bind(
                 lambda _: Error(Fault.of(BlenderReason.TAKEN, name, member=scene.compositor_effects[name])) if name not in current and name in scene.compositor_effects else Ok(None)
@@ -84,14 +84,13 @@ def applied(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene, recipe: Ma
             for name in requested
         )
         with keeping_active(scene), bpy.context.temp_override(scene=scene), ExitStack() as rollback:
-            scope = Some(rollback)
 
             def revised(name: Name, val: Valued[Entry], row: CompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
                 entry = native.get(name)
                 if entry is None:
-                    return row.appended(addon, scene, val.structure, name=Some(name), scope=scope)
+                    return row.appended(addon, scene, val.structure, name=Some(name), scope=rollback)
                 rollback.callback(lambda: addon.log.faults(Enabled.write(entry, current[name].enables)))
-                return row.write(addon, scene, entry, val.structure, scope=scope).map(lambda _: entry)
+                return row.write(addon, scene, entry, val.structure, scope=rollback).map(lambda _: entry)
 
             def written_entry(name: Name, val: Valued[Entry], row: CompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
                 return revised(name, val, row).bind(
@@ -108,8 +107,8 @@ def applied(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene, recipe: Ma
             def write(_: tuple[None, ...], offered: tuple[CompositorEffect, ...], restores: tuple[CompositorEffect, ...]) -> Outcome[None]:
                 return (
                     accumulated(written_entry(name, val, row) for (name, val), row in zip(requested.items(), offered, strict=True))
-                    .bind(lambda placed: accumulated(rows.release(addon, scene, row, scope=scope) for row in restores).map(lambda _: placed))
-                    .bind(lambda placed: accumulated(hold(addon, scene, row.kind, row.holds, scope=scope) for row in offered).map(lambda _: placed))
+                    .bind(lambda placed: accumulated(rows.release(addon, scene, row, scope=rollback) for row in restores).map(lambda _: placed))
+                    .bind(lambda placed: accumulated(hold(addon, scene, row.kind, row.holds, scope=rollback) for row in offered).map(lambda _: placed))
                     .bind(arranged)
                 )
 
@@ -122,15 +121,15 @@ def applied(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene, recipe: Ma
     return recorded(rows, addon, scene).bind(merged)
 
 
-def projected(current: Mapping[Name, Valued[Entry]], recipe: Mapping[Name, Valued[Entry]], *, locks: Mapping[Name, frozenset[RnaPath]] = MappingProxyType({})) -> dict[Name, Valued[Entry]]:
+def projected(current: Mapping[Name, Valued[Entry]], recipe: Mapping[Name, Valued[Entry]], *, locks: Mapping[Name, frozenset[str]] = MappingProxyType({})) -> dict[Name, Valued[Entry]]:
     """Merges sparse recipe entries and order into current ones, keeping locked entries whole and, on others, input values and enables at locked keys."""
 
-    def kept(prior: Valued[Entry], val: Valued[Entry], paths: frozenset[RnaPath]) -> Valued[Entry]:
+    def kept(prior: Valued[Entry], val: Valued[Entry], paths: frozenset[str]) -> Valued[Entry]:
         owners = {
             key: owner
             for held, locking in ((val, False), (prior, True))
             for key, owner in held.captured.map(lambda values: values.tree.rows).default_value(())
-            if key and any(key[: len(path)] == path for path in paths) == locking
+            if key and any(beneath(key, path) for path in paths) == locking
         }
         return msgspec.structs.replace(
             val,
@@ -138,7 +137,7 @@ def projected(current: Mapping[Name, Valued[Entry]], recipe: Mapping[Name, Value
             enables=frozenset(enabled for enabled in Enabled if enabled in (prior.enables if enabled.descriptor.path in paths else val.enables)),
         )
 
-    changed = {name: kept(current[name], val, paths) if name in current else val for name, val in recipe.items() for paths in (locks.get(name, frozenset()),) if () not in paths}
+    changed = {name: kept(current[name], val, paths) if name in current else val for name, val in recipe.items() for paths in (locks.get(name, frozenset()),) if "" not in paths}
     ordered = iter(name for name in changed if name in current)
     return {selected: changed[selected] if selected in changed else current[selected] for name in current for selected in (next(ordered) if name in changed else name,)} | {
         name: val for name, val in changed.items() if name not in current

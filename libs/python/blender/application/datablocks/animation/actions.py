@@ -35,7 +35,7 @@ def editable[T: bpy.types.ID](block: T, /) -> T:
 
 def animation_data(owner: bpy.types.ID, rollback: ExitStack, /) -> bpy.types.AnimData:
     """Get or create animation data and arrange to remove new data on rollback."""
-    if (data := struct_at(owner, ("animation_data",), bpy.types.AnimData).to_optional()) is not None:
+    if (data := struct_at(owner, "animation_data", bpy.types.AnimData).to_optional()) is not None:
         return data
     if (data := owner.animation_data_create()) is None:
         raise TypeError(owner)

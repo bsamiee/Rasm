@@ -7,17 +7,15 @@ from itertools import count
 from typing import ClassVar, NotRequired, override, TYPE_CHECKING, TypedDict
 
 import bpy
-from expression import Error, Ok, Option, option, try_downcast
+from expression import Error, Ok, option, try_downcast
 from expression.collections import seq
 from idprop.types import IDPropertyGroup
 import msgspec
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import property_identifier
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned, differing
-from rasm.datablocks.snapshots.records import Snapshot
+from rasm.datablocks.rna.writes import differing, write
 from rasm.nodes.interfaces.items import ordered_items
 from rasm.nodes.settings.contents import ItemSettings, SocketMap
 from rasm.nodes.trees.links import links_of, set_links, SocketAddress, top_first
@@ -112,7 +110,7 @@ class FileItems(ItemSettings, frozen=True, kw_only=True):
                 return SocketMap()
 
     @override
-    def apply(self, live: bpy.types.Node, namespace: str, _scope: Option[ExitStack], _rollback: ExitStack, /) -> Outcome[None]:
+    def apply(self, live: bpy.types.Node, namespace: str, _scope: ExitStack | None, _rollback: ExitStack, /) -> Outcome[None]:
         return _file_node(live).bind(lambda output: _bindings(output, namespace).bind(partial(self._reconcile, output, namespace)))
 
     def _reconcile(self, output: bpy.types.CompositorNodeOutputFile, namespace: str, saved: Mapping[str, ItemBinding]) -> Outcome[None]:
@@ -201,14 +199,10 @@ def _prepared(output: bpy.types.CompositorNodeOutputFile, rollback: ExitStack, p
             item = items.new(wanted.socket_type, wanted.name)
             identifier = _inputs(output)[index].identifier
             rollback.callback(lambda: items.remove(_socket_items(output)[identifier]))
-            result = assigned(item, paths)
+            result = write(item, paths)
         case index:
             item = items[index]
-            result = (
-                Snapshot.capture(item, inactive=True).map(lambda prior: rollback.callback(lambda: prior.apply(items[index]))).bind(lambda _: assigned(item, paths))
-                if differing(item, paths)
-                else Ok(None)
-            )
+            result = write(item, paths, scope=rollback)
     return result.map(lambda _: _inputs(output)[index].identifier)
 
 
@@ -242,8 +236,8 @@ def _binding(identifier: str, wanted: FileItem, item: bpy.types.NodeCompositorFi
     )
 
 
-def _members(item: FileItem, /) -> Mapping[RnaPath, Value]:
-    return {path: value for path, value in item.members().items() if path not in {("name",), ("label",)}}
+def _members(item: FileItem, /) -> Mapping[str, Value]:
+    return {path: value for path, value in item.members().items() if path not in {"name", "label"}}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

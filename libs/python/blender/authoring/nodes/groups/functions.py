@@ -23,7 +23,7 @@ from rasm.nodes.interfaces.controls import item_key, Part, parts
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.panels import shown
 from rasm.nodes.interfaces.sockets import Socket, takes_expression
-from rasm.nodes.settings.contents import Members, NodeContent
+from rasm.nodes.settings.contents import NodeContent
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 
@@ -135,7 +135,9 @@ def operand(control: Part, /) -> Input:
             raise TypeError(f"{control.name} takes a value or an expression, not {value!r}")
 
 
-def node_group[**P](kind: type[bpy.types.NodeTree], /, *, key: Identifier | None = None, name: str | None = None, members: Members = MappingProxyType({})) -> Callable[[Body[P]], GroupFunction[P]]:
+def node_group[**P](
+    kind: type[bpy.types.NodeTree], /, *, key: Identifier | None = None, name: str | None = None, members: Mapping[str, Value] = MappingProxyType({})
+) -> Callable[[Body[P]], GroupFunction[P]]:
     """Declares a node group from a function, each record among its parameters a panel."""
 
     def mapped(result: Input | Mapping[Identifier, Input]) -> TypeIs[Mapping[Identifier, Input]]:

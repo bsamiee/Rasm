@@ -17,9 +17,8 @@ import msgspec
 from rasm.blend_files.session import save_blend
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.paths import rna
 from rasm.datablocks.rna.structs import context_member, struct_at
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.files import RecordFile
@@ -53,7 +52,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
         return (
             option
             .of_optional(arguments.output_directory)
-            .map(lambda directory: context_member(bpy.context, bpy.types.Preferences).bind(lambda preferences: assigned(preferences.filepaths, {("render_output_directory",): directory})))
+            .map(lambda directory: context_member(bpy.context, bpy.types.Preferences).bind(lambda preferences: write(preferences.filepaths, {"render_output_directory": directory})))
             .default_value(Ok(None))
         )
 
@@ -110,7 +109,7 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
                 .default_value(Ok(None))
                 .bind(
                     lambda _: (
-                        assigned(scene, {("camera",): IdName(name=camera.camera), **{("timeline_markers", index, "camera"): None for index in range(len(scene.timeline_markers))}})
+                        write(scene, {"camera": IdName(name=camera.camera), **{f"timeline_markers[{index}].camera": None for index in range(len(scene.timeline_markers))}})
                         if isinstance(camera, FixedCamera)
                         else Ok(None)
                     )
@@ -137,7 +136,7 @@ def write_job(dispatcher: Dispatcher, scene: bpy.types.Scene, active: bpy.types.
         layers = used(scene)
         counts = tuple(count for held in layers for count in samples(scene, held).to_list())
         descriptors = PassFlags.of().every
-        passes = tuple(sorted({rna(descriptor.path) for held in layers for _, descriptor in descriptors for owner in struct_at(held, descriptor.owner).to_list() if descriptor.read(owner) is True}))
+        passes = tuple(sorted({descriptor.path for held in layers for _, descriptor in descriptors for owner in struct_at(held, descriptor.owner).to_list() if descriptor.read(owner) is True}))
 
         def inventoried(texts: tuple[str, ...], digest: bytes, *, extension_render: bool) -> Job:
             return Job(

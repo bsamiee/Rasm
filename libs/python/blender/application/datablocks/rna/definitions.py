@@ -10,7 +10,7 @@ import numpy
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.limits import PATH_SUBTYPES
-from rasm.datablocks.rna.structs import resolve_path
+from rasm.datablocks.rna.structs import property_at
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -82,7 +82,7 @@ def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types
 
 def byte_default(prop: bpy.types.StringProperty, /) -> bytes:
     """Reads a `BYTE_STRING` default without UTF-8 loss via `as_bytes()`."""
-    match resolve_path(prop, ("default",)):
+    match property_at(prop, "default"):
         case bpy.types.bpy_prop() as raw:
             return raw.as_bytes()
         case bytes(raw_bytes):

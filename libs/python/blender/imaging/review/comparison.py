@@ -31,10 +31,9 @@ from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.theme import display_color, hdr_active, Metrics
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier
 
@@ -112,7 +111,7 @@ class _Split(msgspec.Struct, frozen=True):
     def moved(self, offset: tuple[float, ...], /) -> Outcome[None]:
         """Writes the split a dragged handle asks for."""
         start, end = self.ends
-        return written(self.settings, ("split",), (offset[self.axis] + self.origin()[self.axis] - start) / (end - start)).map(lambda _: None)
+        return write(self.settings, {"split": (offset[self.axis] + self.origin()[self.axis] - start) / (end - start)}).map(lambda _: None)
 
     def section(self, bounds: Rect, start: float, end: float, /) -> Rect:
         """Cuts a rectangle to an interval along the axis."""
@@ -152,21 +151,21 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [COMMANDS]
 
-    def _changed[T: bpy.types.PropertyGroup](self, call: Call[T], path: RnaPath, value: Callable[[ComparisonSettings], Value]) -> Outcome[OperatorResult]:
-        return context_member(call.context, bpy.types.Screen).bind(lambda screen: self.settings.read(call.addon, screen)).bind(lambda held: written(held, path, value(held))).map(lambda _: Finished())
+    def _changed[T: bpy.types.PropertyGroup](self, call: Call[T], path: str, value: Callable[[ComparisonSettings], Value]) -> Outcome[OperatorResult]:
+        return context_member(call.context, bpy.types.Screen).bind(lambda screen: self.settings.read(call.addon, screen)).bind(lambda held: write(held, {path: value(held)})).map(lambda _: Finished())
 
     def show_compare(self, call: Call[LayoutChoice]) -> Outcome[OperatorResult]:
         """Show the before frame in a layout, hiding it while it shows in that layout."""
         wanted = call.properties.mode
-        return self._changed(call, ("mode",), lambda held: ComparisonLayout.OFF.name if held.mode == wanted else wanted)
+        return self._changed(call, "mode", lambda held: ComparisonLayout.OFF.name if held.mode == wanted else wanted)
 
     def mirror_split(self, call: Call) -> Outcome[OperatorResult]:
         """Mirror the wipe across the frame."""
-        return self._changed(call, ("split",), lambda held: 1.0 - held.split)
+        return self._changed(call, "split", lambda held: 1.0 - held.split)
 
     def swap_sides(self, call: Call) -> Outcome[OperatorResult]:
         """Draw the before frame on the other side of the split."""
-        return self._changed(call, ("swapped",), lambda held: not held.swapped)
+        return self._changed(call, "swapped", lambda held: not held.swapped)
 
     @cached_property
     def showing(self) -> Operator[LayoutChoice]:

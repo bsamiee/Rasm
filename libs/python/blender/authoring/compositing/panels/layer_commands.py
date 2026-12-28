@@ -31,7 +31,7 @@ from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.images import load_image
 from rasm.nodes.interfaces.controls import item_key
@@ -238,7 +238,9 @@ def add_media(stacking: LayerStackService, call: Call) -> Outcome[OperatorResult
     """Add image or movie files."""
     images = accumulated(load_image(path) for path in call.paths)
     return images.bind(
-        lambda found: insert_layers(stacking, call.context, tuple(partial(noded_layer, stacking, bpy.types.CompositorNodeImage, partial(written, path=("image",), value=image)) for image in found))
+        lambda found: insert_layers(
+            stacking, call.context, tuple(partial(noded_layer, stacking, bpy.types.CompositorNodeImage, lambda node, image=image: write(node, {"image": image})) for image in found)
+        )
     ).map(lambda _: Finished())
 
 

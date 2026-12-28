@@ -14,7 +14,7 @@ from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.color.management import display_view
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.color.identifiers import named_space
@@ -103,7 +103,7 @@ class HdrWindow(Condition, frozen=True, kw_only=True):
 def followed(scene: bpy.types.Scene, nodes: Iterable[bpy.types.CompositorNodeConvertToDisplay]) -> Outcome[tuple[tuple[bpy.types.CompositorNodeConvertToDisplay, DisplayView], ...]]:
     """Writes the scene display device to each display node showing another, returning each written node with the view Blender matched."""
     display = str(scene.display_settings.display_device)
-    return accumulated(written(node, ("display_settings", "display_device"), display).map(lambda _: (node, display_view(node))) for node in nodes if node.display_settings.display_device != display)
+    return accumulated(write(node, {"display_settings.display_device": display}).map(lambda _: (node, display_view(node))) for node in nodes if node.display_settings.display_device != display)
 
 
 def display_nodes(

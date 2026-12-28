@@ -5,16 +5,16 @@ from dataclasses import dataclass
 from typing import Final, final, overload
 
 import bpy
-from expression import Option, Some
+from expression import Ok, Option, Some
 from expression.extra.result import catch
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import parsed_path, RnaPath
+from rasm.datablocks.rna.paths import joined
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition, RnaOwner
-from rasm.records.faults import combined, Outcome
+from rasm.records.faults import Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -75,9 +75,9 @@ class DataPath:
         def fixed(found: ResolvedPath) -> Finder:
             return lambda context, data: found.at(context, data).map(lambda place: (found.descriptor, place[0]))
 
-        def live(lookup: OwnerLookup, steps: RnaPath) -> Finder:
+        def live(lookup: OwnerLookup, path: str) -> Finder:
             def located(root: BpyStruct) -> Option[tuple[Descriptor, RnaOwner]]:
-                return addon.log.to_option(Descriptor.located(root, steps)).bind(lambda pair: pair[1].owner_of(root).map(lambda held: (pair[1], held)))
+                return addon.log.to_option(Descriptor.located(root, path)).bind(lambda pair: pair[1].owner_of(root).map(lambda held: (pair[1], held)))
 
             return lambda context, _data: lookup(addon, context).bind(located)
 
@@ -85,13 +85,12 @@ class DataPath:
             return resolved.map(fixed)
         return self._rooted(addon).map(lambda found: live(owner, found[1]))
 
-    def _rooted(self, addon: Addon, /) -> Outcome[tuple[type[BpyStruct], RnaPath]]:
-        steps = parsed_path(self.path)
+    def _rooted(self, addon: Addon, /) -> Outcome[tuple[type[BpyStruct], str]]:
         match self.root:
             case Attachment() as attachment:
-                return combined(attachment.bound(addon), steps).map(lambda attached, inner: (attached.owner, (attached.name, *inner)))
+                return attachment.bound(addon).map(lambda attached: (attached.owner, joined(attached.name, self.path)))
             case root:
-                return steps.map(lambda inner: (root, inner))
+                return Ok((root, self.path))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

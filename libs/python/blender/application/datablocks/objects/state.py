@@ -17,7 +17,7 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import rna_definition
-from rasm.datablocks.rna.writes import WriteReport, written
+from rasm.datablocks.rna.writes import write, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 
@@ -90,10 +90,7 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
         framed = self.placement.map(
             lambda matrix: Snapshot.of(
                 bpy.types.Object,
-                {
-                    ("matrix_parent_inverse",): tuple(component for row in Matrix.Identity(4) for component in row),
-                    ("matrix_basis",): tuple(component for row in matrix.transposed() for component in row),
-                },
+                {"matrix_parent_inverse": tuple(component for row in Matrix.Identity(4) for component in row), "matrix_basis": tuple(component for row in matrix.transposed() for component in row)},
             )
         )
 
@@ -123,7 +120,7 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
                 return accumulated(report.outcome.map(lambda _: report) for owner, values in pairs for report in (values.apply(owner),)).map(WriteReport.join)
 
             data, parent = found
-            pointed = tuple((path, block) for path, held in ((("data",), data), (("parent",), parent)) for block in held.to_list())
+            pointed = tuple((path, block) for path, held in (("data", data), ("parent", parent)) for block in held.to_list())
 
             refused = partial(Fault.of, BlenderReason.REFUSED, item)
             unchanged: Outcome[tuple[Step, ...]] = Ok(())
@@ -145,7 +142,7 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
                     option
                     .of_optional(block)
                     .to_result_with(lambda: Fault.of(Reason.ABSENT, item, member="data.materials"))
-                    .bind(lambda block: Descriptor.resolve(block, ("materials",), bpy.types.CollectionProperty).map(lambda member: getattr(block, member.prop.identifier)))
+                    .bind(lambda block: Descriptor.resolve(block, "materials", bpy.types.CollectionProperty).map(lambda member: getattr(block, member.prop.identifier)))
                     .map(steps)
                 )
 
@@ -180,7 +177,7 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
             )).map(lambda parts: tuple(chain.from_iterable(parts)))
             return (
                 plan
-                .bind(lambda planned: completed(written(item, path, block) for path, block in pointed).map(lambda _: planned))
+                .bind(lambda planned: completed(write(item, {path: block}) for path, block in pointed).map(lambda _: planned))
                 .bind(lambda planned: completed(step() for step in planned))
                 .bind(lambda _: applied())
             )
@@ -208,7 +205,7 @@ def vertex_group_moved(item: bpy.types.Object, name: str, index: int) -> Outcome
             option
             .of_optional(groups.active)
             .to_result_with(lambda: Fault.of(Reason.ABSENT, groups, member="active"))
-            .bind(lambda active: written(groups, ("active_index",), before).map(lambda _: scope.callback(setattr, groups, "active", active)))
+            .bind(lambda active: write(groups, {"active_index": before}).map(lambda _: scope.callback(setattr, groups, "active", active)))
             .bind(lambda _: completed(call_operator(bpy.ops.object.vertex_group_move, {"direction": direction}) for _ in range(abs(index - before))))
             .map(lambda _: None)
         )

@@ -32,7 +32,7 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.objects.selection import active_object
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.color.management import working_space
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.images import read_image
@@ -172,7 +172,7 @@ def write_reference(addon: Addon, context: bpy.types.Context, lighting: Callable
                 settings=ImageSettings(colorspace=space, use_view_as_render=True),
             )
             .acquire(addon.manifest.id, source=holder)
-            .bind(lambda image: written(setup, ("reference",), image.to_optional()))
+            .bind(lambda image: write(setup, {"reference": image.to_optional()}))
             .bind(lambda _: REFERENCE_IMAGE.purge(addon.manifest.id))
             .map(lambda _: msgspec.structs.replace(state, reference=recipe))
         )

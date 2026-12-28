@@ -16,7 +16,7 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.blend_files.assets.libraries import AssetLibrary
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.files import make_folder
@@ -61,7 +61,7 @@ def _listed(library: AssetLibrary, /) -> Generator[Outcome[None]]:
                 .map_error(partial(Fault.of, BlenderReason.REFUSED, rows))
                 .bind(lambda row: option.of_optional(row).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=library.name)))
             )
-            return remove_on_exit(lifetime, rows.remove, created).bind(lambda row: assigned(row, {(name,): value for name, value in library.settings.items()}))
+            return remove_on_exit(lifetime, rows.remove, created).bind(lambda row: write(row, library.settings))
 
         folder = option.of_optional(library.folder).to_result_with(lambda: Fault.of(Reason.ABSENT, library.name, member="local folder"))
         yield combined(folder.bind(make_folder), context_member(bpy.context, bpy.types.Preferences)).bind(listed)

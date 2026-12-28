@@ -31,10 +31,9 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.text import TextRecord
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.snapshots.recovery import Recovery
+from rasm.datablocks.snapshots.recovery import RevertibleEdit
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.trees import Changed
@@ -71,14 +70,11 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
     def _resolve(self, addon: Addon) -> Outcome[Members]:
         selections = accumulated(
-            accumulated(
-                (parsed_path(setting) if isinstance(setting, str) else Ok(setting)).bind(lambda path: Descriptor.resolve(category.root, path, bpy.types.Property)) for setting in category.settings
-            ).map(lambda found: (category, found))
-            for category in self.categories
+            accumulated(Descriptor.resolve(category.root, setting, bpy.types.Property) for setting in category.settings).map(lambda found: (category, found)) for category in self.categories
         )
         return combined(self.record.attachment.bound(addon), self.scenes.bound(addon), self.layers.bound(addon), selections).map(
             lambda sets, scenes, layers, selected: Members(
-                addon=addon, sets=sets, scenes=scenes, layers=layers, categories=MappingProxyType(dict(selected)), recovery=Recovery.before_after(addon.manifest.id, "render_set_sync")
+                addon=addon, sets=sets, scenes=scenes, layers=layers, categories=MappingProxyType(dict(selected)), recovery=RevertibleEdit.of(addon.manifest.id, "render_set_sync")
             )
         )
 
@@ -114,11 +110,11 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         """One sync command per category, keyed by its category and confirmed with its change counts."""
 
         def message(category: Category, call: Call) -> Outcome[str]:
-            def transfers(members: Members) -> Outcome[tuple[tuple[Changed[Value, RnaPath, RnaPath], ...], ...]]:
+            def transfers(members: Members) -> Outcome[tuple[tuple[Changed[Value, str, str], ...], ...]]:
                 owners = MemberScope(members=members, owner_type=category.root, unlocked=True).owners(call.context)
                 return combined(members.captured(category, call.context), owners).bind(partial(members.transfers, category))
 
-            def counted(rows: tuple[tuple[Changed[Value, RnaPath, RnaPath], ...], ...]) -> str:
+            def counted(rows: tuple[tuple[Changed[Value, str, str], ...], ...]) -> str:
                 changed = tuple(filter(bool, rows))
                 settings = sum(map(len, (edit.after for edits in changed for edit in edits)))
                 return f"Writes {settings} {category.title} settings across {len(changed)} render sets"
@@ -151,7 +147,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
     @staticmethod
     def _presets(members: Members, category: Category) -> Menu:
-        paths = tuple(rna(descriptor.path) for descriptor in members.categories[category])
+        paths = tuple(descriptor.path for descriptor in members.categories[category])
         return PresetList.settings(category.preset, MemberScope(members=members, owner_type=category.root, unlocked=True), paths).menu()
 
     def rows(self, members: Members) -> tuple[Content, ...]:
@@ -181,7 +177,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                     items=(
                         SettingsTable(
                             scope=MemberScope(members=members, owner_type=category.root, unlocked=False),
-                            settings=tuple(rna(descriptor.path) for descriptor in members.categories[category]),
+                            settings=tuple(descriptor.path for descriptor in members.categories[category]),
                             compound=((bpy.types.CurveMapping, lambda layout, owner, key, _addon: layout.template_curve_mapping(owner, key)),),
                             beside=lambda setting: SETTING_LOCKS.row(setting.path),
                         ),

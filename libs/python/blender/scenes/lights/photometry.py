@@ -4,14 +4,12 @@ from contextlib import ExitStack
 from typing import Final, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Ok, Option
+from expression import Ok
 from mathutils import Matrix
 
 from rasm.datablocks.rna.definitions import redeclared
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned
 from rasm.lighting_design.rigs.emitters import Area, Point, Spot, Sun
 from rasm.lighting_design.rigs.placement import PlacedLight
 from rasm.nodes.expressions.values import Expr, Input
@@ -26,13 +24,13 @@ if TYPE_CHECKING:
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-LIGHT_TYPE: Final = Descriptor.of(bpy.types.Light, ("type",), bpy.types.EnumProperty)
-TEMPERATURE: Final = redeclared(Descriptor.of(bpy.types.Light, ("temperature",), bpy.types.FloatProperty).prop)
+LIGHT_TYPE: Final = Descriptor.of(bpy.types.Light, "type", bpy.types.EnumProperty)
+TEMPERATURE: Final = redeclared(Descriptor.of(bpy.types.Light, "temperature", bpy.types.FloatProperty).prop)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def write_light(light: bpy.types.Light, placement: PlacedLight, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def write_light(light: bpy.types.Light, placement: PlacedLight, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
     """Makes a Blender light the placed lamp, whatever kind it was, its stops as the light's exposure.
 
     Args:
@@ -50,38 +48,31 @@ def write_light(light: bpy.types.Light, placement: PlacedLight, namespace: str, 
         return (
             LIGHT_TYPE
             .write(light, kind)
-            .bind(lambda _: assigned(light.type_recast(), values))
-            .bind(lambda _: Ok(None) if placement.light.normalize else assigned(light.type_recast(), {("energy",): power / light.area(matrix_world=Matrix.Identity(4))}))
+            .bind(lambda _: write(light.type_recast(), values))
+            .bind(lambda _: Ok(None) if placement.light.normalize else write(light.type_recast(), {"energy": power / light.area(matrix_world=Matrix.Identity(4))}))
             .bind(lambda _: apply_ies(light, placement.light.ies_profile, namespace, scope=scope))
         )
 
     return placement.power.bind(write)
 
 
-def light_values(placement: PlacedLight, power: float, /) -> tuple["rna_enums.LightTypeItems", dict[RnaPath, Value]]:
+def light_values(placement: PlacedLight, power: float, /) -> tuple["rna_enums.LightTypeItems", dict[str, Value]]:
     light, width = placement.light, placement.width
-    temperature: dict[RnaPath, Value] = {("temperature",): light.temperature} if light.temperature is not None else {}
-    shared: dict[RnaPath, Value] = {
-        ("energy",): power,
-        ("exposure",): light.stops,
-        ("normalize",): light.normalize,
-        ("color",): light.color,
-        ("use_temperature",): light.temperature is not None,
-        **temperature,
-    }
-    bulb: dict[RnaPath, Value] = {("shadow_soft_size",): width / 2.0, ("use_soft_falloff",): True}
+    temperature: dict[str, Value] = {"temperature": light.temperature} if light.temperature is not None else {}
+    shared: dict[str, Value] = {"energy": power, "exposure": light.stops, "normalize": light.normalize, "color": light.color, "use_temperature": light.temperature is not None, **temperature}
+    bulb: dict[str, Value] = {"shadow_soft_size": width / 2.0, "use_soft_falloff": True}
     match light.emitter:
         case Point():
             return "POINT", {**bulb, **shared}
         case Spot(beam=beam, blend=blend):
-            return "SPOT", {**bulb, ("spot_size",): beam, ("spot_blend",): blend, **shared}
+            return "SPOT", {**bulb, "spot_size": beam, "spot_blend": blend, **shared}
         case Area(shape=shape, aspect=aspect, spread=spread):
-            return "AREA", {("shape",): shape, ("size",): width, ("size_y",): width / aspect, ("spread",): spread, **shared}
+            return "AREA", {"shape": shape, "size": width, "size_y": width / aspect, "spread": spread, **shared}
         case Sun():
-            return "SUN", {("angle",): light.size, **shared}
+            return "SUN", {"angle": light.size, **shared}
 
 
-def apply_ies(light: bpy.types.Light, profile: str | None, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def apply_ies(light: bpy.types.Light, profile: str | None, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
     """Shapes a light's beam by the IES file of a fixture, or gives it back an even beam. Nodes someone else made stay as they are."""
     strength: Input = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac") if profile else 1.0
     emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", strength)), socket="Emission")

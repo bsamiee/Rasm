@@ -6,9 +6,8 @@ from expression import NOTHING, Ok, Option, Some
 from rasm.addons.operators.operator import Call
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.restoration import BeforeAfter
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render.sets.members import Category, Form, Members, MemberScope, Owner
 
@@ -48,10 +47,10 @@ def render_set_unsync(members: Members, call: Call) -> Outcome[OperatorResult]:
     """Restores the pre-sync settings of unlocked members, keeping records that fail to restore."""
     return (
         accumulated(
-            MemberScope(members=members, owner_type=root, unlocked=True).owners(call.context).bind(lambda owners: accumulated(map(members.recovery.reverted, owners)))
+            MemberScope(members=members, owner_type=root, unlocked=True).owners(call.context).bind(lambda owners: accumulated(map(members.recovery.revert, owners)))
             for root in dict.fromkeys(category.root for category in members.categories)
         )
-        .map(lambda groups: sum(held for group in groups for held in group))
+        .map(lambda groups: sum(report is not None for group in groups for report in group))
         .map(lambda count: Finished(reports=(("INFO", f"Restored {count} render set members"),)) if count else Cancelled(reason="No render set holds synced settings"))
     )
 
@@ -61,26 +60,22 @@ def render_set_lock(members: Members, call: Call) -> Outcome[OperatorResult]:
     context = call.context
 
     def configured(owner: Owner) -> Outcome[None]:
-        def synced_first(held: Option[BeforeAfter]) -> Outcome[None]:
-            return (
-                accumulated(
-                    members.captured(category, context).bind(lambda source: members.applied(source, targets))
-                    for category in members.categories
-                    for targets in (tuple(owner.view_layers) if isinstance(owner, bpy.types.Scene) and category.root is bpy.types.ViewLayer else (owner,) if isinstance(owner, category.root) else (),)
-                    if targets
-                ).map(lambda _: None)
-                if held.is_none()
-                else Ok(None)
-            )
+        def synced_first() -> Outcome[None]:
+            return accumulated(
+                members.captured(category, context).bind(lambda source: members.applied(source, targets))
+                for category in members.categories
+                for targets in (tuple(owner.view_layers) if isinstance(owner, bpy.types.Scene) and category.root is bpy.types.ViewLayer else (owner,) if isinstance(owner, category.root) else (),)
+                if targets
+            ).map(lambda _: None)
 
-        return members.recovery.stored.read(owner).bind(synced_first)
+        return members.recovery.pending(owner).bind(lambda synced: Ok(None) if synced else synced_first())
 
     def changed(owner: Owner) -> Outcome[OperatorResult]:
         record = members.membership(owner)
         unlocking = record.locked
         return (
             (configured(owner) if unlocking else Ok(None))
-            .bind(lambda _: assigned(record, {("locked",): not unlocking}))
+            .bind(lambda _: write(record, {"locked": not unlocking}))
             .map(lambda _: Finished(reports=(("INFO", f"{'Unlocked' if unlocking else 'Locked'} {owner.name}"),)))
         )
 

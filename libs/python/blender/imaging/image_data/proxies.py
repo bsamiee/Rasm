@@ -10,7 +10,7 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.images import decoded_file
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.buffers import Depth, fitted
@@ -36,7 +36,7 @@ def use_proxy(image: bpy.types.Image, longest_side: int, config: PyOpenColorIO.C
     source = Path(option.of_optional(try_downcast(str, image.get(_ORIGINAL))).default_with(lambda: bpy.path.abspath(image.filepath, library=image.library)))
 
     def linked(target: Path) -> Outcome[Path | None]:
-        return bpy_call(image, image.__setitem__, _ORIGINAL, str(source)).bind(lambda _: written(image, ("filepath",), str(target))).map(lambda _: target)
+        return bpy_call(image, image.__setitem__, _ORIGINAL, str(source)).bind(lambda _: write(image, {"filepath": str(target)})).map(lambda _: target)
 
     def copied(row: Format, file: ImageFile, space: PyOpenColorIO.ColorSpace) -> Outcome[Path | None]:
         height, width = file.pixels.shape[:2]
@@ -65,7 +65,7 @@ def use_original(image: bpy.types.Image, /) -> Outcome[None]:
     """Points an image back at its own file, leaving the copy on disk."""
     match image.get(_ORIGINAL):
         case str(source):
-            return written(image, ("filepath",), source).bind(lambda _: bpy_call(image, image.pop, _ORIGINAL)).map(lambda _: None)
+            return write(image, {"filepath": source}).bind(lambda _: bpy_call(image, image.pop, _ORIGINAL)).map(lambda _: None)
         case _:
             return Ok(None)
 

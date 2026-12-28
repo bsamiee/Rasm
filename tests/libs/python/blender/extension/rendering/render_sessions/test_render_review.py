@@ -104,7 +104,7 @@ def test_history_replaces_the_same_picture_and_keeps_every_other(registered: Reg
     """Move an unchanged render to its new moment, and tell another picture and another frame apart."""
     history = HISTORY[registered((PreferencesPage(), HISTORY))]
     linear = ocio_config.getCanonicalName(PyOpenColorIO.ROLE_SCENE_LINEAR)
-    settings = Snapshot.of(bpy.types.Scene, {("frame_current",): 1})
+    settings = Snapshot.of(bpy.types.Scene, {"frame_current": 1})
     start = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
 
     def stored(seconds: int, shade: float, frame: int) -> StoredRender:

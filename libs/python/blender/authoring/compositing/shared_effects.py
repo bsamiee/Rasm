@@ -20,9 +20,9 @@ from rasm.compositing.panels.layer_stack import LayerStackEditor
 from rasm.compositing.stacks.layers import LayerStack, TITLE
 from rasm.compositing.stacks.store import LayerStackService
 from rasm.datablocks.ids.blocks import remove_ids
-from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.paths import prefixes
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.trees.keys import KeyedTree
@@ -132,7 +132,7 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         look = held.look if current.look == taken.look else current.look
         rewritten = any(value != own.get(name) for name, value in recipe.items()) or tuple(filter(own.__contains__, recipe)) != tuple(filter(recipe.__contains__, own))
 
-        def effected(locks: Mapping[Name, frozenset[RnaPath]]) -> Outcome[None]:
+        def effected(locks: Mapping[Name, frozenset[str]]) -> Outcome[None]:
             return applied(rows, addon, scene, recipe, locks=locks) if rewritten else Ok(None)
 
         changed = rewritten or bool(dropped) or stack != current.stack or look != current.look
@@ -186,7 +186,7 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         guard = self.editor.picking_guard
         with ExitStack() as scope:
             scope.callback(guard.reset, guard.set(True))
-            return self.editor.looking.read(addon, scene).bind(lambda pick: assigned(pick, {("look",): look[0], ("strength",): look[1]}))
+            return self.editor.looking.read(addon, scene).bind(lambda pick: write(pick, {"look": look[0], "strength": look[1]}))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -209,9 +209,9 @@ def merged[T](taken: Valued[T], source: Valued[T], own: Valued[T], /) -> Valued[
     )
 
 
-def branched(state: Valued, /) -> dict[RnaPath, tuple[tuple[RnaPath, Node[Value, RnaPath, RnaPath]], ...]]:
+def branched(state: Valued, /) -> dict[str, tuple[tuple[str, Node[Value, str, str]], ...]]:
     """Groups captured values by the input they belong to."""
-    return grouped((path[:1], (path, node)) for path, node in state.captured.map(lambda values: values.tree.rows).default_value(()) if path)
+    return grouped((prefixes(path)[0], (path, node)) for path, node in state.captured.map(lambda values: values.tree.rows).default_value(()) if path)
 
 
 def taken_or_matching(taken: Option[EffectValues], source: EffectValues, own: EffectValues, /) -> EffectValues:
@@ -226,7 +226,7 @@ def visible(addon: Addon, entry: bpy.types.SceneCompositorEffect, values: Snapsh
 
     def filtered(keys: KeyedTree) -> Snapshot:
         shown = frozenset(key for key, socket in input_sockets(keys).items() if key != COLOR_INPUT.key and not socket.hide_in_modifier)
-        return regrouped(values, {path: node for path, node in values.tree.rows if path and path[0] in shown})
+        return regrouped(values, {path: node for path, node in values.tree.rows if not shown.isdisjoint(prefixes(path)[:1])})
 
     return KeyedTree.used_by(entry, addon.manifest.id).map(filtered)
 

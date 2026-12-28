@@ -12,7 +12,7 @@ import msgspec
 from rasm.blend_files.assets.catalogs import CatalogFile, CatalogPath
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import edited
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
@@ -66,7 +66,7 @@ class AssetMetadata(msgspec.Struct, frozen=True, kw_only=True):
 
             def filed(data: bpy.types.AssetMetaData) -> Outcome[T]:
                 self._labeled(data, namespace, changes)
-                return edited(changes, data, values).map(lambda _: block)
+                return write(data, values, scope=changes).map(lambda _: block)
 
             try:
                 if block.asset_data is None:
@@ -76,7 +76,7 @@ class AssetMetadata(msgspec.Struct, frozen=True, kw_only=True):
                 result = option.of_optional(block.asset_data).to_result_with(lambda: Fault.of(Reason.ABSENT, block, member="asset_data")).bind(filed)
                 if result.is_ok() and preview and block.preview is None:
                     block.asset_generate_preview()
-                return commit(result, changes, option.of_optional(scope))
+                return commit(result, changes, scope)
             except (ReferenceError, RuntimeError, TypeError) as error:
                 return Error(Fault.of(BlenderReason.REFUSED, block, error))
 

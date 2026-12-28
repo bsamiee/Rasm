@@ -54,7 +54,7 @@ def _offered_bundle() -> tuple[SceneEffects, CompositorEffect, CompositorEffect,
     first = CompositorEffect(_FirstEffect, pointwise=True)
     rival_a = CompositorEffect(_RivalA, pointwise=True)
     rival_b = CompositorEffect(_RivalB, pointwise=True)
-    tail = CompositorEffect(_TailEffect, holds=Holds(scene=Snapshot.of(bpy.types.Scene, {("render", "use_compositing"): True, ("render", "film_transparent"): True})))
+    tail = CompositorEffect(_TailEffect, holds=Holds(scene=Snapshot.of(bpy.types.Scene, {"render.use_compositing": True, "render.film_transparent": True})))
     offered = SceneEffects(phases=(Phase(key="first", members=(first,)), Phase(key="rivals", members=((rival_a, rival_b),)), Phase(key="last", members=(tail,))))
     return offered, first, rival_a, rival_b, tail
 
@@ -199,7 +199,7 @@ def test_recipes_apply_sparse_changes_with_entry_and_enable_locks(registered: Re
     recipe = {e2.name: Valued(updated, enables=frozenset()), e1.name: Valued(Entry(_FirstEffect()), enables=frozenset(Enabled))}
 
     scene.compositor_effects.active = e1
-    settled(applied(offered, active, scene, recipe, locks={e1.name: frozenset({()}), e2.name: frozenset({Enabled.PREVIEW.descriptor.path})}))
+    settled(applied(offered, active, scene, recipe, locks={e1.name: frozenset({""}), e2.name: frozenset({Enabled.PREVIEW.descriptor.path})}))
 
     result = settled(recorded(offered, active, scene))
     assert list(result) == [e1.name, e2.name]

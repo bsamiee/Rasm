@@ -15,10 +15,9 @@ import numpy
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import bpy_type
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.socket_types import base_socket, declared_type, DefaultInput, StructureType
@@ -91,7 +90,7 @@ class NodeInput(msgspec.Struct, frozen=True, kw_only=True):
 
     node: type[bpy.types.Node]
     input: str | int
-    members: tuple[tuple[RnaPath, Value], ...] = ()
+    members: tuple[tuple[str, Value], ...] = ()
 
     @property
     def socket_type(self) -> type[bpy.types.NodeSocket]:
@@ -126,7 +125,7 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
     attribute_domain: str | None = None
     default_attribute_name: str | None = None
     items: tuple[MenuItem, ...] = ()
-    settings: tuple[tuple[RnaPath, Value], ...] = ()
+    settings: tuple[tuple[str, Value], ...] = ()
     control: EditorSettings | None = None
 
     @classmethod
@@ -217,7 +216,7 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         return base_socket(self.refined)
 
     @property
-    def members(self) -> dict[RnaPath, Value]:
+    def members(self) -> dict[str, Value]:
         """Interface members by path in write order: subtype, dimensions, finite bounds, default, and socket attributes."""
         kind = self.refined
         plain, limited = kind is self.base, self.min_value is not None or self.max_value is not None
@@ -238,7 +237,7 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         declared = {
             name: value for name, value in msgspec.structs.asdict(self).items() if value is not None and name not in {"key", "kind", "name", "description", "usual", "items", "settings", "control"}
         }
-        return {(name,): value for name, value in (native | implicit | declared).items() if value is not None} | dict(self.settings)
+        return {name: value for name, value in (native | implicit | declared).items() if value is not None} | dict(self.settings)
 
     def resolved(self, declared: Mapping[NodeInput, "Socket"], /) -> "Socket":
         """Takes what the socket leaves open from the input it is declared by."""
@@ -274,16 +273,16 @@ def _declared(source: NodeInput, /) -> Socket:
 
     def described(socket: bpy.types.NodeTreeInterfaceSocket, /) -> Outcome[Socket]:
         held = writable_members(socket)
-        low, high = (bound if isinstance(bound := held.get((name,)), int | float) else None for name in ("min_value", "max_value"))
+        low, high = (bound if isinstance(bound := held.get(name), int | float) else None for name in ("min_value", "max_value"))
         return bpy_type(bpy.types.NodeSocket, socket.bl_socket_idname).map(
-            lambda kind: Socket(key=str(source.input), kind=kind, description=socket.description, min_value=low, max_value=high, default_value=held.get(("default_value",)))
+            lambda kind: Socket(key=str(source.input), kind=kind, description=socket.description, min_value=low, max_value=high, default_value=held.get("default_value"))
         )
 
     with ExitStack() as scratch:
 
         def read(tree: bpy.types.NodeTree, /) -> Outcome[Socket]:
             scratch.callback(bpy.data.node_groups.remove, tree, do_unlink=False)
-            target = new_node(tree, source.node).bind(lambda node: assigned(node, dict(source.members)).bind(lambda _: socket_at(node.inputs, source.input)))
+            target = new_node(tree, source.node).bind(lambda node: write(node, dict(source.members)).bind(lambda _: socket_at(node.inputs, source.input)))
             return combined(new_node(tree, bpy.types.NodeGroupInput), target).bind(partial(linked, tree)).bind(described)
 
         match new_group(kind, ".declaration").bind(read):

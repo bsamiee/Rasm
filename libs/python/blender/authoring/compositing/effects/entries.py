@@ -94,7 +94,7 @@ def capturing(addon: Addon, scene: bpy.types.Scene, before: bpy.types.SceneCompo
             .bind(lambda _: accumulated(Enabled.RENDER.descriptor.write(entry, value=False) for entry in suffix))
             .bind(lambda _: NodeGroup.of("input_capture", interface, {COLOR_RESULT.key: group_input(COLOR_INPUT).keeping(*output)}, bpy.types.CompositorNodeTree))
             .map(lambda group: msgspec.structs.replace(group, single=False, saved=Persistence.RUNTIME))
-            .bind(lambda group: group.install(addon.manifest.id, of=Some(scene), scope=Some(scope)))
+            .bind(lambda group: group.install(addon.manifest.id, of=Some(scene), scope=scope))
             .bind(lambda tree: add_effect(scene, tree, index=at, scope=scope))
         )
 

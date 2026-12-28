@@ -9,7 +9,7 @@ from typing import Annotated, ClassVar, Final
 
 from bl_ui.space_sequencer import SEQUENCER_MT_modifier_add
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, Ok, option, Some
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
@@ -33,9 +33,8 @@ from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.rna.conditions import AllOf, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items, EnumItem
-from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, owning_id, struct_at
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Socket
@@ -45,7 +44,7 @@ from rasm.records.transactions import commit, remove_on_exit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-ACTIVE_STRIP_PATH: Final[RnaPath] = ("workspace", "sequencer_scene", "sequence_editor", "active_strip")
+ACTIVE_STRIP_PATH: Final = "workspace.sequencer_scene.sequence_editor.active_strip"
 FADER: Final = Socket(key="sequencer_fader", kind=bpy.types.NodeSocketFloatFactor, hide_in_modifier=True)
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -83,7 +82,7 @@ class EffectStripPlacement(msgspec.Struct, frozen=True, kw_only=True):
         strips = parent.strips if isinstance(parent, bpy.types.MetaStrip) else editor.strips
         start, end = strip.left_handle, strip.right_handle
         occupied = {other.channel for other in strips if other.left_handle < end and start < other.right_handle}
-        limits = Descriptor.of(bpy.types.Strip, ("channel",), bpy.types.IntProperty).prop
+        limits = Descriptor.of(bpy.types.Strip, "channel", bpy.types.IntProperty).prop
         channel = next((index for index in range(strip.channel + 1, limits.hard_max + 1) if index not in occupied), None)
         return (
             option
@@ -127,7 +126,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return (
             struct_at(context, Strips.active.owner, bpy.types.SequenceEditor)
             .bind(lambda struct: owning_id(struct, bpy.types.Scene))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, context.workspace, member=rna(ACTIVE_STRIP_PATH[1:])))
+            .to_result_with(partial(Fault.of, Reason.ABSENT, context.workspace, member=ACTIVE_STRIP_PATH.partition(".")[2]))
             .bind(self.rows.standalone)
         )
 
@@ -137,7 +136,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case bpy.types.SequenceEditor(active_strip=bpy.types.Strip() as strip, id_data=bpy.types.Scene() as scene) as editor:
                 target: Outcome[tuple[bpy.types.Scene, bpy.types.SequenceEditor, bpy.types.Strip]] = Ok((scene, editor, strip))
             case _:
-                target = Error(Fault.of(Reason.ABSENT, call.context.workspace, member=rna(ACTIVE_STRIP_PATH[1:])))
+                target = Error(Fault.of(Reason.ABSENT, call.context.workspace, member=ACTIVE_STRIP_PATH.partition(".")[2]))
         offered = self.rows.offering(call.properties.kind)
 
         def built(found: tuple[bpy.types.Scene, bpy.types.SequenceEditor, bpy.types.Strip], effect: CompositorEffect) -> Outcome[OperatorResult]:
@@ -170,11 +169,11 @@ def strip_ownership(owner: Ownership[bpy.types.NodeTree], holder: StripHolder, /
 
 
 def placed_effect(
-    addon: Addon, scene: bpy.types.Scene, effect: CompositorEffect, record: Entry, target: bpy.types.Strip | EffectStripPlacement, /, *, scope: Option[ExitStack] = NOTHING
+    addon: Addon, scene: bpy.types.Scene, effect: CompositorEffect, record: Entry, target: bpy.types.Strip | EffectStripPlacement, /, *, scope: ExitStack | None = None
 ) -> Outcome[CompositorStripHolder]:
     """Builds and attaches an effect record with native Sequencer inputs in one allocation scope."""
     with ExitStack() as rollback:
-        held = Some(rollback)
+        held = rollback
 
         def installed(group: NodeGroup) -> Outcome[bpy.types.NodeTree]:
             holder = StripHolder.STRIP if isinstance(target, EffectStripPlacement) else StripHolder.MODIFIER
@@ -194,7 +193,7 @@ def placed_effect(
         )
 
 
-def placed_compositor(group: bpy.types.NodeTree, target: bpy.types.Strip | EffectStripPlacement, /, *, name: str | None = None, scope: Option[ExitStack] = NOTHING) -> Outcome[CompositorStripHolder]:
+def placed_compositor(group: bpy.types.NodeTree, target: bpy.types.Strip | EffectStripPlacement, /, *, name: str | None = None, scope: ExitStack | None = None) -> Outcome[CompositorStripHolder]:
     """Attaches a prepared group to a strip or creates a compositor effect strip."""
     title = group.name if name is None else name
     with ExitStack() as rollback:
@@ -211,7 +210,7 @@ def placed_compositor(group: bpy.types.NodeTree, target: bpy.types.Strip | Effec
                 created = remove_on_exit(rollback, modifiers.remove, made_modifier.map_error(partial(Fault.of, BlenderReason.REFUSED, target))).bind(
                     partial(typed, bpy.types.SequencerCompositorModifierData, target)
                 )
-        return commit(created.bind(lambda holder: written(holder, ("node_group",), group).map(lambda _: holder)), rollback, scope)
+        return commit(created.bind(lambda holder: write(holder, {"node_group": group}).map(lambda _: holder)), rollback, scope)
 
 
 def sequencer_compositor_groups(scene: bpy.types.Scene) -> tuple[tuple[CompositorStripHolder, bpy.types.NodeTree], ...]:
@@ -226,7 +225,7 @@ def sequencer_compositor_groups(scene: bpy.types.Scene) -> tuple[tuple[Composito
 
 def sequencer_node_editor_state() -> Outcome[EditorState]:
     """Selects the Sequencer compositor in a node editor."""
-    return EditorState.of(bpy.types.SpaceNodeEditor, {("node_tree_sub_type",): "SEQUENCER"})
+    return EditorState.of(bpy.types.SpaceNodeEditor, {"node_tree_sub_type": "SEQUENCER"})
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

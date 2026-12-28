@@ -16,15 +16,14 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.objects.creation import owned_object
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import Outcome
 from rasm.records.names import label
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-FIXED_TRANSFORM: Final[Mapping[RnaPath, Value]] = MappingProxyType({("location",): (0.0, 0.0, 0.0), ("rotation_euler",): (0.0, 0.0, 0.0), ("scale",): (1.0, 1.0, 1.0), ("hide_render",): False})
+FIXED_TRANSFORM: Final[Mapping[str, Value]] = MappingProxyType({"location": (0.0, 0.0, 0.0), "rotation_euler": (0.0, 0.0, 0.0), "scale": (1.0, 1.0, 1.0), "hide_render": False})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -54,7 +53,7 @@ class PreviewMesh(Enum):
         return Ok(mesh)
 
     @property
-    def rest(self) -> Mapping[RnaPath, Value]:
+    def rest(self) -> Mapping[str, Value]:
         """Members of the surface's object between renders: hidden at the origin, turned and scaled to fill the frame."""
         match self:
             case PreviewMesh.SPHERE:
@@ -63,7 +62,7 @@ class PreviewMesh(Enum):
                 rotation, scale = (math.pi / 4.0, math.atan(math.sqrt(0.5)), 0.0), (0.98, 0.98, 0.98)
             case PreviewMesh.FLAT:
                 rotation, scale = (0.0, 0.0, 0.0), (1.04, 1.04, 1.0)
-        return {("location",): (0.0, 0.0, 0.0), ("rotation_euler",): rotation, ("scale",): scale, ("hide_render",): True}
+        return {"location": (0.0, 0.0, 0.0), "rotation_euler": rotation, "scale": scale, "hide_render": True}
 
 
 class CameraPose(Enum):
@@ -74,11 +73,11 @@ class CameraPose(Enum):
     FRONT = auto()
 
 
-CAMERAS: Final[Mapping[tuple[CameraPose, str | None], tuple[Mapping[RnaPath, Value], Mapping[RnaPath, Value]]]] = MappingProxyType({
-    (CameraPose.TOP, None): ({("type",): "ORTHO", ("ortho_scale",): 2.0}, {("location",): (0.0, 0.0, 2.0), ("rotation_euler",): (0.0, 0.0, 0.0)}),
-    (CameraPose.PANORAMA, "CYCLES"): ({("type",): "PANO", ("panorama_type",): "EQUIRECTANGULAR"}, {("location",): (0.0, 0.0, 0.0), ("rotation_euler",): (math.pi / 2.0, 0.0, 0.0)}),
-    (CameraPose.PANORAMA, None): ({("type",): "PERSP", ("lens",): 12.0}, {("location",): (0.0, 0.0, 0.0), ("rotation_euler",): (1.3, 0.0, 0.0)}),
-    (CameraPose.FRONT, None): ({("type",): "PERSP", ("lens",): 45.0}, {("location",): (0.0, -4.0, 0.0), ("rotation_euler",): (math.pi / 2.0, 0.0, 0.0)}),
+CAMERAS: Final[Mapping[tuple[CameraPose, str | None], tuple[Mapping[str, Value], Mapping[str, Value]]]] = MappingProxyType({
+    (CameraPose.TOP, None): ({"type": "ORTHO", "ortho_scale": 2.0}, {"location": (0.0, 0.0, 2.0), "rotation_euler": (0.0, 0.0, 0.0)}),
+    (CameraPose.PANORAMA, "CYCLES"): ({"type": "PANO", "panorama_type": "EQUIRECTANGULAR"}, {"location": (0.0, 0.0, 0.0), "rotation_euler": (math.pi / 2.0, 0.0, 0.0)}),
+    (CameraPose.PANORAMA, None): ({"type": "PERSP", "lens": 12.0}, {"location": (0.0, 0.0, 0.0), "rotation_euler": (1.3, 0.0, 0.0)}),
+    (CameraPose.FRONT, None): ({"type": "PERSP", "lens": 45.0}, {"location": (0.0, -4.0, 0.0), "rotation_euler": (math.pi / 2.0, 0.0, 0.0)}),
 })
 
 
@@ -87,7 +86,7 @@ class PreviewObject[D: bpy.types.Mesh | bpy.types.Camera | bpy.types.Light](msgs
 
     data: Ownership[D]
     created: Callable[[bpy.types.BlendData, str], D]
-    rest: Mapping[RnaPath, Value]
+    rest: Mapping[str, Value]
     seeded: Callable[[D], Outcome[D]] = Ok
 
     @property
@@ -99,7 +98,7 @@ class PreviewObject[D: bpy.types.Mesh | bpy.types.Camera | bpy.types.Light](msgs
         """Returns the owned object and data, the object linked into the scene once and placed at rest."""
         name = label(self.data.key)
         return owned_object((self.objects, self.data), name, partial(self.created, bpy.data, name), scene.collection, addon.manifest.id, seeded=self.seeded).bind(
-            lambda pair: assigned(pair[0], self.rest).map(lambda _: pair)
+            lambda pair: write(pair[0], self.rest).map(lambda _: pair)
         )
 
 

@@ -55,7 +55,7 @@ def simplified(expr: Expr, /) -> Input:
 
 def shorter(expr: Expr, operands: Inputs, /, *, shader: bool) -> Input:
     """Constant, operand or shorter node an expression comes to over simplified operands, none where it stays as it is."""
-    inputs, members, shape = dict(operands(expr.occurrence)), expr.paths, expr.socket_type
+    inputs, members, shape = dict(operands(expr.occurrence)), expr.members, expr.socket_type
     terms = tuple(inputs.values()) if tuple(inputs) == tuple(range(len(inputs))) else ()
 
     def channels(source: Input) -> dict[int, Input]:
@@ -68,7 +68,7 @@ def shorter(expr: Expr, operands: Inputs, /, *, shader: bool) -> Input:
                 return {}
 
     def renamed(name: str, *held: Input) -> Expr:
-        return msgspec.structs.replace(expr, inputs=tuple(enumerate(held)), members={**members, ("operation",): name})
+        return msgspec.structs.replace(expr, inputs=tuple(enumerate(held)), members={**members, "operation": name})
 
     match expr.kind, operation(expr), terms:
         case bpy.types.ShaderNodeMath | bpy.types.ShaderNodeVectorMath, "MULTIPLY_ADD", (a, b, c):
@@ -76,12 +76,12 @@ def shorter(expr: Expr, operands: Inputs, /, *, shader: bool) -> Input:
             return renamed("ADD", product, c) if product is not None else renamed("MULTIPLY", a, b) if uniform(c) == 0.0 else None
         case bpy.types.ShaderNodeMath | bpy.types.ShaderNodeVectorMath, name, _:
             match computed(name, shape, *terms, shader=shader):
-                case found if not bool(members.get(("use_clamp",))):
+                case found if not bool(members.get("use_clamp")):
                     return found
                 case int() | float() as number:
                     return min(max(number, 0.0), 1.0)
                 case Expr(kind=bpy.types.ShaderNodeMath) as source if source.key.is_none():
-                    return msgspec.structs.replace(source, members={**source.paths, ("use_clamp",): True})
+                    return msgspec.structs.replace(source, members={**source.members, "use_clamp": True})
                 case _:
                     return None
         case bpy.types.ShaderNodeMix, "MIX", (factor, a, b) if a == b and spare(factor, shader=shader):
@@ -112,13 +112,13 @@ def operation(expr: Expr, /) -> Value:
     """Member naming what an arithmetic, mix or channel node does, none for a mix that clamps its result."""
     match expr.kind:
         case bpy.types.ShaderNodeMath | bpy.types.ShaderNodeVectorMath:
-            return expr.paths.get(("operation",), "ADD")
+            return expr.members.get("operation", "ADD")
         case bpy.types.ShaderNodeMix if expr.socket_type is not bpy.types.NodeSocketColor:
             return "MIX"
         case bpy.types.ShaderNodeMix:
-            return None if bool(expr.paths.get(("clamp_result",))) else expr.paths.get(("blend_type",), "MIX")
+            return None if bool(expr.members.get("clamp_result")) else expr.members.get("blend_type", "MIX")
         case _:
-            return expr.paths.get(("mode",), "RGB")
+            return expr.members.get("mode", "RGB")
 
 
 @numpy.errstate(all="ignore")
@@ -187,13 +187,13 @@ def input_shape(expr: Expr, address: str | int, /) -> type[bpy.types.NodeSocket]
         case bpy.types.ShaderNodeMath | bpy.types.ShaderNodeCombineXYZ | bpy.types.ShaderNodeCombineColor, _:
             return bpy.types.NodeSocketFloat
         case bpy.types.ShaderNodeVectorMath, int():
-            return bpy.types.NodeSocketFloat if SCALAR_OPERANDS.get(expr.paths.get(("operation",))) == address else bpy.types.NodeSocketVector
+            return bpy.types.NodeSocketFloat if SCALAR_OPERANDS.get(expr.members.get("operation")) == address else bpy.types.NodeSocketVector
         case bpy.types.ShaderNodeSeparateXYZ, _:
             return bpy.types.NodeSocketVector
         case bpy.types.ShaderNodeSeparateColor, _:
             return bpy.types.NodeSocketColor
         case bpy.types.ShaderNodeMix, 0:
-            return bpy.types.NodeSocketVector if expr.paths.get(("factor_mode",)) == "NON_UNIFORM" else bpy.types.NodeSocketFloat
+            return bpy.types.NodeSocketVector if expr.members.get("factor_mode") == "NON_UNIFORM" else bpy.types.NodeSocketFloat
         case (bpy.types.ShaderNodeMix | bpy.types.GeometryNodeMenuSwitch, int()) | (bpy.types.GeometryNodeSwitch, "False" | "True"):
             return expr.socket_type
         case _:

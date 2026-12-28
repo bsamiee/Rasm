@@ -17,7 +17,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import rna_definition
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.render_jobs.outputs import stepped
 
@@ -25,7 +25,7 @@ from rasm.render_jobs.outputs import stepped
 
 EDITED: Final = Equals(
     descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, prop=bpy.types.SpaceNodeEditor.bl_rna.properties["tree_type"]), accepted=(bpy.types.CompositorNodeTree.__name__,)
-) & Equals(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree",), prop=bpy.types.ID.bl_rna.properties["is_editable"]))
+) & Equals(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner="edit_tree", prop=bpy.types.ID.bl_rna.properties["is_editable"]))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -108,10 +108,10 @@ def applied_renames(renames: tuple[Rename, ...], unmatched: str) -> Outcome[Oper
                 return Finished.of(writes, reports=(("INFO", f"Requested {len(changed)} fields across {len({rename.node.name for rename in changed})} nodes"),))
 
             return accumulated(
-                written(rename.owner, (rename.prop.identifier,), next(f"{index}{'_' * number}" for number in count() if f"{index}{'_' * number}" not in taken))
+                write(rename.owner, {rename.prop.identifier: next(f"{index}{'_' * number}" for number in count() if f"{index}{'_' * number}" not in taken)})
                 for index, rename in enumerate(changed)
                 if rename.owner is not rename.node
-            ).bind(lambda _: reported(tuple(written(rename.owner, (rename.prop.identifier,), rename.requested) for rename in changed)))
+            ).bind(lambda _: reported(tuple(write(rename.owner, {rename.prop.identifier: rename.requested}) for rename in changed)))
 
 
 @Operator.of(
@@ -134,9 +134,7 @@ def output_replace(call: Call[Replace]) -> Outcome[OperatorResult]:
 @Operator.of(
     Bump,
     condition=EDITED
-    & Equals(
-        descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree", "nodes"), prop=bpy.types.Nodes.bl_rna.properties["active"]), accepted=(bpy.types.CompositorNodeOutputFile.__name__,)
-    ),
+    & Equals(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner="edit_tree.nodes", prop=bpy.types.Nodes.bl_rna.properties["active"]), accepted=(bpy.types.CompositorNodeOutputFile.__name__,)),
     options=frozenset({"UNDO_GROUPED"}),
     undo_group="output_version",
 )

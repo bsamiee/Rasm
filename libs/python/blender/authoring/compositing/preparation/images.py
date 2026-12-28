@@ -21,7 +21,7 @@ from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned, written
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.images import load_image
 from rasm.image_data.settings import ImageSettings
 from rasm.nodes.expressions.values import Expr
@@ -72,7 +72,7 @@ class PreparedStages:
             return live
 
         def tagged(live: bpy.types.Image) -> Outcome[bpy.types.Image]:
-            return (assigned(live, {("use_multiview",): True, ("views_format",): "INDIVIDUAL"}) if headed else Ok(None)).map(lambda _: live)
+            return (write(live, {"use_multiview": True, "views_format": "INDIVIDUAL"}) if headed else Ok(None)).map(lambda _: live)
 
         def loaded(held: Path, space: PyOpenColorIO.ColorSpace) -> Outcome[bpy.types.Image]:
             return load_image(held, ImageSettings(colorspace=space.getName(), alpha_mode="PREMUL"), use=tagged, check_existing=False, scope=self.staging.scope)
@@ -185,7 +185,7 @@ class PreparedStages:
 
         def placed(tree: bpy.types.NodeTree) -> Outcome[Authored]:
             wrote = (
-                captured(self.staging.addon, owner).bind(lambda values: written(owner, ("node_group",), tree).bind(lambda _: restored(self.staging.addon, owner, values)).map(lambda _: None))
+                captured(self.staging.addon, owner).bind(lambda values: write(owner, {"node_group": tree}).bind(lambda _: restored(self.staging.addon, owner, values)).map(lambda _: None))
                 if isinstance(owner, bpy.types.SceneCompositorEffect)
                 else set_group_tree(owner, tree)
             )

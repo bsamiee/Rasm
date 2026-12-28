@@ -19,7 +19,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.registration.classes import Interface, registered
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks import errors
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.buffers import rgba
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -286,12 +286,10 @@ def write_tile(engine: bpy.types.RenderEngine, canvas: bpy.types.RenderResult, l
 def engined[T](sources: tuple[bpy.types.Scene, ...], engine: str, body: Callable[[], Outcome[T]]) -> Outcome[T]:
     """Runs body with every source rendering through `engine`, each source's own engine restored after on every path."""
     held = tuple((source.render, source.render.engine) for source in sources)
-    member = ("engine",)
-
     try:
-        answer = accumulated(assigned(render, {member: engine}) for render, _ in held).bind(lambda _: body())
+        answer = accumulated(write(render, {"engine": engine}) for render, _ in held).bind(lambda _: body())
     finally:
-        restored = accumulated(assigned(render, {member: prior}) for render, prior in held)
+        restored = accumulated(write(render, {"engine": prior}) for render, prior in held)
     return combined(answer, restored).map(lambda first, _: first)
 
 

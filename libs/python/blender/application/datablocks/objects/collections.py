@@ -16,7 +16,7 @@ from rasm.datablocks.ids.blocks import build_id, copy_id, remove_ids
 from rasm.datablocks.objects.creation import spawned
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, is_collection, RnaOwner
-from rasm.datablocks.rna.writes import assigned, edited
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.transactions import commit
@@ -59,7 +59,7 @@ def reordered(collection: bpy.types.Collection, order: Mapping[CollectionMember,
 
     def apply(rows: tuple[tuple[bpy.types.CollectionObject | bpy.types.CollectionChild, str, int], ...]) -> Outcome[None]:
         with ExitStack() as rollback:
-            return commit(completed(edited(rollback, entry, {name: index}) for entry, name, index in rows).map(lambda _: None), rollback)
+            return commit(completed(write(entry, {name: index}, scope=rollback) for entry, name, index in rows).map(lambda _: None), rollback)
 
     return accumulated(
         option.of_optional(entries.get(member)).to_result_with(lambda: Fault.of(Reason.ABSENT, collection, member=member.name)).map(lambda entry: (entry, name, index))
@@ -67,7 +67,7 @@ def reordered(collection: bpy.types.Collection, order: Mapping[CollectionMember,
     ).bind(apply)
 
 
-def relinked(collection: bpy.types.Collection, members: tuple[CollectionMember, ...], *, linked: bool, scope: Option[ExitStack] = NOTHING) -> Outcome[tuple[CollectionMember, ...]]:
+def relinked(collection: bpy.types.Collection, members: tuple[CollectionMember, ...], *, linked: bool, scope: ExitStack | None = None) -> Outcome[tuple[CollectionMember, ...]]:
     """Changes native membership as a unit and optionally restores it when a caller's scope unwinds."""
     entries = collection_entries(collection)
     changed = tuple(item for item in dict.fromkeys(members) if (item in entries) is not linked)
@@ -113,7 +113,7 @@ def active_editable(view_layer: bpy.types.ViewLayer) -> Outcome[bpy.types.Collec
 
 def instanced(collection: bpy.types.Collection, target: bpy.types.Collection, name: str) -> Outcome[bpy.types.Object]:
     """Creates empty instancing collection in target under name, removing it on fault."""
-    return spawned(name, None, target, configure=lambda item: assigned(item, {("instance_type",): "COLLECTION", ("instance_collection",): collection}))
+    return spawned(name, None, target, configure=lambda item: write(item, {"instance_type": "COLLECTION", "instance_collection": collection}))
 
 
 def editable(collection: bpy.types.Collection) -> bool:
@@ -270,7 +270,7 @@ def ungrouped(collection: bpy.types.Collection) -> Outcome[int]:
         *(root for user in users if isinstance(user, bpy.types.Scene) and collection in (root := user.collection).children.values()),
     )
     with ExitStack() as rollback:
-        return commit(completed(relinked(parent, members, linked=True, scope=Some(rollback)) for parent in parents).bind(lambda _: remove_ids((collection,))), rollback)
+        return commit(completed(relinked(parent, members, linked=True, scope=rollback) for parent in parents).bind(lambda _: remove_ids((collection,))), rollback)
 
 
 def deleted(collection: bpy.types.Collection) -> Outcome[int]:

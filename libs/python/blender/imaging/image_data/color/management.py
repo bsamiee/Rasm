@@ -10,7 +10,6 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.rasters.color.colorimetry import WhitePoint
@@ -99,8 +98,8 @@ def sample_curves(mapping: bpy.types.CurveMapping, /, *, samples: int = 1024, do
 # --- [WRITING]
 
 
-def display_view_properties(view: DisplayView, /, *, emulation: EmulationMode = "AUTO", exposure: bool = True) -> Mapping[RnaPath, Value]:
-    """Returns the properties that give a scene, node or output format a view, for `assigned`.
+def display_view_properties(view: DisplayView, /, *, emulation: EmulationMode = "AUTO", exposure: bool = True) -> Mapping[str, Value]:
+    """Returns the properties that give a scene, node or output format a view, for `write`.
 
     `exposure=False` leaves out exposure and gamma, for a graph that applies them itself. Curves are switched off or on and keep their points.
     """
@@ -113,7 +112,7 @@ def display_view_properties(view: DisplayView, /, *, emulation: EmulationMode = 
         "use_white_balance": white is not None,
         **({"white_balance_temperature": white.temperature, "white_balance_tint": white.tint} if white is not None else {}),
     }
-    return {("display_settings", "display_device"): view.display, ("display_settings", "emulation"): emulation, **{("view_settings", name): value for name, value in settings.items()}}
+    return {"display_settings.display_device": view.display, "display_settings.emulation": emulation, **{f"view_settings.{name}": value for name, value in settings.items()}}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

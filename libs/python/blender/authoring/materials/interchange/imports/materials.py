@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Ok
 from expression.collections import seq
 from MaterialX.PyMaterialXCore import Document, Node
 from msgspec import Struct
@@ -78,7 +78,7 @@ def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace
             return Error(Fault.of(Reason.OUTSIDE, material, "a connected material output", member="an unbound material output"))
         with ExitStack() as changes:
             changes.callback(lambda: seq.iter(tree.nodes.remove)(tuple(node for node in tree.nodes if node not in before)))
-            result = install_surface(material, plan.surface, namespace, displacement=plan.displacement, volume=plan.volume, thickness=plan.thickness, method=plan.method, scope=Some(changes))
+            result = install_surface(material, plan.surface, namespace, displacement=plan.displacement, volume=plan.volume, thickness=plan.thickness, method=plan.method, scope=changes)
             return commit(result.bind(lambda held: Ok(held) if before else arrange_tree(tree, namespace).map(lambda _: held)), changes)
 
     return tree_of(material).bind(install)

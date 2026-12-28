@@ -10,12 +10,12 @@ from typing import Final
 import bpy
 import numpy
 import PyOpenColorIO
+from rasm.materials.interchange.exports.fields import FIELD_OPERATIONS, float_values
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.materials.interchange.arithmetic import SCALAR_OPERATIONS, VECTOR_OPERATIONS
 from rasm.materials.interchange.bindings import gf, sdf, shade
 from rasm.materials.interchange.exports.conventions import normal_recorder, world_direction
-from rasm.materials.interchange.exports.fields import FIELD_OPERATIONS, float_values
 from rasm.materials.interchange.exports.networks import ShaderNetwork
 from rasm.materials.interchange.exports.sources import MaterialExport, socket_inputs
 from rasm.materials.texture_maps.sampling import MATERIALX_ADDRESS
@@ -92,7 +92,7 @@ def operand_author(export: MaterialExport, /) -> Callable[[SocketOccurrence, str
 
         match held.node:
             case node if not socket.is_output or isinstance(node, bpy.types.ShaderNodeRGB | bpy.types.ShaderNodeValue):
-                default = Descriptor.resolve(socket, ("default_value",), bpy.types.Property).map(lambda found: found.read(socket))
+                default = Descriptor.resolve(socket, "default_value", bpy.types.Property).map(lambda found: found.read(socket))
                 return constant_operand(unwrap(node.name, default), kind)
             case bpy.types.ShaderNodeTexImage() as node:
                 return image_operand(network, image(node, ports["Vector"]), kind, alpha=socket.identifier == "Alpha")

@@ -30,7 +30,7 @@ from rasm.compositing.registration import EffectChain
 from rasm.compositing.stacks.layers import Adjustment, LayerStack, StackLayer
 from rasm.compositing.stacks.store import LayerStackService
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color.management import display_view, working_space
 from rasm.nodes.interfaces.controls import item_key
@@ -251,7 +251,7 @@ def file_fields(record: CompositorRecord, /) -> Mapping[str, str]:
 
 def shown(scene: bpy.types.Scene, view: SavedView, /) -> Outcome[None]:
     """Shows a scene through a saved display and view."""
-    return assigned(scene, {("display_settings", "display_device"): view.display}).bind(lambda _: view.settings.apply(scene.view_settings).outcome).map(lambda _: None)
+    return write(scene, {"display_settings.display_device": view.display}).bind(lambda _: view.settings.apply(scene.view_settings).outcome).map(lambda _: None)
 
 
 def relinked(addon: Addon, look: SceneLook, /) -> Outcome[SceneLook]:

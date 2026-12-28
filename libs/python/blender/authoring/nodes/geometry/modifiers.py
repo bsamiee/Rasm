@@ -7,13 +7,13 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Option, Some
+from expression import NOTHING, Option
 from expression.extra.result import catch
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.values import Scalar, Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.keys import KeyedTree
@@ -35,14 +35,14 @@ def attach_modifier(
     /,
     *,
     name: str | None = None,
-    scope: Option[ExitStack] = NOTHING,
+    scope: ExitStack | None = None,
 ) -> Outcome[bpy.types.NodesModifier]:
     """Attach a Geometry Nodes modifier with values by group input key."""
 
     def attached(resources: ExitStack, tree: bpy.types.GeometryNodeTree, /) -> Outcome[bpy.types.NodesModifier]:
         def bound(modifier: bpy.types.NodesModifier, /) -> Outcome[bpy.types.NodesModifier]:
             resources.callback(owner.modifiers.remove, modifier)
-            return written(modifier, ("node_group",), tree).bind(lambda _: KeyedTree.of(tree, namespace).write(modifier, inputs, scope=Some(resources))).map(lambda _: modifier)
+            return write(modifier, {"node_group": tree}).bind(lambda _: KeyedTree.of(tree, namespace).write(modifier, inputs, scope=resources)).map(lambda _: modifier)
 
         created = catch(owner.modifiers.new, exception=RuntimeError)(name or group.name, "NODES").map_error(partial(Fault.of, BlenderReason.REFUSED, owner))
         return created.bind(partial(typed, bpy.types.NodesModifier, owner)).bind(bound)

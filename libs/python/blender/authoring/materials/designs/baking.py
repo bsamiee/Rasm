@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated, ClassVar, Final, Self, Unpack
 
 import bpy
-from expression import Ok, option, Some
+from expression import Ok, option
 from expression.collections import seq
 from mathutils import Euler
 import msgspec
@@ -185,7 +185,7 @@ def designed_material(addon: Addon, receiver: bpy.types.Object, tree: DesignTree
         return MaterialDesign.attachment.read(addon, material).bind(held)
 
     with ExitStack() as scope:
-        return commit(build_id(bpy_call(tree, bpy.data.materials.new, tree.name), partial(designed, scope), Some(scope)), scope)
+        return commit(build_id(bpy_call(tree, bpy.data.materials.new, tree.name), partial(designed, scope), scope), scope)
 
 
 def receiving_maps(layout: bpy.types.UILayout, context: bpy.types.Context, holder: MaterialDesign | ReceivingMap, /) -> None:

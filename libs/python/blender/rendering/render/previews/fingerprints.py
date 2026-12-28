@@ -1,6 +1,6 @@
 """Fingerprint preview content and its dependencies across Blender data-blocks."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from functools import cache, partial
 from itertools import chain, product, takewhile
 import math
@@ -17,8 +17,7 @@ from rasm.compositing.effects.inputs import inputs_of
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
-from rasm.datablocks.rna.structs import bpy_type, BpyStruct, definition_at, rna_definition, RnaOwner, struct_at
+from rasm.datablocks.rna.structs import bpy_type, BpyStruct, definition_at, RnaOwner, struct_at
 from rasm.datablocks.rna.values import DTYPES, Value
 from rasm.datablocks.snapshots.capture import Capture
 from rasm.datablocks.snapshots.records import Snapshot
@@ -28,7 +27,6 @@ from rasm.nodes.trees.traversal import predecessors
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.traversal import reachable
-from rasm.records.trees import Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -69,10 +67,10 @@ def content_fingerprint(
 
         return accumulated(captures).bind(combined_parts)
 
-    def references[T](struct: RnaOwner, tree: Tree[T, RnaPath, RnaPath]) -> Iterable[bpy.types.ID | None]:
+    def references(struct: RnaOwner, values: Mapping[str, Value]) -> Iterable[bpy.types.ID | None]:
         """Returns each block the captured values reference once, in first-seen order, `None` standing for an external file."""
 
-        def blocks(path: RnaPath, value: object) -> Iterable[bpy.types.ID | None]:
+        def blocks(path: str, value: object) -> Iterable[bpy.types.ID | None]:
             match value:
                 case IdName():
                     return struct_at(struct, path, bpy.types.ID).to_list()
@@ -87,10 +85,10 @@ def content_fingerprint(
                 case _:
                     return ()
 
-        return dict.fromkeys(block for at, held in tree.rows for name, value in held.rows for block in blocks((*at, *name), value))
+        return dict.fromkeys(block for path, value in values.items() for block in blocks(path, value))
 
     def capture(struct: RnaOwner, selection: Option[tuple[Descriptor, ...]] = NOTHING) -> Outcome[tuple[Snapshot, Iterable[bpy.types.ID | None]]]:
-        return Snapshot.capture(struct, selection).map(lambda snapshot: (snapshot, references(struct, snapshot.tree)))
+        return Snapshot.capture(struct, selection).map(lambda snapshot: (snapshot, references(struct, snapshot.values)))
 
     capture_node = cache(capture)
 
@@ -213,8 +211,8 @@ def content_fingerprint(
                 *(
                     array
                     for attribute in attributes
-                    for item in definition_at(rna_definition(attribute), ("data", 0)).to_list()
-                    for array in buffers(item.properties, *struct_at(attribute, ("data",), bpy.types.bpy_prop_collection).to_list())
+                    for item in definition_at(attribute, "data[0]").to_list()
+                    for array in buffers(item.properties, *struct_at(attribute, "data", bpy.types.bpy_prop_collection).to_list())
                 ),
                 *arrays,
                 *weights,

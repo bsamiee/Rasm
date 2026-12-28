@@ -23,7 +23,7 @@ from rasm.compositing.effects.records import Entry, Prepared, Stage, StagedEffec
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.preparation.render import StagedRender
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.buffers import pixels
 from rasm.records.faults import Outcome, Reason
 from rasm.render.execution.preflight import Preflight
@@ -76,7 +76,7 @@ def test_staged_render_writes_prepared_pixels_and_restores_authored_scene(regist
     scene.display.shading.color_type = "MATERIAL"
 
     render = scene.render
-    settled(written(render, ("engine",), "BLENDER_WORKBENCH"))
+    settled(write(render, {"engine": "BLENDER_WORKBENCH"}))
     path = tmp_path / "prepared.exr"
     render.resolution_x, render.resolution_y, render.resolution_percentage = 12, 8, 100
     render.filepath, render.use_file_extension, render.use_lock_interface = str(path), False, False
@@ -115,7 +115,7 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
 
     settings = settled(followup.settings.read(active, scene))
     settings.enabled = True
-    settled(written(scene.render, ("engine",), "CYCLES"))
+    settled(write(scene.render, {"engine": "CYCLES"}))
     scene.frame_start, scene.frame_end, scene.frame_step = 1, 7, 3
 
     cam_a_data, cam_b_data = bpy.data.cameras.new("CamA"), bpy.data.cameras.new("CamB")
@@ -157,7 +157,7 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
 def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Registered, scene: bpy.types.Scene) -> None:
     """Apply synchronization and membership changes across copies and layers."""
     offered = SceneEffects(phases=(Phase(key="cpu", members=(CompositorEffect(_CpuBoostRecord),)),))
-    cat = Category(key="frame_cat", settings=(("render", "resolution_x"), ("render", "resolution_y")), root=bpy.types.Scene)
+    cat = Category(key="frame_cat", settings=("render.resolution_x", "render.resolution_y"), root=bpy.types.Scene)
     render_set = RenderSet(capture=EffectSetups(effects=offered), categories=(cat,))
     active = registered((offered, render_set))
     members = settled(render_set.bound(active))

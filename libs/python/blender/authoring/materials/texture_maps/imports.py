@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Final
 
 import bpy
-from expression import Ok, option, Some
+from expression import Ok, option
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -36,7 +36,7 @@ class TextureImport(bpy.types.PropertyGroup):
         str,
         bpy.props.EnumProperty(
             name="Projection",
-            items=enum_items(item for item in Descriptor.of(bpy.types.ShaderNodeTexImage, ("projection",), bpy.types.EnumProperty).prop.enum_items if item.identifier in {"FLAT", "BOX"}),
+            items=enum_items(item for item in Descriptor.of(bpy.types.ShaderNodeTexImage, "projection", bpy.types.EnumProperty).prop.enum_items if item.identifier in {"FLAT", "BOX"}),
             default="FLAT",
         ),
     ]
@@ -96,7 +96,7 @@ def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
                 option
                 .of_optional(call.context.active_object)
                 .to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object"))
-                .bind(lambda item: material(setup, call.addon, Some(rollback)).bind(partial(assign_material, rollback, item)))
+                .bind(lambda item: material(setup, call.addon, rollback).bind(partial(assign_material, rollback, item)))
                 .map(lambda _: Finished(reports=notes)),
                 rollback,
             )

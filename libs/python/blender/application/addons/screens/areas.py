@@ -24,7 +24,7 @@ from rasm.datablocks.operators import call_operator, OperatorFunction, OperatorV
 from rasm.datablocks.rna.conditions import Condition, satisfied
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import combined, Fault, Outcome, Reason, typed
 
 if TYPE_CHECKING:
@@ -138,7 +138,7 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
     def retyped(self, ui_type: str, /) -> Outcome[Option[Value | BpyStruct]]:
         """Switches the area to an editor type and returns the type it replaced."""
         with msgspec.structs.replace(self, region=NOTHING).override:
-            return written(self.area, ("ui_type",), ui_type)
+            return write(self.area, {"ui_type": ui_type})
 
     def flip_region(self, side: Edge, /) -> Outcome[None]:
         """Moves the region to a side of the area along the axis it is aligned on."""

@@ -14,18 +14,19 @@ from mathutils import Color
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.nodes.expressions.values import combine_color, Expr, Input
 from scipy.sparse import coo_array
 from scipy.sparse.csgraph import connected_components
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.units import length_scale
-from rasm.datablocks.snapshots.restoration import temporary
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import bake_maps
 from rasm.materials.baking.passes import Bake, ShaderField
 from rasm.nodes.expressions.textures import AmbientOcclusion
+from rasm.nodes.expressions.values import combine_color, Expr, Input
 from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.transactions import unwrap
 from rasm.textures.geometry import principal_curvatures
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.programs import Atlas
@@ -142,7 +143,7 @@ def surface_domain(
             if space is SurfaceSpace.WORLD or reach is not None:
                 surface.location = matrix.translation
             if reach is not None:
-                temporary(scope, receiver, hide_render=True)
+                unwrap(write(receiver, {"hide_render": True}, scope=scope))
 
             def stored(domain: Literal["FACE", "POINT"], values: NDArray[numpy.float32], /) -> Expr:
                 attribute = mesh.attributes.new(domain, "FLOAT", domain)
@@ -189,9 +190,9 @@ def surface_domain(
 def _rendered(scope: ExitStack, receiver: bpy.types.Object, /) -> None:
     """Evaluates the modifiers of an object as a render does, apart from subdivision the render engine dices itself."""
     for modifier in receiver.modifiers:
-        temporary(scope, modifier, show_viewport=modifier.show_render)
+        unwrap(write(modifier, {"show_viewport": modifier.show_render}, scope=scope))
         if isinstance(modifier, bpy.types.MultiresModifier) or (isinstance(modifier, bpy.types.SubsurfModifier) and not modifier.use_adaptive_subdivision):
-            temporary(scope, modifier, levels=modifier.render_levels)
+            unwrap(write(modifier, {"levels": modifier.render_levels}, scope=scope))
 
 
 # --- [ATTRIBUTES]

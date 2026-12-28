@@ -87,7 +87,7 @@ def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, came
     assert (cam_data.sensor_width, cam_data.shift_x, cam_data.shift_y) == pytest.approx((43.2, 1.0 / 6.0, -0.125), rel=1e-4)
     assert settled(base_framing(scene, active.manifest.id)) is not None
 
-    assert settled(framed.recovery.reverted(scene)) is True
+    assert settled(framed.recovery.revert(scene)) is not None
     assert (scene.render.resolution_x, scene.render.resolution_y) == (100, 50)
     assert (cam_data.sensor_width, cam_data.shift_x, cam_data.shift_y) == pytest.approx((36.0, 0.2, -0.15), rel=1e-4)
     assert settled(base_framing(scene, active.manifest.id)) is None

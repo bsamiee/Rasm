@@ -244,7 +244,7 @@ class Panel(msgspec.Struct, frozen=True, kw_only=True):
 
     def _source(self, addon: Addon, /) -> Outcome[tuple[StructReader, bool]]:
         def reached(path: ResolvedPath, context: bpy.types.Context, data: BpyStruct) -> tuple[BpyStruct, ...]:
-            found = path.at(context, data).bind(lambda place: struct_at(place[0], (place[1],))).to_optional()
+            found = path.at(context, data).bind(lambda place: struct_at(place[0], place[1])).to_optional()
             return tuple(found) if is_collection(found) else () if found is None else (found,)
 
         match self.data:

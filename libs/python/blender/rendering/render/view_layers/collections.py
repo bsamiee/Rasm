@@ -90,7 +90,7 @@ def split_layers(scene: bpy.types.Scene, others: str = "indirect_only", /, *, sc
 
                 return remove_on_exit(rollback, scene.view_layers.remove, Ok(scene.view_layers.new(collection.name))).bind(configured)
 
-            return commit(accumulated(made(collection) for collection in scene.collection.children if collection not in isolated), rollback, option.of_optional(scope))
+            return commit(accumulated(made(collection) for collection in scene.collection.children if collection not in isolated), rollback, scope)
 
     return option.of_optional(RESTRICTIONS.get(others)).to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.types.LayerCollection, member=others)).bind(split)
 

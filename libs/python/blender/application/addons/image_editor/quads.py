@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 # --- [VALUES] ---------------------------------------------------------------------------
 
 HANDLE_SCALE: Final = 0.2
-_IN_WINDOW: Final = Equals(descriptor=Descriptor(root=bpy.types.Context, owner=("region",), prop=rna_definition(bpy.types.Region).properties["type"]), accepted=("WINDOW",))
+_IN_WINDOW: Final = Equals(descriptor=Descriptor(root=bpy.types.Context, owner="region", prop=rna_definition(bpy.types.Region).properties["type"]), accepted=("WINDOW",))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

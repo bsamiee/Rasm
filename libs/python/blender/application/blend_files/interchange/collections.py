@@ -20,7 +20,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.limits import storable_text
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import edited
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, completed, Fault, Faults, Outcome, Reason
 from rasm.records.transactions import commit, unwrap
 
@@ -47,7 +47,7 @@ def configure_exporters(collection: bpy.types.Collection, exporters: Mapping[str
     """Gives a collection these exporters by name and removes any other, leaving it as it was on a fault."""
     held = collection.exporters
     existing = dict(held.items())
-    name_field = Descriptor.of(bpy.types.CollectionExport, ("name",), bpy.types.StringProperty).prop
+    name_field = Descriptor.of(bpy.types.CollectionExport, "name", bpy.types.StringProperty).prop
 
     try:
         with ExitStack() as rollback:
@@ -66,7 +66,7 @@ def configure_exporters(collection: bpy.types.Collection, exporters: Mapping[str
                     candidate.callback(held.remove, made)
                     if prior is not None and _operator_name(prior.export_properties) == _operator_name(made.export_properties):
                         return _configured(prior, settings, rollback).map(lambda _: None)
-                    return commit(_configured(made, settings).map(lambda _: made), candidate, Some(rollback))
+                    return commit(_configured(made, settings).map(lambda _: made), candidate, rollback)
 
             def replaced(rows: tuple[bpy.types.CollectionExport | None, ...]) -> Outcome[None]:
                 replacements = {name: row for name, row in zip(exporters, rows, strict=True) if row is not None}
@@ -109,7 +109,7 @@ def run_exporters(
 
         def staged(target: Path, changes: Mapping[str, bool]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
             with ExitStack() as temporary:
-                return edited(temporary, item, {"filepath": str(target)}).bind(lambda _: edited(temporary, properties, changes)).bind(lambda _: run())
+                return write(item, {"filepath": str(target)}, scope=temporary).bind(lambda _: write(properties, changes, scope=temporary)).bind(lambda _: run())
 
         settings = {prop.identifier: getattr(properties, prop.identifier) for prop in rna_definition(properties).properties}
         return write_layer(Path(item.filepath), settings, staged, scene=scene, hook=hook).map(lambda losses: (item.name, losses))
@@ -175,8 +175,8 @@ def _configured(item: bpy.types.CollectionImport | bpy.types.CollectionExport, s
     group = item.import_properties if isinstance(item, bpy.types.CollectionImport) else item.export_properties
     with ExitStack() as changes:
         found = option.of_optional(group).to_result_with(lambda: Fault.of(Reason.ABSENT, item, member=settings.handler))
-        written = found.bind(lambda held: edited(changes, held, settings.properties)) if settings.properties else Ok(None)
-        return commit(written.bind(lambda _: edited(changes, item, {"filepath": settings.filepath})), changes, option.of_optional(scope))
+        written = found.bind(lambda held: write(held, settings.properties, scope=changes)) if settings.properties else Ok(None)
+        return commit(written.bind(lambda _: write(item, {"filepath": settings.filepath}, scope=changes)), changes, scope)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

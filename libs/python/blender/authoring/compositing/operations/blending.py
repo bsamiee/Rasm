@@ -26,7 +26,7 @@ from rasm.render.compositor_effects import COLOR_INPUT
 
 BLEND: Final[Identifier] = "blend"
 MASKS_KEY: Final[Identifier] = "masks"
-FORMULAS: Final = Descriptor.of(bpy.types.ShaderNodeMix, ("blend_type",), bpy.types.EnumProperty).prop
+FORMULAS: Final = Descriptor.of(bpy.types.ShaderNodeMix, "blend_type", bpy.types.EnumProperty).prop
 MODE: Final = Socket(
     key="mode", name="Blend", kind=bpy.types.NodeSocketMenu, description="Mix node formula mixing result with base", default_value=FORMULAS.enum_items["MIX"].name, items=MenuItems.of(FORMULAS).items
 )

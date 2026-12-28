@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Final, Literal, overload
 
 import bpy
-from expression import Error, Ok, option, Some
+from expression import Error, Ok, option
 from expression.extra.result import catch
 import msgspec.structs
 import numpy
@@ -92,7 +92,7 @@ def evaluate_fields(
             kind, member, _, _ = STORED_ATTRIBUTES[socket]
             found = option.of_optional(attributes.get(name)).default_with(lambda: attributes.new(name, kind, "POINT"))
             return (
-                struct_at(found, ("data",), bpy.types.bpy_prop_collection)
+                struct_at(found, "data", bpy.types.bpy_prop_collection)
                 .to_result_with(partial(Fault.of, Reason.ABSENT, found, member="data"))
                 .bind(lambda data: catch(data.foreach_set, exception=TypeError)(member, buffer).map_error(partial(Fault.of, BlenderReason.REFUSED, found)))
             )
@@ -123,7 +123,7 @@ def evaluate_fields(
         return (
             accumulated(starmap(attributed, buffers))
             .bind(lambda _: NodeGroup.of(label, interface, {RESULT: geometry}, bpy.types.GeometryNodeTree, name=label))
-            .bind(lambda group: attach_modifier(msgspec.structs.replace(group, saved=Persistence.RUNTIME, single=False), holder, namespace, scope=Some(scratch)))
+            .bind(lambda group: attach_modifier(msgspec.structs.replace(group, saved=Persistence.RUNTIME, single=False), holder, namespace, scope=scratch))
             .bind(geometry_read)
         )
 

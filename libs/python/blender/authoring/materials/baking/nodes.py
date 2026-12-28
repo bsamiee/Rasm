@@ -16,7 +16,7 @@ from numpy.typing import NDArray
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.units import length_scale
-from rasm.datablocks.snapshots.restoration import temporary
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import bake_maps
 from rasm.materials.baking.passes import Bake, Closures, Displacement, ShaderField
@@ -29,6 +29,7 @@ from rasm.materials.surfaces.normals import tangent_normal
 from rasm.nodes.expressions.values import Expr, Input, vector_math, vector_rotate
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
+from rasm.records.transactions import unwrap
 from rasm.textures.materials.derived import height_slope
 from rasm.textures.materials.listing import Listing, packaged_listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps
@@ -151,7 +152,7 @@ def _evaluated(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types
     copied.matrix_world = receiver.matrix_world
     if context.scene is not None:
         context.scene.collection.objects.link(copied)
-    temporary(scope, receiver, hide_render=True)
+    unwrap(write(receiver, {"hide_render": True}, scope=scope))
     return copied
 
 

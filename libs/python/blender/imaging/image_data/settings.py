@@ -9,16 +9,15 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned, differing
+from rasm.datablocks.rna.writes import differing, write
 from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import called, color_space
 from rasm.records.faults import Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_COLORSPACE: Final[RnaPath] = ("colorspace_settings", "name")
+_COLORSPACE: Final = "colorspace_settings.name"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -37,12 +36,12 @@ class ImageSettings(msgspec.Struct, frozen=True, kw_only=True):
     def apply(self, image: bpy.types.Image, /) -> Outcome[None]:
         """Writes the settings, the color space of an image not yet read last, as the others decide how it is read."""
 
-        def written(members: dict[RnaPath, Value]) -> Outcome[None]:
+        def written(members: dict[str, Value]) -> Outcome[None]:
             space = members.get(_COLORSPACE)
             if space is None or has_colorspace(image):
-                return assigned(image, members)
+                return write(image, members)
             settings = image.colorspace_settings
-            return assigned(image, {path: value for path, value in members.items() if path != _COLORSPACE}).bind(lambda _: bpy_call(settings, setattr, settings, "name", space))
+            return write(image, {path: value for path, value in members.items() if path != _COLORSPACE}).bind(lambda _: bpy_call(settings, setattr, settings, "name", space))
 
         return self._members().bind(written)
 
@@ -55,9 +54,9 @@ class ImageSettings(msgspec.Struct, frozen=True, kw_only=True):
             case _:
                 return Ok(False)
 
-    def _members(self) -> Outcome[dict[RnaPath, Value]]:
-        def stated(space: str | None) -> dict[RnaPath, Value]:
-            members = ((("source",), self.source), (_COLORSPACE, space), (("alpha_mode",), self.alpha_mode), (("use_view_as_render",), self.use_view_as_render))
+    def _members(self) -> Outcome[dict[str, Value]]:
+        def stated(space: str | None) -> dict[str, Value]:
+            members = (("source", self.source), (_COLORSPACE, space), ("alpha_mode", self.alpha_mode), ("use_view_as_render", self.use_view_as_render))
             return {path: value for path, value in members if value is not None}
 
         match self.colorspace:

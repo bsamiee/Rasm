@@ -19,7 +19,8 @@ from rasm.addons.image_editor.viewers import image_rect
 from rasm.addons.rectangles import Rect
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.windows import Window
-from rasm.datablocks.snapshots.restoration import temporary
+from rasm.datablocks.rna.writes import write
+from rasm.records.transactions import unwrap
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled
@@ -52,8 +53,8 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, addon: Addon, extension:
         image.pixels.foreach_set(memoryview(plate.ravel()))
         del plate
         image.update()
-        temporary(editor, space, image=image)
-        temporary(editor, switches, loupe=True, loupe_zoom=loupe.LoupeZoom.X2.name)
+        unwrap(write(space, {"image": image}, scope=editor))
+        unwrap(write(switches, {"loupe": True, "loupe_zoom": loupe.LoupeZoom.X2.name}, scope=editor))
         with bpy.context.temp_override(window=shown, area=area, region=region):
             bpy.ops.image.view_all(fit_view=True)
         area.tag_redraw()

@@ -34,10 +34,9 @@ from rasm.datablocks.objects.creation import owned_object
 from rasm.datablocks.objects.geometry import shaped, VERTEX
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.limits import storable_floats
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.lighting_design.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
 from rasm.lights.groups import Lobe
@@ -51,8 +50,8 @@ from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SPLINE_POINT: Final = Descriptor.of(bpy.types.SplinePoint, ("co",), bpy.types.FloatProperty).prop
-CAMERA_ALONE: Final[Mapping[RnaPath, Value]] = MappingProxyType(dict[RnaPath, Value]({(name,): False for name in (*(lobe.value for lobe in Lobe), "visible_shadow")}))
+SPLINE_POINT: Final = Descriptor.of(bpy.types.SplinePoint, "co", bpy.types.FloatProperty).prop
+CAMERA_ALONE: Final[Mapping[str, Value]] = MappingProxyType(dict.fromkeys((*(lobe.value for lobe in Lobe), "visible_shadow"), False))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -145,7 +144,7 @@ def sun_placed(scene: bpy.types.Scene, addon: Addon, *, paths: bool = True) -> O
         sun, light = pair
         frames = range(scene.frame_start, scene.frame_start + timing.frames)
 
-        def applied(rows: tuple[Option[Sky], ...], following: tuple[tuple[tuple[bpy.types.NodeTree, RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...], ...]) -> Outcome[bpy.types.Object]:
+        def applied(rows: tuple[Option[Sky], ...], following: tuple[tuple[tuple[bpy.types.NodeTree, str, Callable[[SunPosition], NDArray[numpy.float64]]], ...], ...]) -> Outcome[bpy.types.Object]:
             skies = tuple(sky for result in rows for sky in result.to_list())
             native = any(sky.sun_disc for sky in skies)
             diameter = next((sky.sun_size for sky in skies), setup.angle)
@@ -154,20 +153,20 @@ def sun_placed(scene: bpy.types.Scene, addon: Addon, *, paths: bool = True) -> O
             visible = (numpy.arccos(-above) + above * numpy.sqrt(1.0 - above**2)) / math.pi
             energy = setup.energy * visible * (setup.use_direct and not native)
             values = (
-                *((sun, ("location", axis), values) for axis, values in enumerate((position.vectors * setup.distance).T)),
-                (sun, ("rotation_euler", 0), position.elevation - math.pi / 2.0),
-                (sun, ("rotation_euler", 1), numpy.zeros_like(position.elevation)),
-                (sun, ("rotation_euler", 2), -position.rotation),
-                (light, ("energy",), energy),
+                *((sun, f"location[{axis}]", values) for axis, values in enumerate((position.vectors * setup.distance).T)),
+                (sun, "rotation_euler[0]", position.elevation - math.pi / 2.0),
+                (sun, "rotation_euler[1]", numpy.zeros_like(position.elevation)),
+                (sun, "rotation_euler[2]", -position.rotation),
+                (light, "energy", energy),
                 *((tree, path, sampled(position)) for group in following for tree, path, sampled in group),
             )
             index = min(max(scene.frame_current - scene.frame_start, 0), timing.frames - 1)
             return (
-                written(sun, ("rotation_mode",), "XYZ")
-                .bind(lambda _: Snapshot.of(bpy.types.SunLight, {("angle",): diameter, ("color",): setup.color[:]}).apply(light).outcome)
+                write(sun, {"rotation_mode": "XYZ"})
+                .bind(lambda _: Snapshot.of(bpy.types.SunLight, {"angle": diameter, "color": setup.color[:]}).apply(light).outcome)
                 .bind(lambda _: curves.animate((owner, Animation(path=path, source=Keyframes(points=tuple(zip(frames, samples.tolist(), strict=True))))) for owner, path, samples in values))
-                .bind(lambda _: accumulated(written(owner, path, float(samples[index])) for owner, path, samples in values))
-                .bind(lambda _: written(scene, ("frame_end",), frames[-1]) if timing.step else Ok(NOTHING))
+                .bind(lambda _: accumulated(write(owner, {path: float(samples[index])}) for owner, path, samples in values))
+                .bind(lambda _: write(scene, {"frame_end": frames[-1]}) if timing.step else Ok(NOTHING))
                 .map(lambda _: sun)
             )
 
@@ -178,7 +177,7 @@ def sun_placed(scene: bpy.types.Scene, addon: Addon, *, paths: bool = True) -> O
     def placed(setup: SunSetup) -> Outcome[bpy.types.Object]:
         def deploy(site: Site, timing: Study, position: SunPosition) -> Outcome[bpy.types.Object]:
             return (
-                owned_object((SceneSun.sun, SceneSun.light), name, partial(bpy.data.lights.new, name, "SUN"), scene.collection, addon.manifest.id, of=Some(scene), scope=Some(rollback))
+                owned_object((SceneSun.sun, SceneSun.light), name, partial(bpy.data.lights.new, name, "SUN"), scene.collection, addon.manifest.id, of=Some(scene), scope=rollback)
                 .bind(partial(keyed, setup, timing, position))
                 .bind(lambda sun: place_paths(scene, setup, site, timing.start.year, addon, rollback).map(lambda _: sun) if paths else Ok(sun))
             )
@@ -204,9 +203,7 @@ def place_paths(scene: bpy.types.Scene, setup: SunSetup, site: Site, year: int, 
     sky_band, analemmas = f"{scene.name} Sun Sky Band", f"{scene.name} Sun Analemmas"
 
     def built[D: bpy.types.ID](rows: tuple[Ownership[bpy.types.Object], Ownership[D]], name: str, data: Callable[[], D], filled: Callable[[D], Outcome[None]]) -> Outcome[None]:
-        return owned_object(rows, name, data, scene.collection, addon.manifest.id, of=Some(scene), scope=Some(rollback)).bind(
-            lambda pair: filled(pair[1]).bind(lambda _: camera.apply(pair[0]).outcome)
-        )
+        return owned_object(rows, name, data, scene.collection, addon.manifest.id, of=Some(scene), scope=rollback).bind(lambda pair: filled(pair[1]).bind(lambda _: camera.apply(pair[0]).outcome))
 
     def band_mesh(mesh: bpy.types.Mesh) -> Outcome[None]:
         paths = traced()
@@ -253,7 +250,7 @@ def write_splines(curve: bpy.types.Curve, bevel: float, loops: tuple[tuple[NDArr
     if not reusable:
         splines.clear()
     seq.iter(reconciled)(enumerate(loops))
-    return Snapshot.of(bpy.types.Curve, {("dimensions",): "3D", ("bevel_depth",): bevel}).apply(curve).outcome
+    return Snapshot.of(bpy.types.Curve, {"dimensions": "3D", "bevel_depth": bevel}).apply(curve).outcome
 
 
 def removed_sun_blocks(blocks: tuple[bpy.types.Object, ...], addon: Addon) -> Outcome[int]:

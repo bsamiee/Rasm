@@ -31,7 +31,7 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import assigned, edited
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -171,7 +171,7 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
     filepath: ClassVar[Descriptor] = Descriptor(root=bpy.types.RenderSettings, prop=bpy.types.RenderSettings.bl_rna.properties["filepath"])
     directory: ClassVar[Descriptor] = Descriptor(root=bpy.types.CompositorNodeOutputFile, prop=bpy.types.CompositorNodeOutputFile.bl_rna.properties["directory"])
     file_name: ClassVar[Descriptor] = Descriptor(root=bpy.types.CompositorNodeOutputFile, prop=bpy.types.CompositorNodeOutputFile.bl_rna.properties["file_name"])
-    unsaved: ClassVar[Condition] = ~Equals(descriptor=Descriptor(root=bpy.types.Context, owner=("blend_data",), prop=bpy.types.BlendData.bl_rna.properties["filepath"]), accepted=("",))
+    unsaved: ClassVar[Condition] = ~Equals(descriptor=Descriptor(root=bpy.types.Context, owner="blend_data", prop=bpy.types.BlendData.bl_rna.properties["filepath"]), accepted=("",))
     attached: Attached[Outputs]
     stored: RecordProperty[OutputPath]
 
@@ -205,7 +205,7 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
 
         def place(text: str) -> Outcome[OutputPath]:
             with ExitStack() as rollback:
-                return commit(edited(rollback, scene.render, {self.filepath.prop.identifier: text}).bind(lambda _: self.stored.write(scene, path)).map(lambda _: path), rollback)
+                return commit(write(scene.render, {self.filepath.prop.identifier: text}, scope=rollback).bind(lambda _: self.stored.write(scene, path)).map(lambda _: path), rollback)
 
         return path.scene_output(scene).bind(place)
 
@@ -218,7 +218,7 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
 
         def wrote(path: OutputPath) -> Outcome[int]:
             version = path.next_version(scene)
-            return assigned(self.attached.struct(scene), {("version",): version}).map(lambda _: version)
+            return write(self.attached.struct(scene), {"version": version}).map(lambda _: version)
 
         return self.path(scene, day).bind(wrote)
 

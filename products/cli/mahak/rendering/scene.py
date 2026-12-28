@@ -18,8 +18,7 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 
-from rasm.datablocks.rna.structs import resolve_path
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.lighting_design.rigs import placement
 from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Card, Light, Sun
 from rasm.lights.placement import place_rig, remove_rig
@@ -664,16 +663,16 @@ def staged(name: str, /) -> bpy.types.Scene:
     scene = bpy.data.scenes.new(name)
     cycles: dict[str, str | int | bool] = {"device": "CPU", "use_denoising": False, "use_adaptive_sampling": False, "samples": 64}
     required(
-        assigned(
+        write(
             scene,
             {
-                ("render", "engine"): "CYCLES",
-                ("render", "dither_intensity"): 0.0,
-                ("render", "resolution_percentage"): 100,
-                ("render", "image_settings", "color_mode"): "RGB",
-                ("display_settings", "display_device"): "sRGB",
-                ("view_settings", "view_transform"): "Standard",
-                **{("cycles", member): value for member, value in cycles.items()},
+                "render.engine": "CYCLES",
+                "render.dither_intensity": 0.0,
+                "render.resolution_percentage": 100,
+                "render.image_settings.color_mode": "RGB",
+                "display_settings.display_device": "sRGB",
+                "view_settings.view_transform": "Standard",
+                **{f"cycles.{member}": value for member, value in cycles.items()},
             },
         )
     )
@@ -811,7 +810,7 @@ def pictured(surface: Surface, body: Body, window: windows.Window, out: Path, /)
         whites=whites,
         output_transform=scene.display_settings.display_device,
         settings={
-            **{name.removeprefix("use_"): str(resolve_path(scene, ("cycles", name), coerce=True)) for name in ("device", "use_denoising", "samples")},
+            **{name.removeprefix("use_"): str(scene.path_resolve(f"cycles.{name}")) for name in ("device", "use_denoising", "samples")},
             "exposure": str(scene.view_settings.exposure),
             "gamma": str(scene.view_settings.gamma),
             "look": scene.view_settings.look,

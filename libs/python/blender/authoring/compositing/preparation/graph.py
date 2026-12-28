@@ -24,9 +24,8 @@ from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.restoration import temporary
 from rasm.nodes.expressions.values import combine_color, Expr, vector_math
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.groups.graphs import INPUTS
@@ -39,7 +38,7 @@ from rasm.nodes.trees.traversal import nested
 from rasm.rasters.color.processors import color_space
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.transactions import remove_on_exit
+from rasm.records.transactions import remove_on_exit, unwrap
 from rasm.render.capture.files import exr_format, file_output
 from rasm.render.capture.results import intermediate, listed
 from rasm.render.capture.slots import private_slot
@@ -70,7 +69,7 @@ class Authored(msgspec.Struct, frozen=True, kw_only=True):
 
     def assigned(self) -> Outcome[None]:
         """Points the entry at the group, then applies the input snapshot."""
-        return written(self.entry, ("node_group",), self.group).bind(lambda _: inputs_of(self.entry)).bind(lambda found: self.inputs.apply(found).outcome)
+        return write(self.entry, {"node_group": self.group}).bind(lambda _: inputs_of(self.entry)).bind(lambda found: self.inputs.apply(found).outcome)
 
 
 class StagedScene:
@@ -95,7 +94,7 @@ class StagedScene:
             scope.enter_context(listed(EXECUTING[self.addon], scene))
             scope.enter_context(intermediate(self.addon, scene))
             SceneFrame.preserve(scope, scene)
-            temporary(scope, scene.render, use_render_cache=False, use_lock_interface=True)
+            unwrap(write(scene.render, {"use_render_cache": False, "use_lock_interface": True}, scope=scope))
 
         def applied(pairs: tuple[tuple[bpy.types.NodeTree, bpy.types.CompositorNodeTree], ...]) -> Outcome[None]:
             copies = dict(pairs)
@@ -106,7 +105,7 @@ class StagedScene:
 
             return (
                 accumulated(
-                    written(live, ("mute",), value=True).map(lambda _: None)
+                    write(live, {"mute": True}).map(lambda _: None)
                     if isinstance(live, bpy.types.CompositorNodeOutputFile | bpy.types.CompositorNodeViewer)
                     else group_tree(live).bind(lambda child: option.of_optional(copies.get(child))).map(lambda copy: set_group_tree(live, copy)).default_value(Ok(None))
                     for tree in copies.values()
@@ -202,7 +201,7 @@ class StagedScene:
         target = owners[-1]
 
         def default(socket: bpy.types.NodeSocket) -> Outcome[Value]:
-            return Descriptor.resolve(socket, ("default_value",), bpy.types.Property).map(lambda descriptor: descriptor.read(socket))
+            return Descriptor.resolve(socket, "default_value", bpy.types.Property).map(lambda descriptor: descriptor.read(socket))
 
         def followed(socket: bpy.types.NodeSocket | Outcome[Value], owner: Owner) -> bpy.types.NodeSocket | Outcome[Value]:
             match socket:
@@ -210,7 +209,7 @@ class StagedScene:
                     match endpoints(links[0]):
                         case bpy.types.NodeGroupInput(), outlet, _, _:
                             return (
-                                interface_input(reading, outlet.identifier).bind(lambda held: Descriptor.resolve(held, ("value",), bpy.types.Property).map(lambda descriptor: descriptor.read(held)))
+                                interface_input(reading, outlet.identifier).bind(lambda held: Descriptor.resolve(held, "value", bpy.types.Property).map(lambda descriptor: descriptor.read(held)))
                                 if isinstance(owner, bpy.types.SceneCompositorEffect)
                                 else owner.inputs[outlet.identifier]
                             )
@@ -241,7 +240,7 @@ class StagedScene:
         """Retains execution flags and temporary native data across all contributing scenes."""
         with self.scope as scope:
             seq.iter(lambda scene: scope.enter_context(listed(EXECUTING[self.addon], scene)))(self.sources)
-            seq.iter(lambda scene: temporary(scope, scene.render, use_lock_interface=True))(self.sources)
+            seq.iter(lambda scene: unwrap(write(scene.render, {"use_lock_interface": True}, scope=scope)))(self.sources)
             yield scope
 
     def prefix(self, target: Preparation, path: Path, camera: CameraFrame, /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
@@ -249,7 +248,7 @@ class StagedScene:
         entry, (nodes, _, _, _) = target
         with ExitStack() as scope, bpy.context.temp_override(scene=self.scene):
             entries = tuple(self.scene.compositor_effects)
-            seq.iter(lambda later: temporary(scope, later, enable_for_render=False))(entries[entries.index(entry) + 1 :])
+            seq.iter(lambda later: unwrap(write(later, {"enable_for_render": False}, scope=scope)))(entries[entries.index(entry) + 1 :])
             return (
                 self
                 .isolated(scope)

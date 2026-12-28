@@ -19,7 +19,7 @@ from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.emission import Tint
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.rasters.frames import Raster, Rectangle
 from rasm.rasters.sampling.integration import Population
 from rasm.records.faults import Reason
@@ -36,7 +36,7 @@ def test_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_later_gai
     detail_mod = extension.module("effects.optics.detail")
     exposure_mod = extension.module("effects.grade.exposure")
 
-    settled(assigned(camera_scene, {("render", "engine"): "CYCLES", ("cycles", "use_denoising"): True}))
+    settled(write(camera_scene, {"render.engine": "CYCLES", "cycles.use_denoising": True}))
     denoise_entry = place_effect(camera_scene, detail_mod.denoise, values={"fireflies": True, "fireflies_threshold": 2.0, "frame_guides": "None"})
     assert camera_scene.path_resolve("cycles.use_denoising") is False
 

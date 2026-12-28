@@ -19,7 +19,7 @@ from rasm.records.files import atomic_write, remove_file
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _HEADER: Final = "VERSION 1"
-_SIMPLE_NAME: Final = Descriptor.of(bpy.types.AssetMetaData, ("catalog_simple_name",), bpy.types.StringProperty).prop
+_SIMPLE_NAME: Final = Descriptor.of(bpy.types.AssetMetaData, "catalog_simple_name", bpy.types.StringProperty).prop
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

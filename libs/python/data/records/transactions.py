@@ -3,20 +3,20 @@
 from collections.abc import Callable
 from contextlib import ExitStack
 
-from expression import Error, NOTHING, Ok, Option
-from expression.collections import seq
+from expression import Error, Ok
 
 from rasm.records.faults import Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def commit[T](result: Outcome[T], rollback: ExitStack, scope: Option[ExitStack] = NOTHING) -> Outcome[T]:
+def commit[T](result: Outcome[T], rollback: ExitStack, scope: ExitStack | None = None) -> Outcome[T]:
     """Hands the undo steps of a success to an outer scope, or drops them without one. A failure leaves them to run when `rollback` closes."""
 
     def committed(value: T) -> T:
         held = rollback.pop_all()
-        seq.iter(lambda outer: outer.enter_context(held))(scope.to_list())
+        if scope is not None:
+            scope.enter_context(held)
         return value
 
     return result.map(committed)

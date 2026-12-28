@@ -14,7 +14,7 @@ import msgspec
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.writes import WriteReport, written
+from rasm.datablocks.rna.writes import write, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Name
@@ -126,7 +126,7 @@ class Freestyle(msgspec.Struct, frozen=True, kw_only=True):
                         result = WriteReport.join((style.apply(block), row.values.apply(held)))
                         return (
                             result.outcome
-                            .bind(lambda _: written(held, ("linestyle",), block))
+                            .bind(lambda _: write(held, {"linestyle": block}))
                             .map(lambda prior: prior.map(lambda _: rollback.callback(setattr, held, "linestyle", current)))
                             .map(lambda _: result)
                         )
@@ -137,12 +137,12 @@ class Freestyle(msgspec.Struct, frozen=True, kw_only=True):
                 match current:
                     case bpy.types.FreestyleLineStyle(is_editable=True, users=1) if fresh:
                         current.name = name
-                        return LINE_STYLES.adopt(namespace, current, scope=Some(rollback)).bind(filled)
+                        return LINE_STYLES.adopt(namespace, current, scope=rollback).bind(filled)
                     case bpy.types.FreestyleLineStyle(is_editable=True, users=1) if LINE_STYLES.tag(namespace, current).is_some():
                         return filled(current)
                     case _:
                         return LINE_STYLES.acquire(
-                            namespace, lambda: catch(bpy.data.linestyles.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, held)), scope=Some(rollback)
+                            namespace, lambda: catch(bpy.data.linestyles.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, held)), scope=rollback
                         ).bind(filled)
 
             def configured(held: Option[bpy.types.FreestyleLineSet], row: LineSet) -> Outcome[WriteReport]:

@@ -6,12 +6,13 @@ from functools import cache, partial, reduce
 from itertools import groupby
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option
+from expression import Error, Ok, option
 from expression.extra.result import catch
 import msgspec
 
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.interfaces.items import matched_items
 from rasm.nodes.trees.editing import remove_item
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
@@ -40,6 +41,10 @@ class SocketAddress(msgspec.Struct, frozen=True, kw_only=True):
         return option.of_optional(next((socket for socket in sockets if socket.identifier == self.identifier), None)).to_result_with(
             partial(Fault.of, Reason.ABSENT, self.node, member=self.identifier)
         )
+
+    def write(self, value: Value, scope: ExitStack, /) -> Outcome[bool]:
+        """Write the socket's default value, put back when the scope closes, and answer whether it changed."""
+        return self.socket().bind(lambda socket: write(socket, {"default_value": value}, scope=scope)).map(bool)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -159,7 +164,7 @@ def reconcile_links(
     def connect(row: tuple[SocketAddress, SocketAddress, bool | None, bpy.types.NodeLink | None], /) -> Outcome[tuple[bpy.types.NodeLink, bool]]:
         source, target, muted, held = row
         wire = combined(source.socket(), target.socket()).bind(partial(new_link, tree, verify_limits=False, handle_dynamic_sockets=handle_dynamic_sockets)) if held is None else Ok(held)
-        return wire.bind(lambda link: written(link, ("is_muted",), muted).map(lambda prior: (link, held is None or prior.is_some())) if muted is not None else Ok((link, held is None)))
+        return wire.bind(lambda link: write(link, {"is_muted": muted}).map(lambda prior: (link, held is None or bool(prior))) if muted is not None else Ok((link, held is None)))
 
     def sort(additions: tuple[tuple[bpy.types.NodeLink, bool], ...], /) -> Outcome[tuple[tuple[bpy.types.NodeLink, ...], bool]]:
         def socket_key(link: bpy.types.NodeLink) -> int:
@@ -175,7 +180,7 @@ def reconcile_links(
     return completed(remove_item(tree, link) for link in obsolete).bind(lambda _: completed(map(connect, reversed(rows)))).bind(sort)
 
 
-def set_links(tree: bpy.types.NodeTree, rows: Iterable[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None]], /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bool]:
+def set_links(tree: bpy.types.NodeTree, rows: Iterable[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None]], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
     """Gives a tree exactly these links, leaving each that is already there as it is.
 
     Args:

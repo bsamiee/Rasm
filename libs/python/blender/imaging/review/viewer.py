@@ -38,7 +38,6 @@ from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.addons.theme import Color, display_color, Metrics
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem, items_or_none
-from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
@@ -327,17 +326,17 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def compare_settings(self, call: Call) -> Outcome[OperatorResult]:
         """Report settings changed since stored render."""
 
-        def noted(edit: Edit[Value, RnaPath, RnaPath]) -> str:
+        def noted(edit: Edit[Value, str, str]) -> str:
             match edit:
                 case Inserted(key=key):
-                    return f"{rna(key)} added"
+                    return f"{key} added"
                 case Deleted(key=key):
-                    return f"{rna(key)} removed"
+                    return f"{key} removed"
                 case Moved(key=key):
-                    return f"{rna(key)} moved"
+                    return f"{key} moved"
                 case changed:
                     paths = frozenset(changed.before).union(changed.after)
-                    return f"{rna(changed.key)} changed {', '.join(sorted(map(rna, paths)))}"
+                    return f"{changed.key} changed {', '.join(sorted(paths))}"
 
         return (
             self

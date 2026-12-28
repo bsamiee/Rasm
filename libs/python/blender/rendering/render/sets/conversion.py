@@ -5,7 +5,7 @@ from functools import partial
 from typing import Annotated
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 from expression.extra.result import catch
 
 from rasm.addons.operators.operator import Call
@@ -13,7 +13,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import assigned, written
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, Fault, Outcome
 from rasm.render.execution.samples import samples
@@ -44,7 +44,7 @@ def render_set_convert(members: Members, call: Call[Converting]) -> Outcome[Oper
         with ExitStack() as rollback:
 
             def committed(names: tuple[str, ...], source: bpy.types.Scene, removed_scenes: tuple[bpy.types.Scene, ...]) -> Outcome[OperatorResult]:
-                changed = assigned(current, {("form",): form.name})
+                changed = write(current, {"form": form.name})
                 if changed.is_error():
                     return changed.map(lambda _: Finished())
                 rollback.pop_all()
@@ -80,9 +80,9 @@ def transferred_layer(members: Members, rollback: ExitStack, source: bpy.types.S
             Snapshot
             .capture(layer)
             .bind(lambda snapshot: snapshot.apply(target).outcome)
-            .bind(lambda _: samples(scene, layer).map(lambda count: written(target, ("samples",), count).map(lambda _: None)).default_value(Ok(None)))
-            .bind(lambda _: assigned(target, {("use",): layer.use and membership.rendered}))
-            .bind(lambda _: assigned(members.layers.struct(target), {("locked",): membership.locked or members.layers.struct(layer).locked}))
+            .bind(lambda _: samples(scene, layer).map(lambda count: write(target, {"samples": count}).map(lambda _: None)).default_value(Ok(None)))
+            .bind(lambda _: write(target, {"use": layer.use and membership.rendered}))
+            .bind(lambda _: write(members.layers.struct(target), {"locked": membership.locked or members.layers.struct(layer).locked}))
             .map(lambda _: target.name)
         )
 
@@ -95,11 +95,11 @@ def transferred_scene(members: Members, rollback: ExitStack, source: bpy.types.S
     def retained_copy(scene: bpy.types.Scene) -> Outcome[str]:
         return (
             accumulated(removed((scene, layer)) for layer in tuple(scene.view_layers) if layer.name != selected.name)
-            .bind(lambda _: assigned(members.scenes.struct(scene), {("locked",): members.layers.struct(selected).locked, ("rendered",): selected.use}))
+            .bind(lambda _: write(members.scenes.struct(scene), {"locked": members.layers.struct(selected).locked, "rendered": selected.use}))
             .map(lambda _: scene.name)
         )
 
-    return added(members, source, selected.name, Some(rollback)).bind(retained_copy)
+    return added(members, source, selected.name, rollback).bind(retained_copy)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

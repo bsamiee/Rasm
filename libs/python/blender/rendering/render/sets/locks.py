@@ -17,11 +17,10 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
 from rasm.addons.panels import Panel
 from rasm.compositing.effects.inputs import input_sockets
-from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, Enabled
 
@@ -37,13 +36,13 @@ class LockRequest(bpy.types.PropertyGroup):
 class Locks(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     """Keys each holder of one scene keeps from setups, a holder named by its name in the scene, the scene itself by the empty name."""
 
-    held: Mapping[str, frozenset[RnaPath]] = MappingProxyType({})
+    held: Mapping[str, frozenset[str]] = MappingProxyType({})
 
-    def of(self, holder: str = "") -> frozenset[RnaPath]:
+    def of(self, holder: str = "") -> frozenset[str]:
         """Locked paths on the scene or named holder."""
         return self.held.get(holder, frozenset())
 
-    def toggled(self, holder: str, path: RnaPath) -> Self:
+    def toggled(self, holder: str, path: str) -> Self:
         """Toggle one path, with the empty path locking the holder."""
         return msgspec.structs.replace(self, held={name: keys for name, keys in {**self.held, holder: self.of(holder) ^ {path}}.items() if keys})
 
@@ -76,19 +75,20 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Toggles a key's lock on the holder its button drew, in the holder scene's lock store."""
         store, pointer = self.stored(call.addon), call.addon.identifier(self.owner)
         return (
-            combined(held_owner(getattr(call.context, pointer, None)).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=pointer)), parsed_path(call.properties.key))
-            .bind(lambda owner, path: locked_store(store, owner[0]).bind(lambda locks: store.write(owner[0], locks.toggled(owner[1], path))))
+            held_owner(getattr(call.context, pointer, None))
+            .to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=pointer))
+            .bind(lambda owner: locked_store(store, owner[0]).bind(lambda locks: store.write(owner[0], locks.toggled(owner[1], call.properties.key))))
             .map(lambda _: Finished())
         )
 
-    def draw_toggle(self, key: RnaPath, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
+    def draw_toggle(self, key: str, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
         """Draws the button that locks or unlocks a key of the scene, view layer or compositor entry drawn over."""
         for scene, holder in held_owner(data).to_list():
             for locks in addon.log.to_option(self.read(addon, scene)).to_list():
                 layout.context_pointer_set(addon.identifier(self.owner), data)
-                Button(OperatorCall(self.operator, {"key": rna(key)}), text="", emboss=False, icon="LOCKED" if key in locks.of(holder) else "UNLOCKED").draw(layout, context, addon)
+                Button(OperatorCall(self.operator, {"key": key}), text="", emboss=False, icon="LOCKED" if key in locks.of(holder) else "UNLOCKED").draw(layout, context, addon)
 
-    def row(self, key: RnaPath) -> Content:
+    def row(self, key: str) -> Content:
         """Lock toggle of a key on the drawn holder with its command."""
         return Layout(partial(self.draw_toggle, key), prerequisites=(self.operator,))
 

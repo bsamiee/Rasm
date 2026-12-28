@@ -12,7 +12,6 @@ from rasm.addons.screens.areas import AreaRef, Edge, EditorArea, open_windows, w
 from rasm.addons.theme import Metrics
 from rasm.datablocks.operators import OperatorFunction, OperatorValue
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, RnaOwner, struct_at
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -34,7 +33,7 @@ class EditorState(msgspec.Struct, frozen=True, kw_only=True):
     values: tuple[tuple[Descriptor[bpy.types.Property], Value | bytes | BpyStruct], ...] = ()
 
     @classmethod
-    def of(cls, root: type[BpyStruct], values: Mapping[RnaPath, Value | bytes | BpyStruct], region: "rna_enums.RegionTypeItems | None" = None) -> Outcome[Self]:
+    def of(cls, root: type[BpyStruct], values: Mapping[str, Value | bytes | BpyStruct], region: "rna_enums.RegionTypeItems | None" = None) -> Outcome[Self]:
         """Resolves each setting of a space or region class."""
         return accumulated(Descriptor.resolve(root, path, bpy.types.Property).map(lambda setting: (setting, value)) for path, value in values.items()).map(
             lambda pairs: cls(region=region, values=pairs)

@@ -200,7 +200,7 @@ denoise: Final = CompositorEffect(
     main=(Denoise.fireflies, Fireflies.threshold),
     scale=EffectScale.FINE,
     synonyms=("noise reduction", "oidn", "fireflies", "grain removal", "clean", "spatial denoise"),
-    holds=Holds(scene=Snapshot.of(bpy.types.Scene, {("cycles", "use_denoising"): False})),
+    holds=Holds(scene=Snapshot.of(bpy.types.Scene, {"cycles.use_denoising": False})),
 )
 filtering: Final = TermFiltering(record=Denoise, filter=term_filter)
 sharpen: Final = CompositorEffect(

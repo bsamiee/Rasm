@@ -8,7 +8,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.previews import PreviewKey
 from rasm.blender_host.plugin import Extension
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled
 
@@ -26,7 +26,7 @@ def test_cached_look_browser_opened(benchmark: BenchmarkFixture, extension: Exte
     size = bpy.app.render_preview_size
     request = partial(tiles.icon, addon, camera_scene)
     pending = partial(tiles.jobs, addon, bpy.context)
-    settled(assigned(camera_scene, {("render", "engine"): "CYCLES", ("cycles", "preview_samples"): 4}))
+    settled(write(camera_scene, {"render.engine": "CYCLES", "cycles.preview_samples": 4}))
     camera_scene.render.threads_mode = "FIXED"
     camera_scene.render.threads = 1
 

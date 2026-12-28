@@ -19,7 +19,6 @@ from rasm.nodes.expressions.values import combine_color, combine_xyz, Component,
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
-from rasm.nodes.settings.contents import Members
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
 from rasm.rasters.color.processors import lin_to_log, luma, processor
 from rasm.rasters.color.viewing import DisplayView
@@ -62,7 +61,9 @@ def converted_color(key: Identifier, config: PyOpenColorIO.Config, source: str, 
     """Converts straight RGB between OCIO spaces using their native names and available interop IDs."""
 
     def build(inbound: tuple[str, str], outbound: tuple[str, str]) -> Expr:
-        members: Members = {member: value for side, (name, tag) in (("from", inbound), ("to", outbound)) for member, value in ((f"{side}_color_space", name), (f"{side}_interop_id", tag)) if value}
+        members: Mapping[str, Value] = {
+            member: value for side, (name, tag) in (("from", inbound), ("to", outbound)) for member, value in ((f"{side}_color_space", name), (f"{side}_interop_id", tag)) if value
+        }
         return Expr(kind=bpy.types.CompositorNodeConvertColorSpace, inputs=(("Image", entering),), members=members, socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(key)
 
     return combined(space_endpoint(config, source), space_endpoint(config, target)).map(build)

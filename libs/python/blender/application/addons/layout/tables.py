@@ -18,7 +18,6 @@ from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import parsed_path
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
@@ -45,7 +44,7 @@ class SettingsTable(msgspec.Struct, frozen=True, kw_only=True):
 
     def _leaves(self) -> Outcome[tuple[Descriptor, ...]]:
         kinds = tuple(kind for kind, _ in self.compound)
-        found = accumulated(parsed_path(path).bind(lambda steps: Descriptor.resolve(self.scope.owner_type, steps, bpy.types.Property)) for path in self.settings)
+        found = accumulated(Descriptor.resolve(self.scope.owner_type, path, bpy.types.Property) for path in self.settings)
         return found.map(lambda settings: tuple(leaf for setting in settings for leaf in setting.leaves(kinds)))
 
     def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:

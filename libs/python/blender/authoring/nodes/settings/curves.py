@@ -10,7 +10,6 @@ from expression import Some
 import msgspec
 
 from rasm.datablocks.rna.availability import find_struct
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.values import Expr, Input
@@ -91,11 +90,11 @@ class CurvePoints(EditorSettings, frozen=True, kw_only=True):
 
     @property
     @override
-    def points(self) -> Mapping[RnaPath, tuple[Mapping[str, Value], ...]]:
+    def points(self) -> Mapping[str, tuple[Mapping[str, Value], ...]]:
         """Points of every map, deselected because clipping moves a selected point."""
         handles = tuple((self.handle,) * len(points) for points in self.maps) if isinstance(self.handle, str) else self.handle
         return {
-            ("curves", index, "points"): tuple({"location": point, "handle_type": handle, "select": False} for point, handle in zip(points, modes, strict=True))
+            f"curves[{index}].points": tuple({"location": point, "handle_type": handle, "select": False} for point, handle in zip(points, modes, strict=True))
             for index, (points, modes) in enumerate(zip(self.maps, handles, strict=True))
         }
 

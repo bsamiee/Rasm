@@ -36,7 +36,6 @@ from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.panels.fields import declared_fields, field_choices, field_form, field_numeric, FieldInfo, holds_file
 from rasm.compositing.panels.viewers import Viewers
 from rasm.datablocks.rna.enums import enum_items, EnumItem
-from rasm.datablocks.rna.paths import rna
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItem
@@ -319,7 +318,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             key="scene_effects",
             collection=DataPath(bpy.types.Scene, "compositor_effects"),
             active=ACTIVE_ENTRY,
-            cells=tuple(Property(DataPath(bpy.types.SceneCompositorEffect, rna(flag.descriptor.member)), text="") for flag in Enabled),
+            cells=tuple(Property(DataPath(bpy.types.SceneCompositorEffect, flag.descriptor.member), text="") for flag in Enabled),
             side=(self.stack_actions,),
             sort_lock=True,
         )

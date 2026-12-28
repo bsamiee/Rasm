@@ -162,7 +162,7 @@ class RenderHistory:
 
         def shown(image: bpy.types.Image) -> Outcome[bpy.types.Image]:
             editor = context_member(context, bpy.types.SpaceImageEditor).bind(lambda _: EditorArea.current(context)).or_else_with(lambda _: reveal_render(context))
-            return combined(EditorState.of(bpy.types.SpaceImageEditor, {("image",): IdName.of(image)}), editor).bind(EditorState.applied).map(lambda _: image)
+            return combined(EditorState.of(bpy.types.SpaceImageEditor, {"image": IdName.of(image)}), editor).bind(EditorState.applied).map(lambda _: image)
 
         return opened.bind(shown)
 

@@ -180,7 +180,7 @@ dither: Final = CompositorEffect(
             reads=tuple((bpy.types.ImageFormatSettings, bpy.types.ImageFormatSettings.bl_rna.properties[name]) for name in ("media_type", "file_format", "color_depth", "color_mode")),
         ),
     ),
-    holds=Holds(scene=Snapshot.of(bpy.types.Scene, {("render", "dither_intensity"): 0.0})),
+    holds=Holds(scene=Snapshot.of(bpy.types.Scene, {"render.dither_intensity": 0.0})),
     registers=(TILE,),
 )
 diffuse: Final = Finish(run=write_diffused_copy, outputs=frozenset({Output.PREVIEW}), formats=frozenset({"OPEN_EXR"}), depths=frozenset({Depth.HALF, Depth.FLOAT}))

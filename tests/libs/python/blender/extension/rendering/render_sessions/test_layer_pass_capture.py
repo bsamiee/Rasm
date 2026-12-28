@@ -11,7 +11,7 @@ import PyOpenColorIO
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import emission_plane, passthrough_sockets
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.render.capture.passes import capture_passes
 from rasm.render.capture.results import RENDER_ORIGINS
@@ -26,7 +26,7 @@ def test_capture_passes_reads_disabled_layers_depth_and_restores_the_scene(regis
     addon = registered((RENDER_ORIGINS,))
     scene = camera_scene
     settings = scene.render
-    settled(written(settings, ("engine",), "BLENDER_WORKBENCH"))
+    settled(write(settings, {"engine": "BLENDER_WORKBENCH"}))
     settings.resolution_x, settings.resolution_y, settings.resolution_percentage = 12, 8, 100
     camera = scene.camera
     assert camera is not None
@@ -71,7 +71,7 @@ def test_private_capture_keeps_the_picture_in_the_active_render_slot(registered:
     addon = registered((RENDER_ORIGINS,))
     scene = camera_scene
     settings, shading = scene.render, scene.display.shading
-    settled(written(settings, ("engine",), "BLENDER_WORKBENCH"))
+    settled(write(settings, {"engine": "BLENDER_WORKBENCH"}))
     settings.resolution_x, settings.resolution_y, settings.resolution_percentage = 12, 8, 100
     settings.image_settings.file_format = "OPEN_EXR"
     shading.light, shading.color_type = "FLAT", "MATERIAL"
@@ -119,7 +119,7 @@ def test_render_returns_a_scene_its_compositor_reads_to_its_frame_and_camera(reg
     scene.compositor_effects.new(name=tree.name).node_group = tree
 
     for rendered in (scene, backdrop):
-        settled(written(rendered.render, ("engine",), "BLENDER_WORKBENCH"))
+        settled(write(rendered.render, {"engine": "BLENDER_WORKBENCH"}))
     scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = 12, 8, 100
     scene.frame_set(3)
 

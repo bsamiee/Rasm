@@ -30,7 +30,7 @@ from rasm.addons.settings.preferences import Preference
 from rasm.addons.settings.text import TextRecord
 from rasm.blend_files.session import save_blend
 from rasm.datablocks.rna.structs import BpyStruct, context_member
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.files import RecordFile
@@ -262,12 +262,12 @@ def launched(dispatcher: Dispatcher, plan: Plan, preferences: QueuePreferences, 
     def captured(capture: Path) -> Outcome[Finished]:
         with ExitStack() as rollback:
             rollback.callback(addon.log.logging_faults(arguments.released))
-            rollback.callback(addon.log.logging_faults(assigned), queued, {("plan",): queued.plan})
+            rollback.callback(addon.log.logging_faults(write), queued, {"plan": queued.plan})
             child = (
                 save_blend(capture, copy=True, compress=True)
                 .bind(lambda _: RecordFile(path=host.files.path(stem, RunFile.PLAN), decoder=PLAN_DECODER).write(plan))
                 .bind(lambda _: host.files.pruned(lambda keys: (stem, *tuple(key for key in keys if key != stem)[: preferences.kept - 1])))
-                .bind(lambda _: assigned(queued, {("plan",): stem}))
+                .bind(lambda _: write(queued, {"plan": stem}))
                 .bind(lambda _: host.launch(host.argv(RunCommand.PREPARE, arguments, file=str(capture)), detached=True))
             )
             return commit(child, rollback).map(partial(state.started, arguments)).map(reported)

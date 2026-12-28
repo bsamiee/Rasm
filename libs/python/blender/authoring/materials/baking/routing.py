@@ -12,8 +12,7 @@ import numpy
 
 from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.rna.structs import path_from_id, struct_at
-from rasm.datablocks.rna.writes import written
-from rasm.datablocks.snapshots.restoration import temporary
+from rasm.datablocks.rna.writes import write
 from rasm.materials.baking.passes import Channel, Closures, Displacement, Normals, ShaderField, Signal
 from rasm.nodes.expressions.values import combine_xyz, Input, socket_type_of
 from rasm.nodes.groups.definitions import group_input, NodeGroup
@@ -27,7 +26,7 @@ from rasm.nodes.trees.links import links_of, new_link
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.nodes.trees.sockets import socket_index
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
-from rasm.records.transactions import remove_on_exit
+from rasm.records.transactions import remove_on_exit, unwrap
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -54,7 +53,7 @@ def field_tree(scope: ExitStack, field: ShaderField, inputs: tuple[Socket, ...] 
     """Create a temporary shader tree that evaluates one field over its inputs."""
 
     def installed(group: NodeGroup, tree: bpy.types.ShaderNodeTree) -> Outcome[bpy.types.ShaderNodeTree]:
-        return reconcile_tree(group, tree, f"_bake_{tree.session_uid}", scope=Some(scope)).map(lambda _: tree)
+        return reconcile_tree(group, tree, f"_bake_{tree.session_uid}", scope=scope).map(lambda _: tree)
 
     interface = Interface(inputs=inputs, outputs=(Socket(key=RESULT, kind=socket_type_of(field.value)),))
     return NodeGroup.of("bake_field", interface, {RESULT: field.value}, bpy.types.ShaderNodeTree).bind(
@@ -94,7 +93,7 @@ def route_signal(
 
     def encoded(channel: Channel, added: bpy.types.ShaderNodeMath, /) -> Outcome[bpy.types.NodeSocket]:
         added.operation = "MULTIPLY_ADD"
-        return completed(written(added, ("inputs", index, "default_value"), value) for index, value in enumerate((channel.scale, channel.offset), 1)).bind(
+        return write(added, {f"inputs[{index}].default_value": value for index, value in enumerate((channel.scale, channel.offset), 1)}).bind(
             lambda _: copied(channel.socket).bind(lambda socket: wired(added, ((0, socket),))).map(lambda ready: ready.outputs[0])
         )
 
@@ -220,7 +219,7 @@ def show_closures(scope: ExitStack, tree: bpy.types.ShaderNodeTree, source: Clos
             return remove_on_exit(scope, held.nodes.remove, new_node(held, kind))
 
         def constant(node: bpy.types.ShaderNodeCombineXYZ, /) -> Outcome[bpy.types.NodeSocket]:
-            return completed(written(node, ("inputs", index, "default_value"), lane) for index, lane in enumerate(lanes)).map(lambda _: node.outputs[0])
+            return write(node, {f"inputs[{index}].default_value": lane for index, lane in enumerate(lanes)}).map(lambda _: node.outputs[0])
 
         def fed(node: bpy.types.ShaderNodeGroup, group: bpy.types.ShaderNodeTree, /) -> Outcome[bpy.types.NodeSocket]:
             wires = set_group_tree(node, group).bind(lambda _: completed(new_link(held, wire, node.inputs[name]) for name, (_, wire) in linked.items()))
@@ -243,7 +242,7 @@ def show_closures(scope: ExitStack, tree: bpy.types.ShaderNodeTree, source: Clos
         def owned(node: bpy.types.ShaderNodeGroup, /) -> Outcome[None]:
             match node.node_tree:
                 case bpy.types.ShaderNodeTree() as inner:
-                    return private(inner).map(lambda made: temporary(scope, node, node_tree=made))
+                    return private(inner).map(lambda made: unwrap(write(node, {"node_tree": made}, scope=scope)))
                 case _:
                     return Ok(None)
 

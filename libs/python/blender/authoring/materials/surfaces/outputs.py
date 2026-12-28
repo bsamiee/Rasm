@@ -6,7 +6,7 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 import bpy
-from expression import NOTHING, Option, Some
+from expression import Some
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.materials.surfaces.closures import ports
@@ -19,7 +19,7 @@ from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-DISPLACEMENT_METHOD: Final = Descriptor.of(bpy.types.Material, ("displacement_method",), bpy.types.EnumProperty)
+DISPLACEMENT_METHOD: Final = Descriptor.of(bpy.types.Material, "displacement_method", bpy.types.EnumProperty)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ def install_surface(
     targets: Mapping[Literal["EEVEE", "CYCLES"], Mapping[Literal["Surface", "Volume", "Displacement", "Thickness"], Input]] = MappingProxyType({}),
     method: Literal["BUMP", "DISPLACEMENT", "BOTH"] | None = None,
     aovs: Iterable[Expr] = (),
-    scope: Option[ExitStack] = NOTHING,
+    scope: ExitStack | None = None,
 ) -> Outcome[bpy.types.Material]:
     """Installs the default terminal and optional renderer-specific install_surface, volume and displacement."""
     shared: dict[str, Input] = {"Surface": shader, "Volume": volume, "Displacement": displacement, "Thickness": thickness}
@@ -55,7 +55,7 @@ def install_surface(
     with ExitStack() as rollback:
         return commit(
             combined(Graph.of(bpy.types.ShaderNodeTree, *outputs, *aovs), tree_of(held))
-            .bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=Some(rollback)))
+            .bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=rollback))
             .bind(lambda _: DISPLACEMENT_METHOD.write(held, mode))
             .map(lambda prior: prior.map(lambda value: rollback.callback(DISPLACEMENT_METHOD.write, held, value)))
             .map(lambda _: held),

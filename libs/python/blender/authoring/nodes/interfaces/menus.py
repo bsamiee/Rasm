@@ -12,13 +12,11 @@ from expression import Option, option
 import msgspec
 
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import differing
+from rasm.datablocks.rna.writes import differing, write
 from rasm.nodes.interfaces.items import DeclaredItems, Item, ItemCollection, NodeItems
 from rasm.nodes.interfaces.socket_types import StructureType
 from rasm.nodes.trees.sockets import socket_at
-from rasm.nodes.trees.writes import written_member
 from rasm.records.faults import combined, Outcome, typed
 from rasm.records.names import label
 
@@ -54,8 +52,8 @@ class MenuItem(Item, frozen=True, kw_only=True):
                 return cls(name=label(choice.__name__), description=option.of_optional(choice.__doc__).map(inspect.cleandoc).default_value(""))
 
     @override
-    def members(self, definition: bpy.types.Struct, /) -> Mapping[RnaPath, Value]:
-        return {("description",): self.description}
+    def members(self, definition: bpy.types.Struct, /) -> Mapping[str, Value]:
+        return {"description": self.description}
 
     @staticmethod
     def member[C: Choice](choices: Iterable[C], name: str, /) -> Option[C]:
@@ -107,12 +105,12 @@ class MenuItems(DeclaredItems, frozen=True, kw_only=True):
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
         entries = super().holds(live, namespace)
-        return entries if self.selected is None else combined(entries, self._choice(live, namespace)).map(lambda held, choice: held and not differing(choice[0], {("default_value",): choice[1]}))
+        return entries if self.selected is None else combined(entries, self._choice(live, namespace)).map(lambda held, choice: held and not differing(choice[0], {"default_value": choice[1]}))
 
     @override
-    def apply(self, live: bpy.types.Node, namespace: str, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
+    def apply(self, live: bpy.types.Node, namespace: str, scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
         def chosen(choice: tuple[bpy.types.NodeSocketMenu, Value], /) -> Outcome[bool]:
-            return written_member(rollback, partial(socket_at, live.inputs, "Menu"), ("default_value",), choice[1])
+            return socket_at(live.inputs, "Menu").bind(lambda menu: write(menu, {"default_value": choice[1]}, scope=rollback)).map(bool)
 
         return super().apply(live, namespace, scope, rollback).bind(lambda _: self._choice(live, namespace)).bind(chosen).map(lambda _: None)
 

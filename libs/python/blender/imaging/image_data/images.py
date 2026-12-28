@@ -17,7 +17,7 @@ import PyOpenColorIO
 
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.blocks import build_id
-from rasm.datablocks.rna.writes import assigned, written
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.color.management import working_space
 from rasm.image_data.pixels import read_pixels, straight_alpha
 from rasm.image_data.settings import has_colorspace, ImageSettings, is_tiled, path_key
@@ -73,7 +73,7 @@ def load_image[T](
                     rollback.close()
                     return consume(held)
 
-        return _created(place, stated, Ok, Some(rollback)).bind(shared)
+        return _created(place, stated, Ok, rollback).bind(shared)
 
 
 def _existing(image: bpy.types.Image, /) -> bpy.types.Image | None:
@@ -112,13 +112,13 @@ def _reading(image: bpy.types.Image, /) -> tuple[object, ...] | None:
     )
 
 
-def _created[T](path: str, settings: ImageSettings, use: Callable[[bpy.types.Image], Outcome[T]], scope: Option[ExitStack], /) -> Outcome[T]:
+def _created[T](path: str, settings: ImageSettings, use: Callable[[bpy.types.Image], Outcome[T]], scope: ExitStack | None, /) -> Outcome[T]:
     tiled = is_tiled(path)
     if tiled and settings.source is not None:
         return Error(Fault.of(Reason.OUTSIDE, path, settings.source, member="tiles"))
 
     def configured(image: bpy.types.Image) -> Outcome[T]:
-        source = assigned(image, {("filepath_raw",): path, ("source",): "TILED"}) if tiled else Ok(None)
+        source = write(image, {"filepath_raw": path, "source": "TILED"}) if tiled else Ok(None)
         return source.bind(lambda _: settings.apply(image)).bind(lambda _: use(image))
 
     if not tiled:
@@ -133,7 +133,7 @@ def _opened(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]
 
 
 def _tiled(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:
-    return _opened(data, bpy.path.abspath(path)).bind(lambda image: written(image, ("source",), "TILED").map(lambda _: image))
+    return _opened(data, bpy.path.abspath(path)).bind(lambda image: write(image, {"source": "TILED"}).map(lambda _: image))
 
 
 def udim_path(first: Path, *others: Path) -> Outcome[str]:

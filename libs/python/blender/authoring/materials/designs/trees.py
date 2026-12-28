@@ -13,7 +13,6 @@ from expression.collections import seq
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.nodes.groups.graphs import End, Graph, Link, Node
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
@@ -24,6 +23,7 @@ from rasm.image_data.images import read_image, source_file
 from rasm.image_data.pixels import write_pixels
 from rasm.materials.designs.controls import list_size, outline
 from rasm.materials.designs.nodes import ControlSocket, DesignClasses, FlowSocket, MeasuredTree, OutputNode, StageNode, StageSettings
+from rasm.nodes.groups.graphs import End, Graph, Link, Node
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.nodes.trees.traversal import feeds, SocketOccurrence, upstream
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -224,7 +224,7 @@ class DesignTree(MeasuredTree):
             seq.iter(lambda node: node.pop(namespace, None))(idle)
             gone = {f"gone_{index}": node for index, node in enumerate(used) if node not in nodes.values()}
             shown = {} if held.output is None else {output: held.output}
-            return reconcile_tree(desired, self, namespace, adopt={**{keys[place]: node for place, node in nodes.items()}, **gone, **shown}, scope=Some(scope))
+            return reconcile_tree(desired, self, namespace, adopt={**{keys[place]: node for place, node in nodes.items()}, **gone, **shown}, scope=scope)
 
         with ExitStack() as scope:
             settings = accumulated(_settings(design, step, scope) for step in steps)
@@ -393,7 +393,7 @@ def _image(design: Design, step: Step, slot: str, path: str, scope: ExitStack, /
         rows, columns = plane.shape[:2]
         made = bpy_call(slot, bpy.data.images.new, step.name or label(slot), columns, rows, alpha=plane.ndim > 2 and plane.shape[-1] > 3, float_buffer=True)
         opaque = numpy.ascontiguousarray(plane.reshape(rows, columns, -1), numpy.float32)
-        return build_id(made, lambda image: write_pixels(image, opaque).bind(lambda _: bpy_call(image, image.pack)).map(lambda _: image), Some(scope))
+        return build_id(made, lambda image: write_pixels(image, opaque).bind(lambda _: bpy_call(image, image.pack)).map(lambda _: image), scope)
     return bpy_call(file, bpy.data.images.load, str(file), check_existing=True) if path and file.is_file() else Ok(path)
 
 

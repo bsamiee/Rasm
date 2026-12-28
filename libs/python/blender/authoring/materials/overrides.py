@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import ClassVar, Literal, Self
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Some
 from expression.extra.result import catch
 import msgspec
 
@@ -87,7 +87,7 @@ class Utility(Case, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def shaded(held: bpy.types.Material, setup: ShadingSetup, addon: Addon, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Material]:
+def shaded(held: bpy.types.Material, setup: ShadingSetup, addon: Addon, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Material]:
     """Installs a setup's surface, displacement, and shader passes."""
 
     def emission(color: Input, strength: float) -> Expr:
@@ -108,7 +108,7 @@ def shaded(held: bpy.types.Material, setup: ShadingSetup, addon: Addon, *, scope
     return install_surface(held, shader, addon.manifest.id, displacement=displacement, aovs=aovs, scope=scope)
 
 
-def material(setup: ShadingSetup, addon: Addon, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Material]:
+def material(setup: ShadingSetup, addon: Addon, scope: ExitStack | None = None) -> Outcome[bpy.types.Material]:
     """Reuses a persistent material or prepares an isolated material for the supplied scope."""
     store = stored(addon)
     owner = setup.ownership
@@ -116,19 +116,19 @@ def material(setup: ShadingSetup, addon: Addon, scope: Option[ExitStack] = NOTHI
     with ExitStack() as rollback:
 
         def reused(held: bpy.types.Material) -> Outcome[bpy.types.Material]:
-            if scope.is_none():
+            if scope is None:
                 return Ok(held)
-            return copy_id(held).bind(lambda work: owner.adopt(addon.manifest.id, work, slot=Some(work.session_uid), scope=Some(rollback)))
+            return copy_id(held).bind(lambda work: owner.adopt(addon.manifest.id, work, slot=Some(work.session_uid), scope=rollback))
 
         def created() -> Outcome[bpy.types.Material]:
             return (
                 catch(bpy.data.materials.new, exception=RuntimeError)(label(owner.key))
                 .map_error(partial(Fault.of, BlenderReason.REFUSED, owner.key))
-                .bind(lambda fresh: owner.adopt(addon.manifest.id, fresh, filled=emptied, scope=Some(rollback), slot=Some(fresh.session_uid) if scope.is_some() else NOTHING))
+                .bind(lambda fresh: owner.adopt(addon.manifest.id, fresh, filled=emptied, scope=rollback, slot=Some(fresh.session_uid) if scope is not None else NOTHING))
             )
 
         def configured(held: bpy.types.Material) -> Outcome[bpy.types.Material]:
-            return shaded(held, setup, addon, scope=Some(rollback)).bind(lambda _: tree_of(held)).bind(lambda tree: store.write(tree, setup)).map(lambda _: held)
+            return shaded(held, setup, addon, scope=rollback).bind(lambda _: tree_of(held)).bind(lambda tree: store.write(tree, setup)).map(lambda _: held)
 
         return commit(owner.reuse(addon.manifest.id).map(reused).default_with(created).bind(configured), rollback, scope)
 
@@ -140,7 +140,7 @@ def stored(addon: Addon) -> RecordProperty[ShadingSetup]:
 
 def add_rest_positions(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tuple[WriteReport, ...]]:
     """Gives every object of a scene the positions its mesh has before it deforms, which the reference pass reads and which are 0 without it."""
-    return combined(ObjectState(values=Some(Snapshot.of(bpy.types.Object, {("add_rest_position_attribute",): True}))).prepared(), targets(Scenes(names=(scene.name,)), context)).bind(
+    return combined(ObjectState(values=Some(Snapshot.of(bpy.types.Object, {"add_rest_position_attribute": True}))).prepared(), targets(Scenes(names=(scene.name,)), context)).bind(
         lambda reconcile, pairs: accumulated(starmap(reconcile, pairs))
     )
 

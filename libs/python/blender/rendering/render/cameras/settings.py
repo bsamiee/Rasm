@@ -9,7 +9,7 @@ from expression import Ok
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.recovery import Recovery
+from rasm.datablocks.snapshots.recovery import RevertibleEdit
 from rasm.records.faults import completed, Fault, Outcome
 from rasm.records.transactions import unwrap
 from rasm.render.cameras.views import render_cameras
@@ -19,7 +19,7 @@ from rasm.render.cameras.views import render_cameras
 
 def camera_type(*accepted: str) -> Equals:
     """Returns condition on scene camera type."""
-    return Equals(descriptor=Descriptor(root=bpy.types.Scene, owner=("camera", "data"), prop=bpy.types.Camera.bl_rna.properties["type"]), accepted=accepted)
+    return Equals(descriptor=Descriptor(root=bpy.types.Scene, owner="camera.data", prop=bpy.types.Camera.bl_rna.properties["type"]), accepted=accepted)
 
 
 def required(values: Snapshot, scene: bpy.types.Scene, namespace: str, *, scope: ExitStack | None = None, report: Callable[[Outcome[None]], None] = unwrap) -> Outcome[None]:
@@ -39,11 +39,11 @@ def released(namespace: str, *, scope: ExitStack | None = None, report: Callable
 
 
 def _recovered(cameras: Iterable[bpy.types.Camera], namespace: str, scope: ExitStack | None, report: Callable[[Outcome[None]], None], values: Snapshot | None = None) -> Outcome[None]:
-    recovery = Recovery.before_after(namespace, "camera_prior")
+    recovery = RevertibleEdit.of(namespace, "camera_prior")
     refused: list[Fault] = []
 
     def written(camera: bpy.types.Camera, held: ExitStack, reported: Callable[[Outcome[None]], None]) -> Outcome[None]:
-        done = recovery.reverted(camera, scope=held, report=reported) if values is None else recovery.recorded(camera, ((camera, values),), lambda ends: ends, scope=held, report=reported)
+        done = recovery.revert(camera, scope=held, report=reported) if values is None else recovery.apply(camera, ((camera, values),), scope=held, report=reported)
         return done.map(lambda _: None)
 
     with ExitStack() as rollback:

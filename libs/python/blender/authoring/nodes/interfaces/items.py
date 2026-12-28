@@ -10,16 +10,15 @@ from types import MappingProxyType
 from typing import Final, get_args, override, Protocol, Self, TYPE_CHECKING, TypeIs
 
 import bpy
-from expression import Error, Option, try_downcast
+from expression import Error, try_downcast
 from expression.collections import seq
 import msgspec
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import property_identifier
-from rasm.datablocks.rna.paths import RnaPath
-from rasm.datablocks.rna.structs import definition_at, rna_definition
+from rasm.datablocks.rna.structs import definition_at
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned, differing
+from rasm.datablocks.rna.writes import differing, write
 from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES, StructureType
 from rasm.nodes.settings.contents import ItemSettings, SocketMap
 from rasm.nodes.trees.writes import recalled, remembered, writable_members
@@ -59,7 +58,7 @@ class Item(msgspec.Struct, frozen=True):
         return ()
 
     @abstractmethod
-    def members(self, definition: bpy.types.Struct, /) -> Mapping[RnaPath, Value]:
+    def members(self, definition: bpy.types.Struct, /) -> Mapping[str, Value]:
         """Values of the native item its definition describes, its name aside."""
 
 
@@ -95,7 +94,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
     def of(cls, node: bpy.types.Node, member: str, namespace: str, identifiers: Callable[[], tuple[str, ...]], /) -> Outcome[Self]:
         """Finds a node's collection by member name, `identifiers` reading the socket of each item in order."""
         return (
-            definition_at(rna_definition(node), (member, 0))
+            definition_at(node, f"{member}[0]")
             .map(lambda definition: cls(node=node, slot=property_identifier(namespace, f"bound_{member}"), items=getattr(node, member), definition=definition, identifiers=identifiers))
             .to_result_with(lambda: Fault.of(Reason.ABSENT, node, member=member))
         )
@@ -162,7 +161,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
     def _remove(self, dropped: Iterable[str], /) -> None:
         seq.iter(lambda held: self.items.remove(self.live[held]))(dropped)
 
-    def _arrange(self, rows: tuple[tuple[str, str, Mapping[RnaPath, Value]], ...], /) -> Outcome[None]:
+    def _arrange(self, rows: tuple[tuple[str, str, Mapping[str, Value]], ...], /) -> Outcome[None]:
         """Leads the collection with items in order, each under its name and members, a name one of them gives up freed first."""
         ordered_items(self.identifiers(), (held for held, _, _ in rows), self.items.move)
         live = self.live
@@ -172,7 +171,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
             native.name = f"_{''.join(requested)}"
         for native, name in ((native, name) for native, name, _ in natives if native.name != name):
             native.name = name
-        return accumulated(assigned(native, differing(native, members)) for native, _, members in natives).map(lambda _: None)
+        return accumulated(write(native, members) for native, _, members in natives).map(lambda _: None)
 
 
 # --- [DECLARED_ITEMS]
@@ -241,7 +240,7 @@ class SocketItem(Item, frozen=True):
     structure_type: StructureType = "AUTO"
     domain: "rna_enums.AttributeDomainItems | None" = None
     key: Identifier | None = None
-    settings: tuple[tuple[RnaPath, Value], ...] = ()
+    settings: tuple[tuple[str, Value], ...] = ()
 
     @property
     @override
@@ -259,7 +258,7 @@ class SocketItem(Item, frozen=True):
         return (self.socket_type,)
 
     @override
-    def members(self, definition: bpy.types.Struct, /) -> Mapping[RnaPath, Value]:
+    def members(self, definition: bpy.types.Struct, /) -> Mapping[str, Value]:
         properties, native = definition.properties, self.socket_type
         kinds = try_downcast(bpy.types.EnumProperty, properties.get("data_type"))
         attribute = kinds is not None and native not in kinds.enum_items_static
@@ -268,7 +267,7 @@ class SocketItem(Item, frozen=True):
             "structure_type": self.structure_type if "structure_type" in properties else None,
             "attribute_domain" if "attribute_domain" in properties else "domain": self.domain,
         }
-        return {(name,): value for name, value in stated.items() if value is not None} | dict(self.settings)
+        return {name: value for name, value in stated.items() if value is not None} | dict(self.settings)
 
 
 class DeclaredItems(ItemSettings, frozen=True, kw_only=True):
@@ -288,7 +287,7 @@ class DeclaredItems(ItemSettings, frozen=True, kw_only=True):
         return self.collections(live, namespace).map(lambda rows: all(native.holds(items) for native, items in rows))
 
     @override
-    def apply(self, live: bpy.types.Node, namespace: str, _scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
+    def apply(self, live: bpy.types.Node, namespace: str, _scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
         return self.collections(live, namespace).bind(lambda rows: accumulated(native.write(items, rollback) for native, items in rows)).map(lambda _: None)
 
     @override

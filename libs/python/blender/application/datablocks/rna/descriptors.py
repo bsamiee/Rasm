@@ -20,9 +20,9 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.availability import disabled, effective
 from rasm.datablocks.rna.limits import float_bounds, storable_floats, storable_text
-from rasm.datablocks.rna.paths import rna, RnaPath
-from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member, defined, definition_at, is_collection, resolve_path, rna_definition, RnaOwner, struct_at, target_type
-from rasm.datablocks.rna.values import assign, DTYPES, is_stored, scalar_value, Value
+from rasm.datablocks.rna.paths import indexed, joined, prefixes, split
+from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member, defined, definition_at, is_collection, property_at, rna_definition, RnaOwner, struct_at, target_type
+from rasm.datablocks.rna.values import DTYPES, is_stored, scalar_value, Value
 from rasm.records.faults import converted_value, Fault, Outcome, Reason, typed
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -34,11 +34,11 @@ _UNSAVED = frozenset((*bpy.types.ID.bl_rna.properties.values(), bpy.types.ColorM
 
 
 class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, frozen=True, kw_only=True):
-    """RNA address and property metadata independent of a live owner."""
+    """Property of a root type at a data path, with the RNA definition a live owner is not needed for."""
 
     root: type[RnaOwner]
     prop: P
-    owner: RnaPath = ()
+    owner: str = ""
     coordinates: tuple[int, ...] = ()
 
     def element(self, coordinates: tuple[int, ...], /) -> "Descriptor[P]":
@@ -48,14 +48,20 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
     # --- [RESOLUTION]
 
     @property
-    def path(self) -> RnaPath:
-        """RNA path from root to property with element coordinates."""
-        return (*self.member, *self.coordinates)
+    def path(self) -> str:
+        """Data path from root to property with element coordinates."""
+        return indexed(self.member, self.coordinates)
 
     @property
-    def member(self) -> RnaPath:
-        """RNA path from root to property, element coordinates left out, the data path an F-curve or driver names."""
-        return (*self.owner, self.prop.identifier)
+    def member(self) -> str:
+        """Data path from root to property, element coordinates left out, the path an F-curve or driver names."""
+        return joined(self.owner, self.prop.identifier)
+
+    @property
+    def whole(self) -> "Descriptor":
+        """The outermost curve or collection holding the property, else the property without an array index."""
+        held = (found for prefix in prefixes(self.owner) for found in Descriptor.resolve(self.root, prefix, bpy.types.Property).to_option().to_list() if found.compound)
+        return next(held, self.element(()))
 
     @property
     def array_index(self) -> Option[int]:
@@ -63,24 +69,18 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
         return Some(self.coordinates).filter(bool).map(lambda at: int(numpy.ravel_multi_index(at, self.dimensions(self.prop))))
 
     @staticmethod
-    def split(path: RnaPath, /) -> Option[tuple[RnaPath, str, tuple[int, ...]]]:
-        """Splits a member path at its last identifier into owner path, identifier, and trailing coordinates."""
-        index = next((index for index in reversed(range(len(path))) if not isinstance(path[index], int)), -1)
-        return Some((path[:index], identifier, tuple(step for step in path[index + 1 :] if isinstance(step, int)))) if index >= 0 and isinstance(identifier := path[index], str) else NOTHING
-
-    @staticmethod
-    def resolve[K: bpy.types.Property](root: type[BpyStruct] | RnaOwner, path: RnaPath, kind: type[K]) -> Outcome["Descriptor[K]"]:
+    def resolve[K: bpy.types.Property](root: type[BpyStruct] | RnaOwner, path: str, kind: type[K]) -> Outcome["Descriptor[K]"]:
         """Resolve a property by path and require the requested RNA type."""
         if not is_definition(root):
             return Descriptor.located(root, path, kind).map(snd)
-        match next(((definition, parts) for parts in Descriptor.split(path).to_list() for definition in definition_at(rna_definition(root), parts[0]).to_list()), None):
+        match next(((definition, parts) for parts in split(path).to_list() for definition in definition_at(root, parts[0]).to_list()), None):
             case definition, parts:
                 return Descriptor._member(root, definition, parts, kind)
             case _:
-                return Error(Fault.of(Reason.ABSENT, root, member=rna(path)))
+                return Error(Fault.of(Reason.ABSENT, root, member=path))
 
     @staticmethod
-    def of[K: bpy.types.Property](root: type[BpyStruct], path: RnaPath, kind: type[K]) -> "Descriptor[K]":
+    def of[K: bpy.types.Property](root: type[BpyStruct], path: str, kind: type[K]) -> "Descriptor[K]":
         """Resolves a definition every host build declares, raising `LookupError` holding the fault text when missing."""
         match Descriptor.resolve(root, path, kind):
             case Ok(found):
@@ -90,28 +90,28 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
 
     @staticmethod
     @overload
-    def located(root: RnaOwner, path: RnaPath) -> "Outcome[tuple[RnaOwner, Descriptor]]": ...
+    def located(root: RnaOwner, path: str) -> "Outcome[tuple[RnaOwner, Descriptor]]": ...
     @staticmethod
     @overload
-    def located[K: bpy.types.Property](root: RnaOwner, path: RnaPath, kind: type[K]) -> "Outcome[tuple[RnaOwner, Descriptor[K]]]": ...
+    def located[K: bpy.types.Property](root: RnaOwner, path: str, kind: type[K]) -> "Outcome[tuple[RnaOwner, Descriptor[K]]]": ...
     @staticmethod
-    def located(root: RnaOwner, path: RnaPath, kind: type[bpy.types.Property] = bpy.types.Property) -> "Outcome[tuple[RnaOwner, Descriptor]]":
+    def located(root: RnaOwner, path: str, kind: type[bpy.types.Property] = bpy.types.Property) -> "Outcome[tuple[RnaOwner, Descriptor]]":
         """Locate the live holder and property along a path, including properties declared on a collection."""
-        found = ((holder, definition, parts) for parts in Descriptor.split(path).to_list() for holder in struct_at(root, parts[0]).to_list() for definition in defined(holder).to_list())
+        found = ((holder, definition, parts) for parts in split(path).to_list() for holder in struct_at(root, parts[0]).to_list() for definition in defined(holder).to_list())
         match next(found, None):
             case holder, definition, parts:
                 return Descriptor._member(type(root), definition, parts, kind).map(lambda descriptor: (holder, descriptor))
             case _:
-                return Error(Fault.of(Reason.ABSENT, root, member=rna(path)))
+                return Error(Fault.of(Reason.ABSENT, root, member=path))
 
     @staticmethod
-    def _member[K: bpy.types.Property](root: type[RnaOwner], definition: bpy.types.Struct, parts: tuple[RnaPath, str, tuple[int, ...]], kind: type[K], /) -> "Outcome[Descriptor[K]]":
+    def _member[K: bpy.types.Property](root: type[RnaOwner], definition: bpy.types.Struct, parts: tuple[str, str, tuple[int, ...]], kind: type[K], /) -> "Outcome[Descriptor[K]]":
         owner, name, coordinates = parts
 
         def within(prop: bpy.types.Property) -> bool:
             return not coordinates or (len(coordinates) == len(dimensions := Descriptor.dimensions(prop)) and all(0 <= coordinate < size for coordinate, size in zip(coordinates, dimensions)))
 
-        path = rna((*owner, name, *coordinates))
+        path = joined(owner, indexed(name, coordinates))
         return (
             option
             .of_optional(try_downcast(bpy.types.Property, definition.properties.get(name)))
@@ -223,7 +223,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
 
     def array(self, owner: BpyStruct) -> "bpy.types.bpy_prop_array[bool | int | float]":
         """Returns the owner's uncoerced array of a numeric array member, raising `TypeError` for any other member."""
-        held = resolve_path(owner, (self.prop.identifier,))
+        held: object = property_at(owner, self.prop.identifier)
         if not _is_array(held):
             raise TypeError(held)
         return held
@@ -253,13 +253,13 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
             case bpy.types.EnumProperty(is_enum_flag=True):
                 return tuple(sorted(msgspec.convert(getattr(owner, name), frozenset[str])))
             case bpy.types.PointerProperty():
-                match struct_at(owner, (name,)).to_optional():
+                match struct_at(owner, name).to_optional():
                     case bpy.types.bpy_prop_collection() as other:
                         raise TypeError(other)
                     case held:
                         return held
             case bpy.types.BoolProperty(is_array=True) | bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True) if struct is not None and self.coordinates:
-                return scalar_value(resolve_path(struct, (name, *self.coordinates), coerce=True))
+                return scalar_value(struct.path_resolve(indexed(name, self.coordinates)))
             case bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True) as prop if struct is not None:
                 array = self.array(struct)
                 buffer: numpy.ndarray[tuple[int], numpy.dtype[numpy.bool | numpy.int32 | numpy.float32]] = numpy.empty(math.prod(self._shape(struct, array)), DTYPES[type(prop)])
@@ -272,6 +272,14 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
                 return msgspec.convert(msgspec.to_builtins(getattr(owner, name)), str)
             case _:
                 return scalar_value(getattr(owner, name))
+
+    def restorable(self, owner: RnaOwner) -> Option[Value | BpyStruct]:
+        """Returns the live value where writing it back would hold, Nothing for an enum on no item."""
+        match self.prop, self.live(owner):
+            case bpy.types.EnumProperty(is_enum_flag=False), "":
+                return NOTHING
+            case _, value:
+                return Some(value)
 
     def equal(self, held: Value | BpyStruct, desired: object) -> bool:
         """Compares floats by float32 bits, other values exactly."""
@@ -297,7 +305,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
             return Ok(NOTHING)
 
         name = self.prop.identifier
-        refused = partial(Fault.of, BlenderReason.REFUSED, f"{type(owner).__name__}.{rna(self.path)}")
+        refused = partial(Fault.of, BlenderReason.REFUSED, f"{type(owner).__name__}.{self.path}")
 
         def prepared() -> Outcome[object]:
             match self.prop, value:
@@ -330,9 +338,10 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
                         current[self.coordinates] = values
                         values = current
                     native = values.tolist()
+                setattr(owner, name, native)
             except (AttributeError, TypeError, ValueError, ReferenceError) as error:
                 return Error(refused(error))
-            return assign(owner, name, native).map_error(refused)
+            return Ok(None)
 
         return prepared().bind(placed).map(lambda _: Some(prior))
 

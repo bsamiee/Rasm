@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from functools import partial
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option
 from expression.extra.result import catch
 
 from rasm.datablocks.errors import BlenderReason
@@ -38,7 +38,7 @@ def owned_object[D: bpy.types.ID](
     *,
     of: Option[bpy.types.ID] = NOTHING,
     slot: Option[int] = NOTHING,
-    scope: Option[ExitStack] = NOTHING,
+    scope: ExitStack | None = None,
     seeded: Callable[[D], Outcome[D]] = Ok,
 ) -> Outcome[tuple[bpy.types.Object, D]]:
     """Reuses or builds the object a namespace owns under the first row, a built one holding new data owned under the second."""
@@ -50,14 +50,12 @@ def owned_object[D: bpy.types.ID](
             return (
                 catch(created, exception=RuntimeError)()
                 .map_error(partial(Fault.of, BlenderReason.REFUSED, name))
-                .bind(lambda block: owner.adopt(namespace, block, source=of, filled=seeded, scope=Some(rollback)))
+                .bind(lambda block: owner.adopt(namespace, block, source=of, filled=seeded, scope=rollback))
                 .bind(lambda block: spawned(name, block, collection))
             )
 
         return commit(
-            held.acquire(namespace, built, source=of, slot=slot, scope=Some(rollback)).bind(lambda item: typed(owner.kind, f"{item!r}.data", item.data).map(lambda block: (item, block))),
-            rollback,
-            scope,
+            held.acquire(namespace, built, source=of, slot=slot, scope=rollback).bind(lambda item: typed(owner.kind, f"{item!r}.data", item.data).map(lambda block: (item, block))), rollback, scope
         )
 
 

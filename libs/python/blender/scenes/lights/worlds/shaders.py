@@ -11,7 +11,6 @@ import numpy
 
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.lighting_design.solar import SunPosition
 from rasm.lights.worlds.atmosphere import SKY, Sky, SKY_DEFAULT, SKY_FIELDS
@@ -41,10 +40,10 @@ def world_graph(environment: Environment) -> Outcome[Graph]:
     """Builds world graph from switched-on ray slots, each source node under its slot key."""
     window = Expr(kind=bpy.types.ShaderNodeTexCoord, socket="Window", socket_type=bpy.types.NodeSocketVector)
 
-    def image(kind: type[bpy.types.Node], key: Identifier, backdrop: Backdrop, inputs: tuple[tuple[str, Input], ...], members: Mapping[str | RnaPath, Value]) -> Expr:
+    def image(kind: type[bpy.types.Node], key: Identifier, backdrop: Backdrop, inputs: tuple[tuple[str, Input], ...], members: Mapping[str, Value]) -> Expr:
         held = option.of_optional(backdrop.image).map(IdName.of)
         path = option.of_optional(backdrop.path or None).filter(lambda _: held.is_none())
-        image_member: dict[str | RnaPath, Value] = {"image": held.to_optional()} if path.is_none() else {}
+        image_member: dict[str, Value] = {"image": held.to_optional()} if path.is_none() else {}
         return Expr(
             kind=kind,
             inputs=inputs,
@@ -60,7 +59,7 @@ def world_graph(environment: Environment) -> Outcome[Graph]:
             case BackdropSource.COLOR:
                 return (*backdrop.color[:], 1.0)
             case BackdropSource.HDRI:
-                rotated: dict[str | RnaPath, Value] = dict[str | RnaPath, Value]() if backdrop.use_sun else {("texture_mapping", "rotation"): (0.0, 0.0, backdrop.rotation)}
+                rotated: dict[str, Value] = dict[str, Value]() if backdrop.use_sun else {"texture_mapping.rotation": (0.0, 0.0, backdrop.rotation)}
                 return image(bpy.types.ShaderNodeTexEnvironment, key, backdrop, (), {"projection": backdrop.projection, **rotated})
             case BackdropSource.GRADIENT:
                 return mix(window["Y"], (*backdrop.bottom[:], 1.0), (*backdrop.top[:], 1.0)).keyed(key)
@@ -75,7 +74,7 @@ def world_graph(environment: Environment) -> Outcome[Graph]:
                     if "sun_direction" in fields and not sky.is_property_set("sun_direction")
                     else {}
                 )
-                members: dict[str | RnaPath, Value] = {"sky_type": model, ("texture_mapping", "rotation"): (0.0, 0.0, 0.0), **scattering, **legacy}
+                members: dict[str, Value] = {"sky_type": model, "texture_mapping.rotation": (0.0, 0.0, 0.0), **scattering, **legacy}
                 return Expr(kind=bpy.types.ShaderNodeTexSky, members=members, socket="Color", socket_type=bpy.types.NodeSocketColor, key=Some(key))
 
     def background(source: Input, backdrop: Backdrop) -> Expr:

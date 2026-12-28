@@ -121,7 +121,7 @@ def targets(addon: Addon, editor: Editor, tree: bpy.types.NodeTree, settings: Ta
     scope = PreviewScope[settings.scope]
     following = successors(tree, accepts=lambda link: link.is_valid and not link.is_muted)
     zones = frozenset(
-        node for start in tree.nodes for end in struct_at(start, ("paired_output",), bpy.types.Node).to_list() for node in reachable((start,), lambda held: () if held == end else following[held])
+        node for start in tree.nodes for end in struct_at(start, "paired_output", bpy.types.Node).to_list() for node in reachable((start,), lambda held: () if held == end else following[held])
     )
 
     def chosen(node: bpy.types.Node, setting: NodeSetting) -> tuple[bpy.types.NodeSocket, ...]:

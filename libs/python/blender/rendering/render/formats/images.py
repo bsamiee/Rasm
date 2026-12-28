@@ -7,23 +7,22 @@ from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, Ok, Option, option
 import msgspec
 
 from rasm.addons.layout.presets import PresetList
 from rasm.addons.operators.results import Finished
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned, values_of
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color.management import EmulationMode
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.transactions import commit, unwrap
+from rasm.records.transactions import commit
 from rasm.render_jobs.outputs import Output
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -32,7 +31,7 @@ _LINEAR_SPACE: Final = bpy.types.ImageFormatSettings.bl_rna.properties["linear_c
 EXR: Final = frozenset({"OPEN_EXR", "OPEN_EXR_MULTILAYER"})
 EXTENSIONS: Final = MappingProxyType({
     item.identifier: suffix
-    for item in Descriptor.of(bpy.types.ImageFormatSettings, ("file_format",), bpy.types.EnumProperty).prop.enum_items
+    for item in Descriptor.of(bpy.types.ImageFormatSettings, "file_format", bpy.types.EnumProperty).prop.enum_items
     for _, _, suffix in (item.name.removesuffix(")").partition("("),)
     if suffix
 })
@@ -43,9 +42,9 @@ EXTENSIONS: Final = MappingProxyType({
 class Settings(msgspec.Struct, frozen=True, kw_only=True):
     """Native format members and the settings structs they contain."""
 
-    def members(self, owner: RnaPath = ()) -> Mapping[RnaPath, Value]:
-        """Flattens supplied native values to member paths under the owner."""
-        return dict(chain.from_iterable(_format_values((*owner, name), value) for name, value in msgspec.structs.asdict(self).items()))
+    def members(self, owner: str = "") -> Mapping[str, Value]:
+        """Flattens supplied native values to data paths under the owner."""
+        return dict(chain.from_iterable(_format_values(f"{owner}.{name}" if owner else name, value) for name, value in msgspec.structs.asdict(self).items()))
 
 
 class DisplaySettings(Settings, frozen=True, kw_only=True):
@@ -146,36 +145,13 @@ class OutputFormat(Settings, frozen=True, kw_only=True):
     def applied(self, settings: bpy.types.ImageFormatSettings) -> Outcome[None]:
         """Writes the set members onto image format settings."""
         with ExitStack() as rollback:
-            return commit(self._staged(settings, rollback), rollback)
-
-    def _staged(self, settings: bpy.types.ImageFormatSettings, rollback: ExitStack) -> Outcome[None]:
-        scene = settings.id_data
-        members = self.members()
-        selectors = ("media_type", "file_format")
-
-        def stage(image: Snapshot) -> Outcome[None]:
-            if isinstance(scene, bpy.types.Scene) and settings == scene.render.image_settings and any((name,) in members for name in selectors):
-                ffmpeg = scene.render.ffmpeg
-                prior = values_of(settings, selectors)
-
-                def stage_video(video: Snapshot) -> Outcome[None]:
-                    rollback.callback(lambda: unwrap(image.apply(settings).outcome))
-                    rollback.callback(lambda: unwrap(video.apply(ffmpeg).outcome))
-                    rollback.callback(lambda: unwrap(assigned(settings, prior)))
-                    return assigned(settings, members)
-
-                return Snapshot.capture(ffmpeg, inactive=True).bind(stage_video)
-
-            rollback.callback(lambda: unwrap(image.apply(settings).outcome))
-            return assigned(settings, members)
-
-        return _image_snapshot(settings).bind(stage)
+            return commit(write(settings, self.members(), scope=rollback).map(lambda _: None), rollback)
 
     @contextmanager
     def held(self, settings: bpy.types.ImageFormatSettings) -> Generator[Outcome[None]]:
-        """Writes the format for the scope, the whole prior struct, pointer members included, restored on exit on every path."""
+        """Writes the format for the scope, everything it changed or reset returning on exit on every path."""
         with ExitStack() as rollback:
-            outcome = self._staged(settings, rollback)
+            outcome = write(settings, self.members(), scope=rollback).map(lambda _: None)
             if outcome.is_error():
                 rollback.close()
             yield outcome
@@ -188,12 +164,7 @@ def _colorspace_initialized(settings: bpy.types.ImageFormatSettings) -> bool:
     return settings.has_linear_colorspace or settings.color_management == "OVERRIDE" or not isinstance(settings.id_data, bpy.types.Scene) or settings.linear_colorspace_settings.interop_id != "NONE"
 
 
-def _image_snapshot(settings: bpy.types.ImageFormatSettings) -> Outcome[Snapshot]:
-    selection = NOTHING if _colorspace_initialized(settings) else Some(Descriptor.saved(settings, lambda prop: prop != _LINEAR_SPACE, inactive=True))
-    return Snapshot.capture(settings, selection, inactive=True)
-
-
-def _format_values(path: RnaPath, value: object) -> Iterator[tuple[RnaPath, Value]]:
+def _format_values(path: str, value: object) -> Iterator[tuple[str, Value]]:
     match value:
         case Settings():
             yield from value.members(path).items()

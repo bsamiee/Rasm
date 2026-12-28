@@ -11,7 +11,7 @@ from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.enums import enum_flag
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.links import endpoints
 from rasm.records.faults import Reason
 from rasm.render.files.routing import RoutingRow
@@ -113,7 +113,7 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     settled(required(scene, bpy.context, (denoising,)))
     assert layer.eevee.denoising_store_passes
 
-    settled(written(scene.render, ("engine",), "CYCLES"))
+    settled(write(scene.render, {"engine": "CYCLES"}))
     outputs = routing.pathed.attached.struct(scene)
     outputs.template = "{layer}/{pass}/{frame:4}"
     day = datetime.date(2026, 5, 1)

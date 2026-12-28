@@ -56,8 +56,8 @@ def preview_stack(
         return (
             stacking
             .written(tree, record)
-            .bind(lambda _: stacking.graph(target, record, tree, files=False, scope=Some(rollback)))
-            .bind(lambda desired: reconcile_tree(desired, tree, stacking.addon.manifest.id, scope=Some(rollback)))
+            .bind(lambda _: stacking.graph(target, record, tree, files=False, scope=rollback))
+            .bind(lambda desired: reconcile_tree(desired, tree, stacking.addon.manifest.id, scope=rollback))
             .bind(lambda _: add_effect(target, tree, index=int(lead), scope=rollback))
             .bind(
                 lambda entry: (
@@ -77,10 +77,10 @@ def preview_stack(
         return commit(
             msgspec.structs
             .replace(OWNERSHIP, saved=Persistence.RUNTIME)
-            .acquire(stacking.addon.manifest.id, lambda: new_group(bpy.types.CompositorNodeTree, TITLE), source=Some(target), scope=Some(rollback))
+            .acquire(stacking.addon.manifest.id, lambda: new_group(bpy.types.CompositorNodeTree, TITLE), source=Some(target), scope=rollback)
             .bind(lambda tree: placed(tree, rollback)),
             rollback,
-            Some(scope),
+            scope,
         )
 
 
@@ -97,7 +97,7 @@ def stack_stages(stacking: LayerStackService, tree: bpy.types.NodeTree) -> Outco
         ).default_value(Ok(()))
         entries = accumulated(stacking.rows.offering(type(entry.record)).map(lambda row: (prefix, row, entry)) for prefix, entry in zip(layer.places, layer.effects)).map(
             lambda found: tuple[StageTarget, ...](
-                ((groups[prefix],), row, entry, {(): (item_key(layer.key, EFFECTS), prefix)})
+                ((groups[prefix],), row, entry, {"": (item_key(layer.key, EFFECTS), prefix)})
                 for prefix, row, entry in sorted(found, key=lambda held: stacking.rows.rank(held[1]))
                 if requires_preparation(entry)
             )

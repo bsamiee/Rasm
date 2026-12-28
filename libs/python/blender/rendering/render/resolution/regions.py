@@ -13,7 +13,6 @@ import OpenImageIO
 
 from rasm.addons.drawing.textures import ensure_gpu
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.rasters.frames import Raster, Rectangle
@@ -23,7 +22,7 @@ from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-RESOLUTION: Final = Descriptor.of(bpy.types.RenderSettings, ("resolution_x",), bpy.types.IntProperty).prop
+RESOLUTION: Final = Descriptor.of(bpy.types.RenderSettings, "resolution_x", bpy.types.IntProperty).prop
 INTERACTIVE_GPU_LIMIT: Final = 8192
 EDGES: Final = (("left", "border_min_x"), ("bottom", "border_min_y"), ("right", "border_max_x"), ("top", "border_max_y"))
 
@@ -163,14 +162,14 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
 
     def snapshot(self, ppm_base: float) -> Snapshot:
         """Returns native framing settings keeping user's density unit."""
-        extent: dict[RnaPath, Value]
+        extent: dict[str, Value]
         match self.extent:
             case RenderRegion(region=region, crop=crop):
-                extent = {**{(member,): getattr(region, field) for field, member in EDGES}, ("use_crop_to_border",): crop, ("use_border",): True}
+                extent = {**{member: getattr(region, field) for field, member in EDGES}, "use_crop_to_border": crop, "use_border": True}
             case Whole():
-                extent = {("use_border",): False}
-        native: dict[RnaPath, Value] = {(member,): getattr(self, member) for member in self.native}
-        return Snapshot.of(bpy.types.RenderSettings, {**native, ("ppm_factor",): self.density * ppm_base, **extent})
+                extent = {"use_border": False}
+        native: dict[str, Value] = {member: getattr(self, member) for member in self.native}
+        return Snapshot.of(bpy.types.RenderSettings, {**native, "ppm_factor": self.density * ppm_base, **extent})
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

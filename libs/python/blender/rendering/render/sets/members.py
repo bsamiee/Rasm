@@ -15,13 +15,11 @@ from rasm.addons.settings.presets import Preset
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.recovery import Recovery
-from rasm.datablocks.snapshots.restoration import BeforeAfter
+from rasm.datablocks.snapshots.recovery import RevertibleEdit
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
@@ -65,10 +63,10 @@ class SceneMembership(Membership):
 
 
 class Category(msgspec.Struct, frozen=True, kw_only=True):
-    """Settings of one category on a scene or its view layers, each a typed path or a path the host states as text."""
+    """Settings of one category on a scene or its view layers, by data path."""
 
     key: Identifier
-    settings: tuple[RnaPath | str, ...]
+    settings: tuple[str, ...]
     root: type[bpy.types.Scene] | type[bpy.types.ViewLayer] = bpy.types.Scene
 
     @property
@@ -90,7 +88,7 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
     scenes: Attached[SceneMembership]
     layers: Attached[Membership]
     categories: Mapping[Category, tuple[Descriptor, ...]]
-    recovery: Recovery[BeforeAfter]
+    recovery: RevertibleEdit
 
     # --- [MEMBERSHIP]
 
@@ -172,14 +170,14 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
 
         return self.source(context).bind(origin).bind(lambda source: Snapshot.capture(source, Some(self.categories[category])))
 
-    def transfers(self, category: Category, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[tuple[tuple[Changed[Value, RnaPath, RnaPath], ...], ...]]:
+    def transfers(self, category: Category, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[tuple[tuple[Changed[Value, str, str], ...], ...]]:
         """Computes the source edits needed by each target in input order."""
         selection = Some(self.categories[category])
         return accumulated(Snapshot.capture(target, selection).map(lambda held: held.tree.updates_from(source.tree)) for target in targets)
 
     def applied(self, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[WriteReport]:
         """Writes source settings to each target and retains prior values for restoration."""
-        return accumulated(self.recovery.recorded(target, ((target, source),), lambda ends: ends) for target in targets).map(lambda groups: WriteReport.join(tuple(chain.from_iterable(groups))))
+        return accumulated(self.recovery.apply(target, ((target, source),)) for target in targets).map(WriteReport.join)
 
 
 class MemberScope(msgspec.Struct, frozen=True, kw_only=True):

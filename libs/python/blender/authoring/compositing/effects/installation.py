@@ -27,7 +27,7 @@ from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.groups.definitions import NodeGroup
@@ -248,7 +248,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         name: Option[Name] = NOTHING,
         rasters: Option[tuple[Raster, Raster]] = NOTHING,
         at: Option[int] = NOTHING,
-        scope: Option[ExitStack] = NOTHING,
+        scope: ExitStack | None = None,
     ) -> Outcome[bpy.types.SceneCompositorEffect]:
         """Installs an entry holding a record's values at the given stack position, new resources held by the caller's scope when provided."""
         with ExitStack() as rollback:
@@ -271,7 +271,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         preview: Option[PreviewFrame] = NOTHING,
         source: Option[bpy.types.Scene] = NOTHING,
         rasters: Option[tuple[Raster, Raster]] = NOTHING,
-        scope: Option[ExitStack] = NOTHING,
+        scope: ExitStack | None = None,
     ) -> Outcome[bool]:
         """Writes a record onto an entry: the group it needs, then the value of each control. The entry's blend values stay."""
         return self._written(addon, scene, entry, record, self.values(record.record), preview=preview, source=source, rasters=rasters, scope=scope)
@@ -291,7 +291,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         preview: Option[PreviewFrame] = NOTHING,
         source: Option[bpy.types.Scene] = NOTHING,
         rasters: Option[tuple[Raster, Raster]] = NOTHING,
-        scope: Option[ExitStack] = NOTHING,
+        scope: ExitStack | None = None,
     ) -> Outcome[bool]:
         previous = entry.node_group
         values = captured(addon, entry).map(Some) if previous is not None else Ok(NOTHING)
@@ -304,8 +304,8 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 group, changed = found
                 swapped = previous != group
                 if swapped:
-                    rollback.callback(lambda: addon.log.faults(written(entry, ("node_group",), previous)))
-                assigned = written(entry, ("node_group",), group).map(lambda _: True) if swapped else Ok(changed)
+                    rollback.callback(lambda: addon.log.faults(write(entry, {"node_group": previous})))
+                assigned = write(entry, {"node_group": group}).map(lambda _: True) if swapped else Ok(changed)
                 kept = assigned.bind(lambda refresh: restore(capture) if refresh else Ok(False))
                 return kept.bind(lambda wrote: entered(addon, entry, controlled).map(lambda valued: wrote or valued) if controlled else Ok(wrote)).bind(
                     lambda wrote: self.derive(addon, scene, entry, source).map(lambda derived: any((changed, swapped, wrote, derived)))
@@ -354,7 +354,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         staged: Option[IdName] = NOTHING,
         rasters: Option[tuple[Raster, Raster]] = NOTHING,
         view_layer: Option[str] = NOTHING,
-        scope: Option[ExitStack] = NOTHING,
+        scope: ExitStack | None = None,
     ) -> Outcome[NodeGroup]:
         """Enables the record's passes and builds its group, with a prepared image as input when staged."""
         structure = self.structure_of(record)
@@ -409,7 +409,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     ) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
         """Builds the group a record needs and stores its structure there, preserving an owned Viewer and its feed."""
         structure = self.structure_of(record)
-        scope = Some(rollback)
+        scope = rollback
         tree = entry.bind(lambda held: option.of_optional(held.node_group))
 
         def refreshed(group: NodeGroup, live: bpy.types.NodeTree, keys: SocketMap) -> Outcome[tuple[bpy.types.NodeTree, bool]]:

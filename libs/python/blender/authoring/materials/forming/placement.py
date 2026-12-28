@@ -9,8 +9,9 @@ from typing import Annotated, Final
 from bl_ui.space_node import NODE_MT_add
 from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, Ok, Option, option, Some
 import msgspec
+from rasm.materials.weathering.erosion import Abrasion, Erosion
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
@@ -42,7 +43,6 @@ from rasm.materials.surfaces.outputs import DISPLACEMENT_METHOD
 from rasm.materials.surfaces.subdivision import subdivided
 from rasm.materials.weathering.corrosion import Corrosion, Tarnish
 from rasm.materials.weathering.deposits import Dust, Growth, Leaks
-from rasm.materials.weathering.erosion import Abrasion, Erosion
 from rasm.materials.weathering.liquids import Water
 from rasm.materials.weathering.storms import storm
 from rasm.nodes.expressions.values import Expr
@@ -143,7 +143,7 @@ class ProcessPlacement(msgspec.Struct, frozen=True):
     def declarations(_addon: Addon, /) -> Declarations:
         """Registers the operators, and their menu in the Add menu of shader nodes and the context menu of objects."""
         menu = _process_menu()
-        editor = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(bpy.types.ShaderNodeTree.__name__,))
+        editor = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty), accepted=(bpy.types.ShaderNodeTree.__name__,))
         return declared_by((
             place_material_process,
             place_surface_node,
@@ -161,27 +161,20 @@ class ProcessPlacement(msgspec.Struct, frozen=True):
 
 
 def form_material(
-    receiver: bpy.types.Object, processes: Iterable[Process], namespace: str, /, *, name: str, meters_per_unit: float = 1.0, scope: Option[ExitStack] = NOTHING
+    receiver: bpy.types.Object, processes: Iterable[Process], namespace: str, /, *, name: str, meters_per_unit: float = 1.0, scope: ExitStack | None = None
 ) -> Outcome[bpy.types.Material]:
     """Forms a new material from processes in the order they happened, in the active slot of an object."""
 
     def filled(rollback: ExitStack, material: bpy.types.Material, /) -> Outcome[bpy.types.Material]:
-        placed = emptied(material).bind(lambda _: place_processes(material, processes, namespace, meters_per_unit=meters_per_unit, scope=Some(rollback)))
+        placed = emptied(material).bind(lambda _: place_processes(material, processes, namespace, meters_per_unit=meters_per_unit, scope=rollback))
         return placed.bind(lambda _: assign_material(rollback, receiver, material)).map(lambda _: material)
 
     with ExitStack() as rollback:
-        return commit(build_id(bpy_call(name, bpy.data.materials.new, name), partial(filled, rollback), Some(rollback)), rollback, scope)
+        return commit(build_id(bpy_call(name, bpy.data.materials.new, name), partial(filled, rollback), rollback), rollback, scope)
 
 
 def place_processes(
-    holder: bpy.types.Object | bpy.types.Material,
-    processes: Iterable[Process],
-    namespace: str,
-    /,
-    *,
-    after: bpy.types.Node | None = None,
-    meters_per_unit: float = 1.0,
-    scope: Option[ExitStack] = NOTHING,
+    holder: bpy.types.Object | bpy.types.Material, processes: Iterable[Process], namespace: str, /, *, after: bpy.types.Node | None = None, meters_per_unit: float = 1.0, scope: ExitStack | None = None
 ) -> Outcome[bpy.types.Material]:
     """Places processes as nodes in a material, in the order they happened.
 
@@ -237,7 +230,7 @@ def _placed(scope: ExitStack, tree: bpy.types.NodeTree, process: Process, namesp
     values = {str(address): term for address, term in placed.inputs if not isinstance(term, Expr)}
     match placed.content:
         case Some(NodeGroup() as group):
-            return insert_group(tree, group, namespace, values, after=after, gap=GAP, scope=Some(scope))
+            return insert_group(tree, group, namespace, values, after=after, gap=GAP, scope=scope)
         case _:
             return Error(Fault.of(Reason.ABSENT, type(process), member="group"))
 
@@ -256,7 +249,7 @@ def _finished(scope: ExitStack, material: bpy.types.Material, tree: bpy.types.Sh
 
         return held.bind(wired)
 
-    return insert_group(tree, shade_surface.group, namespace, after=last, gap=GAP, scope=Some(scope)).bind(linked).bind(lambda node: DISPLACEMENT_METHOD.write(material, "BUMP").map(lambda _: node))
+    return insert_group(tree, shade_surface.group, namespace, after=last, gap=GAP, scope=scope).bind(linked).bind(lambda node: DISPLACEMENT_METHOD.write(material, "BUMP").map(lambda _: node))
 
 
 # --- [LINKS]
@@ -293,15 +286,13 @@ def _joined(tree: bpy.types.NodeTree, source: bpy.types.Node, target: bpy.types.
 def _between(scope: ExitStack, source: bpy.types.Node, node: bpy.types.Node, namespace: str, /) -> Outcome[bpy.types.Node]:
     """Puts a process between another and whatever read it, and moves those behind it aside."""
     ends = combined(_surface(source, namespace, side="OUTPUT"), _surface(node, namespace, side="INPUT"), _surface(node, namespace, side="OUTPUT"))
-    return ends.bind(lambda held, inlet, outlet: insert_on_links(held, node, inlet=inlet, outlet=outlet, gap=GAP, scope=Some(scope)))
+    return ends.bind(lambda held, inlet, outlet: insert_on_links(held, node, inlet=inlet, outlet=outlet, gap=GAP, scope=scope))
 
 
 # --- [MESH]
 
 
-def displace(
-    receiver: bpy.types.Object, material: bpy.types.Material, spacing_m: float | None, namespace: str, /, *, meters_per_unit: float = 1.0, scope: Option[ExitStack] = NOTHING
-) -> Outcome[None]:
+def displace(receiver: bpy.types.Object, material: bpy.types.Material, spacing_m: float | None, namespace: str, /, *, meters_per_unit: float = 1.0, scope: ExitStack | None = None) -> Outcome[None]:
     """Moves the mesh by the relief a formed material makes, divided to a spacing in meters, or `None` to keep relief in the shading.
 
     The material splits its relief at that spacing: what the mesh can carry moves it, and the rest
@@ -323,13 +314,13 @@ def displace(
             tree_of(material)
             .bind(measured)
             .bind(lambda _: DISPLACEMENT_METHOD.write(material, "BUMP" if spacing_m is None else "BOTH"))
-            .bind(lambda _: subdivided(receiver, material, spacing_m, namespace, meters_per_unit=meters_per_unit, scope=Some(rollback))),
+            .bind(lambda _: subdivided(receiver, material, spacing_m, namespace, meters_per_unit=meters_per_unit, scope=rollback)),
             rollback,
             scope,
         )
 
 
-def rain_on(receiver: bpy.types.Object, namespace: str, /, *, attribute: str = "water", meters_per_unit: float = 1.0, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.NodesModifier]:
+def rain_on(receiver: bpy.types.Object, namespace: str, /, *, attribute: str = "water", meters_per_unit: float = 1.0, scope: ExitStack | None = None) -> Outcome[bpy.types.NodesModifier]:
     """Rains on an object as the animation plays, and wets its material with what runs, soaks in and dries.
 
     The storm is a modifier and the wetting a Water process, both under one attribute, so each can be
@@ -340,8 +331,8 @@ def rain_on(receiver: bpy.types.Object, namespace: str, /, *, attribute: str = "
     """
     with ExitStack() as rollback:
         inputs: dict[Identifier, Value] = {"attribute": attribute, "flow_meters_per_unit": meters_per_unit}
-        wet = place_processes(receiver, (Water(attribute=attribute),), namespace, meters_per_unit=meters_per_unit, scope=Some(rollback))
-        return commit(wet.bind(lambda _: attach_modifier(storm.group, receiver, namespace, inputs, scope=Some(rollback))), rollback, scope)
+        wet = place_processes(receiver, (Water(attribute=attribute),), namespace, meters_per_unit=meters_per_unit, scope=rollback)
+        return commit(wet.bind(lambda _: attach_modifier(storm.group, receiver, namespace, inputs, scope=rollback)), rollback, scope)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -380,7 +371,7 @@ def start_formed_material(call: Call[RecipeChoice]) -> Outcome[OperatorResult]:
     return form_material(receiver, RECIPES[key], call.addon.manifest.id, name=label(key), meters_per_unit=_scaled(call.context)).map(lambda _: Finished())
 
 
-@Operator.of(ReadingChoice, condition=Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(bpy.types.ShaderNodeTree.__name__,)))
+@Operator.of(ReadingChoice, condition=Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty), accepted=(bpy.types.ShaderNodeTree.__name__,)))
 def place_surface_node(call: Call[ReadingChoice]) -> Outcome[OperatorResult]:
     """Adds a node that reads a formed surface or its surroundings, linked to the active process."""
     space, namespace = call.context.space_data, call.addon.manifest.id
@@ -389,7 +380,7 @@ def place_surface_node(call: Call[ReadingChoice]) -> Outcome[OperatorResult]:
         return Error(Fault.of(Reason.ABSENT, call.context, member="edit_tree"))
     active = option.of_optional(tree.nodes.active).filter(lambda node: _surface(node, namespace, side="OUTPUT").is_ok()).to_optional()
     with ExitStack() as rollback:
-        placed = insert_group(tree, _READINGS[call.properties.reading].group, namespace, after=active, gap=GAP, scope=Some(rollback))
+        placed = insert_group(tree, _READINGS[call.properties.reading].group, namespace, after=active, gap=GAP, scope=rollback)
         linked = placed.map(lambda node: _joined(tree, active, node, namespace) if active is not None and _surface(node, namespace, side="INPUT").is_ok() else Ok(node))
         return commit(linked.bind(lambda held: held), rollback).map(lambda _: Finished())
 

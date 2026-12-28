@@ -10,13 +10,13 @@ from rasm.datablocks.rna.descriptors import Descriptor
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SKY_TYPE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, ("sky_type",), bpy.types.EnumProperty).prop
+SKY_TYPE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, "sky_type", bpy.types.EnumProperty).prop
 
 SKY_DEFAULT: Final = SKY_TYPE.default
 
 SOLAR_ANGLES: Final = ("sun_elevation", "sun_rotation")
 
-SUN_SIZE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, ("sun_size",), bpy.types.FloatProperty).prop
+SUN_SIZE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, "sun_size", bpy.types.FloatProperty).prop
 
 SKY_FIELDS: Final = MappingProxyType(
     dict.fromkeys(("SINGLE_SCATTERING", "MULTIPLE_SCATTERING"), (*SOLAR_ANGLES, "sun_disc", "sun_size", "sun_intensity", "altitude", "air_density", "aerosol_density", "ozone_density"))

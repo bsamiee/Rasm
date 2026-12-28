@@ -15,10 +15,9 @@ from rasm.addons.registration.declarations import Declaration
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.operators import call_operator, OperatorValue
-from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import RnaOwner
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.restoration import temporary
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.frames import Raster
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
@@ -124,35 +123,19 @@ def render_scope(scene: bpy.types.Scene, call: RenderCall) -> Generator[Outcome[
 
         def entered(layer: Option[bpy.types.ViewLayer]) -> None:
             seq.iter(partial(SceneFrame.preserve, scope))(rendered_scenes(scene))
-            temporary(scope, settings, use_lock_interface=True, use_single_layer=layer.is_some() or settings.use_single_layer)
-            seq.iter(lambda entry: temporary(scope, entry[0], use=entry[1]))(entry for chosen in layer.to_list() for entry in solo_uses(chosen))
+            unwrap(write(settings, {"use_lock_interface": True, "use_single_layer": layer.is_some() or settings.use_single_layer}, scope=scope))
+            seq.iter(lambda entry: unwrap(write(entry[0], {"use": entry[1]}, scope=scope)))(entry for chosen in layer.to_list() for entry in solo_uses(chosen))
             active = bpy.context.view_layer
             chosen = layer.default_with(lambda: active if active is not None and active.id_data == scene and active.use else next(iter(used(scene)), scene.view_layers[0]))
             scope.enter_context(bpy.context.temp_override(view_layer=chosen))
 
         camera = call.camera.map(lambda name: ((scene, camera_values(scene, name)),)).default_value(())
-        yield completed(held_values(scope, owner, values) for owner, values in (*camera, *call.values)).bind(lambda _: call.selected_layer(scene)).map(entered)
-
-
-def held_values(scope: ExitStack, owner: RnaOwner, values: Snapshot, /) -> Outcome[None]:
-    """Writes values until the scope unwinds, then returns their structs whole, as one write can reset its neighbors."""
-    roots = dict.fromkeys(descriptor.path[:1] for descriptor in values.selection(owner))
-    formation = (("view_settings",),) if ("display_settings",) in roots else ()
-
-    def write(prior: Snapshot) -> Outcome[None]:
-        scope.callback(lambda: unwrap(prior.apply(owner).outcome))
-        return values.apply(owner).required(owner)
-
-    return (
-        completed(Descriptor.resolve(owner, path, bpy.types.Property) for path in dict.fromkeys((*roots, *formation)))
-        .bind(lambda members: Snapshot.capture(owner, Some(members), inactive=True))
-        .bind(write)
-    )
+        yield completed(values.apply(owner, scope=scope).required(owner) for owner, values in (*camera, *call.values)).bind(lambda _: call.selected_layer(scene)).map(entered)
 
 
 def camera_values(scene: bpy.types.Scene, name: str, /) -> Snapshot:
     """Scene values rendering every frame through one camera, with the timeline's camera markers unbound."""
-    return Snapshot.of(bpy.types.Scene, {("camera",): IdName(name=name), **{("timeline_markers", index, "camera"): None for index in range(len(scene.timeline_markers))}})
+    return Snapshot.of(bpy.types.Scene, {"camera": IdName(name=name), **{f"timeline_markers[{index}].camera": None for index in range(len(scene.timeline_markers))}})
 
 
 def reads_render(node: bpy.types.Node) -> TypeGuard[bpy.types.CompositorNodeRLayers | bpy.types.CompositorNodeCryptomatteV2]:

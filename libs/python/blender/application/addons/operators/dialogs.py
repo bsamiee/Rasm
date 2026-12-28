@@ -15,7 +15,7 @@ from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.rna.structs import addon_preferences, context_member, rna_definition
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier
 
@@ -133,7 +133,7 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
             def kept(preferences: bpy.types.Preferences, _written: object) -> None:
                 preferences.is_dirty = True
 
-            cleared = addon_preferences(context, body.addon.package, bpy.types.AddonPreferences).bind(lambda held: written(held, (flag,), value=False))
+            cleared = addon_preferences(context, body.addon.package, bpy.types.AddonPreferences).bind(lambda held: write(held, {flag: False}))
             return combined(context_member(context, bpy.types.Preferences), cleared).map(kept)
 
         def answered(operator: _Suppressing, context: bpy.types.Context, result: OperatorResult) -> OperatorResult:

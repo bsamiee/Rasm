@@ -64,7 +64,7 @@ class NodeEditor(msgspec.Struct, frozen=True, kw_only=True):
                     root = path[index - 1].node_tree
                 case _:
                     return Error(Fault.of(Reason.OUTSIDE, self.tree, retained, member=bpy.types.NodeTreePath))
-            children = tuple(struct_at(group, ("node_tree",), bpy.types.NodeTree) for group in groups)
+            children = tuple(struct_at(group, "node_tree", bpy.types.NodeTree) for group in groups)
 
             def followed(children: tuple[bpy.types.NodeTree, ...]) -> Outcome[Self]:
                 seq.iter(lambda _: path.pop())(range(len(path) - retained))

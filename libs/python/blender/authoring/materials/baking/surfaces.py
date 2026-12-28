@@ -6,7 +6,7 @@ from functools import partial
 from typing import Self, Unpack
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Ok
 import msgspec
 import numpy
 from scipy.ndimage import gaussian_filter
@@ -14,7 +14,7 @@ from scipy.ndimage import gaussian_filter
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.rna.units import length_scale
-from rasm.datablocks.snapshots.restoration import temporary
+from rasm.datablocks.rna.writes import write
 from rasm.materials.baking.positions import surface_domain, SurfaceDomain, SurfaceSpace
 from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.fields import REFERENCE_WHITE, SurfaceFields
@@ -22,7 +22,7 @@ from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.surfaces.subdivision import subdivided
 from rasm.nodes.trees.editing import emptied
 from rasm.records.faults import completed, Fault, Outcome, Reason
-from rasm.records.transactions import commit
+from rasm.records.transactions import commit, unwrap
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import MaterialMaps
@@ -142,10 +142,10 @@ def install_maps(
 
             surfaced = (Ok(None) if receiver is None else assigned(receiver)).bind(
                 lambda _: install_surface(
-                    held, terms["surface"], namespace, displacement=terms["displacement"], thickness=terms.get("thickness"), method="BUMP" if maps.edge is None else "BOTH", scope=Some(rollback)
+                    held, terms["surface"], namespace, displacement=terms["displacement"], thickness=terms.get("thickness"), method="BUMP" if maps.edge is None else "BOTH", scope=rollback
                 )
             )
-            divided = surfaced if receiver is None else surfaced.bind(lambda _: subdivided(receiver, held, maps.edge, namespace, meters_per_unit=unit, scope=Some(rollback)))
+            divided = surfaced if receiver is None else surfaced.bind(lambda _: subdivided(receiver, held, maps.edge, namespace, meters_per_unit=unit, scope=rollback))
             return commit(divided.map(lambda _: held), rollback)
 
     match into, receiver:
@@ -165,7 +165,7 @@ def _spread(scope: ExitStack, receiver: bpy.types.Object, material: bpy.types.Ma
     """Puts the material of the active slot on every other slot of one object alone."""
     for slot in receiver.material_slots:
         if slot.material != material:
-            temporary(scope, slot, link="OBJECT", material=material)
+            unwrap(write(slot, {"link": "OBJECT", "material": material}, scope=scope))
 
 
 def _carried(maps: MaterialMaps, /) -> Plane:

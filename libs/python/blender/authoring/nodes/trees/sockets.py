@@ -10,7 +10,8 @@ import bpy
 from expression import option
 
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.trees.writes import applied_changes, written_member
+from rasm.datablocks.rna.writes import write
+from rasm.nodes.trees.writes import applied_changes
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.transactions import commit
 
@@ -42,13 +43,11 @@ def set_defaults(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, values: 
     """Writes defaults by identifier, declaration key, label, or enabled position."""
     index = socket_index(sockets, keyed)
     addressed = accumulated(
-        option.of_optional(index.get(address)).to_result_with(partial(Fault.of, Reason.ABSENT, sockets, member=address)).map(lambda socket: (socket.identifier, value))
+        option.of_optional(index.get(address)).to_result_with(partial(Fault.of, Reason.ABSENT, sockets, member=address)).map(lambda socket, value=value: (socket, value))
         for address, value in values.items()
     )
     with ExitStack() as rollback:
-        return commit(addressed.bind(lambda rows: applied_changes(written_member(rollback, partial(socket_at, sockets, address), ("default_value",), value) for address, value in rows)), rollback).map(
-            lambda _: None
-        )
+        return commit(addressed.bind(lambda rows: applied_changes(write(socket, {"default_value": value}, scope=rollback).map(bool) for socket, value in rows)), rollback).map(lambda _: None)
 
 
 # --- [INTERFACES]

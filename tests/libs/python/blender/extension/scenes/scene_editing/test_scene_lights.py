@@ -11,7 +11,7 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
 from rasm.datablocks.objects.collections import created, deleted, duplicated, grouped, instanced, ungrouped
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.lights.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
 from rasm.lights.panels.lists import light_bulk, light_solo, light_unsolo
 from rasm.lights.solar_studies import SunSetup
@@ -116,7 +116,7 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, sce
     sun_att = Attachment(key="sun", form=SunSetup, owner=bpy.types.Scene)
     active = registered((sun_att, light_solo, light_unsolo, light_bulk, light_groups_assign, light_split, light_split_toggle, light_unsplit, sun_place, sun_remove))
 
-    settled(written(scene.render, ("engine",), "CYCLES"))
+    settled(write(scene.render, {"engine": "CYCLES"}))
     l1_data = bpy.data.lights.new("KeyLight", "AREA")
     assert isinstance(l1_data, bpy.types.AreaLight)
     l1_data.energy = 100.0

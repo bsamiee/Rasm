@@ -19,7 +19,7 @@ from rasm.addons.screens.areas import AreaQuery
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.snapshots.restoration import temporary
+from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
@@ -100,7 +100,7 @@ def selected(scene: bpy.types.Scene, address: int, /) -> Generator[Outcome[None]
     with ExitStack() as scope:
         match scene.render_image, next((index for index, slot in enumerate(slots_of(scene)) if slot.as_pointer() == address), None):
             case bpy.types.Image(render_slots=slots), int(index):
-                temporary(scope, slots, active_index=index)
+                unwrap(write(slots, {"active_index": index}, scope=scope))
                 yield Ok(None)
             case _:
                 yield Error(Fault.of(Reason.ABSENT, scene, member="render slot"))
@@ -130,7 +130,7 @@ def private_slot(scope: ExitStack, scene: bpy.types.Scene, /) -> Outcome[None]:
     """
     if scene.is_runtime_data or not any(slot.has_result for slot in slots_of(scene) if not slot.is_animation):
         return Ok(None)
-    temporary(scope, scene, render_keep_previous=max(1, scene.render_keep_previous))
+    unwrap(write(scene, {"render_keep_previous": max(1, scene.render_keep_previous)}, scope=scope))
     return added_slot(scope, scene)
 
 

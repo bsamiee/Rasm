@@ -4,13 +4,13 @@ from contextlib import ExitStack
 from functools import partial
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 
 from rasm.addons.operators.operator import Call
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import assigned, edited
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.transactions import commit
 from rasm.render.sets.copies import added
@@ -29,8 +29,8 @@ def camera_sets(members: Members, context: bpy.types.Context, /) -> Outcome[tupl
     """
 
     def rendering(camera: bpy.types.Object, scene: bpy.types.Scene) -> Outcome[bpy.types.Scene]:
-        unbound = {("timeline_markers", index, "camera"): None for index in range(len(scene.timeline_markers))}
-        return assigned(scene, {("camera",): IdName.of(camera), **unbound}).map(lambda _: scene)
+        unbound = {f"timeline_markers[{index}].camera": None for index in range(len(scene.timeline_markers))}
+        return write(scene, {"camera": IdName.of(camera), **unbound}).map(lambda _: scene)
 
     def divided(scenes: tuple[bpy.types.Scene, ...], manager: bpy.types.WindowManager) -> Outcome[tuple[bpy.types.Scene, ...]]:
         source, rendered = scenes[0], frozenset(scene.camera for scene in scenes)
@@ -39,9 +39,9 @@ def camera_sets(members: Members, context: bpy.types.Context, /) -> Outcome[tupl
         with ExitStack() as rollback:
             return commit(
                 combined(
-                    accumulated(edited(rollback, source, {"camera": camera}).map(lambda _: source) for camera in own),
-                    accumulated(added(members, source, camera.name, Some(rollback)).bind(partial(rendering, camera)) for camera in others),
-                    edited(rollback, members.sets.struct(manager), {"form": Form.COPIES.name}) if waiting else Ok(None),
+                    accumulated(write(source, {"camera": camera}, scope=rollback).map(lambda _: source) for camera in own),
+                    accumulated(added(members, source, camera.name, rollback).bind(partial(rendering, camera)) for camera in others),
+                    write(members.sets.struct(manager), {"form": Form.COPIES.name}, scope=rollback) if waiting else Ok(None),
                 ).map(lambda taken, copies, _: (*taken, *copies)),
                 rollback,
             )

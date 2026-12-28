@@ -25,7 +25,7 @@ from rasm.compositing.operations.blending import BLEND, MODE, OPACITY
 from rasm.datablocks.animation.curves import copy_animation
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.controls import item_key
 from rasm.rasters.frames import Raster
@@ -202,9 +202,9 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def installed(index: int, held: Entry, rollback: ExitStack) -> Outcome[bpy.types.SceneCompositorEffect]:
             return (
                 row
-                .appended(addon, scene, held, preview=preview, rasters=rasters, at=Some(index), scope=Some(rollback))
+                .appended(addon, scene, held, preview=preview, rasters=rasters, at=Some(index), scope=rollback)
                 .bind(lambda entry: entered(addon, entry, values).map(lambda _: entry) if values else Ok(entry))
-                .bind(lambda entry: scene_settings.hold(addon, scene, row.kind, row.holds, scope=Some(rollback)).map(lambda _: entry))
+                .bind(lambda entry: scene_settings.hold(addon, scene, row.kind, row.holds, scope=rollback).map(lambda _: entry))
             )
 
         with ExitStack() as rollback:
@@ -214,7 +214,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     with keeping_active(scene):
                         return commit(self.check_position(order, marks, at, row, row.title).bind(lambda _: installed(at, record, rollback)), rollback)
                 case Owned(entry=entry, row=held) if held.kind == row.kind:
-                    return commit(row.write(addon, scene, entry, record, scope=Some(rollback)).bind(lambda _: entered(addon, entry, values) if values else Ok(False)).map(lambda _: entry), rollback)
+                    return commit(row.write(addon, scene, entry, record, scope=rollback).bind(lambda _: entered(addon, entry, values) if values else Ok(False)).map(lambda _: entry), rollback)
                 case Owned(entry=entry, row=held):
                     return commit(
                         held
@@ -258,7 +258,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def removed_entry(held: Owned) -> Outcome[None]:
             row = held.row
             with keeping_active(scene), ExitStack() as rollback:
-                released = Ok(None) if any(entry != held.entry for entry in row.entries(addon, scene)) else self.release(addon, scene, row, scope=Some(rollback))
+                released = Ok(None) if any(entry != held.entry for entry in row.entries(addon, scene)) else self.release(addon, scene, row, scope=rollback)
                 removed = commit(released.bind(lambda _: remove_effect(scene, held.entry)), rollback)
                 return removed.bind(lambda _: accumulated(owner.purge(addon.manifest.id) for owner in row.ownerships)).map(lambda _: None)
 
@@ -266,10 +266,10 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [RECONCILIATION]
 
-    def release(self, addon: Addon, scene: bpy.types.Scene, row: CompositorEffect, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+    def release(self, addon: Addon, scene: bpy.types.Scene, row: CompositorEffect, *, scope: ExitStack | None = None) -> Outcome[None]:
         """Restores held scene settings and prior camera values left unchanged, reapplying camera holds of remaining effects."""
         with ExitStack() as rollback:
-            released = scene_settings.release(addon, scene, row.kind, scope=Some(rollback))
+            released = scene_settings.release(addon, scene, row.kind, scope=rollback)
             camera_values = (
                 released.bind(lambda _: settings.released(addon.manifest.id, scope=rollback, report=addon.log.faults)).bind(
                     lambda _: accumulated(
@@ -291,12 +291,12 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             with ExitStack() as rollback:
 
                 def placed(copy: bpy.types.NodeTree, values: Snapshot) -> Outcome[bool]:
-                    rollback.callback(lambda: addon.log.faults(written(entry, ("node_group",), group).bind(lambda _: restored(addon, entry, values))))
-                    return written(entry, ("node_group",), copy).bind(lambda _: restored(addon, entry, values)).map(lambda _: True)
+                    rollback.callback(lambda: addon.log.faults(write(entry, {"node_group": group}).bind(lambda _: restored(addon, entry, values))))
+                    return write(entry, {"node_group": copy}).bind(lambda _: restored(addon, entry, values)).map(lambda _: True)
 
                 return commit(
                     combined(
-                        typed(bpy.types.NodeTree, group, group.copy()).bind(lambda copied: owner.adopt(addon.manifest.id, copied, source=Some(scene), scope=Some(rollback))), captured(addon, entry)
+                        typed(bpy.types.NodeTree, group, group.copy()).bind(lambda copied: owner.adopt(addon.manifest.id, copied, source=Some(scene), scope=rollback)), captured(addon, entry)
                     ).bind(placed),
                     rollback,
                 )

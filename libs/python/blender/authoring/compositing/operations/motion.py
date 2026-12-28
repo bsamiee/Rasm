@@ -14,7 +14,6 @@ from rasm.compositing.operations.coordinates import dimensions
 from rasm.datablocks.animation import curves
 from rasm.datablocks.animation.curves import Animation, Keyframes
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, path_from_id
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
@@ -26,8 +25,8 @@ from rasm.records.fields import Count, Identifier, NonNegative
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-FPS_PROP: Final = Descriptor.of(bpy.types.RenderSettings, ("fps",), bpy.types.IntProperty).prop
-FPS_BASE_PROP: Final = Descriptor.of(bpy.types.RenderSettings, ("fps_base",), bpy.types.FloatProperty).prop
+FPS_PROP: Final = Descriptor.of(bpy.types.RenderSettings, "fps", bpy.types.IntProperty).prop
+FPS_BASE_PROP: Final = Descriptor.of(bpy.types.RenderSettings, "fps_base", bpy.types.FloatProperty).prop
 RATE: Final = Socket(key="frame_rate", kind=bpy.types.NodeSocketFloat, description="Scene frames per second", hide_in_modifier=True, default_value=FPS_PROP.default / FPS_BASE_PROP.default)
 LENGTH: Final = Socket(key="length", kind=bpy.types.NodeSocketFloat, description="Shutter length in frames", hide_in_modifier=True)
 OPENING: Final = Socket(key="opening", kind=bpy.types.NodeSocketFloat, description="Shutter opening relative to frame in shutter lengths", hide_in_modifier=True)
@@ -110,18 +109,18 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
     def keyed(self, addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation[Keyframes], ...]]:
         """Keys every pose component at its socket channel sampled at both fractional shutter endpoints of every rendered frame."""
         frames = tuple(map(float, range(scene.frame_start, scene.frame_end + 1)))
-        lengths = curves.sample(scene.render, ("motion_blur_shutter",), frames)
+        lengths = curves.sample(scene.render, "motion_blur_shutter", frames)
         opening = Shutter.of(scene).opening
 
         def baked(sampled_lengths: tuple[float, ...], keys: KeyedTree) -> Outcome[tuple[Animation[Keyframes], ...]]:
             moments = tuple(tuple(frame + (opening + side) * length for frame, length in zip(frames, sampled_lengths)) for side in range(2))
             sources = {socket.key: keys.bound(entry, socket.key) for socket in self.sockets}
 
-            def sampled(source: BpyStruct, target: RnaPath, side: int) -> Outcome[tuple[Animation[Keyframes], ...]]:
+            def sampled(source: BpyStruct, target: str, side: int) -> Outcome[tuple[Animation[Keyframes], ...]]:
                 sizes = Descriptor.dimensions(source.bl_rna.properties["value"])
-                members: tuple[RnaPath, ...] = tuple(("value", index) for index in range(sizes[0])) if sizes else (("value",),)
+                members: tuple[str, ...] = tuple(f"value[{index}]" for index in range(sizes[0])) if sizes else ("value",)
                 return accumulated(
-                    curves.sample(source, member, moments[side]).map(lambda values: Animation(path=(*target, *member), source=Keyframes(points=tuple(zip(frames, values, strict=True)))))
+                    curves.sample(source, member, moments[side]).map(lambda values: Animation(path=f"{target}.{member}", source=Keyframes(points=tuple(zip(frames, values, strict=True)))))
                     for member in members
                 )
 

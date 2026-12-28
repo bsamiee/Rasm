@@ -11,7 +11,6 @@ from numpy.typing import NDArray
 from rasm.addons.addon import Addon
 from rasm.datablocks.animation import curves
 from rasm.datablocks.ids.ownership import OwnershipTag
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import path_from_id
 from rasm.lighting_design.solar import SunPosition
 from rasm.lights.worlds.atmosphere import angular_sky
@@ -21,12 +20,12 @@ from rasm.records.faults import Outcome
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def solar_channels(addon: Addon, tree: bpy.types.NodeTree, /) -> Outcome[tuple[tuple[bpy.types.NodeTree, RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...]]:
+def solar_channels(addon: Addon, tree: bpy.types.NodeTree, /) -> Outcome[tuple[tuple[bpy.types.NodeTree, str, Callable[[SunPosition], NDArray[numpy.float64]]], ...]]:
     """Collect tracked animation channels and remove keys from former followers."""
 
     def selected(
         nodes: tuple[tuple[bpy.types.ShaderNodeTexSky | bpy.types.ShaderNodeTexEnvironment, float], ...],
-    ) -> Outcome[tuple[tuple[bpy.types.NodeTree, RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...]]:
+    ) -> Outcome[tuple[tuple[bpy.types.NodeTree, str, Callable[[SunPosition], NDArray[numpy.float64]]], ...]]:
         active = frozenset(node for node, _ in nodes)
         stale = (node for node in tree.nodes if node not in active and OwnershipTag.read(addon.manifest.id, node).is_some())
         return clear_solar_keys(tree, stale).map(lambda _: tuple((tree, path, value) for node, heading in nodes for path, value in channels(node, heading)))
@@ -45,22 +44,22 @@ def clear_solar_keys(tree: bpy.types.NodeTree, nodes: Iterable[bpy.types.Node], 
     return curves.clear_keyframes(tree, (path for node in nodes for path, _ in channels(node, 0.0, all_models=True)))
 
 
-def channels(node: bpy.types.Node, heading: float, *, all_models: bool = False) -> tuple[tuple[RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...]:
+def channels(node: bpy.types.Node, heading: float, *, all_models: bool = False) -> tuple[tuple[str, Callable[[SunPosition], NDArray[numpy.float64]]], ...]:
     """Returns paths relative to the node tree and their solar values, including the image heading."""
     match node, path_from_id(node).to_optional():
-        case bpy.types.ShaderNodeTexSky(), tuple(path):
+        case bpy.types.ShaderNodeTexSky(), str(path):
 
             def component(position: SunPosition, *, axis: int) -> NDArray[numpy.float64]:
                 return position.vectors[:, axis]
 
-            angles: tuple[tuple[RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...] = (
-                ((*path, "sun_elevation"), lambda position: position.elevation),
-                ((*path, "sun_rotation"), lambda position: -position.rotation),
+            angles: tuple[tuple[str, Callable[[SunPosition], NDArray[numpy.float64]]], ...] = (
+                (f"{path}.sun_elevation", lambda position: position.elevation),
+                (f"{path}.sun_rotation", lambda position: -position.rotation),
             )
-            directions: tuple[tuple[RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...] = tuple(((*path, "sun_direction", axis), partial(component, axis=axis)) for axis in range(3))
+            directions: tuple[tuple[str, Callable[[SunPosition], NDArray[numpy.float64]]], ...] = tuple((f"{path}.sun_direction[{axis}]", partial(component, axis=axis)) for axis in range(3))
             return (*angles, *directions) if all_models else (angles if angular_sky(node.sky_type) else directions)
-        case bpy.types.ShaderNodeTexEnvironment(), tuple(path):
-            return (((*path, "texture_mapping", "rotation", 2), lambda position: position.rotation - heading),)
+        case bpy.types.ShaderNodeTexEnvironment(), str(path):
+            return ((f"{path}.texture_mapping.rotation[2]", lambda position: position.rotation - heading),)
         case _:
             return ()
 

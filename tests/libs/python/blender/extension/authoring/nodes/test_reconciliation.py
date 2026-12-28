@@ -13,7 +13,7 @@ import pytest
 from rasm.addons.addon import Addon
 from rasm.datablocks.evaluation.meshes import evaluated_mesh
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.pixels import read_pixels
 from rasm.nodes.expressions.values import Expr, vector_math
@@ -240,7 +240,7 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(a
     assert isinstance(modifier, bpy.types.NodesModifier)
     modifier.node_group = tree
     translations = (("First", (4.0, -2.0, 8.0)), ("Second", (-3.0, 6.0, 2.0)))
-    settled(assigned(modifier, {("properties", "inputs", initial_inputs[key], "value"): value for key, value in translations}))
+    settled(write(modifier, {f"properties.inputs.{initial_inputs[key]}.value": value for key, value in translations}))
 
     assert _triangle_vertices(moving, bpy.context.evaluated_depsgraph_get()) == {(4, -2, 8), (6, -2, 8), (4, 2, 8)}
 

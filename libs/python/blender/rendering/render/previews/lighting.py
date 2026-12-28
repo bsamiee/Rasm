@@ -8,7 +8,6 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.images import load_image
@@ -70,9 +69,9 @@ class PreviewLighting(msgspec.Struct, frozen=True, kw_only=True):
                 )
 
     @property
-    def sun(self) -> Mapping[RnaPath, Value]:
+    def sun(self) -> Mapping[str, Value]:
         """Key sun at key strength and aim as light object members."""
-        return {("data", "energy"): self.key, ("rotation_euler",): self.aim}
+        return {"data.energy": self.key, "rotation_euler": self.aim}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

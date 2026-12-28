@@ -29,10 +29,9 @@ from rasm.addons.settings.attachments import attached_property
 from rasm.addons.settings.definitions import property_definitions, replaced_keywords
 from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.addons.theme import Metrics
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, path_from_context, struct_at
-from rasm.datablocks.rna.values import assign
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -119,7 +118,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                 slot = (
                     region_index(context, name, instance(place)).map(lambda held: min(max(read_index(held), 0), size - 1)) if index is None else index.at(context, data).map(read_index)
                 ).default_value(-1)
-                return tuple(struct_at(place[0], (place[1], slot), bpy.types.bpy_struct).to_list()) if 0 <= slot < size else ()
+                return tuple(struct_at(place[0], f"{place[1]}[{slot}]", bpy.types.bpy_struct).to_list()) if 0 <= slot < size else ()
 
             return collection.at(context, data).map(picked).default_value(())
 
@@ -429,7 +428,7 @@ def write_index(index: Index, row: int, /) -> Outcome[None]:
                 return Error(Fault.of(BlenderReason.REFUSED, region, error, member=name))
             return Ok(None)
         case (owner, member):
-            return assign(owner, member, row).map_error(partial(Fault.of, BlenderReason.REFUSED, member)).map(lambda _: None)
+            return bpy_call(member, setattr, owner, member, row)
 
 
 def _pointed_index(collection: ResolvedPath[bpy.types.CollectionProperty], active: ResolvedPath, owner: BpyStruct) -> int:

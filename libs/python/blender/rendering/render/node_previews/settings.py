@@ -20,9 +20,9 @@ from rasm.render.previews.objects import PreviewMesh
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SURFACES: Final = enum_items(item for item in Descriptor.of(bpy.types.Material, ("preview_render_type",), bpy.types.EnumProperty).prop.enum_items if item.identifier in PreviewMesh.__members__)
+SURFACES: Final = enum_items(item for item in Descriptor.of(bpy.types.Material, "preview_render_type", bpy.types.EnumProperty).prop.enum_items if item.identifier in PreviewMesh.__members__)
 DEFAULT_LIGHTING: Final = PreviewLighting()
-NODE_EDITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(bpy.types.GeometryNodeTree.__name__,))
+NODE_EDITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty), accepted=(bpy.types.GeometryNodeTree.__name__,))
 NODE_EDITORS: Final = AreaQuery(space=bpy.types.SpaceNodeEditor, shows=NODE_EDITOR)
 
 # --- [TYPES] ----------------------------------------------------------------------------

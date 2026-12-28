@@ -15,7 +15,7 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem
-from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.paths import joined, prefixes
 from rasm.datablocks.rna.structs import BpyStruct, collection_items
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import Fault, Outcome, Reason
@@ -143,33 +143,26 @@ def named_stem(name: str) -> Outcome[str]:
     return catch(msgspec.convert, exception=msgspec.ValidationError)(name, PresetName).map(Preset.stem_of).map_error(partial(Fault.of, Reason.INVALID, name))
 
 
-def skipped_paths(struct: BpyStruct, incoming: tuple[Snapshot, ...] = ()) -> frozenset[RnaPath]:
+def skipped_paths(struct: BpyStruct, incoming: tuple[Snapshot, ...] = ()) -> frozenset[str]:
     """Returns preset exclusions in live groups and collection rows declared by a preset."""
 
-    def paths(owner: BpyStruct, path: RnaPath) -> Generator[RnaPath]:
+    def paths(owner: BpyStruct, path: str) -> Generator[str]:
         for descriptor in Descriptor.saved(owner):
             prop = descriptor.prop
-            slot = (*path, prop.identifier)
+            slot = joined(path, prop.identifier)
             match prop:
                 case _ if prop.is_skip_preset:
                     yield slot
                 case bpy.types.PointerProperty() if isinstance(group := getattr(owner, prop.identifier), bpy.types.PropertyGroup):
                     yield from paths(group, slot)
                 case bpy.types.CollectionProperty():
-                    yield from (nested for step, item in collection_items(owner, prop) if isinstance(item, bpy.types.PropertyGroup) for nested in paths(item, (*slot, step)))
+                    yield from (nested for step, item in collection_items(owner, prop) if isinstance(item, bpy.types.PropertyGroup) for nested in paths(item, joined(slot, step)))
                 case _:
                     pass
 
-    live = frozenset(paths(struct, ()))
-    prefixes = {
-        full[:index]
-        for snapshot in incoming
-        for owner, captured in snapshot.tree.rows
-        for full in (owner, *((*owner, *member) for member, _ in captured.rows))
-        for index, step in enumerate(full, 1)
-        if isinstance(step, str)
-    }
-    return live.union(path for path in prefixes - live for member in Descriptor.resolve(type(struct), path, bpy.types.Property).to_option().to_list() if member.prop.is_skip_preset)
+    live = frozenset(paths(struct, ""))
+    passed = {prefix for snapshot in incoming for path in (*snapshot.tree.nodes, *snapshot.values) for prefix in prefixes(path)}
+    return live.union(path for path in passed - live for member in Descriptor.resolve(type(struct), path, bpy.types.Property).to_option().to_list() if member.prop.is_skip_preset)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

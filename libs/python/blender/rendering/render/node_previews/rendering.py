@@ -1,5 +1,6 @@
 """Isolated geometry and field renders for node thumbnails."""
 
+from collections.abc import Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
 import itertools
@@ -15,11 +16,11 @@ from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.writes import assigned, written
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import write
 from rasm.materials.overrides import Clay, shaded
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.graphs import Graph
-from rasm.nodes.settings.contents import Members
 from rasm.nodes.trees.editing import active_output, group_tree, new_node, set_group_tree, tree_of
 from rasm.nodes.trees.links import endpoints, new_link
 from rasm.nodes.trees.reconciliation import reconcile_tree
@@ -59,7 +60,7 @@ def _copied[T: bpy.types.ID](addon: Addon, block: T, copies: ExitStack) -> Outco
     def built() -> Outcome[T]:
         return catch(block.copy, exception=RuntimeError)().map_error(refused).bind(lambda copied: option.of_optional(copied).to_result_with(refused))
 
-    return Ownership(kind=type(block), key="preview_route", persistence=Persistence.RUNTIME, single=False).acquire(addon.manifest.id, built, scope=Some(copies))
+    return Ownership(kind=type(block), key="preview_route", persistence=Persistence.RUNTIME, single=False).acquire(addon.manifest.id, built, scope=copies)
 
 
 def rendered(addon: Addon, preview: PreviewScene, target: PreviewTarget, size: int, lighting: PreviewLighting, world: Graph) -> Outcome[Readback]:
@@ -83,13 +84,15 @@ def _swatched(addon: Addon, target: PreviewTarget) -> Outcome[bpy.types.Material
     aov = Some(addon.identifier(PreviewScene.value)) if target.valued else NOTHING
 
     def graph(source: bpy.types.Node) -> Outcome[Graph]:
-        own: Members = {member.path: member.read(source) for member in Descriptor.saved(source, lambda prop: not prop.is_readonly and prop.identifier not in bpy.types.Node.bl_rna.properties)}
+        own: Mapping[str, Value] = {
+            member.path: member.read(source) for member in Descriptor.saved(source, lambda prop: not prop.is_readonly and prop.identifier not in bpy.types.Node.bl_rna.properties)
+        }
         coordinates = Expr(kind=bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector, key=Some("coordinates"))
         inputs = tuple(
             (item.identifier, coordinates if item.type == "VECTOR" else found.read(item))
             for item in source.inputs
             if not item.is_linked
-            for found in Descriptor.resolve(item, ("default_value",), bpy.types.Property).to_option().to_list()
+            for found in Descriptor.resolve(item, "default_value", bpy.types.Property).to_option().to_list()
         )
         field = Expr(kind=type(source), inputs=inputs, members=own, socket=target.socket, key=Some("field"))
         emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", field),), socket="Emission", key=Some("emission"))
@@ -113,7 +116,7 @@ def _clayed(addon: Addon, copies: ExitStack, target: PreviewTarget) -> Outcome[b
             return accumulated((
                 socket_at(node.inputs, "Geometry").bind(lambda socket: new_link(group, upstream, socket)),
                 socket_at(node.outputs, "Geometry").bind(lambda socket: new_link(group, socket, output.inputs[0])),
-                socket_at(node.inputs, "Material").bind(lambda socket: written(socket, ("default_value",), material)),
+                socket_at(node.inputs, "Material").bind(lambda socket: write(socket, {"default_value": material})),
             )).map(lambda _: None)
 
         return combined(active_output(group), new_node(group, bpy.types.GeometryNodeSetMaterial)).bind(connected)
@@ -122,10 +125,10 @@ def _clayed(addon: Addon, copies: ExitStack, target: PreviewTarget) -> Outcome[b
         modifiers = copied.modifiers
         modifier = modifiers[editor.modifier]
         return accumulated((
-            assigned(copied, {("hide_render",): False, ("hide_viewport",): False}),
-            written(modifier, ("node_group",), group),
-            assigned(modifier, {("show_viewport",): True, ("show_render",): True}),
-            *(assigned(later, {("show_viewport",): False, ("show_render",): False}) for later in itertools.islice(modifiers, modifiers.find(editor.modifier) + 1, None)),
+            write(copied, {"hide_render": False, "hide_viewport": False}),
+            write(modifier, {"node_group": group}),
+            write(modifier, {"show_viewport": True, "show_render": True}),
+            *(write(later, {"show_viewport": False, "show_render": False}) for later in itertools.islice(modifiers, modifiers.find(editor.modifier) + 1, None)),
             _exposed(addon, copies, target, group).bind(lambda socket: material_set(group, socket, material)),
         )).map(lambda _: copied)
 

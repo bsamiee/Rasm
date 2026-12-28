@@ -6,7 +6,7 @@ from expression import Some
 from rasm.addons.settings.preferences import PreferencesPage
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.scenes import emission_plane
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.render.capture.slots import holds_picture, slots_of
 from rasm.review.history import HISTORY
 from rasm.testing.outcomes import settled
@@ -26,7 +26,7 @@ def test_history_keeps_each_render_blender_started(registered: Registered, camer
     assert material is not None
     scene.display.shading.light = "FLAT"
     scene.display.shading.color_type = "MATERIAL"
-    settled(written(scene.render, ("engine",), "BLENDER_WORKBENCH"))
+    settled(write(scene.render, {"engine": "BLENDER_WORKBENCH"}))
     scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = 12, 8, 100
     scene.render_keep_previous = 1
 

@@ -31,7 +31,7 @@ from rasm.addons.settings.definitions import property_definitions
 from rasm.addons.theme import Color, Metrics, Spacing
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render.previews.queue import PreviewQueue
 from rasm.review.scopes.overlay import ScopeKind, ScopeOverlay, ScopeSample
@@ -112,7 +112,7 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True):
                 Keymap(
                     "Image",
                     (
-                        *((Chord(type=key), OperatorCall.context(bpy.ops.wm.context_toggle, ("screen", attached.name, name))) for key, name in (("O", "high"), ("U", "low"))),
+                        *((Chord(type=key), OperatorCall.context(bpy.ops.wm.context_toggle, f"screen.{attached.name}.{name}")) for key, name in (("O", "high"), ("U", "low"))),
                         (Chord(type="Z"), cycle_loupe),
                     ),
                 ),
@@ -228,6 +228,6 @@ def cycle_loupe(call: Call) -> Outcome[OperatorResult]:
             seq.iter(lambda area: area.tag_redraw())(screen.areas)
             return Finished(reports=(("INFO", f"Loupe {zoom.caption}" if following else "Loupe off"),))
 
-        return assigned(held, {("loupe",): bool(following), ("loupe_zoom",): zoom.name}).map(redrawn)
+        return write(held, {"loupe": bool(following), "loupe_zoom": zoom.name}).map(redrawn)
 
     return context_member(call.context, bpy.types.Screen).bind(lambda screen: SETTINGS.read(call.addon, screen).bind(partial(cycled, screen)))

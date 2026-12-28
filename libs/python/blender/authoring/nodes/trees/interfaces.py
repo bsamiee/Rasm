@@ -6,14 +6,13 @@ from functools import partial
 from types import MappingProxyType
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Ok
 import msgspec
 
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import differing, written
+from rasm.datablocks.rna.writes import differing, write
 from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.settings.contents import EditorSettings
@@ -33,8 +32,8 @@ class InterfaceRow(msgspec.Struct, frozen=True, kw_only=True):
 
     address: Address
     parent: Identifier | None
-    members: Mapping[RnaPath, Value]
-    linked: Mapping[RnaPath, Value] = MappingProxyType({})
+    members: Mapping[str, Value]
+    linked: Mapping[str, Value] = MappingProxyType({})
     control: EditorSettings | None = None
 
     @classmethod
@@ -43,7 +42,7 @@ class InterfaceRow(msgspec.Struct, frozen=True, kw_only=True):
         for address, entry, parent in desired.addressed():
             match entry:
                 case InterfacePanel(key=key, title=title, checkbox=checkbox):
-                    yield cls(address=address, parent=parent, members={("name",): title, ("description",): entry.description, ("default_closed",): entry.closed})
+                    yield cls(address=address, parent=parent, members={"name": title, "description": entry.description, "default_closed": entry.closed})
                     yield from (cls.port(("TOGGLE", key), key, gate) for gate in checkbox.to_list())
                 case socket, _:
                     yield cls.port(address, parent, socket)
@@ -51,8 +50,8 @@ class InterfaceRow(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def port(cls, address: Address, parent: Identifier | None, socket: Socket, /) -> "InterfaceRow":
         """States a socket. A menu takes its default once links give it choices, a toggle its place once its panel holds no draft of it."""
-        late = {("is_panel_toggle",), *((("default_value",),) if socket.base is bpy.types.NodeSocketMenu else ())}
-        held = {("socket_type",): rna_definition(socket.base).identifier, ("name",): socket.title, ("description",): socket.description, **socket.members}
+        late = {"is_panel_toggle", *(("default_value",) if socket.base is bpy.types.NodeSocketMenu else ())}
+        held = {"socket_type": rna_definition(socket.base).identifier, "name": socket.title, "description": socket.description, **socket.members}
         members, linked = ({path: value for path, value in held.items() if (path in late) is waits} for waits in (False, True))
         return cls(address=address, parent=parent, members=members, linked=linked, control=socket.control)
 
@@ -92,7 +91,7 @@ def edited_interface(keys: KeyedTree, desired: Interface, rollback: ExitStack, w
             case bpy.types.NodeTreeInterfacePanel() as live:
                 return live
             case _:
-                added = interface.new_panel(str(row.members["name",]))
+                added = interface.new_panel(str(row.members["name"]))
                 rollback.callback(interface.remove, added)
                 return added
 
@@ -126,29 +125,29 @@ def _entered(tree: bpy.types.NodeTree, row: InterfaceRow, parent: bpy.types.Node
     """Adds a socket, a tree in use getting a copy of a finished draft, as every group node and modifier copies the first native form once."""
     interface = interface_of(tree)
     with ExitStack() as scope:
-        draft = interface.new_socket(str(row.members["name",]), in_out="OUTPUT" if row.address[0] == "OUTPUT" else "INPUT", parent=parent)
+        draft = interface.new_socket(str(row.members["name"]), in_out="OUTPUT" if row.address[0] == "OUTPUT" else "INPUT", parent=parent)
         scope.callback(interface.remove, draft)
         finished = _written(draft, row.members).bind(lambda _: Ok(None) if row.control is None else row.control.drawn(partial(Ok, draft.type_recast()), scope).map(lambda _: None))
         return (
             remove_on_exit(rollback, interface.remove, finished.bind(lambda _: typed(bpy.types.NodeTreeInterfaceSocket, tree, interface.copy(draft))))
             if tree.users
-            else commit(finished.map(lambda _: draft), scope, Some(rollback))
+            else commit(finished.map(lambda _: draft), scope, rollback)
         )
 
 
-def _stated(rollback: ExitStack, watch_users: Callable[[], None], live: InterfaceItem, members: Mapping[RnaPath, Value], /) -> Outcome[bool]:
+def _stated(rollback: ExitStack, watch_users: Callable[[], None], live: InterfaceItem, members: Mapping[str, Value], /) -> Outcome[bool]:
     """Writes members that differ. A rollback puts back every member, as a new socket type resets them."""
     native = live.type_recast()
     if not differing(native, members):
         return Ok(False)
     watch_users()
-    rollback.callback(_written, live, {("name",): live.name, **writable_members(native)})
+    rollback.callback(_written, live, {"name": live.name, **writable_members(native)})
     return _written(live, members)
 
 
-def _written(live: InterfaceItem, members: Mapping[RnaPath, Value], /) -> Outcome[bool]:
+def _written(live: InterfaceItem, members: Mapping[str, Value], /) -> Outcome[bool]:
     """Writes members in order through the class each write leaves the item with, a refused one leaving the rest to follow."""
-    return accumulated(written(live.type_recast(), path, value) for path, value in members.items()).map(lambda priors: any(prior.is_some() for prior in priors))
+    return accumulated(write(live.type_recast(), {path: value}) for path, value in members.items()).map(any)
 
 
 def _moved(interface: bpy.types.NodeTreeInterface, item: bpy.types.NodeTreeInterfaceItem, parent: bpy.types.NodeTreeInterfacePanel, position: int, rollback: ExitStack, /) -> bool:

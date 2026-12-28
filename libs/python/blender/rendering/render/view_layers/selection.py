@@ -6,7 +6,6 @@ from functools import partial
 from itertools import count
 
 import bpy
-from expression import option
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -16,7 +15,7 @@ from rasm.addons.layout.presets import PresetList
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.rna.structs import context_member, owning_id
-from rasm.datablocks.rna.writes import edited
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.transactions import commit
 from rasm.render_jobs.outputs import Fields, NumberKey, OutputName, TextKey
@@ -76,7 +75,7 @@ def rename_layers(scene: bpy.types.Scene, template: str, /, *, scope: ExitStack 
         spare = (name for number in count() if (name := f"_{number}_") not in taken)
         with ExitStack() as rollback:
             swapped = (*zip((layer for layer, _ in changes), spare), *changes)
-            return commit(accumulated(edited(rollback, layer, {"name": name}) for layer, name in swapped).map(lambda _: len(changes)), rollback, option.of_optional(scope))
+            return commit(accumulated(write(layer, {"name": name}, scope=rollback) for layer, name in swapped).map(lambda _: len(changes)), rollback, scope)
 
     return OutputName.of(template).bind(composed).bind(renamed)
 

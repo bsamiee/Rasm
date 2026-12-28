@@ -7,14 +7,14 @@ from types import MappingProxyType
 from typing import Literal, Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option
+from expression import Error, Ok, option
 import msgspec
 
 from rasm.datablocks.ids.ownership import OwnershipTag, property_identifier
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, struct_at
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.interfaces.items import is_zone, SocketItems
 from rasm.nodes.interfaces.panels import Side
 from rasm.nodes.settings.contents import EditorSettings, ItemSettings, NodeContent, SocketMap
@@ -23,7 +23,7 @@ from rasm.nodes.settings.ramps import ColorRamp
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.links import SocketAddress
 from rasm.nodes.trees.sockets import interface_of, interface_sockets, socket_index
-from rasm.nodes.trees.writes import recalled, written_member
+from rasm.nodes.trees.writes import recalled
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import ContentHash
@@ -161,7 +161,7 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case bpy.types.Node():
                 return SocketAddress(node=user, identifier=native, output=side == "OUTPUT").socket()
             case _:
-                return runtime_properties(user, "inputs" if side == "INPUT" else "outputs", native)
+                return runtime_properties(user, f"{'inputs' if side == 'INPUT' else 'outputs'}.{native}")
 
     def value(self, user: GroupUser | bpy.types.Node, key: Identifier, /) -> Outcome[Value | EditorSettings]:
         """Reads the value a user of the tree gives a declared key, a curve or ramp as drawn in the user's own editor."""
@@ -176,12 +176,13 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self.bound(user, key).bind(read)
 
-    def write(self, user: GroupUser | bpy.types.Node, values: Mapping[Identifier, Value | bpy.types.ID | EditorSettings], /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bool]:
+    def write(self, user: GroupUser | bpy.types.Node, values: Mapping[Identifier, Value | bpy.types.ID | EditorSettings], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Writes the values a user of the tree gives declared keys, a curve or ramp into the user's own editor, answering whether any changed. A fault puts every value back, as does the scope when given."""
 
         def entered(rollback: ExitStack, key: Identifier, value: Value | bpy.types.ID | EditorSettings) -> Outcome[bool]:
-            holder = partial(self.bound, user, key)
-            return value.drawn(holder, rollback) if isinstance(value, EditorSettings) else written_member(rollback, holder, _value_path(user), value)
+            if isinstance(value, EditorSettings):
+                return value.drawn(partial(self.bound, user, key), rollback)
+            return self.bound(user, key).bind(lambda live: write(live, {_value_path(user): value}, scope=rollback)).map(bool)
 
         with ExitStack() as rollback:
             return commit(accumulated(entered(rollback, key, value) for key, value in values.items()).map(any), rollback, scope)
@@ -245,14 +246,13 @@ class NodeSockets(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _value_path(user: GroupUser | bpy.types.Node, /) -> RnaPath:
-    return ("default_value" if isinstance(user, bpy.types.Node) else "value",)
+def _value_path(user: GroupUser | bpy.types.Node, /) -> str:
+    return "default_value" if isinstance(user, bpy.types.Node) else "value"
 
 
-def runtime_properties(owner: GroupUser, /, *path: str) -> Outcome[BpyStruct]:
-    """Reads the generated properties of a node group user at a path of native names."""
-    steps: RnaPath = ("properties", *path)
-    return struct_at(owner, steps, bpy.types.bpy_struct).to_result_with(partial(Fault.of, Reason.ABSENT, owner, member=steps[-1]))
+def runtime_properties(owner: GroupUser, path: str, /) -> Outcome[BpyStruct]:
+    """Reads the generated properties of a node group user at a data path beneath them."""
+    return struct_at(owner, f"properties.{path}", bpy.types.bpy_struct).to_result_with(partial(Fault.of, Reason.ABSENT, owner, member=path))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

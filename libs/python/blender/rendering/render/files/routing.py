@@ -30,7 +30,7 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_flag, enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.definitions import group_input, NodeGroup
@@ -153,9 +153,9 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
                         for layer in used(scene)
                         for routing in (self.routing.struct(layer),)
                     ),
-                    scope=Some(rollback),
+                    scope=rollback,
                 )
-                .bind(lambda _: synced(scene, scope=Some(rollback)))
+                .bind(lambda _: synced(scene, scope=rollback))
                 .bind(lambda _: self._graph(scene, held, path, flags))
                 .bind(
                     lambda group: held.map(lambda tree: reconcile_tree(group, tree, self.addon.manifest.id)).default_with(
@@ -208,7 +208,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
         def stock(enabled: frozenset[Descriptor], totals: tuple[Family, ...], derived: tuple[Derived, ...]) -> PassPreset:
             return PassPreset(
                 flags=Snapshot.of(bpy.types.ViewLayer, {flag.path: flag in enabled for _, flag in flags.every}),
-                routing=Snapshot.of(self.routing.form, {("totals",): tuple(sorted(str(member.name) for member in totals)), ("derived",): tuple(sorted(str(member.name) for member in derived))}),
+                routing=Snapshot.of(self.routing.form, {"totals": tuple(sorted(str(member.name) for member in totals)), "derived": tuple(sorted(str(member.name) for member in derived))}),
             )
 
         def captured(layer: bpy.types.ViewLayer) -> Outcome[PassPreset]:
@@ -374,7 +374,7 @@ def pass_file_add(call: Call[bpy.types.PropertyGroup]) -> Outcome[OperatorResult
         return (
             context_member(call.context, bpy.types.ViewLayer)
             .bind(lambda layer: ROUTING.read(call.addon, layer))
-            .bind(lambda routing: assigned(routing.files.add(), {("name",): name, ("output",): source.output.name}))
+            .bind(lambda routing: write(routing.files.add(), {"name": name, "output": source.output.name}))
             .map(lambda _: Finished())
         )
 

@@ -16,10 +16,10 @@ from rasm.addons.operators.operator import OperatorType
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.operators import operator_idname, OperatorFunction, OperatorValue
-from rasm.datablocks.rna.paths import rna, RnaPath
+from rasm.datablocks.rna.paths import joined
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import assigned
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 
@@ -87,7 +87,7 @@ class ResolvedCall(msgspec.Struct, frozen=True):
             option
             .of_optional(try_downcast(bpy.types.OperatorProperties, properties))
             .to_result_with(lambda: Fault.of(Reason.ABSENT, self.idname, member="properties"))
-            .bind(lambda held: assigned(held, dict(expanded(self.pairs))))
+            .bind(lambda held: write(held, dict(expanded(self.pairs))))
             if self.pairs
             else Ok(None)
         )
@@ -110,9 +110,9 @@ class OperatorCall(msgspec.Struct, frozen=True):
         return target if isinstance(target, cls) else cls(target)
 
     @classmethod
-    def context(cls, operator: OperatorFunction, path: RnaPath, /, **values: OperatorValue) -> Self:
+    def context(cls, operator: OperatorFunction, path: str, /, **values: OperatorValue) -> Self:
         """Call one of Blender's `wm.context_*` operators over a data path from the context."""
-        return cls(operator, MappingProxyType({"data_path": rna(path), **values}))
+        return cls(operator, MappingProxyType({"data_path": path, **values}))
 
     def idname(self, addon: Addon, /) -> str:
         """Return the `category.name` of the operator."""
@@ -160,9 +160,9 @@ def _is_group(value: OperatorValue, /) -> TypeIs[Mapping[str, OperatorValue]]:
     return isinstance(value, Mapping)
 
 
-def expanded(pairs: Iterable[tuple[str, OperatorValue]], prefix: RnaPath = (), /) -> Iterator[tuple[RnaPath, Value]]:
+def expanded(pairs: Iterable[tuple[str, OperatorValue]], prefix: str = "", /) -> Iterator[tuple[str, Value]]:
     """Return each setting under its full path, one per member of a nested group."""
-    return chain.from_iterable(expanded(value.items(), path) if _is_group(value) else ((path, value),) for name, value in pairs for path in ((*prefix, name),))
+    return chain.from_iterable(expanded(value.items(), path) if _is_group(value) else ((path, value),) for name, value in pairs for path in (joined(prefix, name),))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

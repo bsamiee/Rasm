@@ -5,15 +5,16 @@ import os
 from pathlib import Path
 
 import bpy
-from expression import NOTHING, Option, Some
+from expression import NOTHING, Option
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.snapshots.restoration import temporary
+from rasm.datablocks.rna.writes import write
 from rasm.rasters.color.processors import color_space
 from rasm.records.faults import Outcome
+from rasm.records.transactions import unwrap
 from rasm.render.capture.files import exr_format
 from rasm.render.capture.results import intermediate
 from rasm.render.capture.slots import private_slot
@@ -48,24 +49,28 @@ def capture_passes(
         with ExitStack() as scope:
             scope.enter_context(intermediate(addon, scene))
             SceneFrame.preserve(scope, scene)
-            temporary(
-                scope,
-                settings,
-                use_compositing=False,
-                use_sequencer=False,
-                use_render_cache=False,
-                use_file_extension=False,
-                use_stamp=False,
-                use_stamp_frame=True,
-                use_stamp_scene=True,
-                filepath=os.fsdecode(bpy.path.template_escape(os.fspath(path))),
+            unwrap(
+                write(
+                    settings,
+                    {
+                        "use_compositing": False,
+                        "use_sequencer": False,
+                        "use_render_cache": False,
+                        "use_file_extension": False,
+                        "use_stamp": False,
+                        "use_stamp_frame": True,
+                        "use_stamp_scene": True,
+                        "filepath": os.fsdecode(bpy.path.template_escape(os.fspath(path))),
+                    },
+                    scope=scope,
+                )
             )
             SceneFrame(frame, subframe).apply(scene)
             layers = selected.map(lambda held: (held,)).default_with(lambda: used(scene))
             requests = tuple(PassRequest(layer=held.name, flags=flags) for held in layers)
             return (
                 private_slot(scope, scene)
-                .bind(lambda _: required(scene, bpy.context, requests, scope=Some(scope)))
+                .bind(lambda _: required(scene, bpy.context, requests, scope=scope))
                 .bind(lambda _: scope.enter_context(exr_format(space.getName(), layered=True).held(settings.image_settings)))
                 .bind(lambda _: NativeRenderer().rendered(addon, scene, call))
                 .map(lambda _: None)

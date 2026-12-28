@@ -33,12 +33,11 @@ from rasm.datablocks.objects.state import ObjectState
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.recovery import Recovery
+from rasm.datablocks.snapshots.recovery import RevertibleEdit
 from rasm.lights.emitters import emitting, light_group, objects_in
 from rasm.lights.panels.lists import picked
 from rasm.lights.worlds.environment import effective_worlds
@@ -122,7 +121,7 @@ class LightGroupEdits(msgspec.Struct, frozen=True, kw_only=True):
     """Light group operators and panel."""
 
     children: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="split_child", persistence=Persistence.USED)
-    cycles: ClassVar[Equals] = Equals(descriptor=Descriptor(root=bpy.types.Context, owner=("scene", "render"), prop=bpy.types.RenderSettings.bl_rna.properties["engine"]), accepted=("CYCLES",))
+    cycles: ClassVar[Equals] = Equals(descriptor=Descriptor(root=bpy.types.Context, owner="scene.render", prop=bpy.types.RenderSettings.bl_rna.properties["engine"]), accepted=("CYCLES",))
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns lobe child ownerships and panel."""
@@ -184,10 +183,12 @@ def light_groups_assign(call: Call[Assignment]) -> Outcome[OperatorResult]:
         shared = converted_value(Name, "Shared Group", properties.shared) if Grouping.SHARED in {lights, emissive, world} else Ok(properties.shared)
 
         def assign(name: Name) -> Outcome[OperatorResult]:
-            return accumulated(written(holder, ("lightgroup",), group).map(lambda prior: prior.map(lambda _: group)) for rule, holder in rules for group in rule.name_for(holder, name).to_list()).map(
+            return accumulated(
+                write(holder, {"lightgroup": group}).map(lambda prior, group=group: (group,) if prior else ()) for rule, holder in rules for group in rule.name_for(holder, name).to_list()
+            ).map(
                 lambda changes: (
                     Finished(reports=(("INFO", f"Light groups {', '.join(sorted(names - {''}))}"),))
-                    if (names := {group for change in changes for group in change.to_list()})
+                    if (names := {group for change in changes for group in change})
                     else Cancelled(reason="Every emitter and world in scope holds its light group")
                 )
             )
@@ -222,25 +223,25 @@ def light_split(call: Call[Split]) -> Outcome[OperatorResult]:
         return Ok(Cancelled(reason="No lobe selected"))
     kept = frozenset(lobe.slot for lobe in chosen_lobes)
     addon, owner = call.addon, LightGroupEdits.children
-    visibility = Recovery.before_after(addon.manifest.id, owner.key)
-    hidden = Snapshot.of(bpy.types.Object, {("hide_render",): True})
+    visibility = RevertibleEdit.of(addon.manifest.id, owner.key)
+    hidden = Snapshot.of(bpy.types.Object, {"hide_render": True})
 
     def split(view_layer: bpy.types.ViewLayer, master: bpy.types.Object, light: bpy.types.Light, stale: tuple[bpy.types.Object, ...]) -> Outcome[int]:
         group, holders = light_group(master.lightgroup or master.name), tuple(master.users_collection)
 
         def child(home: bpy.types.Collection, links: Snapshot, lobe: Lobe) -> Outcome[bpy.types.Object]:
-            values: dict[RnaPath, Value] = {
-                **{(other.value,): other is lobe for other in Lobe},
-                ("visible_camera",): master.visible_camera and lobe is Lobe.VISIBLE_DIFFUSE,
-                ("visible_shadow",): master.visible_shadow,
-                ("hide_render",): False,
-                ("lightgroup",): f"{group}_{lobe.label.lower()}",
+            values: dict[str, Value] = {
+                **{other.value: other is lobe for other in Lobe},
+                "visible_camera": master.visible_camera and lobe is Lobe.VISIBLE_DIFFUSE,
+                "visible_shadow": master.visible_shadow,
+                "hide_render": False,
+                "lightgroup": f"{group}_{lobe.label.lower()}",
             }
             state = ObjectState(parent=Some(IdReference.of(master)), values=Some(Snapshot.of(bpy.types.Object, values)), placement=Some(Matrix.Identity(4)), hidden=Some(True))
             return (
                 owner
-                .acquire(addon.manifest.id, lambda: spawned(f"{master.name} {lobe.label}", light, home), source=Some(master), slot=Some(lobe.slot), scope=Some(rollback))
-                .bind(lambda item: accumulated(relinked(collection, (item,), linked=True, scope=Some(rollback)) for collection in holders).map(lambda _: item))
+                .acquire(addon.manifest.id, lambda: spawned(f"{master.name} {lobe.label}", light, home), source=Some(master), slot=Some(lobe.slot), scope=rollback)
+                .bind(lambda item: accumulated(relinked(collection, (item,), linked=True, scope=rollback) for collection in holders).map(lambda _: item))
                 .bind(lambda item: accumulated((state.apply(item, (view_layer,)).map(lambda _: None), links.apply(item.light_linking).outcome)).map(lambda _: item))
             )
 
@@ -248,7 +249,7 @@ def light_split(call: Call[Split]) -> Outcome[OperatorResult]:
             return commit(
                 combined(option.of_optional(next(iter(holders), None)).to_result_with(lambda: Fault.of(Reason.ABSENT, master, member="users_collection")), Snapshot.capture(master.light_linking))
                 .bind(lambda home, links: accumulated(child(home, links, lobe) for lobe in chosen_lobes))
-                .bind(lambda _: visibility.recorded(master, ((master, hidden),), lambda ends: ends, scope=rollback, report=addon.log.faults))
+                .bind(lambda _: visibility.apply(master, ((master, hidden),), scope=rollback, report=addon.log.faults))
                 .bind(lambda _: remove_ids(stale)),
                 rollback,
             )
@@ -287,9 +288,9 @@ def light_unsplit(call: Call) -> Outcome[OperatorResult]:
         match selected_splits(view_layer, call.addon):
             case held if held:
                 addon = call.addon
-                recovery = Recovery.before_after(addon.manifest.id, LightGroupEdits.children.key)
+                recovery = RevertibleEdit.of(addon.manifest.id, LightGroupEdits.children.key)
                 with ExitStack() as rollback:
-                    changes = completed(recovery.reverted(item, scope=rollback, report=addon.log.faults) for item in held)
+                    changes = completed(recovery.revert(item, scope=rollback, report=addon.log.faults) for item in held)
                     return commit(changes.bind(lambda _: remove_ids(tuple(chain.from_iterable(held.values())))), rollback).map(lambda count: Finished(reports=(("INFO", f"Removed {count} children"),)))
             case _:
                 return Ok(Cancelled(reason="No split light selected"))

@@ -24,15 +24,14 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.scopes import Scenes
 from rasm.datablocks.objects.selection import active_object
-from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import bpy_type, context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.recovery import Recovery
+from rasm.datablocks.snapshots.recovery import RevertibleEdit
 from rasm.lights.emitters import emitters, emitting, objects_in, strengths
 from rasm.lights.photometry import TEMPERATURE
-from rasm.records.faults import accumulated, combined, completed, Outcome
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.transactions import commit
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -119,21 +118,19 @@ def picked(chosen_items: frozenset[bpy.types.Object], view_layer: bpy.types.View
 
 
 def _soloed(scene: bpy.types.Scene, chosen: bpy.types.Object | None, addon: Addon, /) -> Outcome[OperatorResult]:
-    recovery = Recovery.before_after(addon.manifest.id, "solo")
-    hidden = Snapshot.of(bpy.types.Object, {("hide_render",): True, ("hide_viewport",): True})
-    wanted = frozenset(item for item in emitters(scene) if item != chosen) if chosen is not None else frozenset()
-    held = frozenset(item for item in scene.objects if item.get(recovery.stored.name) is not None)
-    changed = tuple(item for item in scene.objects if (item in held) != (item in wanted))
+    solo = RevertibleEdit.of(addon.manifest.id, "solo")
+    hidden = Snapshot.of(bpy.types.Object, {"hide_render": True, "hide_viewport": True})
+    others = tuple((item, hidden) for item in emitters(scene) if item != chosen) if chosen is not None else ()
+
+    def finished(released: WriteReport | None, hid: WriteReport) -> OperatorResult:
+        shown = frozenset(released.written) if released is not None else frozenset[str]()
+        return Finished() if shown != frozenset(hid.written) else Cancelled(reason="Emitter visibility already matches the solo selection")
+
     with ExitStack() as rollback:
-        changes = (
-            (
-                recovery.reverted(item, scope=rollback, report=addon.log.faults)
-                if item in held
-                else recovery.recorded(item, ((item, hidden),), lambda ends: ends, scope=rollback, report=addon.log.faults)
-            ).map(lambda _: None)
-            for item in changed
+        edit = solo.revert(scene, scope=rollback, report=addon.log.faults).bind(
+            lambda released: solo.apply(scene, others, scope=rollback, report=addon.log.faults).map(lambda hid: finished(released, hid))
         )
-        return commit(completed(changes).map(lambda _: Finished()) if changed else Ok(Cancelled(reason="Emitter visibility already matches the solo selection")), rollback)
+        return commit(edit, rollback)
 
 
 @Operator.of()
@@ -153,15 +150,15 @@ def light_bulk(call: Call[Bulk]) -> Outcome[OperatorResult]:
     """Multiplies power and emission in scope, optionally shifting exposure and writing blackbody temperature."""
     factor = call.properties.factor
     exposure_delta = call.properties.exposure_delta
-    colored = dict[RnaPath, Value]({("use_temperature",): True, ("temperature",): call.properties.temperature} if call.properties.use_temperature else {})
+    colored = dict[str, Value]({"use_temperature": True, "temperature": call.properties.temperature} if call.properties.use_temperature else {})
 
     def adjusted(owners: tuple[bpy.types.Scene | bpy.types.ViewLayer | bpy.types.Object, ...], /) -> Outcome[OperatorResult]:
         items = objects_in(owners)
         lights = dict.fromkeys(item.data for item in items if isinstance(item.data, bpy.types.PointLight | bpy.types.SpotLight | bpy.types.AreaLight | bpy.types.SunLight))
         materials = dict.fromkeys(slot.material for item in items for slot in item.material_slots if slot.material is not None)
         sockets = dict.fromkeys(socket for material in materials for socket, linked in strengths(material) if not linked)
-        power = (Snapshot.of(type(light), {("energy",): light.energy * factor, ("exposure",): light.exposure + exposure_delta, **colored}).apply(light) for light in lights)
-        emission = (Snapshot.of(type(socket), {("default_value",): socket.default_value * factor}).apply(socket) for socket in sockets)
+        power = (Snapshot.of(type(light), {"energy": light.energy * factor, "exposure": light.exposure + exposure_delta, **colored}).apply(light) for light in lights)
+        emission = (Snapshot.of(type(socket), {"default_value": socket.default_value * factor}).apply(socket) for socket in sockets)
         return Finished.of(WriteReport.join(chain(power, emission)), unchanged="No light or unlinked emission strength in scope takes a new value")
 
     return ScopeForm.chosen(call.properties).bind(lambda scope: scope.owners(call.context)).bind(adjusted)

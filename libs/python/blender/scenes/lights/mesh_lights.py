@@ -32,7 +32,7 @@ from rasm.datablocks.objects.geometry import shaped, VERTEX
 from rasm.datablocks.objects.state import ObjectState
 from rasm.datablocks.rna.limits import storable_floats
 from rasm.datablocks.rna.structs import bpy_type, context_member
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.lights.photometry import TEMPERATURE
 from rasm.lights.surfaces import show_surface
@@ -103,14 +103,14 @@ def lit(record: MeshLight, item: bpy.types.Object, addon: Addon) -> Outcome[None
         if record.single_sided
         else emission
     )
-    visibility = Snapshot.of(bpy.types.Object, {("visible_camera",): record.camera, ("visible_shadow",): False, ("show_wire",): True, ("show_all_edges",): True})
+    visibility = Snapshot.of(bpy.types.Object, {"visible_camera": record.camera, "visible_shadow": False, "show_wire": True, "show_all_edges": True})
     vertices = storable_floats(VERTEX, numpy.array((half, half / record.aspect, 0.0)) * ((-1, -1, 0), (-1, 1, 0), (1, 1, 0), (1, -1, 0)))
 
     return (
         combined(typed(bpy.types.Mesh, f"{item!r}.data", item.data), vertices)
         .bind(lambda mesh, corners: shaped(mesh, corners, (range(len(corners)),)))
         .bind(lambda _: show_surface(item, surface, MeshLights.material, addon.manifest.id))
-        .bind(lambda material: written(material, ("cycles", "emission_sampling"), "FRONT" if record.single_sided else "AUTO"))
+        .bind(lambda material: write(material, {"cycles.emission_sampling": "FRONT" if record.single_sided else "AUTO"}))
         .bind(lambda _: visibility.apply(item).outcome)
     )
 

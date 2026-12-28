@@ -102,7 +102,7 @@ def asset_libraries(context: bpy.types.Context | None = None, /, *, data: bpy.ty
 def import_block[T: bpy.types.ID](path: Path, kind: type[T], name: str, library: AssetLibrary, /) -> Outcome[T]:
     """Imports one asset of a file as Blender's asset browser does for its library."""
     file, selection = LibraryFile(path), {kind: (name,)}
-    method = library.import_method or Descriptor.of(bpy.types.UserAssetLibrary, ("import_method",), bpy.types.EnumProperty).prop.default
+    method = library.import_method or Descriptor.of(bpy.types.UserAssetLibrary, "import_method", bpy.types.EnumProperty).prop.default
     match method:
         case "LINK" | "PACK":
             blocks = file.link(selection, pack=method == "PACK", relative=bool(library.use_relative_path))

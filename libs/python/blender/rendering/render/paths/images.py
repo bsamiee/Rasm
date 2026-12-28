@@ -24,7 +24,7 @@ from rasm.render_jobs.outputs import TextKey
 
 PROJECT_ROOT: Final = "project_root"
 NATIVE: Final = MappingProxyType({TextKey.SCENE: "scene_name", TextKey.CAMERA: "camera_name", TextKey.FILE: "blend_name"})
-CAPACITY: Final = Descriptor.of(bpy.types.RenderSettings, ("filepath",), bpy.types.StringProperty).prop.length_max
+CAPACITY: Final = Descriptor.of(bpy.types.RenderSettings, "filepath", bpy.types.StringProperty).prop.length_max
 IMAGE_EXTENSIONS: Final[tuple[str, ...]] = tuple(bpy.path.__dict__["extensions_image"])
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

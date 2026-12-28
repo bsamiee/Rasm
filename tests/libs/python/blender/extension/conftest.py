@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import override
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 import numpy
 from numpy.typing import NDArray
 import pytest
@@ -68,7 +68,7 @@ def eval_graph(extension: Extension, scene: bpy.types.Scene) -> Callable[[Callab
         preview, effect = PreviewScene(), CompositorEffect(GraphSample, mix=mix)
         with Registration(extension.package, (preview, effect), log=Telemetry).opened() as opened, ExitStack() as scope:
             addon = settled(opened)
-            entry = settled(effect.appended(addon, scene, Entry(GraphSample()), scope=Some(scope)))
+            entry = settled(effect.appended(addon, scene, Entry(GraphSample()), scope=scope))
             return PreviewSampler(addon, scene, preview)((entry,), plane)
 
     return evaluate

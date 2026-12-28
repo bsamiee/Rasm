@@ -30,7 +30,7 @@ from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.conditions import Condition, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.color.management import display_view
 from rasm.image_data.images import load_image
 from rasm.nodes.groups.graphs import Graph
@@ -114,11 +114,11 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def toggle_node_previews(self, call: Call) -> Outcome[OperatorResult]:
         """Toggle node editor thumbnails."""
-        return self.flipped(call, lambda held: written(held, ("enabled",), not held.enabled))
+        return self.flipped(call, lambda held: write(held, {"enabled": not held.enabled}))
 
     def enlarge_node_preview(self, call: Call) -> Outcome[OperatorResult]:
         """Toggle the larger active node thumbnail on top."""
-        return self.flipped(call, lambda held: written(held, ("use_enlarge",), not held.use_enlarge))
+        return self.flipped(call, lambda held: write(held, {"use_enlarge": not held.use_enlarge}))
 
     def refresh_node_previews(self, call: Call) -> Outcome[OperatorResult]:
         """Render every thumbnail again."""
@@ -247,14 +247,14 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@Operator.of(condition=NodePreview.condition & Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("edit_tree", "is_editable"), bpy.types.BoolProperty)))
+@Operator.of(condition=NodePreview.condition & Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "edit_tree.is_editable", bpy.types.BoolProperty)))
 def mark_node_previews(call: Call) -> Outcome[OperatorResult]:
     """Toggle the node preview each selected node shows under the Marked scope."""
     match tuple(call.context.selected_nodes):
         case ():
             return Ok(Cancelled(reason="No node selected"))
         case nodes:
-            edits = tuple(written(node, ("show_preview",), not node.show_preview) for node in nodes)
+            edits = tuple(write(node, {"show_preview": not node.show_preview}) for node in nodes)
             return Finished.of(edits, reports=(("INFO", f"Toggled {sum(edit.is_ok() for edit in edits)} node marks"),))
 
 

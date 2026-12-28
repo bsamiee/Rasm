@@ -45,7 +45,7 @@ from rasm.compositing.stacks.store import LayerStackService, Selection
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.enums import IconedItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.color.management import display_view
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.keys import KeyedTree
@@ -163,7 +163,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def selected(pick: StackLook, *, changed: bool) -> Outcome[bool]:
                 with ExitStack() as scope:
                     scope.callback(self.picking_guard.reset, self.picking_guard.set(True))
-                    return accumulated((written(pick, ("look",), key), written(pick, ("strength",), strength))).map(lambda fields: changed or any(field.is_some() for field in fields))
+                    return accumulated((write(pick, {"look": key}), write(pick, {"strength": strength}))).map(lambda fields: changed or any(field.is_some() for field in fields))
 
             desired = Ok(False) if key == UNPICKED else combined(self.stacks.bound(addon), self.preset.loaded(addon, key)).bind(lambda stack, preset: stack.looked(scene, preset, strength, context))
             return combined(desired, self.looking.read(addon, scene)).bind(lambda changed, pick: selected(pick, changed=changed))

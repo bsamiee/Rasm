@@ -14,10 +14,8 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.compositing.preparation.graph import StagedScene
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.writes import assigned
-from rasm.datablocks.snapshots.restoration import temporary
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.groups.graphs import INPUTS
-from rasm.nodes.settings.contents import member_paths
 from rasm.nodes.trees.editing import new_node
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import new_link
@@ -26,6 +24,7 @@ from rasm.rasters.color.processors import color_space
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Outcome
+from rasm.records.transactions import unwrap
 from rasm.render.capture.files import exr_format, file_output
 from rasm.render.compositor_effects import COLOR_INPUT
 from rasm.render.files.nodes import FileItem, FileItems
@@ -38,7 +37,7 @@ def captured_input(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneC
     with ExitStack() as selected, TemporaryDirectory(dir=bpy.app.tempdir) as directory, bpy.context.temp_override(scene=scene):
         entries = tuple(scene.compositor_effects)
         selected_at = entries.index(entry)
-        seq.iter(lambda pair: temporary(selected, pair[1], enable_for_render=pair[1].enable_for_preview if pair[0] < selected_at else pair[1] == entry))(enumerate(entries))
+        seq.iter(lambda pair: unwrap(write(pair[1], {"enable_for_render": pair[1].enable_for_preview if pair[0] < selected_at else pair[1] == entry}, scope=selected)))(enumerate(entries))
         staging = StagedScene(addon, scene)
         path = Path(directory, "entering.exr")
 
@@ -47,7 +46,7 @@ def captured_input(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneC
                 return (
                     FileItems(items={path.stem: FileItem(name=path.stem, socket_type="RGBA")})
                     .apply(target, addon.manifest.id, NOTHING, selected)
-                    .bind(lambda _: assigned(target, member_paths(file_output(path.parent, "", exr_format(linear.getName())))))
+                    .bind(lambda _: write(target, file_output(path.parent, "", exr_format(linear.getName()))))
                     .bind(lambda _: socket_at(target.inputs, 0))
                     .bind(lambda inlet: new_link(tree, socket, inlet))
                     .map(lambda _: None)

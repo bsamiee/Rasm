@@ -9,12 +9,12 @@ from expression import NOTHING, Option, Some
 import msgspec.structs
 
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.values import Expr, Input, socket_type_of
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.items import ItemCollection, SocketItem, SocketItems
 from rasm.nodes.interfaces.socket_types import StructureType
 from rasm.nodes.interfaces.sockets import Fixed, Socket, takes_expression, value_types
-from rasm.nodes.settings.contents import Members
 from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-DOMAINS: Final = frozenset(item.identifier for item in Descriptor.of(bpy.types.SimulationStateItem, ("attribute_domain",), bpy.types.EnumProperty).prop.enum_items_static)
+DOMAINS: Final = frozenset(item.identifier for item in Descriptor.of(bpy.types.SimulationStateItem, "attribute_domain", bpy.types.EnumProperty).prop.enum_items_static)
 DOMAIN_SECTIONS: Final = frozenset({ItemCollection.STATE, ItemCollection.GENERATION})
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -163,7 +163,7 @@ def region_input(kind: type[bpy.types.Node], key: Option[Identifier], /, *inputs
     return Expr(kind=kind, inputs=inputs, key=key.map(lambda base: f"{base}_in"), region=object())
 
 
-def region_output(kind: type[bpy.types.Node], entry: Expr, key: Option[Identifier], content: Option[SocketItems], members: Members, /, *inputs: tuple[str, Input]) -> Expr:
+def region_output(kind: type[bpy.types.Node], entry: Expr, key: Option[Identifier], content: Option[SocketItems], members: Mapping[str, Value], /, *inputs: tuple[str, Input]) -> Expr:
     """Leaves the region an entry opened under the saved output key."""
     return Expr(kind=kind, inputs=inputs, members=members, content=content, key=key.map(lambda base: f"{base}_out"), paired=Some(entry))
 
@@ -179,7 +179,7 @@ def carried_zone[S: InputRecord](
     *,
     initial: tuple[tuple[str, Input], ...] = (),
     final: tuple[tuple[str, Input], ...] = (),
-    members: Members = MappingProxyType({}),
+    members: Mapping[str, Value] = MappingProxyType({}),
 ) -> S:
     """Carries a record from a paired entry through a body to its exit, a single value free to come back as a field."""
 

@@ -6,19 +6,19 @@ from types import MappingProxyType
 from typing import Final
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Some
 
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.objects.collections import collection_entries, created, relinked
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import struct_at
-from rasm.datablocks.rna.writes import edited
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import completed, Outcome
 from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-LINK_STATE: Final = Descriptor.of(bpy.types.CollectionLightLinking, ("link_state",), bpy.types.EnumProperty)
+LINK_STATE: Final = Descriptor.of(bpy.types.CollectionLightLinking, "link_state", bpy.types.EnumProperty)
 RECEIVERS: Final = Descriptor(root=bpy.types.ObjectLightLinking, prop=bpy.types.ObjectLightLinking.bl_rna.properties["receiver_collection"])
 BLOCKERS: Final = Descriptor(root=bpy.types.ObjectLightLinking, prop=bpy.types.ObjectLightLinking.bl_rna.properties["blocker_collection"])
 LINK_SETS: Final[Mapping[Descriptor, Ownership[bpy.types.Collection]]] = MappingProxyType({
@@ -33,15 +33,7 @@ type Linked = bpy.types.Object | bpy.types.Collection
 
 
 def link_light(
-    light: bpy.types.Object,
-    link: Descriptor,
-    members: Iterable[Linked] | Mapping[Linked, str],
-    owner: bpy.types.Object,
-    namespace: str,
-    /,
-    *,
-    replace: bool = False,
-    scope: Option[ExitStack] = NOTHING,
+    light: bpy.types.Object, link: Descriptor, members: Iterable[Linked] | Mapping[Linked, str], owner: bpy.types.Object, namespace: str, /, *, replace: bool = False, scope: ExitStack | None = None
 ) -> Outcome[bpy.types.Collection]:
     """Limits a light, or its shadows, to some objects.
 
@@ -66,13 +58,13 @@ def link_light(
 
         def set_states() -> Outcome[tuple[None, ...]]:
             entries = collection_entries(collection)
-            return completed(edited(rollback, entries[item].light_linking, {LINK_STATE.prop.identifier: state}) for item, state in states.items())
+            return completed(write(entries[item].light_linking, {LINK_STATE.prop.identifier: state}, scope=rollback) for item, state in states.items())
 
         return (
-            relinked(collection, stale, linked=False, scope=Some(rollback))
-            .bind(lambda _: relinked(collection, tuple(states), linked=True, scope=Some(rollback)))
+            relinked(collection, stale, linked=False, scope=rollback)
+            .bind(lambda _: relinked(collection, tuple(states), linked=True, scope=rollback))
             .bind(lambda _: set_states())
-            .bind(lambda _: edited(rollback, slot, {link.prop.identifier: collection}))
+            .bind(lambda _: write(slot, {link.prop.identifier: collection}, scope=rollback))
             .map(lambda _: collection)
         )
 
@@ -80,17 +72,17 @@ def link_light(
         collection = (
             struct_at(slot, link.path, bpy.types.Collection)
             .map(Ok)
-            .default_with(lambda: ownership.acquire(namespace, lambda: created(NOTHING, f"{owner.name} {link.prop.name}"), source=source, scope=Some(rollback)))
+            .default_with(lambda: ownership.acquire(namespace, lambda: created(NOTHING, f"{owner.name} {link.prop.name}"), source=source, scope=rollback))
         )
         return commit(collection.bind(fill), rollback, scope)
 
 
-def unlink_light(light: bpy.types.Object, link: Descriptor, owner: bpy.types.Object, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def unlink_light(light: bpy.types.Object, link: Descriptor, owner: bpy.types.Object, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
     """Lets a light reach everything again where the owner's collection limits it. A collection a person chose stays."""
     slot = light.light_linking
     mine = struct_at(slot, link.path, bpy.types.Collection).bind(lambda held: LINK_SETS[link].tag(namespace, held)).filter(lambda tag: tag.source == Some(owner))
     with ExitStack() as rollback:
-        return commit(edited(rollback, slot, {link.prop.identifier: None}) if mine.is_some() else Ok(None), rollback, scope)
+        return commit(write(slot, {link.prop.identifier: None}, scope=rollback) if mine.is_some() else Ok(None), rollback, scope)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

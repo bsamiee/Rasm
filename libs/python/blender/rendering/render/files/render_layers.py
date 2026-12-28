@@ -9,7 +9,7 @@ from expression import Ok, option
 from expression.collections import seq
 
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.trees.editing import new_group, new_node
 from rasm.records.faults import accumulated, Outcome
@@ -48,7 +48,7 @@ def render_layers[T](
                 return (
                     remove_on_exit(scope, bpy.data.node_groups.remove, new_group(bpy.types.CompositorNodeTree, bpy.types.CompositorNodeRLayers.__name__))
                     .bind(lambda tree: new_node(tree, bpy.types.CompositorNodeRLayers))
-                    .bind(lambda node: written(node, ("scene",), scene).map(lambda _: node))
+                    .bind(lambda node: write(node, {"scene": scene}).map(lambda _: node))
                 )
 
             def declared(layer: bpy.types.ViewLayer) -> Outcome[T]:
@@ -56,7 +56,7 @@ def render_layers[T](
                     option
                     .of_optional(borrowed.get(layer.name))
                     .map(lambda node: read(layer, node))
-                    .default_with(lambda: temporary().bind(lambda node: written(node, ("layer",), layer.name).bind(lambda _: read(layer, node))))
+                    .default_with(lambda: temporary().bind(lambda node: write(node, {"layer": layer.name}).bind(lambda _: read(layer, node))))
                 )
 
             return accumulated(declared(layer).map(lambda found: (layer.name, found)) for layer in requested).map(dict[str, T])

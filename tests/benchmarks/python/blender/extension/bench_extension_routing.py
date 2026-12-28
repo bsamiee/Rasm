@@ -7,7 +7,7 @@ import bpy
 from expression import Ok, Some
 
 from rasm.blender_host.addons import Registered
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.render.files.nodes import FileItems
 from rasm.render.files.passes import FileSplit
 from rasm.render.files.routing import RoutingRow
@@ -23,7 +23,7 @@ def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Regist
     """Time pass routing when one delivery changes from layered to separate EXRs."""
     addon = registered((ScenePaths(), RoutingRow()))
     routing = settled(RoutingRow.bound(addon))
-    settled(written(scene.render, ("engine",), "CYCLES"))
+    settled(write(scene.render, {"engine": "CYCLES"}))
     subject = scene.view_layers[0]
     subject.name = "Hero"
     for name in ("Characters", "Set", "Atmosphere", "Holdouts", "Reflections"):
