@@ -368,4 +368,6 @@ def test_a_live_bake_keeps_the_sign_of_a_highlight_along_v(addon: Addon, receive
     brushed = {"Anisotropic": 0.5, "Anisotropic Rotation": 0.25, "Tangent": uv_frame(uv.name)[1]}
     settled(install_surface(material, worn_paint(uv.name, brushed), addon.manifest.id, method="BUMP"))
     narrow = (1.0 - 0.9 * 0.5) ** 2
-    numpy.testing.assert_allclose(shaded(receiver, uv.name)["haze_anisotropy"][4, 4], ((narrow - 1.0) / (narrow + 1.0), 0.0), atol=2e-3)
+    maps = shaded(receiver, uv.name)
+    stretch = numpy.broadcast_to(maps["haze_anisotropy"], (*maps.extent, 2))
+    numpy.testing.assert_allclose(stretch[4, 4], ((narrow - 1.0) / (narrow + 1.0), 0.0), atol=2e-3)

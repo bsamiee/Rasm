@@ -484,15 +484,17 @@ def stored(content: LayerStack | StackLayer | Entry, /, *, keyed: bool = False) 
         match value:
             case float():
                 return float(numpy.float32(value))
-            case dict():
-                return {name: plain(held) for name, held in value.items() if keyed or name != "key"}
+            case msgspec.Struct():
+                return type(value), {name: plain(held) for name, held in msgspec.structs.asdict(value).items() if keyed or name != "key"}
+            case Mapping():
+                return {name: plain(held) for name, held in value.items()}
             case list() | tuple():
                 return tuple(map(plain, value))
             case _:
                 return value
 
     whole = content if isinstance(content, LayerStack) else LayerStack((content if isinstance(content, StackLayer) else StackLayer("", _effects=(content,)),))
-    return plain(msgspec.to_builtins(whole.edited(layered), order="deterministic"))
+    return plain(whole.edited(layered))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
