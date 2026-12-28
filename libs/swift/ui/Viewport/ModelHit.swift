@@ -192,12 +192,12 @@ extension ModelScene {
             case let camera?:
                 let planes = try [0, 1].map { _ throws(RenderingError) in
                     let textures = try SurfacePlanes.descriptors(width: side, height: side, storage: .shared).map { descriptor throws(RenderingError) in try device.texture(descriptor, label: "Viewport.Picked") }
-                    return try SurfacePlanes(textures, on: device)
+                    return SurfacePlanes(textures)
                 }
                 let submission = try await Self.ring(on: device).submit(label: "Viewport.Picking") { graph throws(RenderingError) in
                     bodies.numbering.reside(in: &graph)
-                    let drawing = try ModelDrawing(draws, of: bodies, in: buffer, from: camera, cut: style.section, width: side, height: side, graph: &graph)
-                    try graph.encode([drawing.surfaces(into: planes[0], on: device), drawing.layer(0, into: planes[1], on: device)], label: "Viewport.Picking")
+                    let drawing = try ModelDrawing(draws, of: bodies, in: buffer, from: camera, cut: style.section, width: side, height: side)
+                    try graph.encode([.plan(drawing.surfaces(draws.surfaces, into: planes[0])), .plan(drawing.surfaces(draws.layers[0], into: planes[1]))], label: "Viewport.Picking")
                 }
                 _ = try await submission.completion()
                 let picked = planes.map { planes in PickedSamples(of: planes, from: pose, through: camera).nearest }

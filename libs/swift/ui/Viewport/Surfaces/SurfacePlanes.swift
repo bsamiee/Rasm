@@ -40,12 +40,8 @@ struct SurfacePlanes: Sendable {
     let identities: any MTLTexture
     let depth: any MTLTexture
     let colors: (any MTLTexture)?
-    private let counts: any MTLTexture
 
-    init(_ planes: [any MTLTexture], on device: any MTLDevice) throws(RenderingError) {
-        (positions, normals, identities, depth, colors) = (planes[0], planes[1], planes[2], planes[3], planes.dropFirst(4).first)
-        counts = try device.texture(Self.descriptor(.rgba32Uint, width: planes[0].width, height: planes[0].height, usage: .renderTarget, storage: .memoryless), label: "Viewport.Counts")
-    }
+    init(_ planes: [any MTLTexture]) { (positions, normals, identities, depth, colors) = (planes[0], planes[1], planes[2], planes[3], planes.dropFirst(4).first) }
 
     static func descriptors(width: Int, height: Int, isColored: Bool = false, storage: MTLStorageMode = .private) -> [MTLTextureDescriptor] {
         let read = [MTLPixelFormat.rgba32Float, .rgba16Float, .rg32Uint].map { format in descriptor(format, width: width, height: height, storage: storage) }
@@ -55,23 +51,6 @@ struct SurfacePlanes: Sendable {
     static func descriptor(_ format: MTLPixelFormat, width: Int, height: Int, usage: MTLTextureUsage = [.renderTarget, .shaderRead], storage: MTLStorageMode = .private) -> MTLTextureDescriptor {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
         (descriptor.usage, descriptor.storageMode) = (usage, storage)
-        return descriptor
-    }
-
-    func pass(counting: Bool, empty: Float) -> sending MTL4RenderPassDescriptor {
-        let descriptor = MTL4RenderPassDescriptor()
-        let own = colors.map { colors in [(colors, MTLStoreAction.store)] } ?? []
-        let targets = [(positions, MTLStoreAction.store), (normals, .store), (identities, .store)] + (counting || colors != nil ? [(counts, .dontCare)] : []) + own
-        targets.enumerated().forEach { index, target in
-            descriptor.colorAttachments[index]?.texture = target.0
-            descriptor.colorAttachments[index]?.loadAction = .clear
-            descriptor.colorAttachments[index]?.storeAction = target.1
-            descriptor.colorAttachments[index]?.clearColor = MTLClearColorMake(0, 0, 0, 0)
-        }
-        descriptor.depthAttachment.texture = depth
-        descriptor.depthAttachment.loadAction = .clear
-        descriptor.depthAttachment.storeAction = .store
-        descriptor.depthAttachment.clearDepth = Double(empty)
         return descriptor
     }
 }

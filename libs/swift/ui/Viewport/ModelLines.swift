@@ -278,11 +278,7 @@ final class ModelInk: Sendable {
 
     func bodies(of scene: ModelScene, from origin: SIMD3<Double>, on device: any MTLDevice) throws(RenderingError) -> ModelBodies {
         try state.withLock { held throws(RenderingError) in
-            let bodies =
-                switch held.bodies {
-                case let bodies?: try bodies.updated(to: scene, from: origin, on: device)
-                case nil: try ModelBodies(scene, from: origin, on: device)
-                }
+            let bodies = try ModelBodies.standing(held.bodies, for: scene, from: origin, on: device)
             held.bodies = bodies
             return bodies
         }

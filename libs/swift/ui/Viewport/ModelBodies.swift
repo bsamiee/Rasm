@@ -70,7 +70,14 @@ struct ModelBodies: Sendable {
 
     // --- [CHANGES]
 
-    func updated(to scene: ModelScene, from origin: SIMD3<Double>, on device: any MTLDevice) throws(RenderingError) -> Self {
+    static func standing(_ held: Self?, for scene: ModelScene, from origin: SIMD3<Double>, on device: any MTLDevice) throws(RenderingError) -> Self {
+        switch held {
+        case let bodies?: try bodies.updated(to: scene, from: origin, on: device)
+        case nil: try Self(scene, from: origin, on: device)
+        }
+    }
+
+    private func updated(to scene: ModelScene, from origin: SIMD3<Double>, on device: any MTLDevice) throws(RenderingError) -> Self {
         switch self.scene == scene {
         case true: return self.origin == origin ? self : Self(scene, from: origin, numbering: numbering, colors: colors)
         case false:
