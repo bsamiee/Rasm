@@ -47,7 +47,7 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
 
     public SKSize Levels(SolvedTheme theme, ScopeKind scope)
         => new(float.Clamp(Available - 4f * (theme.Control + theme.Points(Gap.Row)), 1f, 560f),
-            scope == ScopeKind.Histogram ? Height + theme.Control / 2f : Height + 2.5f * theme.Control);
+            scope.IsHistogram ? Height + theme.Control / 2f : Height + 2.5f * theme.Control);
 
     public static Option<StripLayout> Of(SessionView session)
         => session.Stage.Active.Map(static region => region.Frame.Size).IfNone(session.Stage.Bounds.Size) switch {

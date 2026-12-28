@@ -188,9 +188,9 @@ internal static class ViewportHandles {
         Workspace state = workspace.Value;
         Rectangle3d sheet = frame.Camera.Sheet;
         WidgetStyle style = new() { Stroke = Some(s_white), Reveal = WidgetReveal.Always, OccludedOpacity = 1d };
-        return state.View.Scope != ScopeKind.Waveform ? Widget.Empty
-            : (from levels in state.Picture.Levels.Filter(_ => !state.Picture.LevelsPending)
-               from held in state.View.ScopeColumn.Filter(cell => state.View.Waveform == cell.Signal)
+        return state.View.Scope.Signal.IsNone ? Widget.Empty
+            : (from levels in state.Picture.Levels
+               from held in state.View.ScopeColumn.Filter(cell => state.View.Scope.Signal == Some(cell.Signal))
                from cell in ToneScope.WaveformAt(levels, held.Signal, cells => held.FromPicture ? cells.At(state.View.Spot, held.Signal.Key) : held.Index)
                select new Widget(Seq(cell.Left, cell.Right).Distinct().Map(edge =>
                        new WidgetPart(new Primitive.Path(sheet.PointAt((float)edge, 0d), sheet.PointAt((float)edge, 1d))) { Role = WidgetRole.Guide, Style = style })
@@ -199,12 +199,13 @@ internal static class ViewportHandles {
                        Style = style with { Fill = Some<WidgetPaint>(WidgetPaint.Of(0d, 0d, 1d, 0.14d)) },
                    }))).IfNone(Widget.Empty)
                 + PickSurface(workspace, frame, new Key.Named(nameof(WorkspaceView.ScopeColumn)), Wording.Write(LocalText.Culture, "Levels.Waveform"),
-                    static (held, at) => held.View.Scope != ScopeKind.Waveform ? held : held with {
+                    static (held, at) => held with {
                         View = held.View with {
                             Spot = at,
-                            ScopeColumn = held.Picture.Levels.Filter(_ => !held.Picture.LevelsPending)
-                                .Bind(levels => ToneScope.WaveformAt(levels, held.View.Waveform, cells => cells.At(at, held.View.Waveform.Key)))
-                                .Map(static cell => cell with { FromPicture = true }),
+                            ScopeColumn = (from signal in held.View.Scope.Signal
+                                           from levels in held.Picture.Levels
+                                           from cell in ToneScope.WaveformAt(levels, signal, cells => cells.At(at, signal.Key))
+                                           select cell with { FromPicture = true }),
                         },
                     });
     }
