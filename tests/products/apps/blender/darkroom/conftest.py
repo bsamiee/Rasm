@@ -55,7 +55,7 @@ def build_stage(
     default_precision = installed.symbol(Precision)()
 
     def built(plane: NDArray[numpy.float32], values: Mapping[Identifier, Value], precision: Precision | None, /) -> Stage:
-        raster = frames.Raster(bounds=frames.Region(), shape=plane.shape[:2])
+        raster = frames.Raster(bounds=frames.Rectangle(), shape=plane.shape[:2])
         return stage(identity=identity, values=values, config=ocio_config, image=OpenImageIO.ImageBuf(plane), rasters=(raster, raster), scene=camera_scene, precision=precision or default_precision)
 
     return built
@@ -65,7 +65,7 @@ def build_stage(
 def prepare_queue(installed: Installed, identity: Identity, blender_artifacts: Path, call_op: CallOp) -> Iterator[Callable[[Path, RenderScope, Machine], tuple[RenderQueue, Run, HostCommands]]]:
     """Owns the preference mutations and preparation subprocess for one case."""
     queue_kind = installed.symbol(QueueRun)
-    row = next(row for row in installed("render.workflow").rows if isinstance(row, queue_kind))
+    row = next(row for row in installed("render.queue").rows if isinstance(row, queue_kind))
     dispatcher = settled(row.bound(identity))
     run_type: type[Run] = installed.symbol(Run)
     preferences = bpy.context.preferences

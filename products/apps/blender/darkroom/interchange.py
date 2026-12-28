@@ -91,8 +91,3 @@ def export_usd_collection(call: Call[StageExport]) -> Outcome[Answer]:
         use_instancing=form.use_instancing,
         export_hair=form.export_hair,
     ).map(lambda path: Done.wrote((path,)))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ()

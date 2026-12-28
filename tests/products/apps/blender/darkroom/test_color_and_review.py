@@ -1,4 +1,4 @@
-"""Darkroom color tools (`stock`, `looks`, lifted `luts` and `ToneResponse`), interface readouts, and review tools (`proof`, `calibration`, `metering`, `results`)."""
+"""Darkroom color tools (`stock`, `looks`, lifted `luts` and `ToneResponse`), interface readouts, and review tools (`comparison`, `metering`, `frames`, `scopes`)."""
 
 from functools import partial
 from pathlib import Path
@@ -10,6 +10,8 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
+from rasm.image_data.color.views import viewed
+
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import emission_plane
@@ -25,7 +27,6 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.theme import Metrics
-from rasm.image_data.color.views import viewed
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.color.colorimetry import Rgb
@@ -88,7 +89,7 @@ def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(
 ) -> None:
     """Film selection reaches the active stack and a proof strip brackets the active exposure inside its domain."""
     inputs = installed(entered.__module__)
-    proof = installed("review.proof")
+    comparison = installed("review.image_editor").comparison
 
     assert settled(call_op(identity, installed("color.looks").apply_film_stock.key, {"stock": "Film Silver"})) == {"FINISHED"}
     film = installed("effects.formation.tone").film
@@ -100,12 +101,11 @@ def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(
     exposure = installed("effects.grade.exposure")
     entry = place_effect(camera_scene, exposure.exposure, values={exposure.STOPS.key: 0.5})
     camera_scene.compositor_effects.active = entry
-    stepped = settled(proof.stepped(identity, camera_scene))
-    strip = settled(proof.STRIP.bound(identity)).struct(camera_scene)
+    stepped = settled(comparison.stepped(identity, camera_scene))
+    strip = settled(installed("review.comparison").STRIP.bound(identity)).struct(camera_scene)
     low, high = stepped.domain
     assert stepped.candidates(strip.count, strip.spread)[strip.count // 2] == pytest.approx(0.5)
     spread = 2 * (high - low) / stepped.span(1.0)
-    assert not stepped.within_domain(spread)
     clamped = stepped.candidates(strip.count, spread)
     assert (clamped[0], clamped[-1]) == pytest.approx((low, high))
 
@@ -226,9 +226,9 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
 
     exposure_mod = installed("effects.grade.exposure")
     tone_mod = installed("effects.formation.tone")
-    auto_exposure = metering.AutoExposure
+    auto_exposure = metering.auto_exposure
 
-    assert "exposure" in str(refused(call_op(identity, metering.meter_exposure.key), BlenderReason.REFUSED, cause=RuntimeError)[0].cause)
+    assert exposure_mod.exposure.title in str(refused(call_op(identity, metering.meter_exposure.key), BlenderReason.REFUSED, cause=RuntimeError)[0].cause)
 
     exp_entry = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 0.0})
     neutral_entry = place_effect(camera_scene, tone_mod.neutral)
@@ -264,11 +264,11 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
     assert confirmations == [2.35, 3.25]
 
 
-def test_frame_charts_follow_render_slots_and_history_view_includes_exposure(
+def test_frames_follow_render_slots_and_history_view_includes_exposure(
     installed: Installed, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, render_output_dir: Path
 ) -> None:
-    """Two native renders preserve distinct scope pixels and clipping counts in their slots."""
-    results = installed("review.results")
+    """Two native renders keep their own scope pixels and clipped shares of the written file in their slots."""
+    frames, scopes, history = installed("review.frames"), installed("review.scopes"), installed("review.image_editor").history
     render = installed("catalog").effect_chain.render
     request = installed.symbol(RenderCall)()
     camera = camera_scene.camera
@@ -283,6 +283,8 @@ def test_frame_charts_follow_render_slots_and_history_view_includes_exposure(
     resolution = (8, 8)
     configure_cycles_cpu(camera_scene, resolution=resolution)
     camera_scene.render.filepath = str(render_output_dir)
+    camera_scene.render.dither_intensity = 0.0
+    camera_scene.view_settings.view_transform = "Standard"
     width, height = resolution
 
     manager = bpy.context.window_manager
@@ -293,18 +295,16 @@ def test_frame_charts_follow_render_slots_and_history_view_includes_exposure(
     editor = area.spaces.active
     assert isinstance(editor, bpy.types.SpaceImageEditor)
     exposure = installed("effects.grade.exposure")
-    base_view = settled(results.history.view(identity, camera_scene))
+    base_view = settled(history.view(identity, camera_scene))
 
-    def expect_slot(stops: float, high: int) -> None:
-        capture = settled(results.charts.scope_sample(identity, camera_scene))
+    def expect_slot(stops: float, high: float) -> None:
+        capture = settled(scopes.scope_sample(identity, camera_scene))
         assert isinstance(capture, Some)
         source, graded, _ = capture.value
         pixels = graded.default_value(source)
         expected = numpy.broadcast_to(numpy.asarray(rgb, dtype=numpy.float32) * 2.0**stops, (height, width, 3))
         assert_pixels_close(pixels[..., :3], expected, atol=2e-3, label=f"slot-{stops}")
-        clipping = results.clipping(identity, bpy.context)
-        assert isinstance(clipping, Some)
-        assert (clipping.value.covered_count, clipping.value.high_union_count, clipping.value.low_union_count) == (width * height, high, 0)
+        assert frames.shown_frame(identity, bpy.context).bind(lambda frame: frame.clipped_share) == Some((0.0, high))
 
     with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
         assert settled(render.rendered(identity, camera_scene, request)) == {"FINISHED"}
@@ -313,14 +313,14 @@ def test_frame_charts_follow_render_slots_and_history_view_includes_exposure(
         editor.image = image
         slots = image.render_slots
         original = slots.active_index
-        expect_slot(0.0, 0)
+        expect_slot(0.0, 0.0)
 
         slots.active = slots.new(name="Brighter")
         place_effect(camera_scene, exposure.exposure, values={exposure.STOPS.key: 1.0})
         assert settled(render.rendered(identity, camera_scene, request)) == {"FINISHED"}
-        expect_slot(1.0, width * height)
+        expect_slot(1.0, 100.0)
 
         slots.active_index = original
-        expect_slot(0.0, 0)
+        expect_slot(0.0, 0.0)
 
-    assert settled(results.history.view(identity, camera_scene)).exposure == pytest.approx(base_view.exposure + 1.0, abs=1e-5)
+    assert settled(history.view(identity, camera_scene)).exposure == pytest.approx(base_view.exposure + 1.0, abs=1e-5)

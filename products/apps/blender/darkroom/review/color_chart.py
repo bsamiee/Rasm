@@ -8,7 +8,6 @@ from bl_ui.space_image import IMAGE_PT_image_properties
 from bl_ui.space_node import NODE_PT_active_node_generic
 import bpy
 from expression import option
-from rasm.editors.resources.icons import Icons
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -17,6 +16,7 @@ from rasm.compositing.effects.inputs import entered, path_key
 from rasm.compositing.effects.records import Entry
 from rasm.datablocks.rna.structs import context_member
 from rasm.editors.elements.panels import Beside, Panel
+from rasm.editors.icons import TurnedIcons
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.records.faults import combined, Outcome
 from rasm.render_sessions.calibration.charts import Calibrated, ChartCalibration
@@ -52,12 +52,8 @@ def apply_calibration(call: Call[Empty]) -> Outcome[Answer]:
 
 calibration: Final = ChartCalibration(charts=ChartEditing(horizontal=FLIP, vertical=VERTICAL), actions=(OperatorButton(target=apply_calibration),))
 rows: Final = (
-    Icons(turned=MappingProxyType({VERTICAL: FLIP})),
+    TurnedIcons(turns=MappingProxyType({VERTICAL: FLIP})),
     calibration,
     Panel(section=calibration.section(), at=Beside(IMAGE_PT_image_properties)),
     Panel(section=calibration.node_section(), at=Beside(NODE_PT_active_node_generic)),
 )
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["apply_calibration", "rows"]

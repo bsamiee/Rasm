@@ -38,11 +38,10 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, identity: Identity, inst
     space = area.spaces.active
     assert isinstance(space, bpy.types.SpaceImageEditor)
     window = ui_pump.window
-    results = installed("review.results")
-    viewer = installed("review.viewer")
-    overlay = installed.symbol(Overlay)(area=results.IMAGE_AREA, read=lambda metrics: results.FrameCharts.loupe_read(identity, metrics), draw=viewer.LoupeState.drawn)
+    scopes, loupe = installed("review.scopes"), installed("review.loupe")
+    overlay = installed.symbol(Overlay)(area=scopes.IMAGE_AREA, read=lambda metrics: scopes.loupe_read(identity, metrics), draw=loupe.LoupeState.drawn)
     _, draw = overlay.acquired(identity, region="WINDOW")
-    switches = settled(results.FrameCharts.switches.bound(identity)).struct(window.screen)
+    switches = settled(scopes.SETTINGS.bound(identity)).struct(window.screen)
 
     width, height = 3840, 2160
     colors = ((0.125, 0.25, 0.5), (0.75, 0.375, 0.125))
@@ -56,7 +55,7 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, identity: Identity, inst
         del plate
         image.update()
         temporary(editor, space, image=image)
-        temporary(editor, switches, loupe=True, loupe_zoom=viewer.LoupeZoom.X2.name)
+        temporary(editor, switches, loupe=True, loupe_zoom=loupe.LoupeZoom.X2.name)
         with bpy.context.temp_override(window=window, area=area, region=region):
             bpy.ops.image.view_all(fit_view=True)
         area.tag_redraw()
