@@ -146,13 +146,12 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_film_gate_const
 
 typedef struct SUBJECT(motion) imaging_film_gate {
     imaging_film_marking marking;
-    packed_float2 opening PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Width and height of the opening against the picture. Past 1 the line between frames shows") LANES("width", "height")
-        USUAL(0.9F, 1.1F);
-    packed_float2 center PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Place of the cut from the middle of the frame, independent of the film's motion") LANES("right", "down");
-    float corner PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Radius of the corners of the opening");
-    float clearance PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Distance from the mask to the film. The lens spreads its shadow by this distance divided by the f-number");
-    packed_float2 burrs PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Deviation of the cut and spacing of its burrs, fixed to the metal") LANES("height", "spacing");
-    float bevel PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Width of the sloping face around the opening that catches the lamp");
+    packed_float2 opening PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Aperture relative to the frame. Values above one expose frame lines") LANES("width", "height") USUAL(0.9F, 1.1F);
+    packed_float2 center PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Cut offset from frame center") LANES("right", "down");
+    float corner PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Corner radius");
+    float clearance PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Mask to film distance. Shadow width equals clearance divided by f-number");
+    packed_float2 burrs PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Edge roughness fixed to the gate") LANES("height", "spacing");
+    float bevel PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Reflecting rim width");
     float reflection PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp reflected by the bevel");
     packed_float2 shift PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Place of the picture across and along the film, as it is framed. Film that crept on lies below 0 along it")
         LANES("across", "along");
@@ -946,15 +945,12 @@ template <typename Picture, typename Marks, typename Strip>
     const float2 half_opening = 0.5F * float2(gate.opening) * float2(frame.gauge.picture);
     const float2 local = point - float2(gate.center);
     const float corner = metal::min(gate.corner, metal::min(half_opening.x, half_opening.y));
-    const auto burr = [&] {
-        const float pitch = gate.burrs.y;
-        return gate.burrs.x * gradient_noise(frame.draws(imaging_film_gate_stream))(local / pitch, frame.pixel / pitch).value;
-    };
-    const float cut = gate.burrs.y > 0.0F && gate.burrs.x > 0.0F ? burr() : 0.0F;
-    const float distance = rounded_box(half_opening, corner)(local.x, local.y).distance + cut;
-    const float band = metal::length(float2(gate.clearance * gate.marking.defocus, frame.pixel));
-    const float opened = shape_coverage(distance, band);
-    const float polished = shape_coverage(distance - gate.bevel, band) - opened;
+    const auto burr = [&] { return gate.burrs.x * gradient_noise(frame.draws(imaging_film_gate_stream))(local / gate.burrs.y, frame.pixel / gate.burrs.y).value; };
+    const float cut = metal::all(float2(gate.burrs) > 0.0F) ? burr() : 0.0F;
+    const auto edge = Shape_contour::of(rounded_box(half_opening, corner), local).grown(-cut);
+    const float2 pixel(metal::length(float2(gate.clearance * gate.marking.defocus, frame.pixel)));
+    const float opened = edge.area(pixel);
+    const float polished = edge.grown(gate.bevel).area(pixel) - opened;
     const imaging_film_frame lamp = with<&imaging_film_frame::index>(frame, metal::addsat(frame.index, gate.stood));
     const float3 lighted = passed.rgb * opened + passed.a * polished * gate.reflection;
     const float3 projected_light = lighted * metal::exp2(gate.flicker * lamp.drift(0U, gate.flutter));

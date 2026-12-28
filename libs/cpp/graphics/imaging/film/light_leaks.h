@@ -23,8 +23,7 @@ typedef struct SUBJECT(light) imaging_light_leak {
     float scatter PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+7F, "Length over which the gaps lie") USUAL(0.0F, 4.0e+4F);
     float width PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+6F, "Length of the widest gap") USUAL(300.0F, 2.0e+4F);
     float distance PARAMETER(parameter_unit_micrometer, 1.0F, 1.0e+6F, "Way from a gap to the edge of the frame, which softens the ends of its light") USUAL(100.0F, 5000.0F);
-    packed_float2 slot PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+6F, "Where a mask lets light through, measured inward from that side. A zero width leaves the leak unmasked")
-        LANES("inset", "width");
+    packed_float2 slot PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+6F, "Mask opening from the film edge, zero width for no mask") LANES("inset", "width");
     float reach PARAMETER(parameter_unit_micrometer, 1.0F, 1.0e+7F, "Distance over which the film takes all but 1/e of the light") USUAL(1000.0F, 2.0e+4F);
     float variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which gaps differ in length and light");
     float drift PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+6F, "Deviation of a gap's place as the camera is handled") USUAL(0.0F, 1.0e+4F);
@@ -74,8 +73,8 @@ inline auto imaging_light_leak::operator()(const float2 point) const -> float4 {
     };
     const auto exposed = [&] {
         const float swing = strip ? 0.0F : flicker * frame.drift(~field, pace);
-        const float from_edge = inside - slot.x;
-        const float visible = slot.y > 0.0F ? metal::saturate(0.5F + from_edge / frame.pixel) - metal::saturate(0.5F + (from_edge - slot.y) / frame.pixel) : 1.0F;
+        const float edge = slot.x - inside;
+        const float visible = slot.y > 0.0F ? shape_coverage(edge, frame.pixel) - shape_coverage(edge + slot.y, frame.pixel) : 1.0F;
         const float light = exposure * level * visible * metal::exp2(swing) * metal::exp(-inside / reach) * fold(Steps<imaging_light_leak_limit_openings>(openings), 0.0F, gap);
         const float3 passed(1.0F, transmission, transmission * transmission);
         const float3 layers = float3(color) * light * (back != 0U ? passed : passed.zyx);

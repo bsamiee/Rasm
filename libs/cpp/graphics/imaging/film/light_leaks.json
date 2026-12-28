@@ -2,7 +2,7 @@
     "imaging_light_leak": {
         "camera_back": { "source": "Estimated", "place": "gate", "color": [1.0, 0.95, 0.86], "exposure": 24.0, "back": 1, "transmission": 0.29, "scatter": 18000.0, "width": 6500.0, "distance": 900.0, "reach": 5600.0, "variation": 0.6, "drift": 2600.0, "pace": 1.0, "flicker": 0.4, "openings": 3 },
         "slit": {
-            "source": "Studio estimate for a strip of light 2 mm wide, 5 mm in from the edge of a 36 mm scan. One 18 mm gap, 1 mm off the frame. Neutral light from the emulsion side, five stops over gray falling by 1/e in 4 mm",
+            "source": "Estimated emulsion-side leak, five stops above gray",
             "place": "gate",
             "color": [1.0, 1.0, 1.0],
             "exposure": 32.0,

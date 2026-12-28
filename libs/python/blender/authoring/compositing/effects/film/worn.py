@@ -157,10 +157,10 @@ class GatePassage(msgspec.Struct, frozen=True, kw_only=True):
     use: PanelToggle = True
     look: Annotated[FilmGate, Fixed, msgspec.Meta(description="Machine the film runs through")] = FilmGate.PROJECTOR
     movement: Annotated[float, msgspec.Meta(ge=0.0, le=10.0, description="Weave, jump and breathing of the film against those of the machine", extra={"usual": (0.0, 4.0)})] = 1.0
-    opening: Annotated[tuple[float, float], msgspec.Meta(description="Width and height against those of the machine. A larger opening shows the line between frames")] = (1.0, 1.0)
-    center: Annotated[tuple[float, float], msgspec.Meta(description="Place of the cut in micrometers right and down from the center of the frame")] = (0.0, 0.0)
-    clearance: Annotated[Share, msgspec.Meta(description="Gap between mask and film against that of the machine. Zero casts a sharp shadow")] = 1.0
-    filing: Annotated[Share, msgspec.Meta(description="Burrs and bevel against the cut of the machine. Zero leaves an even edge")] = 1.0
+    opening: Annotated[tuple[float, float], msgspec.Meta(description="Width and height relative to the gate")] = (1.0, 1.0)
+    center: Annotated[tuple[float, float], msgspec.Meta(description="Cut offset in micrometers right and down")] = (0.0, 0.0)
+    clearance: Annotated[Share, msgspec.Meta(description="Fraction of the mask to film distance")] = 1.0
+    filing: Annotated[Share, msgspec.Meta(description="Scale of burrs and bevel")] = 1.0
     flicker: Annotated[float, msgspec.Meta(ge=0.0, le=8.0, description="Deviation of the lamp in stops", extra={"usual": (0.0, 0.3)})] = 0.0
     hair: Annotated[bool, msgspec.Meta(description="Hang a hair in a corner of the gate, where it trembles")] = False
     dust: Annotated[Share, msgspec.Meta(description="Specks caught in the gate. 1 for a gate in fair use", extra={"usual": (0.0, 5.0)})] = 0.0
@@ -237,16 +237,18 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
         strip = {"grain": (self.grain,) * 3, "reel": self.seed}
         aged = {"damage": {"base": self.age.name.lower(), "marking": {"runs": marks.runs}}}
         negative, shown = ((*run, *dirt), strewn) if on_paper else (dirt, (*strewn, *run))
-        strips = (
-            {"camera": {**strip, **aged, **worn((*strewn, *run, *dirt))}}
-            if self.process.is_seen_itself
-            else {"camera": {**strip, **({"damage": {"base": "print"}, **worn(negative)} if negative else {})}, "print": {**strip, **aged, **worn(shown)}}
-        )
+        if self.process.is_seen_itself:
+            strips = {"camera": {**strip, **aged, **worn((*strewn, *run, *dirt))}}
+        else:
+            damage = {"damage": {"base": "print"}, **worn(negative)} if negative else {}
+            strips = {"camera": {**strip, **damage}, "print": {**strip, **aged, **worn(shown)}}
 
-        gate, held = self.gate, looks("imaging_film_gate", self.gate.look.name.lower())
+        gate = self.gate
+        name = gate.look.name.lower()
+        held = looks("imaging_film_gate", name)
         lamp = {"flicker": gate.flicker, "flutter": 12.0} if gate.flicker > 0.0 else {}
         passing = {
-            "base": gate.look.name.lower(),
+            "base": name,
             "center": gate.center,
             "opening": tuple(length * factor for length, factor in zip(held["opening"], gate.opening, strict=True)),
             **_scaled(held, gate.movement, "weave", "jump", "breathing"),
