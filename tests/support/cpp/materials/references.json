@@ -1,11 +1,9 @@
 {
     "pairings": {
         "material_alloy/copper+material_corrosion/green_copper": ["copper/patina-panels"],
-        "crosshatched_copper": ["metal/substance-cross-brushed-copper", "metal/substance-cross-brushed-copper"],
         "material_alloy/iron+material_corrosion/layered_rust": ["metal/polyhaven-rust-coarse-01", "metal/ambientcg-rust-004"],
         "hairline_steel": ["steel/stainless-brushed-elongated", "metal/ambientcg-metal-009"],
         "radial_steel": ["steel/stainless-brushed-radial", "metal/ambientcg-metal-009"],
-        "angel_hair_titanium": ["metal/substance-random-brushed-titanium", "metal/substance-random-brushed-titanium"],
         "material_rock/cipollino+material_abrasion/polished": ["marble/substance-cipollino-marble", "marble/substance-cipollino-marble"],
         "material_rock/onyx+material_abrasion/polished": ["onyx/ambientcg-onyx-015", "onyx/ambientcg-onyx-015"],
         "material_rock/palissandro+material_abrasion/polished": ["marble/palissandro-bronzo", "marble/substance-cipollino-marble"],
