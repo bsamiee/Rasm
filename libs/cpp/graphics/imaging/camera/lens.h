@@ -63,7 +63,7 @@ typedef struct Lens_glass {
 } Lens_glass;
 
 typedef struct Lens {
-    shading_camera_lens projection MEANING("Sensor window, field of view and distortion. A center away from 0 is a shift of the lens");
+    shading_camera_lens projection SUPPLIED("Sensor window, field of view and distortion. A center away from 0 is a shift of the lens");
     Lens_focus focus;
     Lens_pupil pupil;
     Lens_glass glass MEANING("What the glass takes from the light on its way through the opening, which highlights, ghosts and stars all show");

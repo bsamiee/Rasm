@@ -36,17 +36,23 @@ enum {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef enum __attribute__((flag_enum)) imaging_anchor_flags : uint32_t {
+    imaging_anchor_flags_none = 0U,
+    imaging_anchor_flags_target MEANING("Where the camera sees the target, in place of the position") = 1U << 0U,
+    imaging_anchor_flags_foremost MEANING("In front of the scene, so that nothing hides it") = 1U << 1U
+} imaging_anchor_flags;
+
 typedef struct Anchor_parameters {
     shading_camera_pose camera;
     packed_float4 target;
     packed_float2 position;
-    uint32_t projected;
+    imaging_anchor_flags flags;
 } Anchor_parameters;
 
 // --- [LAMP]
 
 typedef struct SUBJECT(light) imaging_lamp {
-    Anchor_parameters anchor MEANING("Place on the picture, or a target the camera sees");
+    Anchor_parameters anchor SUPPLIED("Place on the picture, or a target the camera sees");
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1.0e+9F, "Light of its disc, in the scale of the picture") USUAL(0.0F, 1000.0F);
     float radius PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Radius of its disc in short sides of the picture, which lights the ghosts, softens their edges and widens the spikes of a star")
         USUAL(0.0F, 0.1F);
@@ -166,7 +172,7 @@ static_assert(sizeof(Anchor_parameters) == 164U && alignof(Anchor_parameters) ==
 static_assert(
     sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_ramp) == 12U && sizeof(imaging_flare_color) == 16U && sizeof(imaging_flare_element) == 172U && alignof(imaging_flare_element) == 4U);
 static_assert(sizeof(imaging_flare) == 428U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 220U && alignof(imaging_shafts) == 4U);
-static_assert(__builtin_offsetof(Anchor_parameters, target) == 136U && __builtin_offsetof(Anchor_parameters, projected) == 160U);
+static_assert(__builtin_offsetof(Anchor_parameters, target) == 136U && __builtin_offsetof(Anchor_parameters, flags) == 160U);
 static_assert(__builtin_offsetof(imaging_flare, dust) == 240U && __builtin_offsetof(imaging_flare, reflected) == 420U);
 static_assert(__builtin_offsetof(imaging_flare_element, first) == 32U && __builtin_offsetof(imaging_flare_element, answer) == 132U);
 static_assert(__builtin_offsetof(imaging_shafts, reach) == 184U && __builtin_offsetof(imaging_shafts, seed) == 208U);
@@ -224,8 +230,9 @@ typedef struct SUBJECT(light) imaging_flare_scene {
 
 [[gnu::always_inline]] static inline auto anchor_point(const Anchor_parameters anchor) -> float3 {
     const float4 target = float4(anchor.target);
-    const Projected source = anchor.projected == 0U ? Projected{float2(anchor.position), INFINITY} : camera_pixel(anchor.camera, float4(target.xyz, target.w == 0.0F ? 0.0F : 1.0F));
-    return present(float3(source.point, source.depth), present(source.point));
+    const auto stated = [&](const imaging_anchor_flags flag) { return (uint(anchor.flags) & uint(flag)) != 0U; };
+    const Projected source = stated(imaging_anchor_flags_target) ? camera_pixel(anchor.camera, float4(target.xyz, target.w == 0.0F ? 0.0F : 1.0F)) : Projected{float2(anchor.position), INFINITY};
+    return present(float3(source.point, stated(imaging_anchor_flags_foremost) ? 0.0F : source.depth), present(source.point));
 }
 
 static inline auto falloff_power(const float share, const float power) -> float { return share <= 0.0F ? 0.0F : power == 0.0F ? 1.0F : metal::powr(share, power); }
