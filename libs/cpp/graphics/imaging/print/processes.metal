@@ -484,6 +484,8 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     metal::texture2d_array<float, metal::access::sample> edges [[texture(1)]],
     metal::texture2d_array<float, metal::access::sample> separations [[texture(2)]],
     metal::texture2d<float, metal::access::sample> tooth [[texture(3)]],
+    metal::texture2d_array<float, metal::access::read> ghosts [[texture(4)]],
+    metal::texture2d_array<float, metal::access::read> tracks [[texture(5)]],
     const device Print_process& process [[buffer(0)]]) {
     const uint3 position = grid_index();
     const uint group = position.z;
@@ -502,9 +504,8 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
         const device Print_press& press = plate.press;
         const Print_screen screen = plate.screen;
         const uint own = branch(seeded(process.press), index);
-        const float3 placed = plate_register(plate, branch(seeded(process.registration), index));
         const float band = texel * metal::length(float2(1.0F, 2.0F * press.raggedness / stock.tooth_size));
-        const auto edge_at = [&](const float2 at) { return edges.sample(smooth, exposed(registered(at, placed, plate.stretch)), group)[index % 4U]; };
+        const auto edge_at = [&](const float2 at) { return edges.sample(smooth, exposed(at), group)[index % 4U]; };
         const auto smeared = [&] {
             constexpr uint taps = 4U;
             return fold(Steps<taps>(), INFINITY, [&](const uint tap, const float held) { return metal::min(held, edge_at(point - float2(press.slur) * float(tap) / float(taps - 1U))); });
@@ -526,19 +527,17 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
         const float2 mark = inked(press.chatter.amount > 0.0F ? standing(edge) : edge);
         const float inset = safe_div(mark.y, press.rim);
         const float squeezed = inset > 0.0F ? press.rim_gain * inset * metal::exp(1.0F - inset) : 0.0F;
-        const auto tone = [&] { return separations.sample(bounded_picture, picture_place(process, registered(point, placed, plate.stretch)), group)[index % 4U]; };
+        const auto tone = [&] { return separations.sample(bounded_picture, picture_place(process, plate_place(process, index, point)), group)[index % 4U]; };
         const float deepened = press.depth > 0.0F ? tone_film(press, tone()) : 1.0F;
         const float film = deepened * metal::max(0.0F, 1.0F + squeezed + press.mottle.amount * mottled + press.streaks.amount * streaked);
         const float2 pool = washed(press.wash, point, texel, branch(own, 4U));
         const float dried = press.dryness > 0.0F ? share_below(press.dryness, M_SQRT1_2_F * (streaked + height), texel / press.streaks.width) : 0.0F;
         const float reached = mark.x * (1.0F - share_below(press.starvation, height, texel / stock.tooth_size)) * (1.0F - dried);
         const float thrown = scattered(press.splatter, point, texel, branch(own, 5U)).covered;
-        const auto again = [&](const float2 offset) { return inked(edge_at(point + offset)).x; };
-        const float ghost = press.ghost > 0.0F ? again(float2(press.ghost_offset)) : 0.0F;
+        const auto again = [&](const metal::texture2d_array<float, metal::access::read> other) { return inked(other.read(position.xy, group)[index % 4U]).x; };
+        const float ghost = press.ghost > 0.0F ? again(ghosts) : 0.0F;
         const uint later = metal::subsat(process.count, index + 1U);
-        const auto tracked = [&] {
-            return shape_coverage(metal::abs(point.x - press.feed.place) - 0.5F * press.feed.width, metal::max(texel, 0.1F * press.feed.width)) * again(float2(0.0F, press.feed.circumference));
-        };
+        const auto tracked = [&] { return shape_coverage(metal::abs(point.x - press.feed.place) - 0.5F * press.feed.width, metal::max(texel, 0.1F * press.feed.width)) * again(tracks); };
         const float track = press.feed.lift > 0.0F && later > 0U ? tracked() : 0.0F;
         const float lifted = 1.0F - metal::powr(1.0F - press.feed.lift, float(later));
         return float2(metal::max(metal::max3(reached * pool.x, ghost, thrown), track), metal::max(reached * pool.y * film + press.ghost * ghost + lifted * track, thrown));

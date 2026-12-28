@@ -72,6 +72,14 @@ typedef enum __attribute__((enum_extensibility(closed))) Plate_source : uint32_t
     plate_source_sheet MEANING("The whole sheet, for a flood coat")
 } Plate_source;
 
+typedef enum __attribute__((enum_extensibility(closed))) Plate_exposure : uint32_t {
+    plate_exposure_own MEANING("The plate where it landed"),
+    plate_exposure_ghost MEANING("Its ghost"),
+    plate_exposure_track MEANING("What the feed roller carried on by one turn")
+} Plate_exposure;
+
+enum { plate_constant_exposure = 0 };
+
 typedef struct Plate_curve {
     float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tone the plate begins to print at");
     float full PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tone it prints solid at, 0 to leave the tones as they are");
@@ -881,12 +889,13 @@ static inline auto printed_reflectance(const Band_spectrum paper, const Printed_
 
 // --- [REGISTER]
 
-static inline auto plate_register(const device Print_plate& plate, const uint field) -> float3 {
-    const float4 drawn = plate.press.misregistration > 0.0F || plate.press.skew > 0.0F ? normal_draws(int4(0), field) : float4(0.0F);
-    return float3(float2(plate.offset) + plate.press.misregistration * drawn.xy, plate.turn + plate.press.skew * drawn.z);
+static inline auto plate_place(const device Print_process& process, const uint index, const float2 point) -> float2 {
+    const device Print_plate& plate = print_plates(process)[index];
+    const bool strays = plate.press.misregistration > 0.0F || plate.press.skew > 0.0F;
+    const float4 drawn = strays ? normal_draws(int4(0), branch(seeded(process.registration), index)) : float4(0.0F);
+    const float2 shift = float2(plate.offset) + plate.press.misregistration * drawn.xy;
+    return rotation(-plate.turn - plate.press.skew * drawn.z) * (point - shift) / (1.0F + plate.stretch);
 }
-
-static inline auto registered(const float2 point, const float3 placed, const float stretch) -> float2 { return rotation(-placed.z) * (point - placed.xy) / (1.0F + stretch); }
 
 // --- [EXPOSURE]
 
@@ -951,12 +960,11 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
     const float texel = process.texel_size;
     const float2 place = point * texel + float2(halftone.corner);
     const uint chance = seeded(process.screen);
-    const uint landing = seeded(process.registration);
     const auto struck = [&](const uint index, const float tone, const Laid_inks held) {
         const device Print_plate& plate = plates[index];
         const Print_screen screen = plate.screen;
         const float spread = plate.press.spread;
-        const float2 at = registered(place, plate_register(plate, branch(landing, index)), plate.stretch);
+        const float2 at = plate_place(process, index, place);
         const float edge = exposed_edge(
             plate,
             halftone.thresholds,

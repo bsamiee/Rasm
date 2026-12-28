@@ -10,6 +10,10 @@
 #include "halftones.h"
 #include "processes.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constant uint exposure [[function_constant(plate_constant_exposure)]];
+
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,6 +33,12 @@ inline auto grain_filter_axes(const Screen_grain grain) -> Grain_filter_axes {
     const float mixed = (long_variance - 1.0F) * heading.x * heading.y;
     const float2 sigmas = 0.5F * grain.dot * float2(1.0F, grain.spacing);
     return {sigmas * grain.elongation / metal::sqrt(upright), sigmas * metal::sqrt(upright), mixed / upright};
+}
+
+inline auto exposed_place(const device Print_process& process, const uint index, const float2 sheet) -> float2 {
+    const device Print_press& press = print_plates(process)[index].press;
+    const float2 away = exposure == uint(plate_exposure_ghost) ? float2(press.ghost_offset) : exposure == uint(plate_exposure_track) ? float2(0.0F, press.feed.circumference) : float2(0.0F);
+    return plate_place(process, index, sheet + away);
 }
 
 template <typename Source>
@@ -135,14 +145,15 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
     const uint3 position = grid_index();
     const float texel = process.texel_size;
-    const float2 point = Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position.xy, texel);
-    const float2 pictured = point - float2(process.place);
-    const Screen_bend bend = screen_bend(bends, float2(process.size), pictured);
+    const float2 sheet = Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position.xy, texel);
     const auto exposed = [&](const uint lane) {
         const uint index = 4U * position.z + lane;
         const auto toned = [&](const float2 at) { return separations.sample(smooth, picture_place(process, at), position.z)[lane]; };
         const auto printed = [&] {
             const device Print_plate& plate = print_plates(process)[index];
+            const float2 point = exposed_place(process, index, sheet);
+            const float2 pictured = point - float2(process.place);
+            const Screen_bend bend = screen_bend(bends, float2(process.size), pictured);
             const Screen_bend followed{bend.shift, bend.rates, screen_rows(plate.screen, stripes, waves, float2(process.size), pictured)};
             return exposed_edge(plate, thresholds, index, toned, point, texel, branch(seeded(process.screen), index), followed, process.separation.gain_compensation);
         };
@@ -192,18 +203,26 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
     });
 }
 
-[[kernel]] void imaging_raster_marks(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> raster [[texture(1)]], constant Print_raster& settings [[buffer(0)]]) {
+[[kernel]] void imaging_raster_marks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> raster [[texture(1)]],
+    constant Print_raster& settings [[buffer(0)]],
+    const device Print_process& process [[buffer(1)]],
+    constant uint& group [[buffer(2)]]) {
     const uint2 position = grid_position();
-    const float2 point = shading::sample_position(position) * settings.texel_size + float2(settings.corner);
+    const float texel = process.texel_size;
+    const float2 sheet = Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position, texel);
     const float2 pitch = raster_pitch(settings);
-    const float resolved = screen_resolved(settings.texel_size / metal::max(pitch.x, pitch.y));
-    const auto edges = [&] { return marks_edge(settings, point, texture_extent(raster), [&](const uint2 at) { return raster.read(at); }) / settings.texel_size; };
-    const float2 span = settings.texel_size / pitch;
-    const auto mean = [&] {
-        return 0.5F
-               - area_average(
-                   raster, point / pitch - float2(int2(settings.first_column, settings.first_row)), metal::select(float2(1.0F), metal::min(span, float(print_limit_footprint)), span > 1.0F));
+    const float2 span = texel / pitch;
+    const float resolved = screen_resolved(metal::min(span.x, span.y));
+    const auto edges = [&](const float2 point) { return marks_edge(settings, point, texture_extent(raster), [&](const uint2 at) { return raster.read(at); }) / texel; };
+    const auto mean = [&](const float2 point) { return 0.5F - area_average(raster, point / pitch, metal::select(float2(1.0F), metal::min(span, float(print_limit_footprint)), span > 1.0F)); };
+    const auto marked = [&](const uint lane) {
+        const uint index = 4U * group + lane;
+        const auto laid = [&] {
+            const float2 point = exposed_place(process, index, sheet) - float2(process.place) + 0.5F * float2(process.size);
+            return metal::mix(resolved < 1.0F ? mean(point) : float4(0.0F), resolved > 0.0F ? edges(point) : float4(0.0F), resolved)[lane];
+        };
+        return index < metal::min(process.count, uint(plate_limit_count)) ? laid() : 0.5F;
     };
-    output.write(resolved < 1.0F ? resolved > 0.0F ? metal::mix(mean(), edges(), resolved) : mean() : edges(), position);
+    output.write(float4(marked(0U), marked(1U), marked(2U), marked(3U)), position);
 }

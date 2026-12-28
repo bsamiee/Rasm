@@ -34,7 +34,7 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_films MEANING("Tones of every plate over all colors"),
     print_role_thresholds MEANING("Screens of all plates one below another"),
     print_role_separations MEANING("Gray separations, trapped, grown and curved, with no fault of the press, four plates to a plane"),
-    print_role_edges MEANING("Screened plates as the distance to the edge of a mark, pixels, below 0 where they print"),
+    print_role_edges MEANING("Screened plates where each one landed on the sheet, as the distance to the edge of a mark, pixels, below 0 where they print"),
     print_role_bits MEANING("Plates at the setter's dots, eight to a byte with the first in the highest bit, one plane a plate"),
     print_role_impressions MEANING("Share of each pixel under each ink, then the mean film in full films"),
     print_role_relief MEANING("Height of the print over the bare sheet, meters"),
