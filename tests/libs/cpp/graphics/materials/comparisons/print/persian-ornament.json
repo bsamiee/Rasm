@@ -1,0 +1,48 @@
+[
+    {
+        "name": "medallion",
+        "medium": "pattern",
+        "reference": "persian-ornament",
+        "families": ["illumination", "illuminated manuscript", "arabesque", "persian ornament"],
+        "source": "Our own medallion of split leaves on spirals, from pictures/ornament.py. Gold, blue and line are painted by hand on such pages, so the plates stand in register, with no press marks and an uneven film. Films and their unevenness are estimates. Ultramarine has no measured ink here and Prussian blue takes its place",
+        "missing": "Writing, which four of the six pages carry",
+        "formed": [
+            { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172 },
+            { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172, "role": "artwork" },
+            {
+                "stage": "print",
+                "base": "screen_print",
+                "process": { "stock": { "base": "laid", "reflectance": "reflectance_natural_paper" } },
+                "sheet": { "base": "aged", "paper": { "size": [0.172, 0.25] } },
+                "plates": [
+                    { "name": "gold", "ink": "metallic_gold", "tones": "artwork", "channel": 0, "screen": { "tool": 5e-5 }, "press": { "base": "screen_print", "film": 6e-6, "raggedness": 1.5e-5, "misregistration": 0.0, "skew": 0.0, "mottle": { "amount": 0.18, "width": 0.0006, "length": 0.0006 } } },
+                    { "name": "blue", "ink": "prussian_blue", "tones": "artwork", "channel": 1, "screen": { "tool": 5e-5 }, "press": { "base": "screen_print", "film": 1.6e-5, "roughness": 0.9, "raggedness": 1.5e-5, "misregistration": 0.0, "skew": 0.0, "mottle": { "amount": 0.12, "width": 0.0012, "length": 0.0012 } } },
+                    { "name": "line", "ink": "lampblack", "tones": "artwork", "channel": 2, "screen": { "tool": 3e-5 }, "press": { "base": "screen_print", "film": 3e-6, "raggedness": 1e-5, "misregistration": 0.0, "skew": 0.0 } }
+                ]
+            }
+        ]
+    },
+    {
+        "name": "medallion-beside-a-frontispiece",
+        "medium": "pattern",
+        "reference": "illumination",
+        "families": ["illumination", "illuminated manuscript", "arabesque", "persian ornament"],
+        "source": "Our own medallion of split leaves on spirals, from pictures/ornament.py. Gold, blue and line are painted by hand on such pages, so the plates stand in register, with no press marks and an uneven film. Films and their unevenness are estimates. Ultramarine has no measured ink here and Prussian blue takes its place",
+        "missing": "The band of cartouches of the real page, and a width, as that page lies open",
+        "formed": [
+            { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172 },
+            { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172, "role": "artwork" },
+            {
+                "stage": "print",
+                "base": "screen_print",
+                "process": { "stock": { "base": "laid", "reflectance": "reflectance_natural_paper" } },
+                "sheet": { "base": "aged", "paper": { "size": [0.172, 0.25] } },
+                "plates": [
+                    { "name": "gold", "ink": "metallic_gold", "tones": "artwork", "channel": 0, "screen": { "tool": 5e-5 }, "press": { "base": "screen_print", "film": 6e-6, "raggedness": 1.5e-5, "misregistration": 0.0, "skew": 0.0, "mottle": { "amount": 0.18, "width": 0.0006, "length": 0.0006 } } },
+                    { "name": "blue", "ink": "prussian_blue", "tones": "artwork", "channel": 1, "screen": { "tool": 5e-5 }, "press": { "base": "screen_print", "film": 1.6e-5, "roughness": 0.9, "raggedness": 1.5e-5, "misregistration": 0.0, "skew": 0.0, "mottle": { "amount": 0.12, "width": 0.0012, "length": 0.0012 } } },
+                    { "name": "line", "ink": "lampblack", "tones": "artwork", "channel": 2, "screen": { "tool": 3e-5 }, "press": { "base": "screen_print", "film": 3e-6, "raggedness": 1e-5, "misregistration": 0.0, "skew": 0.0 } }
+                ]
+            }
+        ]
+    }
+]

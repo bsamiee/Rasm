@@ -8,5 +8,27 @@
             { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.16 },
             { "stage": "print", "base": "crayon_lithograph", "sheet": { "paper": { "size": [0.21, 0.29] } } }
         ]
+    },
+    {
+        "name": "foliage-in-color",
+        "medium": "print",
+        "reference": "color-lithograph",
+        "families": ["color lithograph", "chromolithograph", "art nouveau print"],
+        "source": "Flat colors from three stones and a drawn line, as decorative plates of 1900 were printed. The artwork is our own foliage. Inks are choices",
+        "formed": [
+            { "stage": "picture", "file": "pictures/foliage-sheet.png", "width": 0.26, "corner": [0.025, 0.05] },
+            { "stage": "picture", "file": "pictures/foliage-sheet.png", "width": 0.26, "corner": [0.025, 0.05], "role": "artwork" },
+            {
+                "stage": "print",
+                "base": "crayon_lithograph",
+                "process": { "stock": "card" },
+                "sheet": { "paper": { "size": [0.31, 0.46] } },
+                "plates": [
+                    { "name": "leaves", "ink": "phthalo_green", "tones": "artwork", "channel": 1, "screen": { "tool": 5e-5 }, "press": { "base": "crayon_lithograph", "misregistration": 0.0002 } },
+                    { "name": "flowers", "ink": "pyrrole_red", "tones": "artwork", "channel": 2, "screen": { "tool": 5e-5 }, "press": { "base": "crayon_lithograph", "misregistration": 0.0002 } },
+                    { "name": "line", "ink": "lampblack", "tones": "artwork", "channel": 0, "screen": { "tool": 3e-5 }, "press": { "base": "crayon_lithograph", "misregistration": 0.0002 } }
+                ]
+            }
+        ]
     }
 ]

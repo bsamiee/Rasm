@@ -9,5 +9,27 @@
             { "stage": "picture", "file": "pictures/market.jpg", "width": 0.24 },
             { "stage": "print", "base": "woodblock", "sheet": { "paper": { "size": [0.26, 0.19], "rubbing": { "pitch": 0.002, "swing": 0.05, "depth": 2e-5, "flattening": 0.4 } } } }
         ]
+    },
+    {
+        "name": "foliage-wallpaper",
+        "medium": "pattern",
+        "reference": "block-printed-wallpaper",
+        "families": ["wallpaper", "block print", "distemper", "pattern"],
+        "source": "Our own foliage from pictures/ornament.py, a repeat of 0.274 by 0.3 m over a sheet as large as the real ones. Distemper stands thick and mat, so film, roughness and rim lie over those of a color woodblock. All of them are estimates",
+        "formed": [
+            { "stage": "picture", "file": "pictures/foliage-sheet.png", "width": 0.546 },
+            { "stage": "picture", "file": "pictures/foliage-sheet.png", "width": 0.546, "role": "artwork" },
+            {
+                "stage": "print",
+                "base": "woodblock",
+                "process": { "stock": { "base": "laid", "grade": { "weight": 0.12 } } },
+                "sheet": { "paper": { "size": [0.546, 0.686] } },
+                "plates": [
+                    { "name": "leaves", "ink": "phthalo_green", "tones": "artwork", "channel": 1, "screen": { "tool": 0.0002 }, "press": { "base": "woodblock", "film": 2e-5, "rim": 0.0003, "rim_gain": 0.5, "misregistration": 0.0004 } },
+                    { "name": "flowers", "ink": "yellow_ochre", "tones": "artwork", "channel": 2, "screen": { "tool": 0.0002 }, "press": { "base": "woodblock", "film": 2e-5, "rim": 0.0003, "rim_gain": 0.5, "misregistration": 0.0004 } },
+                    { "name": "line", "ink": "indigo", "tones": "artwork", "channel": 0, "screen": { "tool": 0.0002 }, "press": { "base": "woodblock", "film": 1.5e-5, "rim": 0.0002, "rim_gain": 0.4, "misregistration": 0.0004 } }
+                ]
+            }
+        ]
     }
 ]

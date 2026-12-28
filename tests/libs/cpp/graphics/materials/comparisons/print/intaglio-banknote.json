@@ -1,0 +1,23 @@
+[
+    {
+        "name": "portrait",
+        "medium": "print",
+        "reference": "intaglio-banknote",
+        "families": ["banknote", "currency", "intaglio", "security print"],
+        "source": "Intaglio lines stand 20 to 40 um over offset tints on cotton, as notes are printed. Rulings, inks and the two tints are choices, and no picture of the real note went into them",
+        "formed": [
+            { "stage": "picture", "file": "pictures/rembrandt.jpg", "width": 0.036, "corner": [0.018, 0.012] },
+            {
+                "stage": "print",
+                "base": "engraving",
+                "process": { "stock": "cotton_rag" },
+                "sheet": { "base": "flat", "paper": { "size": [0.154, 0.07] } },
+                "plates": [
+                    { "name": "warm_tint", "ink": "yellow_ochre", "press": "offset", "screen": { "base": "lines_along_form", "layout": "rows", "ruling": 127, "angle": 0.35 } },
+                    { "name": "cool_tint", "ink": "phthalo_blue", "press": "offset", "run": 0, "screen": { "base": "lines_along_form", "layout": "rows", "ruling": 127, "angle": -0.6 } },
+                    { "name": "black", "ink": "bone_black", "run": 1, "neutral": 1.0, "screen": { "base": "engraved_along_form", "ruling": 130, "tool": 1.5e-5 }, "press": { "base": "engraving", "film": 3e-5, "bite": -5e-5, "raggedness": 4e-6 } }
+                ]
+            }
+        ]
+    }
+]

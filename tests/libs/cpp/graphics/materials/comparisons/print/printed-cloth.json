@@ -1,0 +1,124 @@
+[
+    {
+        "name": "foliage-cotton",
+        "medium": "pattern",
+        "reference": "printed-cloth",
+        "families": ["printed cotton", "block-printed cotton", "calico", "textile"],
+        "source": "Our own foliage from pictures/ornament.py on poplin, a repeat of 0.274 by 0.3 m. Madder, weld over indigo and a dark line, a block for each, as cottons were printed before 1900. Depths of the dyes are estimates",
+        "fields": {
+            "line": { "stage": "field_picture", "picture": { "path": "pictures/foliage.png", "content": "data" }, "extent": [0.274, 0.3, 0.0], "sides": ["periodic", "periodic", "periodic"], "first": 0, "lanes": 1 },
+            "leaves": { "stage": "field_picture", "picture": { "path": "pictures/foliage.png", "content": "data" }, "extent": [0.274, 0.3, 0.0], "sides": ["periodic", "periodic", "periodic"], "first": 1, "lanes": 1 },
+            "flowers": { "stage": "field_picture", "picture": { "path": "pictures/foliage.png", "content": "data" }, "extent": [0.274, 0.3, 0.0], "sides": ["periodic", "periodic", "periodic"], "first": 2, "lanes": 1 }
+        },
+        "formed": [
+            { "stage": "material_weave", "base": "poplin" },
+            {
+                "stage": "material_dye",
+                "base": "weld",
+                "name": "leaves",
+                "depth": {
+                    "field": "leaves",
+                    "knots": [
+                        [0.0, 0.0],
+                        [1.0, 0.7]
+                    ],
+                    "blend": "linear"
+                }
+            },
+            {
+                "stage": "material_dye",
+                "base": "indigo",
+                "name": "leaves_blue",
+                "depth": {
+                    "field": "leaves",
+                    "knots": [
+                        [0.0, 0.0],
+                        [1.0, 0.35]
+                    ],
+                    "blend": "linear"
+                }
+            },
+            {
+                "stage": "material_dye",
+                "base": "madder",
+                "name": "flowers",
+                "depth": {
+                    "field": "flowers",
+                    "knots": [
+                        [0.0, 0.0],
+                        [1.0, 0.8]
+                    ],
+                    "blend": "linear"
+                }
+            },
+            {
+                "stage": "material_dye",
+                "base": "walnut",
+                "name": "line",
+                "depth": {
+                    "field": "line",
+                    "knots": [
+                        [0.0, 0.0],
+                        [1.0, 1.6]
+                    ],
+                    "blend": "linear"
+                }
+            }
+        ]
+    },
+    {
+        "name": "foliage-batik",
+        "medium": "pattern",
+        "reference": "batik",
+        "families": ["batik", "wax-resist cotton", "resist-dyed cotton", "textile"],
+        "source": "Our own foliage from pictures/ornament.py in indigo on poplin, the ground held back by wax. Depth of the dye is an estimate",
+        "missing": "The crackle, where dye ran into breaks of the wax",
+        "fields": {
+            "line": { "stage": "field_picture", "picture": { "path": "pictures/foliage.png", "content": "data" }, "extent": [0.274, 0.3, 0.0], "sides": ["periodic", "periodic", "periodic"], "first": 0, "lanes": 1 },
+            "leaves": { "stage": "field_picture", "picture": { "path": "pictures/foliage.png", "content": "data" }, "extent": [0.274, 0.3, 0.0], "sides": ["periodic", "periodic", "periodic"], "first": 1, "lanes": 1 },
+            "flowers": { "stage": "field_picture", "picture": { "path": "pictures/foliage.png", "content": "data" }, "extent": [0.274, 0.3, 0.0], "sides": ["periodic", "periodic", "periodic"], "first": 2, "lanes": 1 }
+        },
+        "formed": [
+            { "stage": "material_weave", "base": "poplin" },
+            {
+                "stage": "material_dye",
+                "base": "indigo",
+                "name": "leaves",
+                "depth": {
+                    "field": "leaves",
+                    "knots": [
+                        [0.0, 0.0],
+                        [1.0, 1.1]
+                    ],
+                    "blend": "linear"
+                }
+            },
+            {
+                "stage": "material_dye",
+                "base": "indigo",
+                "name": "flowers",
+                "depth": {
+                    "field": "flowers",
+                    "knots": [
+                        [0.0, 0.0],
+                        [1.0, 0.6]
+                    ],
+                    "blend": "linear"
+                }
+            },
+            {
+                "stage": "material_dye",
+                "base": "indigo",
+                "name": "line",
+                "depth": {
+                    "field": "line",
+                    "knots": [
+                        [0.0, 0.0],
+                        [1.0, 1.8]
+                    ],
+                    "blend": "linear"
+                }
+            }
+        ]
+    }
+]
