@@ -153,8 +153,10 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         standing = self.standing
         live = {item.identifier: item for item in standing.values()}
         held: dict[tuple[Side, Identifier], InterfaceItem] = {item.address: live[item.identifier] for item in self.declared.items if item.identifier in live}
-        toggles = {("TOGGLE", key): standing.get(("TOGGLE", str(item.identifier))) for (side, key), item in held.items() if side == "PANEL"}
-        return {address: item for address, item in toggles.items() if item is not None} | held
+        toggles: dict[tuple[Side, Identifier], InterfaceItem] = {
+            ("TOGGLE", key): toggle for (side, key), item in held.items() if side == "PANEL" and (toggle := standing.get(("TOGGLE", str(item.identifier)))) is not None
+        }
+        return toggles | held
 
     @cached_property
     def names(self) -> Mapping[str | int, Identifier]:
@@ -232,11 +234,11 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return End(node=named[node], socket=addresses(node, output=socket.is_output).get(socket.identifier, socket.identifier))
 
             def values(node: bpy.types.Node, sockets: Iterable[bpy.types.NodeSocket], /) -> dict[str | int, Value]:
-                rows = ((socket, valued(type(socket))) for socket in sockets if socket.enabled and socket not in linked)
+                rows = ((socket, valued(type(socket))) for socket in sockets if socket.enabled and socket not in linked and (not socket.is_output or isinstance(node, TYPED_OUTPUTS)))
                 return {end(node, socket).socket: held.read(socket) for socket, held in rows if held is not None and held.restorable(socket).is_some()}
 
             def stated(node: bpy.types.Node, key: Identifier, /) -> Outcome[tuple[Identifier, Node]]:
-                inputs, outputs = values(node, node.inputs), values(node, node.outputs) if isinstance(node, TYPED_OUTPUTS) else {}
+                inputs, outputs = values(node, node.inputs), values(node, node.outputs)
                 parent = None if node.parent is None else named[node.parent]
                 members = Snapshot.capture(node, Descriptor.saved(node, lambda prop: prop.identifier not in UNSTATED))
                 return members.map(lambda held: (key, Node(kind=type(node), members=held.values, inputs=inputs, outputs=outputs, content=contents[key], parent=parent)))

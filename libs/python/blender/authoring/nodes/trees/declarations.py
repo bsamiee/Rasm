@@ -36,7 +36,7 @@ class DeclaredItem(msgspec.Struct, frozen=True, omit_defaults=True):
     key: str
     identifier: str | int = ""
     parent: str | None = None
-    members: dict[str, Value] = {}
+    members: Mapping[str, Value] = {}
     drawn: ContentHash | None = None
 
     @property
@@ -49,7 +49,7 @@ class DeclaredTree(msgspec.Struct, frozen=True, omit_defaults=True):
     """Members, interface items and links of a tree, links by node key and socket identifier, with the hash of the whole declaration."""
 
     digest: ContentHash | None = None
-    members: dict[str, Value] = {}
+    members: Mapping[str, Value] = {}
     items: tuple[DeclaredItem, ...] = ()
     links: tuple[Wire, ...] | None = None
 
@@ -60,9 +60,9 @@ class DeclaredNode(msgspec.Struct, frozen=True, omit_defaults=True):
     digest: ContentHash | None = None
     derived: bool = True
     parent: str | None = None
-    members: dict[str, Value] = {}
-    inputs: dict[str, Value] = {}
-    outputs: dict[str, Value] = {}
+    members: Mapping[str, Value] = {}
+    inputs: Mapping[str, Value] = {}
+    outputs: Mapping[str, Value] = {}
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
