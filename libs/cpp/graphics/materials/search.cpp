@@ -56,6 +56,7 @@ struct Search_index {
         std::string shown;
         std::string place;
         std::vector<std::uint32_t> words;
+        const char* _Nullable preset{};
     };
 
     struct Member {
@@ -111,6 +112,7 @@ struct Search_result {
         material_answer_kind kind{material_answer_kind_none};
         std::string text{};
         std::string place{};
+        const char* _Nullable preset{};
     };
 
     const Search_index::Look* look;
@@ -383,12 +385,15 @@ auto weight_of(material_answer_kind kind) -> float {
 
 // --- [INDEX]
 
-auto title_at(const Definition& stage, std::string_view place, std::string_view preset) -> std::string {
-    const auto part = std::ranges::fold_left(place | std::views::split('.'), std::optional<const Definition&>{stage}, [](std::optional<const Definition&> held, const auto& step) static {
+auto part_at(const Definition& stage [[clang::lifetimebound]], std::string_view place) -> std::optional<const Definition&> {
+    return std::ranges::fold_left(place | std::views::split('.'), std::optional<const Definition&>{stage}, [](std::optional<const Definition&> held, const auto& step) static {
         const std::string_view token{step};
         return held.and_then([&](const Definition& around) { return around.index(token.substr(0U, token.find('['))).and_then([&](std::size_t index) { return borrowed(around.parts[index]); }); });
     });
-    const auto look = part.and_then([&](const Definition& held [[clang::lifetimebound]]) { return held.preset(preset); });
+}
+
+auto title_at(const Definition& stage, std::string_view place, std::string_view preset) -> std::string {
+    const auto look = part_at(stage, place).and_then([&](const Definition& held [[clang::lifetimebound]]) { return held.preset(preset); });
     return look ? std::string{look->title} : std::string{preset};
 }
 
@@ -430,6 +435,16 @@ auto look_of(Lexicon& lexicon, const Definition& record, const material_stage& s
             return lexicon.text(material_answer_kind_look, title, place);
         }) | std::ranges::to<std::vector>();
     }) | std::views::join);
+    constexpr std::array<std::string_view, 2U> figures{"grain", "defects.stain"};
+    std::ranges::for_each(figures | std::views::take(record.name == "material_log" ? figures.size() : 0UZ), [&](std::string_view place) {
+        std::ranges::for_each(part_at(record, place), [&](const Definition& part) {
+            texts.append_range(part.presets | std::views::transform([&](const material_preset& figure) {
+                auto text = lexicon.text(material_answer_kind_layer, figure.title, std::format("formed[0].{}", place));
+                text.preset = figure.name;
+                return text;
+            }));
+        });
+    });
     texts.append_range(source_of(lexicon, preset));
     return {
         .title = preset.title,
@@ -775,12 +790,13 @@ auto touches(const Query& query, const Search_index::Text& text) -> bool {
 
 auto answers_of(const Reading& reading, const Search_index::Text& text) -> std::vector<Search_result::Answer> {
     return reading.closeness | std::views::transform([&](float close) {
-        return close > 0.0F ? Search_result::Answer{
+        return close > 0.0F && (text.preset == nullptr || reading.covered >= names_it) ? Search_result::Answer{
                                   .worth = weight_of(text.kind) * close * std::lerp(whole_text, 1.0F, reading.covered),
                                   .closeness = close,
                                   .kind = text.kind,
                                   .text = text.shown,
                                   .place = text.place,
+                                  .preset = text.preset,
                               }
                             : Search_result::Answer{};
     }) | std::ranges::to<std::vector>();
@@ -963,7 +979,15 @@ auto with_layers(const Search_index& index, std::span<const Offered> offered, st
         };
     };
     const auto& base = is_body || !takes ? *found.look : under ? *under->layer.get().look : index.looks[*found.look->body];
+    auto figures = found.answers | std::views::filter([](const Search_result::Answer& answer) static { return answer.preset != nullptr; });
     const auto lay = [&](Laid made) {
+        std::ranges::for_each(figures, [&](const Search_result::Answer& answer) {
+            auto& step = made.design["formed"].get_array()[made.led];
+            const auto path = std::string_view{answer.place}.substr(alone.size() + 1U);
+            const auto split = path.find('.');
+            auto& field = step.get_object()[std::string{path.substr(0U, split)}];
+            field = split == std::string_view::npos ? glz::generic(std::string{text_of(answer.preset)}) : json_object({{path.substr(split + 1U), std::string{text_of(answer.preset)}}});
+        });
         const auto stood = std::format("formed[{}]", made.led);
         const auto carried = [&](const Search_result::Answer& answer) {
             const bool named = !is_body && names(answer);
@@ -985,7 +1009,7 @@ auto with_layers(const Search_index& index, std::span<const Offered> offered, st
         found.look = &base;
         return found;
     };
-    return !takes || layers.empty() ? found : composed(*index.catalog, base, layers).transform(lay).value_or(found);
+    return !takes || (layers.empty() && figures.empty()) ? found : composed(*index.catalog, base, layers).transform(lay).value_or(found);
 }
 
 auto ordered(std::vector<Search_result> results, float least) -> std::vector<Search_result> {
