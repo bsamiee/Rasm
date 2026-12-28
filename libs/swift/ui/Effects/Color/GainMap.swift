@@ -1,7 +1,7 @@
 public import Color
 internal import Darwin
 internal import Encoding
-internal import Imaging
+public import Imaging
 internal import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -25,6 +25,21 @@ internal import simd
     public var standardOffset: SIMD3<Float> = SIMD3(repeating: 1 / 64)
     public var hdrOffset: SIMD3<Float> = SIMD3(repeating: 1 / 64)
     public var channels: Channels = .rgb
+    public var isHDRBase: Bool = false
+
+    public init?(_ auxiliary: AuxiliaryImage, image: FieldPicture) {
+        switch auxiliary.gainMap {
+        case let gain? where gain.usesBaseColorSpace:
+            let map = gain.map
+            let reversed = gain.baseHeadroom > gain.alternateHeadroom
+            let direction: Float = reversed ? -1 : 1
+            func vector(_ lanes: packed_float3) -> SIMD3<Float> { SIMD3(lanes.x, lanes.y, lanes.z) }
+            self.init(image: image.holding(.data), minimumLogGain: direction * vector(map.least), maximumLogGain: direction * vector(map.greatest),
+                headroom: min(gain.baseHeadroom, gain.alternateHeadroom)...max(gain.baseHeadroom, gain.alternateHeadroom), gamma: vector(map.gamma),
+                standardOffset: vector(map.standard_offset), hdrOffset: vector(map.alternate_offset), channels: map.isShared ? .luminance : .rgb, isHDRBase: reversed)
+        default: return nil
+        }
+    }
 
     public var drivers: EffectDriver { image?.drivers ?? [] }
 
@@ -41,17 +56,18 @@ internal import simd
         }
     }
 
-    private func lanes(_ value: SIMD3<Float>) -> packed_float3 { .init(channels == .rgb ? value : SIMD3(repeating: value.x)) }
-
     private func record(in gamut: Gamut = .sRGB, applied weight: Float? = nil) -> imaging_gain_map {
-        imaging_gain_map(
-            least: lanes(minimumLogGain), greatest: lanes(maximumLogGain), gamma: lanes(gamma), standard_offset: lanes(standardOffset), alternate_offset: lanes(hdrOffset),
+        let direction: Float = isHDRBase ? -1 : 1
+        func lanes(_ value: SIMD3<Float>) -> packed_float3 { .init(channels == .rgb || weight != nil ? value : SIMD3(repeating: value.x)) }
+        return imaging_gain_map(
+            least: lanes(direction * minimumLogGain), greatest: lanes(direction * maximumLogGain), gamma: lanes(gamma), standard_offset: lanes(standardOffset), alternate_offset: lanes(hdrOffset),
             luminance: .init(channels == .rgb ? .zero : gamut.luminanceWeights), weight: weight ?? 0, applied: weight == nil ? 0 : 1, origin: .init(), whole: .init())
     }
 
     private func weight(on display: Float) -> Float {
         let (low, high) = (log2(headroom.lowerBound), log2(headroom.upperBound))
-        return simd_clamp((log2(max(display, headroom.lowerBound)) - low) / (high - low), 0, 1)
+        let share = simd_clamp((log2(max(display, headroom.lowerBound)) - low) / (high - low), 0, 1)
+        return isHDRBase ? 1 - share : share
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {

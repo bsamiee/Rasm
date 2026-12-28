@@ -46,9 +46,11 @@ public struct AuxiliaryImage: Sendable {
         }
     }
 
+    var metadata: CGImageMetadata? { tags.flatMap { tags in CGImageMetadataCreateFromXMPData(tags as CFData) } }
+
     public var info: CFDictionary {
         var info: [CFString: Any] = [kCGImageAuxiliaryDataInfoData: pixels, kCGImageAuxiliaryDataInfoDataDescription: layout]
-        info[kCGImageAuxiliaryDataInfoMetadata] = tags.flatMap { tags in CGImageMetadataCreateFromXMPData(tags as CFData) }
+        info[kCGImageAuxiliaryDataInfoMetadata] = metadata
         info[kCGImageAuxiliaryDataInfoColorSpace] = colorSpace
         return info as CFDictionary
     }

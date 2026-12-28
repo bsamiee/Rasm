@@ -23,13 +23,16 @@ extension imaging_gain_map {
         return Pass.Plan(unsafe imaging_gain_map_plan, self, reading: reading, writing: [.mapped: .texture(mapped)], library: .imaging)
     }
 
-    fileprivate var isShared: Bool { [luminance.x, luminance.y, luminance.z].contains { share in share != 0 } }
+    fileprivate static var fields: [(String, WritableKeyPath<Self, packed_float3>)] {
+        [("GainMapMin", \.least), ("GainMapMax", \.greatest), ("Gamma", \.gamma), ("BaseOffset", \.standard_offset), ("AlternateOffset", \.alternate_offset)]
+    }
+
+    package var isShared: Bool { [luminance.x, luminance.y, luminance.z].contains { share in share != 0 } }
 
     fileprivate func metadata(headroom: ClosedRange<Float>) -> CGImageMetadata? {
         func tag(_ name: String, _ value: Float) -> String { "<HDRToneMap:\(name)>\(unsafe String(format: "%.6f", value))</HDRToneMap:\(name)>" }
-        let rows = [("GainMapMin", least), ("GainMapMax", greatest), ("Gamma", gamma), ("BaseOffset", standard_offset), ("AlternateOffset", alternate_offset)]
         let channels = [\packed_float3.x, \.y, \.z].prefix(isShared ? 1 : 3).map { lane in
-            "<rdf:li rdf:parseType=\"Resource\">\(rows.map { name, lanes in tag(name, lanes[keyPath: lane]) }.joined())</rdf:li>"
+            "<rdf:li rdf:parseType=\"Resource\">\(Self.fields.map { name, field in tag(name, self[keyPath: field][keyPath: lane]) }.joined())</rdf:li>"
         }
         let packet = """
             <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
@@ -38,6 +41,47 @@ extension imaging_gain_map {
             <HDRToneMap:ChannelMetadata><rdf:Seq>\(channels.joined())</rdf:Seq></HDRToneMap:ChannelMetadata></rdf:Description></rdf:RDF></x:xmpmeta>
             """
         return CGImageMetadataCreateFromXMPData(Data(packet.utf8) as CFData)
+    }
+}
+
+extension AuxiliaryImage {
+    public var gainMap: (map: imaging_gain_map, baseHeadroom: Float, alternateHeadroom: Float, usesBaseColorSpace: Bool)? {
+        metadata.flatMap { metadata in
+            let tags = CGImageMetadataCopyTags(metadata) as? [CGImageMetadataTag] ?? []
+            let channels = tags.first { tag in
+                CGImageMetadataTagCopyNamespace(tag) as String? == "http://ns.apple.com/HDRToneMap/1.0/" && CGImageMetadataTagCopyName(tag) as String? == "ChannelMetadata"
+            }
+            let prefix = channels.flatMap { tag in CGImageMetadataTagCopyPrefix(tag) as String? }
+            let count = channels.flatMap { tag in (CGImageMetadataTagCopyValue(tag) as? [Any])?.count }
+            func value(_ name: String) -> String? { prefix.flatMap { nameSpace in CGImageMetadataCopyStringValueWithPath(metadata, nil, "\(nameSpace):\(name)" as CFString) as String? } }
+            func headroom(_ name: String) -> Float? { value(name).flatMap { text in Float(text) }.map { stops in exp2(stops) } }
+            let working = value("BaseColorIsWorkingColor")?.lowercased()
+            switch (prefix, count, headroom("BaseHeadroom"), headroom("AlternateHeadroom"), working) {
+            case let (prefix?, count?, base?, alternate?, working?) where (count == 1 || count == 3) && min(base, alternate) >= 1 && base.isFinite && alternate.isFinite && base != alternate && ["true", "false", "1", "0"].contains(working):
+                let shared = count == 1 || layout[kCGImagePropertyPixelFormat as String] == Int(kCVPixelFormatType_OneComponent8)
+                let fields = imaging_gain_map.fields
+                let decoded = fields.compactMap { name, field -> (WritableKeyPath<imaging_gain_map, packed_float3>, packed_float3)? in
+                    let numbers = (0..<count).compactMap { index -> Float? in
+                        let row = "ChannelMetadata[\(index)]."
+                        return (value(row + name) ?? value("\(row)\(prefix):\(name)")).flatMap { text in Float(text) }
+                    }
+                    let reversed = base > alternate && (field == \imaging_gain_map.least || field == \imaging_gain_map.greatest)
+                    let direction: Float = reversed ? -1 : 1
+                    return numbers.count == count && numbers.allSatisfy(\.isFinite) ? (field, packed_float3(direction * (count == 1 ? SIMD3(repeating: numbers[0]) : SIMD3(numbers)))) : nil
+                }
+                var map = imaging_gain_map()
+                map.applied = 1
+                map.weight = 1
+                map.luminance = shared ? .luminance : .init()
+                decoded.forEach { field, lanes in map[keyPath: field] = lanes }
+                let valid = [\packed_float3.x, \.y, \.z].allSatisfy { lane in
+                    let difference = map.greatest[keyPath: lane] - map.least[keyPath: lane]
+                    return (base > alternate ? difference <= 0 : difference >= 0) && map.gamma[keyPath: lane] > 0
+                }
+                return decoded.count == fields.count && valid ? (map, base, alternate, working == "true" || working == "1") : nil
+            default: return nil
+            }
+        }
     }
 }
 
