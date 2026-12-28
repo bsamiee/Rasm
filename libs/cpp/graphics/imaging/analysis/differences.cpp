@@ -5,6 +5,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "pyramids.hpp"
 
 namespace graphics::imaging {
 
@@ -20,15 +21,17 @@ using scheduling::within_limits;
 auto planned(const imaging_difference& difference, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return within_limits(difference, difference.reach).transform([&] {
         Plan plan{request, imaging_difference_role_picture};
-        const auto any = plan.picture(scheduling_format_any);
+        const auto any = scheduling::any_size(plan.picture(scheduling_format_any));
+        const auto selection = plan.supplied(imaging_difference_role_selection, any);
         const auto seen = [&](imaging_difference_role role, const imaging_difference& settings) {
-            return plan.run(
-                {.function = "imaging_difference_seen"}, plan.picture(scheduling_format_rgba16_float), {.resources = {plan.required(role, scheduling::any_size(any))}, .records = {Record{settings}}});
+            return plan.run({.function = "imaging_difference_seen"}, plan.picture(scheduling_format_rgba16_float), {.resources = {plan.required(role, any), selection}, .records = {Record{settings}}});
         };
-        auto whole = difference;
-        whole.alignment = {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {0.0F, 0.0F}}};
-        const auto first = seen(imaging_difference_role_first, whole);
-        const auto second = seen(imaging_difference_role_second, difference);
+        auto moved = difference;
+        moved.region = region_of(difference.region, request.width, request.height);
+        auto still = moved;
+        still.alignment = {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {0.0F, 0.0F}}};
+        const auto first = seen(imaging_difference_role_first, still);
+        const auto second = seen(imaging_difference_role_second, moved);
         const auto reach = 2U * difference.reach + 1U;
         plan.output({.function = "imaging_difference", .weight = static_cast<float>(2U * reach * reach)},
             as_role(imaging_difference_role_picture, plan.picture(scheduling_format_rgba16_float)),

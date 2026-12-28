@@ -77,6 +77,10 @@ struct Refined {
 
 auto is_part(const imaging_part& part) -> bool { return part.whole.x != 0U && part.whole.y != 0U; }
 
+auto is_aligned(const metal_packed_float3x2& alignment) -> bool {
+    return std::ranges::any_of(alignment.rows, [](const packed_float2& row) static { return row.x != 0.0F || row.y != 0.0F; });
+}
+
 auto met(const Sample_region& first, const Sample_region& second) -> Sample_region {
     return {.left = std::max(first.left, second.left), .top = std::max(first.top, second.top), .right = std::min(first.right, second.right), .bottom = std::min(first.bottom, second.bottom)};
 }
@@ -114,21 +118,12 @@ auto over_region(scheduling_pass pass, const Placed_reading& reading) -> schedul
 auto ranked_by(const Imaging_measured& reading, imaging_ranks_order order) -> Imaging_measured {
     const bool ranges = order == imaging_ranks_order_ranged;
     const auto measure = reading.ranged;
-    return {
-        .reading = ranges ? imaging_reading_measures : reading.reading,
-        .measures = ranges ? imaging_measures{.x = measure, .y = measure, .z = measure, .w = measure} : reading.measures,
-        .ranged = measure,
-        .alpha = reading.alpha,
-        .light = reading.light,
-        .stops = ranges ? 0U : reading.stops,
-        .floor = reading.floor,
-        .limits = reading.limits,
-        .region = reading.region,
-        .band = reading.band == measured_band_limits ? measured_band_limits : measured_band_none,
-        .low = reading.low,
-        .high = reading.high,
-        .coverage = reading.coverage
-    };
+    auto compared = reading;
+    compared.reading = ranges ? imaging_reading_measures : reading.reading;
+    compared.measures = ranges ? imaging_measures{.x = measure, .y = measure, .z = measure, .w = measure} : reading.measures;
+    compared.stops = ranges ? 0U : reading.stops;
+    compared.band = reading.band == measured_band_ranks ? measured_band_none : reading.band;
+    return compared;
 }
 
 auto rising(const imaging_ranks& ranks) -> std::vector<Ranked_share> {
@@ -263,7 +258,11 @@ auto carried(const imaging_measurement& measurement, const scheduling_request& r
 
 auto planned(const imaging_measurement& measurement, const scheduling_request& request) -> Plan {
     const bool parted = is_part(measurement.part);
-    const auto placed_here = [&](const Imaging_measured& reading) { return placed(reading, request.width, request.height, measurement.part); };
+    const auto placed_here = [&](const Imaging_measured& reading) {
+        auto held = placed(reading, request.width, request.height, measurement.part);
+        held.place.alignment = measurement.alignment;
+        return held;
+    };
     const auto rows = borrowed(measurement.rows, measurement.row_count) | std::views::transform(placed_here) | std::ranges::to<std::vector>();
     const auto& first = rows.front();
     const auto everything = placed_here({});
@@ -280,7 +279,7 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
     };
     Measured_pictures pictures{
         .picture = plan.supplied(imaging_measurement_role_picture, any),
-        .other = plan.supplied(imaging_measurement_role_other, any),
+        .other = plan.supplied(imaging_measurement_role_other, is_aligned(measurement.alignment) ? any_size : any),
         .ranks = plan.supplied(imaging_measurement_role_ranks, any_size),
         .selection = plan.supplied(imaging_measurement_role_selection, any_size)
     };
@@ -407,7 +406,7 @@ auto placed(const Imaging_measured& reading, std::uint32_t width, std::uint32_t 
     auto settings = reading;
     settings.region = {.left = own.left - left, .top = own.top - top, .right = own.right - left, .bottom = own.bottom - top};
     settings.center = region_of(reading.center, whole.x, whole.y);
-    return {.settings = settings, .place = {.origin = part.origin, .whole = whole, .pixels = across * down}};
+    return {.settings = settings, .place = {.origin = part.origin, .whole = whole, .pixels = across * down, .region = region, .alignment = {}}};
 }
 
 auto measured_rows(Plan& plan, const Measured_pictures& pictures, std::span<const Placed_reading> rows, Resource table, std::uint32_t first, const Kept& earlier) -> Resource {

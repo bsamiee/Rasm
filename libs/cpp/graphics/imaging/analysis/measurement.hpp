@@ -31,6 +31,8 @@ struct Measured_place {
     metal_grid_origin origin MEANING("Pixel of the whole picture at the first pixel of the one given");
     metal_grid_origin whole;
     uint32_t pixels MEANING("Pixels of the region in the whole picture");
+    Sample_region region MEANING("Pixels of the whole picture the reading takes, in whichever part they lie");
+    metal_packed_float3x2 alignment MEANING("Place in the whole picture to place in the second one, both from 0 to 1. All 0 for the same pixel");
 };
 
 struct Placed_reading {
@@ -62,7 +64,7 @@ struct Ranks_found {
     uint32_t total MEANING("Pixels ranked");
 };
 
-static_assert(sizeof(Placed_reading) == 160U && sizeof(Measured_batch) == 24U && sizeof(Ranked_share) == 8U && sizeof(Ranks_turn) == 16U && sizeof(Ranks_found) == 16U);
+static_assert(sizeof(Placed_reading) == 200U && sizeof(Measured_batch) == 24U && sizeof(Ranked_share) == 8U && sizeof(Ranks_turn) == 16U && sizeof(Ranks_found) == 16U);
 
 #ifndef __METAL_VERSION__
 #pragma clang assume_nonnull begin

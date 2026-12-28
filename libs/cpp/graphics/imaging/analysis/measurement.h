@@ -30,7 +30,7 @@ enum : uint32_t { imaging_tile_threads = 1U << 10U, imaging_tile_most_pixels = 1
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_measurement_role : uint32_t {
     imaging_measurement_role_picture,
-    imaging_measurement_role_other MEANING("Picture a difference is taken against, with the extent of the first"),
+    imaging_measurement_role_other MEANING("Picture a difference is taken against, with the extent of the first, or whole and of any size where an alignment places it"),
     imaging_measurement_role_selection MEANING("Share of each pixel that counts, in red, from a picture of any size"),
     imaging_measurement_role_quantities
     MEANING("The first three lanes of the first reading, and its weight in alpha, at each pixel or at as many as the measurement samples. Ranks in lanes and palettes are taken from it"),
@@ -66,7 +66,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_reading : uint3
     imaging_reading_clipping MEANING("1 for each channel outside the limits, then 1 where any is"),
     imaging_reading_difference MEANING("Greatest error of a channel against the second picture, sum of the three errors, sum of their squares, sum of the squares of the second picture"),
     imaging_reading_slope MEANING("Rise of the first measure to the right and up, each times the length of the slope, that length squared, and the steeper of the two rises. The first two over the "
-                                  "third are the slope weighed by its own length"),
+                                  "third are the slope weighed by its own length. No pixel beyond the region or the selection is read, so a region gives what a crop of it does"),
     imaging_reading_errors MEANING("Error of each channel against the second picture, then the greatest amount of a channel in either")
 } imaging_reading;
 
@@ -248,6 +248,7 @@ typedef struct imaging_measurement {
     const imaging_tiles* _Nullable tiles;
     const imaging_patches* _Nullable patches;
     const imaging_running_sum* _Nullable sum;
+    metal_packed_float3x2 alignment MEANING("Place in the picture to place in the other one, both from 0 to 1, for differences and errors of what lies elsewhere there. All 0 for the same pixel");
     uint32_t samples MEANING("Most pixels the quantities are taken of, spread evenly over the picture, 0 for all");
     imaging_part part MEANING("Place of a part of a picture too large to hold. Its stream holds one picture. Each part, in any order, is asked for the same and answers for all of them so far");
 } imaging_measurement;
