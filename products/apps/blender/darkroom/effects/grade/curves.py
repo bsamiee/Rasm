@@ -9,8 +9,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import ColorSpace
-
 from rasm.addons.addon import Addon
 from rasm.compositing.color.curves import curve, mark_curves, periodic
 from rasm.compositing.color.transforms import hsy, logarithmic
@@ -18,6 +16,7 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.panels.viewers import READ
+from rasm.image_data.color.management import ColorspaceName
 from rasm.nodes.controls.curves import CurvePoints
 from rasm.nodes.expressions.terms import Expr, Input, math, rgba
 from rasm.nodes.interfaces.ports import Fixed
@@ -46,7 +45,7 @@ class Curves(CompositorRecord, frozen=True, kw_only=True):
     curves: Annotated[Input[CurvePoints], bpy.types.NodeSocketClosure, msgspec.Meta(description="Dark values on the left, bright ones on the right, in the values of the grading space")] = (
         CHANNEL_CURVES
     )
-    space: Annotated[ColorSpace, Fixed] = PyOpenColorIO.ROLE_COLOR_TIMING
+    space: Annotated[ColorspaceName, Fixed] = PyOpenColorIO.ROLE_COLOR_TIMING
 
     @property
     @override
