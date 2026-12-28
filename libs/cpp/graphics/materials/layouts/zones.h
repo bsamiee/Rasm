@@ -30,7 +30,7 @@ typedef struct SUBJECT(pattern) material_curve_corner {
 ROWS(material_curve_corner);
 
 typedef struct SUBJECT(pattern) material_ring {
-    float crown PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness at the crown, 0 for one length of a unit with its joint") USUAL(0.1F, 0.5F);
+    float crown PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness at the crown, 0 for its courses, or for one length of a unit with its joint") USUAL(0.1F, 0.5F);
     float springing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness at the springing, 0 for that at the crown") USUAL(0.1F, 0.5F);
     float unit PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of a voussoir with its joint halfway through the ring, where no count is given, 0 for one height of a unit") USUAL(0.05F, 0.3F);
     uint32_t voussoirs PARAMETER(parameter_unit_one, 0, 4095, "Voussoirs in the ring, 0 for the odd count nearest to that width, so that a key stands at the crown");
@@ -39,6 +39,8 @@ typedef struct SUBJECT(pattern) material_ring {
         64,
         "Headers deep a bonded ring is, 0 or 1 for one brick through. From the left foot, a voussoir with a brick two headers long at its soffit takes turns with one that has a header there")
         USUAL(0, 6);
+    uint32_t courses PARAMETER(parameter_unit_one, 0, 64, "Courses of the wall it is deep where no thickness is given, so that the back of a flat arch lies on a bed joint. 0 for one length of a unit")
+        USUAL(0, 8);
     uint32_t kind WORD("Name of the kind its voussoirs are");
     uint32_t key WORD("Name of the kind its key is, however many bricks it takes, where an odd count leaves one, that of the others where none is stated");
     uint32_t springers WORD("Name of the kind its first and last voussoir are, that of the others where none is stated");
@@ -159,7 +161,7 @@ struct Zone_rings {
         const Along share = abs(min(max(along * safe_div(2.0F, length), 0.0F), 2.0F) - 1.0F);
         const float2 ends = fold(Steps<field_rows_limit>(rings), float2(0.0F), [&](const uint index, const float2 held) {
             const material_ring own = zone.rings.first[index];
-            const float crown = own.crown > 0.0F ? own.crown : pitch.x;
+            const float crown = own.crown > 0.0F ? own.crown : own.courses > 0U ? float(own.courses) * pitch.y : pitch.x;
             return held + float2(crown, own.springing > 0.0F ? own.springing : crown);
         });
         return share * (ends.y - ends.x) + ends.x;
