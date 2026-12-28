@@ -155,8 +155,14 @@ public closed record ImageFilter {
         [Description("Share in which strokes turn along the form")][Range(0f, 1f)] public float Following { get; init; } = 1f;
         [Description("Pixels over which the form is averaged")] public double Smoothing { get; init; } = 1.5d;
         [Description("Normals, positions, drawn strokes or other pictures rows follow together, in place of the picture itself")] public Seq<(Structure_source Kind, Picture Picture)> Guides { get; init; }
-        [Description("Share in which widths are set so that all layers lay as much ink as the picture is dark")][Range(0f, 1f)] public float Toning { get; init; }
+        [Description("Share in which widths are set so that all layers together leave as much ink as the picture is dark")][Range(0f, 1f)] public float Toning { get; init; }
         [Description("Relief that moves the rows, and the pixels they move for its full slope")] public Option<(Hatch_relief Kind, Picture Picture, float Bend)> Relief { get; init; }
+        [Description("Near side of every outline in red and its far side in green, both on a drawn line. No row passes")] public Option<Picture> Outlines { get; init; }
+        [Description("Form the rows of each of the first eleven layers follow in place of the shared one, then its share of the tone in red and of its widths in green")]
+        public Seq<(Option<Picture> Form, Option<Picture> Area)> Grounds { get; init; }
+        [Description("Vectors that carry the rows of the frame before, how they read, and the seconds since that frame. Without them every frame is laid anew")]
+        public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
+        [Description("Share of its distance a row can stray as it moves with the picture before it is laid again")][Range(0f, 1f)] public float Slack { get; init; } = 0.5f;
         public uint Seed { get; init; }
     }
     public sealed record Stippled(int Dots, float LeastRadius, float GreatestRadius, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {

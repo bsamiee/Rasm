@@ -41,7 +41,7 @@ internal static class Filtering {
     internal static Work Plan(Picture.Filtered pass) {
         (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> extent, Seq<Picture> lights) = Program(pass.Filter);
         return Work.Transform(pass.Input, (pass.Filter, lights), (scope, _, source, destination) => Apply(scope, source, destination, encode),
-            (_, source) => extent(source));
+            (_, source) => extent(source), stable: pass.Filter is not ImageFilter.Hatched { Motion.IsSome: true });
     }
 
     internal static IO<Unit> Encode(CommandScope scope, ImageFilter filter, MPSImage source, MPSImage destination)
@@ -392,17 +392,18 @@ internal static class Filtering {
                }).Called(ShaderFunction.ImagingEdgeResponse) with { Buffers = [KernelRecord.Rows<float>(weights)] }, target.Destination, [target.Source])
            select responded;
 
-    internal static IO<MPSImage> Structure(Target target, double smoothing, Seq<(Structure_source Kind, Picture Picture)> guides = default) {
+    internal static IO<MPSImage> Structure(
+        Target target, double smoothing, Seq<(Structure_source Kind, Picture Picture)> guides = default, Option<MPSImage> outlines = default) {
         return from strokes in Read(Structure_source.vectors)
                from positions in Read(Structure_source.positions)
                from pictures in Read(Structure_source.picture)
                from told in IO.lift(Fault.Unless(strokes.Count <= 1 && positions.Count <= 1 && pictures.Count <= 2, ImagingReason.Unsupported, guides.Map(static guide => guide.Kind)))
                from form in target.Scratch
-               from measured in target.Scope.Record(nameof(Planners.imaging_structure_plan), _ => new imaging_structure { deviation = (float)smoothing, faint = 0.01f }, target.Extent,
+               from measured in target.Scope.Record(nameof(Planners.imaging_structure_plan), _ => new imaging_structure { deviation = (float)smoothing, faint = MediaTypes.imaging_structure_faint }, target.Extent,
                    ((uint)imaging_structure_role.form, form), [
                        ((uint)imaging_structure_role.strokes, strokes.Head), ((uint)imaging_structure_role.positions, positions.Head),
                        ((uint)imaging_structure_role.normals, pictures.Count is 2 ? pictures.Head : None),
-                       ((uint)imaging_structure_role.picture, guides.IsEmpty ? Some(target.Source) : pictures.Last),
+                       ((uint)imaging_structure_role.picture, guides.IsEmpty ? Some(target.Source) : pictures.Last), ((uint)imaging_structure_role.outlines, outlines),
                    ])
                select (MPSImage)form;
 
