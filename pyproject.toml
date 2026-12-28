@@ -510,7 +510,7 @@ enable_error_code  = ["redundant-self", "truthy-bool", "unused-awaitable"] # ty 
 untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.sdk._configuration", "ots", "pvlib", "pygit2.repository.Repository.checkout_tree", "ufo2ft"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
 
 [[tool.mypy.overrides]]
-module                 = ["flip_evaluator.*", "fontTools.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "uniseg.*"]
+module                 = ["bidi.*", "flip_evaluator.*", "fontTools.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "uniseg.*"]
 follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
@@ -592,7 +592,7 @@ quiet     = true
 cache-dir   = ".cache/.build/ruff"
 line-length = 200
 preview     = true
-src         = [".config/python/*", "plugins/*/*/skills/*/templates"] # Projection roots name each distribution by its installed path, and skill templates are top-level modules of the folder their host loads them from
+src         = [".config/python/*", "libs/python/*/*-stubs", "plugins/*/*/skills/*/templates"] # Projection roots name each distribution by its installed path, a stub distribution holds its build hook alone, and skill templates are top-level modules of the folder their host loads them from
 
 # --- [FORMAT]
 
@@ -604,9 +604,10 @@ skip-magic-trailing-comma = true
 # --- [TARGET_VERSIONS]
 
 [tool.ruff.per-file-target-version]
-"tests/libs/python/graphics/imaging-stubs/*.py"                         = "py313"
-"products/cli/mahak/**/*.py"                                            = "py313" # Member of the Blender uv root, whose libraries it measures with
-"{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py" = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
+"tests/libs/python/graphics/imaging-stubs/*.py"                                                                                                                       = "py313"
+"{libs/python/{data,graphics/{bindings,imaging-stubs,solvers,visual_effects},observability,terminal},products/developer/refurb,tests/support/python/testing}/**/*.py" = "py313" # Distributions both uv roots install
+"products/cli/mahak/**/*.py"                                                                                                                                          = "py313" # Member of the Blender uv root, whose libraries it measures with
+"{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py"                                                                                               = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
 
 # --- [LINT]
 

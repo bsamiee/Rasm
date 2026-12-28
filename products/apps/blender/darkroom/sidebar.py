@@ -32,7 +32,7 @@ from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.datablocks.rna.writes import write
-from rasm.lights.sun import SceneSun
+from rasm.lights.panels.sun import SceneSun
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.slots import RenderSlots

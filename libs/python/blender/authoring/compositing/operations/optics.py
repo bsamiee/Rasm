@@ -1,7 +1,7 @@
 """Compositor camera projections, lens maps, circle of confusion, and iris."""
 
 from collections.abc import Callable
-from typing import Annotated, Final, Self
+from typing import Annotated, Self
 
 import bpy
 import msgspec
@@ -12,30 +12,9 @@ from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.matrices import invert_matrix, project_point
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math, vector_rotate
 from rasm.nodes.groups.functions import node_group
-from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.rasters.arithmetic import Namespace
-from rasm.rasters.camera.apertures import Aperture
 from rasm.rasters.camera.panoramas import ImagePoint
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-IRIS: Final = InterfacePanel.of(
-    "iris",
-    Interface(
-        inputs=tuple(
-            msgspec.structs.replace(
-                socket,
-                kind=NodeInput(
-                    node=bpy.types.CompositorNodeBokehImage,
-                    input={Aperture.blades: "Flaps", Aperture.rotation: "Angle", Aperture.roundness: "Roundness", Aperture.obstruction: "Catadioptric Size"}[getattr(Aperture, socket.key)],
-                ),
-            )
-            for socket in Interface.from_record(Aperture()).inputs
-        )
-    ),
-    description="Bokeh iris outline",
-)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -169,4 +148,4 @@ def mapped(position: Expr, transform: PointMap) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["IRIS", "Iris", "PointMap", "ProjectedPoint", "camera_info", "camera_object", "chief_ray", "confusion", "lens_mapped", "projected", "to_camera_space", "turned_camera", "view_ray"]
+__all__ = ["Iris", "PointMap", "ProjectedPoint", "camera_info", "camera_object", "chief_ray", "confusion", "lens_mapped", "projected", "to_camera_space", "turned_camera", "view_ray"]

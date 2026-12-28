@@ -10,13 +10,13 @@ import-namespaces = ["rasm"]
 requires-python   = ">=3.13"
 
 dependencies = [
-    "expression",        # Exceptions caught as results
+    "expression",
     "greenlet",          # Waits for Blender's event loop from inside a running case
-    "msgspec",           # Records Blenders of a run exchange, and extension log lines
-    "numpy",             # Pixels
-    "openimageio",       # Readback of rendered files
+    "msgspec",
+    "numpy",
+    "openimageio",
     "opentelemetry-api", # Severity an extension's log line holds
-    "pytest",            # Runner, fixtures and hooks
+    "pytest",
     "pytest-timeout",    # Limit of each case, loaded by `-p timeout`
 ]
 

@@ -5,12 +5,12 @@ name    = "rasm-visual-effects-tests"
 version = "0.1.0"
 
 dependencies = [
-    "expression",                  # Results the stand-in answers with
-    "msgspec",                     # Listings built from declarations
-    "numpy",                       # Pixels of the pictures it hands back
-    "pytest",                      # Fixtures and parameters
-    "rasm-bindings",               # Native calls answered by the suite
-    "rasm-records",                # Reasons of the faults
-    "rasm-testing",                # Outcome assertions, and declarations as a listing states them
+    "expression",
+    "msgspec",
+    "numpy",
+    "pytest",
+    "rasm-bindings",
+    "rasm-records",
+    "rasm-testing",
     "rasm-visual-effects[scenes]", # Library under test: operations by name, and scenes in real units
 ]

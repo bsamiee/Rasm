@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from contextlib import ExitStack
-from enum import auto, StrEnum
+from enum import StrEnum
 from functools import partial
 from itertools import chain
 from typing import Annotated, ClassVar, Final
@@ -38,34 +38,14 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import RevertibleEdit
-from rasm.lights.emitters import emitting, light_group, objects_in
+from rasm.lights.emitters import effective_worlds, emitting, light_group, Lobe, objects_in
 from rasm.lights.panels.lists import picked
-from rasm.lights.worlds.environment import effective_worlds
 from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Name
 from rasm.records.names import label
 from rasm.records.transactions import commit
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Lobe(StrEnum):
-    """Ray kind a split child reaches, valued by the `Object` visibility member it holds."""
-
-    VISIBLE_DIFFUSE = auto()
-    VISIBLE_GLOSSY = auto()
-    VISIBLE_TRANSMISSION = auto()
-    VISIBLE_VOLUME_SCATTER = auto()
-
-    @property
-    def label(self) -> str:
-        """Name of the visibility member, naming split children and their light groups."""
-        return bpy.types.Object.bl_rna.properties[self.value].name
-
-    @property
-    def slot(self) -> int:
-        """Position among lobes, telling apart the split children of one light."""
-        return tuple(Lobe).index(self)
 
 
 class Split(bpy.types.PropertyGroup):
@@ -300,4 +280,4 @@ def light_unsplit(call: Call) -> Outcome[OperatorResult]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Assignment", "Grouping", "LightGroupEdits", "Lobe", "Split", "light_groups_assign", "light_split", "light_split_toggle", "light_unsplit"]
+__all__ = ["Assignment", "Grouping", "LightGroupEdits", "Split", "light_groups_assign", "light_split", "light_split_toggle", "light_unsplit"]

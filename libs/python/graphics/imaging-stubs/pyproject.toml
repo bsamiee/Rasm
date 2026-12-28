@@ -36,8 +36,3 @@ hooks.custom     = {}   # Registers `hatch_build.py`, the hook's default path
 
 [tool.uv]
 cache-keys = [{ file = "pyproject.toml" }, { file = "hatch_build.py" }]
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../../pyproject.toml"

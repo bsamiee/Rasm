@@ -5,7 +5,7 @@ from contextlib import ExitStack
 import bpy
 
 from rasm.nodes.trees.editing import new_group, new_node
-from rasm.render.view_layers.passes import synced
+from rasm.render.view_layers.passes import add_used_passes
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -39,7 +39,7 @@ def test_shader_aovs_respect_exclusion_and_restore_artist_passes_after_capture(s
     artist_pass.name, artist_pass.type = "Ink", "VALUE"
 
     with ExitStack() as scope:
-        settled(synced(scene, scope=scope))
+        settled(add_used_passes(scene, scope=scope))
         assert tuple((aov.name, aov.type) for aov in visible.aovs) == (("Ink", "COLOR"),)
         assert visible.aovs["Ink"] == artist_pass
         assert not tuple(excluded.aovs)

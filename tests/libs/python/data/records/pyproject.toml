@@ -6,12 +6,12 @@ version = "0.1.0"
 
 dependencies = [
     "cbor2",               # Independent canonical CBOR oracle for framed BLAKE2b content hashes
-    "expression",          # Results, options, and blocks returned by records operations
-    "hypothesis",          # Property generators for trees, lenses, histories, and array layouts
-    "msgspec",             # Schema decoders, Meta validation, and struct codecs under test
-    "numpy",               # Array views, dtypes, byte orders, and read-only Frozen invariants
+    "expression",
+    "hypothesis",
+    "msgspec",
+    "numpy",
     "portalocker",         # Lock held as another process would
-    "pytest",              # Fixtures, parametrization, monkeypatching, and fault assertions
-    "rasm-records",        # Library under test: faults, fields, stores, and keyed owner trees
+    "pytest",
+    "rasm-records",
     "rasm-testing[bench]", # Outcome settling helpers and memray memory budgets
 ]

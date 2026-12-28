@@ -154,7 +154,7 @@ def view_layer_tint(call: Call[Tinting]) -> Outcome[OperatorResult]:
     return combined(context_member(call.context, bpy.types.Scene), LAYER_TAG.bound(call.addon)).bind(
         lambda scene, bound: accumulated(
             write(bound.struct(layer), {"color": color}) for layer, color in zip(scene.view_layers, colors(len(scene.view_layers), Palette[held.palette], saturation=held.saturation, value=held.value))
-        ).map(lambda priors: Finished() if any(prior.is_some() for prior in priors) else Cancelled(reason=f"View layers of {scene.name} hold palette tags"))
+        ).map(lambda priors: Finished() if any(priors) else Cancelled(reason=f"View layers of {scene.name} hold palette tags"))
     )
 
 

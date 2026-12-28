@@ -1407,6 +1407,18 @@ wheels = [
 ]
 
 [[package]]
+name = "python-bidi"
+version = "0.6.12"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3d/9d/b7ede7e25102f9e52c6cd5ffcd660eea659c2584001df84a352c76f62d74/python_bidi-0.6.12.tar.gz", hash = "sha256:bef41af9bfd16fc6cfc31d8b72a87023b52b5ebd468d9ff2f331a6843b2dad82", size = 57214, upload-time = "2026-10-20T09:39:46.91Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/89/19/62e3adbd7f2eee81fd78691b2633e2b590265dd7852c4171aba31c1d5c0b/python_bidi-0.6.12-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:420657b7691f3e457523138097a178faf2bde1bf8af94c6002d68263de4816b6", size = 263689, upload-time = "2026-10-20T09:37:16.183Z" },
+    { url = "https://files.pythonhosted.org/packages/38/c9/ebc3a67639f358fc2bf76e112bbbd8875772458a2e5793fb6d969600aa85/python_bidi-0.6.12-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:862d4c6035f9b75f86ba450d42bebf8cca1ed97a2badb07b5638877fc95bdc97", size = 296711, upload-time = "2026-10-20T09:37:03.619Z" },
+    { url = "https://files.pythonhosted.org/packages/c0/83/5826b599ac92d769da50d32af25a2421ad48488199a9075cec5c1dc0e2c0/python_bidi-0.6.12-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:389bf78d6d46c86e9ecd6467f6adad558ec31e60e74274c51c3a834cb388f121", size = 500363, upload-time = "2026-10-20T09:39:38.594Z" },
+    { url = "https://files.pythonhosted.org/packages/84/a3/49451e221c1152532d017ceb45684eebb0cf0132efd017e9c40490cdffc1/python_bidi-0.6.12-cp313-cp313-win_amd64.whl", hash = "sha256:78f9e4f61d130304a1eecdf9ebd0fb5c921f3442c3c5628fb1eee31d8bbd4101", size = 162351, upload-time = "2026-10-20T09:39:51.604Z" },
+]
+
+[[package]]
 name = "python-dateutil"
 version = "4.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1504,6 +1516,7 @@ dependencies = [
     { name = "expression" },
     { name = "msgspec" },
     { name = "numpy" },
+    { name = "python-bidi" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-records" },
     { name = "structlog" },
@@ -1659,6 +1672,7 @@ version = "0.1.0"
 source = { editable = "authoring/materials" }
 dependencies = [
     { name = "expression" },
+    { name = "materialx" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
@@ -1673,11 +1687,6 @@ dependencies = [
     { name = "scipy" },
 ]
 
-[package.optional-dependencies]
-materialx = [
-    { name = "materialx" },
-]
-
 [[package]]
 name = "rasm-blender-nodes"
 version = "0.1.0"
@@ -1686,7 +1695,6 @@ dependencies = [
     { name = "expression" },
     { name = "msgspec" },
     { name = "numpy" },
-    { name = "opencolorio" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data" },
     { name = "rasm-records" },
@@ -1803,7 +1811,7 @@ dependencies = [
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data", extra = ["addon"] },
     { name = "rasm-blender-lights" },
-    { name = "rasm-blender-materials", extra = ["materialx"] },
+    { name = "rasm-blender-materials" },
     { name = "rasm-blender-nodes" },
     { name = "rasm-blender-render" },
     { name = "rasm-blender-review" },
@@ -1822,7 +1830,6 @@ dependencies = [
     { name = "colour-science" },
     { name = "expression" },
     { name = "hypothesis" },
-    { name = "matplotlib" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
@@ -2136,7 +2143,7 @@ materialx = [
     { name = "materialx" },
 ]
 metal = [
-    { name = "materialx", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "materialx" },
     { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "pyobjc-framework-cocoa", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
@@ -2145,6 +2152,7 @@ metal = [
 [package.dev-dependencies]
 build = [
     { name = "hatchling" },
+    { name = "packaging" },
 ]
 
 [[package]]

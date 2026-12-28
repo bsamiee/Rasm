@@ -6,12 +6,12 @@ version = "0.1.0"
 
 dependencies = [
     "colour-science",                  # Independent colorimetry of graded plates
-    "expression",                      # Results and options the extension operations answer in
-    "msgspec",                         # Records the extension stores and encodes
-    "numpy",                           # Pixel planes and coordinate grids
-    "opencolorio",                     # Configs and transforms of compositor colors
-    "openimageio",                     # Readback of rendered and written images
-    "pytest",                          # Fixtures, parameters, and raised refusals inside Blender
+    "expression",
+    "msgspec",
+    "numpy",
+    "opencolorio",
+    "openimageio",
+    "pytest",
     "rasm-blender-addons[telemetry]",
     "rasm-blender-blend-files[addon]",
     "rasm-blender-compositing",
@@ -25,8 +25,8 @@ dependencies = [
     "rasm-blender-review",
     "rasm-lighting-design",
     "rasm-rasters",
-    "rasm-records",                    # Faults and outcomes of refused operations
+    "rasm-records",
     "rasm-render-jobs",
-    "rasm-textures",
     "rasm-testing[arrays,ocio]",       # Seeded plates, array digests, the session OCIO config, and settled outcomes
+    "rasm-textures",
 ]

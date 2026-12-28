@@ -52,7 +52,7 @@ from rasm.render.files.render_layers import render_layer, render_layers
 from rasm.render.files.written import node_files, Written
 from rasm.render.paths.templates import OutputPath, Pathed, ScenePaths, today
 from rasm.render.view_layers.cryptomatte import named_entities, Recolor, Recoloring
-from rasm.render.view_layers.passes import CryptomatteKind, Derived, EMISSION, ENVIRONMENT, Family, LightSlot, lobe_group, OCCLUSION, PassFlags, PassRequest, required, synced
+from rasm.render.view_layers.passes import add_used_passes, CryptomatteKind, Derived, EMISSION, enable_passes, ENVIRONMENT, Family, LightSlot, lobe_group, OCCLUSION, PassFlags
 from rasm.render.view_layers.selection import layer_listing, used
 from rasm.render.view_layers.tags import colors, LAYER_TAG, LayerTag, Role
 
@@ -145,17 +145,16 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
 
         with ExitStack() as rollback:
             result = (
-                required(
+                enable_passes(
                     scene,
-                    context,
                     tuple(
-                        PassRequest(layer=layer.name, flags=flags.enabled_for(enum_flag(Family, routing.totals), enum_flag(Derived, routing.derived), enum_flag(CryptomatteKind, routing.ids)))
+                        msgspec.structs.replace(flags.request(enum_flag(Family, routing.totals), enum_flag(Derived, routing.derived), enum_flag(CryptomatteKind, routing.ids)), layer=layer.name)
                         for layer in used(scene)
                         for routing in (self.routing.struct(layer),)
                     ),
                     scope=rollback,
                 )
-                .bind(lambda _: synced(scene, scope=rollback))
+                .bind(lambda _: add_used_passes(scene, scope=rollback))
                 .bind(lambda _: self._graph(scene, held, path, flags))
                 .bind(
                     lambda group: held.map(lambda tree: reconcile_tree(group, tree, self.addon.manifest.id)).default_with(

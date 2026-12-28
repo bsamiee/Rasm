@@ -5,9 +5,9 @@ name              = "rasm-records"
 version           = "0.1.0"
 description       = "Typed failures and combined results, bounded field types, atomic files, content hashes, edit history, and tree edits for msgspec records"
 classifiers       = ["Private :: Do Not Upload"]
-requires-python   = ">=3.13"
 import-names      = ["rasm.records"]
 import-namespaces = ["rasm"]
+requires-python   = ">=3.13"
 
 dependencies = [
     "cbor2>=6.3.0",          # Canonical binary content hashing through `dumps(encoders=)`
@@ -30,8 +30,3 @@ dev-mode-dirs              = ["../../../../.config/python/rasm-records"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/records" }
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../../pyproject.toml" # Ruff reads this manifest's `requires-python` through its own table

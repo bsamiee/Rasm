@@ -5,12 +5,12 @@ name    = "rasm-bench-cli"
 version = "0.1.0"
 
 dependencies = [
-    "expression",              # Results the generated commands answer in
-    "msgspec",                 # Result lines and log records the oracles decode
+    "expression",
+    "msgspec",
     "opentelemetry-sdk",       # Tracer provider whose spans the entries correlate with
-    "pytest",                  # Benchmark discovery, parametrization, and fixtures
-    "rasm-cli",                # Settings, invocation scope, and exit statuses under test
-    "rasm-records",            # Fault reasons the refused commands exit with
-    "rasm-telemetry",          # Log settings, handlers, and relayed output under test
+    "pytest",
+    "rasm-cli",
+    "rasm-records",
+    "rasm-telemetry",
     "rasm-testing[telemetry]", # Telemetry isolation and benchmark passes
 ]

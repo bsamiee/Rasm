@@ -15,6 +15,7 @@ dependencies = [
     "expression",
     "msgspec",
     "numpy",
+    "python-bidi>=0.6.12",
     "rasm-blender-datablocks",
     "rasm-records",
     "structlog",

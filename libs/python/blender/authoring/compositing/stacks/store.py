@@ -43,7 +43,7 @@ from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens
 from rasm.records.transactions import commit
 from rasm.render.compositor_effects import add_effect, move_effect
-from rasm.render.view_layers.passes import PassFlags, PassRequest, required
+from rasm.render.view_layers.passes import enable_passes, PassFlags, PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -284,7 +284,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
             with ExitStack() as rollback:
                 return commit(
                     accumulated(map(requested, layers))
-                    .bind(lambda wanted: required(scene, context, tuple(itertools.chain.from_iterable(wanted)), scope=rollback))
+                    .bind(lambda wanted: enable_passes(scene, itertools.chain.from_iterable(wanted), scope=rollback))
                     .bind(lambda _: self.graph(scene, stacked, tree, scope=rollback))
                     .bind(
                         lambda group: CameraFrame.of(self.addon, scene).bind(

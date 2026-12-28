@@ -23,7 +23,7 @@ dependencies = [
 
 [project.optional-dependencies]
 materialx = ["materialx>=1.39.6"]
-metal     = ["materialx>=1.39.6; sys_platform == 'darwin'", "rasm-textures[bake]"]
+metal     = ["rasm-textures[bake,materialx]"]
 bake      = [
     "pyobjc-core>=13.1; sys_platform == 'darwin'",
     "pyobjc-framework-Cocoa>=13.1; sys_platform == 'darwin'",
@@ -31,12 +31,12 @@ bake      = [
 ]
 
 [dependency-groups]
-build = ["hatchling"]
+build = ["hatchling", "packaging"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
 [build-system]
-requires      = ["hatchling"]
+requires      = ["hatchling", "packaging"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]

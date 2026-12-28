@@ -7,15 +7,13 @@ from mathutils import Vector
 import numpy
 import pytest
 
-from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
 from rasm.datablocks.objects.collections import created, deleted, duplicated, grouped, instanced, ungrouped
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import write
 from rasm.lights.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
 from rasm.lights.panels.lists import light_bulk, light_solo, light_unsolo
-from rasm.lights.solar_studies import SunSetup
-from rasm.lights.sun import sun_place, sun_remove
+from rasm.lights.panels.sun import sun_place, sun_remove, SUN_SETTINGS
 from rasm.records.faults import Reason
 from rasm.render.cameras.framing import framed, widened
 from rasm.testing.outcomes import refused, settled
@@ -113,8 +111,7 @@ def test_cameras_widened_and_framed(scene: bpy.types.Scene) -> None:
 
 def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, scene: bpy.types.Scene) -> None:
     """`light_solo`/`light_unsolo` restore prior visibility, `light_bulk` scales power, `light_split`/`light_unsplit` manage per-lobe children, and `sun_place`/`sun_remove` key a multi-frame study."""
-    sun_att = Attachment(key="sun", form=SunSetup, owner=bpy.types.Scene)
-    active = registered((sun_att, light_solo, light_unsolo, light_bulk, light_groups_assign, light_split, light_split_toggle, light_unsplit, sun_place, sun_remove))
+    active = registered((SUN_SETTINGS, light_solo, light_unsolo, light_bulk, light_groups_assign, light_split, light_split_toggle, light_unsplit, sun_place, sun_remove))
 
     settled(write(scene.render, {"engine": "CYCLES"}))
     l1_data = bpy.data.lights.new("KeyLight", "AREA")
@@ -160,7 +157,7 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, sce
     assert not scene.objects[l1.name].hide_render
     assert not any(obj.parent == l1 for obj in scene.objects)
 
-    sun_cfg = settled(sun_att.read(active, scene))
+    sun_cfg = settled(SUN_SETTINGS.read(active, scene))
     sun_cfg.latitude = 0.65
     sun_cfg.longitude = -1.5
     sun_cfg.timing = "DAY"

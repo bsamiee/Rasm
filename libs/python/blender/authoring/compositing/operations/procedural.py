@@ -3,25 +3,17 @@
 from collections.abc import Mapping
 from enum import auto
 from math import pi, tau
-from typing import Annotated, Final, get_args
+from typing import Annotated
 
-import bpy
 import msgspec
 
-from rasm.compositing.effects.inputs import chosen, path_key, Step
 from rasm.compositing.operations.motion import origin
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions import textures
 from rasm.nodes.expressions.conditions import menu_switches, switch
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
-from rasm.nodes.interfaces.controls import decode_controls, item_key
-from rasm.nodes.interfaces.menus import MenuItem, MenuItems
-from rasm.nodes.interfaces.panels import Interface, InterfacePanel
-from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.sampling.noise import Seed
-from rasm.records.faults import combined, Outcome
-from rasm.records.fields import Identifier, Positive
+from rasm.records.fields import Positive
 from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -101,6 +93,20 @@ class TextureBasis(msgspec.Struct, frozen=True, kw_only=True):
     magic: Magic = Magic()
     white: White = White()
 
+    @property
+    def textures(self) -> Mapping[TextureKind, Basis]:
+        """Texture of every kind."""
+        return dict(zip(TextureKind, (self.perlin, self.voronoi, self.wave, self.gabor, self.magic, self.white), strict=True))
+
+    @property
+    def texture(self) -> Basis:
+        """Texture of the chosen kind, from a record holding values."""
+        match self.kind:
+            case TextureKind() as kind:
+                return self.textures[kind]
+            case bound:
+                raise TypeError(f"kind reads {bound.kind.__name__}, not a value")
+
     def sampled(self, point: Expr, time: Input[float], seed: Input[Seed], /, *, stream: int, loss: Input[float] = 0.0) -> tuple[Expr, Expr]:
         """Reads one pattern of the texture, as density from 0 to 1 and the tone that colors it."""
         ((density, tone),) = self.patterns(point, time, seed, streams=(stream,), loss=loss)
@@ -119,48 +125,12 @@ class TextureBasis(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Density from 0 to 1 and tone of each pattern.
         """
-        textures = dict(zip(TextureKind, (self.perlin, self.voronoi, self.wave, self.gabor, self.magic, self.white), strict=True))
-        cases = {MenuItem.of(kind): tuple(part for stream in streams for part in drawn(texture, point, time, origin(seed, float(stream)), loss)) for kind, texture in textures.items()}
-        columns = menu_switches(MenuItem.of(self.kind) if isinstance(self.kind, TextureKind) else self.kind, cases)
+        cases = {kind: tuple(part for stream in streams for part in drawn(texture, point, time, origin(seed, float(stream)), loss)) for kind, texture in self.textures.items()}
+        columns = menu_switches(self.kind, cases)
         return tuple(zip(columns[::2], columns[1::2], strict=True))
 
 
-BASIS_KINDS: Final = get_args(Basis.__value__)
-TEXTURE_SOCKET: Final = Socket(key="texture", kind=bpy.types.NodeSocketMenu, description="Texture case", items=MenuItems.of(Basis).items)
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def cased[T: msgspec.Struct](kinds: tuple[type[T], ...], current: T) -> tuple[T, ...]:
-    """Every case of a union in union order, the current case in its own place and every other at its defaults."""
-    return tuple(current if isinstance(current, kind) else kind() for kind in kinds)
-
-
-def bases(key: Identifier, selected_basis: Basis, description: str) -> InterfacePanel:
-    """Basis panel at `key`: texture menu defaulting to `selected_basis`, then one panel per case holding its texture inputs, own fields, and density cut."""
-
-    def panel(case: Basis) -> InterfacePanel:
-        own = InterfacePanel.of(item_key(type(case)), case, name=MenuItem.of(type(case)).name)
-        texture = InterfacePanel.of(item_key(type(case), type(case).texture), Interface(inputs=case.texture.sockets)).inputs
-        cut = InterfacePanel.of(item_key(type(case), type(case).cut), Interface(inputs=case.cut.sockets), name="Density", description="Density the texture value maps to")
-        return msgspec.structs.replace(own, inputs=(*texture, *own.inputs), panels=(cut,))
-
-    menu_socket = msgspec.structs.replace(TEXTURE_SOCKET, default_value=MenuItem.of(type(selected_basis)).name)
-    return InterfacePanel.of(key, Interface(inputs=(menu_socket,), panels=tuple(map(panel, cased(BASIS_KINDS, selected_basis)))), description=description)
-
-
-def based(values: Mapping[Identifier, Value], current: Basis, /, *path: Step) -> Outcome[Basis]:
-    """Decodes the selected basis and its texture and density controls."""
-    prefix = path_key(*path)
-
-    def read(case: Basis) -> Outcome[Basis]:
-        kind = type(case)
-        case_key = item_key(prefix, kind)
-        return combined(decode_controls(case.texture, values, item_key(case_key, kind.texture)), decode_controls(case.cut, values, item_key(case_key, kind.cut))).bind(
-            lambda texture, cut: decode_controls(msgspec.structs.replace(case, texture=texture, cut=cut), values, case_key)
-        )
-
-    return chosen(values, BASIS_KINDS, *path, TEXTURE_SOCKET).map(lambda kind: current if isinstance(current, kind) else kind()).bind(read)
 
 
 def drawn(case: Basis, point: Expr, time: Input[float], offset: Expr, loss: Input[float] = 0.0) -> tuple[Expr, Expr]:
@@ -189,4 +159,4 @@ def drawn(case: Basis, point: Expr, time: Input[float], offset: Expr, loss: Inpu
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Basis", "Gabor", "Magic", "Perlin", "TextureBasis", "TextureKind", "Voronoi", "Wave", "White", "based", "bases", "drawn"]
+__all__ = ["Basis", "Gabor", "Magic", "Perlin", "TextureBasis", "TextureKind", "Voronoi", "Wave", "White", "drawn"]
