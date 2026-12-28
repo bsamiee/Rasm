@@ -15,7 +15,7 @@ namespace Rasm.Imaging.Filters;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ToneEqualization(
-    int Columns, int Rows,
+    uint Columns, uint Rows,
     [property: Description("Stops around middle gray the histogram covers")] LevelRange Range,
     [property: Description("Greatest gain in contrast")] float Limit,
     [property: Description("Share of the equalized level taken")] float Amount);
@@ -118,8 +118,8 @@ public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) 
 }
 
 public sealed record Equalize(
-    [property: Description("Greatest gain in contrast")][property: Range(1f, 16f)] [property: Usual(1d, 6d)] float Limit = 3f,
-    [property: Unit(RatioUnit.DecimalFraction)] [property: Range(0f, 1f)] float Amount = 0.5f) : IEffect<Equalize> {
+    [property: Description("Greatest gain in contrast")][property: Range(1f, 16f)][property: Usual(1d, 6d)] float Limit = 3f,
+    [property: Unit(RatioUnit.DecimalFraction)][property: Range(0f, 1f)] float Amount = 0.5f) : IEffect<Equalize> {
     public static Equalize Default { get; } = new();
 
     [Description("Side of the tiles that share a histogram")]
@@ -138,6 +138,6 @@ public sealed record Equalize(
         LocalToneFilter areas = new([], context.Working) { Equalization = new ToneEqualization(Tiles(context.Canvas.Width), Tiles(context.Canvas.Height), Stops, Limit, Amount) };
         return KeepsDetail ? areas : areas with { Area = 0f };
 
-        int Tiles(int length) => int.Clamp((int)double.Round(length / double.Max(1d, Tile.Pixels(context.Canvas)), MidpointRounding.ToEven), 1, 64);
+        uint Tiles(int length) => (uint)double.Clamp(double.Round(length / double.Max(1d, Tile.Pixels(context.Canvas)), MidpointRounding.ToEven), 1d, 64d);
     }
 }
