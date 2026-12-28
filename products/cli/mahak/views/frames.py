@@ -402,27 +402,27 @@ def spanned(frames: Iterable[Frame], /) -> str:
 def differences(own: Frame, other: Frame, /) -> tuple[str, ...]:
     """Names what keeps two pictures apart at any scale or crop, where both state it. A backdrop nobody states is none."""
 
-    def near(first: tuple[float | None, ...], second: tuple[float | None, ...], share: float, /) -> bool:
-        return all(math.isclose(one or 0.0, two or 0.0, rel_tol=share) for one, two in zip(first, second, strict=True))
+    def near(share: float, /, *numbers: tuple[float | None, float | None]) -> bool:
+        return all(math.isclose(one or 0.0, two or 0.0, rel_tol=share) for one, two in numbers)
 
     slower, faster = sorted((own.rate, other.rate))
     agreed = {
-        Factor.WIDTH: bool(own.pitch or other.pitch) or near(own.extent, other.extent, 0.02),
+        Factor.WIDTH: bool(own.pitch or other.pitch) or near(0.02, *zip(own.extent, other.extent, strict=True)),
         Factor.FORM: own.form is other.form,
-        Factor.EXPOSURE: near(own.white, other.white, 0.07),
+        Factor.EXPOSURE: near(0.07, *zip(own.white, other.white, strict=True)),
         Factor.LAMPS: own.rig.same_angles(other.rig) and math.isclose(own.slope, other.slope, abs_tol=5.0),
         Factor.ELEVATION: math.isclose(own.elevation, other.elevation, abs_tol=2.0),
-        Factor.DISTANCE: near((own.distance,), (other.distance,), 0.25),
-        Factor.THICKNESS: near((own.thickness,), (other.thickness,), 0.05),
-        Factor.BACKDROP: near((own.backdrop,), (other.backdrop,), 0.05),
+        Factor.DISTANCE: near(0.25, (own.distance, other.distance)),
+        Factor.THICKNESS: near(0.05, (own.thickness, other.thickness)),
+        Factor.BACKDROP: near(0.05, (own.backdrop, other.backdrop)),
         Factor.CADENCE: not slower or abs(math.remainder(faster, slower)) <= 0.02 * faster,
-        Factor.SPEED: near((own.slowdown,), (other.slowdown,), 0.05),
+        Factor.SPEED: near(0.05, (own.slowdown, other.slowdown)),
     }
     unstated = (own.unknown | other.unknown) - {Factor.BACKDROP}
     return tuple(factor.name.lower() for factor, agrees in agreed.items() if not agrees and factor not in unstated)
 
 
-def taken_in(view: View, lights: Iterable[Conditions] = STANDARD, /, *, opaque: bool = False) -> tuple[Conditions, ...]:
+def taken_in(view: View, lights: tuple[Conditions, ...] = STANDARD, /, *, opaque: bool = False) -> tuple[Conditions, ...]:
     """The conditions of a view: its lights among some with every photographed sky, its maps and settings. An opaque panel has no light behind it."""
     shot = view.shot
     refused = frozenset(Light).difference(shot.lights).union((Light.TRANSMITTED,) if opaque and shot.form is Form.PANEL else ())
@@ -433,17 +433,16 @@ def taken_in(view: View, lights: Iterable[Conditions] = STANDARD, /, *, opaque: 
     )
 
 
-def requested(side: Side, views: Iterable[View], lights: Iterable[Conditions] = STANDARD, /, *, thickness: float | None = None, pixels: int | None = None) -> Iterator[Frame]:
+def requested(side: Side, views: Iterable[View], lights: tuple[Conditions, ...] = STANDARD, /, *, thickness: float | None = None, pixels: int | None = None) -> Iterator[Frame]:
     """Lists the pictures of some views as a producer without a photograph to follow takes them, a full still at `pixels` a side.
 
     Yields:
         Frames of each view by its conditions, then its places, then its moments.
     """
-    asked = tuple(lights)
     for view in views:
         shot = view.shot
         count, size = max(1, round(shot.seconds * shot.rate)), (pixels, pixels) if pixels and shot.pixels == (STILL, STILL) else shot.pixels
-        for stated, place in product(taken_in(view, asked, opaque=thickness is None), range(shot.places)):
+        for stated, place in product(taken_in(view, lights, opaque=thickness is None), range(shot.places)):
             held = Conditions(width=shot.across or None, rate=shot.rate or None, thickness=thickness if stated.light == Light.TRANSMITTED else None)
             first = Frame.of(side, stated.over(held), size, place=place).under(stated.lighting)
             yield from (copy.replace(first, index=index, time=index * shot.seconds / count, rate=shot.rate) for index in range(count))

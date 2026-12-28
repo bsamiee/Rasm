@@ -24,7 +24,7 @@ RUNS: Final = 3
 
 
 class Matching(msgspec.Struct, frozen=True, kw_only=True):
-    """The pictures of two sides that stand beside each other, those kept apart by what differs, and the first of each still or clip alone."""
+    """The pictures of two sides that stand beside each other, those kept apart by what differs, and the first of each still or clip of the reference alone."""
 
     pairs: tuple[tuple[Frame, Frame], ...] = ()
     apart: tuple[tuple[Frame, Frame, tuple[str, ...]], ...] = ()
@@ -62,9 +62,8 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
         seen = tuple((own, tuple((frame, said, holds) for frame, beside in ((own, other), (other, own)) for said, holds in frame.doubts(medium, beside))) for own, other in whole)
         settled = frozenset[Attribute]().union(*(own.attributes.difference(*(holds for *_, holds in doubts)) for own, doubts in seen))
         left = grouped(((said, frozenset(holds) - settled), frame) for own, doubts in seen for frame, said, holds in doubts if own.attributes.intersection(holds) - settled)
-        unmet = tuple(frame for frame in matching.alone if frame.side is Side.REFERENCE)
-        lone = grouped((", which states no width to draw it by" if medium.scaled and Factor.WIDTH in frame.unknown else "", titled(frame)) for frame in unmet)
-        shown = frozenset[Attribute]().union(*(frame.attributes for frame in (*(own for own, _ in whole), *(own for own, _, _ in matching.apart), *unmet)))
+        lone = grouped((", which states no width to draw it by" if medium.scaled and Factor.WIDTH in frame.unknown else "", titled(frame)) for frame in matching.alone)
+        shown = frozenset[Attribute]().union(*(frame.attributes for frame in (*(own for own, _ in whole), *(own for own, _, _ in matching.apart), *matching.alone)))
         faded = grouped((Attribute.COLOR, titled(other)) for _, other in whole if other.gray and Attribute.COLOR not in settled)
         known = tuple(own.beside(other) for own, other in whole)
         sized = tuple(frame for frame in known if Factor.WIDTH not in frame.unsure)
@@ -123,7 +122,7 @@ def matched(frames: Iterable[Frame], called: Mapping[str, str] = {}, /) -> Match
     return Matching(
         pairs=tuple(shared(own, other) for own, other in beside if (own.source != other.source or not own.source) and not differences(own, other)),
         apart=tuple((own[0], other[0], apart) for own, other, apart in met if apart),
-        alone=(*(track[0] for at, track in enumerate(made) if at not in partners), *(track[0] for at, track in enumerate(real) if at not in partners.values())),
+        alone=tuple(track[0] for at, track in enumerate(real) if at not in partners.values()),
     )
 
 
@@ -184,7 +183,7 @@ def crops(width: int, height: int, count: int, seed: int, /, *, size: int = CROP
 
 def cut_alike[P: tuple[Frame, ...]](view: P, squares: Iterable[tuple[int, int, int]], /) -> Iterator[P]:
     """Cuts every picture of a view at the same squares, numbered from 1."""
-    return (type(view)(frame.cut((x, y, size, size), (min(size, CROP), min(size, CROP)), crop=nth) for frame in view) for nth, (x, y, size) in enumerate(squares, 1))
+    return (type(view)(frame.cut((x, y, size, size), (min(size, CROP),) * 2, crop=nth) for frame in view) for nth, (x, y, size) in enumerate(squares, 1))
 
 
 def worded(attributes: Iterable[Attribute], /) -> str:

@@ -51,7 +51,7 @@ class Window(msgspec.Struct, frozen=True, kw_only=True):
 
 def planned(
     side: Side,
-    views: Iterable[View],
+    views: tuple[View, ...],
     seed: int,
     /,
     *,
@@ -60,7 +60,7 @@ def planned(
     texel: float = 0.0,
     thickness: float | None = None,
     pixels: int | None = None,
-    opposite: Iterable[Frame] = (),
+    opposite: tuple[Frame, ...] = (),
     piece: tuple[int, int] = (0, 1),
 ) -> tuple[Window, ...]:
     """Plans what a drawing shows: every picture opposite as it was taken, else what a medium is judged in, and crops beside another drawing.
@@ -72,7 +72,7 @@ def planned(
     Returns:
         Windows of each view, without pictures of unknown width and views the surface is far too small for.
     """
-    chosen, facing, (at, pieces), named = frozenset(views), tuple(opposite), piece, {held.light: held for held in lights}
+    (at, pieces), named = piece, {held.light: held for held in lights}
 
     def lit(frame: Frame, /) -> Frame:
         first = next(named[light] for light in (*frame.shot.lights, *named) if light in named)
@@ -96,11 +96,11 @@ def planned(
             at = left + x * step, top + y * step
             yield Frame(side=side, light=shade.light, rig=shade.lighting, crop=nth, columns=count, rows=count, width=count * step, origin=at, unknown=frozenset((Factor.THICKNESS,)))
 
-    plain = requested(side, (view for view in View if view in chosen), lights, thickness=thickness, pixels=pixels)
-    asked = (frame for frame in facing if frame.place % pieces == at) if facing else (copy.replace(frame, place=frame.place * pieces + at) for frame in plain)
+    plain = requested(side, views, lights, thickness=thickness, pixels=pixels)
+    asked = (frame for frame in opposite if frame.place % pieces == at) if opposite else (copy.replace(frame, place=frame.place * pieces + at) for frame in plain)
     refused = frozenset(Light).difference(named)
-    shown = tracks(lit(frame) for frame in asked if (frame.view is None or frame.view in chosen) and frame.light not in refused)
-    squares = tuple(beside(bounds)) if not facing and bounds is not None and texel > 0.0 else ()
+    shown = tracks(lit(frame) for frame in asked if (frame.view is None or frame.view in views) and frame.light not in refused)
+    squares = tuple(beside(bounds)) if not opposite and bounds is not None and texel > 0.0 else ()
     frames = (followed(frame) for track in shown for frame in watched(track))
     return (*placed(squares[:1], seed, bounds=bounds, sample="whole"), *placed(squares[1:], seed, bounds=bounds, sample="square"), *placed(frames, seed, bounds=bounds))
 
