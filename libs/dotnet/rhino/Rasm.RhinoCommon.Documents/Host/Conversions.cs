@@ -170,6 +170,6 @@ public static class Conversions {
             _ => EqualityComparer<T>.Default.Equals(held, wanted),
         };
 
-    internal static (string, string, string, Rhino.DocObjects.Font.FontWeight, Rhino.DocObjects.Font.FontStyle, Rhino.DocObjects.Font.FontStretch, bool, bool, double) Face(Rhino.DocObjects.Font font)
+    public static (string, string, string, Rhino.DocObjects.Font.FontWeight, Rhino.DocObjects.Font.FontStyle, Rhino.DocObjects.Font.FontStretch, bool, bool, double) Face(Rhino.DocObjects.Font font)
         => (font.FamilyName, font.PostScriptName, font.RichTextFontName, font.Weight, font.Style, font.Stretch, font.Underlined, font.Strikeout, font.PointSize);
 }

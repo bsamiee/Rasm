@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
@@ -20,6 +21,7 @@ using Rhino.Input;
 using Rhino.Input.Custom;
 using Rhino.Runtime;
 using Rhino.UI;
+using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Input;
 
@@ -285,6 +287,8 @@ public static class PromptOptions {
                     IO.lift(() => Indexed(name, getter.AddOptionColor(name, ref holder)))
                         .Map(index => new PromptOption<T>(index, _ => IO.lift(() => holder.CurrentValue)
                             .Bind(value => Committed(color, state, value, doc, changed))))))),
+            (Property<TState, Unicolour> color, _, not Domain<Unicolour>.Offered, _) =>
+                Lowered(color.Mapped(static held => RhinoTheme.ToColor(held), static (System.Drawing.Color picked) => RhinoTheme.ToUnicolour(picked)), state, changed, targets),
             (Property<TState, string> text, Option<string> start, Domain<string>.Text, _) => Some(Row(property, current, (getter, doc, name) =>
                 use(() => new OptionString(Conversions.Unset(start))).Bind(holder =>
                     IO.lift(() => Indexed(name, getter.AddOptionString(name, ref holder)))

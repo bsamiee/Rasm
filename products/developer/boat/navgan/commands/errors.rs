@@ -60,8 +60,8 @@ pub(crate) enum CommandError {
 
     #[error("sending {} to the sandbox failed", local.display())]
     SendFailed { local: PathBuf },
-    #[error("{} exceeds the scratch directory limit of {}", local.display(), limit.display().iec())]
-    ScratchTooLarge { local: PathBuf, limit: bytesize::ByteSize },
+    #[error("{} exceeds the directory transfer limit of {}", local.display(), limit.display().iec())]
+    DirectoryTooLarge { local: PathBuf, limit: bytesize::ByteSize },
     #[strum(serialize = "fetch_failed")]
     #[error("{} is not a directory", parent.display())]
     NoFolder { parent: PathBuf },

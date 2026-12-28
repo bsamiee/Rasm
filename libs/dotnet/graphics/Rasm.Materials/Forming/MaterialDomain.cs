@@ -77,12 +77,10 @@ public sealed record MaterialSupply(SurfaceTexture Texture,
 
     public MaterialSupply(SurfaceTexture texture, material_property property) : this(texture, MaterialPlane.Every(property)) { }
 
-    private bool IsWhole => Lanes.Head.Exists(first => Lanes == MaterialPlane.Every(first.Channel.Property));
-
     internal unsafe material_supply Parameters(MaterialLibrary library, PinnedMemory pins) {
         material_supply supply = new() {
             texture = library.Address(Texture, pins), radius = (float)Radius.IfNone(UnitsNet.Length.Zero).Meters, basis = Basis,
-            lane_count = Lanes.Count switch { 0 => uint.MaxValue, _ when IsWhole => 0u, var count => (uint)count },
+            lane_count = Lanes.IsEmpty ? uint.MaxValue : (uint)Lanes.Count,
         };
         MaterialPlane.Code(Lanes, supply.lanes);
         return supply;

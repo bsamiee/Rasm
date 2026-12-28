@@ -40,7 +40,7 @@ public sealed record Stroke(Paint Paint) {
         return new(screened with { Alpha = Fraction.Clamped((float)screened.Alpha * (1f - (float)style.Transparency.DecimalFractions.ToDouble())) }) {
             Width = new StyleLength((float)style.Width.Width.DtpPoints.ToDouble()),
             Patterns = style.IsContinuous ? [] : [Seq<PathEffect>(PathEffect.Dash.Of(style))],
-            Cap = style.Cap.Map(butt: SKStrokeCap.Butt, round: SKStrokeCap.Round),
+            Cap = style.Rounded ? SKStrokeCap.Round : SKStrokeCap.Butt,
             Join = SKStrokeJoin.Miter,
         };
     }

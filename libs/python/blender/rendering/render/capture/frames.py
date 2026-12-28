@@ -72,13 +72,13 @@ class RenderOrigin(msgspec.Struct, frozen=True, kw_only=True):
     sample: SceneFrame | None = None
 
     @classmethod
-    def of(cls, scene: bpy.types.Scene, /, *, blend_file: str | None = None, version: int | None = None) -> Self:
-        """Names a render of a scene as it stands, from the open file unless `blend_file` names the one it was copied from."""
+    def of(cls, scene: bpy.types.Scene, /, *, blend_file: str | None = None, engine: str | None = None, version: int | None = None) -> Self:
+        """Names a render of a scene as it stands. `blend_file` names the file the scene was copied from, and `engine` the one that made passes it renders again."""
         return cls(
             blend_file=bpy.data.filepath if blend_file is None else blend_file,
             scene_name=scene.name,
             camera_name="" if scene.camera is None else scene.camera.name,
-            engine=scene.render.engine,
+            engine=scene.render.engine if engine is None else engine,
             version=version,
             sample=SceneFrame.of(scene),
         )
@@ -152,16 +152,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def of(
-        cls,
-        scene: bpy.types.Scene,
-        config: PyOpenColorIO.Config,
-        /,
-        *,
-        number: int,
-        blend_file: str,
-        version: int | None,
-        effects: tuple[bpy.types.SceneCompositorEffect, ...] | None,
-        layer: str | None = None,
+        cls, scene: bpy.types.Scene, config: PyOpenColorIO.Config, /, *, number: int, origin: RenderOrigin, effects: tuple[bpy.types.SceneCompositorEffect, ...] | None, layer: str | None = None
     ) -> Outcome[Self]:
         """Reads what made the picture a scene just rendered.
 
@@ -169,8 +160,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
             scene: Scene still at the frame it rendered.
             config: Color definitions it rendered with.
             number: The render's own number.
-            blend_file: File the scene is from.
-            version: Number of the output path it rendered under, `None` without one.
+            origin: What made it, whose camera and frame are left out with `effects`.
             effects: Compositor effects the picture went through in order, `None` when nobody knows, which leaves its encoding, view, frame and camera out.
             layer: View layer rendered alone.
 
@@ -195,7 +185,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
                 return scene.evaluated_get(bpy.context.evaluated_depsgraph_get()).camera
 
         def read(space: PyOpenColorIO.ColorSpace) -> Self:
-            linear, known, origin = space.getName(), effects is not None, RenderOrigin.of(scene, blend_file=blend_file, version=version)
+            linear, known = space.getName(), effects is not None
             output = output_origin(config, effects).bind(resolved) if effects is not None else NOTHING
             camera = evaluated() if known else None
             match camera:

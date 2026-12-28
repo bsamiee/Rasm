@@ -1,6 +1,9 @@
+using Rasm.Editing.Values;
 using Rasm.Geometry.Curves;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
 using Wacton.Unicolour;
@@ -36,5 +39,15 @@ public sealed class VectorPictureTests {
             Assert.Equal(expected, frame.UInt32Samples.Map(static samples => samples.ToArray().Cast<uint>().ToArray()).IfNone([]));
         });
         _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(Picture.Of(named).Read(new Measurement.Statistics())), ImagingReason.Unsupported);
+    }
+
+    [Fact]
+    public async Task AMaskByLightnessWeighsLinearLightByTheLuminanceOfItsPrimariesAsCssDoes() {
+        VectorDrawing half = Shape("M0 0H4V4H0Z", new VectorInk.Fill(s_red)) with { Opacity = Fraction.Half };
+        VectorDrawing masked = Shape("M0 0H4V4H0Z", new VectorInk.Fill(s_red)) with { Mask = new VectorMask(half) { Key = MaskKey.Lightness(Gamut.StandardRgb) } };
+
+        PixelFrame drawn = await TestHost.Renderer.Rendered(masked.Read(new VectorView(PixelExtent.Validated(4, 4).ThrowIfFail()), VectorReading.Ink)).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(0.5f * 0.2126f, drawn.Block[3], 0.002f);
     }
 }

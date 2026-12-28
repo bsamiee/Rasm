@@ -3,11 +3,12 @@
 from base64 import b64decode
 from collections.abc import Callable, Iterator, Mapping
 from functools import cache, partial
+import inspect
 from itertools import count
 from pathlib import Path
 import re
 import sys
-from typing import Final, TYPE_CHECKING
+from typing import Final, TYPE_CHECKING, TypeIs
 
 import bpy
 from expression import Error, Ok
@@ -76,16 +77,15 @@ class PresetPath(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
-    """Command that `blender --command <id>_<key>` runs, over a base64 JSON record or a decoder of the whole argument list."""
+    """Command that `blender --command <id>_<key>` runs, returning its exit status.
+
+    `decoder` reads the first argument as a base64 JSON record, or is a function of them all, `Ok` for the arguments as they are.
+    `run` takes the arguments after a record where it declares a second parameter. They are refused otherwise.
+    """
 
     key: Identifier
-    decoder: msgspec.json.Decoder[A] | Callable[[tuple[str, ...]], Outcome[tuple[A, tuple[str, ...]]]]
-    run: Callable[[A, tuple[str, ...]], Outcome[int]]
-
-    @classmethod
-    def native(cls, key: Identifier, run: Callable[[tuple[str, ...]], Outcome[int]], /) -> "CliCommand[tuple[str, ...]]":
-        """Passes the exact native arguments to a command without a record decoder."""
-        return CliCommand(key=key, decoder=lambda args: Ok((args, ())), run=lambda args, _trailing: run(args))
+    decoder: msgspec.json.Decoder[A] | Callable[[tuple[str, ...]], Outcome[A]]
+    run: Callable[[A], Outcome[int]] | Callable[[A, tuple[str, ...]], Outcome[int]]
 
     def declarations(self, addon: Addon, /) -> "Declarations":
         """Register the command under the extension's prefix."""
@@ -94,13 +94,19 @@ class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
 
     def executed(self, command: str, arguments: list[str], /) -> Outcome[int]:
         """Decodes at the native boundary and returns the command's status or error."""
+
+        def ran(value: A, *rest: str) -> Outcome[int]:
+            if _takes_rest(self.run):
+                return self.run(value, rest)
+            return Error(Fault.of(Reason.OUTSIDE, command, rest, member="no further arguments")) if rest else self.run(value)
+
         match self.decoder, arguments:
-            case msgspec.json.Decoder() as decoder, [document, *trailing]:
-                return _decoded_arg(decoder, command, document).bind(lambda value: self.run(value, tuple(trailing)))
+            case msgspec.json.Decoder() as decoder, [document, *rest]:
+                return _decoded_arg(decoder, command, document).bind(lambda value: ran(value, *rest))
             case msgspec.json.Decoder(), _:
                 return Error(Fault.of(Reason.ABSENT, command, member="arguments"))
             case decode, _:
-                return decode(tuple(arguments)).bind(lambda request: self.run(*request))
+                return decode(tuple(arguments)).bind(ran)
 
     def traced(self, addon: Addon, command: str, arguments: list[str], /) -> int:
         """Run the command under its own log, write its faults to standard error and return its exit status."""
@@ -127,6 +133,10 @@ def _drawn_order(text: str, /) -> str:
         return f"\N{LEFT-TO-RIGHT ISOLATE}{whole}\N{POP DIRECTIONAL ISOLATE}"
 
     return text if visual_order(text) == text else visual_order(_FIELD.sub(isolated, text))
+
+
+def _takes_rest[A](run: Callable[[A], Outcome[int]] | Callable[[A, tuple[str, ...]], Outcome[int]], /) -> TypeIs[Callable[[A, tuple[str, ...]], Outcome[int]]]:
+    return len(inspect.signature(run).parameters) > 1
 
 
 def _decoded_arg[T](decoder: msgspec.json.Decoder[T], subject: str, text: str, /) -> Outcome[T]:

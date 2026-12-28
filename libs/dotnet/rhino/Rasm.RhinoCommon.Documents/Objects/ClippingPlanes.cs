@@ -139,12 +139,7 @@ public static unsafe class ClippingPlanes {
                 ClippingPlaneObject plane => Fin.Succ(plane),
                 _ => Fault.Of(RhinoReason.Mismatched, (held.Id, held.ObjectType), index),
             })))
-            from owners in cutters.IsEmpty ? IO.pure(Seq<RhinoObject>()) : IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
-                NormalObjects = true,
-                LockedObjects = true,
-                ReferenceObjects = true,
-                ObjectTypeFilter = ObjectType.Brep | ObjectType.Surface | ObjectType.Extrusion | ObjectType.SubD | ObjectType.Mesh | ObjectType.InstanceReference,
-            })))
+            from owners in cutters.IsEmpty ? IO.pure(Seq<RhinoObject>()) : ObjectTarget.All.Shaped.In(doc)
             from pieces in Instances.Placed(owners, static piece => piece.Object.Visible ? BlockEntry.Open : BlockEntry.Skip)
             let tolerance = doc.ModelAbsoluteTolerance
             from cuts in pieces.MapM(piece => Cut(piece, cutters, tolerance, unclippedFills, scope.Token))

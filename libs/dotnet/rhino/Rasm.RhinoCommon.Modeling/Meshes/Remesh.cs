@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Solids;
-using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Geometry.MeshRefinements;
 

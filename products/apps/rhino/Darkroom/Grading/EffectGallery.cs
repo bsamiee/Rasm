@@ -79,8 +79,7 @@ internal sealed record Film(Workspace Room, Effect Effect, bool Emphasized) : Vi
 
     internal static ItemPicture.Live Pictured(Workspace workspace, Effect effect, bool emphasized, bool light)
         => new((workspace.Picture.SourceId, workspace.Picture.Revision, workspace.Stack, effect.Id, emphasized, light),
-            extent => RenderPicture.Film(PictureCache.Of(workspace.Document), workspace, effect with { On = true }, Wording.FilmGain(emphasized), light, extent)
-                .Map(static produced => produced.Image));
+            extent => RenderPicture.Film(workspace, effect with { On = true }, Wording.FilmGain(emphasized), light, extent));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -135,7 +134,7 @@ internal static class EffectGallery {
         => Commits.Commit(workspace.Document, Wording.Write(LocalText.Culture, "Undo.Effect.Added", ("name", effect.Kind.Name)),
                from stack in EffectList.State<GradeEffect, EffectChain>(workspace.Document)
                from trial in IO.lift(stack.TryInsert(effect))
-               from saved in StackEffect.Write<GradeEffect>(workspace.Document, trial.Stack)
+               from saved in EffectList.Write<GradeEffect, EffectChain>(workspace.Document, trial.Stack)
                select trial.Edit.Effect.Id, echo: true).Bind(added => Workspace.Write(workspace.Document, view => view with { Open = view.Open.Add(added) }));
 
     private static IO<Unit> CloseSearch(Workspace workspace, Bound<string> query)
@@ -161,8 +160,7 @@ internal static class EffectGallery {
                         return new ItemPicture.Live((frame, state.Picture.Revision, grade), size =>
                             from bounds in IO.lift(PixelExtent.Validated(size.Width, size.Height))
                             let extent = frame.Extent.Fitted(bounds)
-                            from image in RenderPicture.Frame(PictureCache.Of(state.Document), state, grade, None,
-                                new SKSizeI(extent.Width, extent.Height))
+                            from image in RenderPicture.Frame(state, grade, new SKSizeI(extent.Width, extent.Height))
                             select image);
                     }))),
                 .. families.Bind(group => Cards<EffectKind>(new Key.Named(group.Family.Caption), group.Family.Caption, group.Members,
@@ -196,7 +194,7 @@ internal static class EffectGallery {
                 Note = missing || summary,
             }.Styled(picture: state.Picture.Frame.Filter(_ => missing.IsNone).Map<ItemPicture>(frame =>
                 new ItemPicture.Live((frame, state.Picture.Revision, state.Stack, item, state.View.Spot), size =>
-                    IO.lift(state.Stack.TryInsert(effect)).Bind(trial => RenderPicture.Proof(PictureCache.Of(state.Document), state, trial.Stack, trial.Edit.Effect, size,
+                    IO.lift(state.Stack.TryInsert(effect)).Bind(trial => RenderPicture.Proof(state, trial.Stack, trial.Edit.Effect, size,
                         PixelExtent.Validated(size.Width, size.Height).ToOption())))));
         }
 

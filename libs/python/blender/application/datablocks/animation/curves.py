@@ -396,8 +396,10 @@ def clear_animation(
     """
 
     def removed(block: bpy.types.ID, chosen: Callable[[bpy.types.ActionChannelbagFCurves | bpy.types.AnimDataDrivers], Iterable[bpy.types.FCurve | None]], /) -> int:
-        users = () if shared or (used := slot or getattr(block.animation_data, "action_slot", None)) is None else used.users()
-        kinds = (held_curves(block, slot) if all(user == block for user in users) else None, held_drivers(block) if drivers and slot is None else None)
+        data = getattr(block, "animation_data", None)
+        used = data.action_slot if slot is None and isinstance(data, bpy.types.AnimData) else slot
+        alone = shared or used is None or all(user == block for user in used.users())
+        kinds = (held_curves(block, slot) if alone else None, held_drivers(block) if drivers and slot is None else None)
         return sum(_removed(curves, tuple(curve for curve in chosen(curves) if curve is not None)) for curves in kinds if curves is not None)
 
     def named(members: tuple[_Member, ...]) -> Outcome[int]:

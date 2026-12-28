@@ -137,6 +137,9 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
                      (Barbed(dimensions.Start, dimensions.ArrowLength), Barbed(dimensions.Leader, dimensions.LeaderArrowLength), Page(dimensions.ArrowLength));
                  (staged.ExtensionLineOffset, staged.ExtensionLineExtension, staged.LeaderLandingLength) =
                      (Page(dimensions.ExtensionOffset), Page(dimensions.ExtensionOverrun), Page(dimensions.LeaderLanding));
+                 (staged.DimTextLocation, staged.DimTextAngleType) = metrics.Convention.Dimensions.Unidirectional
+                     ? (DimensionStyle.TextLocation.InDimLine, DimensionStyle.LeaderContentAngleStyle.Horizontal)
+                     : (DimensionStyle.TextLocation.AboveDimLine, DimensionStyle.LeaderContentAngleStyle.Aligned);
                  (staged.LengthResolution, staged.AlternateLengthResolution) = (
                      resolution.Precision(staged.DimensionLengthDisplay, LengthUnit.FromKnownUnitSystem(staged.DimensionLengthDisplayUnit(doc.RuntimeSerialNumber))),
                      resolution.Precision(staged.AlternateDimensionLengthDisplay, LengthUnit.FromKnownUnitSystem(staged.AlternateDimensionLengthDisplayUnit(doc.RuntimeSerialNumber))));

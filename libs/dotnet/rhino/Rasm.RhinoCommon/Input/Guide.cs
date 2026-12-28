@@ -29,13 +29,13 @@ public enum ElevatorMode { Off, FromPlane, Vertical }
 public enum CurveSnapMarks { None = 0, TangentBar = 1, PerpendicularBar = 1 << 1, Arrow = 1 << 2, ReversedArrow = 1 << 3 }
 
 public sealed record Guide {
-    private static readonly Seq<(GuidePermits Permit, Action<GetPoint, bool> Set, rhino_drag_flags Drag)> s_permits = [
-        (GuidePermits.ObjectSnap, static (getter, on) => getter.PermitObjectSnap(on), rhino_drag_flags.object_snap),
-        (GuidePermits.Ortho, static (getter, on) => getter.PermitOrthoSnap(on), rhino_drag_flags.ortho),
-        (GuidePermits.TrackingLine, static (getter, on) => getter.EnableDrawLineFromPoint(on), rhino_drag_flags.tracking_line),
-        (GuidePermits.From, static (getter, on) => getter.PermitFromOption(on), rhino_drag_flags.from),
-        (GuidePermits.Constraints, static (getter, on) => getter.PermitConstraintOptions(on), rhino_drag_flags.none),
-        (GuidePermits.Tab, static (getter, on) => getter.PermitTabMode(on), rhino_drag_flags.tab),
+    private static readonly Seq<(GuidePermits Permit, Action<GetPoint, bool> Set)> s_permits = [
+        (GuidePermits.ObjectSnap, static (getter, on) => getter.PermitObjectSnap(on)),
+        (GuidePermits.Ortho, static (getter, on) => getter.PermitOrthoSnap(on)),
+        (GuidePermits.TrackingLine, static (getter, on) => getter.EnableDrawLineFromPoint(on)),
+        (GuidePermits.From, static (getter, on) => getter.PermitFromOption(on)),
+        (GuidePermits.Constraints, static (getter, on) => getter.PermitConstraintOptions(on)),
+        (GuidePermits.Tab, static (getter, on) => getter.PermitTabMode(on)),
     ];
 
     public Option<GuideConstraint> Constraint { get; init; }
@@ -110,7 +110,7 @@ public sealed record Guide {
 
     // --- [LOWERING]
 
-    internal rhino_guide Lowered(Func<GeometryBase, uint> register)
+    public rhino_guide Lowered(Func<GeometryBase, uint> register)
         => new() {
             constraint = Constraint.Map(held => held.Lowered(register)).IfNone(default(rhino_constraint)),
             draw_bounds = DrawBounds.IfNone(default(BoundingBox)),
@@ -123,10 +123,6 @@ public sealed record Guide {
                 | (DrawBounds.IsSome ? rhino_guide_flags.draw_bounds : rhino_guide_flags.none)
                 | (DrawsShadedMeshes ? rhino_guide_flags.shaded_meshes : rhino_guide_flags.none),
         };
-
-    internal rhino_drag_flags DragFlags
-        => s_permits.Filter(row => Permits.HasFlag(row.Permit))
-            .Fold(CurveMarks is CurveSnapMarks.None ? rhino_drag_flags.none : rhino_drag_flags.curve_marks, static (flags, row) => flags | row.Drag);
 }
 
 public closed record GuideConstraint {

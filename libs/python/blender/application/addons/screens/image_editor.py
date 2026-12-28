@@ -11,12 +11,13 @@ from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.shaders import Shader
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.areas import AreaQuery, EditorArea, view_rect
+from rasm.addons.screens.arrangements import EditorState
 from rasm.addons.theme import Color
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -62,6 +63,12 @@ def reveal_render(context: bpy.types.Context) -> Outcome[EditorArea]:
             .bind(lambda _: found())
         )
     )
+
+
+def show_image(context: bpy.types.Context, image: bpy.types.Image, /) -> Outcome[bpy.types.Image]:
+    """Shows an image in the current Image Editor, or in the one showing renders from any other editor."""
+    editor = context_member(context, bpy.types.SpaceImageEditor).bind(lambda _: EditorArea.current(context)).or_else_with(lambda _: reveal_render(context))
+    return combined(EditorState.of(bpy.types.SpaceImageEditor, {"image": image}), editor).bind(EditorState.applied).map(lambda _: image)
 
 
 # --- [IMAGES]
@@ -110,4 +117,4 @@ def draw_masks(masks: tuple[tuple[gpu.types.GPUTexture, Color], ...], canvas: Ca
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["draw_masks", "image_aspect", "image_editors", "image_rect", "image_shown", "reveal_render", "shown_image"]
+__all__ = ["draw_masks", "image_aspect", "image_editors", "image_rect", "image_shown", "reveal_render", "show_image", "shown_image"]

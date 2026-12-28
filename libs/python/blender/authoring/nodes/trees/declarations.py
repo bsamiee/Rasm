@@ -3,7 +3,7 @@
 Keys are any text here, as a node or socket a script took over from a person goes by the name or identifier it had.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Hashable, Iterable, Mapping
 from contextlib import ExitStack
 from typing import Literal
 
@@ -21,6 +21,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing
 from rasm.records.faults import completed, Outcome
 from rasm.records.hashes import ContentHash
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -97,6 +98,15 @@ def remembered(holder: bpy.types.ID | bpy.types.Node, namespace: str, record: ob
         return True
 
     return Ok(False) if encoded == prior else bpy_call(name, holder.__setitem__, name, encoded).map(stored)
+
+
+# --- [MATCHING]
+
+
+def matched_items[K: Hashable, T](live: Iterable[tuple[K, T]], requests: Iterable[K], /) -> tuple[T | None, ...]:
+    """Matches each request to the next live item with that key in native order."""
+    available = {key: iter(items) for key, items in grouped(live).items()}
+    return tuple(next(available.get(request, iter(())), None) for request in requests)
 
 
 # --- [MEMBERS]

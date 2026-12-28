@@ -57,7 +57,7 @@ from rasm.render.compositor_effects import Enabled
 from rasm.render.previews.feeds import PictureFeed
 from rasm.render.previews.fingerprints import REVISIONS
 from rasm.review.luminance import LUMINANCE_REDUCERS, LuminanceHistogram
-from rasm.review.readings import RETICLE
+from rasm.review.scopes import RETICLE
 from rasm.review.viewport import CameraProjection
 
 # --- [VALUES] ---------------------------------------------------------------------------

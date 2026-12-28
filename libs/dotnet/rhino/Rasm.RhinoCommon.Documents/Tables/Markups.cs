@@ -127,14 +127,6 @@ public sealed class Markups : Table<Markup> {
     public static IO<Option<ViewportInfo>> Viewport(Markup markup)
         => Scopes.Acquired(IO.lift(() => Optional(markup.Viewport))).OnMainThread;
 
-    public static IO<Unit> WriteToFile(Markup markup) => IO.lift(markup.WriteToFile).OnMainThread;
-
-    public static IO<Unit> CopyToClipboard(Markup markup) => IO.lift(markup.CopyToClipboard).OnMainThread;
-
-    public static Option<NodaTime.LocalDateTime> Created(Markup markup) => Conversions.Present(markup.Created);
-
-    public static Option<NodaTime.LocalDateTime> Modified(Markup markup) => Conversions.Present(markup.Modified);
-
     public static Option<MarkupRevision> RevisionHistory(Markup markup)
         => markup.ReadRevisionHistory(out string createdBy, out string modifiedBy, out int revision, out DateTime created, out DateTime modified)
             ? Some(new MarkupRevision(

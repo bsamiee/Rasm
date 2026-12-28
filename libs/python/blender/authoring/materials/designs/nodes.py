@@ -118,6 +118,7 @@ class MaterialDesignPoint(bpy.types.PropertyGroup):
 class Answering(Listed):
     """Points and choices that turn what a field gives into what a control takes."""
 
+    name: str
     knots: Annotated[PropertyCollection[MaterialDesignPoint], bpy.props.CollectionProperty(type=MaterialDesignPoint, name="Points")]
     points: Annotated[
         int,
@@ -541,7 +542,7 @@ class StageNode(DesignNode, bpy.types.Node):
             seq.iter(self.controls.pop)(frozenset(self.controls.keys()).difference(held.controls))
             for path, control in held.controls.items():
                 shown = plain if self.stage == CONSTANT else identity
-                usual = shown(standard.get(path, "" if control.named else control.stated((0,) * control.lanes)))
+                usual = shown(standard.get(path, "" if control.named else control.stated((control.start,) * control.lanes)))
                 value = shown(own(path, usual))
                 hold(self.controls, path, control, value, usual if not isinstance(authored, list) or path in authored else value, self.unit)
             self.settled = self._signature

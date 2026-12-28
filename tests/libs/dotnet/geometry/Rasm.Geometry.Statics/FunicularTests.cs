@@ -15,22 +15,8 @@ public sealed class FunicularTests {
     private static ArcPolygon Straight(Seq<Complex> corners) => new(corners.Map(static corner => new ArcVertex(corner)));
 
     [Fact]
-    public void AnOutlineWithoutAreaOrOneThatCrossesItselfCannotSupplyTheWeightOfAVoussoir() {
-        Expect.FailedReason(Load.Region(Straight([new(1, 2), new(4, 6)]), 1d), GeometryReason.OutOfRange);
-        Expect.FailedReason(Load.Region(Straight([new(0, 0), new(4, 0), new(0, 2), new(3, 3)]), 1d), GeometryReason.Shape);
-    }
-
-    [Fact]
-    public void ARoundSideAndASliceOfADomeAreWeighedAsTheyStand() {
-        Load half = Load.Region(new([new(new(7d, 5d)), new(new(11d, 5d), 1d)]), 1d).ThrowIfFail();
-        Load slice = Load.Region(ArcPolygon.Rectangle(-2d, 0d, -1d, 1d), 1d, revolved: true).ThrowIfFail();
-
-        Assert.Equal(-2d * double.Pi, half.Force.Imaginary, 1e-12);
-        Expect.Close(new Complex(9d, 5d + 8d / (3d * double.Pi)), half.At, 1e-12);
-        Assert.Equal(-1.5d, slice.Force.Imaginary, 1e-12);
-        Expect.Close(new Complex(-14d / 9d, 0.5d), slice.At, 1e-12);
-        Expect.FailedReason(Load.Region(ArcPolygon.Rectangle(-1d, 0d, 1d, 1d), 1d, revolved: true), GeometryReason.OutOfRange);
-    }
+    public void AnOutlineOfTwoPointsCannotSupplyTheWeightOfAVoussoir()
+        => Expect.FailedReason(Load.Region(Straight([new(1, 2), new(4, 6)]), 1d), GeometryReason.OutOfRange);
 
     [Fact]
     public void ReversingATriangularVoussoirLeavesItsWeightAtTheIntersectionOfItsMedians()

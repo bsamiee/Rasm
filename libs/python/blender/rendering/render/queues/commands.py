@@ -25,13 +25,13 @@ from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.registration.registries import CliCommand
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.preferences import Preference
 from rasm.blend_files.packing import pack
 from rasm.blend_files.paths import external_files
 from rasm.blend_files.session import save_blend
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import write
+from rasm.image_data.images import awaited_files
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.files import RecordFile, Update
@@ -192,7 +192,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         return (
             CliCommand(key=RunCommand.PREPARE, decoder=msgspec.json.Decoder(PrepareArguments), run=partial(prepared, dispatcher)),
             CliCommand(key=RunCommand.SUPERVISE, decoder=msgspec.json.Decoder(Run), run=partial(supervised, dispatcher)),
-            CliCommand.native(RunCommand.WORK, partial(worked, dispatcher)),
+            CliCommand(key=RunCommand.WORK, decoder=Ok, run=partial(worked, dispatcher)),
             CliCommand(key=RunCommand.RENDER, decoder=msgspec.json.Decoder(RenderFrames), run=partial(commanded, dispatcher)),
         )
 
@@ -257,9 +257,9 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         )
 
     @cached_property
-    def preference(self) -> Preference[QueuePreferences]:
+    def preference(self) -> Attachment[QueuePreferences]:
         """Queue preferences with a notice test after the fields."""
-        return Preference(self.key, QueuePreferences, items=(Button(self.test_notice),))
+        return Attachment(key=self.key, form=QueuePreferences, owner=bpy.types.AddonPreferences, items=(Button(self.test_notice),))
 
     # --- [REGISTRATION]
 
@@ -443,7 +443,7 @@ def pack_blend(dispatcher: Dispatcher, call: Call) -> Generator[float, None, Out
     moment = datetime.datetime.now(datetime.UTC).astimezone()
     outputs = context_member(call.context, bpy.types.Scene).bind(lambda scene: ScenePaths.path(dispatcher.addon, scene, day=moment.date()))
     target = outputs.map(lambda path: path.base / "packs" / f"{Path(bpy.data.filepath).stem}_{moment:%Y%m%d-%H%M%S}")
-    packed = yield from continued(target, pack)
+    packed = yield from continued(target, lambda path: pack(path, optional=awaited_files().__contains__))
     return packed.map(lambda held: msgspec.structs.replace(Finished.wrote((held.blend,)), skipped=held.skipped))
 
 

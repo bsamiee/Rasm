@@ -29,12 +29,12 @@ from rasm.materials.texture_maps.sampling import ImagePlane
 from rasm.nodes.trees.editing import emptied
 from rasm.records.faults import accumulated, combined, completed, Fault, keyed, Outcome, Reason
 from rasm.records.hashes import content_hash
-from rasm.records.progress import portion
+from rasm.records.progress import continued, portion
 from rasm.records.transactions import commit, unwrap
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.listing import Channel, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialFile, MaterialMaps, Window
-from rasm.textures.materials.programs import Atlas, Program, Raster, RasterOptions, Tile
+from rasm.textures.materials.programs import Program, Raster, RasterOptions, Tile
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -99,16 +99,20 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
         """Reads an object as it renders, to bake any of its tiles at any size until its mesh changes."""
         return UnwrappedObject.read(context, receiver, uv_map=self.uv_map, space=self.space, reach=self.surroundings, excluded=excluded, groups=groups)
 
-    def raster(self, domain: SurfaceDomain, formed: FormedSlots, /) -> Outcome[Raster]:
+    def raster(self, domain: SurfaceDomain, formed: FormedSlots, /) -> Generator[float, None, Outcome[Raster]]:
         """Lays what each slot holds over the texels of one tile. Slots without a surface stay uncovered.
 
         Returns:
             One surface that reads every slot where it lies alone, or a fault naming what a slot refused.
+
+        Yields:
+            Share done of measuring the object at the radii its designs read.
         """
         pitch, groups = domain.pitch if self.pitch is None else self.pitch, tuple(slots for slots, _ in formed)
 
-        def placed(slots: frozenset[int], options: RasterOptions, program: Program, atlas: Atlas, /) -> Outcome[Raster]:
+        def placed(slots: frozenset[int], options: RasterOptions, program: Program, /) -> Outcome[Raster]:
             """Lays a design over the texels, going on from the raster of the design before an edit where it lies the same way."""
+            atlas = domain.atlas(groups, self.pitch)
             chosen: RasterOptions = options if atlas.slots is None else {**options, "slot": groups.index(slots) + 1}
             lying = plain(chosen)
             match domain.formed.get(slots):
@@ -120,27 +124,26 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
                 domain.formed[slots] = atlas, lying, made
             return raster
 
-        def laid(programs: Mapping[frozenset[int], Program], /) -> Outcome[tuple[tuple[frozenset[int], Raster], ...]]:
-            radii = tuple(sorted({radius for program in programs.values() for radius in program.radii}))
+        def joined(parts: tuple[tuple[frozenset[int], Raster], ...], /) -> Outcome[Raster]:
+            if not parts:
+                return Error(Fault.of(Reason.ABSENT, domain.receiver, member=f"a surface for the material slots of tile {domain.corner}"))
+            return Ok(Raster(listing=parts[0][1].listing, shape=domain.shape, texel=pitch, uv_map=domain.uv_map, read=partial(_joined, domain, parts, self.padding)))
 
-            def over(slots: frozenset[int], surface: Formed, /) -> Outcome[tuple[frozenset[int], Raster]]:
+        def measured(programs: Mapping[frozenset[int], Program], /) -> Generator[float, None, Outcome[Raster]]:
+            def laid(slots: frozenset[int], surface: Formed, /) -> Outcome[tuple[frozenset[int], Raster]]:
                 match surface:
                     case PlacedDesign(options=options):
-                        raster = domain.atlas(groups, self.pitch, radii).bind(partial(placed, slots, options, programs[slots]))
+                        raster = placed(slots, options, programs[slots])
                     case MaterialMaps():
                         raster = _held(surface, domain, pitch)
                     case Raster():
                         raster = Ok(surface)
                 return raster.map(lambda held: (slots, held))
 
-            return completed(starmap(over, formed))
+            curved = yield from domain.curving(tuple(sorted({radius for program in programs.values() for radius in program.radii})))
+            return curved.bind(lambda _: completed(starmap(laid, formed))).bind(joined)
 
-        def joined(parts: tuple[tuple[frozenset[int], Raster], ...], /) -> Outcome[Raster]:
-            if not parts:
-                return Error(Fault.of(Reason.ABSENT, domain.receiver, member=f"a surface for the material slots of tile {domain.corner}"))
-            return Ok(Raster(listing=parts[0][1].listing, shape=domain.shape, texel=pitch, uv_map=domain.uv_map, read=partial(_joined, domain, parts, self.padding)))
-
-        return keyed((slots, surface.design.program()) for slots, surface in formed if isinstance(surface, PlacedDesign)).bind(laid).bind(joined)
+        return (yield from continued(keyed((slots, surface.design.program()) for slots, surface in formed if isinstance(surface, PlacedDesign)), measured))
 
     def reading(self, raster: Raster, channels: Iterable[str] | None, window: Window | None = None, /) -> Generator[float, None, Outcome[MaterialMaps]]:
         """Reads a surface with the mesh edge its relief asks for, whole or in one window.

@@ -93,6 +93,9 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     [Description("Light that reached the camera film past the lens")] public Seq<LightLeak> Leaks { get; init; }
     [Description("Deviation of the exposure from frame to frame in stops")][Range(0d, 1d)] public float Flicker { get; init; }
 
+    [Description("Stops by which the first frame of the shot is over the others, as the camera comes up to speed. Each frame after it is over by a quarter of the one before")]
+    [Range(-4d, 4d), Usual(0d, 1d)] public float Starting { get; init; }
+
     [Description("Film that sticks in the projector and stands there. A burn states a stop of its own")] public Option<FilmStop> Stop { get; init; }
     [Description("Film that sticks in the projector and burns. Its gauge and strip are those of the photograph")] public Option<FilmBurn> Burn { get; init; }
 
@@ -111,23 +114,30 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     public EffectNeeds Needs => EffectNeeds.FromSettings(this) + Clock.Needs + new EffectNeeds { Images = Drawings, Time = Sticks.IsSome, Shot = Sticks.IsSome || Gauge.Runs };
 
     public Option<EffectReach> Reach(EffectContext context)
-        => context.Reads.Filter(_ => Marked.Layers.IsEmpty).Bind(reads =>
-            FilmRun.Of(context, Seen(context), context.Seeded(Seed), [], None).Bind(run => reads(new ImageFilter.Photographed(this, run, context.Working))).ToOption());
+        => context.Reads.Filter(_ => Marked.Layers.IsEmpty && Burns(Seen(context)).Bind(static burn => burn.Behind).IsNone).Bind(reads =>
+            (from scene in Gauge.Scene(new Picture.Frame(), context, Clock, Sticks)
+             from film in Film(context, scene.Context.Number, [], None)
+             from reach in reads(film)
+             select reach).ToOption());
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        NodaTime.Duration time = Seen(context);
-        return from process in Process.Admitted()
-               from scene in Gauge.Scene(input, context, Clock, Sticks)
-               from guide in Marked.Plane(scene.Input, scene.Context)
-               from run in FilmRun.Of(context, time, context.Seeded(Seed), Drawings, guide)
-               let film = new ImageFilter.Photographed(this, run, context.Working)
-               let light = scene.Context.Decoded(scene.Input)
-               from passed in Burn.Filter(burn => burn.Behind.IsSome && burn.Stop.Stood(time) > NodaTime.Duration.Zero)
-                   .Traverse(burn => burn.Laid(new Picture.Filtered(light, film with { Transmits = true }), context)).As()
-               select Some<EffectResult>(context.Encoded(new Picture.Filtered(light, film with { Passed = passed })));
-    }
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => from process in Process.Admitted()
+           from scene in Gauge.Scene(input, context, Clock, Sticks)
+           from guide in Marked.Plane(scene.Input, scene.Context)
+           from film in Film(context, scene.Context.Number, Drawings, guide)
+           let light = scene.Context.Decoded(scene.Input)
+           from passed in Burns(film.Run.Time).Filter(static burn => burn.Behind.IsSome)
+               .Traverse(burn => burn.Laid(new Picture.Filtered(light, film with { Transmits = true }), context)).As()
+           select Some<EffectResult>(context.Encoded(new Picture.Filtered(light, film with { Passed = passed })));
 
     public EffectContext After(float mix, EffectContext context) => context with { DisplayReferred = true };
+
+    private Option<FilmBurn> Burns(NodaTime.Duration time) => Burn.Filter(burn => burn.Stop.Stood(time) > NodaTime.Duration.Zero);
+
+    private Fin<ImageFilter.Photographed> Film(EffectContext context, int standing, Seq<string> drawings, Option<Picture> guide)
+        => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), drawings, guide)
+           from heat in Burns(run.Time).Traverse(_ => FilmBurn.Heat(context, standing, run, small => new ImageFilter.Photographed(this, small, context.Working))).As()
+           select new ImageFilter.Photographed(this, run with { Heat = heat.Flatten() }, context.Working);
 
     [Description("Time of the film that shows. A still of film that burns shows it burning")]
     private NodaTime.Duration Seen(EffectContext context) => Burn.Filter(_ => context.Time.IsNone).Map(static burn => burn.Stop.Start + burn.Still).IfNone(() => Clock.At(context).Held);

@@ -283,11 +283,9 @@ internal static class QueueSession {
     internal static ItemPicture.Live RunPicture(Workspace workspace, QueuedRender entry, Fin<EffectChain> grade) {
         Option<KeptGeneration> print = SelectedMoment(workspace, entry).Bind(at => workspace.Run.Generation(entry.Id, at)) || workspace.Run.AvailablePrints.Find(entry.Id);
         bool live = workspace.Run.Rendering == Some(entry.Id) && workspace.Picture.Frame.IsSome && workspace.Picture.Active.Exists(render => render.Id == workspace.Picture.SourceId);
-        Workspace proof = workspace with { View = workspace.View with { Entry = Some(entry.Id), Moment = print.Map(static kept => kept.Moment.To()).IfNone(0), Preview = None } };
-        PictureCache cache = PictureCache.Of(workspace.Document);
         return new((entry, print, grade, workspace.Run.Work.Map(static work => work.Id), LiveRevision: live ? workspace.Picture.Revision : 0L), size =>
-            live ? RenderPicture.Frame(cache, workspace, grade, None, size)
-                : IO.lift(grade).Bind(stack => RenderPicture.Entry(cache, proof, entry, Some(stack), size, allowKept: print.IsSome, print: print)));
+            live ? RenderPicture.Frame(workspace, grade, size)
+                : IO.lift(grade).Bind(stack => RenderPicture.Entry(workspace, entry, print.Map(static kept => kept.Moment.To()).IfNone(0), IO.pure(print), Some(stack), size)));
     }
 
     private static IO<Unit> OpenPrint(Workspace workspace, QueuedRender entry)

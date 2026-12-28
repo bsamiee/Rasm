@@ -30,12 +30,7 @@ public sealed record Neighbors([property: Range(0d, double.MaxValue)] double Rea
 
     public Option<Guid> Viewport { get; init; }
 
-    public ObjectTarget Among { get; init; } = new ObjectTarget.All(new ObjectEnumeratorSettings {
-        NormalObjects = true,
-        LockedObjects = true,
-        ReferenceObjects = true,
-        ObjectTypeFilter = ObjectType.Brep | ObjectType.Surface | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD | ObjectType.InstanceReference,
-    });
+    public ObjectTarget Among { get; init; } = ObjectTarget.All.Shaped;
 
     public IO<PlacedScene> Find(Conditions conditions, RhinoDoc doc, ObjectTarget subject)
         => (from valid in IO.lift((

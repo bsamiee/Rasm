@@ -35,9 +35,8 @@ from rasm.nodes.interfaces.sockets import Fixed
 from rasm.nodes.trees.chains import Chain
 from rasm.nodes.trees.editing import emptied, group_tree, new_node, set_group_tree, tree_of
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.links import interface_sockets, links_of, new_link, socket_at
+from rasm.nodes.trees.links import interface_sockets, links_of, nested, new_link, predecessors, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.nodes.trees.traversal import nested, predecessors
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.iterables import reachable

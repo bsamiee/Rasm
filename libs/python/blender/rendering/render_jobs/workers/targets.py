@@ -120,11 +120,11 @@ class MachinePool(Case, frozen=True, kw_only=True):
         """Finds where this machine mounts the shared drive, and refuses every path outside it, which no other machine could open.
 
         Returns:
-            The first of `roots` that is a folder here, `None` for a pool without any, whose machines all see one path alike, or an `OUTSIDE` fault for each path beyond it.
+            The one of `roots` that holds the first path here, `None` for a pool without any, whose machines all see one path alike, or an `OUTSIDE` fault for each path beyond it.
         """
         if not self.roots:
             return Ok(None)
-        root = next((Path(root) for root in self.roots if Path(root).is_dir()), None)
+        root = next((Path(root) for root in self.roots if PurePath(paths[0]).is_relative_to(root)), None)
         outside = (
             Error(Fault.of(Reason.OUTSIDE, " or ".join(self.roots), path, member="paths beneath it")) for path in dict.fromkeys(paths) if root is None or not PurePath(path).is_relative_to(root)
         )

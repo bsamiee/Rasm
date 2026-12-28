@@ -270,7 +270,7 @@ public static class NamedViews {
         => Calls.Each(Seq(
             size.Traverse(held => unless(row.Viewport.Size == held, IO.lift(() => Viewports.Resize(row.View, held))).As()).As().Map(unit),
             IO.lift(() => Native.Available
-                ? row.Write(new() { state = (CRhinoViewport*)Interop.NativeNonConstPointer(copy) }, copy) : RestoreManaged(row.Viewport, copy)),
+                ? CameraPose.Applied(row, new rhino_viewport_edit { state = (CRhinoViewport*)Interop.NativeNonConstPointer(copy) }, copy) : RestoreManaged(row.Viewport, copy)),
             ViewportClipping.Restore(doc, row, planes))).Map(unit);
 
     private static Fin<Unit> RestoreManaged(RhinoViewport viewport, RhinoViewport copy) {

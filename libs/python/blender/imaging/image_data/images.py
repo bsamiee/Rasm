@@ -19,7 +19,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.color import working_space
 from rasm.image_data.pixels import read_pixels, straight_alpha
-from rasm.image_data.settings import has_colorspace, ImageSettings, is_tiled, path_key
+from rasm.image_data.settings import AWAITED, has_colorspace, ImageSettings, is_tiled, path_key
 from rasm.rasters.color.processors import color_space, space_processor, WorkingSpace
 from rasm.rasters.files.buffers import Depth, fitted, premultiplied
 from rasm.rasters.files.formats import Format, Storage
@@ -128,6 +128,11 @@ def image_files(image: bpy.types.Image, /, *, data: bpy.types.BlendData | None =
 
     (bpy.data if data is None else data).file_path_foreach(visited, subset={image}, flags={"EXPAND_TOKENS", "EXPAND_SEQUENCES"})
     return tuple(files)
+
+
+def awaited_files() -> frozenset[Path]:
+    """Names the file each image reads whose frames a program still writes, the ones an audit or a pack does without."""
+    return frozenset(Path(os.path.abspath(bpy.path.abspath(image.filepath, library=image.library))) for image in bpy.data.images if image.get(AWAITED))
 
 
 # --- [READING]
@@ -282,4 +287,4 @@ def use_original(image: bpy.types.Image, /) -> Outcome[None]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["IMAGE_EXTENSIONS", "image_colorspace", "image_files", "load_image", "read_image", "source_file", "udim_path", "use_original", "use_proxy"]
+__all__ = ["IMAGE_EXTENSIONS", "awaited_files", "image_colorspace", "image_files", "load_image", "read_image", "source_file", "udim_path", "use_original", "use_proxy"]

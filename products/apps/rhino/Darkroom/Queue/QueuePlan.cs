@@ -63,7 +63,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
     public Seq<PlannedView> Entries { get; } = entries;
     public Seq<RenderFinding> Refusals { get; } = refusals;
     public Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)> Formats { get; } = formats;
-    public RenderPlan Checked { get; } = new(document, entries.Map(static row => row.Job.Job).Strict(), outputs);
+    public RenderPlan Checked { get; } = new(document, entries.Map(static row => row.Job.Job).Strict(), outputs) { Unattended = true };
 
     // --- [PLANNING]
 

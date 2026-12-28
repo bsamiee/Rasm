@@ -14,7 +14,7 @@ from expression import Error, Ok, option
 import msgspec
 from typing_extensions import TypeForm
 
-from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile, Mix, Start
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile, Mix, numbered, Start
 from rasm.compositing.effects.entries import Pinned, place_group, PlacedEffect, tagged, Toward
 from rasm.compositing.effects.scene_settings import hold_settings
 from rasm.compositing.operations.blending import Blend
@@ -27,7 +27,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import storable_text
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 from rasm.nodes.trees.keys import GroupUser
-from rasm.nodes.trees.traversal import nested
+from rasm.nodes.trees.links import nested
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier, Name
 from rasm.records.names import words
@@ -78,8 +78,9 @@ class Offer(msgspec.Struct, frozen=True, kw_only=True):
         return self.key, self.title, self.effect.description
 
     def entry(self, scene: bpy.types.Scene, /) -> Outcome[Entry]:
-        """Returns what the row adds to a scene."""
-        return self.effect.seeded(scene).map(Entry) if self.start is None else Ok(Entry(self.start.record))
+        """Returns what the row adds to a scene, with seeds no effect there has."""
+        record = self.effect.seeded(scene) if self.start is None else Ok(self.start.record)
+        return record.bind(lambda held: numbered(held, scene)).map(Entry)
 
 
 @final

@@ -13,7 +13,6 @@ using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
-using UnitsNet;
 
 namespace Rasm.Metal.Passes;
 
@@ -29,8 +28,7 @@ public static class Populations {
 
     [Description("The elements over nothing. What is behind them is laid under the picture this makes")]
     internal static Fin<Work> Encode(ProceduralField.PopulationLayer layer, PixelExtent extent)
-        => from level in Fault.Unless(layer.Turn == Angle.Zero, MetalReason.Unsupported, nameof(ProceduralField.PopulationLayer.Turn))
-           from visits in Visits(layer, 1d / layer.Window.Map(static held => held.Extent).IfNone(extent).ShortSide)
+        => from visits in Visits(layer, 1d / layer.Window.Map(static held => held.Extent).IfNone(extent).ShortSide)
            from outline in layer.Outline.Traverse(static held => DistanceProgram.Of(held.Field, Matrix3x2.CreateScale(s_down))).As()
            let followed = Seq((Places: Some(layer.Points.Elements), Name: nameof(metal_population_parameters.elements)), (layer.Points.Clusters.Map(static held => held.Places), nameof(metal_population_parameters.clusters)))
                .Fold(new FieldGraph<Picture> { Time = (float)layer.Points.Elements.Time }, static (graph, row) => row.Places.Fold(graph, (held, places) => Followed(held, places, (int)Marshal.OffsetOf<metal_population_parameters>(row.Name))))
@@ -40,7 +38,8 @@ public static class Populations {
 
     private static effect_population_layer Record(ProceduralField.PopulationLayer layer, metal_field_program_parameters program, Func<Picture, metal_table_texture> bind)
         => new() {
-            population = Downward(layer.Points.Parameters(bind), layer.Center),
+            population = Downward(layer.Points.Parameters(bind), Vector2.Transform(layer.Center, Matrix3x2.CreateRotation(-(float)layer.Turn.Radians))),
+            turn = -(float)double.Ieee754Remainder((double)layer.Turn.Radians, double.Tau),
             sprite = new population_sprite {
                 program = program, style = layer.Style.Map(held => held.Style.Parameters(Matrix3x2.Identity, layer.Points.Elements.Seed, held.Band)).IfNone(() => new Shape_layer { edge = NoiseSource.Default.Field(1f, layer.Points.Elements.Seed) }),
                 lens = layer.Lens.Map(static lens => new population_lens {

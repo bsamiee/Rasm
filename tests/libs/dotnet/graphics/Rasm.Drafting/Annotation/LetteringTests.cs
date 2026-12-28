@@ -14,7 +14,7 @@ public sealed class LetteringTests {
     public void LettersOfThreeAndAHalfMillimetersTakeTheStrokesAndSpacesOfIso3098()
         => Assert.All(Seq<(LetteringForm Form, decimal Stroke, decimal Lowercase, decimal Descender, decimal Letters, decimal Words, decimal Lines)>(
             (LetteringForm.TypeA, 0.25m, 2.5m, 1m, 0.5m, 1.5m, 5.25m), (LetteringForm.TypeB, 0.35m, 2.45m, 1.05m, 0.7m, 2.1m, 5.25m)), static row => {
-                StyleMetrics style = StyleMetrics.Validated(SheetSize.Standard.A3, DrawingScale.Full, DraftingConvention.Iso, UnitsNet.Length.FromMillimeters(3.5m), row.Form).ThrowIfFail();
+                StyleMetrics style = StyleMetrics.Validated(SheetSize.A3, DrawingScale.Full, DraftingConvention.Iso, UnitsNet.Length.FromMillimeters(3.5m), row.Form).ThrowIfFail();
 
                 Assert.All(Seq<(decimal Stated, UnitsNet.Length Drawn)>((row.Stroke, style.LineThickness), (row.Lowercase, style.LowercaseHeight), (row.Descender, style.DescenderHeight),
                     (row.Letters, style.CharacterSpacing), (row.Words, style.WordSpacing), (row.Lines, style.BaselineSpacing)),
@@ -23,11 +23,11 @@ public sealed class LetteringTests {
 
     [Fact]
     public void LettersKeepTheLeastHeightEachStandardTabulatesForTheSheet()
-        => Assert.All(Seq<(SheetSize.Standard Size, UnitsNet.Length Text, UnitsNet.Length Title)>(
-            (SheetSize.Standard.A0, UnitsNet.Length.FromMillimeters(3.5m), UnitsNet.Length.FromMillimeters(7)),
-            (SheetSize.Standard.A1, UnitsNet.Length.FromMillimeters(2.5m), UnitsNet.Length.FromMillimeters(5)),
-            (SheetSize.Standard.AnsiC, UnitsNet.Length.FromInches(0.12m), UnitsNet.Length.FromInches(0.12m)),
-            (SheetSize.Standard.AnsiD, UnitsNet.Length.FromInches(0.12m), UnitsNet.Length.FromInches(0.24m))), static row => {
+        => Assert.All(Seq<(SheetSize Size, UnitsNet.Length Text, UnitsNet.Length Title)>(
+            (SheetSize.A0, UnitsNet.Length.FromMillimeters(3.5m), UnitsNet.Length.FromMillimeters(7)),
+            (SheetSize.A1, UnitsNet.Length.FromMillimeters(2.5m), UnitsNet.Length.FromMillimeters(5)),
+            (SheetSize.AnsiC, UnitsNet.Length.FromInches(0.12m), UnitsNet.Length.FromInches(0.12m)),
+            (SheetSize.AnsiD, UnitsNet.Length.FromInches(0.12m), UnitsNet.Length.FromInches(0.24m))), static row => {
                 StyleMetrics style = new(row.Size, DrawingScale.Full);
 
                 Assert.Equal((row.Text, row.Title), (style.Height, style.TitleHeight));
@@ -35,10 +35,18 @@ public sealed class LetteringTests {
 
     [Fact]
     public void ADimensionIsRoundedToWhatItsPlottedStrokeCanShow() {
-        StyleMetrics metric = new(SheetSize.Standard.A3, DrawingScale.FromTerms(1, 50).ThrowIfFail());
-        StyleMetrics imperial = new(SheetSize.Standard.ArchD, DrawingScale.FromTerms(1, 48).ThrowIfFail());
+        StyleMetrics metric = new(SheetSize.A3, DrawingScale.FromTerms(1, 50).ThrowIfFail());
+        StyleMetrics imperial = new(SheetSize.ArchD, DrawingScale.FromTerms(1, 48).ThrowIfFail());
 
         Assert.Equal((0, 2, 4), (metric.DecimalPlaces(LengthUnit.Millimeter), metric.DecimalPlaces(LengthUnit.Meter), imperial.FractionalDenominator(LengthUnit.Inch)));
+    }
+
+    [Fact]
+    public void AScaleBarCountsInOnesTwosAndFives() {
+        DrawingMarks bar = new StyleMetrics(SheetSize.A3, DrawingScale.FromTerms(1, 50).ThrowIfFail()).ScaleBar(UnitsNet.Length.FromMillimeters(120), LengthUnit.Meter).ThrowIfFail();
+
+        Assert.Equal(["0", "1", "2", "3", "4", "5 m"], bar.Labels.Map(static label => label.Text));
+        Assert.Equal(UnitsNet.Length.FromMillimeters(100), bar.Labels[^1].At.X);
     }
 
     [Fact]
@@ -56,7 +64,7 @@ public sealed class LetteringTests {
     [InlineData(7d, 10d, false, true, 0d)]
     [InlineData(2d, 10d, true, true, 4.5d)]
     public void ADimensionTooShortForBothKeepsItsTextInsideBeforeItsArrows(double span, double text, bool arrowsOutside, bool textOutside, double tail) {
-        StyleMetrics style = new(SheetSize.Standard.A3, DrawingScale.Full);
+        StyleMetrics style = new(SheetSize.A3, DrawingScale.Full);
 
         Assert.Equal((arrowsOutside, textOutside, Angle.FromDegrees(-45), UnitsNet.Length.FromMillimeters(1.75m), UnitsNet.Length.FromMillimeters(tail)),
             style.PlaceDimension(UnitsNet.Length.FromMillimeters(span), (UnitsNet.Length.FromMillimeters(text), style.Height), Angle.FromDegrees(135)));

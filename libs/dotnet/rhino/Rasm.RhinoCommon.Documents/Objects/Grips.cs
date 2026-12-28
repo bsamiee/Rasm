@@ -115,9 +115,6 @@ public closed record GripControlPoint {
 
 public sealed record GripPublication(
     uint DocumentSerial, Seq<(ObjectRevision Owner, Option<ObjectRevision> Installed)> Revisions, Seq<ObjectRevision> PendingRevisions, Option<Error> Refusal) {
-    public Seq<(Guid Owner, Option<Guid> Installed)> Processed
-        => Revisions.Map(static row => (row.Owner.Id, row.Installed.Map(static installed => installed.Id))).Strict();
-
     public Seq<Guid> Pending => PendingRevisions.Map(static revision => revision.Id).Strict();
 
     public Seq<Guid> Updated => Revisions.Choose(static row => row.Installed.Map(static installed => installed.Id)).Strict();
@@ -198,7 +195,9 @@ public static unsafe class Grips {
         }
     }
 
-    private readonly record struct GripEdit(GripReference.Installed Address, GripPose Before, Action<GripObject> Place, bool Changes);
+    private readonly record struct GripEdit(GripReference.Installed Address, GripPose Before, Action<GripObject> Place, bool Changes) {
+        internal ObjectRevision Owner => new(Address.OwnerId, Address.OwnerSerial);
+    }
 
     // --- [RESOLUTION]
 
@@ -235,14 +234,11 @@ public static unsafe class Grips {
         => IO.lift(() => Conversions.Known(commit)).Bind(valid => Commits.Record(doc, name, Published(doc, owners, valid, keepStationary: true), redraw));
 
     private static IO<GripPublication> Published(RhinoDoc doc, ObjectTarget owners, GripCommit commit, bool keepStationary)
-        => owners.In(doc).Bind(found => {
-            Seq<(ObjectRevision Owner, uint Grip)> targets = toSeq(found.DistinctBy(static owner => owner.RuntimeSerialNumber))
-                .Map(static owner => (ObjectRevision.Of(owner), Grip: 0u)).Strict();
-            return Written(doc, targets.Map(static target => target.Owner.Id), commit, () => PublishOwners(doc, targets, commit, keepStationary));
-        }).OnMainThread;
+        => owners.In(doc).Map(static found => found.Map(ObjectRevision.Of).Distinct().Strict())
+            .Bind(targets => Written(doc, targets, commit, () => PublishOwners(doc, targets, commit, keepStationary))).OnMainThread;
 
-    private static IO<GripPublication> Written(RhinoDoc doc, Seq<Guid> owners, GripCommit commit, Func<Fin<GripPublication>> publish)
-        => EditTransaction.Rewriting(doc, owners.Distinct().Strict(), IO.lift(publish)).Bind(made => commit is GripCommit.GroupedCopies
+    private static IO<GripPublication> Written(RhinoDoc doc, Seq<ObjectRevision> owners, GripCommit commit, Func<Fin<GripPublication>> publish)
+        => EditTransaction.Rewriting(doc, owners.Map(static owner => owner.Id).Distinct().Strict(), IO.lift(publish)).Bind(made => commit is GripCommit.GroupedCopies
             ? Groups.RemapObjects(doc, new ObjectTarget.Ids(made.Updated)).Map(_ => made)
                 .Catch(static error => !error.Is(Errors.Cancelled), error => IO.pure(made with { Refusal = made.Refusal || Some(error) })).As()
             : IO.pure(made));
@@ -250,46 +246,23 @@ public static unsafe class Grips {
     private static Fin<Unit> Active(RhinoDoc doc)
         => Fault.Unless(RhinoDoc.ActiveDoc is { IsClosing: false } active && active.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Unsupported, doc.RuntimeSerialNumber);
 
-    private static Fin<GripPublication> PublishOwners(
-        RhinoDoc doc, Seq<(ObjectRevision Owner, uint Grip)> targets, GripCommit commit, bool keepStationary, Func<uint, Fin<Unit>>? prepare = null) {
-        bool replacing = commit is GripCommit.InPlace;
+    private static Fin<GripPublication> PublishOwners(RhinoDoc doc, Seq<ObjectRevision> owners, GripCommit commit, bool keepStationary) {
         GripPublication empty = new(doc.RuntimeSerialNumber, [], [], None);
+        return owners.IsEmpty ? empty : Active(doc)
+            .Map(_ => owners.FoldWhile(empty, Install, static step => step.State.Refusal.IsNone))
+            .Map(made => made with { PendingRevisions = owners.Skip(made.Revisions.Count).Strict() });
 
-        Fin<RhinoObject> Live((ObjectRevision Owner, uint Grip) target)
-            => doc.Objects.FindId(target.Owner.Id) switch {
-                { IsDeleted: false, GripsOn: true } found when found.RuntimeSerialNumber == target.Owner.RuntimeSerialNumber
-                    && (target.Grip is 0 || (RhinoObject.FromRuntimeSerialNumber(target.Grip) is GripObject {
-                        IsDeleted: false, Owner.RuntimeSerialNumber: var owner
-                    } && owner == found.RuntimeSerialNumber)) => found,
-                { IsDeleted: false } => Fault.Of(RhinoReason.Mismatched, target),
-                _ => Fault.Of(RhinoReason.Missing, target),
-            };
-
-        Fin<Option<ObjectRevision>> Updated((ObjectRevision Owner, uint Grip) target)
-            => from ready in prepare?.Invoke(target.Owner.RuntimeSerialNumber) ?? unit
-               from active in Active(doc)
-               from owner in Live(target)
-               let updated = Optional(doc.Objects.GripUpdate(owner, deleteOriginal: replacing)).Map(ObjectRevision.Of)
-               from settled in Fault.Unless(updated.IsSome || (keepStationary && !Conversions.Rows(owner.GetGrips()).Exists(static grip => grip.Moved)), RhinoReason.Declined, target)
-               select updated;
-
-        Fin<Unit> Standing(ObjectRevision owner, ObjectRevision installed)
-            => from present in Fault.Unless(doc.Objects.FindId(installed.Id)?.RuntimeSerialNumber == installed.RuntimeSerialNumber, RhinoReason.Missing, installed)
-               from disposition in Fault.Unless(replacing == (installed.Id == owner.Id)
-                   && (replacing || doc.Objects.FindId(owner.Id)?.RuntimeSerialNumber == owner.RuntimeSerialNumber), RhinoReason.Mismatched, (owner, installed))
-               select unit;
-
-        GripPublication Install(GripPublication result, (ObjectRevision Owner, uint Grip) target)
-            => Try.lift(() => Updated(target)).Run().Match(
-                Succ: updated => result with {
-                    Revisions = result.Revisions.Add((target.Owner, updated)),
-                    Refusal = updated.Bind(installed => Try.lift(() => Standing(target.Owner, installed)).Run().Match(Succ: static _ => Option<Error>.None, Fail: Some)),
-                },
+        GripPublication Install(GripPublication result, ObjectRevision owner)
+            => Try.lift(() => Updated(owner)).Run().Match(
+                Succ: installed => result with { Revisions = result.Revisions.Add((owner, installed)) },
                 Fail: error => result with { Refusal = Some(error) });
 
-        return targets.IsEmpty ? empty : Active(doc)
-            .Map(_ => targets.FoldWhile(empty, Install, static step => step.State.Refusal.IsNone))
-            .Map(made => made with { PendingRevisions = targets.Skip(made.Revisions.Count).Map(static target => target.Owner).Strict() });
+        Fin<Option<ObjectRevision>> Updated(ObjectRevision owner)
+            => from live in Conversions.Required(doc.Objects.FindId(owner.Id), subject: owner)
+               from shown in Fault.Unless(live.GripsOn && live.RuntimeSerialNumber == owner.RuntimeSerialNumber, RhinoReason.Mismatched, owner)
+               let updated = Optional(doc.Objects.GripUpdate(live, deleteOriginal: commit is GripCommit.InPlace)).Map(ObjectRevision.Of)
+               from settled in Fault.Unless(updated.IsSome || (keepStationary && !Conversions.Rows(live.GetGrips()).Exists(static grip => grip.Moved)), RhinoReason.Declined, owner)
+               select updated;
     }
 
     // --- [MOTION]
@@ -302,14 +275,14 @@ public static unsafe class Grips {
         })).OnMainThread;
 
     public static IO<Unit> Move(RhinoDoc doc, Seq<GripReference> grips, GripMotion motion, GripOrigin origin = GripOrigin.Original)
-        => PlanMotion(doc, grips, motion, origin).Bind(edits => IO.lift(() => ApplyMotion(doc, edits, static _ => unit))).OnMainThread;
+        => PlanMotion(doc, grips, motion, origin).Bind(edits => IO.lift(() => Unmoved(doc, edits).Map(Placed))).OnMainThread;
 
     public static IO<Committed<GripPublication>> PublishMotion(
         RhinoDoc doc, Seq<GripReference> grips, GripMotion motion, GripOrigin origin, GripCommit commit, string name,
         Option<Redraw> redraw = default, Option<Seq<Point3d>> expectedCurrent = default)
         => IO.lift(() => Conversions.Known(commit))
             .Bind(valid => PlanMotion(doc, grips, motion, origin, expectedCurrent).Bind(edits => Commits.Record(doc, name,
-                Written(doc, edits.Map(static edit => edit.Address.OwnerId), valid, () => PublishMotion(doc, edits, valid)), redraw))).OnMainThread;
+                Written(doc, edits.Map(static edit => edit.Owner), valid, () => PublishMotion(doc, edits, valid)), redraw))).OnMainThread;
 
     private static IO<Seq<GripEdit>> PlanMotion(RhinoDoc doc, Seq<GripReference> grips, GripMotion motion, GripOrigin origin, Option<Seq<Point3d>> expectedCurrent = default) {
         Fin<(GripReference.Installed Address, GripPose Before)> CapturePose(GripObject grip, int index)
@@ -340,73 +313,47 @@ public static unsafe class Grips {
             null => Fault.Of(RhinoReason.Invalid, nameof(motion), index),
         });
 
-    private static Fin<GripObject> AtPose(RhinoDoc doc, GripEdit edit, GripPose expected, Option<int> index = default)
-        => from grip in edit.Address.Current(doc, index)
-           from pose in GripPose.Of(doc, grip)
-           from same in Fault.Unless(pose == expected, RhinoReason.Mismatched, edit.Address, index)
-           select grip;
+    private static Fin<Seq<(GripEdit Edit, GripObject Grip)>> Unmoved(RhinoDoc doc, Seq<GripEdit> edits)
+        => Calls.Each(edits, (edit, index) =>
+            from grip in edit.Address.Current(doc, index)
+            from pose in GripPose.Of(doc, grip)
+            from same in Fault.Unless(pose == edit.Before, RhinoReason.Mismatched, edit.Address, index)
+            select (Edit: edit, Grip: grip));
 
-    private static Fin<Unit> ApplyMotion(RhinoDoc doc, Seq<GripEdit> edits, Func<GripEdit, Fin<Unit>> record)
-        => Calls.Each(edits, (edit, index) => AtPose(doc, edit, edit.Before, index))
-            .Bind(_ => edits.FoldM(unit, (_, edit) => AtPose(doc, edit, edit.Before).Bind(grip => {
-                edit.Place(grip);
-                return record(edit);
-            })).As());
+    private static Unit Placed(Seq<(GripEdit Edit, GripObject Grip)> held) => held.Iter(static row => row.Edit.Place(row.Grip));
 
     private static Fin<GripPublication> PublishMotion(RhinoDoc doc, Seq<GripEdit> plan, GripCommit commit) {
         Seq<GripEdit> changes = plan.Filter(static edit => edit.Changes).Strict();
-        Seq<(ObjectRevision Owner, uint Grip)> targets = toSeq(changes.DistinctBy(static edit => edit.Address.OwnerSerial))
-            .Map(static edit => (new ObjectRevision(edit.Address.OwnerId, edit.Address.OwnerSerial), edit.Address.GripSerial)).Strict();
+        Seq<ObjectRevision> owners = changes.Map(static edit => edit.Owner).Distinct().Strict();
         FrozenSet<uint> edited = changes.Map(static edit => edit.Address.GripSerial).ToFrozenSet();
-        List<(GripEdit Edit, GripPose After)> applied = [];
-
-        Fin<Unit> Available(uint serial)
-            => Conversions.Required(doc.Objects.Find(serial), subject: serial).Bind(owner =>
-                Fault.Unless(Conversions.Rows(owner.GetGrips()).ForAll(grip => !grip.Moved || edited.Contains(grip.RuntimeSerialNumber)), RhinoReason.Taken, serial));
-
-        Fin<GripPublication> Publish()
-            => from available in Calls.Each(targets, (target, _) => Available(target.Owner.RuntimeSerialNumber))
-               from moved in ApplyMotion(doc, changes, edit => edit.Address.Current(doc).Bind(grip => GripPose.Of(doc, grip))
-                   .Map(pose => fun(() => applied.Add((edit, pose)))()))
-               let byOwner = applied.ToLookup(static row => row.Edit.Address.OwnerSerial)
-               from published in PublishOwners(doc, targets, commit, keepStationary: true, prepare: serial =>
-                   from ready in Available(serial)
-                   from live in Calls.Each(toSeq(byOwner[serial]), (row, index) => AtPose(doc, row.Edit, row.After, index))
-                   select unit)
+        return from free in Calls.Each(owners, (owner, index) => Conversions.Required(doc.Objects.Find(owner.RuntimeSerialNumber), index, owner).Bind(live =>
+                   Fault.Unless(Conversions.Rows(live.GetGrips()).ForAll(grip => !grip.Moved || edited.Contains(grip.RuntimeSerialNumber)), RhinoReason.Taken, owner, index)))
+               from held in Unmoved(doc, changes)
+               from published in Settled(Try.lift(() => {
+                   _ = Placed(held);
+                   return PublishOwners(doc, owners, commit, keepStationary: true);
+               }).Run())
                select published;
 
-        Fin<GripPublication> outcome = Try.lift(Publish).Run();
-        FrozenSet<uint> installed = outcome.Match(
-            Succ: result => result.Revisions.Filter(static row => row.Installed.IsSome).Map(static row => row.Owner.RuntimeSerialNumber).ToFrozenSet(),
-            Fail: static _ => []);
-        Seq<Error> failures = toSeq(Enumerable.Reverse(applied))
-            .Filter(row => commit is not GripCommit.InPlace || !installed.Contains(row.Edit.Address.OwnerSerial))
-            .Choose(row => Try.lift(() => Restore(doc, row.Edit, row.After, installed.Contains(row.Edit.Address.OwnerSerial)))
-                .Run().Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error))).Strict();
-        return failures.IsEmpty ? outcome : outcome.Match(
-            Succ: result => result with { Refusal = Some(Error.Many(result.Refusal.ToSeq() + failures)) },
-            Fail: error => Fin.Fail<GripPublication>(Error.Many(Seq(error) + failures)));
+        Fin<GripPublication> Settled(Fin<GripPublication> outcome) {
+            Seq<ObjectRevision> installed = outcome.Match(
+                Succ: static result => result.Revisions.Filter(static row => row.Installed.IsSome).Map(static row => row.Owner).Strict(),
+                Fail: static _ => []);
+            Seq<Error> failures = changes.Filter(edit => commit is not GripCommit.InPlace || !installed.Exists(owner => owner == edit.Owner))
+                .Choose(edit => Try.lift(() => Restore(doc, edit)).Run().Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error))).Strict();
+            return failures.IsEmpty ? outcome : outcome.Match(
+                Succ: result => result with { Refusal = Some(Error.Many(result.Refusal.ToSeq() + failures)) },
+                Fail: error => Fin.Fail<GripPublication>(Error.Many(Seq(error) + failures)));
+        }
     }
 
-    private static Fin<Unit> Restore(RhinoDoc doc, GripEdit edit, GripPose after, bool copied) {
-        bool Reset(GripPose pose) => pose.Original == edit.Before.Original && pose.Current == pose.Original
-            && pose.Weight == edit.Before.Weight && !pose.Moved && pose.Full.IsNone;
-
-        Fin<Unit> Replay()
-            => !edit.Before.Moved && edit.Before.Full.IsNone ? unit
-                : from grip in edit.Address.Current(doc)
-                  from pose in GripPose.Of(doc, grip)
-                  select Reset(pose) ? edit.Before.Full.Match(
-                      Some: transform => fun(() => grip.Move(transform))(),
-                      None: () => fun(() => grip.Move(edit.Before.Current))()) : unit;
-
-        return (from grip in edit.Address.Current(doc)
-                from pose in GripPose.Of(doc, grip)
-                from restored in pose == after ? Fin.Succ(fun(grip.UndoMove)()).Bind(_ => Replay())
-                    : copied && Reset(pose) ? Replay() : unit
-                select restored).Match<Fin<Unit>>(Succ: static _ => unit, Fail: static error =>
-                    error.Only(RhinoReason.Missing, RhinoReason.Mismatched) ? unit : error);
-    }
+    private static Fin<Unit> Restore(RhinoDoc doc, GripEdit edit)
+        => edit.Address.Current(doc).Map(grip => {
+            grip.UndoMove();
+            return edit.Before.Full.Match(
+                Some: transform => grip.Move(transform),
+                None: () => Conversions.Present(edit.Before.Moved, edit.Before.Current).Iter(at => grip.Move(at)));
+        }).BindFail(static error => error.Only(RhinoReason.Missing, RhinoReason.Mismatched) ? unit : error);
 
     private static IO<Seq<Point3d>> Positions(GripMotion motion, Seq<Point3d> origins)
         => motion switch {

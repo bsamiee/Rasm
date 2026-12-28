@@ -26,13 +26,11 @@ namespace Darkroom.Pictures;
 
 internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKind Kind, UnitRect Crop, PixelExtent Extent) {
     public bool Fine { get; init; }
-    public int Moment { get; init; }
     internal Option<KeptGeneration> Kept { get; init; }
     internal Option<ComparisonPage> Comparison { get; init; }
-    public Option<DocumentStamp> Scene { get; init; }
 }
 
-internal sealed record ViewportStyleKey(ViewportCapture Capture, DocumentStamp Scene, Option<ComparisonPage> Comparison, Option<StyleRevision> Appearance);
+internal sealed record CaptureKey(ViewportCapture Capture, DocumentStamp Scene, Option<ComparisonPage> Comparison, Option<StyleRevision> Appearance);
 
 [SupportedOSPlatform("macos")]
 internal sealed class PictureCache : IDisposable {
@@ -45,21 +43,16 @@ internal sealed class PictureCache : IDisposable {
         public void Dispose() => Texture.Dispose();
     }
 
-    private const int Pictures = 256;
+    private const int Capacity = 256;
     private static readonly ConditionalWeakTable<RhinoDoc, PictureCache> s_documents = [];
 
-    private readonly IScopedAsyncCache<PictureKey, Rendered> _pictures =
-        new ConcurrentLruBuilder<PictureKey, Rendered>().WithCapacity(Pictures).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
-
-    private readonly IScopedAsyncCache<KeptGeneration, GradedFrame> _kept = Frames(24);
-    private readonly IScopedAsyncCache<KeptGeneration, GradedFrame> _prints = Frames(OutputProof.Comparison.Most);
-
-    private readonly IScopedAsyncCache<ViewportStyleKey, TextureLease> _styles =
-        new ConcurrentLruBuilder<ViewportStyleKey, TextureLease>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
-
+    private readonly IScopedAsyncCache<PictureKey, Rendered> _pictures = Cached<PictureKey, Rendered>(Capacity);
+    private readonly IScopedAsyncCache<CaptureKey, TextureLease> _captures = Cached<CaptureKey, TextureLease>(Capacity);
+    private readonly IScopedAsyncCache<KeptGeneration, GradedFrame> _kept = Cached<KeptGeneration, GradedFrame>(24);
+    private readonly IScopedAsyncCache<KeptGeneration, GradedFrame> _prints = Cached<KeptGeneration, GradedFrame>(OutputProof.Comparison.Most);
     private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
     private readonly ICache<(Guid Source, long Revision, EffectChain Stack, Guid Effect), PictureDifference> _reaches =
-        new ConcurrentLruBuilder<(Guid, long, EffectChain, Guid), PictureDifference>().WithCapacity(Pictures).Build();
+        new ConcurrentLruBuilder<(Guid, long, EffectChain, Guid), PictureDifference>().WithCapacity(Capacity).Build();
     private readonly Ref<Option<Owned<(ComparisonPage Page, CancellationToken Token)>>> _active =
         Ref(Option<Owned<(ComparisonPage, CancellationToken)>>.None);
     private readonly Channel<Unit> _displaying = Channel.CreateBounded<Unit>(1);
@@ -71,8 +64,8 @@ internal sealed class PictureCache : IDisposable {
         => RhinoDoc.CloseDocument += static (_, args) => toSeq(s_documents)
             .Filter(row => args.DocumentSerialNumber is not 0 && row.Key.RuntimeSerialNumber == args.DocumentSerialNumber).Iter(static row => row.Value.Dispose());
 
-    private static IScopedAsyncCache<KeptGeneration, GradedFrame> Frames(int capacity)
-        => new ConcurrentLruBuilder<KeptGeneration, GradedFrame>().WithCapacity(capacity).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
+    private static IScopedAsyncCache<TKey, T> Cached<TKey, T>(int capacity) where TKey : notnull where T : class, IDisposable
+        => new ConcurrentLruBuilder<TKey, T>().WithCapacity(capacity).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
 
     public static PictureCache Of(RhinoDoc doc) => s_documents.GetValue(doc, static _ => new PictureCache());
 
@@ -89,10 +82,10 @@ internal sealed class PictureCache : IDisposable {
         => Used(key, () => render().Map(static texture => new Rendered(texture, None)),
             static picture => IO.lift(() => picture.Texture.Retain().ToFin(Errors.Cancelled)));
 
-    internal IO<TextureLease> GetOrCapture(ViewportStyleKey key, Func<IO<TextureLease>> capture)
-        => use(Lease(_styles, key, () => capture().Bind(texture => IO.lift(() => Drop(_styles, old => old.Comparison == key.Comparison
+    internal IO<TextureLease> GetOrCapture(CaptureKey key, Func<IO<TextureLease>> capture)
+        => use(Lease(_captures, key, () => capture().Bind(texture => IO.lift(() => Drop(_captures, old => old.Comparison == key.Comparison
                 && old.Capture.Mode == key.Capture.Mode
-                && old.Appearance.Exists(stale => key.Appearance.Exists(stale.Precedes)))) >> Trim(_styles, texture).Map(texture))
+                && old.Appearance.Exists(stale => key.Appearance.Exists(stale.Precedes)))) >> Trim(_captures, texture).Map(texture))
             .Uninterrupted.OnMainThread, key.Comparison))
             .Bind(static held => IO.lift(() => held.Value.Retain().ToFin(Errors.Cancelled))).Bracket();
 
@@ -118,7 +111,7 @@ internal sealed class PictureCache : IDisposable {
                         static source => IO.lift(source.Cancel).Ensuring(IO.lift(source.Dispose))).Map(source => (next, source.Token))).Map(unit),
                     None: () => Scopes.Clear(_active)) >> IO.lift(() => {
                         Drop(_pictures, key => key.Comparison.IsSome && key.Comparison != page);
-                        Drop(_styles, key => key.Comparison.IsSome && key.Comparison != page);
+                        Drop(_captures, key => key.Comparison.IsSome && key.Comparison != page);
                     })).Scoped(Some(Lifetime))).As()
                 select unit).Scoped(Some(Lifetime));
 
@@ -155,7 +148,7 @@ internal sealed class PictureCache : IDisposable {
             IO.lift(Lifetime.Source.Cancel).Ensuring(Scopes.Clear(_active))
                 .Ensuring(IO.lift(() => ignore(_reading.Writer.TryComplete())))
                 .Ensuring(IO.lift(() => ignore(_displaying.Writer.TryComplete())))
-                .Ensuring(IO.lift(_pictures.Clear)).Ensuring(IO.lift(_kept.Clear)).Ensuring(IO.lift(_prints.Clear)).Ensuring(IO.lift(_styles.Clear))
+                .Ensuring(IO.lift(_pictures.Clear)).Ensuring(IO.lift(_kept.Clear)).Ensuring(IO.lift(_prints.Clear)).Ensuring(IO.lift(_captures.Clear))
                 .Ensuring(IO.lift(_reaches.Clear)).Ensuring(_changes.Complete()).Ensuring(IO.lift(Lifetime.Dispose))).As().RunSafe());
 
     private IO<T> Used<T>(PictureKey key, Func<IO<Rendered>> create, Func<Rendered, IO<T>> read)

@@ -13,6 +13,7 @@ use itertools::Itertools as _;
 use rasm_boat::SandboxClient;
 use rasm_files::optional;
 use rasm_ssh::{Multiplexing, Target};
+use rasm_worktrees::{Patch, PatchOutcome, Worktree};
 use serde::Serialize;
 use serde_with::{DisplayFromStr, serde_as};
 use tokio::time::Instant;
@@ -21,7 +22,6 @@ use walkdir::WalkDir;
 
 use super::CommandError;
 use super::session::with_session;
-use crate::Context;
 use crate::cli::FetchArgs;
 use crate::errors::AppError;
 use crate::output::{self, Named, Seconds};
@@ -29,12 +29,25 @@ use crate::pool::Pool;
 use crate::runner::{EXIT_MISSING, REMOTE_STATE_DIR, signed_download};
 use crate::sync::PackRoute;
 use crate::transport::{self, TransferError, shell_quote, text};
+use crate::{Context, SERVICE};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FOLDER_LIMIT: u64 = 64 << 20;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+pub(super) struct Operand<'transfer> {
+    target: &'transfer Target,
+    pub(super) path: &'transfer Path,
+    parent: &'transfer Path,
+    repo: String,
+    script: String,
+}
+
+impl Drop for Operand<'_> {
+    fn drop(&mut self) { transport::run_quiet(self.target, &format!("rm -rf -- {}", self.repo)).err().into_iter().for_each(output::note); }
+}
 
 #[derive(Serialize)]
 struct Copied<'copy> {
@@ -71,8 +84,7 @@ pub(crate) fn run(ctx: &Context, args: &FetchArgs) -> Result<u8, AppError> {
     let began = Instant::now();
     let (interrupted, copied) = with_session(&Pool::open(ctx)?, args.member.as_deref(), format_args!("fetch {}", args.path), |held, _| {
         let remote = Utf8Path::new(&held.pool.project.checkout).join(&args.path);
-        let fetched =
-            transfer(&held.taken.target, held.pool.sandbox(&held.taken.member).as_ref(), &remote, &args.dest, args.merge, None)?.ok_or_else(|| CommandError::NoSource { path: remote.clone() })?;
+        let fetched = transfer(&held.taken.target, held.pool.sandbox(&held.taken.member).as_ref(), &remote, &args.dest, args.merge)?.ok_or_else(|| CommandError::NoSource { path: remote.clone() })?;
         Ok((remote, fetched, held.taken.member.clone()))
     })?;
     match interrupted {
@@ -100,26 +112,53 @@ pub(crate) fn run(ctx: &Context, args: &FetchArgs) -> Result<u8, AppError> {
     }
 }
 
-pub(super) fn send(target: &Target, paths: &[PathBuf]) -> Result<(), AppError> {
-    paths.iter().filter_map(|path| Some((path, path.parent()?, path.file_name()?))).try_for_each(|(path, parent, name)| {
-        let folder = shell_quote(Utf8Path::from_path(parent).ok_or_else(|| CommandError::SendFailed { local: path.clone() })?.as_str());
-        let make = format!("{{ mkdir -p -- {folder} 2>/dev/null || {{ sudo -n mkdir -p -- {folder} && sudo -n chown -- \"$(id -u):$(id -g)\" {folder}; }}; }}");
-        let sent = match optional(fs_err::metadata(path)).map_err(TransferError::io("reading the transfer source"))? {
-            Some(entry) if entry.is_file() || fits(path)? => upload(target, parent, name, &make, &folder)?,
-            Some(_) | None => transport::run_quiet(target, &make)?.status.success(),
-        };
-        sent.ok_or_else(|| CommandError::SendFailed { local: path.clone() }.into())
-    })
+pub(super) fn send<'transfer>(target: &'transfer Target, paths: &'transfer [PathBuf], nonce: Uuid) -> Result<Vec<Operand<'transfer>>, AppError> {
+    paths
+        .iter()
+        .filter_map(|path| Some((path, path.parent()?, path.file_name()?)))
+        .enumerate()
+        .map(|(index, (path, parent, name))| {
+            let invalid = || CommandError::SendFailed { local: path.clone() };
+            let folder = shell_quote(Utf8Path::from_path(parent).ok_or_else(invalid)?.as_str());
+            let operand = shell_quote(name.to_str().ok_or_else(invalid)?);
+            let make = format!("{{ mkdir -p -- {folder} 2>/dev/null || {{ sudo -n mkdir -p -- {folder} && sudo -n chown -- \"$(id -u):$(id -g)\" {folder}; }}; }}");
+            let repo = format!("{REMOTE_STATE_DIR}/in/{}.{index}", nonce.simple());
+            let stage = format!(
+                "cd {folder} && export GIT_DIR={repo} GIT_WORK_TREE=. GIT_LITERAL_PATHSPECS=1 && \
+             {{ if [ -e {operand} ] || [ -L {operand} ]; then git add -fA -- {operand}; else git rm -qrf --cached --ignore-unmatch -- {operand}; fi; }}"
+            );
+            let before = format!("git init -q --bare {repo} && {stage} && git write-tree > {repo}/before");
+            let script = format!("{stage} && git diff --cached --binary --no-renames --no-ext-diff --no-textconv --no-color \"$(cat {repo}/before)\" -- {operand}");
+            let pending = Operand { target, path, parent, repo, script };
+            let sent = match optional(fs_err::metadata(path)).map_err(TransferError::io("reading the transfer source"))? {
+                Some(entry) if entry.is_file() || fits(path)? => upload(target, parent, name, &format!("{make} && tar -xzf - -C {folder} && {before}")).map_err(AppError::from),
+                Some(_) => Err(CommandError::DirectoryTooLarge { local: path.clone(), limit: ByteSize(FOLDER_LIMIT) }.into()),
+                None => Ok(transport::run_quiet(target, &format!("{make} && {before}"))?.status.success()),
+            }?;
+            sent.then_some(pending).ok_or_else(|| invalid().into())
+        })
+        .collect()
+}
+
+impl Operand<'_> {
+    pub(super) fn changes(&self, worktree: &Worktree) -> Result<Option<PatchOutcome>, AppError> {
+        let patch = Patch::new(worktree, SERVICE)?.in_directory(self.parent);
+        let file = patch.file.as_file().try_clone().map_err(TransferError::io("opening the path patch"))?;
+        let delta = transport::run(self.target, &self.script, file.into(), &[], "receiving path changes", Duration::MAX)?;
+        succeeded(delta, || format!("reading changes to {}", self.path.display()))?;
+        let size = patch.file.as_file().metadata().map_err(TransferError::io("reading the patch size"))?.len();
+        Ok((size > 0).then(|| patch.apply()).transpose()?)
+    }
 }
 
 pub(super) fn scratch<'target>(target: &'target Target, path: &Path, nonce: Uuid) -> Result<DropGuard<String, impl FnOnce(String) + 'target>, AppError> {
     fs_err::metadata(path).map_err(TransferError::io("reading the scratch directory"))?.is_dir().ok_or_else(|| CommandError::NoFolder { parent: path.to_owned() })?;
-    fits(path)?.ok_or_else(|| CommandError::ScratchTooLarge { local: path.to_owned(), limit: ByteSize(FOLDER_LIMIT) })?;
+    fits(path)?.ok_or_else(|| CommandError::DirectoryTooLarge { local: path.to_owned(), limit: ByteSize(FOLDER_LIMIT) })?;
     let folder = format!("{REMOTE_STATE_DIR}/in/{}.scratch", nonce.simple());
     let staged = DropGuard::new(folder, move |remote| {
         transport::run_quiet(target, &format!("rm -rf -- {remote}")).err().into_iter().for_each(output::note);
     });
-    upload(target, path, OsStr::new("."), &format!("mkdir -p -- {}", *staged), &staged)?.ok_or_else(|| CommandError::SendFailed { local: path.to_owned() })?;
+    upload(target, path, OsStr::new("."), &format!("mkdir -p -- {0} && tar -xzf - -C {0}", *staged))?.ok_or_else(|| CommandError::SendFailed { local: path.to_owned() })?;
     Ok(staged)
 }
 
@@ -134,29 +173,22 @@ fn fits(path: &Path) -> Result<bool, TransferError> {
         .map_err(TransferError::io("reading the transfer size"))
 }
 
-fn upload(target: &Target, parent: &Path, name: &OsStr, make: &str, folder: &str) -> Result<bool, TransferError> {
+fn upload(target: &Target, parent: &Path, name: &OsStr, unpack: &str) -> Result<bool, TransferError> {
     let packing = || TransferError::io("packing with tar");
     let (input, output) = io::pipe().map_err(TransferError::io("connecting tar to SSH"))?;
     let mut pack = Command::new("tar").args(["-czhf", "-", "--"]).arg(name).current_dir(parent).stdin(Stdio::null()).stdout(output).stderr(Stdio::null()).spawn().map_err(packing())?;
-    let unpacked = target.script(Multiplexing::Shared, &format!("{make} && tar -xzf - -C {folder}")).stdin(input).output();
+    let unpacked = target.script(Multiplexing::Shared, unpack).stdin(input).output();
     let packed = pack.wait().map_err(packing())?;
     Ok(unpacked.map_err(TransferError::io("unpacking on the sandbox"))?.status.success() && packed.success())
 }
 
-pub(super) fn bring_back(target: &Target, paths: &[PathBuf]) -> Result<(), AppError> {
-    paths.iter().filter_map(|path| Some((path, path.parent()?))).try_for_each(|(path, parent)| {
-        let path = Utf8Path::from_path(path).ok_or_else(|| CommandError::SendFailed { local: path.clone() })?;
-        transfer(target, None, path, parent, true, Some(FOLDER_LIMIT)).map(drop)
-    })
-}
-
-fn transfer(target: &Target, sandbox: Option<&SandboxClient>, source: &Utf8Path, dest: &Path, merge: bool, limit: Option<u64>) -> Result<Option<Fetched>, AppError> {
+fn transfer(target: &Target, sandbox: Option<&SandboxClient>, source: &Utf8Path, dest: &Path, merge: bool) -> Result<Option<Fetched>, AppError> {
     let inspect = || TransferError::io("reading the fetch destination");
     let directory = optional(fs_err::metadata(dest)).map_err(inspect())?.filter(Metadata::is_dir).map(|_| dest);
     let parent = directory.or_else(|| dest.parent().filter(|parent| !parent.is_empty())).unwrap_or_else(|| Path::new("."));
     (directory.is_some() || optional(fs_err::metadata(parent)).map_err(inspect())?.is_some_and(|metadata| metadata.is_dir())).ok_or_else(|| CommandError::NoFolder { parent: parent.to_owned() })?;
     let mut archive = tempfile::tempfile_in(parent).map_err(TransferError::io("opening the archive"))?;
-    receive(target, sandbox, source, limit, &mut archive)?
+    receive(target, sandbox, source, &mut archive)?
         .map(|(route, download_fallback)| {
             let staging = tempfile::Builder::new().prefix(".fetch-").tempdir_in(parent).map_err(TransferError::io("creating the staging folder"))?;
             let archive_bytes = archive.metadata().map_err(TransferError::io("reading the archive size"))?.len();
@@ -188,12 +220,9 @@ fn transfer(target: &Target, sandbox: Option<&SandboxClient>, source: &Utf8Path,
         .transpose()
 }
 
-fn receive(target: &Target, sandbox: Option<&SandboxClient>, source: &Utf8Path, limit: Option<u64>, output: &mut File) -> Result<Option<(PackRoute, Option<AppError>)>, AppError> {
+fn receive(target: &Target, sandbox: Option<&SandboxClient>, source: &Utf8Path, output: &mut File) -> Result<Option<(PackRoute, Option<AppError>)>, AppError> {
     let remote = sandbox.map(|_| format!("{REMOTE_STATE_DIR}/out/fetch-{}.tgz", Uuid::new_v4().simple()));
     let quoted = remote.as_deref().map(shell_quote);
-    let cap = limit.into_iter().format_with("", |limit, write| {
-        write(&format_args!("[ -f \"$p\" ] || {{ [ -d \"$p\" ] || exit {EXIT_MISSING}; size=$(du -sbL -- \"$p\") || exit $?; [ \"${{size%%[!0-9]*}}\" -le {limit} ] || exit {EXIT_MISSING}; }}; "))
-    });
     let (operand, prepare, size, capture) = match quoted.as_deref() {
         Some(path) => (path, "trap 'code=$?; [ \"$code\" -eq 0 ] || rm -f -- \"$a\"' EXIT; mkdir -p -- \"${a%/*}\" && ", " && wc -c < \"$a\"", Stdio::piped()),
         None => ("-", "", "", output.try_clone().map_err(TransferError::io("opening the archive stream"))?.into()),
@@ -202,7 +231,7 @@ fn receive(target: &Target, sandbox: Option<&SandboxClient>, source: &Utf8Path, 
         "p={}; a={operand}; [ -e \"$p\" ] || exit {EXIT_MISSING}; \
          [ ! -d \"$p\" ] || {{ cd \"$p\" && p=$PWD; }} || exit 4; \
          [ ! \"$p\" -ef / ] || {{ echo 'refusing to fetch /' >&2; exit 4; }}; \
-         {cap}{prepare}d=${{p%/*}} && tar -C \"${{d:-/}}\" -czhf \"$a\" -- \"${{p##*/}}\"{size}",
+         {prepare}d=${{p%/*}} && tar -C \"${{d:-/}}\" -czhf \"$a\" -- \"${{p##*/}}\"{size}",
         shell_quote(source.as_str()),
     );
     let packed = transport::run(target, &script, capture, &[], "packing on the sandbox", Duration::MAX);

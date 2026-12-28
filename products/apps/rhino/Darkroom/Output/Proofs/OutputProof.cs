@@ -92,13 +92,12 @@ internal closed record OutputProof(FilePath Path) {
                select moved;
     }
 
-    internal sealed record EarlierRender(KeptGeneration Kept, PixelExtent Extent, Option<Seq<RenderChannel>> Channels) {
+    internal sealed record EarlierRender(KeptGeneration Kept, PixelExtent Extent, Seq<RenderChannel> Channels) {
         internal static IO<EarlierRender> Read(KeptGeneration kept)
-            => KeptFrames.Metadata(kept, KeptSize.Print).Bind(metadata => IO.lift((
-                from held in metadata
-                from size in held.Region.Map(static region => region.Size) | held.Camera.Map(static camera => camera.Pixels)
-                from extent in PixelExtent.Validated(size.Width, size.Height).ToOption()
-                select new EarlierRender(kept, extent, held.Channels)).ToFin(Fault.Of(FinishingReason.NoEarlierRender, kept.Entry))));
+            => KeptFrames.Metadata(kept, KeptSize.Print).Bind(archive => IO.lift((
+                from held in archive
+                from extent in PixelExtent.Validated(held.Window.Width, held.Window.Height).ToOption()
+                select new EarlierRender(kept, extent, FrameSource.ChannelsFor(held.Guides))).ToFin(Fault.Of(FinishingReason.NoEarlierRender, kept.Entry))));
     }
 
     internal sealed record ComparedPrint(Guid View, SequenceNumber Moment, Guid Recipe) {
@@ -111,7 +110,7 @@ internal closed record OutputProof(FilePath Path) {
             => Render.Map(earlier => print with {
                 Source = earlier.Kept,
                 Extent = Some(earlier.Extent),
-                Channels = earlier.Channels,
+                Channels = Some(earlier.Channels),
                 Receipt = None,
                 Resolution = print.Resolution with {
                     PerInch = print.Resolution.PerInch * print.Extent.Map(current => (double)earlier.Extent.Width / current.Width).IfNone(1d),
@@ -119,7 +118,7 @@ internal closed record OutputProof(FilePath Path) {
             }).IfNone(print);
 
         internal Fin<EffectChain> Grade(Workspace workspace, DeliveryPlan plan, PlannedFile.Print print)
-            => Look.Filter(_ => print.Output.UsesGrade).Match(Some: look => workspace.Looks.Resolve(Some(look), plan.Stack), None: () => plan.Grade(print));
+            => Look.Filter(_ => print.Output.UsesGrade).Match(Some: look => workspace.Looks.Resolve(Some(look), workspace.Stack), None: () => plan.Grade(print));
     }
 
     internal sealed record PublishedFile(Guid Plan, FileIdentity File, FolderPath Folder, FileReceipt Receipt) {

@@ -7,24 +7,11 @@ using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino.FileIO;
 using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class MeshModifier {
-    public static readonly MeshModifier Displacement = new(static modifiers => modifiers.Displacement is not null);
-    public static readonly MeshModifier EdgeSoftening = new(static modifiers => modifiers.EdgeSoftening is not null);
-    public static readonly MeshModifier Thickening = new(static modifiers => modifiers.Thickening is not null);
-    public static readonly MeshModifier CurvePiping = new(static modifiers => modifiers.CurvePiping is not null);
-    public static readonly MeshModifier ShutLining = new(static modifiers => modifiers.ShutLining is not null);
-
-    [UseDelegateFromConstructor]
-    public partial bool IsAttached(File3dmMeshModifiers modifiers);
-}
 
 public closed record DecalEdit {
     public sealed record Add(DecalCreateParams Value) : DecalEdit;
@@ -297,9 +284,6 @@ public static unsafe class AttributeSteps {
         public bool HasCustomSectionStyle => Held(attributes.GetCustomSectionStyle());
 
         public bool HasCustomMeshing => Held(attributes.CustomMeshingParameters);
-
-        public Seq<MeshModifier> MeshModifiers
-            => Optional(attributes.File3dmMeshModifiers).Map(static held => toSeq(MeshModifier.Items).Filter(modifier => modifier.IsAttached(held)).Strict()).IfNone([]);
 
         public Option<(Seq<Guid> Viewports, bool Active)> ActiveInViewports
             => attributes.GetActiveInViewportOverrides(out Guid[] ids, out bool active) ? Some((Viewports: Conversions.Rows(ids), Active: active)) : None;

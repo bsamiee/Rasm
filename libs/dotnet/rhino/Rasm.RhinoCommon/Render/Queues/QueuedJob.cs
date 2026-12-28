@@ -38,22 +38,7 @@ public sealed record QueuedFrame(SequenceNumber Number, WorkerId By, Instant Sin
     public NodaTime.Duration Render { get; init; }
     public NodaTime.Duration Save { get; init; }
     public Seq<FileReceipt> Files { get; init; }
-
     public NodaTime.Duration Spent => Setup + Render + Save;
-}
-
-internal sealed record JobProgress(Instant Started, Seq<QueuedFrame> Rendered = default) {
-    public Option<QueuedFrame> Frame { get; init; }
-    public Option<OutputAddress> Destination { get; init; }
-    public Option<OutputVersion> Version { get; init; }
-    public Option<StagedFrame> Pending { get; init; }
-    public Option<EncodedBytes> Kept { get; init; }
-    public Option<string> Failure { get; init; }
-    public int Attempt { get; init; }
-    public bool Paused { get; init; }
-
-    internal JobProgress Saved(SequenceNumber number, WorkerId by, int attempt, Func<QueuedFrame, QueuedFrame> made)
-        => this with { Rendered = Rendered.Add(made(Frame.Filter(frame => frame.Number == number).IfNone(() => new QueuedFrame(number, by, Started)))), Frame = None, Pending = None, Attempt = attempt };
 }
 
 public sealed record QueuedJob(string Program, int Version, string Title, int Frames, EncodedBytes Work) {
@@ -63,41 +48,35 @@ public sealed record QueuedJob(string Program, int Version, string Title, int Fr
     public Option<WorkerId> Author { get; init; }
     [JsonInclude] internal uint Document { get; init; }
     [JsonInclude] internal int Together { get; init; }
-
     [JsonIgnore] public Option<string> Key { get; init; }
     [JsonIgnore] public int Priority { get; init; }
     [JsonIgnore] public NodaTime.Duration Delay { get; init; }
+
+    // --- [PROGRESS]
+
+    public Option<Instant> Started { get; init; }
+    public Seq<QueuedFrame> Rendered { get; init; }
+    public Option<OutputAddress> Destination { get; init; }
+    public Option<OutputVersion> OutputVersion { get; init; }
+    public Option<string> Failure { get; init; }
+    [JsonInclude] internal Option<QueuedFrame> Frame { get; init; }
+    [JsonInclude] internal Option<StagedFrame> Pending { get; init; }
+    [JsonInclude] internal Option<EncodedBytes> Kept { get; init; }
+    [JsonInclude] internal int Attempt { get; init; }
+    [JsonInclude] internal bool Paused { get; init; }
 
     // --- [READING]
 
     [JsonIgnore] public Guid Id { get; init; }
     [JsonIgnore] public JobState State { get; init; } = new JobState.Waiting([]);
     [JsonIgnore] public Option<RhinoDoc> Origin { get; init; }
-    [JsonIgnore] public Option<Instant> Started { get; init; }
-    [JsonIgnore] public Seq<QueuedFrame> Rendered { get; init; }
-    [JsonIgnore] public Option<OutputAddress> Destination { get; init; }
-    [JsonIgnore] public Option<OutputVersion> OutputVersion { get; init; }
-    [JsonIgnore] public Option<string> Failure { get; init; }
     [JsonIgnore] public Option<Instant> Starts { get; init; }
     [JsonIgnore] public Option<Instant> Finishes { get; init; }
     [JsonIgnore] public Option<NodaTime.Duration> Left { get; init; }
-    internal Option<EncodedBytes> Kept { get; init; }
 
     public bool Ended => State is JobState.Finished or JobState.Failed or JobState.Cancelled;
-
     public int Saved => Rendered.Count;
-
     public NodaTime.Duration Spent => Rendered.Fold(NodaTime.Duration.Zero, static (total, frame) => total + frame.Spent);
-
-    internal QueuedJob At(JobProgress progress)
-        => this with {
-            Started = Some(progress.Started),
-            Rendered = progress.Rendered,
-            Destination = progress.Destination,
-            OutputVersion = progress.Version,
-            Failure = progress.Failure,
-            Kept = progress.Kept,
-        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -108,22 +87,24 @@ internal static class QueueForecast {
     internal static Seq<QueuedJob> Of(Seq<WorkItem<JsonElement, JsonElement>> items, Instant now, HashSet<string> served) {
         HashSet<string> known = served.AddOrUpdateRange(items.Filter(item => Held(item, now)).Map(static item => item.Partition));
         Seq<QueuedJob> read = items.Map(item => Read(item, now, known)).Strict();
-        HashMap<string, double> rates = toHashMap(toSeq(read.GroupBy(static job => job.Program, StringComparer.Ordinal)).Choose(static program => Rate(toSeq(program)).Map(rate => (program.Key, rate))));
+        HashMap<string, double> rates = toHashMap(toSeq(read.GroupBy(static job => job.Program, StringComparer.Ordinal))
+            .Choose(static program => Rate(toSeq(program)).Map(rate => (program.Key, rate))));
         Option<double> usual = Rate(read);
-        Seq<QueuedJob> jobs = read.Map(job => job.Ended ? job : (Rate([job]) || rates.Find(job.Program) || usual).Map(rate => Timed(job, NodaTime.Duration.FromSeconds(rate * job.Weight), now)).IfNone(job)).Strict();
+        Seq<QueuedJob> jobs = read.Map(job => job.Ended ? job
+            : (Rate([job]) || rates.Find(job.Program) || usual).Map(rate => Timed(job, NodaTime.Duration.FromSeconds(rate * job.Weight), now)).IfNone(job)).Strict();
         Seq<QueuedJob> running = jobs.Filter(static job => job.State is JobState.Rendering).Strict();
-        Seq<(QueuedJob Job, Instant Due)> waiting = jobs.Zip(items).Filter(static row => row.First.State is JobState.Waiting { Served: true }).Map(static row => (row.First, row.Second.VisibleAt)).Strict();
-        Plan plan = waiting.Fold(new Plan(running.IsEmpty ? [Some(now)] : running.Map(static job => job.Finishes), waiting, running.Map(static job => job.Id), []), (state, _) => Placed(state, now));
+        Seq<(QueuedJob Job, Instant Due)> waiting = jobs.Zip(items).Filter(static row => row.First.State is JobState.Waiting { Served: true })
+            .Map(static row => (row.First, row.Second.VisibleAt)).Strict();
+        Plan opening = new(running.IsEmpty ? [Some(now)] : running.Map(static job => job.Finishes), waiting, running.Map(static job => job.Id), []);
+        Plan plan = waiting.Fold(opening, (state, _) => Placed(state, now));
         return jobs.Map(job => plan.Placed.Find(job.Id).IfNone(job)).Strict();
     }
 
     private static bool Held(WorkItem<JsonElement, JsonElement> item, Instant now) => item.Status is WorkStatus.Leased && item.VisibleAt > now;
 
     private static QueuedJob Read(WorkItem<JsonElement, JsonElement> item, Instant now, HashSet<string> known) {
-        Fin<(QueuedJob Job, Option<JobProgress> Progress)> read = RenderQueue.Decoded(item.Id, item.Data, item.Checkpoint);
-        Option<JobProgress> progress = read.ToOption().Bind(static held => held.Progress);
-        QueuedJob job = read.Match(Succ: static held => held.Job,
-            Fail: _ => new QueuedJob(item.Partition, 0, item.Partition, 0, new EncodedBytes(CodecKind.Json, default)) { Id = item.Id.To() });
+        Fin<QueuedJob> read = RenderQueue.Decoded(item.Id, item.Data, item.Checkpoint);
+        QueuedJob job = read.IfFail(_ => new QueuedJob(item.Partition, 0, item.Partition, 0, new EncodedBytes(CodecKind.Json, default)) { Id = item.Id.To() });
         return job with {
             Priority = item.Priority,
             State = item.Status switch {
@@ -132,8 +113,8 @@ internal static class QueueForecast {
                 WorkStatus.DeadLettered => new JobState.Failed(item.UpdatedAt, item.Detail.IfNone("")),
                 WorkStatus.Leased or WorkStatus.Ready => item.Owner.Filter(_ => Held(item, now)).Match<JobState>(
                     Some: owner => new JobState.Rendering(owner) {
-                        Frame = progress.Bind(static held => held.Frame),
-                        Paused = progress.Exists(static held => held.Paused),
+                        Frame = job.Frame,
+                        Paused = job.Paused,
                         Silent = Conversions.Present(item.HeartbeatAt.Exists(beat => now - beat > (item.VisibleAt - beat) / 2), item.VisibleAt),
                     },
                     None: () => new JobState.Waiting([]) {

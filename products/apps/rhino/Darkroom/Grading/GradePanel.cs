@@ -1,15 +1,12 @@
 using System.Globalization;
-using System.Linq.Expressions;
 using Darkroom.Cameras;
 using Darkroom.Looks;
 using Darkroom.Pictures;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;
-using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -28,16 +25,12 @@ using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Rhino;
-using UnitsNet.Units;
 
 namespace Darkroom.Grading;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class GradePanel {
-    internal static Property<Workspace, float> Contrast { get; } =
-        LightPoint.Base<PrimaryGrade, float>(Effect.Setting(static (PrimaryGrade state) => state.Contrast));
-
     private static readonly Limits s_graph = new(new StyleLength { Controls = 2f }, new StyleLength { Controls = 3f });
 
     private static IO<Unit> Saved(Workspace workspace, Looks.Look.Stack draft)
@@ -62,13 +55,7 @@ internal static class GradePanel {
             return workspace.View.Held<TTool>().IsSome ? button.WithState(StyleState.Chosen) : button;
         }
 
-        static Scale KelvinScale(Domain<double> domain)
-            => Measured(domain, Measured(Property.Of(static (WhiteBalance balance) => balance.White.Cct).Domain(WhiteBalance.Default), Scale.Free)) with {
-                Notation = new Notation.Physical(TemperatureUnit.Kelvin),
-                Step = 1d,
-            };
-
-        Bound<float> light = LightPoint.Light.In(form.State);
+        Bound<float> light = BaseAdjustments.Light.In(form.State);
         Option<string> unmeasured = workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
             ? Some("Levels.InspectingDifference") : Conversions.Present(workspace.ShowingModel || workspace.View.ViewportComparison.IsSome, "Levels.InspectingModel");
         View histogram = unmeasured.Map(key => ToneScope.Status(culture, key)).IfNone(() => workspace.Picture.Levels.Map<View>(levels =>
@@ -80,21 +67,10 @@ internal static class GradePanel {
             Key = None,
             Arrangement = new Arrangement.List(),
             Groups = [new Group<Workspace>([
-                Tone(LightPoint.Light with { Name = Wording.Write(culture, "Picture.Light") }, ToneScope.ExposureScale, pictured: true),
-                Tone(LightPoint.Kelvin with { Name = Wording.Write(culture, "Picture.Warmth") }, KelvinScale, pictured: true),
-                Tone(Contrast with { Name = Wording.Write(culture, "Picture.Contrast") }, static domain => Measured(domain, Scale.Percent) with {
-                    Notation = Scale.Percent.Notation, Step = Scale.Percent.Step,
-                }, pictured: true),
-                new Group<Workspace>([
-                    Tone(LightPoint.Base<ToneZones, float>(Effect.Setting(static (ToneZones grade) => grade.Zones.Highlights.Master))
-                        with { Name = Wording.Write(culture, "Picture.Highlights") }),
-                    Tone(LightPoint.Base<ToneZones, float>(Effect.Setting(static (ToneZones grade) => grade.Zones.Shadows.Master))
-                        with { Name = Wording.Write(culture, "Picture.Shadows") }),
-                    Tone(LightPoint.Tint with { Name = Wording.Write(culture, "Picture.Tint") }),
-                    .. Seq<Expression<Func<PrimaryGrade, float>>>(static grade => grade.Pivot, static grade => grade.Vibrance, static grade => grade.Saturation,
-                            static grade => grade.Black, static grade => grade.White)
-                        .Map(Row<Workspace> (setting) => Tone(LightPoint.Base<PrimaryGrade, float>(Effect.Setting(setting)))),
-                ]) { Key = new Key.Named("Tone"), Name = Wording.Write(culture, "Picture.ToneSettings"), Folded = true },
+                .. BaseAdjustments.Main.Map<Row<Workspace>>(setting => EffectRows.Sampled(workspace, setting)),
+                new Group<Workspace>(BaseAdjustments.Further.Map<Row<Workspace>>(static setting => Row.Of(setting))) {
+                    Key = new Key.Named("Tone"), Name = Wording.Write(culture, "Picture.ToneSettings"), Folded = true,
+                },
             ])],
         };
         View tone = Section(Wording.Write(culture, "Picture.Tone"), [
@@ -104,9 +80,9 @@ internal static class GradePanel {
             histogram,
             .. workspace.Picture.Levels.IsSome && unmeasured.IsNone ? ToneScope.ClippingRows(workspace.Picture, culture, compact: true) : [],
             toneFields,
-            .. workspace.BaseLook.Map(active => LookFields(workspace, form, active)).ToSeq(),
-            .. workspace.View.Held<PictureTool.Light>().Map(_ => new Group<Workspace>(LightPoint.Actions(culture).Map(static Row<Workspace> (action) => action)) {
-                Key = new Key.Named(nameof(LightPoint.Actions)),
+            .. workspace.BaseLook.Map<View>(active => new Form<Workspace>(form.State, LookRows.Of(workspace, active, form.State.Format))).ToSeq(),
+            .. workspace.View.Held<PictureTool.Light>().Map(_ => new Group<Workspace>(BaseAdjustments.Actions(culture)) {
+                Key = new Key.Named(nameof(BaseAdjustments.Actions)),
                 Name = Wording.Write(culture, "Light.Actions"),
                 Folded = true,
             }.Button(form.State)).ToSeq(),
@@ -206,18 +182,7 @@ internal static class GradePanel {
 
         View History(string label, Option<Icon> icon, Func<RhinoDoc, IO<Unit>> run)
             => Row.Run<Workspace>(label, state => run(state.Document)).Styled(icon: icon).Button(form.State, LabelPresentation.IconOnly);
-
-        Field<Workspace, T> Tone<T>(Property<Workspace, T> property, Func<Domain<T>, Scale>? scale = null, bool pictured = false) where T : notnull
-            => GradeTrack.WithSamples(scale is null ? property : property with { Domain = state => new Domain<T>.Measured(scale(property.Domain(state))) },
-                pictured && workspace.Picture.Frame.IsSome)
-                .Drawn(bound => GradeTrack.Of(bound, proof: pictured && workspace.Picture.Frame.IsSome));
     }
-
-    private static Form<Workspace> LookFields(Workspace workspace, Form<Workspace> form, Looks.Look.Stack active)
-        => new(form.State, LookRows.Of(workspace, active, form.State.Format));
-
-    private static Scale Measured<T>(Domain<T> domain, Scale fallback) where T : notnull
-        => domain is Domain<T>.Measured measured ? measured.Scale : fallback;
 
     private static View Title(Workspace workspace, Snapshot<Workspace> snapshot) {
         CultureInfo culture = snapshot.Format.Culture;

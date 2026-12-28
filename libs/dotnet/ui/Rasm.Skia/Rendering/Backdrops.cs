@@ -1,6 +1,5 @@
 using System.Numerics;
 using MathNet.Numerics;
-using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;

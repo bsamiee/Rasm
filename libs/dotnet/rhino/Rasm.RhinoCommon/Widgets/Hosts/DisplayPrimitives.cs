@@ -6,6 +6,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
@@ -21,6 +22,11 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 
 [SupportedOSPlatform("macos")]
 internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms programs, DisplayStyles styles) {
+    private static readonly Seq<(GuidePermits Permit, rhino_drag_flags Flag)> s_permits = [
+        (GuidePermits.ObjectSnap, rhino_drag_flags.object_snap), (GuidePermits.Ortho, rhino_drag_flags.ortho), (GuidePermits.TrackingLine, rhino_drag_flags.tracking_line),
+        (GuidePermits.From, rhino_drag_flags.from), (GuidePermits.Tab, rhino_drag_flags.tab),
+    ];
+
     private readonly Pool<rhino_graduation> _graduations = rows.Pool<rhino_graduation>(rhino_display_pool.graduations);
     private readonly Pool<rhino_label_place> _labelPlaces = rows.Pool<rhino_label_place>(rhino_display_pool.label_places);
     private readonly Pool<rhino_rail> _rails = rows.Pool<rhino_rail>(rhino_display_pool.rails);
@@ -114,7 +120,9 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             construction_points = programs.Lowered(drag.ConstructionPoints, DisplayPrograms.At),
             previews = _objects.Add(drag.Previews.AsSpan()),
             pressure = DisplayRows.Indexed(drag.Pressure, programs.First),
-            flags = drag.Guide.DragFlags | (drag.Scrub.IsSome ? rhino_drag_flags.scrub : rhino_drag_flags.none)
+            flags = s_permits.Filter(row => drag.Guide.Permits.HasFlag(row.Permit)).Fold(rhino_drag_flags.none, static (flags, row) => flags | row.Flag)
+                | (drag.Guide.CurveMarks is CurveSnapMarks.None ? rhino_drag_flags.none : rhino_drag_flags.curve_marks)
+                | (drag.Scrub.IsSome ? rhino_drag_flags.scrub : rhino_drag_flags.none)
                 | (drag.GridSnap ? rhino_drag_flags.grid_snap : rhino_drag_flags.none)
                 | (drag.AcrossViewports ? rhino_drag_flags.portable : rhino_drag_flags.none)
                 | drag.Ruling.Map(static ruling => ruling.Enabled ? rhino_drag_flags.ruler_snap : rhino_drag_flags.free_ruler).IfNone(rhino_drag_flags.none),

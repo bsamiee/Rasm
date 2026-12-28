@@ -17,8 +17,6 @@ internal sealed partial class FinishingReason : IFaultReason {
     public static readonly FinishingReason NoAnimation = new("document has no animation");
     public static readonly FinishingReason Unrendered = new("effects read earlier frames of the shot, which are not rendered yet");
     public static readonly FinishingReason Edited = new("untitled document has unsaved edits");
-    public static readonly FinishingReason Unattended = new("linked block update style stops unattended renders");
-    public static readonly FinishingReason Uncopied = new("file outside the document copy");
     public static readonly FinishingReason Busy = new("work under way holds it");
 
     public string Message { get; }

@@ -6,15 +6,6 @@ namespace Rasm.Drafting.Linework;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class LineCap {
-    public static readonly LineCap Butt = new(static multiple => multiple);
-    public static readonly LineCap Round = new(static multiple => multiple > QuantityValue.Zero && multiple <= QuantityValue.One ? QuantityValue.Zero : multiple - 1);
-
-    [UseDelegateFromConstructor]
-    internal partial QuantityValue Drawn(QuantityValue multiple);
-}
-
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 [ValidationError<Fault<DraftingReason>>]
 public sealed partial class LineType {
@@ -48,7 +39,14 @@ public sealed partial class LineType {
     private static IterableNE<QuantityValue> Marks(QuantityValue first, params Seq<QuantityValue> rest)
         => IterableNE.create(first, s_space.Cons(rest.Bind(static mark => Seq(mark, s_space))).Strict());
 
-    public IterableNE<UnitsNet.Length> Pattern(LineWidth width, LineCap cap) => _pattern.Map(multiple => width.Width * cap.Drawn(multiple));
+    public IterableNE<UnitsNet.Length> Pattern(LineWidth width, bool rounded = false) => _pattern.Map(multiple => width.Width * Drawn(multiple, rounded));
+
+    private static QuantityValue Drawn(QuantityValue multiple, bool rounded)
+        => (rounded, multiple > QuantityValue.Zero && multiple <= QuantityValue.One) switch {
+            (false, _) => multiple,
+            (true, true) => QuantityValue.Zero,
+            (true, false) => multiple - 1,
+        };
 
     [Description("Factor on a dash pattern that ends a line of this many periods on a mark of this share of a period. Without a mark the line holds whole periods")]
     public static double Fit(double periods, double mark = 0d, int minimum = 1) {
@@ -57,21 +55,23 @@ public sealed partial class LineType {
         return periods / (periods * periods <= shorter * longer ? shorter : longer);
     }
 
-    public UnitsNet.Length Period(LineWidth width, LineCap cap)
-        => IsContinuous ? UnitsNet.Length.Zero : width.Width * _pattern.Fold(QuantityValue.Zero, (total, multiple) => total + QuantityValue.Abs(cap.Drawn(multiple)));
+    public UnitsNet.Length Period(LineWidth width, bool rounded = false)
+        => IsContinuous ? UnitsNet.Length.Zero : width.Width * _pattern.Fold(QuantityValue.Zero, (total, multiple) => total + QuantityValue.Abs(Drawn(multiple, rounded)));
 }
 
-public sealed record StrokeStyle(LineType Type, LineWidth Width, LineCap Cap) {
+public sealed record StrokeStyle(LineType Type, LineWidth Width) {
     private static readonly Ratio s_full = Ratio.FromPercent(100);
 
+    [Description("Ends each dash in a half circle, with the dashes shortened by a width so that they keep their drawn length. Square ends without it")]
+    public bool Rounded { get; init; }
     public Ratio Screening { get; init => field = UnitMath.Clamp(value, Ratio.Zero, s_full); } = s_full;
     public Ratio Transparency { get; init => field = UnitMath.Clamp(value, Ratio.Zero, s_full); } = Ratio.Zero;
 
-    public static implicit operator StrokeStyle(LineWidth width) => new(LineType.Continuous, width, LineCap.Butt);
+    public static implicit operator StrokeStyle(LineWidth width) => new(LineType.Continuous, width);
 
     public bool IsContinuous => Type.IsContinuous;
-    public IterableNE<UnitsNet.Length> Pattern => Type.Pattern(Width, Cap);
-    public UnitsNet.Length Period => Type.Period(Width, Cap);
+    public IterableNE<UnitsNet.Length> Pattern => Type.Pattern(Width, Rounded);
+    public UnitsNet.Length Period => Type.Period(Width, Rounded);
 
     public IterableNE<UnitsNet.Length> PatternAt(DrawingScale scale) => Pattern.Map(scale.ToModel);
 

@@ -54,7 +54,7 @@ _SAME_CODE: Final = 0.5 / 255.0
 _FOOTAGE: Final = {"contrast": 0.004, "outlier": 0.12, "reach": 0.12, "tolerance": 0.5, "relative": 0.02, "cut": 0.25, "steps": 3}
 _TURNS: Final = {"black": 0.0, "cyan": radians(-30.0), "magenta": radians(30.0), "yellow": radians(-45.0)}
 _EVERY_FRAME: Final = ImageFrames(frame_start=0, frame_duration=Descriptor.of(bpy.types.ImageUser, "frame_duration", bpy.types.IntProperty).prop.hard_max, frame_offset=-1)
-_DISPLAY_DATA: Final = ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA, alpha_mode="PREMUL", source="SEQUENCE")
+_DISPLAY_DATA: Final = ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA, alpha_mode="PREMUL", source="SEQUENCE", awaited=True)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

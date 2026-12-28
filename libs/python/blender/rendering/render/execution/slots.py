@@ -22,7 +22,6 @@ from rasm.addons.operators.results import Finished
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment, RetentionSettings
-from rasm.addons.settings.preferences import Preference
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.ids.scopes import Scenes
 from rasm.datablocks.operators import call_operator
@@ -46,7 +45,7 @@ from rasm.render.view_layers.selection import layer_of
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-RENDER_HISTORY: Final = Preference("render_history", RetentionSettings)
+RENDER_HISTORY: Final = Attachment(key="render_history", form=RetentionSettings, owner=bpy.types.AddonPreferences)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

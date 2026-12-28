@@ -9,7 +9,6 @@ from typing import Annotated
 
 import bpy
 from expression import Error, Ok, option
-from expression.extra.result import catch
 import msgspec
 import msgspec.inspect
 from typing_extensions import TypeForm
@@ -33,10 +32,10 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import context_member
 from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.nodes.settings.contents import NodeContent
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens
 
@@ -110,10 +109,8 @@ class Field(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the record with another value in the field, a whole number for an integer, or why the type refuses it."""
         subject = ".".join((type(record).__name__, *self.names))
         rounded = round(value) if isinstance(value, float) and isinstance(field_form(self.annotation), msgspec.inspect.IntType) else value
-        return (
-            catch(partial(msgspec.convert, rounded, self.annotation), exception=ValueError)()
-            .map_error(partial(Fault.of, Reason.INVALID, subject))
-            .bind(lambda decoded: Lens(self.lens).modify(object, record, lambda _: decoded).to_result_with(partial(Fault.of, Reason.ABSENT, subject)))
+        return converted_value(self.annotation, subject, rounded).bind(
+            lambda decoded: Lens(self.lens).modify(object, record, lambda _: decoded).to_result_with(partial(Fault.of, Reason.ABSENT, subject))
         )
 
 
@@ -146,9 +143,7 @@ class FieldEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return enum_items((identifier, label, "", "NONE", index) for index, (identifier, label) in enumerate(labels.items()))
 
         def command(way: Entering, invoke: Invoke[FieldEdit] | None = None, draw: Draw[FieldEdit] | None = None, primary: str | None = None) -> Operator[FieldEdit]:
-            return Operator(
-                key=way.value, form=FieldEdit, callbacks={"choice": PropertyCallbacks[FieldEdit](items=offered)}, run=self.edit_field, invoke=invoke, draw=draw, primary=primary
-            )
+            return Operator(key=way.value, form=FieldEdit, callbacks={"choice": PropertyCallbacks[FieldEdit](items=offered)}, run=self.edit_field, invoke=invoke, draw=draw, primary=primary)
 
         def entered(member: str) -> Draw[FieldEdit]:
             return lambda layout, _context, properties, _addon: layout.prop(properties, member)

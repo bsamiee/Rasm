@@ -89,7 +89,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
            from material in IO.lift(() => bake.Editable(toSeq(bake.Slots).Filter(static slot => !slot.OverDisplacement).Strict(), TextureProjection.From(maps), scale: 1d)).OnMainThread
            select material;
 
-    internal static IO<float> Decoding(Option<RhinoDoc> document)
+    public static IO<float> Decoding(Option<RhinoDoc> document)
         => document.Match(
             Some: static doc => Lights.PreProcessGamma(doc),
             None: () => use(static () => new LinearWorkflow()).Map(static flow => flow.PreProcessGammaOn ? flow.PreProcessGamma : 1f).Bracket().OnMainThread);

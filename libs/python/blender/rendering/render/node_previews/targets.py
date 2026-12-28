@@ -15,7 +15,6 @@ from rasm.addons.addon import Addon
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.areas import AreaQuery, EditorArea
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.preferences import Preference
 from rasm.addons.theme import Metrics, Spacing
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Equals
@@ -23,7 +22,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import struct_at
 from rasm.nodes.trees.editing import group_tree
-from rasm.nodes.trees.traversal import successors
+from rasm.nodes.trees.links import successors
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.iterables import grouped, reachable
 from rasm.render.previews.studio import PreviewLighting, PreviewMesh
@@ -183,7 +182,7 @@ class NodePreviews(bpy.types.PropertyGroup):
         return PreviewLighting(surface=PreviewMesh[self.surface], ambient=self.world or None, strength=self.strength, key=self.key)
 
 
-NODE_PREVIEWS: Final = Preference("node_previews", NodePreviews)
+NODE_PREVIEWS: Final = Attachment(key="node_previews", form=NodePreviews, owner=bpy.types.AddonPreferences)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

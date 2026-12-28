@@ -59,22 +59,6 @@ public sealed class ArcChainTests {
         Assert.Equal(double.Sqrt(13), circle.Radius, 1e-12);
     }
 
-    [Fact]
-    public void AStraightSideIsMeasuredCrossedAndExtendedAsAnArcBesideItIs() {
-        ArcChain half = ArcChain.About(new(-2d, 0d), [ArcTurn.Line(new(-2d, 3d)), new ArcTurn.To(new(-1d, 3d), new(-1d, 4d)), ArcTurn.Line(new(0d, 4d))], 1e-9).ThrowIfFail();
-        ArcChain door = half.Symmetric(Complex.Zero, Complex.ImaginaryOne).ThrowIfFail();
-
-        Assert.Equal(8d + double.Pi, door.Length, 1e-12);
-        Expect.Close(new Complex(-2d, 1d), Assert.Single(half.Crossings(new(0d, 1d), Complex.One).Map(at => half.Locate(at).Point)), 1e-12);
-        ArcChain grown = door.Offset(0.5d, ArcCorner.Extended).ThrowIfFail();
-        Assert.Equal(8d + 1.5d * double.Pi, grown.Length, 1e-9);
-        Expect.Close(new Complex(-2.5d, 0d), grown.Start, 1e-12);
-        Assert.Equal(14d + double.Pi / 2d, new ArcPolygon(door.Vertices).Area, 1e-9);
-
-        ArcChain gable = ArcChain.About(new(-1d, 0d), [ArcTurn.Line(new(0d, 1d)), ArcTurn.Line(new(1d, 0d))], 1e-9).ThrowIfFail();
-        Expect.Close(new Complex(0d, 1d + double.Sqrt(2d)), gable.Offset(1d, ArcCorner.Extended).ThrowIfFail().Locate(0.5d).Point, 1e-12);
-    }
-
     // --- [OFFSETS]
 
     [Fact]

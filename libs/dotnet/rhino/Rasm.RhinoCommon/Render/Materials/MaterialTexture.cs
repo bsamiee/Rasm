@@ -72,7 +72,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
 
     // --- [SLOTS]
 
-    internal static Option<string> Slot(RenderMaterial material, TextureType role)
+    public static Option<string> Slot(RenderMaterial material, TextureType role)
         => Conversions.Present(material.TypeId == ContentUuids.PhysicallyBasedMaterialType
             ? PhysicallyBased.FromTextureType(role) : material.TextureChildSlotName(RenderMaterial.SlotFromTextureType(role)));
 

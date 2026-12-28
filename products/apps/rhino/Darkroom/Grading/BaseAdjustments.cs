@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using Darkroom.Grading.Masks;
 using Darkroom.Looks;
 using Darkroom.Pictures;
@@ -36,7 +37,7 @@ namespace Darkroom.Grading;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class LightPoint {
+internal static class BaseAdjustments {
     private const double ShortRadius = 30d;
     private const double LongRadius = 117d;
     private const double ArrowLength = 72d;
@@ -57,30 +58,37 @@ internal static class LightPoint {
     };
     private static readonly Effect s_bloom = Basis<GlareScene>();
 
-    // --- [PROPERTIES]
+    // --- [SETTINGS]
 
-    public static Property<Workspace, float> Light { get; } =
-        Base<SceneExposure, float>(Effect.Setting(static (SceneExposure state) => state.Stops)) with { Name = nameof(Light) };
+    internal static Property<Workspace, float> Light { get; } = Base(static (SceneExposure state) => state.Stops, "Picture.Light")
+        .Scaled(static scale => scale with { Notation = CoverageControls.Stops with { Decimals = 2 }, Step = 0.01d });
 
-    public static Property<Workspace, Wacton.Unicolour.Temperature> Warmth { get; } =
-        Base<WhiteBalance, Wacton.Unicolour.Temperature>(Effect.Setting(static (WhiteBalance state) => state.White)) with { Name = nameof(Warmth) };
+    internal static Property<Workspace, Wacton.Unicolour.Temperature> Warmth { get; } = Base(static (WhiteBalance state) => state.White, "Picture.Warmth");
 
-    internal static Property<Workspace, double> Kelvin { get; } = Base<WhiteBalance, double>(
-        Effect.Setting(Property.Of(static (WhiteBalance balance) => balance.White.Cct,
-            static (balance, kelvin) => balance with { White = new Wacton.Unicolour.Temperature(kelvin, balance.White.Duv) }))) with { Name = Warmth.Name };
+    private static readonly Property<Workspace, double> s_kelvin = Base<WhiteBalance, double>(Property.Of(static (WhiteBalance balance) => balance.White.Cct,
+        static (balance, kelvin) => balance with { White = new Wacton.Unicolour.Temperature(kelvin, balance.White.Duv) }), "Picture.Warmth").Scaled(static scale => scale with { Step = 1d });
 
-    internal static Property<Workspace, double> Tint { get; } = Base<WhiteBalance, double>(
-        Effect.Setting(Property.Of(static (WhiteBalance balance) => balance.White.Duv,
-            static (balance, duv) => balance with { White = new Wacton.Unicolour.Temperature(balance.White.Cct, duv) })));
+    internal static Property<Workspace, float> Contrast { get; } = Base(static (PrimaryGrade state) => state.Contrast, "Picture.Contrast")
+        .Scaled(static scale => scale with { Notation = Scale.Percent.Notation, Step = Scale.Percent.Step });
 
-    public static Property<Workspace, float> Haze { get; } = Prepared(
+    internal static Seq<Property<Workspace>> Main { get; } = [Light, s_kelvin, Contrast];
+
+    internal static Seq<Property<Workspace>> Further { get; } = [
+        Base(static (ToneZones grade) => grade.Zones.Highlights.Master, "Picture.Highlights"),
+        Base(static (ToneZones grade) => grade.Zones.Shadows.Master, "Picture.Shadows"),
+        Base<WhiteBalance, double>(Property.Of(static (WhiteBalance balance) => balance.White.Duv,
+            static (balance, duv) => balance with { White = new Wacton.Unicolour.Temperature(balance.White.Cct, duv) }), "Picture.Tint"),
+        .. Seq<Expression<Func<PrimaryGrade, float>>>(static grade => grade.Pivot, static grade => grade.Vibrance, static grade => grade.Saturation,
+            static grade => grade.Black, static grade => grade.White).Map(Property<Workspace> (member) => Base(member)),
+    ];
+
+    internal static Property<Workspace, float> Haze { get; } = Prepared(
         Property.Of(static (Fog.Depth state) => state.Density.Value).Under<Effect>(
             static effect => effect is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None,
             static (effect, depth) => effect is Effect<Fog> fog ? fog with { State = depth } : Fault.Of(FinishingReason.Missing, effect.Id)),
-        static effect => effect is Effect<Fog> { State: Fog.Depth, Plain: true },
-        s_haze) with { Name = nameof(Haze) };
+        IsHaze, s_haze) with { Name = nameof(Haze) };
 
-    public static Property<Workspace, Fraction> Glow { get; } = Prepared(
+    internal static Property<Workspace, Fraction> Glow { get; } = Prepared(
         Property.Of(static (Effect effect) => effect.Mix.Value, static (effect, mix) => effect is Effect<GlareScene> { State.Idle: true } bloom && mix > 0f
             ? bloom with { Mix = mix, State = GlareScene.Bloom }
             : effect with { Mix = mix })
@@ -88,10 +96,17 @@ internal static class LightPoint {
         static effect => effect.Plain && effect.Kind == s_bloom.Kind,
         s_bloom with { Mix = 0f }, editsMix: true) with { Name = nameof(Glow) };
 
-    public static bool IsJudgingKey(Key key) => key.Within(Light.Key) || key.Within(Warmth.Key) || key.Within(Kelvin.Key) || key.Within(Tint.Key);
+    internal static bool IsMain(Key key) => key.Within(Light.Key) || key.Within(Warmth.Key) || key.Within(Contrast.Key);
 
-    internal static Property<Workspace, TValue> Base<T, TValue>(Property<Effect, TValue> setting) where T : class, IEffect<T> where TValue : notnull
-        => Prepared(setting, static effect => effect is Effect<T> { Plain: true }, Basis<T>());
+    private static Property<Workspace, TValue> Base<T, TValue>(Expression<Func<T, TValue>> member, Option<string> name = default) where T : class, IEffect<T> where TValue : notnull
+        => Base(Property.Of(member), name);
+
+    private static Property<Workspace, TValue> Base<T, TValue>(Property<T, TValue> setting, Option<string> name) where T : class, IEffect<T> where TValue : notnull {
+        Property<Workspace, TValue> member = Prepared(Effect.Setting(setting), static effect => effect is Effect<T> { Plain: true }, Basis<T>());
+        return member with { Name = name.Map(static key => Wording.Write(LocalText.Culture, key)).IfNone(member.Name) };
+    }
+
+    private static bool IsHaze(Effect effect) => effect is Effect<Fog> { State: Fog.Depth, Plain: true };
 
     private static Effect Basis<T>() where T : class, IEffect<T> => EffectCatalog.Standard.Kinds.First(static kind => kind is EffectKind<T>).First;
 
@@ -105,7 +120,7 @@ internal static class LightPoint {
 
     // --- [COMMANDS]
 
-    internal static Seq<Command<Workspace>> Actions(CultureInfo culture) => [
+    internal static Seq<Row<Workspace>> Actions(CultureInfo culture) => [
         Sampled(Wording.Write(culture, "Light.SetMiddleGray"), Light,
             static workspace => Read(workspace).Bind(read => ExposureAt(workspace, -read.Stops)).Map(static stops => (float)stops)),
         Sampled(Wording.Write(culture, "Light.BalanceSample"), Warmth, static workspace => Neutral(workspace, Read(workspace)).Map(static balance => balance.White)),
@@ -126,7 +141,7 @@ internal static class LightPoint {
 
     // --- [DRAWING]
 
-    public static Widget Of(WidgetState<Workspace> workspace, GradedFrame frame, UnitPoint at) {
+    internal static Widget Drawn(WidgetState<Workspace> workspace, GradedFrame frame, UnitPoint at) {
         Rectangle3d sheet = frame.Camera.Sheet;
         Plane plane = sheet.Plane with { Origin = sheet.PointAt(at) };
         Workspace state = workspace.Value;
@@ -139,15 +154,14 @@ internal static class LightPoint {
             Style = GripStyle(s_white, 4.2d) with { PickboxRadius = 11d },
         });
         Scalar pixels = new Scalar.PointAt(center.Grip);
-        Handle light = Arrow(workspace, Light with { Domain = current => new Domain<float>.Measured(ToneScope.ExposureScale(Light.Domain(current))) },
-            plane, plane.YAxis, pixels, ArrowLength, 46d, ExposureMarks(state, sample), s_ground, s_white);
+        Handle light = Arrow(workspace, Light, plane, plane.YAxis, pixels, ArrowLength, 46d, ExposureMarks(state, sample), s_ground, s_white);
         Readout exposure = sample.Filter(read => workspace.Holds(Light) && read.SceneRgb.IsSome)
             .Map(read => (Readout)Wording.Write(format.Culture, "Light.NowReads", ("stops", Stops(format, read.Stops + ExposureGain(state)))))
             .IfNone(new Readout());
         Option<WhiteBalance> neutral = Neutral(state, sample);
         string balance = Wording.Write(format.Culture, "Light.BalanceSample");
         Option<StateEdit> white = neutral.Map(target => workspace.Press(balance, current => Warmth.Written(current, target.White)));
-        Handle warmth = Arrow(workspace, Kelvin, plane, plane.XAxis, pixels, ArrowLength, 46d / 900d, BalanceMarks(neutral),
+        Handle warmth = Arrow(workspace, s_kelvin, plane, plane.XAxis, pixels, ArrowLength, 46d / 900d, BalanceMarks(neutral),
             new Unicolour(ColourSpace.Rgb, 0.56d, 0.8d, 1d),
             new Unicolour(ColourSpace.Rgb, 1d, 0.8d, 0.38d))
             .Gripped(grip => grip with {
@@ -158,7 +172,7 @@ internal static class LightPoint {
             HazeDirection(frame.Camera, plane.Origin, sample.Bind(static read => read.Distance)), pixels, ArrowLength - 10d, 190d,
             (from read in sample
              from distance in read.Distance
-             from fog in (DepthFog(state.Stack) || Some(s_haze)).Bind(static effect => effect is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None)
+             from fog in (state.Stack.Effects.Find(IsHaze) || Some(s_haze)).Bind(static effect => effect is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None)
              from half in fog.HalfGone(distance).ToOption()
              select Mark(half.Density.Value, "Light.HalfGone")).ToSeq(), s_clear, s_mist)) : None;
         Bound<Fraction> mix = workspace.Of(Glow);
@@ -201,7 +215,7 @@ internal static class LightPoint {
     private static Handle Arrow<T>(
         WidgetState<Workspace> workspace, Property<Workspace, T> property, Plane plane, Vector3d along, Scalar pixels,
         double length, double pace, Seq<Detent> marks, ColorBinding low, ColorBinding high) where T : notnull {
-        Scale scale = property.Domain(workspace.Value) is Domain<T>.Measured measured ? measured.Scale : Scale.Free;
+        Scale scale = property.Measure(workspace.Value).IfNone(Scale.Free);
         Interval normal = scale.Usual.Map(static usual => new Interval(usual.Low, usual.High)).IfNone(() => new Interval(scale.Low.At, scale.High.At));
         Scale linear = scale with {
             Curve = new ScaleCurve.Linear(),
@@ -255,9 +269,10 @@ internal static class LightPoint {
 
     private static double ExposureGain(Workspace workspace)
         => workspace.Stack.Base<SceneExposure>().Map(static effect => effect is Effect<SceneExposure> { Runs: true } exposure
-            ? exposure.Mix.Value is 1f ? exposure.State.Stops
-                : SpecialFunctions.Log1p(exposure.Mix.Value * SpecialFunctions.Expm1(exposure.State.Stops * Constants.Ln2)) / Constants.Ln2
-            : 0d).IfNone(0d);
+            ? Mixed(exposure.State.Stops, exposure.Mix.Value) : 0d).IfNone(0d);
+
+    private static double Mixed(double stops, double share)
+        => share is 1d ? stops : SpecialFunctions.Log1p(share * SpecialFunctions.Expm1(stops * Constants.Ln2)) / Constants.Ln2;
 
     private static Widget Reading(WidgetState<Workspace> widget, QuantityFormat format, Plane plane,
         FrameSample sample, Bound<Fraction> mix, Scalar opacity, Option<StateEdit> balance) {
@@ -288,8 +303,8 @@ internal static class LightPoint {
 
     private static Option<double> ExposureAt(Workspace workspace, double delta) {
         double mix = workspace.Stack.Base<SceneExposure>().Map(static effect => (double)effect.Mix.Value).Filter(static share => share > 0d).IfNone(1d);
-        return Some(mix is 1d ? delta : SpecialFunctions.Log1p(SpecialFunctions.Expm1(delta * Constants.Ln2) / mix) / Constants.Ln2).Filter(stops => double.IsFinite(stops)
-            && (Light.Domain(workspace) is not Domain<float>.Measured measured || (stops >= measured.Scale.Low.At && stops <= measured.Scale.High.At)));
+        return Some(Mixed(delta, 1d / mix)).Filter(stops => double.IsFinite(stops)
+            && Light.Measure(workspace).ForAll(scale => stops >= scale.Low.At && stops <= scale.High.At));
     }
 
     private static Seq<Detent> ExposureMarks(Workspace workspace, Option<FrameSample> sample)
