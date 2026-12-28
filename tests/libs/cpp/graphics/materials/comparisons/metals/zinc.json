@@ -4,21 +4,54 @@
         "reference": "Corrugated Iron_Poly Haven",
         "width": 1.016,
         "formed": [
-            { "stage": "material_units", "base": "corrugated_sheets", "angle": 0 },
+            {
+                "stage": "material_units",
+                "base": "corrugated_sheets",
+                "angle": 0
+            },
             {
                 "stage": "material_profile",
                 "base": "corrugated",
                 "section": {
                     "corners": [
-                        { "height": -0.003, "radius": 0.022 },
-                        { "place": 0.0338667, "height": 0.017, "radius": 0.022 }
+                        {
+                            "height": -0.003,
+                            "radius": 0.022
+                        },
+                        {
+                            "place": 0.0338667,
+                            "height": 0.0183,
+                            "radius": 0.022
+                        }
                     ]
                 }
             },
-            { "stage": "material_alloy", "base": "zinc" },
-            { "stage": "material_metal_finish", "base": "hot_dipped" },
-            { "stage": "material_grain_structure", "base": "regular_spangle", "habit": { "size": 0.0052 }, "dull_share": 0.74, "dull_tint": [0.43, 0.51, 0.48] },
-            { "stage": "material_corrosion", "base": "weathered_zinc", "age": 1.5 }
+            {
+                "stage": "material_alloy",
+                "base": "zinc"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "hot_dipped"
+            },
+            {
+                "stage": "material_grain_structure",
+                "base": "regular_spangle",
+                "habit": {
+                    "size": 0.0037
+                },
+                "dull_share": 0.8,
+                "dull_tint": [
+                    0.51,
+                    0.572,
+                    0.548
+                ]
+            },
+            {
+                "stage": "material_corrosion",
+                "base": "weathered_zinc",
+                "age": 1.5
+            }
         ]
     },
     {

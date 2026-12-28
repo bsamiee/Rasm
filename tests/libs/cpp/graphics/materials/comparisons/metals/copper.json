@@ -71,11 +71,23 @@
                     0.0006
                 ],
                 "bond": {
-                    "base": "third",
-                    "scatter": [
-                        0.29,
-                        0
-                    ]
+                    "base": "uneven",
+                    "divisions": {
+                        "stretchers": {
+                            "scatter": [
+                                0.29,
+                                0,
+                                0
+                            ]
+                        },
+                        "lapped": {
+                            "scatter": [
+                                0.29,
+                                0,
+                                0
+                            ]
+                        }
+                    }
                 },
                 "angle": 1.570796,
                 "joint": [

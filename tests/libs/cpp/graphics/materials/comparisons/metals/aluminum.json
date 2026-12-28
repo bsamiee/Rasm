@@ -122,11 +122,57 @@
         "width": 0.3,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_alloy", "base": "aluminum" },
-            { "stage": "material_metal_finish", "base": "caustic", "roughness": 0.51, "mottle": 0.35 },
-            { "stage": "material_tarnish", "matter": { "fresh": { "color": [0.16, 0.16, 0.15], "roughness": 0.5 }, "scattering": 300000, "ior": 1.65 }, "thickness": 1.18, "size": 0.049, "spread": 0.47 },
-            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.036, "width": 0.000046 } },
-            { "stage": "material_scratches", "base": "keys", "strokes": { "density": 0.009, "width": 0.000085 } }
+            {
+                "stage": "material_alloy",
+                "base": "aluminum"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "caustic",
+                "roughness": 0.51,
+                "mottle": 0.35
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "fresh": {
+                        "color": [
+                            0.225,
+                            0.226,
+                            0.232
+                        ],
+                        "roughness": 0.5
+                    },
+                    "scattering": 300000,
+                    "ior": 1.65
+                },
+                "thickness": 0.796,
+                "size": 0.034,
+                "spread": 0.83
+            },
+            {
+                "stage": "material_scratches",
+                "base": "wiping",
+                "strokes": {
+                    "density": 0.014,
+                    "width": 0.000046
+                }
+            },
+            {
+                "stage": "material_scratches",
+                "base": "keys",
+                "strokes": {
+                    "density": 0.006,
+                    "width": 0.000124,
+                    "depth": -0.000046
+                },
+                "splinters": [
+                    0.086,
+                    0.085,
+                    0.08
+                ],
+                "filling": 0.6
+            }
         ]
     }
 ]

@@ -50,18 +50,18 @@
                 "shapes": {
                     "rows": {
                         "spacing": [
-                            0.0108,
-                            0.0096
+                            0.0164,
+                            0.0143
                         ],
                         "stagger": 0.5,
-                        "stray": 0.0025,
+                        "stray": 0.0026,
                         "seed": 39
                     },
                     "extent": [
-                        0.0114,
-                        0.0114
+                        0.018,
+                        0.018
                     ],
-                    "raggedness": 0.0007
+                    "raggedness": 0.000068
                 },
                 "section": {
                     "corners": [
@@ -80,16 +80,16 @@
                         }
                     ]
                 },
-                "gauge": 0.01,
-                "slump": 0.67,
-                "failing": 0.39
+                "gauge": 0.022,
+                "slump": 0.21,
+                "failing": 0.14
             },
             {
                 "stage": "material_tarnish",
                 "base": "aged_brass",
-                "thickness": 0.574,
-                "spread": 0.182,
-                "rubbed": 0.00021,
+                "thickness": 0.495,
+                "spread": 0.066,
+                "rubbed": 0.00045,
                 "size": 0.012,
                 "matter": {
                     "base": "brass_oxide",
@@ -110,7 +110,7 @@
                         "roughness": 0.25
                     }
                 },
-                "polish": 0.31
+                "polish": 0.145
             }
         ]
     },

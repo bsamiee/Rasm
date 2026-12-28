@@ -1551,24 +1551,99 @@
         "reference": "Metal Grate Rusty_Poly Haven",
         "width": 0.5,
         "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_stamping", "base": "tread_grate", "shapes": { "rows": { "spacing": [0.03571, 0.04167] }, "extent": [0.033, 0.0098] }, "gauge": 0.0035, "section": { "corners": [{ "place": -0.64, "height": 1, "radius": 0.44 }, { "radius": 0.38 }] } },
-            { "stage": "material_corrosion", "base": "layered_rust", "age": 6, "system": { "attack": { "sites": { "spacing": 0.01 } }, "shedding": { "age": 0 }, "crust": { "variation": 0.5 } } },
+            {
+                "stage": "material_alloy",
+                "base": "carbon_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "roll_ground",
+                "name": "roll"
+            },
+            {
+                "stage": "material_stamping",
+                "base": "tread_grate",
+                "shapes": {
+                    "rows": {
+                        "spacing": [
+                            0.03571,
+                            0.04167
+                        ]
+                    },
+                    "extent": [
+                        0.036,
+                        0.0114
+                    ],
+                    "raggedness": 0.00028
+                },
+                "gauge": 0.0035,
+                "section": {
+                    "corners": [
+                        {
+                            "place": -0.41,
+                            "height": 1,
+                            "radius": 0.44
+                        },
+                        {
+                            "radius": 0.38
+                        }
+                    ]
+                }
+            },
+            {
+                "stage": "material_corrosion",
+                "base": "layered_rust",
+                "age": 6,
+                "system": {
+                    "attack": {
+                        "sites": {
+                            "spacing": 0.01
+                        }
+                    },
+                    "shedding": {
+                        "age": 0
+                    },
+                    "crust": {
+                        "variation": 0.7
+                    }
+                }
+            },
             {
                 "stage": "material_tarnish",
-                "matter": { "base": "magnetite", "fresh": { "color": [0.333, 0.129, 0.041], "roughness": 0.69 } },
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.405,
+                            0.151,
+                            0.041
+                        ],
+                        "roughness": 0.69
+                    }
+                },
                 "thickness": {
-                    "field": { "stage": "material_reading", "property": "height" },
+                    "field": {
+                        "stage": "material_reading",
+                        "property": "height"
+                    },
                     "knots": [
-                        [-0.0005, 0.6],
-                        [0.00037, 0.55],
-                        [0.0026, 0.051]
+                        [
+                            -0.0005,
+                            0.6
+                        ],
+                        [
+                            0.00037,
+                            0.76
+                        ],
+                        [
+                            0.0026,
+                            0.051
+                        ]
                     ],
                     "blend": "smooth"
                 },
                 "size": 0.0045,
-                "spread": 0.46
+                "spread": 0.29
             }
         ]
     },
@@ -1658,9 +1733,56 @@
         "reference": "Rust 004_ambientCG#procedural",
         "width": 0.4,
         "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "layered_rust", "age": 19, "system": { "crust": { "variation": 0.8, "patch": 0.04, "crystal": 0.002 }, "outer": { "goethite": { "matter": { "aged": { "color": [0.115, 0.028, 0.011] }, "dried": { "color": [0.084, 0.021, 0.007] } } } }, "shedding": { "age": 4 } } }
+            {
+                "stage": "material_alloy",
+                "base": "carbon_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "roll_ground",
+                "name": "roll"
+            },
+            {
+                "stage": "material_corrosion",
+                "base": "layered_rust",
+                "age": 19,
+                "system": {
+                    "crust": {
+                        "variation": 0.8,
+                        "patch": 0.062,
+                        "crystal": 0.0034,
+                        "relief": 0.16
+                    },
+                    "outer": {
+                        "goethite": {
+                            "matter": {
+                                "aged": {
+                                    "color": [
+                                        0.092,
+                                        0.021,
+                                        0.008
+                                    ]
+                                },
+                                "dried": {
+                                    "color": [
+                                        0.084,
+                                        0.021,
+                                        0.007
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "shedding": {
+                        "age": 4
+                    },
+                    "attack": {
+                        "sites": {
+                            "spacing": 0.021
+                        }
+                    }
+                }
+            }
         ]
     },
     {
@@ -1668,21 +1790,60 @@
         "reference": "Rust Coarse 01_Poly Haven",
         "width": 2.1999998092651367,
         "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
+            {
+                "stage": "material_alloy",
+                "base": "carbon_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "roll_ground",
+                "name": "roll"
+            },
             {
                 "stage": "material_corrosion",
                 "base": "layered_rust",
                 "age": {
-                    "field": { "stage": "field_noise", "wavelength": [0.72, 0.51, 0], "seed": 46, "octaves": { "detail": 4, "roughness": 0.65, "lacunarity": 2 } },
+                    "field": {
+                        "stage": "field_noise",
+                        "wavelength": [
+                            0.88,
+                            0.95,
+                            0
+                        ],
+                        "seed": 46,
+                        "octaves": {
+                            "detail": 4,
+                            "roughness": 0.65,
+                            "lacunarity": 2
+                        }
+                    },
                     "knots": [
-                        [-1.6, 2],
-                        [0, 9],
-                        [1.6, 29]
+                        [
+                            -1.6,
+                            4
+                        ],
+                        [
+                            0,
+                            10
+                        ],
+                        [
+                            1.6,
+                            19
+                        ]
                     ],
                     "blend": "linear"
                 },
-                "system": { "crust": { "variation": 1.65, "patch": 0.4, "relief": 0.16, "crystal": 0.0035 }, "shedding": { "age": 0 } }
+                "system": {
+                    "crust": {
+                        "variation": 0.89,
+                        "patch": 0.61,
+                        "relief": 0.26,
+                        "crystal": 0.0057
+                    },
+                    "shedding": {
+                        "age": 0
+                    }
+                }
             }
         ]
     }
