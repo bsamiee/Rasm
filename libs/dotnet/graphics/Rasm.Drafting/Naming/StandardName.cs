@@ -6,6 +6,56 @@ namespace Rasm.Drafting.Naming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[SmartEnum<int>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+public sealed partial class SheetType {
+    public static readonly SheetType General = new(0, "General");
+    public static readonly SheetType Plans = new(1, "Plans");
+    public static readonly SheetType Elevations = new(2, "Elevations");
+    public static readonly SheetType Sections = new(3, "Sections");
+    public static readonly SheetType LargeScaleViews = new(4, "Large-Scale Views");
+    public static readonly SheetType Details = new(5, "Details");
+    public static readonly SheetType SchedulesAndDiagrams = new(6, "Schedules and Diagrams");
+    public static readonly SheetType UserDefined = new(7, "User Defined");
+    public static readonly SheetType FurtherUserDefined = new(8, "User Defined");
+    public static readonly SheetType Representations = new(9, "3D Representations");
+
+    public string Name { get; }
+
+    public static Clause Source { get; } = Publication.Ncs.At("UDS 1.3, Sheet Type Designators");
+}
+
+[SmartEnum<string>(
+    SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None,
+    EqualityComparisonOperators = OperatorsGeneration.None, ComparisonOperators = OperatorsGeneration.None, SkipIComparable = true)]
+[ValidationError<Fault<DraftingReason>>]
+public sealed partial class Discipline {
+    public static readonly Discipline General = new("G", "General");
+    public static readonly Discipline HazardousMaterials = new("H", "Hazardous Materials");
+    public static readonly Discipline Survey = new("V", "Survey/Mapping");
+    public static readonly Discipline Geotechnical = new("B", "Geotechnical");
+    public static readonly Discipline Civil = new("C", "Civil");
+    public static readonly Discipline Landscape = new("L", "Landscape");
+    public static readonly Discipline Structural = new("S", "Structural");
+    public static readonly Discipline Architectural = new("A", "Architectural");
+    public static readonly Discipline Interiors = new("I", "Interiors");
+    public static readonly Discipline Equipment = new("Q", "Equipment");
+    public static readonly Discipline FireProtection = new("F", "Fire Protection");
+    public static readonly Discipline Plumbing = new("P", "Plumbing");
+    public static readonly Discipline Process = new("D", "Process");
+    public static readonly Discipline Mechanical = new("M", "Mechanical");
+    public static readonly Discipline Electrical = new("E", "Electrical");
+    public static readonly Discipline DistributedEnergy = new("W", "Distributed Energy");
+    public static readonly Discipline Telecommunications = new("T", "Telecommunications");
+    public static readonly Discipline Resource = new("R", "Resource");
+    public static readonly Discipline OtherDisciplines = new("X", "Other Disciplines");
+    public static readonly Discipline Contractor = new("Z", "Contractor/Shop Drawings");
+    public static readonly Discipline Operations = new("O", "Operations");
+
+    public string Name { get; }
+
+    public static Clause Source { get; } = Publication.Ncs.At("UDS 1.3, Level 1 Discipline Designators");
+}
+
 public sealed record StandardName : IComparable<StandardName> {
     private readonly Seq<(System.Range Slot, Option<int> Rank)> _parts;
     private readonly int _hashCode;

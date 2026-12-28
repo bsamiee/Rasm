@@ -1,10 +1,32 @@
-using Rasm.Drafting.Linework;
 using System.ComponentModel;
+using Rasm.Drafting.Linework;
+using Rasm.Drafting.Materials;
 using UnitsNet;
 
 namespace Rasm.Drafting.Sheets;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record SizeTable<T>(T Value, params Seq<(UnitsNet.Length ShortSideAbove, T Value)> Larger) {
+    public T At(SheetSize size) => Larger.Filter(row => size.Sides.Short > row.ShortSideAbove).Last.Map(static row => row.Value).IfNone(Value);
+
+    public static implicit operator SizeTable<T>(T value) => new(value);
+}
+
+public sealed record SheetBounds(UnitsNet.Length Left, UnitsNet.Length Bottom, UnitsNet.Length Right, UnitsNet.Length Top) {
+    public UnitsNet.Length Width => Right - Left;
+    public UnitsNet.Length Height => Top - Bottom;
+    public (UnitsNet.Length X, UnitsNet.Length Y) Center => (Left / 2 + Right / 2, Bottom / 2 + Top / 2);
+    public Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Outline => [(Left, Bottom), (Right, Bottom), (Right, Top), (Left, Top), (Left, Bottom)];
+
+    public SheetBounds Inset(UnitsNet.Length margin) => new(Left + margin, Bottom + margin, Right - margin, Top - margin);
+    public SheetBounds Moved(UnitsNet.Length x, UnitsNet.Length y) => new(Left + x, Bottom + y, Right + x, Top + y);
+
+    public bool Contains(UnitsNet.Length x, UnitsNet.Length y) => x >= Left && x <= Right && y >= Bottom && y <= Top;
+
+    internal static bool Measured(UnitsNet.Length length) => QuantityValue.IsFinite(length.Value) && !QuantityValue.IsNegative(length.Value);
+    internal static bool Positive(UnitsNet.Length length) => QuantityValue.IsFinite(length.Value) && length > UnitsNet.Length.Zero;
+}
 
 public enum ZoneDivision {
     Centered,
@@ -120,4 +142,22 @@ public sealed record SheetFrame {
                 + trimming.Map(static mark => Seq(mark.Long, mark.Short)).ToSeq().Flatten())
             .Map(static (length, index) => Fault.Unless(SheetBounds.Measured(length), DraftingReason.Range, length, index)).Traverse(static held => held).As()
             .Map(_ => new SheetFrame(binding, border, frameLine, gridLine, zones, centring, trimming));
+}
+
+public enum LabelAnchor {
+    Center,
+    Left,
+}
+
+public sealed record SheetMarks(
+    Seq<(LineWidth Width, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> Strokes = default,
+    Seq<(string Text, (UnitsNet.Length X, UnitsNet.Length Y) At, UnitsNet.Length Height, LabelAnchor Anchor)> Labels = default,
+    Seq<(HatchFill Fill, SheetBounds LanguageExt.Area)> Fills = default) {
+    public SheetMarks Moved(UnitsNet.Length x, UnitsNet.Length y)
+        => new(
+            Strokes.Map(stroke => (stroke.Width, stroke.Points.Map(point => (point.X + x, point.Y + y)).Strict())).Strict(),
+            Labels.Map(label => (label.Text, (label.At.X + x, label.At.Y + y), label.Height, label.Anchor)).Strict(),
+            Fills.Map(fill => (fill.Fill, fill.Area.Moved(x, y))).Strict());
+
+    public static SheetMarks operator +(SheetMarks left, SheetMarks right) => new(left.Strokes + right.Strokes, left.Labels + right.Labels, left.Fills + right.Fills);
 }
