@@ -451,7 +451,9 @@ def _kinds(source: Source, face: Face, side: Side, feet: Mapping[str, str], /) -
     placed = tuple((run, tuple(feet[name] for name in run), drawn(run)) for run in runs if run and all(name in feet for name in run))
     shapes, tanwin = {source.key(code): shape for code, shape in script.marks.items()}, {Tashkil.FATHATAN, Tashkil.DAMMATAN}
     read = tuple((run, {shapes.get(name) for name in run}, area) for run, tiers, area in placed if not any(tiers) and [shapes.get(name) for name in run] != [Tashkil.SHADDA])
-    paired = {after: shapely.simplify(shapely.union_all([area for run, held, area in read if len(run) == 1 and not (after and held & tanwin)]), 1.0) for after in (False, True)}
+    paired: dict[bool, shapely.Geometry] = {
+        after: shapely.simplify(shapely.union_all([area for run, held, area in read if len(run) == 1 and not (after and held & tanwin)]), 1.0) for after in (False, True)
+    }
     vowels = grouped((len(run), area) for run, held, area in read if not held & tanwin)
     kinds = grouped((_kind(tiers), area) for _, tiers, area in placed)
     return {kind: shapely.simplify(shapely.union_all(areas), 1.0) for kind, areas in kinds.items()}, paired, tuple(shapely.union_all(areas) for _, areas in sorted(vowels.items()))

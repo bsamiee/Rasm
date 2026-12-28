@@ -8,7 +8,7 @@ import re
 from types import MappingProxyType
 from typing import Final, Self
 
-from expression import Error, Ok
+from expression import Error, Ok, option
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -602,7 +602,7 @@ def _fitted(pixels: Plane, shape: tuple[int, int], /) -> Outcome[Plane]:
     if rows >= shape[0] and columns >= shape[1]:
         return reduced(held, (0.0, 0.0, columns, rows), (shape[1], shape[0]))
     larger = OpenImageIO.ImageBufAlgo.resize(OpenImageIO.ImageBuf(held), "triangle", roi=OpenImageIO.ROI(0, shape[1], 0, shape[0]))
-    return Ok(larger.get_pixels(OpenImageIO.FLOAT).reshape(*shape, -1))
+    return option.of_optional(larger.get_pixels(OpenImageIO.FLOAT)).to_result_with(lambda: Fault.of(Reason.FAILED, "texture", larger.geterror())).map(lambda plane: plane.reshape(*shape, -1))
 
 
 def _planes(lanes: Mapping[Lane, Plane], listing: Listing, /) -> dict[str, Plane]:

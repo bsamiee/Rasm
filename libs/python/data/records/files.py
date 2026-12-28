@@ -414,6 +414,10 @@ def copy_files(pairs: Iterable[tuple[Path, Path]], /) -> Outcome[tuple[Path, ...
         match atomic_write(target, lambda stage: Ok(shutil.copy2(source, stage))):
             case Error((Fault(cause=OSError() as cause), *_)):
                 raise cause
+            case Error((fault, *_)):
+                raise OSError(str(fault))
+            case Ok():
+                return
 
     return accumulated(starmap(lambda source, target: _changed(partial(copy, source), target), sorted(frozenset(pairs))))
 
