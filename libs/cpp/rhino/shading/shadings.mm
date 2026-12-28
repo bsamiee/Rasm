@@ -514,7 +514,7 @@ auto Shading::hide(const CRhinoDisplayPipeline& pipeline) const -> std::expected
         },
         present(m_pDisplayAttrs, values::Rhino_error::missing),
         present(m_pChannelAttrs, values::Rhino_error::missing).and_then([](const CChannelAttributes& held) static { return present(held.m_pObject, values::Rhino_error::missing); }),
-        present(awaited ? &*awaited : live, values::Rhino_error::missing));
+        present(viewport::output_pass(pipeline) ? (awaited ? &*awaited : nullptr) : live, values::Rhino_error::missing));
 }
 
 auto Shading::shade(CRhinoDisplayPipeline& pipeline, bool translucent) -> std::expected<void, values::Rhino_error> {
@@ -523,7 +523,7 @@ auto Shading::shade(CRhinoDisplayPipeline& pipeline, bool translucent) -> std::e
         return viewport::draw_in_pass(pipeline, [&](const viewport::Pass& pass) {
             const auto frame = pass.frame.get().flags;
             const auto wanted = (frame & rhino_frame_flags_printing) != 0U ? rhino_shading_flags_prints : rhino_shading_flags_captures;
-            const bool live = (frame & (rhino_frame_flags_printing | rhino_frame_flags_view_capture | rhino_frame_flags_requires_complete_draw)) == 0U;
+            const bool live = !viewport::output_pass(pipeline);
             const auto draw = [&](Viewport& into, rhino_shading_event_kind kind) {
                 return (translucent ? std::expected<void, values::Rhino_error>{} : update(pipeline, pass, into, kind)).and_then([&] { return composite(pipeline, pass, into, translucent); });
             };
@@ -535,7 +535,9 @@ auto Shading::shade(CRhinoDisplayPipeline& pipeline, bool translucent) -> std::e
                 auto* const begun = translucent ? (awaited ? &*awaited : nullptr) : &awaited.emplace();
                 return present(begun, values::Rhino_error::missing).and_then([&](Viewport& into) { return draw(into, rhino_shading_event_kind_show_before_return); });
             };
-            return require(live || magic_enum::enum_flags_test(flags, wanted), values::Rhino_error::declined).and_then([&] { return live ? in_view() : in_output(); });
+            const bool draws = live || magic_enum::enum_flags_test(flags, wanted);
+            awaited = draws ? std::move(awaited) : std::nullopt;
+            return require(draws, values::Rhino_error::declined).and_then([&] { return live ? in_view() : in_output(); });
         });
     });
 }
