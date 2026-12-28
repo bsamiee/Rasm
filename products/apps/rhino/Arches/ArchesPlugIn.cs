@@ -8,17 +8,14 @@ using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Attachments;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rhino;
-using Rhino.Display;
 
 namespace Arches;
 
@@ -95,11 +92,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                    + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal())
                    .PerTurn().Within(_ => read)
                from readied in read
-               from enabled in new ViewConduit {
-                   Binding = new ConduitBinding(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true)),
-                   InCaptures = false,
-                   Looks = Some(looks),
-               }.Enable(new Redraw.AllViews(Deferred: true))
+               from enabled in new ViewConduit(doc) { Presence = ConduitPresence.LiveOnly, Looks = looks }.Enable()
                select unit;
     }
 

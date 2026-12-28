@@ -37,6 +37,18 @@
 #include "rhino/pixels.hpp"
 #include "rhino/threads.hpp"
 
+namespace rhino::viewport {
+
+namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr double pixels_per_inch = 96.0;
+
+}
+
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct rhino_prior_frame {
@@ -166,6 +178,47 @@ auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass {
 
 namespace {
 
+auto density_of(const CRhinoDisplayPipeline& pipeline) -> double { return pipeline.DpiScale() > 0.0F ? static_cast<double>(pipeline.DpiScale()) : 1.0; }
+
+auto dots_per_inch(const CRhinoDisplayPipeline& pipeline) -> double {
+    return borrowed(CRhinoPrintInfo::GetActiveDrawPrintInfo()).transform(&CRhinoPrintInfo::ScaledDPI).value_or(pixels_per_inch * density_of(pipeline));
+}
+
+auto dots_per_page_unit(const CRhinoDisplayPipeline& pipeline) -> std::optional<double> {
+    const ON_Viewport& camera = pipeline.VP();
+    const auto across = [&camera](const CRhinoDetailViewObject& detail) -> std::optional<double> {
+        const double width = detail.BoundingBox().Diagonal().x;
+        return width > 0.0 ? std::optional{camera.ScreenPortWidth() / width} : std::nullopt;
+    };
+    const auto on_page = [&camera](const CRhinoViewport& viewport) -> std::optional<double> {
+        double dots = 0.0;
+        return viewport.View().m_view_type == ON::page_view_type && camera.GetWorldToScreenScale(ON_3dPoint::Origin, &dots) && dots > 0.0 ? std::optional{dots} : std::nullopt;
+    };
+    const auto detail = borrowed(pipeline.InDetailViewDraw());
+    return detail ? detail.and_then(across) : active_viewport_of(pipeline).and_then(on_page);
+}
+
+auto dots_per_millimeter(const CRhinoDisplayPipeline& pipeline) -> double {
+    const auto unit = borrowed(pipeline.GeometrySource()).transform([](const CRhinoDoc& document) static {
+        return ON::UnitScale(document.Properties().PageUnitsAndTolerances().m_unit_system, ON::LengthUnitSystem::Millimeters);
+    });
+    const auto on_page = unit.and_then([&](double millimeters) { return dots_per_page_unit(pipeline).transform([millimeters](double dots) { return dots / millimeters; }); });
+    return on_page.value_or(dots_per_inch(pipeline) * ON::UnitScale(ON::LengthUnitSystem::Millimeters, ON::LengthUnitSystem::Inches));
+}
+
+auto dots_per_width(const CRhinoDisplayPipeline& pipeline, std::optional<double> thickness) -> double {
+    const auto printed = [&](const CRhinoPrintInfo& print) {
+        return dots_per_inch(pipeline) * ON::UnitScale(ON::LengthUnitSystem::Millimeters, ON::LengthUnitSystem::Inches) * print.m_print_width_scale;
+    };
+    return borrowed(CRhinoPrintInfo::GetActiveDrawPrintInfo()).transform(printed).or_else([&thickness] { return thickness; }).value_or(dots_per_millimeter(pipeline));
+}
+
+}
+
+auto pixel_scale_of(const CRhinoDisplayPipeline& pipeline) -> double { return dots_per_inch(pipeline) / (pixels_per_inch * density_of(pipeline)); }
+
+namespace {
+
 auto frame_of(const CRhinoDisplayPipeline& pipeline, double tolerance) -> rhino_frame {
     const auto thickness = active_viewport_of(pipeline).and_then([](const CRhinoViewport& viewport) static {
         double scale = 0.0;
@@ -176,6 +229,9 @@ auto frame_of(const CRhinoDisplayPipeline& pipeline, double tolerance) -> rhino_
     const bool overlay = channel && !channel->m_bFramebufferCleared;
     return {
         .thickness_scale = thickness.value_or(0.0),
+        .pixel_scale = pixel_scale_of(pipeline),
+        .paper_scale = dots_per_millimeter(pipeline) / density_of(pipeline),
+        .width_scale = dots_per_width(pipeline, thickness) / density_of(pipeline),
         .print_info = nullptr,
         .device = nullptr,
         .command_queue = nullptr,
@@ -392,7 +448,7 @@ auto Side::of(const rhino_view_side& side) -> std::expected<Side, values::Rhino_
     return values::require(decoded.through.IsValid() && decoded.toward.IsValid() && decoded.toward.Unitize(), values::Rhino_error::invalid).transform([&] { return decoded; });
 }
 
-auto Side::splits(const CRhinoDisplayPipeline& pipeline) const -> bool { return drawn_viewport_of(pipeline) == viewport; }
+auto Side::splits(const CRhinoDisplayPipeline& pipeline) const -> bool { return viewport == ON_nil_uuid || drawn_viewport_of(pipeline) == viewport; }
 
 auto Side::kept(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON_PlaneEquation> {
     struct Extent {

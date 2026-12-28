@@ -96,13 +96,13 @@ internal static class Comparison {
         Scale.Angle.Within(-double.Pi / 2d, double.Pi / 2d) with { Landmarks = [new Landmark(0d, "Upright"), new Landmark(double.Pi / 2d, "Level")] });
 
     private static Field<StudioState, double> Lined(string name, Func<ViewLine, double> read, Func<ViewLine, double, ViewLine> write, Scale scale)
-        => Row.Of<StudioState, double>(name, state => state.Bench.Split.Map(split => read(split.Line)),
-            (state, value) => state with { Bench = state.Bench with { Split = state.Bench.Split.Map(split => (split.Viewport, write(split.Line, value))) } },
+        => Row.Of<StudioState, double>(name, state => state.Bench.Split.Map(read),
+            (state, value) => state with { Bench = state.Bench with { Split = state.Bench.Split.Map(line => write(line, value)) } },
             _ => new Domain<double>.Measured(scale)) with { Shown = static state => state.Bench.Split.IsSome && state.Rival.IsSome };
 
     private static IO<Unit> Halved(StudioState state)
         => IO.lift(() => Optional(state.Document.Views.ActiveView).Map(static view => view.ActiveViewport.Id).ToFin(Fault.Of(RhinoReason.Missing, nameof(RhinoView)))).OnMainThread
-            .Bind(viewport => state.Bring(bench => bench with { Split = Some((viewport, ViewLine.Middle)), Beside = None }));
+            .Bind(viewport => state.Bring(bench => bench with { Split = Some(ViewLine.Middle with { Viewport = viewport }), Beside = None }));
 
     // --- [ROWS]
 

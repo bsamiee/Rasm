@@ -32,6 +32,9 @@ typedef enum __attribute__((flag_enum)) rhino_frame_flags : uint32_t {
 
 typedef struct rhino_frame {
     double thickness_scale;
+    double pixel_scale;
+    double paper_scale;
+    double width_scale;
     const void* _Nullable print_info;
     void* _Nullable device;
     void* _Nullable command_queue;

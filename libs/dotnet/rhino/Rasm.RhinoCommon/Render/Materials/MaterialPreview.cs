@@ -1,9 +1,7 @@
 using Rasm.RhinoCommon.Display.Drawing;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -37,7 +35,7 @@ public sealed class MaterialPreview {
     private readonly Atom<Option<Request>> _requested = Atom(Option<Request>.None);
     private readonly Ref<Option<Owned<ForkIO<Unit>>>> _work = Ref(Option<Owned<ForkIO<Unit>>>.None);
     private readonly Ref<Option<Owned<Laying>>> _laid = Ref(Option<Owned<Laying>>.None);
-    private readonly Atom<Option<ViewSide>> _side = Atom(Option<ViewSide>.None);
+    private readonly Atom<Option<(Atom<ViewLine> Line, bool Opposite)>> _side = Atom(Option<(Atom<ViewLine> Line, bool Opposite)>.None);
     private readonly Ref<Option<Owned<Dressing>>> _dressed = Ref(Option<Owned<Dressing>>.None);
     private readonly Ref<Option<Owned<Unit>>> _shown = Ref(Option<Owned<Unit>>.None);
 
@@ -63,7 +61,7 @@ public sealed class MaterialPreview {
            from released in Scopes.Released(preview.Follow(None))
            select preview;
 
-    public IO<Unit> Show(MaterialAppearance appearance, MaterialTarget target, Option<MaterialPlacement> placement = default, Option<ViewSide> side = default)
+    public IO<Unit> Show(MaterialAppearance appearance, MaterialTarget target, Option<MaterialPlacement> placement = default, Option<(Atom<ViewLine> Line, bool Opposite)> side = default)
         => _side.SwapMaybeIO(prior => Conversions.Present(prior != side, side)).Map(unit).OnMainThread >> Requested(Some(new Request(appearance, target, placement)));
 
     public IO<Unit> Clear => Requested(None);
@@ -90,7 +88,7 @@ public sealed class MaterialPreview {
     private IO<Unit> Blank => (_painter.Traverse(static painter => painter.Clear).As() >> Scopes.Clear(_shown) >> Scopes.Clear(_dressed) >> Scopes.Clear(_laid)).Scoped(Some(_scope));
 
     private IO<Unit> Drawn(Dressing dressing)
-        => Scopes.Replace(_shown, dressing.Conduit.Traverse(conduit => (conduit with { Side = _side.Value }).Enable(new Redraw.AllViews(Deferred: true))).As().Map(unit))
+        => Scopes.Replace(_shown, dressing.Conduit.Traverse(conduit => (conduit with { Side = _side.Value }).Enable()).As().Map(unit))
             .Scoped(Some(_scope)).OnMainThread;
 
     private IO<Unit> Formed(Request request)
@@ -136,11 +134,10 @@ public sealed class MaterialPreview {
            let whole = split.Filter(static held => held.Restyled).Map(static held => held.Row.Placed.Object.Id).Strict()
            from figures in Shaded(split.Filter(static held => !held.Restyled && held.Row.Placed.Shows()).Map(static held => held.Row).Strict(), shading, laid)
            let raised = new Figure.Held(new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }, figures)
-           select new ViewConduit {
-               Binding = new ConduitBinding(_document, new ViewportSet.Every(ViewTypeFilter.All, Details: true)),
-               InCaptures = false,
-               PostDrawObjects = Conversions.Present(!figures.IsEmpty, new StageDrawing(Seq<Figure>(raised))).ToSeq(),
-               Looks = Conversions.Present(!whole.IsEmpty, Atom(Seq(new ObjectLook(new ObjectScope { Objects = whole }) { Material = surface }))),
+           select new ViewConduit(_document) {
+               Presence = ConduitPresence.LiveOnly,
+               Figures = Atom(figures.IsEmpty ? [] : Seq<Figure>(raised)),
+               Looks = Atom(whole.IsEmpty ? [] : Seq(new ObjectLook(new ObjectScope { Objects = whole }) { Material = surface })),
            };
 
     private static IO<Seq<Figure>> Shaded(Seq<ReachedSurface> rows, DisplayMaterial shading, HashMap<Guid, TexturePlacement> laid)
@@ -148,7 +145,7 @@ public sealed class MaterialPreview {
             .MapM(row => Drawable(row, laid.Find(row.Placed.Object.Id)).Map(shapes => ((row.Placed.Object.RuntimeSerialNumber, row.Faces), shapes)))
             .Map(static drawn => toHashMap(drawn))
             .Map(shapes => toSeq(rows.GroupBy(static row => row.Placed.Placement)).Map(placed => {
-                Figure figure = new Figure.Shaded(toSeq(placed).Bind(row => shapes[(row.Placed.Object.RuntimeSerialNumber, row.Faces)]).Strict(), shading);
+                Figure figure = new Figure.Geometry(shading, toSeq(placed).Bind(row => shapes[(row.Placed.Object.RuntimeSerialNumber, row.Faces)]).Strict());
                 return placed.Key.IsIdentity ? figure : new Figure.Held(new DrawState { ModelTransform = placed.Key }, [figure]);
             }).Strict());
 

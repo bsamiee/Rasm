@@ -2,9 +2,7 @@ using Rasm.Materials;
 using Rasm.RhinoCommon.Display.Analysis;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -18,10 +16,7 @@ public static class MeasuredColors {
     extension(Seq<MeasuredObject> walls) {
         public IO<ColorScale> Show(RhinoDoc document, material_property property, ColorScale colors, int lane = 0, float radius = 0f)
             => from drawn in walls.Colored(property, colors, lane, radius)
-               from shown in new ViewConduit {
-                   Binding = new ConduitBinding(document, new ViewportSet.Every(ViewTypeFilter.All, Details: true)),
-                   PostDrawObjects = [new StageDrawing(Seq(drawn.Figure))],
-               }.Enable(new Redraw.AllViews(Deferred: true))
+               from shown in new ViewConduit(document) { Figures = Atom(Seq(drawn.Figure)) }.Enable()
                select drawn.Colors;
 
         public IO<(ColorScale Colors, Figure Figure)> Colored(material_property property, ColorScale colors, int lane = 0, float radius = 0f)

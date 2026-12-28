@@ -127,10 +127,9 @@ internal sealed class CameraPresentation(
 
     private IO<Unit> Enabled
         => Scopes.Released((_pages.Exchange(static _ => []).Map(unit) >> Observations(static (_, _) => true)).OnMainThread)
-            >> new ViewConduit {
-                PostDrawObjects = [new(args => Draw(args, DrawFrameStages.PostDrawObjects))],
-                DrawForeground = [new(args => Draw(args, DrawFrameStages.DrawForeGround))],
-                DrawOverlay = [new(args => Draw(args, DrawFrameStages.DrawOverlay))],
+            >> new ViewConduit(document) {
+                Figures = Atom(Seq(FigureStage.AfterObjects, FigureStage.Overlay).Map(Figure (stage) =>
+                    new Figure.Custom(static () => BoundingBox.Empty, pipeline => Draw(pipeline, stage)) { Stage = stage }).Strict()),
             }.Enable(new Redraw.Overlays())
             >> HostEvent.Of(pictures).Within(_ => pictures.ValueIO.Bind(Trimmed).OnMainThread)
             >> HostEvent.Of<ViewEventArgs>(static h => RhinoView.Destroy += h, static h => RhinoView.Destroy -= h)
@@ -177,13 +176,11 @@ internal sealed class CameraPresentation(
 
     // --- [DRAWING]
 
-    private void Draw(DrawEventArgs args, DrawFrameStages stage) {
-        if (args.Viewport is not { } viewport) return;
-        RhinoView? view = viewport.ParentView;
-        DisplayPipeline pipeline = args.Display;
+    private Unit Draw(DisplayPipeline pipeline, FigureStage layer) {
         bool complete = pipeline.IsCapturing;
-        if (stage == (complete ? DrawFrameStages.DrawOverlay : DrawFrameStages.DrawForeGround) || (!complete && view is null)
-            || (args.RhinoDoc ?? view?.Document)?.RuntimeSerialNumber != document.RuntimeSerialNumber) return;
+        if (pipeline.Viewport is not { } viewport || (!complete && viewport.ParentView is null)) return unit;
+        RhinoView? view = viewport.ParentView;
+        DrawFrameStages stage = layer is FigureStage.AfterObjects ? DrawFrameStages.PostDrawObjects : complete ? DrawFrameStages.DrawForeGround : DrawFrameStages.DrawOverlay;
         Seq<CameraPicture> adopted = pictures.Value;
         LengthUnit unit = Viewports.Units(document, viewport);
         bool metal = pipeline.Technology is DisplayTechnology.Metal;
@@ -193,13 +190,13 @@ internal sealed class CameraPresentation(
                 ? unitIO : Outdated(view.RuntimeSerialNumber, viewport.Id, stage) >> Sampled(viewport, view, stage, None)
                     >> Apertures(adopted, pipeline, stage, [])
                     >> (metal && active.IsEmpty ? Status(Some((view.RuntimeSerialNumber, viewport.Id, stage, pipeline))) : unitIO));
-        _ = Session.Run(active switch {
+        return ignore(Session.Run(active switch {
             [] => absent,
             _ => IO.lift(environment => new DrawState { DepthMode = Conversions.Present(stage == DrawFrameStages.PostDrawObjects, DepthMode.Neutral) }.Around(
-                    _ => MetalFrame.Draw(args, tolerances.Absolute,
+                    _ => MetalFrame.Draw(pipeline, tolerances.Absolute,
                         frame => Paint(pipeline, viewport, frame, view, unit, active, stage).Bracket().RunSafe(environment)))(pipeline))
                 | @catch(static error => error.Only(RhinoReason.Unsupported) || error.Only(RhinoReason.Missing), _ => absent),
-        });
+        }));
     }
 
     private Seq<CameraPicture> Visible(Seq<CameraPicture> adopted, DisplayPipeline pipeline, RhinoViewport viewport, RhinoView? view, LengthUnit unit, DrawFrameStages stage, bool complete) {

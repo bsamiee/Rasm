@@ -67,7 +67,7 @@ internal sealed record Workbench {
     public Option<Subject> Tried { get; init; }
     public Option<Subject> Hovered { get; init; }
     public Option<MaterialTarget> Beside { get; init; }
-    public Option<(Guid Viewport, ViewLine Line)> Split { get; init; }
+    public Option<ViewLine> Split { get; init; }
     public bool Original { get; init; }
     public Option<Reach> Reach { get; init; }
     public bool ReplacesFaces { get; init; }
@@ -255,7 +255,7 @@ internal sealed record StudioState {
                            from asked in when(visible && (!state.Bench.Guided || !state.Selected.IsEmpty),
                                Building.Ask(doc, state.Bench.Guided ? state.Selected.Map(static row => row.Target).Strict() : [])).As()
                            from colored in Building.Show(doc, state.Bench.Colored.Filter(_ => visible && state.Bench.Guided))
-                           from moved in state.Bench.Split.Traverse(split => session.Line.SwapMaybeIO(line => Conversions.Present(line != split.Line, split.Line))).As()
+                           from moved in state.Bench.Split.Traverse(split => session.Line.SwapMaybeIO(line => Conversions.Present(line != split, split))).As()
                            from drawn in Seq((Preview: shownFirst, Worn: state.OnReach, Side: state.Side(rival: false)), (Preview: shownBeside, Worn: state.OnOther, Side: state.Side(rival: true)))
                                .Map(half => half.Worn.Filter(_ => visible && !state.Bench.Original).Match(
                                    Some: next => half.Preview.Show(next.Appearance, next.Target, next.Placement, half.Side),
@@ -285,8 +285,8 @@ internal sealed record StudioState {
            from appearance in other.Appearance
            select Bench.SettingOut.Map(held => held.On(appearance, wall)).IfNone((appearance, wall, Option<MaterialPlacement>.None));
 
-    private Option<ViewSide> Side(bool rival)
-        => Bench.Split.Filter(_ => Rival.IsSome).Map(split => new ViewSide(split.Viewport, Current.Line) { Opposite = rival == Bench.ShowsRival });
+    private Option<(Atom<ViewLine> Line, bool Opposite)> Side(bool rival)
+        => Bench.Split.Filter(_ => Rival.IsSome).Map(_ => (Current.Line, rival == Bench.ShowsRival));
 
     internal bool Differs => Shown.Appearance.IsSome && (Bench.SettingOut.IsSome, InPlace.IsSome, Shown.Entry.IsSome) switch {
         (true, _, _) or (_, _, false) => true,

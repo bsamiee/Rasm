@@ -9,6 +9,8 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 public sealed record ViewLine(Point2d Through, Angle Turn) {
     public static ViewLine Middle { get; } = new(new Point2d(0.5, 0.5), Angle.Zero);
 
+    public Option<Guid> Viewport { get; init; }
+
     private Vector2d Along => new(double.Sin(Turn.Radians.ToDouble()), double.Cos(Turn.Radians.ToDouble()));
 
     public Option<Line> Across(Size frame) {
@@ -18,15 +20,9 @@ public sealed record ViewLine(Point2d Through, Angle Turn) {
             : None;
     }
 
-    internal rhino_view_side Beside(Guid viewport, double sign) => new() {
-        viewport = viewport,
+    internal rhino_view_side Beside(bool opposite) => new() {
+        viewport = Viewport.IfNone(Guid.Empty),
         through = new Vector2d(Through.X, Through.Y),
-        toward = new Vector2d(sign * Along.Y, -sign * Along.X),
+        toward = (opposite ? -1d : 1d) * new Vector2d(Along.Y, -Along.X),
     };
-}
-
-public sealed record ViewSide(Guid Viewport, Atom<ViewLine> Line) {
-    public bool Opposite { get; init; }
-
-    internal rhino_view_side Row => Line.Value.Beside(Viewport, Opposite ? -1d : 1d);
 }

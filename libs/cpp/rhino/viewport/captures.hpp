@@ -69,8 +69,8 @@ struct Side {
 };
 
 struct Offscreen_shot {
-    const ON_Viewport& camera;
-    const CDisplayPipelineAttributes& attributes;
+    std::reference_wrapper<const ON_Viewport> camera;
+    std::reference_wrapper<const CDisplayPipelineAttributes> attributes;
     std::optional<const ObjectArray&> subjects{};
     std::span<const ON_PlaneEquation> sections{};
     std::optional<const ON_3dmView&> focus{};
@@ -107,6 +107,8 @@ inline auto screen_port_of(const ON_Viewport& viewport) -> std::optional<rhino_f
 inline auto drawn_viewport_of(const CRhinoDisplayPipeline& pipeline) -> ON_UUID { return active_viewport_of(pipeline).transform(&CRhinoViewport::ViewportId).value_or(pipeline.VP().ViewportId()); }
 
 auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass;
+
+auto pixel_scale_of(const CRhinoDisplayPipeline& pipeline) -> double;
 
 auto clip_to(CRhinoDisplayPipeline& pipeline, const ON_PlaneEquation& kept, std::invocable auto drawn) -> void {
     const auto prior = Clipping::of(pipeline);

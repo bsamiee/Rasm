@@ -213,20 +213,8 @@ internal sealed class Paintings {
     }
 
     private static void Outlined(SKCanvas canvas, DisplayImage.Path image, float dpi) {
-        using SKPathBuilder builder = new();
-        image.Figures.Iter(figure => {
-            builder.MoveTo(figure.Start.X, figure.Start.Y);
-            figure.Segments.Iter(segment => {
-                Action trace = segment switch {
-                    PathSegment.Line { To: var to } => () => builder.LineTo(to.X, to.Y),
-                    PathSegment.Quadratic { Control: var at, To: var to } => () => builder.QuadTo(at.X, at.Y, to.X, to.Y),
-                    PathSegment.Cubic { First: var first, Second: var second, To: var to } => () => builder.CubicTo(first.X, first.Y, second.X, second.Y, to.X, to.Y),
-                };
-                trace();
-            });
-            if (figure.Closed) builder.Close();
-        });
-        using SKPath path = builder.Detach();
+        using SKPath? path = SKPath.ParseSvgPathData(image.Outline.To());
+        if (path is null) return;
         canvas.Scale(dpi);
         image.Fill.Iter(fill => Filled(canvas, path, fill));
         image.Stroke.Iter(stroke => Stroked(canvas, path, stroke));

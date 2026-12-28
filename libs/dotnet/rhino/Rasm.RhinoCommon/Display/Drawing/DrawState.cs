@@ -20,7 +20,7 @@ public sealed record DrawState {
     public Option<ViewportInfo> Projection { get; init; }
     public Option<Seq<Light>> Lights { get; init; }
     public Option<bool> ClipTesting { get; init; }
-    public Option<ViewSide> Side { get; init; }
+    public Option<(Atom<ViewLine> Line, bool Opposite)> Side { get; init; }
     public DepthClearing DepthClearing { get; init; }
     public bool BackBuffer { get; init; }
     public bool ColorLocked { get; init; }
@@ -92,7 +92,7 @@ public sealed record DrawState {
         using SimpleArrayGeometryPointer? lights = Lights.Map(static held => new SimpleArrayGeometryPointer(held)).ValueUnsafe();
         nint replacement = lights?.ConstPointer() ?? nint.Zero;
         return Native.Available
-            ? Try.lift(pipeline.Flush).Run().Bind(_ => Native.Sent(ClipTesting, clipping => Native.Sent(Side.Map(static held => held.Row), side => Native.Value<nint>(this, prior => {
+            ? Try.lift(pipeline.Flush).Run().Bind(_ => Native.Sent(ClipTesting, clipping => Native.Sent(Side.Map(static held => held.Line.Value.Beside(held.Opposite)), side => Native.Value<nint>(this, prior => {
                 rhino_frame_projection change = new() {
                     projection = (void*)Projection.Map(Interop.NativeNonConstPointer).IfNone(nint.Zero),
                     lights = (void*)replacement,

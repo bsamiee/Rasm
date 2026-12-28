@@ -252,17 +252,17 @@ internal sealed class ViewportArea : IDisposable {
     // --- [CAPTURES]
 
     internal IO<Unit> Captured(IO<Presentation> presented)
-        => new ViewConduit {
-            DrawForeground = [new(args => ignore(Session.Run(Captured(presented, args))))],
-            Binding = new ConduitBinding(_doc, new ViewportSet.Every(ViewTypeFilter.All, Details: false)),
+        => new ViewConduit(_doc) {
+            Figures = Atom(Seq<Figure>(new Figure.Custom(static () => BoundingBox.Empty, display => ignore(Session.Run(Captured(presented, display)))) { Stage = FigureStage.Foreground })),
+            Views = [new ViewportSet.Every(ViewTypeFilter.All, Details: false)],
         }.Enable(new Redraw.Silent());
 
-    private IO<Unit> Captured(IO<Presentation> presented, DrawEventArgs args)
-        => (args.Display.IsInViewCapture || args.Display.IsPrinting)
-            ? Optional(args.Viewport?.ParentView).Filter(_viewports).Bind(Region)
+    private IO<Unit> Captured(IO<Presentation> presented, DisplayPipeline display)
+        => display.IsInViewCapture || display.IsPrinting
+            ? Optional(display.Viewport?.ParentView).Filter(_viewports).Bind(Region)
                 .Filter(static region => region.Frame.Width > 0f)
                 .Traverse(region => presented.Bind(shown =>
-                    Drawn(args.Display, region, shown.Panes.Filter(static pane => pane.Captured && pane.Visible && !pane.Frame.IsEmpty).Strict()))).As().Map(static _ => unit)
+                    Drawn(display, region, shown.Panes.Filter(static pane => pane.Captured && pane.Visible && !pane.Frame.IsEmpty).Strict()))).As().Map(static _ => unit)
             : unitIO;
 
     private IO<Unit> Drawn(DisplayPipeline display, StageRegion region, Seq<PresentedPane> panes) {
