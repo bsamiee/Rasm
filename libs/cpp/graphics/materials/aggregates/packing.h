@@ -477,7 +477,6 @@ struct Surface_column {
 struct Particle_grade {
     Particle_sizes sizes;
     float2 inverse_cubes;
-    float opening;
     float pitch;
     float occupancy;
     float rise;
@@ -491,7 +490,7 @@ struct Particle_grade {
     auto half_length(const float size) const -> float { return 0.5F * size * longest; }
 
     auto resolved(const Dual<2> depth, const Dual<2> margin) const -> Dual<2> {
-        const Dual<2> radius = (half_length(opening) + strayed + margin) / pitch;
+        const Dual<2> radius = (half_length(sizes.coarse) + strayed + margin) / pitch;
         const Dual<2> travel = radius + (depth + film) / pitch;
         const Dual<2> reach = radius + M_SQRT1_2_F;
         const Dual<2> rows = squared(2.0F * radius + 2.0F + M_SQRT1_2_F * travel);
@@ -503,41 +502,10 @@ struct Particle_grade {
 };
 
 struct Particle_grades {
-    struct Filled {
-        Particle_sizes sizes;
-        float pitch;
-        float occupancy;
-        float rise;
-        float strayed MEANING("Over the pitch");
-    };
-
-    metal::array<Filled, material_packing_grades> steps;
+    metal::array<Particle_grade, material_packing_grades> steps;
     uint count;
-    float coat;
-    float girth;
-    float longest;
-    uint seed;
 
     auto rounds() const -> Steps<material_packing_grades> { return Steps<material_packing_grades>(count); }
-
-    auto operator()(const uint index) const -> Particle_grade {
-        const Filled held = steps[index];
-        const float2 ends(held.sizes.fine, held.sizes.coarse);
-        return {
-            held.sizes,
-            safe_div(float2(1.0F), ends * ends * ends),
-            held.sizes.coarse,
-            held.pitch,
-            held.occupancy,
-            held.rise,
-            girth,
-            longest,
-            coat * held.sizes.coarse,
-            held.strayed * held.pitch,
-            index,
-            branch(seed, index)
-        };
-    }
 };
 
 struct Particle_window {
@@ -559,7 +527,7 @@ struct Particle_window {
         const float depth = behind - metal::dot(center, column.normal);
         const auto gathered = [&] {
             const Surface_location middle = at.shifted(center).widened(0.0F);
-            return grade.occupancy * stock.clustering.accepted(middle, grade.opening, stock.seed) * rich(middle).value
+            return grade.occupancy * stock.clustering.accepted(middle, grade.sizes.coarse, stock.seed) * rich(middle).value
                    * (1.0F + (grade.rise - 1.0F) * stock.rolled.fading(depth, grade.sizes.halvings));
         };
         return depth > -raised && (stock.layer <= 0.0F || depth < stock.layer) ? gathered() : 0.0F;
@@ -861,13 +829,9 @@ inline auto material_packing::coat() const -> float { return metal::min(safe_div
     const float even = safe_div(1.0F, stock.clustering.ceiling() * richest);
     const Symmetric_variation round{form.roundness, form.roundness_spread};
     const float outer = particle_radius_scale(particle_exponent(round.within(particle_thinnest, 1.0F))) * particle_extent(particle_exponent(round.within(particle_thinnest, 0.0F)));
-    const Particle_grades none{
-        .count = stock.grading.steps(),
-        .coat = coat,
-        .girth = metal::powr(slenderness, 1.0F / 3.0F),
-        .longest = outer / Symmetric_variation{form.elongation, form.elongation_spread}.within(particle_slenderest, 0.0F),
-        .seed = stock.seed
-    };
+    const float girth = metal::powr(slenderness, 1.0F / 3.0F);
+    const float longest = outer / Symmetric_variation{form.elongation, form.elongation_spread}.within(particle_slenderest, 0.0F);
+    const Particle_grades none{.count = stock.grading.steps()};
     const auto loaded = [&](const uint index, const Loaded& held) __attribute__((always_inline)) {
         const Particle_sizes sizes = stock.grading.step(index);
         const float2 share = poured * sizes.share;
@@ -886,14 +850,21 @@ inline auto material_packing::coat() const -> float { return metal::min(safe_div
         const float2 ends(sizes.fine, sizes.coarse);
         const float2 inverse = safe_div(float2(1.0F), ends * ends * ends);
         const float solid = body * safe_div(3.0F * metal::log(metal::max(safe_div(ends.y, ends.x, 1.0F), 1.0F)), inverse.x - inverse.y, ends.y * ends.y * ends.y);
+        const float pitch = metal::powr(solid * occupancy * even / metal::max(loads.x, FLT_EPSILON), 1.0F / 3.0F);
         const auto entered = [&] {
             Particle_grades next = held.grades;
             next.steps[index] = {
                 with<&Particle_sizes::share>(sizes, stock.volume * sizes.share),
-                metal::powr(solid * occupancy * even / metal::max(loads.x, FLT_EPSILON), 1.0F / 3.0F),
+                inverse,
+                pitch,
                 occupancy,
                 rise,
-                yields ? 0.3F : 0.0F
+                girth,
+                longest,
+                coat * sizes.coarse,
+                yields ? 0.3F * pitch : 0.0F,
+                index,
+                branch(stock.seed, index)
             };
             return next;
         };
@@ -944,7 +915,7 @@ inline auto Particle_window::through(const material_packing& stock, const State 
         uint count;
     };
 
-    const float farthest = grade.half_length(grade.opening);
+    const float farthest = grade.half_length(grade.sizes.coarse);
     const float reach = farthest + grade.strayed + margin;
     const float highest = behind + raised;
     const float lift = metal::clamp(highest, 0.0F, behind < reach + farthest + grade.film ? reach + grade.film + raised : proud * farthest);
@@ -1059,7 +1030,7 @@ template <typename Rich, typename... Around>
     const Dual<2> removed = exposure.cut - level;
     const Particle_grades grades = particle_grades(*this, richest);
     const Dual<2> content = min(clustering.crowd(cut, seed).enriched(rich(cut)).content, safe_div(particle_crowding, volume, 1.0F));
-    const auto fillet = [&](const Particle_grade& grains) { return metal::min(exposure.fillet, 0.5F * grains.opening); };
+    const auto fillet = [&](const Particle_grade& grains) { return metal::min(exposure.fillet, 0.5F * grains.sizes.coarse); };
     const auto margin = [&](const Particle_grade& grains) { return metal::max(grains.film, fillet(grains)); };
     const auto clarity = [&](const Particle_grade& grains) { return frequency_clamp(pixel / grains.sizes.fine); };
     const auto counted = [&](const Particle_grade& grains) { return grains.resolved(washed, margin(grains) + pixel); };
@@ -1122,7 +1093,7 @@ template <typename Rich, typename... Around>
     };
 
     const Revealed revealed = each_grade(Revealed{}, [&](const uint index, const Revealed& held) __attribute__((always_inline)) {
-        const Particle_grade grains = grades(index);
+        const Particle_grade grains = grades.steps[index];
         const Crossed own = crossed(grains.sizes);
         const Dual<2> shown = own.area + own.chords * (remaining * visible_depth);
         const Dual<2> clear_share = clarity(grains);
@@ -1182,7 +1153,7 @@ template <typename Rich, typename... Around>
         }
     };
 
-    const auto seating = [&](const Particle_site site) { return particle_seating * site.breadth * grades.girth + grades(site.grade).film; };
+    const auto seating = [&](const Particle_site site) { return particle_seating * site.breadth * grades.steps[site.grade].girth + grades.steps[site.grade].film; };
     const auto summit = [&](const Particle_site site, const Particle_shape& form) { return metal::min(0.0F, metal::dot(site.center, normal) + form.height); };
 
     struct Placement {
@@ -1246,7 +1217,7 @@ template <typename Rich, typename... Around>
             Hit runner_up;
         };
 
-        const Particle_grade grains = grades(index);
+        const Particle_grade grains = grades.steps[index];
         const float visibility = revealed.drawn[index];
         const float beside = margin(grains) + pixel.value;
         const float climb = fillet(grains);
@@ -1350,7 +1321,7 @@ template <typename Rich, typename... Around>
         const Particle_site site = seen.first.site;
         const Particle_shape form = particle_shape(*this, site, normal);
         const Particle body = form.formed(site, shape);
-        const Particle_grade grains = grades(site.grade);
+        const Particle_grade grains = grades.steps[site.grade];
         const float climb = fillet(grains);
         const float radius = site.breadth * grains.girth;
         const float seat = seen.first.seat;
