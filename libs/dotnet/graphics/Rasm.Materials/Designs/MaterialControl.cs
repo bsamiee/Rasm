@@ -142,6 +142,8 @@ public sealed class MaterialPart<TPart> where TPart : unmanaged {
 
     public string Step { get; }
 
+    internal Fin<string> Path => _path;
+
     [Description("As wall.joints.beds, or why the stage has no such part. The stage itself where that is the record")]
     public Fin<string> Place => _path.Map(path => MaterialMembers.Joined(Step, path));
 

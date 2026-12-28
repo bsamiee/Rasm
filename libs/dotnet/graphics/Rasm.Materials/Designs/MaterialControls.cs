@@ -55,9 +55,22 @@ public static class MaterialControls {
         };
 
     [Description("The one control at a path of a stage")]
-    internal static Option<Field<MaterialDesign>> Field(MaterialStep step, string path) => step.Placed(path).Bind(place => Fields(step, place, place.Title, s_even).Head);
+    internal static Option<Field<MaterialDesign>> Field(MaterialStep step, string path)
+        => step.Placed(path).Bind(place => MaterialDrawings.Of(step, place).Map<Field<MaterialDesign>>(static drawn => drawn) || Fields(step, place, place.Title, s_even).Head);
 
     internal static Key KeyOf(string step, string path) => new Key.Path([new Key.Named(step), new Key.Named(path)]);
+
+    [Description("What a control calls an entry: its name, or [2] for the third where it has none")]
+    internal static string Called(Option<string> name, int index) => name.IfNone(() => string.Create(CultureInfo.InvariantCulture, $"[{index}]"));
+
+    [Description("Number the native library knows an unnamed entry by, counted from 1, and 0 for none")]
+    internal static Option<int> Numbered(string name) => name switch {
+        "" => Some(0),
+        ['[', .. var index, ']'] => parseInt(index).Map(static at => at + 1),
+        _ => None,
+    };
+
+    internal static Seq<Option<string>> Names(MaterialStep step, string list) => toSeq(Enumerable.Range(0, step.Count(list))).Map(number => step.Entry($"{list}[{number}]").Bind(static entry => entry.Name)).Strict();
 
     internal static string PathOf(Key key) => key is Key.Path { Segments: [_, Key.Named { Name: var path }] } ? path : "";
 
@@ -164,7 +177,7 @@ public static class MaterialControls {
 
     private static Seq<(Option<parameter_subject> Subject, Row<MaterialDesign> Row)> Member(MaterialStep step, MaterialPlace place, bool flat, Spread spread) {
         string title = flat ? place.Title : place.Parameter.Title;
-        return (step.Inside(place.Parameter), place.Parameter) switch {
+        return MaterialDrawings.Of(step, place).Map(field => Seq((place.Subject, (Row<MaterialDesign>)field))).IfNone(() => (step.Inside(place.Parameter), place.Parameter) switch {
             ( { IsSome: true } inner, MaterialParameter.Rows or { Count.IsSome: true }) => inner.ToSeq().Map(row => (place.Subject, (Row<MaterialDesign>)List(step, place, row, title, spread))),
             ( { IsSome: true } inner, _) when flat => inner.ToSeq().Bind(part => Record(step, part, place.Path, flat, spread)),
             ( { IsSome: true } inner, _) => inner.ToSeq().Map(part => (place.Subject, (Row<MaterialDesign>)new Group<MaterialDesign>(
@@ -172,7 +185,7 @@ public static class MaterialControls {
                 Name = title, Key = KeyOf(step.Key, place.Path), Help = place.Parameter.Meaning, Folded = true,
             })),
             _ => Entered(step, place, title, spread).Map(field => (place.Subject, (Row<MaterialDesign>)field)),
-        };
+        });
     }
 
     [Description("Controls of a member, those of each entry where it is an array")]
@@ -261,10 +274,9 @@ public static class MaterialControls {
             MaterialParameter.Choice { Flags: true } choice => choice.Cases.Map<Field<MaterialDesign>>(Flagged),
             MaterialParameter.Choice choice => [Driven(new MaterialControl<MaterialCase>(key, path, static held => [held.Value], lanes => choice.Cases.Find(held => Seq((double)held.Value) == lanes)),
                 new Domain<MaterialCase>.Offered(choice.Cases), title, Some<Func<MaterialCase, Item<MaterialCase>>>(static held => new(held.Title) { Note = held.Meaning })) ],
-            MaterialParameter.Entry entry => [Numbered("None", now => Around(now, entry.List).Map(list => toSeq(Enumerable.Range(0, now.Count(list)))
-                .Map(number => now.Entry($"{list}[{number}]").Bind(static held => held.Name))).IfNone([]))],
-            MaterialParameter.Surface => [Numbered("The one below", static now => now.Earlier.Map(static prior => prior.Name))],
-            MaterialParameter.Field => [Numbered("None", static now => now.Fields.Map(static field => field.Name))],
+            MaterialParameter.Entry entry => [Choosing("None", now => Around(now, place, entry.List).Map(list => Names(now, list)).IfNone([]))],
+            MaterialParameter.Surface => [Choosing("The one below", static now => now.Earlier.Map(static prior => prior.Name))],
+            MaterialParameter.Field => [Choosing("None", static now => now.Fields.Map(static field => field.Name))],
             MaterialParameter.Word => [Own(Row.Of<MaterialDesign, string>(title, held => held.Word($"{step.Place}.{path}"), (held, word) => held.Edit(MaterialEdit.Choose(at, word)), key: KeyOf(key, path)))],
             MaterialParameter.Valued { Lanes: > 1 } vector when place.Lane.IsNone => toSeq(Enumerable.Range(0, vector.Lanes)).Bind(Lane),
             MaterialParameter.Valued valued => [Driven(new MaterialControl<double>(key, path, static value => [value], static lanes => lanes.Head),
@@ -305,20 +317,16 @@ public static class MaterialControls {
 
         Option<long> Bits(MaterialDesign design) => design.Step(key).Bind(now => now.Lanes(path)).Bind(static lanes => lanes.Head).Map(static bits => (long)bits);
 
-        Field<MaterialDesign> Numbered(string none, Func<MaterialStep, Seq<Option<string>>> names)
+        Field<MaterialDesign> Choosing(string none, Func<MaterialStep, Seq<Option<string>>> names)
             => Own(Row.Of<MaterialDesign, string>(title,
                 design => from now in design.Step(key)
                           from number in now.Lanes(path).Bind(static lanes => lanes.Head)
                           select number is 0d ? "" : Called(names(now).At((int)number - 1).Flatten(), (int)number - 1),
-                (design, name) => design.Edit((name.Length is 0 ? Some(0) : Position(name))
+                (design, name) => design.Edit(Numbered(name)
                     .Match(Some: number => MaterialEdit.Json(at, () => JsonValue.Create(number)), None: () => MaterialEdit.Choose(at, name))),
                 design => new Domain<string>.Offered(["", .. design.Step(key).Map(now => names(now).Map(Called)).IfNone([])]), KeyOf(key, path)) with {
-                Face = (_, name) => new Item<string>(name.Length is 0 ? none : Position(name).Map(static number => number.ToString(CultureInfo.InvariantCulture)).IfNone(name)),
+                Face = (_, name) => new Item<string>(name.Length is 0 ? none : Numbered(name).Map(static number => number.ToString(CultureInfo.InvariantCulture)).IfNone(name)),
             });
-
-        static string Called(Option<string> name, int index) => name.IfNone(() => string.Create(CultureInfo.InvariantCulture, $"[{index}]"));
-
-        static Option<int> Position(string name) => name is ['[', .. var index, ']'] ? parseInt(index).Map(static at => at + 1) : None;
 
         Field<MaterialDesign> Guided(MaterialParameter.Guide guide) {
             MaterialControl<double> control = new(key, path, static value => [value], static lanes => lanes.Head);
@@ -357,12 +365,12 @@ public static class MaterialControls {
     internal static Seq<(string Path, Field<MaterialDesign> Field)> Leaves(MaterialStep step, MaterialRecord record, string within)
         => step.Members(record, within).Bind(parameter => {
             string at = MaterialMembers.Joined(within, parameter.Name);
-            return step.Inside(parameter).Match(
+            return step.Placed(at).Bind(place => MaterialDrawings.Of(step, place)).Map(drawn => Seq((Path: parameter.Name, Field: (Field<MaterialDesign>)drawn))).IfNone(() => step.Inside(parameter).Match(
                 Some: inner => Parts(step, parameter, at).Bind(part => Leaves(step, inner, at + part).Map(held => (Path: MaterialMembers.Joined(parameter.Name + part, held.Path), held.Field))),
                 None: () => step.Placed(at).ToSeq().Bind(place => (parameter is MaterialParameter.Choice { Flags: true } choice
                         ? Seq(Several(step, place, choice)) : Entered(step, place, parameter.Title, s_even))
                     .Bind(static field => field.Cons(field.Folded.ToSeq().Bind(static group => group.Rows).Choose(static row => row is Field<MaterialDesign> inner ? Some(inner) : None)))
-                    .Map(field => (Path: parameter.Name + PathOf(field.Property.Key)[place.Path.Length..], Field: field))));
+                    .Map(field => (Path: parameter.Name + PathOf(field.Property.Key)[place.Path.Length..], Field: field)))));
         });
 
     [Description("Lists of a record inside a stage, by their paths from the record")]
@@ -370,7 +378,7 @@ public static class MaterialControls {
         => step.Members(record, within).Bind(parameter => step.Inside(parameter).ToSeq().Bind(inner => {
             string at = MaterialMembers.Joined(within, parameter.Name);
             Seq<string> inside = Parts(step, parameter, at).Bind(part => Lists(step, inner, at + part).Map(list => MaterialMembers.Joined(parameter.Name + part, list)));
-            return Repeats(parameter) ? parameter.Name.Cons(inside) : inside;
+            return step.Placed(at).Exists(place => MaterialDrawings.Of(step, place).IsSome) ? [] : Repeats(parameter) ? parameter.Name.Cons(inside) : inside;
         }));
 
     [Description("Ends of the paths of the entries a list holds, as .red or [2]")]
@@ -395,10 +403,11 @@ public static class MaterialControls {
 
     // --- [PLACES]
 
-    [Description("A list by its place in the record, or in one around it")]
-    private static Option<string> Around(MaterialStep step, string list) => step.Placed(list).Map(static place => place.Path);
+    [Description("A list beside a member, or in the nearest record around it")]
+    private static Option<string> Around(MaterialStep step, MaterialPlace place, string list)
+        => Outer(place).Map(static outer => outer.Path).Add("").Choose(within => step.Placed(MaterialMembers.Joined(within, list)).Map(static found => found.Path)).Head;
 
-    private static Seq<string> Sectioned(MaterialStep step, MaterialPlace place)
+    internal static Seq<string> Sectioned(MaterialStep step, MaterialPlace place)
         => step.Title.Cons(Outer(place).Rev().Map(outer => outer.Entry.Bind(_ => step.Entry(outer.Path)).Bind(static entry => entry.Name).IfNone(outer.Parameter.Title))).Strict();
 
     private static Seq<MaterialPlace> Outer(MaterialPlace place) => place.Within.Map(static outer => outer.Cons(Outer(outer))).IfNone([]);

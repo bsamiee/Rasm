@@ -97,6 +97,15 @@ public sealed unsafe class MaterialStep {
     [Description("Entries a list or an array of parts holds now")]
     public int Count(string path) => _design.Retained(() => Placed(path).Bind(list => Entered((nint)_node->record, list)).IfNone(0));
 
+    [Description("Numbers of one control in every entry of a list, in order")]
+    internal Seq<double> Each(string list, string member)
+        => _design.Retained(() => (from rows in Placed(list)
+                                   from inner in Inside(rows.Parameter)
+                                   from place in Listing.Place(inner, member)
+                                   from start in Start((nint)_node->record, rows)
+                                   select toSeq(Enumerable.Range(0, Entered((nint)_node->record, rows).IfNone(0)))
+                                       .Choose(entry => Row(start, rows with { Entry = Some(entry) }).Bind(at => Read(at, place)).Bind(static lanes => lanes.Head)).Strict()).IfNone([]));
+
     [Description("The record of the stage at the empty path, and every part and list entry inside it")]
     internal Seq<(string Path, MaterialRecord Record)> Records => (Path: "", Record: Stage).Cons(Contained("", Stage)).Strict();
 
