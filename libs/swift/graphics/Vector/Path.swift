@@ -235,6 +235,22 @@ extension VectorSegment {
         pen.lift(closing: closingOpenSubpaths)
         return pen.contours
     }
+
+    package static func places(along path: CGPath, every spacing: Float) -> [SIMD2<Float>] {
+        contours(of: path.flattened(threshold: 0.25)).flatMap { contour -> [SIMD2<Float>] in
+            let ends = contour.map(\.endpoints)
+            let lengths = ends.map { ends in simd_distance(ends.start, ends.end) }.reductions(0, +)
+            let whole = lengths.last ?? 0
+            let steps = Int(min(max(1, spacing > 0 ? (whole / spacing).rounded() : 1), 0x1p16))
+            let isClosed = ends.first?.start == ends.last?.end
+            return (0...(isClosed ? steps - 1 : steps)).map { step in
+                let along = whole * Float(step) / Float(steps)
+                let piece = min(max(0, lengths.partitioningIndex { length in length > along } - 1), ends.count - 1)
+                let length = lengths[piece + 1] - lengths[piece]
+                return simd_mix(ends[piece].start, ends[piece].end, SIMD2(repeating: length > 0 ? (along - lengths[piece]) / length : 0))
+            }
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

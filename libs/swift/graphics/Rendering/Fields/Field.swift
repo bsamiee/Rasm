@@ -96,6 +96,18 @@ extension Field {
     public static func shape(_ figures: [field_figure], at place: field_placement = .init(basis: .site, origin: .init(), turn: .init()), joined: Float = 0, depth: Int = 0) -> Self {
         unsafe Self(field_shape(figures: .init(), place: place, joined: joined, depth: UInt32(max(0, depth))), .rows(figures, at: \.figures))
     }
+
+    public static func stroke(
+        _ waypoints: [field_waypoint], reading: field_stroke_reading = .place, width: Float = 1, reach: Float = .infinity, corner: Float = 0.5, period: SIMD2<Float> = .zero
+    ) -> Self {
+        var stroke = unsafe field_stroke()
+        unsafe (stroke.width, stroke.reach, stroke.corner, stroke.period, stroke.reading) = (width, reach, corner, period, reading)
+        return unsafe Self(stroke, .rows(waypoints, at: \.waypoints))
+    }
+
+    public static func stroke(
+        along stations: [field_branch_station], reading: field_stroke_reading = .place, width: Float = 1, reach: Float = .infinity
+    ) -> Self { stroke(stations.map(field_branch_waypoint), reading: reading, width: width, reach: reach) }
 }
 
 // --- [COMBINATIONS]

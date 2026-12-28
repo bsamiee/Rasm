@@ -469,7 +469,7 @@ let layouts: [Target] = [
             "cells.metal", "fluids", "growth/reaction.metal", "growth/reaction.mm", "library.mm", "particles/forces.json", "particles/look.json", "particles/neighbors.metal",
             "particles/sources.json", "particles/system.metal", "particles/system.mm", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"
         ],
-        sources: ["followed_rows.cpp", "growth/reaction.cpp", "particles/look.cpp", "particles/neighbors.cpp", "particles/solver.cpp", "water/ocean.cpp", "waves.cpp"]),
+        sources: ["followed_rows.cpp", "growth/branching.cpp", "growth/reaction.cpp", "particles/look.cpp", "particles/neighbors.cpp", "particles/solver.cpp", "water/ocean.cpp", "waves.cpp"]),
     layout(
         "VectorLayout", "libs/cpp/graphics/vector", ["SchedulingLayout", "ShadingLayout"],
         exclude: [

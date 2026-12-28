@@ -65,7 +65,6 @@ typedef struct effect_lightning_drawing {
     float glow MEANING("Light at the edge of the core over that of the core");
     float extinction MEANING("Share of that light the air takes over each meter");
     float support MEANING("Distance from the core at which its light ends");
-    float front MEANING("Seconds of growth shown. Places that arrive later are dark");
     float brightening MEANING("Factor on the light of the picture");
     float widest MEANING("Radius at which a fork shines in full. A thinner place gives less");
     uint32_t tree_bytes MEANING("Bytes of the field_tree behind this record. A field_branch_station for each of its waypoints comes after");
@@ -75,7 +74,7 @@ typedef struct effect_lightning_drawing {
 
 static_assert(sizeof(effect_lightning_channel) == 72U && alignof(effect_lightning_channel) == 4U && __builtin_offsetof(effect_lightning_channel, bends) == 32U);
 static_assert(sizeof(effect_lightning_flash) == 36U && sizeof(effect_lightning_gas) == 36U);
-static_assert(sizeof(effect_lightning_drawing) == 244U && alignof(effect_lightning_drawing) == 4U && __builtin_offsetof(effect_lightning_drawing, glow) == 208U);
+static_assert(sizeof(effect_lightning_drawing) == 240U && alignof(effect_lightning_drawing) == 4U && __builtin_offsetof(effect_lightning_drawing, glow) == 208U);
 
 #ifndef __METAL_VERSION__
 
@@ -187,7 +186,6 @@ struct Lightning {
     auto passed(const Ray ray, const Ray beside, const float farthest) const -> Passings {
         const Path_tree tree{reinterpret_cast<const device field_tree*>(grown)};
         const auto stations = reinterpret_cast<const device field_branch_station*>(grown + drawing.tree_bytes);
-        const float front = drawing.front;
         const float3 shift = beside.origin - ray.origin;
         const float3 widening = beside.direction - ray.direction;
         const float2 pixel(metal::length(shift), metal::length(widening));
@@ -206,24 +204,20 @@ struct Lightning {
             return metal::select(gap, float4(INFINITY), farther <= 0.0F);
         };
         const auto measured = [&](const field_tree_leaf leaf, const uint, const Passings held) {
-            const field_branch_station to = stations[leaf.source];
-            const float before = to.parent > 0U ? stations[to.parent - 1U].arrival : to.arrival;
-            const float risen = to.arrival <= front ? 1.0F : safe_div(front - before, to.arrival - before);
-            const float shown = metal::saturate(safe_div(risen - leaf.shares.x, leaf.shares.y - leaf.shares.x));
             const float3 start = float3(leaf.start) - ray.origin;
-            const float3 way = shown * (float3(leaf.end) - float3(leaf.start));
+            const float3 way = float3(leaf.end) - float3(leaf.start);
             const float3 across = flattened(way);
             const float3 off = flattened(start);
             const float squared = metal::length_squared(across);
             const float along = safe_div(-metal::dot(off, across), squared);
             const float share = metal::saturate(along);
-            const float radius = metal::mix(leaf.widths.x, leaf.widths.y, shown * share);
+            const float radius = metal::mix(leaf.widths.x, leaf.widths.y, share);
             const float depth = metal::dot(start + share * way, ray.direction);
             const float width = metal::length(shift + depth * widening);
             const float away = metal::length(off + share * across);
-            const float passing = metal::mix(leaf.start_along, leaf.end_along, shown * share);
+            const float passing = metal::mix(leaf.start_along, leaf.end_along, share);
             const Passing found{away - radius - 0.5F * width, away, radius, width, passing, tree.extents()[leaf.source].length - passing};
-            const uint kind = metal::min(to.order, 1U);
+            const uint kind = metal::min(stations[leaf.source].order, 1U);
             const auto met = [&] {
                 const float length = metal::sqrt(squared);
                 const float covered = outline_coverage(metal::length(off + along * across), 2.0F * radius, width) * outline_coverage((along - 0.5F) * length, length, width);
