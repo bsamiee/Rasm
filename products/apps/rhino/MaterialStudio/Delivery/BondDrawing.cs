@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.Traversals;
 using Rhino;
@@ -31,7 +32,7 @@ internal static class BondDrawing {
     internal static Group<StudioState> Rows { get; } = new(
         Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Drawn) with { Domain = static state => new Domain<DrawingScale>.Offered(DeliverySettings.Series(state.Units).Members) }) with {
             Name = "Drawing scale",
-            Face = static (state, scale) => new Item<DrawingScale>(DeliverySettings.Series(state.Units).Notation(scale).IfNone(scale.ToString)),
+            Face = static (state, scale) => new Item<DrawingScale>(DeliverySettings.Named(state.Units, scale)),
         },
         Row.Of(static (StudioState state) => state.Bench.Delivery.Joints) with {
             Name = "Joint lines",
@@ -60,7 +61,8 @@ internal static class BondDrawing {
                                                  from joined in face.Meshed ? Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(sides, doc.ModelAbsoluteTolerance), minimum: 0)) : IO.pure(sides)
                                                  select (Wall: face.Wall.ToString(), Parts: joined.Map(static curve => (Shape: (GeometryBase)curve, Drawn: Option<Action<ObjectAttributes>>.None)).Strict()))
                 from written in Commits.Commit(doc, $"Joints at {scale}", s_lines.Replace(doc, reached.Map(static row => row.Placed.Owner.Id.ToString()), walls))
-                from told in Notice.Tell($"{written:N0} joint lines are on the layer Joints, {(middles ? "one down the middle" : "both edges")} of each joint at {scale}."
+                from told in Notice.Tell(LocalText.Write(middles ? "{count, number} joint lines are on the layer Joints, one down the middle of each joint at {scale}."
+                        : "{count, number} joint lines are on the layer Joints, both edges of each joint at {scale}.", ("count", written), ("scale", DeliverySettings.Named(state.Units, scale)))
                     + (middles && run.LacksArcs ? " Joints along an arc are missing. Both edges draws them." : "")
                     + (run.LacksShapes ? " Pieces shaped by a picture are drawn as rectangles." : "")
                     + LaidSurface.Told(run.Left, "nothing says how the bond runs over it"))
@@ -77,7 +79,7 @@ internal static class BondDrawing {
                from row in IO.lift(HatchPatterns.Standard(state.Title, fill).ToFin(Fault.Of(RhinoReason.Unsupported, nameof(HatchPattern))))
                from pattern in HatchPatterns.Table.Put(state.Document, row.Key, row.Edits)
                from current in HatchPatterns.Table.MakeCurrent(state.Document, pattern.Id)
-               from told in Notice.Tell($"The hatch pattern {pattern.Name} is in the model at true size, and Hatch uses it next."
+               from told in Notice.Tell(LocalText.Write("The hatch pattern {name} is in the model at true size, and Hatch uses it next.", ("name", pattern.Name))
                    + (LaidSurface.IsRounded(laid) ? " Its joints along an arc are missing, as a hatch has straight lines alone." : ""))
                select unit;
 

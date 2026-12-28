@@ -122,7 +122,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
                   Some: static path => Path.Join(path.Folder.To(), $"{Path.GetFileNameWithoutExtension(path.To())} textures"),
                   None: static () => Path.Join(FileSettings.LocalProfileDataFolder, nameof(MaterialTexture))))).OnMainThread
               from images in PictureFile.Extract(file, folder).OffMainThread
-              from told in when(model.IsNone, Notice.Tell($"This model has no file yet, so its images are in {folder.To()}")).As()
+              from told in when(model.IsNone, Notice.Tell(LocalText.Write("This model has no file yet, so its images are in {folder}", ("folder", folder.To())))).As()
               select images
             : IO.pure(Seq(file));
 

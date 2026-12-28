@@ -48,7 +48,7 @@ internal static class MaterialFiles {
             (true, _) => IO.pure(Seq((stem, Contents.Create(doc, new ContentSource.Library(file)), Option<MaterialAppearance>.None))),
             (_, { IsSome: true } format) => format.Traverse(held => held.Read(file.To()).OffMainThread).As().Bind(read =>
                 read.IfNone([]).MapM(material => from surface in MaterialSampling.Import(material.Maps, Some(doc))
-                                                 from told in unless(material.Unread.IsEmpty, Notice.Tell($"{material.Name}: {string.Join(", ", material.Unread)} could not be read")).As()
+                                                 from told in unless(material.Unread.IsEmpty, Notice.Tell(LocalText.Write("{name}: {parts} could not be read", ("name", material.Name), ("parts", string.Join(", ", material.Unread))))).As()
                                                  select Stated(material.Name, surface))),
             _ => MaterialFinish.Open(file).Map(finish => Seq(Stated(stem, finish))),
         };
@@ -152,7 +152,7 @@ internal static class MaterialFiles {
                              from committed in Commits.Commit(doc, "Make This Model Portable",
                                  baked.IterM(static row => Contents.Replace(row.Material, row.Surface).Map(static _ => unit)))
                              select unit).Bracket().OnMainThread
-           from told in Notice.Tell($"{designs.Count} materials are now Physically Based.")
+           from told in Notice.Tell(LocalText.Write("{count, plural, one {{count, number} material is} other {{count, number} materials are}} now Physically Based.", ("count", designs.Count)))
            select unit;
 
     private static IO<Unit> Environment(RhinoDoc doc)
@@ -178,7 +178,7 @@ internal static class MaterialFiles {
            from laid in IO.lift(() => read.Maps.At(finish.Width))
            from saved in format.Write(laid, file.To()).OffMainThread
            from told in when(read.Former, Notice.Tell(LocalText.Write("{file} holds the maps as they were last formed, {width, number} pixels a side.",
-               ("file", LocalText.Isolated(Path.GetFileName(file.To()))), ("width", read.Maps.Extent.Width)))).As()
+               ("file", Path.GetFileName(file.To())), ("width", read.Maps.Extent.Width)))).As()
            select unit;
 
     private static IO<Unit> Streamed(RhinoDoc doc, MaterialFinish finish, int texels, FilePath file)
@@ -205,7 +205,8 @@ internal static class MaterialFiles {
                _ => format,
            }).Write(read.Maps, file.To()).OffMainThread
            from faced in IO.lift(() => !target.Face.IsSet && state.Document.Objects.FindId(target.Object)?.HasSubobjectMaterials is true).OnMainThread
-           from told in Notice.Tell($"{Path.GetFileName(file.To())} holds {(read.Shape.IsSome && format is GltfMaterials or UsdMaterials ? "this object at its place in the model, with its maps" : "the maps of this object, in its own texture space")}."
+           from told in Notice.Tell(LocalText.Write(read.Shape.IsSome && format is GltfMaterials or UsdMaterials
+                   ? "{file} holds this object at its place in the model, with its maps." : "{file} holds the maps of this object, in its own texture space.", ("file", Path.GetFileName(file.To())))
                + (faced ? " Materials set on its faces are left out. Select a face to bake it." : ""))
            select unit;
 

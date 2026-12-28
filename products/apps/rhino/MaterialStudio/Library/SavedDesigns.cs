@@ -78,7 +78,8 @@ internal static class SavedDesigns {
     private static Option<FolderPath> Shared(PresetEntry<SavedDesign> preset) => preset.Location.Bind(static location => location is PresetLocation.Shared { Folder: var folder } ? Some(folder) : None);
 
     internal static IO<(PhysicalMaterial Surface, uint Hash)> Opened(RhinoDoc doc, PresetEntry<SavedDesign> preset, SavedDesign saved)
-        => (from content in Contents.Pending(Contents.Create(doc, new ContentSource.Xml(Shared(preset).Map(folder => Placed(saved, folder)).IfNone(saved.Text))))
+        => (from text in IO.lift(() => Shared(preset).Map(folder => Placed(saved, folder)).IfNone(saved.Text))
+            from content in Contents.Pending(Contents.Create(doc, new ContentSource.Xml(text)))
             from material in IO.lift(() => Conversions.Cast<RenderMaterial>(content, preset.Name))
             from surface in PhysicalMaterial.Read(material)
             select (Surface: surface, Hash: material.RenderHash)).Bracket().OnMainThread;

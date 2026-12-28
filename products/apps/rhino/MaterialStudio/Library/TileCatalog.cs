@@ -5,6 +5,7 @@ using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.UI;
 using Rasm.Traversals;
 using Rhino;
 
@@ -79,7 +80,7 @@ internal sealed class TileCatalog {
                 Seq<(MaterialTile Tile, MaterialMatch Match)> laid = held.ToSeq().Bind(body => found.Finishes.Choose(match => Over(body, match).Map(tile => (Tile: tile, Match: match)))).Strict();
                 return Shown(laid + found.Bodies.Filter(match => match.Missed.IsEmpty || !laid.Exists(static row => row.Match.Missed.IsEmpty))
                         .Choose(match => Tile(match.Material).Map(tile => (Tile: Answering(tile, match), Match: match))),
-                    Conversions.Present(held.IsNone && !found.Finishes.IsEmpty, $"To lay \"{asked.Words}\" over a material, work on that material first."));
+                    Conversions.Present(held.IsNone && !found.Finishes.IsEmpty, LocalText.Write("To lay {words} over a material, work on that material first.", ("words", LocalText.Isolated(asked.Words)))));
             });
 
     private Fin<(Seq<MaterialMatch> Bodies, Seq<MaterialMatch> Finishes)> Ranked(MaterialSearch asked, MaterialLooks looks, Option<HashSet<Guid>> worn)
@@ -119,7 +120,7 @@ internal sealed class TileCatalog {
         Seq<(MaterialTile Tile, MaterialMatch Match)> rows = toSeq(found.DistinctBy(static row => row.Tile.Key)).Strict();
         Option<string> missed = rows.Head.Filter(_ => rows.ForAll(static row => !row.Match.Missed.IsEmpty))
             .Map(first => first.Match.Missed.Filter(word => rows.ForAll(row => row.Match.Missed.Exists(left => string.Equals(left, word, StringComparison.Ordinal)))).Strict())
-            .Map(static words => words.IsEmpty ? "No material answers all of these words. These come closest." : $"Nothing answers {string.Join(", ", words)}. These come closest.");
+            .Map(static words => words.IsEmpty ? "No material answers all of these words. These come closest." : LocalText.Write("Nothing answers {words}. These come closest.", ("words", LocalText.Isolated(string.Join(", ", words)))));
         return new(rows.Map(static row => row.Tile).Strict()) { Matches = toHashMap(rows.Map(static row => (row.Tile.Key, row.Match))), Note = loose || missed };
     }
 }

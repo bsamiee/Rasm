@@ -261,7 +261,7 @@ internal static class MaterialGallery {
             Some: photo => Seq<Row<StudioState>>(new Display<StudioState, View>((_, _) => Some(PhotoRegion.Drawn(photo, s_photo.In(snapshot), length => state.Units.Format(length)))) { Name = nameof(MaterialQuery.Photo) })
                 + photo.Look(region).Match(Succ: static _ => Seq<string>(), Fail: static error => Seq(error.Message)).Map(Told),
             None: () => Seq(Told(state.Gallery.Opening.Bind(static held => held.Opened).Bind(static opened => opened.Match(Succ: static _ => Option<string>.None, Fail: static error => Some(error.Message)))
-                .IfNone($"Opening {Path.GetFileName(region.File.To())}")))));
+                .IfNone(LocalText.Write("Opening {file}", ("file", LocalText.Isolated(Path.GetFileName(region.File.To())))))))));
 
     private static Row<StudioState> Told(string text) => Row.Show<StudioState>(text, _ => new View.Text(text) { Role = TypeRole.Note });
 
@@ -367,7 +367,7 @@ internal static class MaterialGallery {
                     <= 1f / 1.3f => Some(LocalText.Write("about {times, number} times finer", ("times", double.Round(1d / times, 1, MidpointRounding.ToEven)))),
                     _ => Option<string>.None,
                 }).Map(static size => new SearchFact(size)).ToSeq(),
-                .. texture.Bind(static held => held.ImpliedWidth).Map(width => new SearchFact($"if the photo is {state.Units.Format(width)} wide")).ToSeq(),
+                .. texture.Bind(static held => held.ImpliedWidth).Map(width => new SearchFact(LocalText.Write("if the photo is {width} wide", ("width", state.Units.Format(width))))).ToSeq(),
             ],
         };
 

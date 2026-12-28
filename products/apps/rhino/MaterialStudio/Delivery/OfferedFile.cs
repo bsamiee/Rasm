@@ -8,6 +8,7 @@ using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Styling;
@@ -36,6 +37,8 @@ internal sealed record DeliverySettings {
 
     internal static ScaleSeries Series(DocumentUnits units)
         => units.Length.IsKnownUnitSystem(out UnitSystem system) && system is UnitSystem.Inches or UnitSystem.Feet ? ScaleSeries.Architectural : ScaleSeries.Iso5455;
+
+    internal static string Named(DocumentUnits units, DrawingScale scale) => Series(units).Notation(scale).IfNone(scale.ToString);
 }
 
 internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<MaterialFormat> Format, bool OnObject) {
@@ -74,9 +77,9 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
     private string Told(PropertyFidelity loss) {
         string held = (loss.Fidelity is Fidelity.Dropped, string.Equals(loss.Reader, Name, StringComparison.Ordinal)) switch {
             (true, true) => "Left out",
-            (true, false) => $"Left out for {loss.Reader}",
+            (true, false) => LocalText.Write("Left out for {reader}", ("reader", loss.Reader)),
             (false, true) => "Approximated",
-            (false, false) => $"Approximated for {loss.Reader}",
+            (false, false) => LocalText.Write("Approximated for {reader}", ("reader", loss.Reader)),
         };
         return loss.Reason.Map(reason => $"{held}: {reason}").IfNone(held);
     }
@@ -110,9 +113,9 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
         (Seq<PropertyFidelity> near, Seq<PropertyFidelity> gone) = losses.Partition(static loss => loss.Fidelity is Fidelity.Approximated);
         return (Named(gone), Named(near)) switch {
             ("", "") => "Keeps every property of this material",
-            (var left, "") => $"Leaves out {left}",
-            ("", var close) => $"Approximates {close}",
-            (var left, var close) => $"Leaves out {left}, approximates {close}",
+            (var left, "") => LocalText.Write("Leaves out {left}", ("left", left)),
+            ("", var close) => LocalText.Write("Approximates {close}", ("close", close)),
+            (var left, var close) => LocalText.Write("Leaves out {left}, approximates {close}", ("left", left), ("close", close)),
         };
 
         static string Named(Seq<PropertyFidelity> rows) => string.Join(", ", rows.Map(static loss => loss.Property.Title.ToLowerInvariant()).Distinct());

@@ -308,6 +308,7 @@ public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
 
     public sealed record AtStations(Spacing Spacing) : CurveDivision;
 
+    [Description("Parts a curve wherever one of these meets it. A curve that none of them meets stays whole")]
     public sealed record By(params Seq<Operand> Cutters) : CurveDivision;
 
     public sealed record Beziers : CurveDivision {
@@ -319,8 +320,8 @@ public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
             AtStations { Spacing: var spacing } => IO.lift(() => spacing.On(conditions.Tolerances, curve)).Bind(stations => Calls.Many(() => curve.Split(stations))),
             By { Cutters: var cutters } =>
                 (from crossed in Scopes.Acquired(Scopes.Transfer(cutters.Map(cutter => new Crossing(cutter).Run(conditions, curve))))
-                 let stations = crossed.Bind(static found => found.Contacts).Bind(static found => found.Span.ToSeq()).Bind(static span => Seq(span.T0, span.T1)).Distinct()
-                 from pieces in Calls.Many(() => curve.Split(stations))
+                 let stations = crossed.Bind(static found => found.Contacts).Bind(static found => found.Span.ToSeq()).Bind(static span => Seq(span.T0, span.T1)).Distinct().Strict()
+                 from pieces in stations.IsEmpty ? Calls.Copied(curve).Map(static whole => Seq(whole)) : Calls.Many(() => curve.Split(stations))
                  select pieces).Bracket(),
             Plain => Calls.Many(curve.DuplicateSegments),
             Beziers { CubicAccuracy: var accuracy } =>

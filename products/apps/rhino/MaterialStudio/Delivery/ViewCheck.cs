@@ -104,8 +104,9 @@ internal static class ViewCheck {
            let viewed = coarse.Zip(ready, static (found, now) => new ViewedMaterial(found, now)).Strict()
            from kept in state.Bring(bench => bench with { Delivery = bench.Delivery with { Viewed = Some(viewed) } })
            from told in Notice.Tell(viewed.Count(static row => !row.Ready.IsFine) switch {
-               0 => $"{rows.Count} materials are fine enough for this view, {viewed.Count} of them formed again.",
-               var left => $"{left} of {rows.Count} materials stay coarser than a pixel in this view. Material Studio lists them under Send.",
+               0 => LocalText.Write("{all, plural, one {{all, number} material is} other {{all, number} materials are}} fine enough for this view, {again, number} formed again.", ("all", rows.Count), ("again", viewed.Count)),
+               var left => LocalText.Write("{left, plural, one {{left, number} material stays} other {{left, number} materials stay}} coarser than a pixel in this view, of {all, number}. Material Studio lists them under Send.",
+                   ("left", left), ("all", rows.Count)),
            })
            select told;
 

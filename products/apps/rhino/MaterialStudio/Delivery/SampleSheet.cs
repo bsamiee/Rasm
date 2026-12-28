@@ -132,7 +132,7 @@ internal static class SampleSheet {
             Domain = static state => new Domain<DrawingScale>.Offered(DrawingScale.Full.Cons(DeliverySettings.Series(state.Units).Members.Filter(static scale => scale < DrawingScale.Full)).Strict()),
         }) with {
             Name = "Print scale",
-            Face = static (state, scale) => new Item<DrawingScale>(Named(state, scale)),
+            Face = static (state, scale) => new Item<DrawingScale>(DeliverySettings.Named(state.Units, scale)),
         },
         Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Density) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(71d)) }) with {
             Name = "Dots per inch",
@@ -149,8 +149,6 @@ internal static class SampleSheet {
         Row.Run<StudioState>("Print Sample Sheet…", static state => MaterialFiles.Formed(state, finish => Chosen(state, finish))) with {
             Help = "The same sheet on the smallest paper of a printer that holds it, at actual size.",
         }) { Name = "Print", Shown = static state => state.Finish.IsSome };
-
-    private static string Named(StudioState state, DrawingScale scale) => DeliverySettings.Series(state.Units).Notation(scale).IfNone(scale.ToString);
 
     // --- [SHEET]
 
@@ -219,7 +217,8 @@ internal static class SampleSheet {
                        Printed(font, layout.Field))
                    + layout.Ages.Zip(years).Map(row => lettered(Aged(row.Second), row.First.Left, row.First.Bottom - SampleLayout.Lettering * 0.6m))
                    + section.Map(held => lettered(
-                       $"Joint, {state.Units.Format(held.Width)} wide and {state.Units.Format(UnitsNet.Length.FromMeters(Quantities.Exact(held.Depth)))} deep, at {Named(state, Magnified(held, layout.Section))}",
+                       LocalText.Write("Joint, {width} wide and {depth} deep, at {scale}", ("width", state.Units.Format(held.Width)),
+                           ("depth", state.Units.Format(UnitsNet.Length.FromMeters(Quantities.Exact(held.Depth)))), ("scale", DeliverySettings.Named(state.Units, Magnified(held, layout.Section)))),
                        layout.Section.Left, layout.Section.Bottom - SampleLayout.Lettering * 0.6m)).ToSeq()
                    + Noted(Notes(state, finish, bond, wall), layout.Notes, lettered)
                    + Ruled(state, asked.Printed, layout.Sample).Map(tick => lettered(tick.Name, tick.At, layout.Sample.Bottom - UnitsNet.Length.FromMillimeters(5)))).Traverse(identity).As())
@@ -232,7 +231,7 @@ internal static class SampleSheet {
                 | @catch(static error => !error.IsCancellation, static error => IO.pure(Some(Fin.Fail<MaterialPieces>(error))));
 
     private static string Heading(StudioState state, MaterialFinish finish, DeliverySettings asked, AgedDesign aged, bool last)
-        => $"Shown at {Named(state, asked.Printed)}. It repeats every {state.Units.Format(finish.Width)}."
+        => LocalText.Write("Shown at {scale}. It repeats every {width}.", ("scale", DeliverySettings.Named(state.Units, asked.Printed)), ("width", state.Units.Format(finish.Width)))
             + (aged.Now > 0d ? LocalText.Write(" The large picture is {years, plural, one {{years, number} year} other {{years, number} years}} old.", ("years", double.Round(aged.Now, MidpointRounding.ToEven))) : "")
             + (last ? " This is how it was last formed, by color alone." : "");
 
@@ -350,7 +349,7 @@ internal static class SampleSheet {
             None: () => lines.Add(word)));
 
     private static Seq<string> Notes(StudioState state, MaterialFinish finish, Option<Fin<MaterialPieces>> bond, Option<LaidRun> wall)
-        => bond.Map(read => read.Match(Succ: held => Counted(state, finish, held, wall), Fail: static error => [$"No count of its units: {error.Message}"])).IfNone([]) + Sources(finish.Design);
+        => bond.Map(read => read.Match(Succ: held => Counted(state, finish, held, wall), Fail: static error => [LocalText.Write("No count of its units: {reason}", ("reason", error.Message))])).IfNone([]) + Sources(finish.Design);
 
     private static Seq<string> Counted(StudioState state, MaterialFinish finish, MaterialPieces repeat, Option<LaidRun> wall) {
         (double length, double height, _) = repeat.Pieces.MaxBy(static piece => piece.Size.Length)?.Size ?? default;
@@ -363,8 +362,8 @@ internal static class SampleSheet {
             .ToFrozenDictionary(static lot => lot.Key, static lot => lot.Sum(static units => units.Count), StringComparer.OrdinalIgnoreCase);
         return [
             string.Equals(narrow, wide, StringComparison.Ordinal)
-                ? $"Units of {Sized(length)} by {Sized(height)}, joints of {wide}"
-                : $"Units of {Sized(length)} by {Sized(height)}, joints of {narrow} to {wide}",
+                ? LocalText.Write("Units of {length} by {height}, joints of {wide}", ("length", Sized(length)), ("height", Sized(height)), ("wide", wide))
+                : LocalText.Write("Units of {length} by {height}, joints of {narrow} to {wide}", ("length", Sized(length)), ("height", Sized(height)), ("narrow", narrow), ("wide", wide)),
             LocalText.Write("{count, number} units to a square meter", ("count", double.Round(perArea, 1, MidpointRounding.ToEven))),
             .. wall.ToSeq().Bind(run => Told(state, run)),
             .. Mix(finish.Design).Map(lot => bought.TryGetValue(lot.Entry, out int count)

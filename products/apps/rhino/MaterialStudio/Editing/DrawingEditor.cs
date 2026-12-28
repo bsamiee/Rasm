@@ -93,11 +93,11 @@ internal static class DrawingEditor {
 
     private static IO<Unit> Inlaid(StudioState state, FilePath file, Option<Placed<PieceDrawing>> earlier)
         => from drawing in Opened(file)
-           from own in IO.lift(Extent(drawing.Laid.Map(static row => row.Path)).ToFin(Fault.Of(RhinoReason.Missing, nameof(VectorDrawing.Shapes))))
+           from own in IO.lift(new VectorPath(drawing.Laid.Bind(static row => row.Path.Subpaths).Strict()).Bounds
+               .Map(static box => new Vector2d(box.Size.X, box.Size.Y)).Filter(static size => size.X > 0d).ToFin(Fault.Of(RhinoReason.Missing, nameof(VectorDrawing.Shapes))))
            from asked in StudioPanel.Interface.Ask(state.Document,
-               TextureImport.Sized("Size of the drawing", "Width", (from held in earlier
-                                                                    from extent in Extent(held.Value.Pieces.Map(static piece => piece.Outline))
-                                                                    select Quantities.From(extent.X, state.Units.Length)).IfNone(UnitsNet.Length.FromMeters(Quantities.Exact(own.X))),
+               TextureImport.Sized("Size of the drawing", "Width",
+                   earlier.Map(held => Quantities.From(held.Value.Width * held.X.Length, state.Units.Length)).IfNone(UnitsNet.Length.FromMeters(Quantities.Exact(own.X))),
                    "Then click where its lower left corner goes. Each piece takes the name of its layer or object in the file for its wood."),
                width => (from corner in earlier.Match(
                              Some: static held => IO.pure(new Plane(held.Origin, held.X, held.Y)),
@@ -106,9 +106,6 @@ internal static class DrawingEditor {
                          from written in Written(state, pieces with { Value = pieces.Value with { File = Some(file.To()) } })
                          select written))
            select asked;
-
-    private static Option<Vector2d> Extent(Seq<VectorPath> paths)
-        => new VectorPath(paths.Bind(static path => path.Subpaths).Strict()).Bounds.Map(static box => new Vector2d(box.Size.X, box.Size.Y)).Filter(static size => size.X > 0d);
 
     private static IO<Plane> Corner(StudioState state, UnitsNet.Length width, double rise) {
         double across = Quantities.As(width, state.Units.Length);
@@ -139,7 +136,7 @@ internal static class DrawingEditor {
            from places in IO.lift(drawing.Waypoints(slack, state.Bench.Clears)).OffMainThread
            from edit in IO.lift(() => MaterialEdit.Follow(path, drawing, slack, state.Bench.Clears, file.Map(static held => held.To()))).OffMainThread
            from written in StudioState.Source(state.Document).Write(new Commit<StudioState>("Follow a Drawing", now => StudioState.Designed.Changed(now, design => design.Edit(edit)).Map(next =>
-               next.Finish.Map(finish => next.With(Holding(finish, places))).IfNone(next))))
+               next.Finish.Map(finish => next.With(Holding(finish, places))).IfNone(next))) { Selection = Some(HashSet(state.Identity)) })
            select written;
 
     private static MaterialFinish Holding(MaterialFinish finish, Seq<field_waypoint> places)
@@ -147,7 +144,7 @@ internal static class DrawingEditor {
             ? finish.Widened((int)double.Ceiling(repeats)) : finish;
 
     private static IO<Unit> Laid(StudioState state, string label, Seq<Placed<PieceDrawing>> pieces)
-        => StudioState.Source(state.Document).Write(new Commit<StudioState>(label, now => now.With((_, own) => own with { Drawings = pieces })));
+        => StudioState.Source(state.Document).Write(new Commit<StudioState>(label, now => now.With((_, own) => own with { Drawings = pieces })) { Selection = Some(HashSet(state.Identity)) });
 
     // --- [CONTROLS]
 

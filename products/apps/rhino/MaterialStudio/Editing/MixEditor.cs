@@ -232,18 +232,21 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
         }).IfNone(1d);
 
     private IO<Unit> Matched(StudioState state, Unicolour color)
-        => StudioState.Read(state.Document).Bind(now => IO.lift(Matched(now, "Add a Clay", [(color, 1d)], alone: false)).Bind(identity));
+        => Matched(state, "Add a Clay", [(color, 1d)], alone: false);
 
-    internal Fin<IO<Unit>> Matched(StudioState state, string label, Seq<(Unicolour Color, double Share)> wanted, bool alone)
-        => from finish in state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))
-           from kiln in Kiln.ToFin(Fault.Of(RhinoReason.Missing, nameof(material_clay)))
-           from shares in alone ? Shares.Of(wanted.Map(static lot => lot.Share).Strict()) : Read(state).ToFin(Fault.Of(RhinoReason.Missing, Lots.Step)).Bind(static held => held.Added(Started))
-           from start in Lotted(finish.Design, kiln, wanted.Map(static lot => lot.Color).Strict(), shares, alone)
-           select DesignMaterial.Forming.Match(
-                   Succ: _ => toSeq(Range(0, Fittings)).FoldM(start.Design, (design, _) => Fitted(state.Document, finish with { Design = design }, kiln.Clays, start.Made)),
-                   Fail: _ => IO.pure(start.Design))
-               .Bind(fitted => StudioState.Source(state.Document).Write(new Commit<StudioState>(label, now => StudioState.Designed.Written(now, fitted)
-                   .Map(next => alone ? next.With(static bench => bench with { Locked = [] }) : next))));
+    internal IO<Unit> Matched(StudioState state, string label, Seq<(Unicolour Color, double Share)> wanted, bool alone)
+        => from now in StudioState.Read(state.Document)
+           from same in IO.lift(Fault.Unless(now.Identity == state.Identity, RhinoReason.Missing, state.Title))
+           from finish in IO.lift(now.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))))
+           from kiln in IO.lift(Kiln.ToFin(Fault.Of(RhinoReason.Missing, nameof(material_clay))))
+           from shares in IO.lift(alone ? Shares.Of(wanted.Map(static lot => lot.Share).Strict()) : Read(now).ToFin(Fault.Of(RhinoReason.Missing, Lots.Step)).Bind(static held => held.Added(Started)))
+           from start in IO.lift(Lotted(finish.Design, kiln, wanted.Map(static lot => lot.Color).Strict(), shares, alone))
+           from fitted in DesignMaterial.Forming.Match(
+               Succ: _ => toSeq(Range(0, Fittings)).FoldM(start.Design, (design, _) => Fitted(state.Document, finish with { Design = design }, kiln.Clays, start.Made)),
+               Fail: _ => IO.pure(start.Design)).As()
+           from written in StudioState.Source(state.Document).Write(new Commit<StudioState>(label, held => StudioState.Designed.Written(held, fitted)
+               .Map(next => alone ? next.With(static bench => bench with { Locked = [] }) : next)) { Selection = Some(HashSet(state.Identity)) })
+           select written;
 
     private Fin<(MaterialDesign Design, Seq<(string Lot, string Clay, Unicolour Color)> Made)> Lotted(
         MaterialDesign design, (MaterialRows Lots, MaterialRows Clays) kiln, Seq<Unicolour> colors, Shares shares, bool alone)

@@ -46,6 +46,6 @@ internal sealed record PhotoLots(Seq<PaletteColor> Found, Seq<PaletteColor> Lots
             select photo.Look(region)).Match(
             Some: look => IO.lift(look).Bind(seen => StudioPanel.Interface.Ask(state.Document,
                 new Question<PhotoLots>("Lots from the photo", Of(seen.Palette.Joined().Colors, blend.Joints(state)), Rows) { Accept = "Make These Lots" },
-                chosen => StudioState.Read(state.Document).Bind(now => IO.lift(blend.Matched(now, "Lots From a Photo", chosen.Lots.Map(static color => (color.Color, (double)color.Share)), alone: true)).Bind(identity)))),
+                chosen => blend.Matched(state, "Lots From a Photo", chosen.Lots.Map(static color => (color.Color, (double)color.Share)), alone: true))),
             None: () => StockDialog.File("Photo of the Bricks", new FileRules(FileChoice.Open), state.Document).Bind(file => MaterialGallery.Looking(state, file)));
 }
