@@ -15,8 +15,7 @@
 
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
-#include "graphics/scheduling/timing.h"
-#include "graphics/scheduling/timing.hpp"
+#include "graphics/scheduling/pace.hpp"
 
 namespace graphics::scheduling {
 

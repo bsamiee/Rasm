@@ -13,7 +13,6 @@
 
 #include "outcome.hpp"
 #include "pace.h"
-#include "timing.h"
 
 #pragma clang assume_nonnull begin
 
@@ -43,7 +42,7 @@ public:
     auto enter() -> std::expected<void, Failure>;
     auto commit() -> std::expected<void, Failure>;
     auto land(std::chrono::steady_clock::time_point ended, double measured = 0.0) -> Taken;
-    auto due() const -> std::chrono::steady_clock::time_point;
+    auto left() const -> double;
 
 private:
     std::shared_ptr<scheduling_clock> clock_;

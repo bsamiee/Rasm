@@ -1,4 +1,4 @@
-#include "timing.hpp"
+#include "pace.hpp"
 
 #ifdef __APPLE__
 #include <os/clock.h>
@@ -27,7 +27,6 @@
 #include "data/outcomes/traversal.hpp"
 #include "outcome.hpp"
 #include "pace.h"
-#include "timing.h"
 
 #pragma clang assume_nonnull begin
 
@@ -85,7 +84,7 @@ auto dearness(const scheduling_cost& cost) -> double { return known(cost) ? cost
 
 // --- [TURNS] ---------------------------------------------------------------------------
 
-Turn::~Turn() { scheduling_clock_land(clock_.get(), pace_, 0, claim_, 0.0); }
+Turn::~Turn() { scheduling_clock_land(clock_.get(), pace_, committed_, claim_, 0.0); }
 
 auto Turn::enter() -> std::expected<void, Failure> {
     const auto entered = stamp(now_());
@@ -94,7 +93,8 @@ auto Turn::enter() -> std::expected<void, Failure> {
         const auto now = stamp(now_());
         const auto next = read(clock_->next);
         const auto committed = read(clock_->committed);
-        const bool stuck = committed > read(clock_->completed) && now - std::max(entered, committed) > lasting(pace_.timeout);
+        const auto since = rests(pace_) ? std::max(entered, committed) : committed;
+        const bool stuck = committed > read(clock_->completed) && now - since > lasting(pace_.timeout);
         const auto attempt = [&] {
             const auto left = scheduling_clock_enter(clock_.get(), pace_, now, &claim_);
             const auto rest = [&] {
@@ -103,16 +103,18 @@ auto Turn::enter() -> std::expected<void, Failure> {
             };
             return left > 0.0 ? rest() : true;
         };
-        return taken                   ? std::expected<std::optional<bool>, Failure>{std::nullopt}
-               : stopped(cancelled_)   ? failure(Cause::cancelled, "the caller stopped the work")
-               : stuck && rests(pace_) ? failure(Cause::interrupted, std::format("a command of other work has held the queue for {} s", pace_.timeout))
-                                       : std::expected<std::optional<bool>, Failure>{attempt()};
+        return taken                 ? std::expected<std::optional<bool>, Failure>{std::nullopt}
+               : stopped(cancelled_) ? failure(Cause::cancelled, "the caller stopped the work")
+               : stuck               ? failure(Cause::interrupted, std::format("a command of other work has held the queue for {} s", pace_.timeout))
+                                     : std::expected<std::optional<bool>, Failure>{attempt()};
     }).transform([](bool) static {});
 }
 
 auto Turn::commit() -> std::expected<void, Failure> {
-    committed_ = stamp(now_());
-    return scheduling_clock_commit(clock_.get(), pace_, committed_, &claim_) != 0U ? std::expected<void, Failure>{} : enter().and_then([&] { return commit(); });
+    const auto now = stamp(now_());
+    const bool holds = scheduling_clock_commit(clock_.get(), pace_, now, &claim_) != 0U;
+    committed_ = holds ? now : 0;
+    return holds ? std::expected<void, Failure>{} : enter().and_then([&] { return commit(); });
 }
 
 auto Turn::land(std::chrono::steady_clock::time_point ended, double measured) -> Taken {
@@ -123,9 +125,7 @@ auto Turn::land(std::chrono::steady_clock::time_point ended, double measured) ->
     return {.occupied = occupied, .measured = plausible ? std::optional{measured} : std::nullopt};
 }
 
-auto Turn::due() const -> std::chrono::steady_clock::time_point {
-    return std::chrono::steady_clock::time_point{std::chrono::nanoseconds{std::max(committed_, read(clock_->completed)) + lasting(pace_.timeout)}};
-}
+auto Turn::left() const -> double { return static_cast<double>(std::max(committed_, read(clock_->completed)) + lasting(pace_.timeout) - stamp(now_())) / nanoseconds; }
 
 // --- [COSTS] ---------------------------------------------------------------------------
 

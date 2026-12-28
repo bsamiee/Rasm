@@ -42,4 +42,5 @@ target_include_directories(
     PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/host>" "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/graphics/emulation/host>"
 )
 target_compile_options(${PROJECT_NAME}-scheduling PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:-fdeclspec>")
+target_metal_host_sources(${PROJECT_NAME}-scheduling ../scheduling/operations.mm)
 target_link_libraries(${PROJECT_NAME}-scheduling PUBLIC ${PROJECT_NAME} rasm-outcomes rasm-scheduling-abi)

@@ -584,7 +584,7 @@ auto Fluid::open(const simulation_library& library, const simulation_domain& dom
             auto levels = hierarchy(coarse) | std::views::transform([](MTLSize extent) static { return Level{.cells = extent}; }) | std::ranges::to<std::vector>();
             std::ranges::for_each(levels, [&](Level& level) { level.source = picture(level.cells); });
             std::ranges::for_each(levels | std::views::drop(1), [&](Level& level) { level.pressure = picture(level.cells); });
-            return std::move(storing.outcome).and_then([&] { return Transients::open(library.queue().memory(), drafted(coarse, fine)); }).transform([&](Transients drafts) {
+            return std::move(storing.outcome).and_then([&] { return Transients::open(library.queue->memory(), drafted(coarse, fine)); }).transform([&](Transients drafts) {
                 return Fluid{domain, resolution, std::move(levels), std::move(drafts)};
             });
         };

@@ -95,7 +95,7 @@ auto solved(const simulation_library& library, const simulation_potential& poten
         };
         return each(indices, channel).and_then([&] { return schedule.run(compose); });
     };
-    return std::move(storing.outcome).and_then([&] { return library.queue().submit(solve, {.pace = pace}); });
+    return std::move(storing.outcome).and_then([&] { return library.queue->submit(solve, {.pace = pace}); });
 }
 
 }

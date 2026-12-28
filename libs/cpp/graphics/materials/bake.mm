@@ -240,7 +240,7 @@ auto material_bake::create(const material_program& program,
     const auto around = environment ? *environment : material_environment{};
     const auto made = [&](std::shared_ptr<const Program> stated) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, Failure> {
         const auto share = static_cast<double>(memory > 0.0F ? std::min(memory, 1.0F) : usual_memory);
-        const auto bytes = share * static_cast<double>(graphics::materials::available(stated->library->device()));
+        const auto bytes = share * static_cast<double>(stated->library->room());
         std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>> bake{
             new material_bake{std::move(stated), Domain{.bounds = domain, .owner = owner_of(instance)}, Environment{around}, bytes, pace}
         };

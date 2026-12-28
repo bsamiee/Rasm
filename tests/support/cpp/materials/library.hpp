@@ -23,6 +23,7 @@
 #include "appearance.hpp"
 #include "graphics/materials/interface.h"
 #include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/kernel.h"
 #include "metal/compute.hpp"
 
@@ -76,7 +77,7 @@ public:
     auto records() const [[clang::lifetimebound]] -> std::span<const material_stage>;
     auto stages() const [[clang::lifetimebound]] -> std::span<const material_stage>;
     auto channels() const [[clang::lifetimebound]] -> std::span<const material_channel>;
-    auto usage() const -> material_usage;
+    auto usage() const -> scheduling_usage;
     auto chain(std::string_view name) const -> std::expected<std::vector<Node>, metal::Compute_error>;
     auto design(std::span<const Node> chain) const -> std::expected<std::shared_ptr<material_design>, metal::Compute_error>;
     auto program(std::span<const Node> chain) const -> std::expected<std::shared_ptr<material_program>, metal::Compute_error>;

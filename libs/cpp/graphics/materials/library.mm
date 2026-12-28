@@ -23,6 +23,8 @@
 #include "fields/types.hpp"
 #include "following.hpp"
 #include "graphics/materials/interface_digest.h"
+#include "graphics/scheduling/queue.h"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/lowering.h"
@@ -41,6 +43,7 @@ using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
 using graphics::scheduling::Failure;
 using graphics::scheduling::failure;
+using graphics::scheduling::Opening;
 using graphics::scheduling::viewed;
 
 namespace graphics::materials {
@@ -209,22 +212,21 @@ auto material_library_open(uint64_t interface_digest,
     void* _Nullable queue,
     const material_shaders* _Nullable shaders,
     size_t count,
-    const char* _Nullable archives,
+    const scheduling_opening* _Nullable opening,
     material_library* _Nullable* _Nonnull library,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
-        const auto* const kept = archives;
+        auto stated = Opening::of(data::outcomes::borrowed(opening), {}, interface_digest);
+        stated.kept = stated.kept.value_or(0U);
         return interface_digest != material_interface_digest()
                    ? failure(Cause::unsupported, "the caller was built against another version of the material headers")
-                   : graphics::materials::opened((__bridge id<MTL4CommandQueue>)queue, viewed(shaders, count), kept != nullptr ? kept : "", interface_digest)
-                         .transform([&](std::unique_ptr<material_library> made) { *library = made.release(); });
+                   : graphics::materials::opened((__bridge id<MTL4CommandQueue>)queue, viewed(shaders, count), std::move(stated)).transform([&](std::unique_ptr<material_library> made) {
+                         *library = made.release();
+                     });
     }));
 }
 
-auto material_library_usage_read(const material_library* library) noexcept -> material_usage {
-    const auto [longest, seconds, peak] = library->state != nullptr ? library->state->queue->usage() : scheduling_usage{};
-    return {.longest = longest, .seconds = seconds, .peak = peak};
-}
+auto material_library_usage_read(const material_library* library) noexcept -> scheduling_usage { return library->state != nullptr ? library->state->queue->usage() : scheduling_usage{}; }
 
 auto material_library_destroy(material_library* _Nullable library) noexcept -> void { std::default_delete<material_library>{}(library); }
 

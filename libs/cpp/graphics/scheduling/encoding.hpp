@@ -24,9 +24,9 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "outcome.hpp"
+#include "pace.hpp"
 #include "pipelines.hpp"
 #include "queue.hpp"
-#include "timing.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -44,9 +44,9 @@ struct Storage {
     id<MTLAllocation> root;
     NSRange placement{};
     NSRange mapped{};
+    std::size_t step{};
     IOSurfaceID surface{};
     bool written{};
-    std::size_t step{};
     bool ordered{};
 
     auto identity() const -> std::uintptr_t { return surface != 0U ? surface : std::bit_cast<std::uintptr_t>((__bridge const void*)allocation); }
@@ -124,6 +124,8 @@ struct Commands : std::variant<Latest, Earlier> {
 };
 
 struct Command_slot {
+    id<MTL4CommandAllocator> allocator;
+    id<MTL4CommandBuffer> commands;
     id<MTLResidencySet> resident;
     std::array<id<MTL4ArgumentTable>, scheduling_stage_object + 1U> tables;
     id<MTLBuffer> constants;
@@ -141,12 +143,12 @@ struct Command_slot {
 
     static auto open(id<MTLDevice> device) -> std::expected<std::unique_ptr<Command_slot>, Failure>;
 
-    auto begin(Commands commands) -> std::expected<void, Failure>;
-    auto end() -> void;
+    auto begin(Commands given) -> std::expected<void, Failure>;
+    auto end(bool holds) -> void;
     auto retire() -> void;
     auto clear() -> void;
 
-    auto retain(id<MTLAllocation> allocation) -> void;
+    auto retain(id<MTLAllocation> allocation) const -> void;
     auto order(std::span<const Storage> accesses) -> void;
 };
 
@@ -178,6 +180,8 @@ auto kernels_of(std::span<const Step> steps) -> std::vector<Kernel>;
 auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, const Pass& pass) -> std::expected<Work, Failure>;
 
 auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, const Step& step) -> std::expected<Work, Failure>;
+
+auto time_of(std::span<const Work> works) -> Demand;
 
 auto demand(std::span<const Work> works) -> Demand;
 

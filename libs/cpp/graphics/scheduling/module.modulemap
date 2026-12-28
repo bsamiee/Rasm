@@ -1,10 +1,13 @@
 module SchedulingLayout {
     use ShadingLayout
-    header "commands.h"
-    header "ordering.h"
-    header "pace.h"
-    header "plan.h"
-    header "status.h"
-    header "timing.h"
+    umbrella "."
+    exclude header "encoding.hpp"
+    exclude header "ordering.hpp"
+    exclude header "outcome.hpp"
+    exclude header "pace.hpp"
+    exclude header "pipelines.hpp"
+    exclude header "plan.hpp"
+    exclude header "queue.hpp"
+    exclude header "transients.hpp"
     export *
 }

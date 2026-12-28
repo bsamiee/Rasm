@@ -14,17 +14,21 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/scheduling/operations.hpp"
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/session/interface_digest.h"
 
 #pragma clang assume_nonnull begin
 
+using data::outcomes::borrowed;
 using graphics::scheduling::Bound;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
+using graphics::scheduling::library_of;
+using graphics::scheduling::Opening;
 using graphics::scheduling::Operation;
 using graphics::scheduling::Queue;
 using graphics::scheduling::reported;
@@ -108,21 +112,20 @@ auto graphics_error_read(const void* error) noexcept -> graphics_fault {
 
 // --- [SESSION]
 
-auto graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const graphics_opening* _Nullable opening, graphics_session* _Nullable* _Nonnull session, void* _Nullable* _Nullable error) noexcept
+auto graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const scheduling_opening* _Nullable opening, graphics_session* _Nullable* _Nonnull session, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
     return reported(error, [&] {
-        const auto given = opening != nullptr ? *opening : graphics_opening{};
         const scheduling_shaders shaders{.path = nullptr, .bytes = std::data(embedded), .size = std::size(embedded)};
         return valid({{.holds = queue != nil, .reason = "a session needs a command queue"}})
-            .and_then([&] { return Queue::open(queue, {.shaders = std::span{&shaders, 1UZ}, .archives = given.archives != nullptr ? given.archives : "", .memory = given.memory}); })
-            .transform([&](std::shared_ptr<Queue> opened) { *session = std::make_unique<graphics_session>(graphics::scheduling::Executor{std::move(opened), given.prepared_limit}).release(); });
+            .and_then([&] { return Queue::open(queue, Opening::of(borrowed(opening), std::span{&shaders, 1UZ})); })
+            .transform([&](std::shared_ptr<Queue> opened) { *session = std::make_unique<graphics_session>(std::move(opened)).release(); });
     });
 }
 
 auto graphics_session_prepare(graphics_session* session, const graphics_operation* operations, size_t count, double* _Nullable seconds, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
     return reported(error, [&] {
-        return performed(viewed(operations, count), [&](std::span<const Operation> stated) { return session->executor.prepare(stated); }).transform([&](double predicted) {
+        return performed(viewed(operations, count), [&](std::span<const Operation> stated) { return session->queue->prepare(stated); }).transform([&](double predicted) {
             std::ranges::for_each(viewed(seconds, 1U), [predicted](double& into) { into = predicted; });
         });
     });
@@ -133,7 +136,7 @@ auto graphics_session_run(graphics_session* session, const graphics_operation* o
     return reported(error, [&] {
         const auto given = submission != nullptr ? *submission : graphics_submission{};
         return performed(
-            viewed(operations, count), [&](std::span<const Operation> stated) { return session->executor.run(stated, {.pace = given.pace, .cancelled = given.cancelled, .share = given.share}); });
+            viewed(operations, count), [&](std::span<const Operation> stated) { return session->queue->run(stated, {.pace = given.pace, .cancelled = given.cancelled, .share = given.share}); });
     });
 }
 
@@ -143,7 +146,7 @@ auto graphics_session_record(
     return reported(error, [&] {
         id<NSObject> held = nil;
         const auto record = [&](std::span<const Operation> stated) {
-            const auto written = session->executor.record(stated, *commands);
+            const auto written = session->queue->encode(stated, *commands);
             held = written.retained;
             return written.outcome;
         };
@@ -155,7 +158,7 @@ auto graphics_session_record(
     });
 }
 
-auto graphics_session_usage_read(const graphics_session* session) noexcept -> scheduling_usage { return session->executor.queue().usage(); }
+auto graphics_session_usage_read(const graphics_session* session) noexcept -> scheduling_usage { return session->queue->usage(); }
 
 auto graphics_session_close(graphics_session* _Nullable session) noexcept -> void { std::default_delete<graphics_session>{}(session); }
 
@@ -163,7 +166,7 @@ auto graphics_session_close(graphics_session* _Nullable session) noexcept -> voi
 
 auto graphics_shaders_create(graphics_session* session, const scheduling_shaders* source, graphics_shaders* _Nullable* _Nonnull shaders, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
-    return reported(error, [&] { return session->executor.queue().add(*source).transform([&](id<MTLLibrary> library) { *shaders = std::make_unique<graphics_shaders>(library).release(); }); });
+    return reported(error, [&] { return library_of(session->queue->device(), *source).transform([&](id<MTLLibrary> library) { *shaders = std::make_unique<graphics_shaders>(library).release(); }); });
 }
 
 auto graphics_shaders_destroy(graphics_shaders* _Nullable shaders) noexcept -> void { std::default_delete<graphics_shaders>{}(shaders); }

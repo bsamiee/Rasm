@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <tuple>
@@ -139,8 +140,16 @@ auto MTLTexture::gpuResourceID() -> MTLResourceID {
     return {std::bit_cast<std::uint64_t>(&pictured_)};
 }
 
-auto MTLTexture::view(std::size_t first, std::size_t count, const MTLTextureSwizzleChannels& channels) const -> std::shared_ptr<MTLTexture> {
-    const auto chosen = levels() | std::views::drop(first) | std::views::take(count);
+auto MTLTexture::view(std::size_t first, std::size_t count, std::optional<std::size_t> plane, const MTLTextureSwizzleChannels& channels) const -> std::shared_ptr<MTLTexture> {
+    std::vector<Image_level> chosen{std::from_range, levels() | std::views::drop(first) | std::views::take(count)};
+    std::ranges::for_each(plane, [&](std::size_t at) {
+        std::ranges::for_each(chosen, [at](Image_level& held) {
+#pragma clang unsafe_buffer_usage begin
+            held.first = static_cast<std::byte*>(held.first) + at * held.slice;
+#pragma clang unsafe_buffer_usage end
+            held.depth = 1U;
+        });
+    });
     const auto& [red, green, blue, alpha] = channels;
     auto memory = memory_;
     const auto& level = chosen.front();
@@ -149,11 +158,9 @@ auto MTLTexture::view(std::size_t first, std::size_t count, const MTLTextureSwiz
     memory.slice = level.slice;
     memory.width = level.width;
     memory.height = level.height;
-    memory.pictures = 0U;
-    std::vector<Image_level> flat{std::from_range, chosen};
-    std::ranges::for_each(flat, [](Image_level& held) static { held.depth = 1U; });
+    memory.pictures = plane ? 0U : memory.pictures;
     const auto lane = [&](MTLTextureSwizzle stated) { return lane_of(stated, image_.swizzle); };
-    return std::make_shared<MTLTexture>(memory, std::move(flat), kept_, std::array{lane(red), lane(green), lane(blue), lane(alpha)});
+    return std::make_shared<MTLTexture>(memory, std::move(chosen), kept_, std::array{lane(red), lane(green), lane(blue), lane(alpha)});
 }
 
 auto registered(std::shared_ptr<MTLTexture> made) -> std::shared_ptr<MTLTexture> {

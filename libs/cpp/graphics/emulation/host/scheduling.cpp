@@ -32,10 +32,9 @@
 #include "graphics/emulation/raster.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/pace.hpp"
+#include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/status.h"
-#include "graphics/scheduling/timing.h"
-#include "graphics/scheduling/timing.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/texture_memory.h"
 
@@ -85,17 +84,20 @@ auto counts_of(const MTLSize& size) -> std::array<std::uint32_t, 3U> {
     return {static_cast<std::uint32_t>(size.width), static_cast<std::uint32_t>(size.height), static_cast<std::uint32_t>(size.depth)};
 }
 
-auto group_of(const Pass& pass) -> std::array<std::uint32_t, 3U> { return pass.group.transform(counts_of).value_or(std::array{1U, 1U, 1U}); }
+auto group_of(const Pass& pass) -> std::array<std::uint32_t, 3U> {
+    const auto stated = pass.group.transform(counts_of).value_or(std::array{pass.unit == scheduling_unit_simdgroups ? emulation::Bindings{}.lanes : 1U, 1U, 1U});
+    return borrowed(emulation::kernel_named(pass.kernel.name)).transform([&](const emulation::Kernel& kernel) { return kernel.group[0] != 0U ? kernel.group : stated; }).value_or(stated);
+}
 
 auto grid_of(const Pass& pass) -> std::array<std::uint32_t, 3U> {
-    const auto counted = [&](const Counted_grid& stated) {
-        std::array<std::uint32_t, 3U> grid{};
+    auto grid = counts_of(pass.grid);
+    std::ranges::for_each(pass.counted, [&](const Range& counted) {
         const auto stored = std::as_writable_bytes(std::span{grid});
-        std::ranges::copy(bytes_of(stated.arguments).first(stored.size()), stored.begin());
-        std::ranges::transform(grid, group_of(pass), grid.begin(), [&](std::uint32_t count, std::uint32_t threads) { return stated.groups ? count * threads : count; });
-        return grid;
-    };
-    return pass.counted.transform(counted).value_or(counts_of(pass.grid));
+        std::ranges::copy(bytes_of(counted).first(stored.size()), stored.begin());
+    });
+    const bool groups = pass.unit != scheduling_unit_threads;
+    std::ranges::transform(grid, group_of(pass), grid.begin(), [&](std::uint32_t count, std::uint32_t threads) { return groups ? count * threads : count; });
+    return grid;
 }
 
 auto work_of(const Pass& pass) -> double { return std::ranges::fold_left(grid_of(pass), pass.weight, std::multiplies<double>{}); }
@@ -210,7 +212,9 @@ struct Queue::State {
     }
 };
 
-auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> { return std::make_shared<Queue>(std::make_shared<State>(opening.memory)); }
+auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> {
+    return std::make_shared<Queue>(std::make_shared<State>(opening.memory), opening.kept);
+}
 
 auto Queue::device() const -> id<MTLDevice> { return state_->device; }
 
@@ -219,10 +223,6 @@ auto Queue::memory() const -> Memory { return {device(), state_->memory}; }
 auto Queue::usage() const -> scheduling_usage {
     const std::unique_lock held{state_->lock};
     return state_->usage;
-}
-
-auto Queue::add(const scheduling_shaders&) const -> std::expected<id<MTLLibrary>, Failure> {
-    return failure(Cause::unsupported, "a processor runs the shaders its library was built with, and takes no others");
 }
 
 auto Queue::library(const std::string& function) const -> id<MTLLibrary> _Nullable { return emulation::kernel_named(function) != nullptr ? state_->library : id<MTLLibrary>{}; }
@@ -258,6 +258,8 @@ auto Queue::prepare(std::span<const Step> steps, const Submission& submission) c
 auto Queue::encode(std::span<const Step>, scheduling_commands&, std::shared_ptr<const void>) const -> Lent {
     return {.outcome = failure(Cause::unsupported, "work written into a command buffer needs a GPU")};
 }
+
+auto Queue::encode(std::span<const Operation>, scheduling_commands& commands) const -> Lent { return encode(std::span<const Step>{}, commands); }
 
 // --- [SCHEDULE]
 
@@ -388,6 +390,15 @@ auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::e
     });
 }
 
+auto texture_of(id<MTLResource> _Nullable resource) -> id<MTLTexture> _Nullable { return std::dynamic_pointer_cast<MTLTexture>(resource.object()); }
+
+auto buffer_of(id<MTLResource> _Nullable resource) -> id<MTLBuffer> _Nullable { return std::dynamic_pointer_cast<MTLBuffer>(resource.object()); }
+
+auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> id<MTLTexture> _Nullable {
+    return whole.object()->view(
+        level != 0U ? level - 1U : 0U, level != 0U ? 1U : whole.mipmapLevelCount, plane != 0U ? std::optional<std::size_t>{plane - 1U} : std::nullopt, MTLTextureSwizzleChannelsDefault);
+}
+
 auto Transients::open(const Memory& memory, std::span<const Transient> requests) -> std::expected<Transients, Failure> {
     const auto placed = [&](const Transient& request) {
         const auto resource = [](const auto& made) static { return id<MTLResource>{made}; };
@@ -395,7 +406,10 @@ auto Transients::open(const Memory& memory, std::span<const Transient> requests)
             [&](const Shape& shape) { return scheduling::texture(memory, shape).transform(resource); }, [&](std::size_t bytes) { return scheduling::buffer(memory, bytes).transform(resource); }
         });
     };
-    return data::outcomes::traverse(requests, placed).transform([](std::vector<id<MTLResource>> resources) static { return Transients{.heap = nil, .resources = std::move(resources)}; });
+    return data::outcomes::traverse(requests, placed).transform([](std::vector<id<MTLResource>> resources) static {
+        const auto bytes = std::ranges::fold_left(resources, std::uint64_t{}, [](std::uint64_t held, const id<MTLResource>& resource) static { return held + resource.allocatedSize; });
+        return Transients{.resources = std::move(resources), .bytes = bytes};
+    });
 }
 
 }

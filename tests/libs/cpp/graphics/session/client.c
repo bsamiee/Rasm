@@ -7,7 +7,7 @@
 
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/session/interface_digest.h"
 #include "graphics/session/session.h"
 

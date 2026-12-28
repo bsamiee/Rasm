@@ -14,7 +14,7 @@
 #endif
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/color/spaces.h"
 #include "paints.h"
 #endif

@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __OBJC__
@@ -67,15 +67,15 @@ typedef struct reconstruction_frame {
     METAL_OBJECT(MTLTexture) _Nullable exposure MEANING("One R16Float texel that color is multiplied by, null to measure the exposure of each frame");
     METAL_OBJECT(MTLTexture) _Nullable reactive MEANING("Share of its history each pixel gives up, 1 where no vector follows what it shows");
     const reconstruction_guides* _Nullable guides MEANING("Removes noise while it enlarges");
-    const reconstruction_interval* _Nullable interval MEANING(
-        "Makes the picture between this one and the previous in place of enlarging. It is encoded after the picture it leads to, and starts again where a picture passed without one");
+    const reconstruction_interval* _Nullable interval
+        MEANING("Makes the picture between this one and the previous in place of enlarging. It is encoded after the picture it leads to, and starts again where a picture passed without one");
     METAL_OBJECT(MTLFence) _Nullable fence MEANING("Waited for before the frame's textures are touched and updated after, for textures Metal does not track");
     metal_packed_float4x4 world_to_view MEANING("Read with guides and with an interval");
     metal_packed_float4x4 view_to_clip MEANING("Read with guides and with an interval, which takes the near and far distances and the field of view from it");
     packed_float2 jitter MEANING("Color pixels the whole picture is moved right and down in this frame, as in shading_camera_view");
     packed_float2 motion_scale MEANING("Color pixels, right and down, for a unit of motion, 0 for 1");
-    reconstruction_region content MEANING(
-        "Pixels the renderer filled in color, depth, motion and the reactive share, all 0 for the whole. Without noise guides its size may change from frame to frame and the history stays");
+    reconstruction_region content
+        MEANING("Pixels the renderer filled in color, depth, motion and the reactive share, all 0 for the whole. Without noise guides its size may change from frame to frame and the history stays");
     float pre_exposure MEANING("Factor color was already multiplied by, 0 for none");
     reconstruction_color_mode color_mode MEANING("How a picture without motion is encoded");
     uint32_t depth_reversed MEANING("1 where depth falls with distance");
@@ -109,26 +109,26 @@ typedef struct reconstruction_scaler reconstruction_scaler;
 [[gnu::nothrow]] reconstruction_support reconstruction_support_read(METAL_OBJECT(MTLDevice) device);
 
 [[gnu::nothrow]] MEANING("Pixels to render for an output, rounded up so that no side is enlarged past what the device allows for a moving view, with noise guides or without") reconstruction_size
-    reconstruction_render_size(METAL_OBJECT(MTLDevice) device, reconstruction_size output, float enlargement MEANING("Side of the output over that of the picture, 3 to render a third"));
+reconstruction_render_size(METAL_OBJECT(MTLDevice) device, reconstruction_size output, float enlargement MEANING("Side of the output over that of the picture, 3 to render a third"));
 
 [[gnu::nothrow]] MEANING("Shift of the picture for one frame of a sequence, at most half a pixel either way. The more it enlarges, the longer the sequence runs before it repeats") packed_float2
-    reconstruction_jitter(uint32_t frame, reconstruction_size color MEANING("Pixels the renderer fills"), reconstruction_size output MEANING("Pixels of the output"));
+reconstruction_jitter(uint32_t frame, reconstruction_size color MEANING("Pixels the renderer fills"), reconstruction_size output MEANING("Pixels of the output"));
 
 // --- [SCALER]
 
 [[gnu::nothrow]] MEANING("Opens one stream of frames. It keeps the history of enlarging beside that of the pictures in between, and one thread at a time encodes them, in the order their commands are "
                          "committed to one queue") scheduling_status
-    reconstruction_scaler_create(METAL_OBJECT(MTLDevice) device, reconstruction_scaler* _Nullable* _Nonnull scaler, void* _Nullable* _Nullable error);
+reconstruction_scaler_create(METAL_OBJECT(MTLDevice) device, reconstruction_scaler* _Nullable* _Nonnull scaler, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING(
-    "Builds what a frame like this needs and waits for its shaders, on any thread and beside the frames being encoded. A frame that finds nothing prepared does not wait, and runs "
-    "slower until MetalFX has compiled them") scheduling_status reconstruction_scaler_prepare(reconstruction_scaler* scaler,
-    const reconstruction_frame* frame MEANING("Only sizes, formats and the parts present are read"),
-    reconstruction_commands commands,
-    void* _Nullable* _Nullable error);
+[[gnu::nothrow]]
+MEANING("Builds what a frame like this needs and waits for its shaders, on any thread and beside the frames being encoded. A frame that finds nothing prepared does not wait, and runs "
+        "slower until MetalFX has compiled them") scheduling_status
+reconstruction_scaler_prepare(
+    reconstruction_scaler* scaler, const reconstruction_frame* frame MEANING("Only sizes, formats and the parts present are read"), reconstruction_commands commands, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Checks the whole frame before it records any of it. A refusal leaves commands and history as they were, and names the field at fault as the failure reason and under "
-                         "SCHEDULING_ERROR_CONTROL_KEY") scheduling_status reconstruction_scaler_encode(reconstruction_scaler* scaler,
+                         "SCHEDULING_ERROR_CONTROL_KEY") scheduling_status
+reconstruction_scaler_encode(reconstruction_scaler* scaler,
     const reconstruction_frame* frame,
     METAL_OBJECT(NSObject) commands MEANING("MTLCommandBuffer or MTL4CommandBuffer open for encoding. The call neither commits nor waits"),
     void* _Nullable* _Nullable resources MEANING("Receives one retained object to release once the commands have ended. Null is for a Metal 3 command buffer, which then keeps it itself"),

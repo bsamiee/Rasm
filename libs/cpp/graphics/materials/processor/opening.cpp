@@ -73,15 +73,14 @@ auto level_rows(id<MTLTexture> texture, std::size_t length) {
 
 // --- [LIBRARY]
 
-auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, const std::string& archives, std::uint64_t digest)
-    -> std::expected<std::unique_ptr<material_library>, Failure> {
+auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, Failure> {
     const auto catalog = std::make_shared<Catalog>();
     const auto read = [&](std::string_view listing) { return catalog->read(listing).and_then(compiled); };
     return (queue == nil ? std::expected<void, Failure>{} : failure(Cause::unsupported, "this library forms surfaces on the processor and takes no queue"))
         .and_then([&] { return read({std::data(own_listing), std::size(own_listing)}); })
         .and_then([&] { return each(sources, [&](const material_shaders& source) { return read(listing_of(source)); }); })
         .and_then([&] { return catalog->describe(); })
-        .and_then([&] { return scheduling::Queue::open(nil, {.archives = archives, .layout = digest}); })
+        .and_then([&] { return scheduling::Queue::open(nil, opening); })
         .transform([&](std::shared_ptr<scheduling::Queue> held) { return std::make_unique<material_library>(catalog, std::make_shared<const Library>(catalog, std::move(held))); });
 }
 
@@ -159,7 +158,7 @@ auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, M
 }
 
 auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::size_t count, MTLTextureSwizzleChannels channels) -> id<MTLTexture> _Nullable {
-    return texture != nil ? id<MTLTexture>{texture.object()->view(first, count, channels)} : id<MTLTexture>{};
+    return texture != nil ? id<MTLTexture>{texture.object()->view(first, count, 0U, channels)} : id<MTLTexture>{};
 }
 
 auto fill(id<MTLTexture> texture, std::span<const std::byte> texels) -> void {

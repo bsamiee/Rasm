@@ -5,6 +5,7 @@
 #include <objc/objc.h>
 #include <simd/simd.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <compare>
@@ -24,11 +25,11 @@
 #include <variant>
 #include <vector>
 
-#include "commands.h"
+#include "data/outcomes/overloaded.hpp"
 #include "outcome.hpp"
 #include "pace.h"
 #include "plan.h"
-#include "status.h"
+#include "queue.h"
 #include "transients.hpp"
 
 #pragma clang assume_nonnull begin
@@ -112,11 +113,6 @@ struct Argument {
     std::variant<Range, std::vector<std::byte>, id<MTLAccelerationStructure>> value;
 };
 
-struct Counted_grid {
-    Range arguments;
-    bool groups{true};
-};
-
 struct Group_memory {
     std::size_t slot;
     std::size_t bytes;
@@ -126,6 +122,7 @@ struct Pass {
     Kernel kernel;
     MTLSize grid{};
     MTLSize origin{};
+    scheduling_unit unit{scheduling_unit_threads};
     std::vector<id<MTLTexture> _Nullable> textures{};
     std::vector<Argument> arguments{};
     std::vector<id<MTLAllocation>> reached{};
@@ -134,7 +131,7 @@ struct Pass {
     std::vector<Group_memory> memory{};
     double weight{1.0};
     scheduling_axis_flags cut{scheduling_axis_flags_all};
-    std::optional<Counted_grid> counted{};
+    std::optional<Range> counted{};
     std::uint64_t workload{};
 };
 
@@ -161,8 +158,6 @@ struct Drawing {
     std::optional<Target> depth{};
     MTLSize size{};
     std::vector<Draw> draws{};
-
-    auto continues(const Drawing& later) const -> bool;
 };
 
 struct Access {
@@ -200,6 +195,57 @@ struct Mapping {
 
 struct Step : std::variant<Pass, Fill, Copy, Command, Framework, Mapping, Drawing> {
     using variant::variant;
+
+    auto drawing() -> std::optional<Drawing&> {
+        return visit<std::optional<Drawing&>>(data::outcomes::Overloaded{[](Drawing& held) static { return std::optional<Drawing&>{held}; }, [](auto&) static { return std::optional<Drawing&>{}; }});
+    }
+};
+
+// --- [PLANS]
+
+struct Bound {
+    id<MTLResource> _Nullable resource{};
+    std::size_t offset{};
+    std::uint64_t version{};
+    std::uint32_t passed{};
+    scheduling_format format{};
+};
+
+class Stream {
+public:
+    auto resource(std::uint32_t role) const -> id<MTLResource> _Nullable {
+        const auto found = std::ranges::find(pairs_, role, [](const Pair& pair) static { return pair.content.role; });
+        return found != pairs_.end() ? found->held : nil;
+    }
+
+    auto clear() -> void { pairs_.clear(); }
+
+private:
+    friend class Queue;
+
+    struct Pair {
+        scheduling_resource content;
+        id<MTLResource> held;
+        id<MTLResource> _Nullable spare{};
+    };
+
+    std::vector<Pair> pairs_{};
+};
+
+struct Operation {
+    scheduling_planner _Nullable planner{};
+    const void* record;
+    scheduling_request request{};
+    id<MTLLibrary> _Nullable library{};
+    std::span<Bound> resources{};
+    std::vector<id<MTLAllocation>> reached{};
+    Stream* _Nullable stream{};
+    std::function<std::expected<id<MTLResource>, Failure>(const scheduling_resource&, const Shape&)> allocate{};
+};
+
+struct Recording {
+    std::vector<Step> steps;
+    std::shared_ptr<const void> retained;
 };
 
 // --- [DEMANDS]
@@ -226,7 +272,19 @@ struct Opening {
     std::span<const id<MTLLibrary>> libraries{};
     std::filesystem::path archives{};
     std::optional<std::uint64_t> layout{};
+    std::optional<std::uint64_t> kept{};
     scheduling_memory memory{};
+
+    static auto of(std::optional<const scheduling_opening&> stated, std::span<const scheduling_shaders> shaders, std::optional<std::uint64_t> layout = {}) -> Opening {
+        const auto given = stated ? *stated : scheduling_opening{};
+        return {
+            .shaders = shaders,
+            .archives = given.archives != nullptr ? given.archives : "",
+            .layout = layout,
+            .kept = given.kept != 0U ? std::optional{given.kept} : std::nullopt,
+            .memory = given.memory
+        };
+    }
 };
 
 struct Submission {
@@ -243,15 +301,21 @@ public:
     Schedule(Schedule&&) = delete;
     virtual ~Schedule();
 
-    virtual auto run(std::span<const Pass> passes, Portion portion = {}) -> std::expected<void, Failure> = 0;
-    virtual auto run(std::span<const Step> steps, Portion portion = {}) -> std::expected<void, Failure> = 0;
     virtual auto wait() -> std::expected<void, Failure> = 0;
+
+    auto run(std::span<const Pass> passes, Portion portion = {}) -> std::expected<void, Failure> { return perform(passes, portion); }
+
+    auto run(std::span<const Step> steps, Portion portion = {}) -> std::expected<void, Failure> { return perform(steps, portion); }
 
     auto run(const Step& step, Portion portion = {}) -> std::expected<void, Failure> { return run(std::span{&step, 1UZ}, portion); }
 
     auto copy(id<MTLTexture> from, id<MTLTexture> into) -> std::expected<void, Failure> { return run(Copy{.from = from, .into = into}); }
 
     auto fill(Range range, std::uint8_t value = 0U) -> std::expected<void, Failure> { return run(Fill{.range = range, .value = value}); }
+
+protected:
+    virtual auto perform(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> = 0;
+    virtual auto perform(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> = 0;
 };
 
 struct Lent {
@@ -267,8 +331,7 @@ class Queue {
 public:
     struct State;
 
-    explicit Queue(std::shared_ptr<State> state)
-        : state_{std::move(state)} {}
+    Queue(std::shared_ptr<State> state, std::optional<std::uint64_t> kept);
 
     static auto open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure>;
 
@@ -278,9 +341,9 @@ public:
 
     auto usage() const -> scheduling_usage;
 
-    auto add(const scheduling_shaders& shaders) const -> std::expected<id<MTLLibrary>, Failure>;
-
     auto library(const std::string& function) const -> id<MTLLibrary> _Nullable;
+
+    // --- [PIPELINES]
 
     auto begin(std::span<const Kernel> kernels) const -> void;
 
@@ -289,6 +352,8 @@ public:
     auto prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}) const -> std::expected<void, Failure>;
 
     auto pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputePipelineState>, Failure>;
+
+    // --- [STEPS]
 
     auto demand(std::span<const Step> steps) const -> std::expected<Demand, Failure>;
 
@@ -306,10 +371,27 @@ public:
 
     auto encode(std::span<const Step> steps, scheduling_commands& commands, std::shared_ptr<const void> backing = {}) const -> Lent;
 
+    // --- [PLANS]
+
+    auto steps(std::span<const Operation> operations) const -> std::expected<Recording, Failure>;
+
+    auto prepare(std::span<const Operation> operations) const -> std::expected<double, Failure>;
+
+    auto run(std::span<const Operation> operations, const Submission& submission = {}) const -> std::expected<void, Failure>;
+
+    auto encode(std::span<const Operation> operations, scheduling_commands& commands) const -> Lent;
+
 private:
+    class Cache;
+    class Lowering;
+
     auto perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure>;
+    auto lowered(std::span<const Operation> operations, bool ahead, bool lent = false) const -> std::expected<std::shared_ptr<Lowering>, Failure>;
+    auto recorded(std::span<const Operation> operations, bool marked, bool lent = false) const -> std::expected<Recording, Failure>;
+    static auto followed(std::span<const Operation> operations, std::expected<void, Failure> outcome) -> std::expected<void, Failure>;
 
     std::shared_ptr<State> state_;
+    std::shared_ptr<Cache> cache_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -322,6 +404,14 @@ auto bytes(const Value& value) -> std::vector<std::byte> {
 
 auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool;
 
+auto library_of(id<MTLDevice> device, const scheduling_shaders& shaders) -> std::expected<id<MTLLibrary>, Failure>;
+
+auto refused(const scheduling_refusal& refusal) -> std::unexpected<Failure>;
+
 }
+
+struct graphics_session {
+    std::shared_ptr<graphics::scheduling::Queue> queue;
+};
 
 #pragma clang assume_nonnull end

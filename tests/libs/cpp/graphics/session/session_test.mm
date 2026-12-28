@@ -11,11 +11,10 @@
 #include <span>
 #include <utility>
 
-#include "graphics/scheduling/commands.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
 #include "metal/compute_harness.hpp"
 

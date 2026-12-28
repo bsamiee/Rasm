@@ -22,7 +22,6 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.h"
@@ -147,7 +146,7 @@ struct Planner {
 };
 
 struct Step {
-    const scheduling::Executor& executor;
+    const scheduling::Queue& queue;
     scheduling::Schedule& schedule;
     Pool& pool;
     std::vector<std::shared_ptr<const void>>& retained;
@@ -351,7 +350,7 @@ struct Frame {
 class World {
 public:
     World(simulation_library library, simulation_clock clock)
-        : library_{std::move(library)}, clock_{std::make_shared<const simulation_clock>(clock)}, pool_{library_.queue().memory()} {}
+        : library_{std::move(library)}, clock_{std::make_shared<const simulation_clock>(clock)}, pool_{library_.queue->memory()} {}
 
     World(World&&) = delete;
 

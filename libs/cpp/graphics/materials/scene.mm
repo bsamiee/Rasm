@@ -51,7 +51,6 @@
 using data::outcomes::each;
 using data::outcomes::traverse;
 using graphics::materials::answered;
-using graphics::materials::available;
 using graphics::materials::borrowed;
 using graphics::materials::independent;
 using graphics::materials::levels_of;
@@ -553,9 +552,9 @@ auto delivered(const graphics::scheduling::Memory& memory, material_bake& bake, 
     });
 }
 
-auto keep_within(std::vector<Held_bake>& bakes, std::span<const material_shape> stated, id<MTLDevice> device) -> void {
+auto keep_within(std::vector<Held_bake>& bakes, std::span<const material_shape> stated, const Library& library) -> void {
     std::erase_if(bakes, [&](const Held_bake& held) { return std::cmp_less_equal(std::ranges::count(stated, held.place.object, &material_shape::object), held.place.ordinal); });
-    const auto room = static_cast<double>(held_share) * static_cast<double>(available(device));
+    const auto room = static_cast<double>(held_share) * static_cast<double>(library.room());
     const auto size = [](const Held_bake& held) static { return static_cast<double>(held.bake->cost().bytes); };
     const auto fits = [&](std::size_t index) { return index == 0U || std::ranges::fold_left(bakes | std::views::take(index + 1U) | std::views::transform(size), 0.0, std::plus{}) <= room; };
     const auto kept = std::ranges::count_if(std::views::indices(bakes.size()), fits);
@@ -869,9 +868,10 @@ auto accessed(const std::ranges::input_range auto& read, std::vector<Access> tou
     return touched;
 }
 
-auto structure_of(id<MTLDevice> device, MTL4AccelerationStructureDescriptor* descriptor) -> std::expected<id<MTLAccelerationStructure>, Failure> {
+auto structure_of(const Library& library, MTL4AccelerationStructureDescriptor* descriptor) -> std::expected<id<MTLAccelerationStructure>, Failure> {
+    const auto device = library.device();
     const auto length = [device accelerationStructureSizesWithDescriptor:descriptor].accelerationStructureSize;
-    const bool fits = length > 0U && length <= available(device);
+    const bool fits = length > 0U && length <= library.room();
     return required(fits ? [device newAccelerationStructureWithSize:length] : nil, nil, "the shapes do not fit on this device", Cause::out_of_memory);
 }
 
@@ -883,7 +883,7 @@ auto build_forms(const Library& library, std::vector<Pending_form>& pending) -> 
     };
     const auto length = std::ranges::fold_left(pending | std::views::transform(scratch_of), 0UZ, std::ranges::max);
     const auto opened = [&](Pending_form& held) {
-        return structure_of(device, held.descriptor).transform([&](id<MTLAccelerationStructure> structure) {
+        return structure_of(library, held.descriptor).transform([&](id<MTLAccelerationStructure> structure) {
             held.form.structure = structure;
             held.form.refits = held.source ? held.source->refits + 1U : 0U;
         });
@@ -989,7 +989,7 @@ auto make_rays(const Library& library, std::span<const material_shape> stated, s
             descriptor.instanceDescriptorStride = sizeof(MTLIndirectAccelerationStructureInstanceDescriptor);
             descriptor.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeIndirect;
             const auto length = [device accelerationStructureSizesWithDescriptor:descriptor].buildScratchBufferSize;
-            return structure_of(device, descriptor).and_then([&](id<MTLAccelerationStructure> structure) {
+            return structure_of(library, descriptor).and_then([&](id<MTLAccelerationStructure> structure) {
                 return buffer(library.queue->memory(), length).and_then([&](id<MTLBuffer> scratch) {
                     const auto encode = [=](id<MTL4ComputeCommandEncoder> encoder) {
                         [encoder buildAccelerationStructure:structure descriptor:descriptor scratchBuffer:MTL4BufferRange{scratch.gpuAddress, scratch.length}];
@@ -1185,7 +1185,7 @@ auto formed_shapes(const Library& library, std::span<const material_shape> state
     };
     const auto formed = [&] {
         auto shapes = traverse(std::views::enumerate(stated), placed);
-        keep_within(bakes, stated, library.device());
+        keep_within(bakes, stated, library);
         return std::move(shapes).and_then(assembled);
     };
     return stated.empty() || stated.size() > UINT32_MAX / material_ray_kinds ? failure(Cause::invalid, "a scene needs one or more shapes") : formed();
@@ -1677,7 +1677,7 @@ auto sampler_for(material_scene& scene, std::span<const std::shared_ptr<const Su
         });
     };
     const auto opened = [&] {
-        const auto room = static_cast<std::uint64_t>(held_share * static_cast<double>(available(scene.library->device()))) / count;
+        const auto room = static_cast<std::uint64_t>(held_share * static_cast<double>(scene.library->room())) / count;
         return graphics::materials::open_sampler(*surface->source, std::min(room, most), scheduling_pace_shared).transform([&](auto made) {
             return std::ref(*held.emplace_back(Held_sampler{.surface = surface, .sampler = std::move(made)}).sampler);
         });
@@ -1750,7 +1750,7 @@ auto trace(const Drawing& drawing,
     const auto device = drawing.shapes.library->device();
     const auto& lens = first.view.camera.lens;
     const auto pieces = [](std::size_t length, std::size_t piece) static { return (length + piece - 1U) / piece; };
-    const auto capacity = std::min<std::uint64_t>(available(device), device.maxBufferLength) / sizeof(material_path);
+    const auto capacity = std::min<std::uint64_t>(drawing.shapes.library->room(), device.maxBufferLength) / sizeof(material_path);
     const auto full = static_cast<std::size_t>(std::min<std::uint64_t>(capacity, material_stored_paths)) / lens.width;
     const auto surfaces = std::size_t{first.bounces} + 2U;
     const auto steps = drawing.shapes.scatters() ? 2U * surfaces + first.scatterings : surfaces;
