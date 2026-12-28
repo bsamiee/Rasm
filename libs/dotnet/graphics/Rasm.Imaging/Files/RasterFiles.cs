@@ -260,7 +260,7 @@ internal static class RasterFiles {
     }
 
     [Description("Colors of a file, with the peak it states as their headroom where its encoding reaches past white")]
-    private static PixelContent Colored(AlphaConvention alpha, ColorEncoding encoding, RasterMetadata metadata)
+    private static PixelContent.Colors Colored(AlphaConvention alpha, ColorEncoding encoding, RasterMetadata metadata)
         => new PixelContent.Colors(alpha, encoding) {
             Headroom = encoding.Transfer switch {
                 Transfer.Linear or Transfer.Pq or Transfer.Hlg => float.Max(1f, (float)((metadata.Hdr?.MaxContentLightLevel ?? 0d) / DynamicRange.High.WhiteLuminance)),
@@ -339,7 +339,7 @@ internal static class RasterFiles {
 
         IO<Seq<DocumentLayer>> Read<TPixel>(PixelExtent canvas, ColorEncoding encoding) where TPixel : unmanaged, IPixelType<TPixel>
             => use(() => PsdImage.ReadLayers<TPixel>(PictureFile.Reader(source.Bytes), source.Basis, source.Context))
-                .Map(document => Stacked<TPixel>(document.Layers.ToLookup(static layer => layer.ParentIndex), -1, canvas, new PixelContent.Colors(AlphaConvention.Straight, Some(encoding)))).Bracket();
+                .Bind(document => IO.lift(Stacked<TPixel>(document.Layers.ToLookup(static layer => layer.ParentIndex), -1, canvas, new PixelContent.Colors(AlphaConvention.Straight, Some(encoding))))).Bracket();
     }
 
     private static Fin<Seq<DocumentLayer>> Stacked<TPixel>(ILookup<int, PsdLayerImage> layers, int parent, PixelExtent canvas, PixelContent content) where TPixel : unmanaged, IPixelType<TPixel>
