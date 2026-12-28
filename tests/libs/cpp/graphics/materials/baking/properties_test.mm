@@ -55,7 +55,8 @@ constexpr Region first_square{.texel = 0x1p-9F, .width = 32U, .height = 32U};
 constexpr Region first_tile{.texel = 0x1p-9F, .width = 32U, .height = 32U, .overlap = 0x1p-6F, .tiles = true};
 
 constexpr Relief_erosion rates{
-    .drift = {0.0F, 1.0F}, .steps = 16U, .rain = 0.002F, .evaporation = 1.0F, .fall = 0.002F, .repose = 0.6F, .strength = 1.5F, .mobility = 0.8F, .capacity = 4.0F, .abrasion = 10.0F, .settling = 40.0F
+    .storm = {.drift = {0.0F, 1.0F}, .rain = 0.02F, .film = 0.1F, .fall = 0.002F, .storms = 4.0F},
+    .ground = {.travel = 0x1p-5F, .soaking = 1.0F, .repose = 0.6F, .strength = 1.5F, .capacity = 0.1F, .abrasion = 10.0F, .settling = 40.0F}
 };
 
 constexpr Relief_sky_view sky{.radius = 0.05F, .slices = 8U, .steps = 16U};
@@ -196,7 +197,7 @@ auto specimens() {
             observe(
                 @{@"stage" : @"material_weathering",
                     @"base" : @"exposed_ground",
-                    @"weather" : @{@"steps" : @(rates.steps)}},
+                    @"weather" : @{@"ground" : @{@"travel" : @(rates.ground.travel)}}},
                 0x1p-9F),
             observe(
                 @{@"stage" : @"material_bark",

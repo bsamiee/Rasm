@@ -366,7 +366,6 @@ auto validate_domain(const material_program& stated, const material_domain& doma
                 .reason = "a tile closed by a cut needs 10 texels or more along each side that repeats"},
             {.holds = domain.across <= metal_wrap_mode_code_mirror && domain.down <= metal_wrap_mode_code_mirror, .reason = "the domain uses an unknown wrapping mode"},
             {.holds = search.slices <= relief_slices && search.steps <= relief_steps && search.steps != 1U, .reason = "sky exposure takes up to 64 slices and 2 to 256 steps, 0 for the usual count"},
-            {.holds = passes.weathering == nullptr || passes.weathering->steps <= std::max(domain.width, domain.height), .reason = "water travels at most the longer side of the domain"},
             {.holds = domain.padding <= 32767U, .reason = "padding reaches at most 32,767 texels"},
             {.holds = outline == nullptr || (outline->mask != nullptr && outline->channel < sizeof(simd_float4) / sizeof(float)), .reason = "an outline needs a mask and one of its four channels"},
             {.holds = outline == nullptr || std::max(domain.width, domain.height) <= (domain.across == metal_wrap_mode_code_periodic || domain.down == metal_wrap_mode_code_periodic ? 16384U : 32767U),
