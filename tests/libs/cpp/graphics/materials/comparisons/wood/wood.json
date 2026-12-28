@@ -38,8 +38,8 @@
                         "film": { "thickness": 5e-5 },
                         "pigments": {
                             "colorants": [
-                                { "pigment": "shading_pigment_iron_oxide_red", "share": 0.1 },
-                                { "pigment": "shading_pigment_ivory_black", "share": 0.03 }
+                                { "pigment": "iron_oxide_red", "share": 0.1 },
+                                { "pigment": "ivory_black", "share": 0.03 }
                             ]
                         },
                         "loss": { "age": 3.5 }

@@ -31,15 +31,15 @@
             {
                 "stage": "material_paint",
                 "coats": [
-                    { "name": "first", "base": "enamel", "film": { "roughness": 0.63 }, "pigments": { "colorants": [{ "pigment": "shading_pigment_yellow_ochre", "share": 0.25 }] }, "loss": { "age": 6.0 } },
+                    { "name": "first", "base": "enamel", "film": { "roughness": 0.63 }, "pigments": { "colorants": [{ "pigment": "yellow_ochre", "share": 0.25 }] }, "loss": { "age": 6.0 } },
                     {
                         "name": "second",
                         "base": "enamel",
                         "film": { "roughness": 0.57 },
                         "pigments": {
                             "colorants": [
-                                { "pigment": "shading_pigment_phthalo_blue", "share": 0.128 },
-                                { "pigment": "shading_pigment_titanium_white", "share": 0.05 }
+                                { "pigment": "phthalo_blue", "share": 0.128 },
+                                { "pigment": "titanium_white", "share": 0.05 }
                             ]
                         },
                         "loss": { "fronts": { "seed": 65 }, "age": 3.5 }
@@ -58,8 +58,8 @@
                         "film": { "roughness": 0.6 },
                         "pigments": {
                             "colorants": [
-                                { "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.15 },
-                                { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.008 }
+                                { "name": "titanium_white", "pigment": "titanium_white", "share": 0.15 },
+                                { "name": "yellow_ochre", "pigment": "yellow_ochre", "share": 0.008 }
                             ]
                         },
                         "loss": { "fronts": { "preference": { "shade": -1.2, "runoff": 1.2 }, "seed": 71 }, "age": 2.0, "edge": 2.8 }
@@ -120,9 +120,9 @@
                         "color": {
                             "pigments": {
                                 "colorants": [
-                                    { "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.03 },
-                                    { "name": "iron_oxide_yellow", "pigment": "shading_pigment_iron_oxide_yellow", "share": 0.35 },
-                                    { "name": "phthalo_green", "pigment": "shading_pigment_phthalo_green", "share": 0.004 }
+                                    { "name": "titanium_white", "pigment": "titanium_white", "share": 0.03 },
+                                    { "name": "iron_oxide_yellow", "pigment": "iron_oxide_yellow", "share": 0.35 },
+                                    { "name": "phthalo_green", "pigment": "phthalo_green", "share": 0.004 }
                                 ]
                             }
                         }
@@ -155,9 +155,9 @@
                         "color": {
                             "pigments": {
                                 "colorants": [
-                                    { "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.14 },
-                                    { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.0488 },
-                                    { "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.0219 }
+                                    { "name": "titanium_white", "pigment": "titanium_white", "share": 0.14 },
+                                    { "name": "yellow_ochre", "pigment": "yellow_ochre", "share": 0.0488 },
+                                    { "name": "ivory_black", "pigment": "ivory_black", "share": 0.0219 }
                                 ]
                             }
                         }

@@ -14,7 +14,7 @@
                 ],
                 "fixings": { "spacing": [0.0, 0.0] }
             },
-            { "stage": "material_paint", "base": "rolled", "coats": { "color": { "film": { "roughness": 0.62 }, "pigments": { "colorants": [{ "name": "titanium_white" }, { "name": "ivory_black", "share": 0.019 }, { "name": "yellow_ochre", "pigment": "shading_pigment_yellow_ochre", "share": 0.091 }] } } } }
+            { "stage": "material_paint", "base": "rolled", "coats": { "color": { "film": { "roughness": 0.62 }, "pigments": { "colorants": [{ "name": "titanium_white" }, { "name": "ivory_black", "share": 0.019 }, { "name": "yellow_ochre", "pigment": "yellow_ochre", "share": 0.091 }] } } } }
         ]
     },
     {
