@@ -26,7 +26,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_diffraction_rol
     imaging_diffraction_role_picture MEANING("Where the light of one point lands, in red, green and blue, around column width / 2 and row height / 2")
 } imaging_diffraction_role;
 
-typedef struct imaging_diffraction {
+typedef struct SUBJECT(light) imaging_diffraction {
     metal_iris_parameters iris;
     Lens_glass glass MEANING("What stands in the opening beside the blades. A ring, a grain of dust and a soft edge each bend light their own way");
     float radius PARAMETER(parameter_unit_pixel, 0.0F, 65536.0F, "Distance from the middle to the first dark ring of an equally wide round opening, at 0.55 um") USUAL(0.5F, 16.0F);
@@ -40,7 +40,7 @@ typedef struct imaging_diffraction_axis {
     float squeeze MEANING("Size of the opening down its texture over its size along the lines this pass sums");
 } imaging_diffraction_axis;
 
-typedef struct imaging_diffraction_view {
+typedef struct SUBJECT(light) imaging_diffraction_view {
     uint32_t rays MEANING("Directions the light leaves in");
     uint32_t taps MEANING("Steps along each of them");
     float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light at which a highlight starts to spread, 0 for all of it") USUAL(0.0F, 4.0F);

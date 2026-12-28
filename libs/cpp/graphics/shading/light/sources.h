@@ -29,7 +29,7 @@ enum { metal_most_lamps = 256, light_most_masks = 8 };
 
 typedef enum metal_light_shape : uint32_t { metal_light_shape_rectangle, metal_light_shape_ellipse, metal_light_shape_sphere, metal_light_shape_tube, metal_light_shape_distant } metal_light_shape;
 
-typedef struct light_mask {
+typedef struct SUBJECT(light) light_mask {
     metal_filtered_texture picture
         MEANING("Light each part lets pass, in color, as a window, a blind or leaves. Its rim goes on outside. Null for a dark card, which passes nothing inside its rim and hides nothing outside");
     packed_float3 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where the middle of the picture stands, in meters");
@@ -38,7 +38,7 @@ typedef struct light_mask {
     packed_float3 up PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Half its height in meters");
 } light_mask;
 
-typedef struct metal_light {
+typedef struct SUBJECT(light) metal_light {
     metal_filtered_texture picture MEANING("Emission across the face a point sees, which multiplies the radiance. Null for an even one");
     metal_filtered_texture profile MEANING("Intensity of a luminaire over its largest, the angle off the axis across from 0 to 180 degrees and the turn about it down. Null for the beam focus states");
     DEVICE_POINTER(light_mask) masks MEANING("Address of the first mask before it. All of them hide the same lamp, so a bar behind a leaf hides nothing twice");
@@ -58,7 +58,7 @@ typedef struct metal_light {
     uint32_t reserved;
 } metal_light;
 
-typedef struct metal_environment {
+typedef struct SUBJECT(light) metal_environment {
     metal_filtered_texture radiance MEANING("Equal-area octahedral map with every level, the weight each texel is sampled by in alpha");
     metal_filtered_texture filtered
         MEANING("The same map seen by rougher mirrors on each level, and by a diffuse surface on the last. Its outer texels lie on the rim of the map, so the rim closes without a seam");
@@ -67,7 +67,7 @@ typedef struct metal_environment {
     uint32_t reserved;
 } metal_environment;
 
-typedef struct metal_studio {
+typedef struct SUBJECT(light) metal_studio {
     packed_float3 sky PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Radiance from above");
     float ground PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sky that comes from below");
     packed_float3 horizon PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Radiance of a glow along the horizon");

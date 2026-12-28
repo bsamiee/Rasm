@@ -71,7 +71,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_volume_form : ui
     effect_volume_form_flame MEANING("A flame stands on the middle of the floor of the box, up its second axis")
 } effect_volume_form;
 
-typedef struct effect_volume {
+typedef struct SUBJECT(light) effect_volume {
     field_picture density MEANING("Density over the box, in kg/m3 for smoke and as a factor for any other medium. Its slot counts the volumes the caller gives, 0 for none, which leaves the box even");
     field_picture temperature MEANING("Heat in K, which makes the matter glow and the air bend light");
     field_picture burning MEANING("Fuel burned in kg/(m3 s), which the bands of the fire turn to light");
@@ -110,7 +110,7 @@ typedef struct effect_volume {
 
 // --- [LIGHT]
 
-typedef struct effect_volume_shade {
+typedef struct SUBJECT(light) effect_volume_shade {
     shading_camera_view view MEANING("Camera at the lamp that drew the depth. An equirectangular lens takes in every side at once");
     uint32_t lamp MEANING("Place of that lamp among the lamps, counted from 0");
     float bias PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Depth behind a surface where its shadow starts") USUAL(0.0F, 0.05F);
@@ -118,7 +118,7 @@ typedef struct effect_volume_shade {
 
 // --- [SCENE]
 
-typedef struct effect_volume_view {
+typedef struct SUBJECT(light) effect_volume_view {
     shading_camera_view camera MEANING("Its lens states the pixels of the finished picture");
     metal_march_parameters march MEANING("Steps are shared among the volumes a ray crosses, and the air between them takes none");
     metal_dome_light sky MEANING("Mean light from above and below");
@@ -153,7 +153,7 @@ static_assert(
 
 #pragma clang assume_nonnull begin
 
-typedef struct effect_volume_scene {
+typedef struct SUBJECT(light) effect_volume_scene {
     effect_volume_view view;
     uint32_t volume_count PARAMETER(
         parameter_unit_one, 0, effect_volume_most, "Volumes in the scene, which may overlap. Up to 8 hold matter and the rest are flames of up to 8 kinds, as candles of one kind are measured once");
