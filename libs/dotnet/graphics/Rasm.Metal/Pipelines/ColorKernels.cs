@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Media;
@@ -60,11 +61,16 @@ internal static class ColorKernels {
             ColorTransform.HueCurve curve => Call(Parameters.Of(bind => new Hue_curve_parameters {
                 style = curve.Style.Parameters(), luminance = curve.Working.Luminance, curves = bind(Knotted(s_hues.Map(kind => curve.Curves.Find(kind)))),
             })),
-            ColorTransform.HueRange range => Call(Parameters.Of(new Hue_range_parameters {
-                within = Qualified(range.Qualifier, range.Style, range.Working), shift = range.Shift,
-                saturation = range.Saturation, gain = range.Gain, tint = range.Tint, isolated = range.Isolated.Flag,
-            })),
-            ColorTransform.HueWeight weight => Call(Parameters.Of(Qualified(weight.Qualifier, weight.Style, weight.Working))),
+            ColorTransform.HueRange range => [Selective(range.Qualifier, range.Style, range.Working, new Imaging_selective_grade {
+                turn = range.Shift, chroma = range.Saturation, density = range.Density, stops = float.Log2(range.Gain), tint = range.Tint,
+                space = range.Perceived ? Imaging_hue_space.perceived : Imaging_hue_space.hexagonal,
+                shown = range.Isolated ? Imaging_selective_view.isolated : Imaging_selective_view.graded,
+            })],
+            ColorTransform.HueWeight weight => [Selective(weight.Qualifier, weight.Style, weight.Working, new Imaging_selective_grade { chroma = 1f, shown = Imaging_selective_view.matte })],
+            ColorTransform.Moves moves => Carried(moves),
+            ColorTransform.GamutFit fit => [Parameters.Of(new Imaging_gamut_fit {
+                source = fit.Source.Parameters(), target = fit.Target.Parameters(), onset = fit.Onset, peak = fit.Peak, inverted = fit.Inverted.Flag,
+            }).Called("imaging_gamut_fit")],
             ColorTransform.SelectiveColor selective => Call(Parameters.Of(bind => new Selective_color_parameters {
                 families = selective.Inks.Hues.IsEmpty ? default : bind(Families(selective.Inks.Hues)), count = (uint)selective.Inks.Hues.Count,
                 whites = Ink(selective.Inks.Whites), neutrals = Ink(selective.Inks.Neutrals), blacks = Ink(selective.Inks.Blacks),
@@ -180,8 +186,30 @@ internal static class ColorKernels {
 
     private static Vector3 Directed(CdlStyle style, Vector3 factor) => style.Forward ? factor : Vector3.One / Vector3.MaxNumber(factor, new Vector3(0.01f));
 
-    private static Hue_weight_parameters Qualified(HueRange range, GradingStyle style, Gamut working)
-        => new() { center = range.Center, width = range.Width, softness = range.Softness, style = style.Parameters(), luminance = working.Luminance };
+    private static Seq<KernelDispatch> Carried(ColorTransform.Moves moves) {
+        Seq<(Vector3 From, Vector3 To, Vector3 Reach)> held = moves.Colors.Filter(static row => row.From == row.To).Strict();
+        return toSeq(moves.Colors.Filter(static row => row.From != row.To).Chunk(int.Max((int)Imaging_color_moves_limit.rows - held.Count, 1))).Map(rows => {
+            Imaging_color_move[] records = [.. (held + toSeq(rows)).Map(static row => new Imaging_color_move { from = row.From, to = row.To, reach = row.Reach })];
+            return Parameters.Of(new Imaging_color_moves { count = (uint)records.Length, share = moves.Share }, payload: MemoryMarshal.AsBytes(records.AsSpan()))
+                .Called("imaging_color_moves", (long)Imaging_color_moves_limit.steps * records.Length);
+        });
+    }
+
+    private static KernelDispatch Selective(HueRange range, GradingStyle style, Gamut working, Imaging_selective_grade grade) {
+        bool encoded = style.Encoding.IsSome;
+        Seq<Parameters> terms = Seq(
+            Window(Selection_measure.hue, range.Center.X, range.Width.X, range.Softness.X),
+            Window(encoded ? Selection_measure.relative_colorfulness : Selection_measure.colorfulness, range.Center.Y, range.Width.Y, range.Softness.Y, scale: 1f / style.SaturationScale),
+            Window(encoded ? Selection_measure.light : Selection_measure.level, range.Center.Z, range.Width.Z, range.Softness.Z, offset: encoded ? float.Log2(Metering.MiddleGray) : 0f))
+            .Somes().Map(key => Parameters.Of(new Selection_term { key = key with { axis = working.Luminance }, join = Selection_join.intersect, share = 1f })).Strict();
+        return Parameters.Of(grade with { terms = (uint)terms.Count, light = new Light_weights { rgb = working.Luminance }, style = style.Parameters() })
+            .Record(terms).Called("imaging_selective_grade", 1L + terms.Count);
+
+        static Option<Selection_key> Window(Selection_measure measure, float center, float width, float softness, float scale = 1f, float offset = 0f)
+            => float.IsPositiveInfinity(width) ? None : new Selection_key {
+                measure = measure, low = (center - (width + softness) * 0.5f) * scale + offset, high = (center + (width + softness) * 0.5f) * scale + offset, softness = softness * 0.5f * scale,
+            };
+    }
 
     private static Vector3 Wheel(GradingRgbm wheel) => new Vector3(wheel.Red, wheel.Green, wheel.Blue) * wheel.Master;
 

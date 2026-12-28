@@ -5,7 +5,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Color_program_limit : uint32_t { color_program_limit_steps = 64U } Color_program_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Color_program_limit : uint32_t { color_program_limit_steps = 64U } Color_program_limit;
 
 typedef struct Step_table {
     uint32_t stride MEANING("Bytes to the next table of the step");
@@ -38,6 +38,17 @@ struct Table_texels {
     auto read(const uint2 at) const -> float4 { return texels[at.y * extent.x + at.x]; }
 };
 
+struct Step_records {
+    const device uchar* first;
+
+    static auto of(const device uchar* const payload, const int) -> Step_records { return {payload}; }
+};
+
+struct Step_site {
+    float2 point;
+    float2 extent;
+};
+
 template <typename... Argument>
 struct Step_arguments {};
 
@@ -64,33 +75,35 @@ template <typename Call>
     return call();
 }
 
-template <typename Call, typename Parameters, typename... Table, int... Index>
-[[gnu::always_inline]] inline auto with_tables(const device uchar* const step, const Call call, Step_arguments<Parameters, Table...>, metal::integer_sequence<int, Index...>) {
-    return call(Step_record<Parameters>::of(step), Table::of(payload_after<Parameters>(step), Index)...);
-}
-
 template <typename Call, typename Parameters, typename... Table>
-[[gnu::always_inline]] inline auto with_arguments(const device uchar* const step, const Call call, const Step_arguments<Parameters, Table...> arguments) {
-    return with_tables(step, call, arguments, metal::make_integer_sequence<int, int(sizeof...(Table))>{});
+[[gnu::always_inline]] inline auto with_arguments(const device uchar* const step, const Call call, Step_arguments<Parameters, Table...>) {
+    return [&]<int... Index>(metal::integer_sequence<int, Index...>) __attribute__((always_inline)) {
+        return call(Step_record<Parameters>::of(step), Table::of(payload_after<Parameters>(step), Index)...);
+    }(metal::make_integer_sequence<int, int(sizeof...(Table))>{});
 }
 
 template <auto& Applied, typename... Argument>
-[[gnu::always_inline]] inline auto stepped(const float4 color, const float2, const device uchar* const step, float3 (&)(float3, Argument...)) -> float4 {
+[[gnu::always_inline]] inline auto stepped(const float4 color, const Step_site, const device uchar* const step, float3 (&)(float3, Argument...)) -> float4 {
     return float4(with_arguments(step, [&](const Argument... held) __attribute__((always_inline)) { return Applied(color.rgb, held...); }, Step_arguments<Argument...>{}), color.a);
 }
 
 template <auto& Applied, typename... Argument>
-[[gnu::always_inline]] inline auto stepped(const float4 color, const float2 point, const device uchar* const step, float4 (&)(float4, float2, Argument...)) -> float4 {
-    return with_arguments(step, [&](const Argument... held) __attribute__((always_inline)) { return Applied(color, point, held...); }, Step_arguments<Argument...>{});
+[[gnu::always_inline]] inline auto stepped(const float4 color, const Step_site site, const device uchar* const step, float4 (&)(float4, float2, Argument...)) -> float4 {
+    return with_arguments(step, [&](const Argument... held) __attribute__((always_inline)) { return Applied(color, site.point, held...); }, Step_arguments<Argument...>{});
+}
+
+template <auto& Applied, typename... Argument>
+[[gnu::always_inline]] inline auto stepped(const float4 color, const Step_site site, const device uchar* const step, float4 (&)(float4, Step_site, Argument...)) -> float4 {
+    return with_arguments(step, [&](const Argument... held) __attribute__((always_inline)) { return Applied(color, site, held...); }, Step_arguments<Argument...>{});
 }
 
 template <auto& Only>
-[[gnu::always_inline]] inline auto run(const float4 color, const float2 point, const device uchar* const step) -> float4 {
-    return stepped<Only>(color, point, step, Only);
+[[gnu::always_inline]] inline auto run(const float4 color, const Step_site site, const device uchar* const step) -> float4 {
+    return stepped<Only>(color, site, step, Only);
 }
 
 template <auto& First, auto& Second, auto&... Rest>
-[[gnu::always_inline]] inline auto run(const float4 color, const float2 point, const device uchar* const step) -> float4 {
-    return run<Second, Rest...>(stepped<First>(color, point, step, First), point, next_record(step));
+[[gnu::always_inline]] inline auto run(const float4 color, const Step_site site, const device uchar* const step) -> float4 {
+    return run<Second, Rest...>(stepped<First>(color, site, step, First), site, next_record(step));
 }
 #endif

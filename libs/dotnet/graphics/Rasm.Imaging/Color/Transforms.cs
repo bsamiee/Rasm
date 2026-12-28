@@ -215,7 +215,15 @@ public closed record ColorTransform {
 
     public sealed record HueRange(Grade.HueRange Qualifier, GradingStyle Style, Gamut Working, float Shift, float Saturation, float Gain, bool Isolated) : ColorTransform {
         [Description("Light the range is mixed toward, with its share as the last component")] public Vector4 Tint { get; init; }
+        [Description("Dye added to the color's own, 1 for twice as much and -1 for none")] public float Density { get; init; }
+        [Description("Turns the hue and scales the chroma in Oklab, where a hue stays itself as chroma rises")] public bool Perceived { get; init; }
     }
+
+    [Description("Oklab colors carried from one place to another, each with its reach in lightness, in chroma and across hue. A color carried to itself holds")]
+    public sealed record Moves(Seq<(Vector3 From, Vector3 To, Vector3 Reach)> Colors, float Share = 1f) : ColorTransform;
+
+    [Description("Conversion between primaries that shrinks chroma at constant Oklab hue, from the edge of the source to the edge of the target")]
+    public sealed record GamutFit(Gamut Source, Gamut Target, float Onset = 0.8f, float Peak = 1f, bool Inverted = false) : ColorTransform;
 
     public sealed record HueWeight(Grade.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform;
 
@@ -259,7 +267,7 @@ public closed record ColorTransform {
             ],
             Sequence sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct(),
             Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or Transfer or GamutCompression or GamutCheck or Primary or Tone
-                or RgbCurve or HueCurve or HueRange or HueWeight or SelectiveColor or Wheels or Ramp or Aces or AcesFitted or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
+                or RgbCurve or HueCurve or HueRange or HueWeight or Moves or GamutFit or SelectiveColor or Wheels or Ramp or Aces or AcesFitted or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
         };
 
     protected virtual bool PrintMembers(StringBuilder builder) => false;
@@ -295,12 +303,13 @@ public closed record ColorTransform {
             Cdl cdl => cdl with { Style = cdl.Style.Inverse },
             Transfer transfer => transfer with { Inverted = !transfer.Inverted },
             GamutCompression compression => compression with { Inverted = !compression.Inverted },
+            GamutFit fit => fit with { Inverted = !fit.Inverted },
             Aces aces => aces with { Inverted = !aces.Inverted },
             AcesFitted fitted => fitted with { Inverted = !fitted.Inverted },
             PbrNeutral neutral => neutral with { Inverted = !neutral.Inverted },
             ToneCurve { Shape: not ToneCurveShape.Drago and not ToneCurveShape.Segmented } curve when curve.PreserveHue is 0f => curve with { Inverted = !curve.Inverted },
             Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
-            Cube or GamutCheck or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or SelectiveColor or Wheels or Ramp or ToneCurve or Eetf or NegativeDesaturation
+            Cube or GamutCheck or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Moves or SelectiveColor or Wheels or Ramp or ToneCurve or Eetf or NegativeDesaturation
                 or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
         };
 
