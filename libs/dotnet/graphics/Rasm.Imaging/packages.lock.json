@@ -38,15 +38,6 @@
         "resolved": "5.0.0-beta-78.p1adbc611",
         "contentHash": "hFJpQ4Y4GZfJXjLvvhXLnm5ZeAoqP3bSrO/41/CnIoMlG1P6J/0r6KBUnv9rrrE+imGIalgSdXyrPqm9wLg1Cw=="
       },
-      "LanguageExt.Json": {
-        "type": "Direct",
-        "requested": "[0.1.0, )",
-        "resolved": "0.1.0",
-        "contentHash": "JQxCqXcdi7J0yvVbQ3qVKzZZ\u002BdVIxGwg3cQfb1GhTKPJaYeXivSoWdUPUoA48Ibey5VcfnI9vRg\u002B3BbYqb0OGw==",
-        "dependencies": {
-          "LanguageExt.Core": "5.0.0-beta-77"
-        }
-      },
       "MathNet.Numerics": {
         "type": "Direct",
         "requested": "[6.0.0-beta2, )",

@@ -20,7 +20,6 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="Egami" />
         <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="LanguageExt.Json" />
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
