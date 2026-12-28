@@ -1,11 +1,10 @@
-import { isAbsolute, join, resolve } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Clock, Effect, FileSystem, Option, Predicate, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Option, Predicate, String, Struct } from 'effect';
 import { UserDirectories } from 'effect/persistence';
 import { CompilerCache } from '#/compiler-cache';
 import { Includes } from '#/includes';
@@ -13,7 +12,6 @@ import { Includes } from '#/includes';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ENVIRONMENT = [...Includes.environment, 'DEVELOPER_DIR', 'TOOLCHAINS', 'SDKROOT', 'MACOSX_DEPLOYMENT_TARGET'] as const;
-const DRIVER = [import.meta.url, import.meta.resolve('#/includes')].map((url) => hashFile(fileURLToPath(url)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,7 +27,7 @@ const MetalCompiler = Object.assign(
         const base = Array.findFirst([process.env['METAL_AIR_CACHE_DIR'], process.env['CCHROOT']].filter(Predicate.isNotUndefined), String.isNonEmpty);
         const cacheName = 'metal-air';
         const metalCache = yield* Option.match(base, { onNone: () => UserDirectories.make().cache(cacheName), onSome: (dir) => Effect.succeed(join(dir, cacheName)) });
-        const { capacity, permit, remember, sidecar } = yield* CompilerCache(root, join(metalCache, 'places'));
+        const { capacity, getOrCompute, sidecar } = yield* CompilerCache(root, join(metalCache, 'places'));
         const includes = new Includes({ root });
         const located = (path: string) => includes.located(resolve(root, path));
         const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof runProcess<never, never>>[1]) => runProcess(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, accepts: ({ status }) => status._tag === 'Exited', ...options });
@@ -38,26 +36,28 @@ const MetalCompiler = Object.assign(
             (ended) => ended.map(({ lines }) => lines[0]).join(' '),
         );
         const toolchain = stated ?? (yield* queried);
-        const identity = [DRIVER, toolchain, ENVIRONMENT.map((name) => process.env[name])];
-        const configured = (options: readonly string[]) => {
-            const { values } = parseArgs({ args: [...options], options: { config: { type: 'string', multiple: true } }, strict: false });
-            return (values.config ?? []).filter(Predicate.isString).map(located);
-        };
-        const invoke = Effect.fnUntraced(function* (words: readonly string[], output: string, configurations: readonly string[]) {
-            const [started, ended] = yield* permit(Effect.all([Clock.currentTimeMillis, xcrun(['metal', ...words, '-MD', '-MF', `${output}.d`, '-o', output])]));
+        const driver = [import.meta.url, import.meta.resolve('#/includes')].map((url) => hashFile(fileURLToPath(url)));
+        const identity = [driver, toolchain, ENVIRONMENT.map((name) => process.env[name])];
+        const configured = (args: readonly string[]) =>
+            Array.takeWhile(args, (word) => word !== '--')
+                .flatMap((word, index) => Array.fromNullishOr(word === '--config' ? args[index + 1] : /^--config=(?<path>.+)$/v.exec(word)?.groups?.['path']))
+                .map(located);
+        const invoke = Effect.fnUntraced(function* (words: readonly string[], output: string, configurations: readonly string[], unit: string) {
+            const ended = yield* xcrun(['metal', ...words, '-MD', '-MF', `${output}.d`, '-o', output]);
             const rule = yield* NxWorkspace.readOptional(`${output}.d`);
-            const files = Option.map(rule, (listed) =>
-                Array.dedupe([
-                    ...configurations,
-                    ...listed
+            const files = rule.pipe(
+                Option.map((listed) =>
+                    listed
                         .replaceAll('\\\n', ' ')
                         .matchAll(/(?:\\[^\n]|[^\s\\])+/gv)
-                        .toArray()
-                        .slice(1)
-                        .map(([path]) => located(path.replaceAll(/\\(?<literal>.)/gv, '$<literal>').replaceAll('$$', '$'))),
-                ]),
+                        .drop(1)
+                        .map(([path]) => located(path.replaceAll(/\\(?<literal>.)/gv, '$<literal>').replaceAll('$$', '$')))
+                        .toArray(),
+                ),
+                Option.filter((paths) => paths.includes(located(unit))),
+                Option.map((paths) => Array.dedupe([...configurations, ...paths])),
             );
-            return { started, text: ended.stderr, failed: !ended.hasExitCode(0), files };
+            return { text: ended.stderr, failed: !ended.hasExitCode(0), files };
         });
         const textures = Effect.fnUntraced(function* (folder: string, options: readonly string[], configurations: readonly string[]) {
             const headers = ['module.modulemap', 'textures.h'].map((name) => hashFile(join(folder, name)));
@@ -65,9 +65,17 @@ const MetalCompiler = Object.assign(
             const modules = (directory: string) => ['-fmodules-validate-input-files-content', `-fmodules-cache-path=${directory}`];
             const emit = ['-Xclang', '-module-file-deps', '-Xclang', '-emit-module', '-Xclang', '-fmodule-name=textures', '-x', 'metal', '-c'];
             const key = hashObject([identity, headers, options, configurations.map((file) => hashFile(resolve(root, file))), modules(cache), emit]);
-            const copied = yield* remember(hashObject([key, 'headers']), (output) => Effect.as(fs.copy(folder, output), { started: 0, text: '', failed: false, files: Option.some([]) }));
-            const flags = modules(join(copied.at, cache));
-            return yield* remember(key, (output) => invoke([...options, ...flags, ...emit, join(copied.at, 'module.modulemap')], output, configurations)).pipe(Effect.map(({ at, failed }) => [...flags, ...(failed ? [] : ['-Xclang', `-fmodule-file=${at}`])]));
+            const copied = yield* getOrCompute(hashObject([key, 'headers']), (output) => Effect.as(fs.copy(folder, output), { text: '', failed: false, files: Option.some([]) }));
+            const directory = yield* fs.realPath(copied.at);
+            const moduleCache = join(directory, cache);
+            const unit = join(directory, 'module.modulemap');
+            const flags = modules(moduleCache);
+            const { at, failed } = yield* getOrCompute(
+                key,
+                (output) => invoke([...options, ...flags, ...emit, unit], output, configurations, unit),
+                (path) => extname(path) === '.pcm' && NxWorkspace.isContained(relative(moduleCache, path)),
+            );
+            return failed ? flags : [...flags, '-Xclang', `-fmodule-file=${at}`];
         });
         const compiling = (mode: readonly string[]) =>
             Effect.fnUntraced(function* (unit: string, words: readonly string[], folder?: string) {
@@ -84,17 +92,16 @@ const MetalCompiler = Object.assign(
                 const configurations = configured(options);
                 const loaded = yield* folder === undefined ? Effect.succeed([]) : textures(folder, moduleOptions, configurations);
                 const args = [...options, ...loaded, ...mode, ...source];
-                return yield* remember(hashObject([identity, args]), (output) => invoke(args, output, configurations).pipe(Effect.map((made) => ({ ...made, files: Option.filter(made.files, (files) => files.includes(located(unit))) }))));
+                return yield* getOrCompute(hashObject([identity, args]), (output) => invoke(args, output, configurations, unit));
             });
         const link = Effect.fnUntraced(function* (inputs: readonly string[], flags: readonly string[]) {
             const files = inputs.map(located);
             const options = flags.filter(Boolean);
-            const read = [...configured(options), ...files];
-            return yield* remember(hashObject([identity, 'link', options, files]), (output) =>
-                permit(Effect.all([Clock.currentTimeMillis, xcrun(['metal', ...options, ...files, '-o', output])])).pipe(Effect.map(([started, ended]) => ({ started, text: ended.stderr, failed: !ended.hasExitCode(0), files: ended.hasExitCode(0) ? Option.some(read) : Option.none() }))),
+            return yield* getOrCompute(hashObject([identity, 'link', options, files]), (output) =>
+                Effect.map(xcrun(['metal', ...options, ...files, '-o', output]), (ended) => ({ text: ended.stderr, failed: !ended.hasExitCode(0), files: ended.hasExitCode(0) ? Option.some([...configured(options), ...files]) : Option.none() })),
             );
         });
-        return { capacity, xcrun, permit, sidecar, link, compile: compiling(['-gline-tables-only', '-frecord-sources', '-c']), analyze: compiling(['--analyze', '--analyzer-output', 'text']) };
+        return { capacity, xcrun, sidecar, link, compile: compiling(['-gline-tables-only', '-frecord-sources', '-c']), analyze: compiling(['--analyze', '--analyzer-output', 'text']) };
     }),
     { environment: ENVIRONMENT },
 );
