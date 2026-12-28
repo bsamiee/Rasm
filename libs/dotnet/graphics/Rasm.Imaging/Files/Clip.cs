@@ -75,8 +75,8 @@ public sealed partial record Clip([property: Description("The movie, or any one 
         => OperatingSystem.IsMacOSVersionAtLeast(26) && Movies.Exists(extension => extension.Equals(System.IO.Path.GetExtension(path), StringComparison.OrdinalIgnoreCase))
             ? AppleMovies.Open(path)
             : from files in IO.lift(() => Numbered(path))
-              from first in ImageFile.Open(files[0], static image => image.Pixels(new()).Map(pixels => (pixels.Extent, image.Metadata)))
-              select Sequenced(first.Extent, PicturesPerSecond, files.Length, first.Metadata, index => files[index], index => ImageFile.Streamed(files[index], new()));
+              from first in PictureFile.Open(files[0], static image => image.Pixels(new()).Map(pixels => (pixels.Extent, image.Metadata)))
+              select Sequenced(first.Extent, PicturesPerSecond, files.Length, first.Metadata, index => files[index], index => PictureFile.Streamed(files[index], new()));
 
     internal static PictureSequence Sequenced(PixelExtent extent, double rate, int count, FileMetadata metadata, Func<int, string> file, Func<int, IO<PixelStream>> opened)
         => new(extent, rate, index => new Picture.Image(new ImageSource.Deferred(

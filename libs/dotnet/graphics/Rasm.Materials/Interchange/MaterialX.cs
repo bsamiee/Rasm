@@ -54,7 +54,7 @@ public sealed record MaterialX : MaterialFormat {
     public override IO<Seq<MaterialImport>> Read(string path)
         => from source in IO.liftAsync(env => File.ReadAllTextAsync(path, env.Token))
            from graph in IO.lift(() => XDocument.Parse(source)).MapFail(error => Fault.Wrap(error, ImagingReason.Unreadable, path))
-           from read in Read(graph, file => ImageFile.Read(Path.GetFullPath(file, Path.GetDirectoryName(Path.GetFullPath(path)) ?? ""), values: true))
+           from read in Read(graph, file => PictureFile.Read(Path.GetFullPath(file, Path.GetDirectoryName(Path.GetFullPath(path)) ?? ""), values: true))
            select read;
 
     public static IO<Seq<MaterialImport>> Read(XDocument graph, Func<string, IO<PixelFrame>> open) => MaterialGraph.Opened(graph, open).Bind(static held => IO.lift(() => held.Materials));

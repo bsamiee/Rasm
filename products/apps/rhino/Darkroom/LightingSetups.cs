@@ -54,8 +54,8 @@ internal static class LightingSetups {
     // --- [SETUPS]
 
     private static IO<Unit> Photographed(CommandRun run)
-        => from file in GradeCommands.Filed(run.Document, FileChoice.Open, "Reference.Photograph", "Reference.Photograph", [.. ImageFile.Extensions])
-           from picture in ImageFile.Read(file.To())
+        => from file in GradeCommands.Filed(run.Document, FileChoice.Open, "Reference.Photograph", "Reference.Photograph", [.. PictureFile.Extensions])
+           from picture in PictureFile.Read(file.To())
            from lamps in Counted(run.Document, "Reference.Lamps", 8, 3)
            from lighting in IO.lift(() => ReferenceLighting.Of(picture, PictureRegion.Whole(picture.Extent), lamps))
            from kept in Added(run.Document, Path.GetFileNameWithoutExtension(file.To()), lighting)

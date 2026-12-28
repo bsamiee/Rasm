@@ -83,7 +83,7 @@ internal sealed record Photo(FilePath File, PixelFrame Pixels, Rasm.Skia.Media.I
         Atom(Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, Fin<Appearance> Look)>.None);
 
     internal static IO<Photo> Open(FilePath file)
-        => MaterialBake.InBackground(from pixels in ImageFile.Open(file.To(), static image => image.Pixels(new())
+        => MaterialBake.InBackground(from pixels in PictureFile.Open(file.To(), static image => image.Pixels(new())
                                          .Bind(static stored => IO.lift(stored.Rebased().Bind(Small))).Bind(static small => small.Cut()))
                                      from picture in IO.lift(MaterialSampling.Shown(pixels))
                                      select new Photo(file, pixels, new Rasm.Skia.Media.ImageSource.Still(picture)));

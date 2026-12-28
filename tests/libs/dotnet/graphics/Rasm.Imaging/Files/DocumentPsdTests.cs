@@ -31,7 +31,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         string path = await fixtures.PathAsync("layers.tif");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
-        ImageFile.Document document = await ImageFile.Document.From(depth, [
+        PictureFile.Document document = await PictureFile.Document.From(depth, [
             new DocumentLayer.Raster("Base", baseFrame, BlendingMode.Normal, 1f, Visible: true),
             new DocumentLayer.Folder("Group α", Some(BlendingMode.Multiply), 0.5f, Visible: true, Open: true, [
                 new DocumentLayer.Raster("Masked", topFrame, BlendingMode.Screen, 0.8f, Visible: true) { Mask = Some<PixelStream>(SolidFrame(extent, new(0f, 0f, 0f, 0.75f))) },
@@ -78,19 +78,19 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         PixelFrame preview = PixelFrame.Row([new(1f, 0.74997f, 0.74997f, 1f), new(1f, 0f, 0f, 1f)],
             new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)).ThrowIfFail();
         CancellationToken cancellation = TestContext.Current.CancellationToken;
-        ImageFile.Document document = await ImageFile.Document.From(OutputDepth.Float32,
+        PictureFile.Document document = await PictureFile.Document.From(OutputDepth.Float32,
             [new DocumentLayer.Raster("Paper", SolidFrame(extent, Vector4.One), BlendingMode.Normal, 1f, Visible: true), group],
             (_, _) => IO.pure(preview)).RunAsync(cancellation);
         string path = await fixtures.PathAsync("reopened.tif");
         await document.Save(path, FileMetadata.Empty).RunAsync(cancellation);
 
-        ImageFile.Document reopened = await ImageFile.Document.Read(path).RunAsync(cancellation);
+        PictureFile.Document reopened = await PictureFile.Document.Read(path).RunAsync(cancellation);
         DocumentLayer.Folder folderLayer = Assert.IsType<DocumentLayer.Folder>(reopened.Layers[1]);
         DocumentLayer.Raster painted = Assert.IsType<DocumentLayer.Raster>(folderLayer.Children[0]);
         (PixelFrame coverage, PixelFrame color, PixelFrame merged) = (await Assert.Single(painted.Mask.ToSeq()).Cut().RunAsync(cancellation),
             await painted.Pixels.Cut().RunAsync(cancellation), await reopened.Merged.Cut().RunAsync(cancellation));
 
-        Assert.Equal(["Paper", "Ink", "Draft", "試し"], await ImageFile.Layers(path).RunAsync(cancellation), StringComparer.Ordinal);
+        Assert.Equal(["Paper", "Ink", "Draft", "試し"], await PictureFile.Layers(path).RunAsync(cancellation), StringComparer.Ordinal);
         Assert.Equal("試し", folderLayer.Name);
         Assert.False(folderLayer.Open);
         Assert.False(folderLayer.Children[1].Visible);
@@ -103,11 +103,31 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task AMaskShowsTheLayerWhereItWasNeverPaintedIfItsRecordSaysSo() {
+        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
+        PixelFrame mask = new(Point.Empty, PixelExtent.Validated(1, 1).ThrowIfFail(), extent, new PixelContent.Values(), PixelSamples.Fill(1, 1, new Vector4(0f, 0f, 0f, 0.2f)));
+        PixelFrame ink = SolidFrame(extent, Vector4.One);
+        await using MemoryStream stream = new();
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        PictureFile.Document document = await PictureFile.Document.From(OutputDepth.UInt8,
+            [new DocumentLayer.Raster("Ink", ink, BlendingMode.Normal, 1f, Visible: true) { Mask = Some<PixelStream>(mask) }], (_, _) => IO.pure(ink)).RunAsync(cancellation);
+        await document.Write(FileMetadata.Empty, stream).RunAsync(cancellation);
+        byte[] file = stream.ToArray();
+        byte[] record = [20, 0, 0, 0, .. new byte[8], 1, 0, 0, 0, 1, 0, 0, 0];
+        file[file.AsSpan().IndexOf(record) + record.Length] = byte.MaxValue;
+
+        PictureFile.Document reopened = await PictureFile.Document.Read(new ImageLocation("mask.tif", file)).RunAsync(cancellation);
+        PixelFrame coverage = await Assert.Single(Assert.IsType<DocumentLayer.Raster>(Assert.Single(reopened.Layers)).Mask.ToSeq()).Cut().RunAsync(cancellation);
+
+        Assert.Equal([0.2f, 1f], [coverage[0].W, coverage[1].W]);
+    }
+
+    [Fact]
     public async Task LayerDiscoveryReadsNamesEvenWhenTheMergedStripIsCorrupt() {
         PixelFrame frame = SolidFrame(PixelExtent.Validated(2, 1).ThrowIfFail(), Vector4.One);
         string path = await fixtures.PathAsync("corrupt-preview.tif");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
-        ImageFile.Document document = await ImageFile.Document.From(OutputDepth.UInt8,
+        PictureFile.Document document = await PictureFile.Document.From(OutputDepth.UInt8,
             [new DocumentLayer.Raster("試し", frame, BlendingMode.Normal, 1f, Visible: true)], (_, _) => IO.pure(frame)).RunAsync(cancellation);
         await document.Save(path, FileMetadata.Empty).RunAsync(cancellation);
 
@@ -120,7 +140,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
             stream.Write([0, 0]);
         }
 
-        Assert.Equal("試し", Assert.Single(await ImageFile.Layers(path).RunAsync(cancellation)));
+        Assert.Equal("試し", Assert.Single(await PictureFile.Layers(path).RunAsync(cancellation)));
     }
 
     public static TheoryData<OutputDepth, int, ImagingReason> Refused { get; } = new() {
@@ -135,7 +155,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
     public async Task ADepthOrLayerCountIsRefusedAheadOfAMergedPictureOfTheWrongExtent(OutputDepth depth, int count, ImagingReason reason) {
         DocumentLayer.Raster layer = new("Ink", SolidFrame(PixelExtent.Validated(1, 1).ThrowIfFail(), Vector4.One), BlendingMode.Normal, 1f, Visible: true);
 
-        _ = await Expect.FailReasonAsync(ImageFile.Document.From(depth, toSeq(Enumerable.Repeat<DocumentLayer>(layer, count)),
+        _ = await Expect.FailReasonAsync(PictureFile.Document.From(depth, toSeq(Enumerable.Repeat<DocumentLayer>(layer, count)),
             static (_, _) => IO.pure(SolidFrame(PixelExtent.Validated(3, 2).ThrowIfFail(), Vector4.One))).Bind(static document => document.Merged.Cut()), reason);
     }
 

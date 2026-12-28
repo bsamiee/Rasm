@@ -58,7 +58,7 @@ public sealed class FrameArchive : IRenderedFrame {
 
     private static IO<FrameArchive> Opened(FilePath file)
         => from key in Generation(file)
-           from read in Imaging.Files.ImageFile.Exr.Open(file.To(), source => IO.lift(
+           from read in PictureFile.Exr.Open(file.To(), source => IO.lift(
                from light in source.Planes.Find(static plane => plane.Name == Some(RenderChannel.Rgba.Channel.ToString())).ToFin(Fault.Of(RhinoReason.Missing, (file, RenderChannel.Rgba.Channel)))
                from extent in light.DisplayExtent.ToFin(Fault.Of(RhinoReason.Missing, (file, nameof(ExrPlane.DisplayExtent))))
                from working in light.Content.Encoding.Map(static encoding => encoding.Gamut).ToFin(Fault.Of(RhinoReason.Missing, (file, nameof(Working))))
@@ -86,7 +86,7 @@ public sealed class FrameArchive : IRenderedFrame {
     internal IO<PixelFrame> Plane(RenderChannel.Standard channel, Rectangle region)
         => from current in Generation(File)
            from unchanged in IO.lift(Fault.Unless(current == Key, RhinoReason.Unreadable, File))
-           from read in Imaging.Files.ImageFile.Exr.Open(File.To(), source => source.Read(Some(channel.Channel.ToString()), region))
+           from read in PictureFile.Exr.Open(File.To(), source => source.Read(Some(channel.Channel.ToString()), region))
            select read;
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
@@ -143,7 +143,7 @@ public sealed class FrameArchive : IRenderedFrame {
                    Encoded(nameof(RenderSession.DataWindow), Some(Placed(view.Window.IfNone(new Rectangle(System.Drawing.Point.Empty, size)), extent, target))),
                    Encoded(nameof(RenderOwnerId), Some(owners)), Encoded(nameof(DocumentStamp), view.Stamp),
                    Encoded(nameof(PreviousCamera), view.PreviousCamera), Encoded(nameof(Time), view.Time)).Somes())
-               let layered = new Imaging.Files.ImageFile.Exr(new ExrLayer<PixelStream>(RenderChannel.Rgba.Channel.ToString(), picture, ExrChannels.Rgba).Cons(layers),
+               let layered = new PictureFile.Exr(new ExrLayer<PixelStream>(RenderChannel.Rgba.Channel.ToString(), picture, ExrChannels.Rgba).Cons(layers),
                    OutputDepth.Float32, ExrCompression.Zip, Multipart: !layers.IsEmpty)
                from written in FilePublication.Write(file.Layers, stream => layered.Write(new FileMetadata(software, clock.GetUtcNow(), density, fields), stream))
                select unit)

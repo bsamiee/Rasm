@@ -125,8 +125,8 @@ internal static class SceneLighting {
                 select unit)).Strict())),
         ("Setup", static doc => LightingSetups.Offered(doc).Map(setups => setups.Choose(row => row.Setup.Rig.Lights.ToOption().Map(lights => (row.Title, Add: Rigged(doc, lights)))).Strict())),
         ("Match", static doc => IO.pure(RigMatch.Presets.Map(match => (match.Title, Add:
-            from file in Prompt.Of(Word("Match"), new FileRequest(new FileRules(FileChoice.Open) { Kinds = [(Word("Match"), toSeq(ImageFile.Extensions))] })).Ask(doc)
-            from photograph in ImageFile.Read(file.To())
+            from file in Prompt.Of(Word("Match"), new FileRequest(new FileRules(FileChoice.Open) { Kinds = [(Word("Match"), toSeq(PictureFile.Extensions))] })).Ask(doc)
+            from photograph in PictureFile.Read(file.To())
             from renderer in MetalRenderer.Default
             from rig in renderer.Measured(match.Value.Arranged(photograph))
             from lights in IO.lift(rig.Lights)

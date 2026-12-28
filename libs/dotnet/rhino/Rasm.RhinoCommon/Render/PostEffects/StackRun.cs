@@ -359,22 +359,22 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            let picture = drawn.Pictures[0]
            from file in layers.Match(
                Some: held => (held with { Working = Working }).Read(view).Bind(beside => Layered(path, depth, held.Naming, picture, drawn.Value.Encoding, beside)),
-               None: () => IO.lift(Imaging.Files.ImageFile.Of(picture, path.To(), depth)))
+               None: () => IO.lift(PictureFile.Of(picture, path.To(), depth)))
            let stated = metadata.IfNone(() => FileMetadata.Empty with { Density = PrintWidth.Map(width => picture.Extent.Width / width.Inches) })
            from saved in file.Save(path.To(), drawn.Value.Encoding.Transfer is Transfer.Pq or Transfer.Hlg ? stated with { Mastered = stated.Mastered | Some(drawn.Value.Display) } : stated)
            select saved;
 
-    private IO<Imaging.Files.ImageFile> Layered(FilePath path, OutputDepth depth, ChannelNaming naming, PixelStream picture, ColorEncoding encoding, Seq<FrameLayer> beside) {
+    private IO<PictureFile> Layered(FilePath path, OutputDepth depth, ChannelNaming naming, PixelStream picture, ColorEncoding encoding, Seq<FrameLayer> beside) {
         ExrLayer<PixelStream> grade = naming.Beauty(picture, alpha: true);
         Option<ImageFormat> format = ImageFormat.Of(path.To());
         return format == Some(ImageFormat.Exr)
-                ? IO.pure<Imaging.Files.ImageFile>(new Imaging.Files.ImageFile.Exr(grade.Cons(beside.Map(static layer => layer.Layer)).Strict(), depth, ExrCompression.Zip, Multipart: true))
+                ? IO.pure<PictureFile>(new PictureFile.Exr(grade.Cons(beside.Map(static layer => layer.Layer)).Strict(), depth, ExrCompression.Zip, Multipart: true))
             : format == Some(ImageFormat.Tiff)
                 ? from renderer in Drawing
-                  from file in Imaging.Files.ImageFile.Document.From(depth, beside.Map(layer => Raster(layer.Layer.Name, layer.Converted(encoding), visible: false))
+                  from file in PictureFile.Document.From(depth, beside.Map(layer => Raster(layer.Layer.Name, layer.Converted(encoding), visible: false))
                       .Add(Raster(grade.Name, picture, visible: true)).Strict(), (pass, extent) => renderer.Rendered(pass, extent))
-                  select (Imaging.Files.ImageFile)file
-            : IO.fail<Imaging.Files.ImageFile>(Fault.Of(RhinoReason.Unsupported, path));
+                  select (PictureFile)file
+            : IO.fail<PictureFile>(Fault.Of(RhinoReason.Unsupported, path));
 
         static DocumentLayer Raster(Option<string> name, PixelStream pixels, bool visible) => new DocumentLayer.Raster(name.IfNone(""), pixels, BlendingMode.Normal, 1f, visible);
     }
