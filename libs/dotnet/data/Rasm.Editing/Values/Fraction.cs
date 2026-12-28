@@ -22,8 +22,8 @@ public readonly partial struct Fraction : IInterpolated<Fraction> {
 
     public float Distance(Fraction to) => float.Abs(to._value - _value);
 
-    public static Seq<Fraction> Partition(int count) {
-        int intervals = int.Max(2, count) - 1;
+    public static Seq<Fraction> Partition(int count, bool periodic = false) {
+        int intervals = periodic ? int.Max(1, count) : int.Max(2, count) - 1;
         return toSeq(Enumerable.Range(0, int.Max(0, count))).Map(index => new Fraction((float)((double)index / intervals)));
     }
 

@@ -36,7 +36,7 @@ public sealed partial class HueCurveKind {
     public partial CurveFrame Frame(GradingStyle style);
 
     internal ResponseCurve Neutral
-        => ResponseCurve.Validated((_periodic ? Fraction.Partition(7).Init : Fraction.Partition(3)).Map(at => new UnitPoint(at, Level(at, Frame(GradingStyle.Linear))))).ThrowIfFail();
+        => ResponseCurve.Sampled(_periodic ? 6 : 3, at => Level(at, Frame(GradingStyle.Linear)), _periodic);
 
     internal bool IsIdentity(ResponseCurve curve, CurveFrame frame)
         => (_slope is 0f || curve.Blend != ResponseBlend.Step) && curve.Knots.ForAll(knot => knot.Y == Level(knot.X, frame));
