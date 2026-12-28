@@ -37,7 +37,9 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_form :
     shading_ornament_form_sides MEANING("Bands run along the sides of the tiles, as in grids, bricks and lattice windows"),
     shading_ornament_form_contact MEANING("Straps leave the middle of each side at the contact angle, as in girih"),
     shading_ornament_form_joins MEANING("Bands join the sides of a tile, as in plaits, knots and Truchet tiles"),
-    shading_ornament_form_drawn MEANING("Bands are listed one by one, straight or bent. Without a list a dot as wide as the strap stands in the middle of each tile")
+    shading_ornament_form_drawn MEANING("Bands are listed one by one, straight or bent. Without a list a dot as wide as the strap stands in the middle of each tile"),
+    shading_ornament_form_midpoints MEANING("Join the midpoints of each triangle and repeat in its three corners. Each choice gives the kind of the middle triangle at one depth, largest first. The "
+                                            "last corners keep the original kind")
 } shading_ornament_form;
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_choosing : uint32_t {
@@ -105,7 +107,7 @@ typedef struct SUBJECT(pattern) shading_ornament_design {
     shading_ornament_join_rows joins;
     shading_ornament_arc_rows arcs;
     shading_ornament_choice_rows choices MEANING("Drawing of the panel, for listed choices: 0 leaves a tile out, and a strap turns back at its side. 1 and up take the choice of joins one lower, or "
-                                                 "raise the kind of a tile by one less");
+                                                 "raise the kind of a tile by one less. For midpoints, kinds by depth instead");
     shading_symmetry symmetry MEANING("Turns and mirrors that make one repeat out of what is listed");
     packed_float2 along PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "First step after which it repeats, 0 for a single figure");
     packed_float2 up PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Second step, 0 for a single figure or a border");

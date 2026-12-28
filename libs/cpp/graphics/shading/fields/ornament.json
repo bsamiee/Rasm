@@ -245,6 +245,15 @@
             "strap": { "base": "joint", "width": 0 },
             "size": 1
         },
+        "cosmati": {
+            "base": "triangle",
+            "title": "Cosmati pavement",
+            "source": "San Lorenzo fuori le Mura, CC0, https://commons.wikimedia.org/wiki/File:San_Lorenzo_fuori_le_Mura_17042017_01.jpg. Three white corners around a colored center. Four divisions after the Roman floors in https://www.formulas.it/sito/wp-content/uploads/2019/04/sierpinski-aplimat.pdf. The 320 mm side is assumed and the 4 mm joints fall within the 2 to 10 mm measured at Westminster Abbey.",
+            "design": { "form": "midpoints", "tiles": [{ "corners": 3, "count": 2 }], "choices": [1, 2, 1, 2] },
+            "strap": { "base": "joint", "width": 0.0125 },
+            "size": 0.32,
+            "reading": "piece"
+        },
         "herringbone": {
             "title": "Herringbone",
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",

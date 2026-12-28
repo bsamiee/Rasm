@@ -1,0 +1,30 @@
+{
+    "chains": {
+        "cosmati_pavement": {
+            "width": 0.64,
+            "source": "San Lorenzo fuori le Mura, CC0, as in the Cosmati triangle preset. Assumed colors for white marble, porphyry, serpentine and terracotta mortar, with the mortar worn down 2 mm after the Westminster survey.",
+            "fields": { "stone": { "stage": "field_ornament", "base": "cosmati" }, "mortar": { "stage": "field_ornament", "base": "cosmati", "reading": "strap" } },
+            "stages": [
+                { "stage": "material_plaster", "base": "gypsum_skim" },
+                {
+                    "stage": "material_adjustment",
+                    "property": "base",
+                    "operation": "over",
+                    "value": {
+                        "field": "stone",
+                        "lane": "y",
+                        "knots": [
+                            [0, [0.76, 0.72, 0.62, 0]],
+                            [1, [0.21, 0.045, 0.04, 0]],
+                            [2, [0.04, 0.13, 0.075, 0]]
+                        ],
+                        "blend": "linear"
+                    },
+                    "share": 1
+                },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.28, 0.15, 0.08, 0], "share": { "field": "mortar" } },
+                { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [-0.002, 0, 0, 0], "share": { "field": "mortar" } }
+            ]
+        }
+    }
+}

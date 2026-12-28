@@ -463,7 +463,7 @@ struct Panel {
     simd_double2 along;
     simd_double2 up;
 
-    auto choices() const -> std::span<const shading_ornament_choice> { return borrowed(design.choices.first, design.choices.count); }
+    auto choices() const -> std::span<const shading_ornament_choice> { return borrowed(design.choices.first, design.form == shading_ornament_form_midpoints ? 0U : design.choices.count); }
 
     auto stated() const -> std::array<std::size_t, 2> {
         const std::size_t columns = std::max(design.columns, 1U);
@@ -695,6 +695,33 @@ auto side_bands(const std::vector<Tile>& tiles) -> std::vector<Band> {
     return mapped(sides_of(tiles), [&](const Tile_side& side) { return Band{.row = banded(still(side.line.from), still(side.line.to)), .kinds = {tiles[side.tile].kind, std::nullopt}}; });
 }
 
+auto subdivided(const std::vector<Tile>& tiles, std::span<const shading_ornament_choice> levels) -> std::expected<std::vector<Band>, field_made> {
+    const auto triangles = std::ranges::count(tiles, 3UZ, &Tile::count);
+    const auto pieces = std::ranges::fold_left(levels, 1UZ, [](std::size_t count, shading_ornament_choice) static { return std::min<std::size_t>(3UZ * count + 1UZ, shading_ornament_no_piece); });
+    return require(static_cast<std::size_t>(triangles) * pieces < shading_ornament_no_piece, refusal(shading_ornament_reason_size)).transform([&] {
+        std::vector<Tile> parts;
+        const auto divide = [&](this const auto& again, const Tile& tile, std::span<const shading_ornament_choice> rest) -> void {
+            const auto split = [&] {
+                const Tile center{.corners = mapped(tile.ring(), &Curve::middle), .kind = rest.front().choice, .skip = tile.skip};
+                const std::size_t segments = 1UZ << (rest.size() - 1UZ);
+                parts.push_back(
+                    {.corners = gathered(center.ring(),
+                         [&](const Curve& edge) {
+                             return mapped(std::views::indices(segments), [&](std::size_t step) { return edge.at(static_cast<double>(step) / static_cast<double>(segments)); });
+                         }),
+                        .kind = center.kind,
+                        .skip = center.skip});
+                std::ranges::for_each(std::views::indices(tile.count()), [&](std::size_t index) {
+                    again(Tile{.corners = {tile.corners[index], center.corners[index], center.corners[(index + 2UZ) % 3UZ]}, .kind = tile.kind, .skip = tile.skip}, rest.subspan(1));
+                });
+            };
+            return rest.empty() || tile.count() != 3UZ ? parts.push_back(tile) : split();
+        };
+        std::ranges::for_each(tiles, [&](const Tile& tile) { divide(tile, levels); });
+        return side_bands(parts);
+    });
+}
+
 auto join_bands(const std::vector<Tile>& tiles, const Panel& panel) -> std::expected<std::vector<Band>, field_made> {
     const auto sides = sides_of(tiles);
     const auto drawn = [&](const shading_ornament_join& join) {
@@ -730,6 +757,8 @@ auto bands_of(const std::vector<Tile>& listed, const std::vector<Tile>& spread, 
     switch (panel.design.form) {
     case shading_ornament_form_sides:
         return side_bands(spread);
+    case shading_ornament_form_midpoints:
+        return subdivided(spread, borrowed(panel.design.choices.first, panel.design.choices.count));
     case shading_ornament_form_contact:
         return strapped();
     case shading_ornament_form_joins:
