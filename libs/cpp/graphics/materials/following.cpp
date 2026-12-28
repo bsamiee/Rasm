@@ -170,6 +170,8 @@ auto varies_inside_a_piece(Surface_field kind, std::span<const std::byte> record
     __builtin_verbose_trap("fields", "a field that reads a surface is of a kind no case names");
 }
 
+auto reads_the_tile_alone(Surface_field kind) -> bool { return kind == Surface_field::material_lift_joints || kind == Surface_field::material_wheel_paths; }
+
 auto united(const std::vector<std::uint32_t>& held, const std::vector<std::uint32_t>& more) -> std::vector<std::uint32_t> {
     std::vector<std::uint32_t> both{};
     std::ranges::set_union(held, more, std::back_inserter(both));
@@ -202,7 +204,8 @@ auto reads_of(std::span<const Surface_reads> earlier, const field_node& node) ->
         case field_member_kind_basis:
             return merged(held, {.reader = in_piece ? number : 0U, .following = in_piece});
         case field_member_kind_surface:
-            return merged(held, {.reader = number, .following = stated == 0U, .named = std::vector<std::uint32_t>(stated != 0U ? 1U : 0U, stated)});
+            return merged(
+                held, {.reader = stated == 0U && kind && reads_the_tile_alone(*kind) ? 0U : number, .following = stated == 0U, .named = std::vector<std::uint32_t>(stated != 0U ? 1U : 0U, stated)});
         case field_member_kind_picture:
         case field_member_kind_rows:
         case field_member_kind_authored:
