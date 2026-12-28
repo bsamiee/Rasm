@@ -151,8 +151,7 @@ class RenderHistory:
 
     def show(self, context: bpy.types.Context, render: StoredRender, /) -> Outcome[bpy.types.Image]:
         """Opens a stored render in the current Image Editor, or in the one showing renders from any other editor."""
-        space = option.of_optional(PyOpenColorIO.GetCurrentConfig().getColorSpace(render.space)).filter(lambda color: not color.isData())
-        settings = ImageSettings(colorspace=render.space, use_view_as_render=space.filter(lambda color: color.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE).is_some())
+        settings = ImageSettings(colorspace=render.space, use_view_as_render=scene_referred(PyOpenColorIO.GetCurrentConfig(), render.space))
         opened = self.images.acquire(
             self.addon.manifest.id,
             lambda: load_image(self.stored.files(render.key).frame, settings, check_existing=False),
@@ -258,6 +257,12 @@ def scene_linear(render: CompletedRender, /, *, raw: bool = False, view: Option[
     return combined((render.source if raw else render.read)(view=view), render.source_encoding if raw else render.encoding).bind(
         lambda pixels, encoding: converted_image(render.config, PyOpenColorIO.ROLE_SCENE_LINEAR, pixels, source=encoding)
     )
+
+
+def scene_referred(config: PyOpenColorIO.Config, space: str, /) -> bool:
+    """Whether colors of a space are light of the scene, which a view still shows, and not the colors of a display or data."""
+    found = option.of_optional(config.getColorSpace(space)).filter(lambda held: not held.isData())
+    return found.filter(lambda held: held.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE).is_some()
 
 
 def _write_picture(render: CompletedRender, path: Path, /) -> Outcome[Path]:

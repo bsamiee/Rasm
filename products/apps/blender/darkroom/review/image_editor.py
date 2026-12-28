@@ -37,7 +37,7 @@ def exposed(addon: Addon, scene: bpy.types.Scene) -> Outcome[DisplayView]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-frames: Final = Frames(view=formed)
+frames: Final = Frames()
 scopes: Final = Scopes(frames=frames)
 proof: Final = SoftProof(frames=frames)
 history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", view=exposed)
