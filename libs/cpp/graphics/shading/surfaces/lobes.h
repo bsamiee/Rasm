@@ -129,7 +129,9 @@ struct Mirror_lobe {
 
     auto rise() const -> float { return metal::max(metal::dot(axis, normal), narrowest); }
 
-    auto slope() const -> float { return metal::sqrt(rise() * along * across * metal::sqrt(1.0F - correlation * correlation)); }
+    auto slope() const -> float { return metal::sqrt(rise() * along * across * upright()); }
+
+    auto upright() const -> float { return metal::sqrt(1.0F - correlation * correlation); }
 
     auto alpha() const -> float {
         const float width = slope();
@@ -151,6 +153,15 @@ struct Mirror_lobe {
             return sine * safe_normalize(level) + metal::sqrt(1.0F - sine * sine) * outward;
         };
         return index != 1.0F ? entering() : direction;
+    }
+
+    auto emerging(const float3 inside) const -> float3 {
+        const auto bent = [&] {
+            const float3 heading = safe_normalize(inside);
+            const float3 level = index * (heading - metal::dot(heading, outward) * outward);
+            return level + metal::sqrt(metal::max(1.0F - metal::length_squared(level), narrowest * narrowest)) * outward;
+        };
+        return index != 1.0F ? bent() : inside;
     }
 
     struct Escape {
@@ -182,6 +193,7 @@ struct Mirror_lobe {
                 .across = index * across,
                 .facets = metal::min(index * facets, 1.0F),
                 .cosine = refraction_cosine(cosine, 1.0F / index),
+                .correlation = correlation,
             };
         };
         return index != 1.0F ? refracted() : *this;
@@ -192,7 +204,18 @@ struct Mirror_lobe {
     auto to_cosine() const -> metal::float3x3 {
         const metal::float3x3 surface = basis(normal, axis);
         const float lean = metal::dot(axis, surface[0]) / rise();
-        return metal::transpose(metal::float3x3((surface[0] - lean * normal) / along, surface[1] / metal::max(across, narrowest * narrowest), normal / rise()));
+        const float3 beside = surface[1] / metal::max(across, narrowest * narrowest);
+        return metal::transpose(metal::float3x3(((surface[0] - lean * normal) / along - correlation * beside) / upright(), beside, normal / rise()));
+    }
+
+    auto from_cosine(const float3 drawn) const -> float3 {
+        const metal::float3x3 surface = basis(normal, axis);
+        return along * metal::fma(upright(), drawn.x, correlation * drawn.y) * surface[0] + across * drawn.y * surface[1] + drawn.z * axis;
+    }
+
+    auto density(const float3 drawn) const -> float {
+        const float squared = metal::length_squared(drawn);
+        return M_1_PI_F * metal::max(drawn.z, 0.0F) / (squared * squared * along * metal::max(across, narrowest * narrowest) * rise() * upright());
     }
 
     template <typename Room>
@@ -362,6 +385,39 @@ struct Microfacets {
     }
 };
 
+// --- [RESPONSES]
+
+struct Incidence {
+    float3 outside;
+    float3 inside;
+    float radius;
+    float density;
+};
+
+struct Steady {
+    auto operator()(const float3, const float) const -> float { return 1.0F; }
+};
+
+struct Cosine_response {
+    enum : uint { fewest = 1U };
+
+    float3 color = float3(1.0F);
+    Steady flashing = {};
+
+    auto operator()(const Incidence at) const -> float3 { return at.density * color; }
+};
+
+template <uint Fewest, typename Flash, typename Value>
+struct Light_response {
+    enum : uint { fewest = Fewest };
+
+    float3 color;
+    Flash flashing;
+    Value value;
+
+    auto operator()(const Incidence at) const -> float3 { return value(at); }
+};
+
 struct Glints {
     float2 place = float2(0.0F);
     metal::float2x2 footprint = metal::float2x2(0.0F);
@@ -370,8 +426,6 @@ struct Glints {
 
     static constexpr constant float finest = 0x1p-10F;
     static constexpr constant int orientations = 8;
-
-    auto operator()(const float3, const float) const -> float { return 1.0F; }
 
     auto operator()(const Microfacets facets, const float3 half_vector, const float radius) const -> float {
         const float area = metal::abs(wedge(footprint[0], footprint[1]));
@@ -427,6 +481,11 @@ struct Glints {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <uint Fewest, typename Flash, typename Value>
+static inline auto responding(const float3 color, const Flash flashing, const Value value) -> Light_response<Fewest, Flash, Value> {
+    return {color, flashing, value};
+}
 
 // --- [FRESNEL_WEIGHTS]
 

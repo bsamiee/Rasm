@@ -4,6 +4,7 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/lobes.h"
+#include "sources.h"
 
 namespace shading {
 
@@ -15,17 +16,19 @@ struct Surroundings {
     Lights lamps;
     float3 point;
 
-    template <typename Sparkle>
-    auto arriving(const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
+    template <typename Response>
+    auto received(const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
         const Mirror_lobe shown = lobe.leaving();
-        const float3 mirrored = shown.reflected([&](const Mirror_lobe look) { return room.arriving(look); });
-        const float weight = sparkle(lobe.axis, lobe.slope());
-        const auto flashed = [&] { return mirrored + (weight - 1.0F) * metal::fdim(mirrored, room.arriving(Mirror_lobe::lambertian(shown.axis))); };
-        return (weight == 1.0F ? mirrored : flashed()) + lamps.arriving(point, lobe, sparkle);
-    }
-
-    auto fluoresced(const float3 normal, const fluorescence body) const -> float3 {
-        return lamps.fluoresced(point, normal, body) + lamp_emitter{}.fluoresced(body, room.arriving(Mirror_lobe::lambertian(normal)));
+        const auto around = [&] {
+            const float3 mirrored = shown.reflected([&](const Mirror_lobe look) { return room.arriving(look); });
+            const float weight = response.flashing(lobe.axis, lobe.slope());
+            const auto flashed = [&] { return mirrored + (weight - 1.0F) * metal::fdim(mirrored, room.arriving(Mirror_lobe::lambertian(shown.axis))); };
+            return weight == 1.0F ? mirrored : flashed();
+        };
+        const bool glows = body.yield > 0.0F;
+        const float3 surrounded = glows || metal::any(response.color != 0.0F) ? around() : float3(0.0F);
+        const Received lit = lamps.received(point, lobe, response, body);
+        return {response.color * surrounded + lit.radiance, (glows ? lamp_emitter{}.fluoresced(body, surrounded) : float3(0.0F)) + lit.glow};
     }
 };
 
@@ -45,16 +48,21 @@ struct Occluded_surroundings {
     Around around;
     Front front;
 
-    template <typename... Sparkle>
-    auto arriving(const Mirror_lobe lobe, const Sparkle... sparkle) const -> float3 {
+    auto arriving(const Mirror_lobe lobe) const -> float3 {
         const Foreground seen = front(lobe);
-        return seen.radiance + contribution(seen.transmittance, [&] { return around.arriving(seen.lobe, sparkle...); });
+        return seen.radiance + contribution(seen.transmittance, [&] { return around.arriving(seen.lobe); });
     }
 
-    auto fluoresced(const float3 normal, const fluorescence body) const -> float3 {
-        const Foreground seen = front(Mirror_lobe::lambertian(normal));
-        const float exciting = seen.transmittance.b;
-        return lamp_emitter{}.fluoresced(body, seen.radiance) + contribution(float3(exciting), [&] { return around.fluoresced(seen.lobe.axis, body); });
+    template <typename Response>
+    auto received(const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
+        const Foreground seen = front(lobe);
+        const auto passing = responding<Response::fewest>(
+            seen.transmittance * response.color,
+            [&](const float3 axis, const float slope) { return response.flashing(axis, slope); },
+            [&](const Incidence at) { return seen.transmittance * response(at); });
+        const Received beyond = metal::any(seen.transmittance > 0.0F) ? around.received(seen.lobe, passing, body) : Received{float3(0.0F), float3(0.0F)};
+        const float3 excited = body.yield > 0.0F ? lamp_emitter{}.fluoresced(body, seen.radiance) + seen.transmittance.b * beyond.glow : float3(0.0F);
+        return {response.color * seen.radiance + beyond.radiance, excited};
     }
 };
 

@@ -54,6 +54,9 @@ struct Shine {
 };
 
 struct Strike {
+    float metal;
+    float roughness;
+    float brushed;
     float coat;
     double angle;
     double inside;
@@ -74,6 +77,10 @@ auto direction(double cosine, double turn) -> packed_float4 {
 
 auto small_lamp(packed_float4 toward) -> metal_light {
     return {.shape = metal_light_shape_distant, .center = {.x = toward.x, .y = toward.y, .z = toward.z}, .angular_radius = 0.04F, .radiance = {.x = 1, .y = 1, .z = 1}};
+}
+
+auto sampled_mean(std::span<const std::array<float, 2>> drawn) -> double {
+    return std::ranges::fold_left(drawn, 0.0, [](double held, const std::array<float, 2>& next) static { return held + double(next[1]); }) / static_cast<double>(drawn.size());
 }
 
 auto finishes(float roughness) -> std::vector<Finish> {
@@ -345,29 +352,89 @@ TEST_CASE_METHOD(shading::Probes, "A response keeps the light it mirrors apart f
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "One evaluation lights bare and coated metal as sampling its lamp does, at grazing and short of the mirror direction too", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(shading::Probes, "One evaluation lights metal, plaster and lacquer as sampling a small lamp does, at grazing and across a brushed face too", "[gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 64;
-    const auto metal = [](float coat) static {
+    const auto struck = [](const Strike& strike) static {
         return white([&](metal_surface_properties& at) {
-            at.conductor = {0.9F, 0.9F, 0.9F, 1};
-            at.roughness = 0.4F;
-            at.coat.w = coat;
+            at.base = {0.7F, 0.7F, 0.7F, 1};
+            at.conductor = {0.9F, 0.9F, 0.9F, strike.metal};
+            at.roughness = strike.roughness;
+            at.anisotropy.x = strike.brushed;
+            at.diffuse_roughness = 0.5F;
+            at.coat.w = strike.coat;
             at.coat_roughness = 0.1F;
             at.coat_ior = 1.5F;
         });
     };
-    constexpr std::array strikes{Strike{1, 60, 8}, Strike{1, 60, 16}, Strike{1, 75, 8}, Strike{1, 75, 16}, Strike{0, 75, 8}, Strike{0, 85, 4}, Strike{0, 85, 8}};
-    const auto surfaces = strikes | std::views::transform([&](const Strike& at) { return metal(at.coat); }) | std::ranges::to<std::vector>();
+    constexpr std::array strikes{
+        Strike{1, 0.4F, 0, 1, 60, 8},
+        Strike{1, 0.4F, 0, 1, 60, 16},
+        Strike{1, 0.4F, 0, 1, 75, 8},
+        Strike{1, 0.4F, 0, 1, 75, 16},
+        Strike{1, 0.4F, 0, 0, 75, 8},
+        Strike{1, 0.4F, 0, 0, 85, 4},
+        Strike{1, 0.4F, 0, 0, 85, 8},
+        Strike{1, 0.6F, 0, 0, 85, 2},
+        Strike{1, 0.8F, 0, 0, 85, 8},
+        Strike{1, 0.4F, 0.9F, 0, 45, 25},
+        Strike{1, 0.4F, -0.9F, 0, 45, 25},
+        Strike{0, 0.7F, 0, 0, 85, 2},
+        Strike{0, 0.7F, 0, 0, 85, 110},
+        Strike{0, 0.7F, 0, 1, 45, -35}
+    };
+    const auto surfaces = strikes | std::views::transform(struck) | std::ranges::to<std::vector>();
     const auto views = strikes | std::views::transform([](const Strike& at) static { return direction(std::cos(at.angle * degree), 0); }) | std::ranges::to<std::vector>();
     const auto lamps =
         strikes | std::views::transform([](const Strike& at) static { return small_lamp(direction(std::cos((at.angle - at.inside) * degree), std::numbers::pi)); }) | std::ranges::to<std::vector>();
     const auto result = probe<std::array<float, 2>>("lamp_probe", views.size() * repeats, surfaces, views, lamps, std::array{repeats});
     std::ranges::for_each(std::views::indices(views.size()), [&](std::size_t item) {
         const auto drawn = std::span{result}.subspan(item * repeats, repeats);
-        const double sampled = std::ranges::fold_left(drawn, 0.0, [](double held, const std::array<float, 2>& next) static { return held + (double(next[1]) / repeats); });
-        CAPTURE(strikes[item].coat, strikes[item].angle, strikes[item].inside);
-        CHECK_THAT(double(drawn.front()[0]), WithinRel(sampled, 0.3));
+        CAPTURE(strikes[item].metal, strikes[item].roughness, strikes[item].brushed, strikes[item].coat, strikes[item].angle, strikes[item].inside);
+        CHECK_THAT(double(drawn.front()[0]), WithinRel(sampled_mean(drawn), 0.15));
     });
+}
+
+TEST_CASE_METHOD(shading::Probes, "Gloss lacquer mirrors the bars of a window where they stand", "[gpu][shading][reflectance]") {
+    constexpr std::uint32_t repeats = 256;
+    constexpr std::size_t side = 128;
+    constexpr std::size_t bar = 4;
+    constexpr float half = 0.6F;
+    constexpr float distance = 2;
+    const auto lacquer = white([](metal_surface_properties& at) static {
+        at.base = {0, 0, 0, 1};
+        at.specular.w = 0;
+        at.coat.w = 1;
+        at.coat_roughness = 0.1F;
+    });
+    const auto panes = std::views::indices(side * side) | std::views::transform([](std::size_t texel) static {
+        const auto barred = [](std::size_t at) static { return at < bar || at + bar >= side || (at + bar >= side / 2 && at < (side / 2) + bar); };
+        const float passed = barred(texel % side) || barred(texel / side) ? 0 : 1;
+        return std::array{passed, passed, passed, 1.0F};
+    }) | std::ranges::to<std::vector>();
+    const auto view = direction(std::cos(30 * degree), 0);
+    const auto window = [&](float shift) {
+        return metal_light{
+            .shape = metal_light_shape_rectangle,
+            .center = {.x = -distance * view.x, .y = shift, .z = distance * view.z},
+            .across = {.x = 0, .y = half, .z = 0},
+            .up = {.x = half * view.z, .y = 0, .z = half * view.x},
+            .radiance = {.x = 1, .y = 1, .z = 1}
+        };
+    };
+    const float middle = 0.5F * half;
+    const auto raised = [&](metal_light held) {
+        held.center.x += middle * view.z;
+        held.center.z += middle * view.x;
+        return held;
+    };
+    const std::array windows{raised(window(0)), raised(window(middle))};
+    const auto seen =
+        texture_probe<std::array<float, 2>>("window_probe", windows.size() * repeats, MTLSizeMake(side, side, 1), panes, std::array{lacquer}, std::array{view}, windows, std::array{repeats});
+    const auto on_bar = std::span{seen}.first(repeats);
+    const auto on_pane = std::span{seen}.last(repeats);
+    CHECK(on_bar.front()[0] < 0.5F * on_pane.front()[0]);
+    CHECK_THAT(double(on_bar.front()[0]), WithinAbs(sampled_mean(on_bar), 0.1 * sampled_mean(on_pane)));
+    CHECK_THAT(double(on_pane.front()[0]), WithinRel(sampled_mean(on_pane), 0.1));
 }
 
 TEST_CASE_METHOD(shading::Probes, "An opaque painted sheet keeps its lacquer and its raised relief seen from behind", "[gpu][shading][reflectance]") {

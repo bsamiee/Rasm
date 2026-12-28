@@ -546,7 +546,7 @@ auto first_light(constant material_path_view& view, constant metal_light* lights
         const Environment room{opens ? view.environment : with<&metal_environment::gain>(view.environment, float3(0.0F))};
         const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view.light_count, before)}, at.patch.point};
         const Lit_surface seen = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
-        return opacity * float4(seen.lit(around, -ray.direction, view.exterior_ior, view.white_luminance), float(opens));
+        return opacity * float4(seen.lit(around, -ray.direction, view.exterior_ior, view.white_luminance).radiance, float(opens));
     };
     const float3 behind = opens && opacity < 1.0F ? Environment{view.environment}.radiance(ray.direction) : float3(0.0F);
     return float4((1.0F - opacity) * behind, 0.0F) + (opacity > 0.0F ? lit() : float4(0.0F));

@@ -281,7 +281,7 @@ template <typename Content>
         Lamps<effect_layer_most_lamps, const device metal_light*>{lamps, body.light.lamps},
         float3(corner.x, -corner.y, form.depth() + backing.distance)
     };
-    const float3 light = surface.lit(response, backed(lit, toward, behind), body.light.white);
+    const float3 light = surface.lit(response, backed(lit, toward, behind), body.light.white).radiance;
     const float3 further = backing.brightness * (behind.passed * (1.0F - behind.through.a) * passed + (1.0F - behind.scattered.a) * diffused);
     const float open = metal::saturate(metal::min3(further.r, further.g, further.b));
     const float3 shown = light + likeliest_backdrop * metal::max(further - open, 0.0F);
