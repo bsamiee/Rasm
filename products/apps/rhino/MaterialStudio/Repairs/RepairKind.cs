@@ -160,9 +160,10 @@ internal sealed record RepairEvent(string Strokes, string Name, Option<(string S
         => design.Step(RepairPlan.Years).Bind(static step => step.Record<field_value>()).Map(static held => (double)held.value.X).IfNone(0d);
 
     private RepairLook Look(MaterialDesign design)
-        => new(RepairKind.Of(design, Name), design.Step(Name).Bind(static step => step.Entry("")).Bind(static entry => entry.Source),
-            design.Step(Strokes).Bind(static step => step.Record<field_stroke>()).Map(static stroke => stroke.reach),
-            design.Step(Name).Bind(static step => step.Record<material_layer>()).Map(static coat => coat.thickness));
+        => design.Step(Name).Bind(static step => step.Record<material_layer>().Map(coat => (Step: step, coat.thickness))) switch {
+            var coat => new(RepairKind.Of(design, Name), coat.Bind(static held => held.Step.Entry("")).Bind(static entry => entry.Source),
+                design.Step(Strokes).Bind(static step => step.Record<field_stroke>()).Map(static stroke => stroke.reach), coat.Map(static held => held.thickness)),
+        };
 
     private static Option<RepairEvent> Standing(MaterialDesign design, RepairLook look, double date)
         => Of(design).Find(held => held.Dated.Exists(dated => (float)dated.Date == (float)date) && held.Look(design) == look);
