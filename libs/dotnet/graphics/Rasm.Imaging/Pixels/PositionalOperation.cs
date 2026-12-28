@@ -95,13 +95,16 @@ public closed record PositionalOperation {
                 return new Picture.Positional(ids, new Matte(Picture.Of(new PixelFrame(default, size, size, new PixelContent.Values(), entries))));
             });
     }
-    public sealed record ChromaKey(SignalLight Screen, Gamut Working) : PositionalOperation {
-        [Description("Turns of hue around the screen's that go in full")] public float Width { get; init; } = 0.22f;
-        [Description("Turns of hue on each side over which the key fades")] public float Softness { get; init; } = 0.12f;
-        [Description("Chroma below which a color stays and above which hue alone decides")] public LevelRange Chroma { get; init; } = new(0.005f, 0.2f);
-        [Description("Share of the screen's color taken out of what it lit")] public float Spill { get; init; } = 0.5f;
-        [Description("Turns of hue beyond the key that count as lit by the screen")] public float SpillWidth { get; init; } = 0.08f;
-        [Description("Turns of hue on each side over which that fades beyond the key")] public float SpillSoftness { get; init; } = 0.12f;
+    [Description("Takes a backing out of a picture, by how far the backing's own channel stands above the other two. To key in part, mix the result with the picture before it")]
+    public sealed record ChromaKey(params Seq<Vector3> Backings) : PositionalOperation {
+        [Description("The backing alone, lit as it is in the shot, at any size. It takes the place of the lights above")] public Option<Picture> Plate { get; init; }
+        [Description("Light the new ground throws on the subject, as a blurred picture of it gives, at any size")] public Option<Picture> Ground { get; init; }
+        [Description("Light it throws the same everywhere, where there is no such picture")] public Vector3 Light { get; init; }
+        [Description("Where everything is subject whatever its color, in red")] public Option<Picture> Core { get; init; }
+        [Description("Where nothing is, in red, as for a rig beyond the edge of the screen")] public Option<Picture> Holdout { get; init; }
+        [Description("0 lets more of the backing through glass and smoke, 1 keeps yellows and cyans whole")] public float Balance { get; init; } = 0.5f;
+        [Description("Shares of the backing at the ends of the matte: all subject up to the first, nothing else from the second")] public LevelRange Bounds { get; init; } = new(0.1f, 0.9f);
+        [Description("Share of the backing's light taken off the subject, which gets as much of the new ground's in its place")] public float Spill { get; init; } = 0.5f;
     }
     public sealed record ThresholdMatte(Vector4 Foreground, Vector4 Background, float Threshold, float Softness, Gamut Working) : PositionalOperation;
     public sealed record ColorFill(Vector4 Color, BlendingMode Mode, BlendingSpace Space, uint Seed = 0u) : PositionalOperation;
