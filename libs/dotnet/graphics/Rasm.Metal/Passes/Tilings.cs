@@ -58,7 +58,7 @@ internal static class Tilings {
                         ColorKernels.Table(tiles.Encoding, tiles.Text, tiles.Background),
                     ]),
             Tiling.Glyphs glyphs => Fault.Unless(extent == glyphs.Extent, MetalReason.Mismatch, (extent, glyphs.Extent))
-                .Map(_ => Work.Draw(glyphs, glyphs.Extent, CoreImageRendering.Glyphs)),
+                .Map(_ => Work.Draw(glyphs, glyphs.Extent, GlyphFonts.Drawn)),
         };
 
     private static Fin<Work> Sites(Tiling.MosaicSites mosaic, PixelExtent extent) {

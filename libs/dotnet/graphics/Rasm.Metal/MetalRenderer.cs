@@ -6,7 +6,6 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using BitFaster.Caching;
-using CoreImage;
 using Foundation;
 using Metal;
 using Rasm.Imaging;
@@ -39,16 +38,12 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         internal PipelineCache Pipelines { get; }
         internal TexturePool Textures { get; }
         internal MpsKernelCache MpsKernels { get; }
-        internal GraphCache Graphs { get; }
-        internal HeldResource<CIContext> Context { get; }
 
         internal SharedDevice(IMTLDevice device) {
             Queue = Optional(device.CreateCommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)).ThrowIfFail();
             Pipelines = new PipelineCache(device);
             Textures = new TexturePool(device);
             MpsKernels = new MpsKernelCache(device);
-            Graphs = new GraphCache(device);
-            Context = new HeldResource<CIContext>(() => CoreImageRendering.Context(Queue));
             _nativeQueue = new HeldResource<IMTL4CommandQueue>(() => Optional(device.CreateMTL4CommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)));
         }
 
@@ -57,7 +52,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
         public void Dispose() {
             using NSAutoreleasePool pool = new();
-            _ = (toSeq(_opened.Values) + Seq<IDisposable>(_nativeQueue, Graphs, MpsKernels, Pipelines, Textures, Context, Queue))
+            _ = (toSeq(_opened.Values) + Seq<IDisposable>(_nativeQueue, MpsKernels, Pipelines, Textures, Queue))
                 .Map(static owned => Try.lift(owned.Dispose).Run()).Strict().Traverse(identity).As().ThrowIfFail();
         }
     }
@@ -107,8 +102,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     public GpuPace Pace { get; }
 
     internal MpsKernelCache MpsKernels => _shared.MpsKernels;
-    internal GraphCache Graphs => _shared.Graphs;
-    internal HeldResource<CIContext> Context => _shared.Context;
     internal Fin<IDenoiser> Denoiser => _denoiser.Value;
 
     [Description("How far the denoiser reads around a pixel, for cleaning a picture in windows that share one input scale")]

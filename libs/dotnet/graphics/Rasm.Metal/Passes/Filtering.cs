@@ -145,7 +145,12 @@ internal static class Filtering {
             ImageFilter.Foreground foreground => Pass(target => Restoration.Parted(target, foreground)),
             ImageFilter.KuwaharaSectors sectors => Pass(target => Sectors(target, sectors)),
             ImageFilter.EdgeResponse response => Pass(target => Respond(target, response.Operator)),
-            ImageFilter.Canny canny => Pass(target => CoreImageRendering.Canny(target, canny)),
+            ImageFilter.Canny canny => Pass(target => target.Scope.Record(nameof(Planners.imaging_edge_trace_plan), _ => new imaging_edge_trace {
+                source = new imaging_edge_source {
+                    measure = canny.Perceptual ? imaging_measure.perceived_lightness : imaging_measure.light, light = new Light_weights { rgb = new Vector3(1f / 3f) },
+                },
+                deviation = float.Max(0.5f, canny.Sigma.IfNone(1.6f)), low = canny.Low, high = canny.High, rounds = (uint)canny.HysteresisPasses.IfNone(1),
+            }, target.Extent, ((uint)imaging_edge_trace_role.edges, target.Destination), [((uint)imaging_edge_trace_role.scene, Some(target.Source))])),
             ImageFilter.Lines lines => Pass(target => Contours.Line(target, lines), lights: lines.Underlay.IsSome ? [lines.Line] : [lines.Line, lines.Under]),
             ImageFilter.CoherentLines lines => Pass(target => Inked(target, lines)),
             ImageFilter.EdgeMatte { Matte: var matte } edge => Pass(target =>

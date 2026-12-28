@@ -10,7 +10,7 @@ namespace Rasm.Metal.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class CoreImageTests {
+public sealed class PalettesAndGlyphsTests {
     [Fact]
     public async Task PaletteMappingReturnsTheNearestSwatchForEachPosition() {
         PixelExtent extent = PixelExtent.Validated(8, 4).ThrowIfFail();

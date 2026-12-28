@@ -2,9 +2,12 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance;
 using Metal;
+using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
+using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
 
 namespace Rasm.Metal.Pipelines;
@@ -26,10 +29,32 @@ internal static class QuantizationKernels {
             dither = new() { source = Threshold_code.dispersed, doublings = 3u, cell = posterized.Cell },
         }).Called(ShaderFunction.Quantized);
 
-    internal static Option<KernelRecord> Palette(Palettized palette)
-        => palette.Strength is 0f || palette.Pattern is DitherPattern.Rounding
-            ? None
-            : Some(Dithered(ShaderFunction.PaletteMapped, palette.Pattern, palette.Period, new Quantized { max_code = 1f, amount = palette.Strength, curve = Curve(new Transfer.Linear()) }));
+    internal static IO<Unit> Painted(CommandScope scope, Palettized palette, MPSImage input, MPSImage destination) {
+        DitherPattern pattern = palette.Strength is 0f ? Dither.Off.Pattern : palette.Pattern;
+        KernelRecord record = Dithered(ShaderFunction.PaletteMapped, pattern, palette.Period, new Quantized {
+            max_code = 1f, amount = pattern is DitherPattern.Rounding ? 0f : palette.Strength, curve = Curve(new Transfer.Linear()),
+        });
+        return (from entries in palette.Source switch {
+                    PaletteSource.Reduced reduced => Reduced(scope, input, reduced.Count),
+                    PaletteSource.Mapped mapped => scope.Image(mapped.Lights),
+                }
+                let colors = (long)entries.Width * (long)entries.Height
+                from held in IO.lift(Fault.Unless(colors <= (long)(record.GroupBytes > 0 ? Palette_limit.cached : Palette_limit.entries), ImagingReason.Range, colors))
+                from written in scope.Dispatch(record, destination, [input, entries])
+                select written).Bracket();
+    }
+
+    private static unsafe IO<MPSImage> Reduced(CommandScope scope, MPSImage input, int count)
+        => from extent in input.Colored
+           from strip in IO.lift(PixelExtent.Validated(count, 1))
+           from entries in scope.Scratch(strip)
+           from found in scope.Record(nameof(Planners.imaging_measurement_plan), pins => new imaging_measurement {
+               rows = pins.Of<Imaging_measured>(new[] { Statistics.Colors(Statistics.Whole(extent), None, stored: true) with { coverage = 1u } }), row_count = 1,
+               palette = pins.Of<imaging_palette>(new[] {
+                   new imaging_palette { count = (uint)count, turns = 20u, samples = uint.CreateSaturating(count * (long)Palette_limit.cluster_samples) },
+               }),
+           }, extent, ((uint)imaging_measurement_role.entries, entries), [((uint)imaging_measurement_role.picture, Some(input))])
+           select (MPSImage)entries;
 
     private static KernelRecord Dithered(ShaderFunction screened, DitherPattern pattern, uint period, Quantized record) {
         return pattern is DitherPattern.Diffusion diffusion ? Diffused(diffusion) : KernelRecord.Of(bind => record with {
