@@ -789,12 +789,14 @@ static inline auto rays_cut(const material_rays set, const Grain_point& at, cons
         const float side = metal::copysign(1.0F, at.through.value);
         const bool across = metal::abs(at.through.value) > metal::abs(at.across.value);
         const Dual<2> around = across ? turn(at.through * side, -at.across * side) : turn(at.across, at.through);
-        const Dual<2> radius = length(at.across, at.through);
-        const Dual<2> width = max(length(gradient(around.without_unresolved_variance())) * math_tau * radius, FLT_EPSILON * pitch);
+        const Dual<2> radius = length(at.across, at.through).without_unresolved_variance();
+        const Dual<2> azimuth = around.without_unresolved_variance();
+        const Dual<2> span_angle = max(length(gradient(azimuth)), metal::sqrt(12.0F * around.variance));
+        const Dual<2> width = max(span_angle * math_tau * radius, FLT_EPSILON * pitch);
         const Dual<2> crowded = max(width / set.pitch, length(gradient(at.along.without_unresolved_variance())) / set.height);
         const Dual<2> seen = frequency_clamp(0.5F * crowded);
         const Dual<2> mean = set.share();
-        const Dual<2> doublings = M_LOG2E_F * log(max(radius.without_unresolved_variance() / pitch, 1.0F));
+        const Dual<2> doublings = M_LOG2E_F * log(max(radius / pitch, 1.0F));
         constexpr float2 shift(0.0F, 0.5F);
         const float2 bands = metal::floor(doublings.value + shift);
         const float2 births = bands - shift + 0.5F;
@@ -805,7 +807,7 @@ static inline auto rays_cut(const material_rays set, const Grain_point& at, cons
                 constexpr uint columns = 8U;
                 const float count = counts[lane];
                 const float origin = across ? 0.25F * count * side : 0.0F;
-                const Dual<2> column = around * count + metal::fract(origin);
+                const Dual<2> column = azimuth * count + metal::fract(origin);
                 const Dual<2> arc = math_tau * radius / count;
                 const Dual<2> span = (width + set.width * tallest + 6.0F * faded) / max(arc, FLT_EPSILON * pitch);
                 const Dual<2> folded = smoothstep(float(columns) - 1.5F, float(columns) - 0.5F, span);
@@ -1081,7 +1083,8 @@ inline auto material_log_stain::reached(const Grain_point& at, const float radiu
         const float2 seat = straight.section();
         const float sight = fibers.light_depth * safe_div(wedge(seat, facing), metal::length(seat));
         const Dual<2> ray = rays_cut(wood.broad_rays, bent, branch(body, 13U), sight) + rays_cut(wood.fine_rays, bent, branch(body, 14U), sight);
-        const Dual<2> radiating = saturate(ray) * (1.0F - point.knot) * (1.0F - core);
+        const Dual<2> flecks = saturate(ray) * (1.0F - point.knot) * (1.0F - core);
+        const Dual<2> radiating = with<&Dual<2>::variance>(flecks, flecks.value * (1.0F - flecks.value));
         const material_vessels opening = wood.latewood_vessels.diameter > 0.0F && year.closed.value > 0.5F ? wood.latewood_vessels : wood.earlywood_vessels;
         const float reach = light_spread * fibers.light_depth;
         const Lumen_sample vessels = sample_vessel_relief(wood, wound, year, facing, fibers.length, branch(body, 12U));
