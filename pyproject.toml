@@ -939,7 +939,7 @@ exclude         = [
     "products/cli/mahak/",
     "tests/**/blender*/",
     "tests/libs/python/graphics/imaging-stubs/",
-    "tests/support/python/testing/ocio.py",
+    "**/testing/ocio.py",
 ]                                                # Blender folders and templates and the 3.13-only OCIO plugin resolve through the Blender uv root
 exclude-scripts = true                           # PEP 723 scripts check through their own inline environments
 

@@ -249,6 +249,7 @@ Inference rules:
 - Executor `check` runs the missed members of a batch in one process per command and gives each its own findings
 - Syntax errors stop a process, and members they leave unchecked are skipped and run again
 - Members join a process under the names others import them by, through their projection link, or by their path where nothing installs them
+- Ty reads a linked member through its link too, as it takes one file under two paths for two modules. The member's folder is read again for `missing-direct-dependency` alone, which knows members by their folder. Findings name that folder
 - Other packaged members run alone, as mypy refuses a file it finds under a second name
 - Checkers share one environment of the workspace, mypy only where its settings turn `import-not-found` off
 - Each uv root shares one mypy cache. Checks serialize writers and reserve the configured workers. Refurb parses serially without caching

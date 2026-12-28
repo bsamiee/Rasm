@@ -6,7 +6,7 @@ import { escapeGlob, hashArray, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Function, Glob, Number, Option, Order, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Formatter, Function, Glob, Number, Option, Order, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import { UvEnvironment } from '#/uv-environment';
 import { UvWorkspace } from '#/uv-workspace';
 
@@ -17,6 +17,7 @@ const SETTINGS = {
     mypy: { 'mypy.ini': ['mypy'], '.mypy.ini': ['mypy'], [MANIFEST]: ['tool', 'mypy'], 'setup.cfg': ['mypy'] },
     pytest: { 'pytest.toml': [], '.pytest.toml': [], 'pytest.ini': [], '.pytest.ini': [], [MANIFEST]: ['tool', 'pytest'], 'tox.ini': ['pytest'], 'setup.cfg': ['tool:pytest'] },
     refurb: { [MANIFEST]: ['tool', 'refurb'] },
+    ty: { 'ty.toml': ['rules'], [MANIFEST]: ['tool', 'ty', 'rules'] },
     vulture: { [MANIFEST]: ['tool', 'vulture'] },
 } as const satisfies Record<string, Record.ReadonlyRecord<string, readonly string[]>>;
 const CONFIGS: ReadonlySet<string> = new Set(Record.values(SETTINGS).flatMap(Struct.keys));
@@ -25,6 +26,7 @@ const PYTHON: readonly string[] = ['*.py', STUB_FILES];
 const TYPED_SOURCES = [...PYTHON, 'py.typed'];
 const IMPORTABLE = /^[\p{ID_Start}_]\p{ID_Continue}*(?:-stubs)?$/v;
 const MAX_AUTO_WORKERS = 8;
+const MEMBER_RULE = 'missing-direct-dependency';
 const MYPY_WORKERS = 'MYPY_NUM_WORKERS';
 const RESOLUTION = ['UV_CONFIG_FILE', 'UV_DEFAULT_INDEX', 'UV_EXCLUDE_NEWER', 'UV_INDEX', 'UV_NO_CONFIG', 'UV_PRERELEASE', 'UV_PREVIEW_FEATURES', 'UV_RESOLUTION'];
 const PURE_BACKENDS = /^(?:flit_core|hatchling|uv_build)(?:\.|$)/v;
@@ -38,10 +40,12 @@ const Patterns = Schema.Struct({ python_files: Schema.Union([Schema.String, stri
 const PytestSettings = Patterns.mapFields(Struct.assign({ ini_options: Schema.optionalKey(Patterns), pytest: Schema.optionalKey(Patterns) }));
 const MypyWorkers = Schema.Union([Schema.Literal('auto'), Schema.Int, Schema.FiniteFromString.check(Schema.isInt())]);
 const MypySettings = Schema.Struct({ platform: Schema.optionalKey(Schema.String), disable_error_code: Schema.Union([strings, Schema.String]).pipe(Schema.optionalKey), num_workers: Schema.optionalKey(MypyWorkers) });
+const TyRules = Schema.Struct({ all: Schema.optionalKey(Schema.String), [MEMBER_RULE]: Schema.optionalKey(Schema.String) });
 
 const decodePytest = Schema.decodeUnknownOption(PytestSettings);
 const decodeMypy = Schema.decodeUnknownOption(MypySettings);
 const decodeMypyWorkers = Schema.decodeUnknownOption(MypyWorkers);
+const decodeTyRules = Schema.decodeUnknownOption(TyRules);
 
 // --- [OPTIONS]
 
@@ -170,6 +174,7 @@ const plugin = Plugin({
             const sourceGlobs = [posix.join(escapeGlob(root), '**', '*.py.lock'), ...outermostProjects.map((projectRoot) => posix.join(escapeGlob(projectRoot), '**', '*.{py,pyi}'))];
             const [scriptLocks = [], ...sourceFiles] = yield* context.glob(sourceGlobs);
             const pythonFiles = sourceFiles.flat();
+            const linkOf = (project: (typeof projects)[number]) => Array.head((manifests[project.id]?.editables ?? []).flatMap((base) => editablesOf(base).targets.flatMap(({ rel, link }) => (rel === project.root ? [{ base, link }] : []))));
             const definitions = projects.map((member) => {
                 const excludedRoots = outermostRoots(separateRoots.filter((folder) => folder !== member.root && NxWorkspace.isContained(posix.relative(member.root, folder))));
                 const excludedFolders = new Set(excludedRoots);
@@ -267,7 +272,7 @@ const plugin = Plugin({
                         caches = Array.empty<string>(),
                         folders = leaves,
                         extraFiles = Array.empty<string>(),
-                        place = (paths: readonly string[]): { readonly args: readonly string[]; readonly source?: string; readonly base?: string } => ({ args: paths }),
+                        place = (paths: readonly string[]): { readonly args: readonly string[]; readonly source?: string; readonly base?: string; readonly links?: Record.ReadonlyRecord<string, string> } => ({ args: paths }),
                         matches = PYTHON,
                         ignore = Array.empty<string>(),
                         inputGlobs = TYPED_SOURCES,
@@ -368,6 +373,19 @@ const plugin = Plugin({
                     variables: ['FONTCONFIG_FILE', 'PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'],
                 };
                 const tyFolders = isUvRoot ? outermostProjects : [];
+                const placeLinks = (paths: readonly string[]) => {
+                    const links = Record.fromEntries(projects.flatMap((project) => Option.toArray(Option.map(linkOf(project), ({ link }) => [NxWorkspace.relativize(root, link), NxWorkspace.relativize(root, project.root)] as const))));
+                    const folders = Record.values(links);
+                    const inside = folders.filter((path) => NxWorkspace.isContained(path));
+                    const memberLevel = settings('ty').pipe(
+                        Option.filter(({ directory }) => directory === root),
+                        Option.flatMap(({ table }) => decodeTyRules(table)),
+                        Option.flatMapNullishOr((rules) => rules[MEMBER_RULE] ?? rules.all),
+                        Option.match({ onNone: () => '', onSome: (level) => `,${MEMBER_RULE}=${Formatter.formatJson(level)}` }),
+                    );
+                    const includes = Formatter.formatJson(inside.map((path) => posix.join(Glob.escape(path), '**')));
+                    return Record.isEmptyRecord(links) ? { args: paths } : { args: [...paths.filter((path) => inside.includes(path) || !folders.includes(path)), ...Record.keys(links), ...(inside.length > 0 ? ['--config', `overrides=[{include=${includes},rules={all="ignore"${memberLevel}}}]`] : [])], links };
+                };
                 const startOf = (tool: keyof typeof SETTINGS) => Option.match(settings(tool), { onNone: () => (NxWorkspace.isContained(posix.relative(root, member.root)) ? root : member.root), onSome: Struct.get('directory') });
                 const mypyRoot = startOf('mypy');
                 const mypySettings = settings('mypy').pipe(Option.flatMap(({ table }) => decodeMypy(table)));
@@ -379,8 +397,7 @@ const plugin = Plugin({
                     Option.flatMapNullishOr(Struct.get('disable_error_code')),
                     Option.exists((codes) => (Predicate.isString(codes) ? codes.split(/[\s,]+/v) : codes).some((code) => code === 'import' || code === 'import-not-found')),
                 );
-                const imported = Array.head((manifests[member.id]?.editables ?? []).flatMap((base) => editablesOf(base).targets.flatMap(({ rel, link }) => (rel === member.root ? [{ base, link }] : []))));
-                const placement = imported.pipe(
+                const placement = linkOf(member).pipe(
                     Option.map(({ base, link }): { readonly source: string; readonly base?: string } => ({ source: NxWorkspace.relativize(mypyRoot, link), base: NxWorkspace.relativize(mypyRoot, base) })),
                     Option.orElse(() => Option.liftPredicate({ source: NxWorkspace.relativize(mypyRoot, member.root) }, ({ source }) => !packaged && source.split('/').every((part) => IMPORTABLE.test(part)))),
                 );
@@ -398,7 +415,8 @@ const plugin = Plugin({
                             weight: 5,
                             folders: tyFolders,
                             extraFiles: Array.dedupe(context.options.typeCheckFiles?.[root] ?? []),
-                            configs: ['ty.toml', MANIFEST],
+                            place: placeLinks,
+                            configs: Struct.keys(SETTINGS.ty),
                             inputGlobs: [...TYPED_SOURCES, MANIFEST, '.ignore', '.gitignore'],
                             variables: ['PYTHONPATH', 'TY_CONFIG_FILE', 'TY_UV', 'UV'],
                             env: { UV_LOCKED: 'true', UV_FROZEN: 'false' },
