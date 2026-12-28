@@ -1,19 +1,16 @@
 #pragma once
 
-#include "graphics/materials/layouts/units.h"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/embedded.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/materials/weathering/handling.h"
-#include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_ice_swarms = 2, material_ice_layers = 8 };
+enum { material_ice_layers = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -66,18 +63,6 @@ typedef struct ROLE(wear, 0.3F) material_ice_candling {
     uint32_t seed MEANING("Draw of the crystals");
     STAGE
 } material_ice_candling;
-
-typedef struct ROLE(substance, 0.5F) material_ice {
-    material_units blocks MEANING("Cubes or blocks it froze or was sawn in, a sheet without end where no size is given");
-    material_solid body MEANING("Clear and white ice, dirt, cracks and faces");
-    material_ice_tubes tubes;
-    material_ice_bubbles bubbles MEANING("Trains, stacks and scattered bubbles")[material_ice_swarms];
-    material_ice_candling candling;
-    material_backing below MEANING("Water, pad or bed under the ice");
-    material_scratches cuts MEANING("Cuts of skates and sleds");
-    material_liquid glaze MEANING("Melt that froze again over the cuts, none where its body is not stated");
-    STAGE
-} material_ice;
 
 #ifdef __METAL_VERSION__
 
@@ -228,14 +213,6 @@ inline auto material_ice_growth::frame() const -> metal::float3x3 {
         return deep.replaced(frosted, mouth * whitening, held.constituent).with<&Surface_state::pieces>(held.pieces.parted(key, 0.0F)).raised(relief);
     };
     return metal::min(breadth, parting) > 0.0F ? loosened() : held;
-}
-
-// --- [LAYERING]
-
-[[gnu::always_inline]] inline auto material_ice::operator()(const Surface_state held) const -> Surface_state {
-    const Surface_state frozen = recessed(blocks.laid(held)) >> body >> tubes >> bubbles >> candling >> below;
-    const Surface_state cut = cuts.strokes.active() ? worn_by(frozen, cuts) : frozen;
-    return pierced(glaze.body.stated() ? cut >> glaze : cut);
 }
 
 #endif
