@@ -11,6 +11,7 @@
 #include <span>
 #include <vector>
 
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/session/session.h"
 #include "metal/buffer.hpp"
 #include "metal/operation.hpp"
@@ -62,7 +63,7 @@ struct Pane {
             std::array<graphics_resource, effect_drops_role_film + 1U> resources{};
             resources[effect_drops_role_picture].object = stage.plane(stage.size);
             const graphics_operation operation{
-                .planner = reinterpret_cast<scheduling_planner>(effect_drops_plan),
+                .planner = graphics::scheduling::planner_of(effect_drops_plan),
                 .record = &scene,
                 .request = {.width = side, .height = side},
                 .resources = resources.data(),

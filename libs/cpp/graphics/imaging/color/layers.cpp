@@ -6,10 +6,10 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -23,6 +23,7 @@ namespace graphics::imaging {
 
 namespace {
 
+using scheduling::each_row;
 using scheduling::Field_chain;
 using scheduling::Handle;
 using scheduling::listed;
@@ -33,17 +34,6 @@ using scheduling::Resource;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-struct Named_picture {
-    std::uint32_t imaging_laid_layer::* number;
-    std::size_t offset;
-};
-
-constexpr std::array named_pictures{
-    Named_picture{.number = &imaging_laid_layer::picture, .offset = offsetof(Layer_parameters, picture)},
-    Named_picture{.number = &imaging_laid_layer::transmission, .offset = offsetof(Layer_parameters, transmission)},
-    Named_picture{.number = &imaging_laid_layer::mask, .offset = offsetof(Layer_parameters, mask)}
-};
 
 constexpr Layer_parameters ground_layer{
     .picture = {},
@@ -81,15 +71,34 @@ struct Chains {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [PICTURES]
+
+auto numbers_of(const Layer_parameters& layer) -> std::array<std::uint64_t, 3> {
+    static_assert(offsetof(Layer_parameters, transmission) == sizeof(metal_table_texture) && offsetof(Layer_parameters, mask) == 2U * sizeof(metal_table_texture));
+    return {layer.picture.handle, layer.transmission.handle, layer.mask.handle};
+}
+
+auto handles_of(std::span<const Layer_parameters> layers, std::span<const Resource> pictures) -> std::vector<Handle> {
+    const auto number = [layers](const auto& place) { return numbers_of(layers[std::get<0>(place)])[std::get<1>(place)]; };
+    const auto bound = [&](const auto& place) {
+        const auto [layer, lane] = place;
+        return Handle{.record = 0U, .offset = layer * sizeof(Layer_parameters) + lane * sizeof(metal_table_texture), .texture = pictures[number(place) - 1U]};
+    };
+    return std::views::cartesian_product(std::views::indices(layers.size()), std::views::indices(3UZ))
+           | std::views::filter([&](const auto& place) { return number(place) != 0U; })
+           | std::views::transform(bound)
+           | std::ranges::to<std::vector>();
+}
+
 // --- [REFUSALS]
 
-auto carried(std::span<const imaging_laid_layer> layers, std::uint32_t pictures, const Chains& chains) -> std::expected<void, scheduling_refusal> {
+auto carried(std::span<const Layer_parameters> layers, std::uint64_t pictures, const Chains& chains) -> std::expected<void, scheduling_refusal> {
     constexpr auto roles = 64U;
     const auto followed = std::ranges::fold_left(chains.chains | std::views::transform(&Field_chain::pictures), 0U, std::plus{});
     const auto rows = std::ranges::fold_left(std::views::indices(layers.size()), std::expected<void, scheduling_refusal>{}, [&](const auto& held, std::size_t at) {
         const auto row = static_cast<std::uint32_t>(at) + 1U;
-        return held.and_then([&] { return within("layers.picture", layers[at].picture, 1.0, pictures, row); }).and_then([&] {
-            return within("layers.fields", layers[at].fields, 0.0, static_cast<double>(chains.chains.size()), row);
+        return held.and_then([&] { return within("layers.picture", layers[at].picture.handle, 1.0, pictures, row); }).and_then([&] {
+            return within("layers.fields", layers[at].fields, 0.0, chains.chains.size(), row);
         });
     });
     return rows.and_then([&] { return within("layers", pictures + followed, 0.0, roles - imaging_layers_role_laid); });
@@ -99,31 +108,22 @@ auto carried(std::span<const imaging_laid_layer> layers, std::uint32_t pictures,
 
 auto planned(const imaging_layers& stack, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto layers = listed(stack.layers, stack.layer_count);
-    const auto highest = [&](std::uint32_t held, const Named_picture& named) {
-        return std::ranges::fold_left(layers | std::views::transform([&](const imaging_laid_layer& layer) { return layer.*named.number; }), held, std::ranges::max);
-    };
-    const auto pictures = std::ranges::fold_left(named_pictures, 0U, highest);
+    const auto highest = [](const Layer_parameters& layer) static { return std::ranges::max(numbers_of(layer)); };
+    const auto pictures = std::ranges::fold_left(layers | std::views::transform(highest), std::uint64_t{}, std::ranges::max);
     const Chains chains{listed(stack.fields, stack.field_count)};
     return carried(layers, pictures, chains).transform([&] {
-        constexpr auto layers_record = 0UZ;
         constexpr auto chains_record = 3UZ;
         Plan plan{request, imaging_layers_role_picture};
-        const auto supplied = std::views::indices(pictures)
-                              | std::views::transform([&](std::uint32_t at) { return plan.supplied(imaging_layers_role_laid + at, plane(scheduling_format_any, 0U, 0U)); })
-                              | std::ranges::to<std::vector>();
-        const auto ground = plan.supplied(imaging_layers_role_ground, plane(scheduling_format_any, request.width, request.height));
-        std::vector<Layer_parameters> records(ground == Resource::none ? 0UZ : 1UZ, ground_layer);
-        std::vector<Handle> handles(records.size(), Handle{.record = layers_record, .offset = offsetof(Layer_parameters, picture), .texture = ground});
-        std::ranges::for_each(layers, [&](const imaging_laid_layer& laid) {
-            auto layer = laid.layer;
-            layer.fields = laid.fields == 0U ? 0U : chains.starts[laid.fields - 1U] + 1U;
-            const auto is_named = [&](const Named_picture& named) { return laid.*named.number != 0U; };
-            std::ranges::transform(named_pictures | std::views::filter(is_named), std::back_inserter(handles), [&](const Named_picture& named) {
-                return Handle{.record = layers_record, .offset = records.size() * sizeof(Layer_parameters) + named.offset, .texture = supplied[laid.*named.number - 1U]};
-            });
-            records.push_back(layer);
-        });
-        auto role = imaging_layers_role_laid + pictures;
+        auto role = std::uint32_t{imaging_layers_role_laid} + static_cast<std::uint32_t>(pictures);
+        auto supplied = std::views::iota(std::uint32_t{imaging_layers_role_laid}, role)
+                        | std::views::transform([&](std::uint32_t laid) { return plan.supplied(laid, plane(scheduling_format_any, 0U, 0U)); })
+                        | std::ranges::to<std::vector>();
+        supplied.push_back(plan.supplied(imaging_layers_role_ground, plane(scheduling_format_any, request.width, request.height)));
+        std::vector<Layer_parameters> records(supplied.back() == Resource::none ? 0UZ : 1UZ, ground_layer);
+        std::ranges::for_each(records, [&](Layer_parameters& ground) { ground.picture.handle = supplied.size(); });
+        records.append_range(layers);
+        std::ranges::for_each(records, [&](Layer_parameters& layer) { layer.fields = layer.fields == 0U ? 0U : chains.starts[layer.fields - 1U] + 1U; });
+        auto handles = handles_of(records, supplied);
         std::ranges::for_each(std::views::zip(chains.chains, chains.starts), [&](const auto& row) {
             const auto& [chain, start] = row;
             handles.append_range(chain.handles(plan, role, chains_record, start));

@@ -24,6 +24,7 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::each_row;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
@@ -53,11 +54,10 @@ auto carried(const imaging_match& match, const scheduling_request& request) -> s
     const auto regions = listed(match.regions, match.region_count);
     const auto holds = [&](std::uint32_t role) { return (request.held >> role & 1U) != 0U; };
     const auto referred = [&] {
-        return std::ranges::fold_left(std::views::indices(regions.size()), std::expected<void, scheduling_refusal>{}, [&](const auto& held, std::size_t at) {
-            const auto row = static_cast<std::uint32_t>(at);
-            const auto least = holds(imaging_match_role_changes + row) ? 0U : 1U;
-            return held.and_then([&] { return within("regions.references", regions[at].references, least, imaging_match_references, row + 1U); }).and_then([&] {
-                return within("regions.anchors", regions[at].anchors, 0U, imaging_color_moves_limit_rows, row + 1U);
+        return each_row(regions, [&](const auto& region, std::uint32_t row) {
+            const auto least = holds(imaging_match_role_changes + row - 1U) ? 0U : 1U;
+            return within("regions.references", region.references, least, imaging_match_references, row).and_then([&] {
+                return within("regions.anchors", region.anchors, 0U, imaging_color_moves_limit_rows, row);
             });
         });
     };

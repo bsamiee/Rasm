@@ -30,6 +30,7 @@ namespace graphics::vector {
 namespace {
 
 using scheduling::buffer;
+using scheduling::each_row;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -62,22 +63,19 @@ struct Mirrored_levels {
 
 auto ordered(std::span<const float> levels) -> std::expected<void, scheduling_refusal> {
     constexpr auto widest = double{std::numeric_limits<float>::max()};
-    const auto rising = [&](std::size_t index) {
-        const auto least = index == 0U ? std::numeric_limits<float>::lowest() : std::nextafter(levels[index - 1U], std::numeric_limits<float>::infinity());
-        return within("levels", levels[index], least, widest, static_cast<std::uint32_t>(index + 1U));
-    };
-    const auto places = std::views::indices(levels.size());
-    const auto refused = std::ranges::find_if(places, [&](std::size_t index) { return !rising(index); });
-    return refused == places.end() ? std::expected<void, scheduling_refusal>{} : rising(*refused);
+    return each_row(levels, [&](float level, std::uint32_t row) {
+        const auto least = row == 1U ? std::numeric_limits<float>::lowest() : std::nextafter(levels[row - 2U], std::numeric_limits<float>::infinity());
+        return within("levels", level, least, widest, row);
+    });
 }
 
 auto mirrored(const Mirrored_levels& held) -> std::expected<void, scheduling_refusal> {
     const auto slack = 1e-5 * double{held.period};
     const auto sum = held.sum();
-    const auto away = [&](std::size_t index) { return held.numbered(static_cast<std::int32_t>(index) + 1) + held.numbered(sum - static_cast<std::int32_t>(index)); };
-    const auto places = std::views::indices(held.levels.size());
-    const auto refused = std::ranges::find_if(places, [&](std::size_t index) { return std::abs(away(index)) > slack; });
-    return refused == places.end() ? std::expected<void, scheduling_refusal>{} : within("levels", away(*refused), -slack, slack, static_cast<std::uint32_t>(*refused + 1U));
+    return each_row(held.levels, [&](float, std::uint32_t row) {
+        const auto number = static_cast<std::int32_t>(row);
+        return within("levels", held.numbered(number) + held.numbered(sum - number + 1), -slack, slack, row);
+    });
 }
 
 auto traceable(const vector_contours& contours, const scheduling_request& request, bool ruled) -> std::expected<void, scheduling_refusal> {

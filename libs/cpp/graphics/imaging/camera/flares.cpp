@@ -22,6 +22,7 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::each_row;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
@@ -41,14 +42,6 @@ auto light_of(const scheduling_request& request) -> scheduling_resource { return
 
 // --- [REFUSALS]
 
-template <std::ranges::range Rows>
-auto each_accepted(const Rows& rows, auto accept) -> std::expected<void, scheduling_refusal> {
-    return std::ranges::fold_left(std::views::enumerate(rows), std::expected<void, scheduling_refusal>{}, [&](const auto& held, const auto& numbered) {
-        const auto& [index, row] = numbered;
-        return held.and_then([&] { return std::invoke(accept, row, static_cast<std::uint32_t>(index) + 1U); });
-    });
-}
-
 auto accepted(const imaging_flare_scene& scene) -> std::expected<void, scheduling_refusal> {
     const auto element = [&](const imaging_flare_element& stated, std::uint32_t row) {
         return within("elements.copies", stated.copies, 1.0, imaging_flare_copy_limit, row).and_then([&] { return within("elements.spacing", stated.spacing, least, unbounded, row); }).and_then([&] {
@@ -65,10 +58,10 @@ auto accepted(const imaging_flare_scene& scene) -> std::expected<void, schedulin
     return within("lamp_count", static_cast<double>(scene.lamp_count), 1.0, imaging_lamp_limit)
         .and_then([&] { return within("flare.elements", scene.flare.elements, 0.0, scene.elements != nullptr ? static_cast<double>(imaging_flare_element_limit) : 0.0); })
         .and_then([&] {
-            return each_accepted(listed(scene.lamps, scene.lamp_count), [](const imaging_lamp& lamp, std::uint32_t row) static { return within("lamps.radius", lamp.radius, 0.0, unbounded, row); });
+            return each_row(listed(scene.lamps, scene.lamp_count), [](const imaging_lamp& lamp, std::uint32_t row) static { return within("lamps.radius", lamp.radius, 0.0, unbounded, row); });
         })
-        .and_then([&] { return each_accepted(elements_of(scene), element); })
-        .and_then([&] { return each_accepted(listed(scene.glass, 1UZ), traced); });
+        .and_then([&] { return each_row(elements_of(scene), element); })
+        .and_then([&] { return each_row(listed(scene.glass, 1UZ), traced); });
 }
 
 // --- [FLARES]

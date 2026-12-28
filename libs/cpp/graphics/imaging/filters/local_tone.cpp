@@ -22,6 +22,7 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::each_row;
 using scheduling::halved;
 using scheduling::listed;
 using scheduling::Plan;
@@ -63,9 +64,9 @@ auto reference_count(const Local_tone& tone) -> std::uint32_t {
 // --- [REFUSALS]
 
 auto widening(std::span<const Detail_gain> gains) -> std::expected<void, scheduling_refusal> {
-    return std::ranges::fold_left(std::views::indices(gains.size()), std::expected<void, scheduling_refusal>{}, [gains](const auto& held, std::size_t row) {
-        const float least = row == 0U ? std::numeric_limits<float>::min() : gains[row - 1U].width;
-        return held.and_then([&] { return within("gains.width", gains[row].width, double{least}, greatest, static_cast<std::uint32_t>(row) + 1U); });
+    return each_row(gains, [gains](const Detail_gain& gain, std::uint32_t row) {
+        const float least = row == 1U ? std::numeric_limits<float>::min() : gains[row - 2U].width;
+        return within("gains.width", gain.width, double{least}, greatest, row);
     });
 }
 

@@ -15,6 +15,7 @@
 #include "bench/metric.hpp"
 #include "bench/runner.hpp"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
 #include "plans.hpp"
 #include "surfaces.hpp"
 
@@ -37,7 +38,7 @@ constexpr std::array star_sizes{Extent{.width = 129U, .height = 129U}, Extent{.w
 auto defocused(Extent extent, float limit, std::function<float(std::uint32_t, std::uint32_t)> distance) -> Work {
     const auto scene = texel_of(0.5F, 0.25F, 1.0F);
     return {
-        .planner = reinterpret_cast<scheduling_planner>(imaging_defocus_plan),
+        .planner = graphics::scheduling::planner_of(imaging_defocus_plan),
         .record = std::make_shared<const imaging_defocus_shot>(imaging_defocus_shot{
             .fields = nullptr,
             .defocus =
@@ -81,7 +82,7 @@ auto wall_in_focus(const benchmark::State& state) -> Work {
 auto starred(float dust) {
     return [dust](const benchmark::State&) -> Work {
         return {
-            .planner = reinterpret_cast<scheduling_planner>(imaging_diffraction_plan),
+            .planner = graphics::scheduling::planner_of(imaging_diffraction_plan),
             .record = std::make_shared<const imaging_diffraction>(imaging_diffraction{
                 .iris = {.blades = 6, .rotation = 0.2F, .roundness = 0.25F, .squeeze = 1.0F, .circumradius = 1.0F},
                 .glass = {.closing = 1.0F, .dust = dust, .speck = 0.05F, .seed = default_seed(0U)},

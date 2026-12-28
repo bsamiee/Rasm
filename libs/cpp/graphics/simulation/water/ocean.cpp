@@ -23,6 +23,7 @@ namespace graphics::simulation {
 namespace {
 
 using scheduling::as_role;
+using scheduling::each_row;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -172,29 +173,20 @@ auto sloped(effect_water_bands bands, std::span<const simulation_ocean_system> s
 
 auto checked_bands(const effect_water_bands& bands) -> std::expected<void, scheduling_refusal> {
     const std::span sizes{bands.sizes};
-    return std::ranges::fold_left(std::views::indices(std::min<std::uint32_t>(bands.count, effect_water_most_bands)),
-        within("bands.count", bands.count, 0.0, effect_water_most_bands),
-        [&](const auto& held, std::uint32_t band) {
-            return held.and_then([&] { return within("bands.sizes", double{sizes[band]}, least, band > 0U ? double{sizes[band - 1U]} : 1.0e6, band + 1U); });
-        });
+    return within("bands.count", bands.count, 0.0, effect_water_most_bands).and_then([&] {
+        return each_row(sizes.first(bands.count), [&](float size, std::uint32_t row) { return within("bands.sizes", double{size}, least, row > 1U ? double{sizes[row - 2U]} : 1.0e6, row); });
+    });
 }
 
 auto checked_sea(const simulation_ocean_sea& sea) -> std::expected<void, scheduling_refusal> {
     const auto positive = [](const char* control, float value, std::uint32_t row = 0U) static { return within(control, double{value}, least, unbounded, row); };
-    const auto swells = [&](std::expected<void, scheduling_refusal> held) {
-        return std::ranges::fold_left(std::views::zip(std::views::iota(1U), std::span{sea.swells}.first(sea.swell_count)), std::move(held), [&](const auto& before, const auto& numbered) {
-            const auto& [row, swell] = numbered;
-            return before.and_then([&] { return positive("sea.swells.period", swell.period, row); }).and_then([&] { return positive("sea.swells.spread", swell.spread, row); }).and_then([&] {
-                return positive("sea.swells.irregularity", swell.irregularity, row);
-            });
+    const auto periodic = [&](const auto& swell, std::uint32_t row) {
+        return positive("sea.swells.period", swell.period, row).and_then([&] { return positive("sea.swells.spread", swell.spread, row); }).and_then([&] {
+            return positive("sea.swells.irregularity", swell.irregularity, row);
         });
     };
-    const auto gains = [&](std::expected<void, scheduling_refusal> held) {
-        return std::ranges::fold_left(std::views::zip(std::views::iota(1U), std::span{sea.gains}.first(sea.gain_count)), std::move(held), [&](const auto& before, const auto& numbered) {
-            const auto& [row, gain] = numbered;
-            const auto shorter = row > 1U ? double{std::span{sea.gains}[row - 2U].wavelength} : least;
-            return before.and_then([&] { return within("sea.gains.wavelength", double{gain.wavelength}, shorter, unbounded, row); });
-        });
+    const auto longer = [&](const auto& gain, std::uint32_t row) {
+        return within("sea.gains.wavelength", double{gain.wavelength}, row > 1U ? double{std::span{sea.gains}[row - 2U].wavelength} : least, unbounded, row);
     };
     return within("sea.wind.velocity", double{std::hypot(sea.wind.velocity.x, sea.wind.velocity.z)}, 0.0, unbounded)
         .and_then([&] { return positive("sea.fetch", sea.fetch); })
@@ -204,9 +196,9 @@ auto checked_sea(const simulation_ocean_sea& sea) -> std::expected<void, schedul
         .and_then([&] { return within("sea.choppiness", double{sea.choppiness}, 0.0, unbounded); })
         .and_then([&] { return within("sea.repeat", double{sea.repeat}, 0.0, unbounded); })
         .and_then([&] { return within("sea.swell_count", sea.swell_count, 0.0, simulation_ocean_most_swells); })
-        .and_then([&] { return swells({}); })
+        .and_then([&] { return each_row(std::span{sea.swells}.first(sea.swell_count), periodic); })
         .and_then([&] { return within("sea.gain_count", sea.gain_count, 0.0, simulation_ocean_most_gains); })
-        .and_then([&] { return gains({}); });
+        .and_then([&] { return each_row(std::span{sea.gains}.first(sea.gain_count), longer); });
 }
 
 auto checked(const simulation_ocean_frame& frame) -> std::expected<void, scheduling_refusal> {

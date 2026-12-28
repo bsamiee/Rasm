@@ -19,6 +19,7 @@
 
 #include "graphics/imaging/video/codecs.h"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/scheduling/status.h"
 #include "graphics/session/session.h"
 #include "graphics/shading/fields/control.h"
@@ -55,7 +56,7 @@ struct Shown_clip {
         std::ranges::for_each(given, [&](const Given& one) { resources.at(one.role).object = one.texture; });
         const auto held = std::ranges::fold_left(given, std::uint64_t{}, [](std::uint64_t bits, const Given& one) static { return bits | (1ULL << std::uint32_t{one.role}); });
         const graphics_operation operation{
-            .planner = reinterpret_cast<scheduling_planner>(imaging_codec_plan),
+            .planner = graphics::scheduling::planner_of(imaging_codec_plan),
             .record = &clip,
             .request = {.width = side, .height = side, .held = held},
             .resources = resources.data(),

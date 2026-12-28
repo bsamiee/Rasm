@@ -33,6 +33,7 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::each_row;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
@@ -139,10 +140,8 @@ auto stacked(scheduling_format format, std::uint32_t width, std::uint32_t height
 // --- [REFUSALS]
 
 auto printable(std::span<const Print_plate> plates, float side) -> std::expected<void, scheduling_refusal> {
-    return std::ranges::fold_left(std::views::indices(plates.size()), std::expected<void, scheduling_refusal>{}, [plates, side](const auto& held, std::size_t index) {
-        const auto& plate = plates[index];
-        const auto row = static_cast<std::uint32_t>(index) + 1U;
-        return held.and_then([&] { return within("plates.screen.lattice.columns", plate.screen.lattice.columns, plate.screen.ruling > 0.0F ? 1.0 : 0.0, double{screen_tile_side}, row); })
+    return each_row(plates, [side](const Print_plate& plate, std::uint32_t row) {
+        return within("plates.screen.lattice.columns", plate.screen.lattice.columns, plate.screen.ruling > 0.0F ? 1.0 : 0.0, double{screen_tile_side}, row)
             .and_then([&] {
                 const float finest = longest_side / texels_per_row * plate.screen.lattice.aspect * inch / side;
                 return within("plates.screen.ruling", plate.screen.ruling, 0.0, plate.screen.layout == screen_layout_form ? double{finest} : greatest, row);
@@ -159,10 +158,8 @@ auto exposable(const Plate_setter* _Nullable setter) -> std::expected<void, sche
 
 auto creased(const Shop& shop) -> std::expected<void, scheduling_refusal> {
     const auto drawn = [&] {
-        return std::ranges::fold_left(std::views::indices(shop.rips.size()), std::expected<void, scheduling_refusal>{}, [&](const auto& held, std::size_t index) {
-            const auto& rip = shop.rips[index];
-            const auto row = static_cast<std::uint32_t>(index) + 1U;
-            return held.and_then([&] { return within("rips.count", rip.count, 2.0, double{tearing_limit_points}, row); })
+        return each_row(shop.rips, [&](const auto& rip, std::uint32_t row) {
+            return within("rips.count", rip.count, 2.0, double{tearing_limit_points}, row)
                 .and_then([&] { return within("rips.first", rip.first, 0.0, static_cast<double>(shop.sheet.point_count) - rip.count, row); })
                 .and_then([&] { return within("rips.straying", rip.straying, smallest, greatest, row); });
         });

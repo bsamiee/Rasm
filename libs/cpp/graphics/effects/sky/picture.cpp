@@ -13,13 +13,11 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <vector>
 
 #include "air.h"
 #include "clouds.h"
 #include "clouds.hpp"
-#include "data/outcomes/traversal.hpp"
 #include "ephemeris.h"
 #include "fog.h"
 #include "graphics/effects/particles/sprites.h"
@@ -38,6 +36,7 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::buffer;
+using scheduling::each_row;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reads;
@@ -263,7 +262,7 @@ auto drawable(const effect_sky_night& night) -> std::expected<void, scheduling_r
 }
 
 auto each_drawable(const auto& rows) -> std::expected<void, scheduling_refusal> {
-    return data::outcomes::each(std::views::zip(std::views::iota(1U), rows), [](const auto& numbered) static { return drawable(std::get<1>(numbered), std::get<0>(numbered)); });
+    return each_row(rows, [](const auto& row, std::uint32_t number) static { return drawable(row, number); });
 }
 
 auto drawable(const effect_sky_scene& scene) -> std::expected<void, scheduling_refusal> {
