@@ -94,6 +94,7 @@ class OperationPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """An operation as the library takes it: its record, and each input and role by the number the library gives it."""
 
     record: ctypes.Structure
+    graph: ctypes.Structure | None = None
     inputs: Mapping[int, Input]
     targets: Mapping[int, Texture]
     outputs: Mapping[str, int]
@@ -155,16 +156,19 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
             taken = role in operation.inputs and role not in operation.targets
             return Error(Fault.of(Reason.OUTSIDE, at, f"{role}, which it is given", member=f"an output of {made}")) if taken else named(at, role, roles)
 
-        def built(inputs: dict[str, int], targets: dict[str, int], outputs: dict[str, int], first: int, record: ctypes.Structure, /) -> OperationPlan:
+        def built(inputs: dict[str, int], targets: dict[str, int], outputs: dict[str, int], first: int, pair: tuple[ctypes.Structure, ctypes.Structure | None], /) -> OperationPlan:
+            record, graph = pair
             supplied = ((number + index, value) for role, number in inputs.items() for index, value in enumerate(_listed(operation.inputs[role])))
             placed = ((first + index, volume.texture) for index, volume in enumerate(volumes))
-            return OperationPlan(record=record, inputs=dict(chain(supplied, placed)), targets={number: operation.targets[role] for role, number in targets.items()}, outputs=outputs)
+            return OperationPlan(record=record, graph=graph, inputs=dict(chain(supplied, placed)), targets={number: operation.targets[role] for role, number in targets.items()}, outputs=outputs)
 
         def stated(records: Records, /) -> Outcome[OperationPlan]:
             given = len(_listed(operation.inputs.get("grid", ())))
             grid = named(at, "grid", roles).map(lambda number: number + given) if volumes else Ok(0)
             slots = {volume: volume.numbered(index) for index, volume in enumerate(volumes, given + 1)}
-            record = records.record(self.operations[operation.name], _replaced(operation.record, slots), place)
+            kind, values = self.operations[operation.name], _replaced(operation.record, slots)
+            canvas = self.members(operation.name).get("canvas")
+            record = records.canvas(kind, values, place) if canvas is not None and canvas.type == "effect_canvas" else records.record(kind, values, place).map(lambda row: (row, None))
             return combined(numbered(operation.inputs), numbered(operation.targets), keyed((role, returned(role)) for role in operation.outputs), grid, record).map(built)
 
         return named(place or "library", operation.name, self._planned).bind(stated)

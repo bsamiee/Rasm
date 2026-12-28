@@ -66,7 +66,8 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
         unknown = (named(result.operation.name, result.role, self.catalog.roles(result.operation.name)) for result in passed)
 
         def planned(index: int, operation: Operation, /) -> Outcome[OperationPlan]:
-            return self.catalog.planned(operation, f"{operation.name}[{index}]" if len(ordered) > 1 else "")
+            place = f"{operation.name}[{index}]" if len(ordered) > 1 else operation.name
+            return self.catalog.planned(operation, place).bind(partial(self._lowered, operation))
 
         def drawn(plans: Mapping[Operation, OperationPlan], stated: tuple[ctypes.Structure, ...], /) -> Outcome[tuple[Mapping[str, Texture], ...]]:
             calls = (self.records.types.structure("graphics_operation") * len(stated))(*stated)
@@ -119,6 +120,42 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
         return accumulated(map(copied, rows))
 
     # --- [STEPS]
+
+    def _lowered(self, operation: Operation, plan: OperationPlan, /) -> Outcome[OperationPlan]:
+        """Folds uniform controls into the effect, then binds pictures in the order the remaining fields read them."""
+        graph = plan.graph
+        if graph is None:
+            return Ok(plan)
+        canvas, storage = plan.record.canvas, self.records.types.structure("field_storage")
+        graph.extent.x, graph.extent.y = canvas.whole.x or operation.size[0], canvas.whole.y or operation.size[1]
+        graph.time, graph.shutter = canvas.time, canvas.shutter
+
+        def lowered(room: ctypes.Structure, /) -> Outcome[ctypes.Structure]:
+            result = self.read("field_graph_lower", ctypes.byref(graph), ctypes.byref(room))
+            if not result.refusal:
+                return Ok(result)
+            reasons = self.records.listing.interface.cases["field_refusal"]
+            reason = next(name for name, value in reasons.items() if value == result.refusal)
+            return Error(Fault.of(Reason.INVALID, f"{operation.name}.fields[{result.field}]", (reason, result.reason, result.entry, result.part)))
+
+        def placed(size: ctypes.Structure, /) -> Outcome[OperationPlan]:
+            data = (ctypes.c_ubyte * size.bytes)()
+            pictures = (self.records.types.structure("field_picture_slot") * size.pictures)()
+            canvas.fields = ctypes.cast(data, ctypes.c_void_p) if size.bytes else None
+            canvas.reach = size.reach
+            room = storage(record=ctypes.addressof(plan.record), bytes=canvas.fields, capacity=size.bytes, pictures=pictures, picture_capacity=size.pictures)
+
+            def bound(_: ctypes.Structure, /) -> Outcome[OperationPlan]:
+                if not pictures:
+                    return Ok(plan)
+                first = self.catalog.roles(operation.name)["followed"]
+                kept = {role: value for role, value in plan.inputs.items() if role < first}
+                sources = ((first + index, present(operation.name, f"followed picture {slot.texture}", plan.inputs.get(first + slot.texture - 1) if slot.texture else None)) for index, slot in enumerate(pictures))
+                return keyed(sources).map(lambda inputs: msgspec.structs.replace(plan, inputs=kept | inputs))
+
+            return lowered(room).bind(bound)
+
+        return lowered(storage()).bind(placed)
 
     def _stated(self, operation: Operation, planned: OperationPlan, outputs: frozenset[int], passed: Mapping[Result, int], /) -> Outcome[ctypes.Structure]:
         """States one operation with a resource for each role, the ones nothing fills left empty and a number for each picture passed on."""

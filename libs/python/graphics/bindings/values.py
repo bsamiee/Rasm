@@ -190,7 +190,11 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         records, members = self.listing.interface.records, self.listing.interface.records[kind].members
         graph = next((name for name, member in members.items() if member.type in records and {"fields", "controls"} <= records[member.type].members.keys()), None)
         if at.fields is None and (graph is not None or ("controls" not in members and any(member.type == "field_node" for member in members.values()))):
-            return self._followed(kind, graph, values, at.text)
+            def joined(pair: tuple[ctypes.Structure, dict[str, object]], /) -> Outcome[ctypes.Structure]:
+                record, held = pair
+                return self._filled(record, held if graph is None else {graph: held}, at)
+
+            return self._followed(kind, values, at.text, controlled=graph is not None).bind(joined)
         return self._standing(kind, values, at).bind(lambda stated: self._filled(self.types.structure(kind)(), stated, at))
 
     def _filled(self, record: ctypes.Structure, values: Mapping[str, object], at: _Place, /) -> Outcome[ctypes.Structure]:
@@ -310,9 +314,20 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     # --- [FIELDS]
 
-    def _followed(self, kind: str, graph: str | None, values: object, place: str, /) -> Outcome[ctypes.Structure]:
+    def canvas(self, kind: str, values: Mapping[str, object], place: str, /) -> Outcome[tuple[ctypes.Structure, ctypes.Structure | None]]:
+        """Builds a canvas effect and the graph its controls follow. The drawing library lays the graph out for its extent."""
+
+        def attached(pair: tuple[ctypes.Structure, dict[str, object]], /) -> Outcome[tuple[ctypes.Structure, ctypes.Structure | None]]:
+            record, held = pair
+            if not held:
+                return Ok((record, None))
+            return self._filled(self.types.structure("field_graph")(), held, _Place(place)).map(lambda graph: (record, graph))
+
+        return self._followed(kind, values, place, controlled=True).bind(attached)
+
+    def _followed(self, kind: str, values: object, place: str, /, *, controlled: bool) -> Outcome[tuple[ctypes.Structure, dict[str, object]]]:
         """Builds a scene with the fields its numbers follow, those it states by name first, each reading those before it."""
-        fields, stated = _Fields(controls=None if graph is None else []), _members(values) if isinstance(values, Mapping) else values
+        fields, stated = _Fields(controls=[] if controlled else None), _members(values) if isinstance(values, Mapping) else values
         shared = stated.pop("fields", {}) if isinstance(stated, dict) else {}
         if not isinstance(shared, Mapping):
             return Error(Fault.of(Reason.OUTSIDE, _Place(place).member("fields", 0).text, shared, member="fields by the names that numbers follow them by"))
@@ -320,11 +335,11 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         def numbered(name: str, held: object, /) -> Outcome[None]:
             return self._field(fields, held, _Place(f"{place or kind}.fields.{name}", fields)).map(partial(fields.names.__setitem__, name))
 
-        def joined(_: tuple[None, ...], record: ctypes.Structure, /) -> Outcome[ctypes.Structure]:
+        def joined(_: tuple[None, ...], record: ctypes.Structure, /) -> tuple[ctypes.Structure, dict[str, object]]:
             held = {name: tuple(rows) for name, rows in (("fields", fields.nodes), ("controls", fields.controls)) if rows is not None and len(rows) > 0}
-            return self._filled(record, held if graph is None else {graph: held}, _Place(place))
+            return record, held
 
-        return combined(accumulated(starmap(numbered, _members(shared).items())), self._record(kind, stated, _Place(place, fields))).bind(joined)
+        return combined(accumulated(starmap(numbered, _members(shared).items())), self._record(kind, stated, _Place(place, fields))).map(joined)
 
     def _field(self, fields: _Fields, held: object, at: _Place, /) -> Outcome[int]:
         """Numbers the field a value names, or one it states in place."""
