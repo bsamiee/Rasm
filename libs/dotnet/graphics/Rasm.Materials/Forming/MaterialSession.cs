@@ -28,7 +28,7 @@ internal sealed unsafe class MaterialSession : IDisposable {
     private readonly CancellationTokenSource _dropping = new();
     private readonly CancellationToken _dropped;
     private readonly NativeResource _native;
-    private readonly Atom<Seq<SurfaceTexture>> _given;
+    private readonly Ref<Seq<SurfaceTexture>> _given;
     private long _asked;
 
     internal MaterialProgram Program { get; private set; }
@@ -36,11 +36,11 @@ internal sealed unsafe class MaterialSession : IDisposable {
     internal MaterialLibrary Library => Program.Library;
 
     private MaterialSession(nint address, Action<nint> destroy, MaterialProgram program, MaterialDomain domain) {
-        Atom<Seq<SurfaceTexture>> given = Atom(Kept(domain.Textures));
+        Ref<Seq<SurfaceTexture>> given = Ref(Kept(domain.Textures));
         (_dropped, _given, Program, Instance) = (_dropping.Token, given, program, domain.Instance);
         _native = new NativeResource(address, made => {
             destroy(made);
-            ignore(given.Value.Iter(static texture => texture.Dispose()));
+            ignore(atomic(() => (Held: given.Value, Next: given.Swap(static _ => Seq<SurfaceTexture>())).Held).Iter(static texture => texture.Dispose()));
         }, program.Native);
     }
 
@@ -118,12 +118,8 @@ internal sealed unsafe class MaterialSession : IDisposable {
 
     private Unit Replaced(MaterialProgram next, MaterialInstance owner, Option<MaterialSurroundings> surroundings) {
         ignore(surroundings.Iter(stated => {
-            Seq<SurfaceTexture> before = [];
             Seq<SurfaceTexture> after = Kept(stated.Textures);
-            _ = _given.Swap(current => {
-                before = current;
-                return after;
-            });
+            Seq<SurfaceTexture> before = atomic(() => (Held: _given.Value, Next: _given.Swap(_ => after)).Held);
             ignore(before.Iter(static texture => texture.Dispose()));
         }));
         _native.Follow(next.Native);
