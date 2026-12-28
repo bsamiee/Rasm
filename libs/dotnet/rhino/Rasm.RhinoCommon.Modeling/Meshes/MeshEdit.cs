@@ -190,6 +190,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                 select joined).Bracket();
     }
 
+    [Description("Three vertices, a vertex and an edge, or two edges")]
     public sealed record Patch(params Seq<ComponentIndex> Components) : MeshEdit;
 
     public sealed record Flip : MeshEdit {
@@ -358,7 +359,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
             FillHoles { Edges.IsEmpty: true, Longest.IsNone: true } => Step.Of<Mesh>(static mesh => mesh.IsClosed || mesh.FillHoles()),
             FillHoles fill => Step.Write<Mesh>(mesh => fill.Applied(conditions, mesh)),
             CullShells cull => Step.Then<Mesh>(cull.Applied),
-            Patch patch => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Within(patch.Components)).Bind(held => Calls.Accepted(() => mesh.PatchSingleFace(held)))),
+            Patch patch => Step.Write<Mesh>(mesh => IO.lift(() => Corners(mesh, patch.Components, edges: patch.Components.Count is 2)).Bind(held => Calls.Accepted(() => mesh.PatchSingleFace(held)))),
             Plain plain => Counted(plain.Change),
             Flip flip => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Flip(flip.VertexNormals, flip.FaceNormals, flip.Winding, flip.NgonBoundaries))),
             DeleteFaces delete => Step.At<Mesh>(ComponentIndexType.MeshFace, delete.Faces, (mesh, held) => {
@@ -438,9 +439,10 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
         => Conversions.Present(mesh.SolidOrientation() < 0, mesh)
             .Iter(static inward => inward.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true, ngonsBoundaryDirection: true));
 
-    private static Fin<Seq<ComponentIndex>> Corners(Mesh mesh, Seq<ComponentIndex> corners)
-        => Calls.Each(corners, static (corner, index) => Fault.Ensure(corner,
-            static held => held.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex, RhinoReason.Mismatched, index)).Bind(held => mesh.Within(held));
+    private static Fin<Seq<ComponentIndex>> Corners(Mesh mesh, Seq<ComponentIndex> corners, bool edges = false)
+        => Calls.Each(corners, (corner, index) => Fault.Ensure(corner,
+            held => held.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
+                || (edges && held.ComponentIndexType is ComponentIndexType.MeshTopologyEdge), RhinoReason.Mismatched, index)).Bind(held => mesh.Within(held));
 
     private static long Dropped(Mesh? extracted) {
         using (extracted) return extracted?.Faces.Count ?? 0L;
