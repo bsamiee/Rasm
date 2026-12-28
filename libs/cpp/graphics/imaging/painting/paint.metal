@@ -709,7 +709,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const constant imaging_paint_round& pass [[buffer(1)]]) {
     constexpr float air_drag = 6.0e-3F;
     const uint2 at = grid_position();
-    const int2 here(at);
+    const int2 here = int2(at);
     const int2 extent = int2(texture_extent(passages));
     const uint sheet = painting.get_array_size() - 1U;
     const Painted held = Painted::of(painting, at);
