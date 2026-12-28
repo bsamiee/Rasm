@@ -1,7 +1,6 @@
 """Translate MaterialX node definitions to Blender closures, textures and displacement."""
 
 from collections.abc import Callable, Mapping
-from functools import partial
 from types import MappingProxyType
 from typing import Final, Literal, Self
 
@@ -174,7 +173,7 @@ class Definitions(Struct, frozen=True, kw_only=True):
 
     def reader(self, scope: Document | NodeGraph, instance: Instance, /, *, interface: Callable[[str], PortValue] | None = None) -> Callable[[PortElement], PortValue]:
         """Read the graph with units applied independently at each connection and interface."""
-        return graph_values(scope, partial(self.translate, instance=instance), self.port_value, interface=interface, connection=lambda port, value: value.at_unit(port.getUnit()))
+        return graph_values(scope, lambda _, declaration, output, operand: self.translate(declaration, output, operand, instance=instance), self.port_value, interface=interface, connection=lambda port, value: value.at_unit(port.getUnit()))
 
     def length(self, node: PlacedNode, key: str, target: float, default: str = "", /) -> Term:
         """Convert an authored distance to the target coordinate system."""

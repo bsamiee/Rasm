@@ -35,7 +35,7 @@ def data_library() -> Document:
 def length_units() -> Mapping[str, float]:
     """Returns the meters in each MaterialX unit of distance."""
     distance = next(kind for kind in data_library().getUnitTypeDefs() if kind.getName() == "distance")
-    return MappingProxyType({name: float(str(numpy.float32(scale))) for name, scale in LinearUnitConverter.create(distance).getUnitScale().items()})
+    return MappingProxyType({name: float(numpy.format_float_positional(numpy.float32(scale))) for name, scale in LinearUnitConverter.create(distance).getUnitScale().items()})
 
 
 def read_document(path: str | Path, /, *, search: tuple[Path, ...] = (), library: Document | None = None) -> Document:

@@ -35,7 +35,7 @@ from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Role
 from rasm.textures.materials.maps import MaterialMaps
 from rasm.textures.materials.programs import RasterOptions, Tile
-from rasm.textures.materials.sets import profiles
+from rasm.textures.materials.sets import Delivery, profiles
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -249,18 +249,15 @@ def export_material_textures(call: Call[SetChoices]) -> Outcome[Answer]:
     form = call.properties
     profile = profiles()[form.profile]
 
-    def written(library: MaterialLibrary, material: bpy.types.Material, held: MaterialDesign, /) -> Outcome[tuple[Path, ...]]:
-        name = bpy.path.clean_name(material.name)
-        if form.use_object:
-            made = _receiver(call.context).bind(lambda receiver: held.bake(call.context, library, receiver))
-            return made.bind(lambda baked: profile.written(baked, call.paths[0], name, periodic=baked.uv_map is None, uv_map=baked.uv_map or ""))
-        return held.tile(call.context, library, texels=form.texels).bind(lambda baked: profile.written(baked, call.paths[0], name, periodic=baked.uv_map is None, uv_map=baked.uv_map or ""))
+    def written(library: MaterialLibrary, material: bpy.types.Material, held: MaterialDesign, /) -> Outcome[Delivery]:
+        maps = _receiver(call.context).bind(partial(held.bake, call.context, library)) if form.use_object else held.tile(call.context, library, texels=form.texels)
+        return maps.bind(lambda baked: profile.written(baked, call.paths[0], bpy.path.clean_name(material.name)))
 
-    def reported(design: MaterialDesign, paths: tuple[Path, ...], /) -> Done:
+    def reported(design: MaterialDesign, delivery: Delivery, /) -> Done:
         painted = frozenset[str]() if form.use_object or design.design_tree is None else design.design_tree.attributes
         kept = tuple(("WARNING", f"A repeating set has no mesh to read {name} from, so what follows it keeps its own value") for name in sorted(painted))
-        done = Done.wrote(paths)
-        return msgspec.structs.replace(done, notes=(*done.notes, *kept))
+        done = Done.wrote(delivery.paths)
+        return msgspec.structs.replace(done, notes=(*done.notes, *kept), skipped=(*done.skipped, *delivery.losses))
 
     found = active_design(call.identity, call.context)
     return LIBRARY[call.identity].library().bind(lambda library: found.bind(lambda pair: written(library, *pair).map(partial(reported, pair[1]))))

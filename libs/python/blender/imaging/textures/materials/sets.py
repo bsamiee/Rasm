@@ -2,33 +2,18 @@
 
 from collections.abc import Mapping
 from functools import cache, cached_property
+import math
 from pathlib import Path
-from typing import Self
+from types import MappingProxyType
+from typing import Final, Self
 
 from expression import Error, Ok
-from MaterialX.PyMaterialXCore import (
-    Color3,
-    createDocument,
-    DISPLACEMENT_SHADER_TYPE_STRING,
-    FILENAME_TYPE_STRING,
-    Node,
-    STRING_TYPE_STRING,
-    SURFACE_SHADER_TYPE_STRING,
-    TypedValue_boolean,
-    TypedValue_color3,
-    TypedValue_float,
-    TypedValue_integer,
-    TypedValue_vector3,
-    Value,
-    Vector3,
-)
+from MaterialX.PyMaterialXCore import Document
 from MaterialX.PyMaterialXFormat import writeToXmlString
 import msgspec
 import numpy
 import OpenImageIO
 import PyOpenColorIO
-from rasm.textures.errors import MaterialXError
-from rasm.textures.materialx.documents import data_library
 
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.buffers import Depth
@@ -36,9 +21,21 @@ from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.files import atomic_write
+from rasm.textures.errors import TextureReason
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import MaterialMaps
-from rasm.textures.materialx.graph import component_count
+from rasm.textures.materialx.surfaces import Chart, surface_document, SurfaceLane, Texture, Tile
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_PROJECTED: Final[Mapping[str, tuple[str, int]]] = MappingProxyType({
+    "base_color": ("color", 0),
+    "base_metalness": ("conductor", 3),
+    "coat_roughness": ("coat_resolved_roughness", 0),
+    "geometry_opacity": ("color", 3),
+    "specular_roughness": ("resolved_roughness", 0),
+})
+"""Derived property and lane that hold a term as another program shades it."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -118,6 +115,13 @@ class PackedFile(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_field
         return numpy.stack(tuple(map(encoded, self.lanes, ranges)), axis=-1, dtype=numpy.float32), spans
 
 
+class Delivery(msgspec.Struct, frozen=True):
+    """Files written for another program, and what they could not carry."""
+
+    paths: tuple[Path, ...]
+    losses: tuple[Fault, ...] = ()
+
+
 class TextureProfile(msgspec.Struct, frozen=True, dict=True):
     """A reusable channel layout for baking, packing and shading a set of textures."""
 
@@ -128,8 +132,8 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         """Baked properties needed by this layout, in first-use order."""
         return tuple(dict.fromkeys(lane.name for file in self.files for lane in file.lanes))
 
-    def written(self, maps: MaterialMaps, folder: Path, stem: str, /, *, periodic: bool = True, uv_map: str = "") -> Outcome[tuple[Path, ...]]:
-        """Writes the profile's PNGs with decoding metadata, then the MaterialX document that shades with them."""
+    def written(self, maps: MaterialMaps, folder: Path, stem: str, /) -> Outcome[Delivery]:
+        """Writes the profile's PNGs with decoding metadata, then the MaterialX document that shades with them on the bake's tile or chart."""
         missing = tuple(name for name in self.properties if maps.sampled(name) is None)
         if missing:
             return Error(Fault.of(Reason.ABSENT, stem, missing, member="baked properties"))
@@ -148,11 +152,12 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
             path = folder / file.filename(stem)
             return shown.bind(lambda held: held.written(path, Storage(depth=Depth[file.depth]), metadata | spans, config, straight=True))
 
-        try:
-            text = self.document(maps, stem, periodic=periodic, uv_map=uv_map)
-        except MaterialXError as error:
-            return Error(Fault.of(Reason.INVALID, stem, error))
-        return accumulated(map(written, self.files)).bind(lambda paths: atomic_write(folder / f"{stem}.mtlx", text.encode()).map(lambda path: (*paths, path)))
+        document, losses = self.surface(maps, stem)
+        return (
+            accumulated(map(written, self.files))
+            .bind(lambda paths: atomic_write(folder / f"{stem}.mtlx", writeToXmlString(document).encode()).map(lambda path: (*paths, path)))
+            .map(lambda paths: Delivery(paths, losses))
+        )
 
     def _luminance(self, maps: MaterialMaps, /) -> float | None:
         """Peak luminance carried by a color texture when the layout omits its fourth lane."""
@@ -160,153 +165,64 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         separate = any(lane.name == "emission_color" and lane.index == 3 for file in self.files for lane in file.lanes)
         return float(maps["emission_color"][..., 3].max()) if color and not separate else None
 
-    # --- [MATERIALX]
+    def surface(self, maps: MaterialMaps, stem: str, /) -> tuple[Document, tuple[Fault, ...]]:
+        """Shades the packed files with OpenPBR, and lists what neither a file nor one value of an input carries."""
+        surface, luminance = maps.openpbr(), self._luminance(maps)
+        farthest = float(surface.terms["subsurface_radius"].max()) if "subsurface_radius" in surface.terms else 1.0
+        losses: list[Fault] = []
 
-    def document(self, maps: MaterialMaps, stem: str, /, *, periodic: bool = True, uv_map: str = "") -> str:
-        """Builds an OpenPBR document with uniform values, explicit coordinates and metric displacement."""
-        graph = createDocument()
-        library = data_library()
-        graph.setDataLibrary(library)
-        graph.setColorSpace("lin_rec709")
-        definition = next(node for node in library.getMatchingNodeDefs("open_pbr_surface") if node.getDefaultVersion())
-        surface = graph.addNodeInstance(definition, "surface")
-        coordinates = graph.addNode("geompropvalue", "surface_uv", "vector2") if uv_map else None
-        if coordinates is not None:
-            coordinates.addInput("geomprop", STRING_TYPE_STRING).setValueString(uv_map)
-        address = "periodic" if periodic else "clamp"
-        places = {(lane.name, lane.index): (file, position, lane.inverted) for file in self.files for position, lane in enumerate(file.lanes)}
-        for source, destination in (("color", "geometry_opacity"), ("conductor", "base_metalness")):
-            if (source, 3) in places:
-                places.setdefault((destination, 0), places[source, 3])
+        def metric(name: str, /) -> float:
+            """Meters in one unit of a property the listing states in micrometers."""
+            return 1e-6 if maps.listing.channels[name].code == "um" else 1.0
 
-        luminance = self._luminance(maps)
-        radius = maps.sampled("subsurface_radius_scale")
-        reach = float(radius[..., :3].max()) if radius is not None else 0.0
-
-        def literal(node: Node, port: str, value: Value, /) -> None:
-            node.addInput(port, value.getTypeString()).setValueString(value.getValueString())
-
-        @cache
-        def texture(file: PackedFile, /) -> Node:
-            count = len(file.channels)
-            kind = TypedValue_float.TYPE if count == 1 else f"{'color' if file.color else 'vector'}{count}"
-            image = graph.addNode("image", graph.createValidChildName(file.suffix), kind)
-            source = image.addInput("file", FILENAME_TYPE_STRING)
-            source.setValueString(file.filename(stem))
-            source.setColorSpace("srgb_texture" if file.color else "raw")
-            image.addInput("uaddressmode", STRING_TYPE_STRING).setValueString(address)
-            image.addInput("vaddressmode", STRING_TYPE_STRING).setValueString(address)
-            if coordinates is not None:
-                image.setConnectedNode("texcoord", coordinates)
-            return image
-
-        @cache
-        def bounds(file: PackedFile, position: int, /) -> tuple[float, float]:
-            lane = file.lanes[position]
-            channel = maps.listing.channels[lane.name]
-            if channel.name in {"normal", "coat_normal"}:
-                return 0.0, 1.0
+        def placed(file: PackedFile, position: int, /) -> SurfaceLane:
             low, high = file.limits(maps, position)
-            return (low / reach, high / reach) if channel.name == "subsurface_radius" and lane.index < 3 and reach else (low, high)
+            lane = file.lanes[position]
+            scale = 1.0 / farthest if lane.name == "subsurface_radius_scale" and lane.index < 3 else metric(lane.name)
+            ends = (high, low) if lane.inverted else (low, high)
+            return SurfaceLane(Texture(file.filename(stem), len(file.lanes), file.color), position, ends[0] * scale, ends[1] * scale)
 
-        def scalar(name: str, index: int, /) -> Node:
-            file, position, inverted = places[name, index]
-            source = texture(file)
-            if len(file.channels) > 1:
-                lane = graph.addNode("extract", graph.createValidChildName(f"{file.suffix}_{position}"), TypedValue_float.TYPE)
-                lane.setConnectedNode("in", source)
-                literal(lane, "index", TypedValue_integer.createValue(position))
-                source = lane
-            low, high = bounds(file, position)
-            if not inverted and (low, high) == (0.0, 1.0):
-                return source
-            decoded = graph.addNode("remap", graph.createValidChildName(f"{source.getName()}_value"), TypedValue_float.TYPE)
-            decoded.setConnectedNode("in", source)
-            literal(decoded, "outlow", TypedValue_float.createValue(high if inverted else low))
-            literal(decoded, "outhigh", TypedValue_float.createValue(low if inverted else high))
-            return decoded
+        packed = {(lane.name, lane.index): placed(file, position) for file in self.files for position, lane in enumerate(file.lanes)}
+        fed = {term: (channel.exchange, 3 * index) for channel in maps.listing.properties for index, term in enumerate(channel.inputs)}
 
-        def supplied(name: str, offset: int, kind: str, /) -> Node:
-            width = component_count(kind)
-            if width == 1:
-                return scalar(name, offset)
-            file = places[name, offset][0]
-            if all(places[name, offset + index] == (file, index, False) and bounds(file, index) == (0.0, 1.0) for index in range(width)):
-                source = texture(file)
-                if source.getType() == kind:
-                    return source
-                value = graph.addNode("convert", graph.createValidChildName(name), kind)
-                value.setConnectedNode("in", source)
-                return value
-            value = graph.addNode(f"combine{width}", graph.createValidChildName(name), kind)
-            for index in range(width):
-                value.setConnectedNode(f"in{index + 1}", scalar(name, offset + index))
-            return value
+        def carried(term: str, plane: Plane, /) -> tuple[float | SurfaceLane, ...]:
+            """Finds the lanes of a file that hold a term, or states the one value left of it."""
+            sources = tuple(held[term] for held in (_PROJECTED, fed) if term in held)
+            count = plane.shape[-1]
+            found = next((lanes for name, offset in sources if None not in (lanes := tuple(packed.get((name, offset + index)) for index in range(count)))), None)
+            if term == "emission_luminance" and luminance is not None:
+                return (luminance,)
+            varies = numpy.ptp(plane, axis=(0, 1)).max() > numpy.finfo(numpy.float32).eps
+            if found is not None and varies:
+                return found
+            if varies:
+                losses.extend(Fault.of(TextureReason.APPROXIMATED, stem, "Its files hold one value for the whole surface", member=term))
+            return tuple((plane.mean(axis=(0, 1), dtype=numpy.float64) * (metric(fed[term][0]) if term in fed else 1.0)).tolist())
 
-        ports = {port.getName(): port.getType() for port in definition.getActiveInputs()}
-        projections = {"base_color": "color", "specular_roughness": "resolved_roughness", "coat_roughness": "coat_resolved_roughness"}
-        projected = {name: derived for name, derived in projections.items() if (derived, 0) in places}
-        thin: Node | None = None
-        for channel in maps.listing.properties:
-            name = projected.get(channel.exchange, channel.exchange)
-            terms = channel.inputs[:1] if name != channel.exchange else channel.inputs
-            for index, term in enumerate(terms):
-                kind = ports[term]
-                offset, width = 3 * index, component_count(kind)
-                connected = all((name, offset + lane) in places for lane in range(width))
-                plane = maps.sampled(name)
-                if term == "geometry_thin_walled" and connected and plane is not None and plane.shape[:2] != (1, 1):
-                    thin = scalar(name, offset)
-                elif term == "emission_luminance" and luminance is not None:
-                    literal(surface, term, TypedValue_float.createValue(luminance))
-                elif channel.name in {"normal", "coat_normal"} and (connected or (plane is not None and plane.shape[:2] == (1, 1))):
-                    normal = graph.addNode("normalmap", graph.createValidChildName(f"{name}_frame"), kind)
-                    if connected:
-                        normal.setConnectedNode("in", supplied(name, offset, kind))
-                    else:
-                        literal(normal, "in", TypedValue_vector3.createValue(Vector3(*((maps[name][0, 0, :3] + 1.0) * 0.5).tolist())))
-                    surface.setConnectedNode(term, normal)
-                elif connected and kind != TypedValue_boolean.TYPE:
-                    surface.setConnectedNode(term, supplied(name, offset, kind))
-                elif plane is not None and plane.shape[:2] == (1, 1):
-                    values = plane[0, 0, offset : offset + width]
-                    match kind:
-                        case TypedValue_boolean.TYPE:
-                            literal(surface, term, TypedValue_boolean.createValue(bool(values.item() > 0.5)))
-                        case TypedValue_float.TYPE:
-                            literal(surface, term, TypedValue_float.createValue(values.item()))
-                        case TypedValue_color3.TYPE:
-                            color = values / reach if term == "subsurface_radius_scale" and reach else values
-                            literal(surface, term, TypedValue_color3.createValue(Color3(*color.tolist())))
-                        case TypedValue_vector3.TYPE:
-                            literal(surface, term, TypedValue_vector3.createValue(Vector3(*values.tolist())))
-                        case _:
-                            raise MaterialXError(term, "unsupported uniform input type", kind)
-        if surface.getInput("subsurface_radius_scale") is not None:
-            literal(surface, "subsurface_radius", TypedValue_float.createValue(reach))
-        for name, unit in (("transmission_depth", "meter"), ("subsurface_radius", "meter"), ("thin_film_thickness", "micron")):
-            if (distance := surface.getInput(name)) is not None:
-                distance.setUnitType("distance")
-                distance.setUnit(unit)
-        if thin is not None:
-            sheet = graph.addNodeInstance(definition, graph.createValidChildName("sheet"))
-            sheet.copyContentFrom(surface)
-            for wall in (surface, sheet):
-                literal(wall, "geometry_thin_walled", TypedValue_boolean.createValue(wall is sheet))
-            mixed = graph.addNode("mix", graph.createValidChildName("wall"), SURFACE_SHADER_TYPE_STRING)
-            mixed.setConnectedNode("fg", sheet)
-            mixed.setConnectedNode("bg", surface)
-            mixed.setConnectedNode("mix", thin)
-            surface = mixed
-        material = graph.addMaterialNode(graph.createValidChildName(f"material_{stem}"), surface)
-        if (source := next((name for name in ("coat_height", "height") if (name, 0) in places), None)) is not None:
-            relief = graph.addNode("displacement", "relief", DISPLACEMENT_SHADER_TYPE_STRING)
-            height = relief.addInput("displacement", TypedValue_float.TYPE)
-            height.setUnitType("distance")
-            height.setUnit("meter")
-            height.setConnectedNode(scalar(source, 0))
-            material.setConnectedNode(DISPLACEMENT_SHADER_TYPE_STRING, relief)
-        return writeToXmlString(graph)
+        def stretched(prefix: str, axis: Plane, /) -> dict[str, tuple[float, ...]]:
+            """States the direction of a brushed or turned highlight as one tangent."""
+            x, y = axis.mean(axis=(0, 1), dtype=numpy.float64).tolist()
+            strength, angle = math.hypot(x, y), 0.5 * math.atan2(y, x)
+            if axis.shape[:2] != (1, 1):
+                losses.extend(Fault.of(TextureReason.APPROXIMATED, stem, "Its files hold one direction for the whole surface", member=f"{prefix}_roughness_anisotropy"))
+            tangent = "geometry_tangent" if prefix == "specular" else f"geometry_{prefix}_tangent"
+            return {f"{prefix}_roughness_anisotropy": (strength,), tangent: (math.cos(angle), math.sin(angle), 0.0)} if strength > 0.0 else {}
+
+        normals = {term: tuple(packed[term, index] for index in range(3)) for term in ("geometry_normal", "geometry_coat_normal") if (term, 0) in packed}
+        coated = "coat_weight" in surface.terms
+        terms = {
+            **{term: carried(term, plane) for term, plane in surface.terms.items()},
+            **stretched("specular", surface.axes["specular"]),
+            **(stretched("coat", surface.axes["coat"]) if coated else {}),
+            **{term: lanes for term, lanes in normals.items() if coated or term == "geometry_normal"},
+        }
+        height = next((packed[name, 0] for name in ("coat_height", "height") if (name, 0) in packed), None)
+        relief = height is None and maps["height"].shape[:2] != (1, 1)
+        for name in (*surface.omitted, *(("height",) if relief else ())):
+            losses.extend(Fault.of(TextureReason.OMITTED, stem, member=name))
+        rows, columns = maps.extent
+        span = (maps.pitch * columns, maps.pitch * rows) if maps.pitch is not None else None
+        return surface_document(f"material_{stem}", terms, Tile(span) if maps.uv_map is None else Chart(maps.uv_map), height=height), tuple(losses)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -321,4 +237,4 @@ def profiles() -> Mapping[str, TextureProfile]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Lane", "PackedFile", "TextureProfile", "profiles"]
+__all__ = ["Delivery", "Lane", "PackedFile", "TextureProfile", "profiles"]

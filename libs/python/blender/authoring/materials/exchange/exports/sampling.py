@@ -6,7 +6,7 @@ from math import cos, radians, sin
 from pathlib import PurePosixPath
 from typing import Final
 
-from MaterialX.PyMaterialXCore import Input, NodeDef, NodeGraph, Output, PortElement
+from MaterialX.PyMaterialXCore import Input, Node, NodeDef, NodeGraph, Output, PortElement
 from msgspec import Struct
 import numpy
 from numpy.typing import NDArray
@@ -206,7 +206,7 @@ def image_sample(kind: str, read: Callable[[str], Operand], fallback: Field, coo
 def implementation_field(graph: NodeGraph, output: str, external: Callable[[str], Operand], charts: UvCharts, /) -> Operand:
     """Evaluates an implementation graph over the inputs of the node it implements."""
 
-    def evaluated(declaration: NodeDef, terminal: Output, operand: Callable[[Input], Operand], /) -> Operand:
+    def evaluated(_: Node, declaration: NodeDef, terminal: Output, operand: Callable[[Input], Operand], /) -> Operand:
         ports = {port.getName(): port for port in declaration.getActiveInputs()}
         return node_field(declaration, terminal, lambda key: operand(ports[key]), charts)
 

@@ -5,6 +5,7 @@ from typing import Final
 
 from MaterialX.PyMaterialXCore import FILENAME_TYPE_STRING, GraphElement, Input, InterfaceElement, Node, NodeDef, STRING_TYPE_STRING
 import msgspec
+import numpy
 
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.graph import component_count
@@ -66,7 +67,9 @@ def _text(value: Operand, /) -> str:
         case bool():
             return str(value).lower()
         case tuple():
-            return ", ".join(map(repr, value))
+            return ", ".join(map(_text, value))
+        case float():
+            return numpy.format_float_positional(numpy.float32(value), trim="0")
         case _:
             return str(value)
 
