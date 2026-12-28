@@ -10,32 +10,31 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import emission_plane
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.editors.resources.theme import Metrics
-from rasm.rasters.errors import RasterReason
-from rasm.testing.arrays import uniform_rgba
-
-from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.plugin import CallOp, Installed
 from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
 from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.blending import blended
+from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.references import Handle
 from rasm.editors.drawing.handlers import Signal
+from rasm.editors.resources.theme import Metrics
 from rasm.editors.screens.areas import AreaQuery
 from rasm.image_data.color.views import viewed
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.color.colorimetry import Rgb
+from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Reason
 from rasm.render_sessions.calibration.luts import selected
 from rasm.render_sessions.execution.render import RenderCall
-from rasm.testing.outcomes import raised, refused, settled
+from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -226,8 +225,7 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
     tone_mod = installed("effects.formation.tone")
     auto_exposure = metering.AutoExposure
 
-    with pytest.raises(RuntimeError, match="exposure"):
-        raised(call_op(identity, metering.meter_exposure.key))
+    assert "exposure" in str(refused(call_op(identity, metering.meter_exposure.key), HostReason.REFUSED, cause=RuntimeError)[0].cause)
 
     exp_entry = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 0.0})
     neutral_entry = place_effect(camera_scene, tone_mod.neutral)
@@ -240,7 +238,7 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
     settings.use_region = False
 
     level = 0.18 * 2.0**-1.75
-    plane = uniform_rgba((level, level, level), shape=(8, 8))
+    plane = numpy.full((8, 8, 4), (level, level, level, 1.0), dtype=numpy.float32)
     image_file = installed.symbol(ImageFile)(pixels=plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)
     settled(auto_exposure.consumed(identity, camera_scene, exp_entry, image_file))
     measured_stops = settled(exposure_mod.gain(identity, camera_scene))

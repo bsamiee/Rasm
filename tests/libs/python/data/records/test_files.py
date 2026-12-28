@@ -1,6 +1,6 @@
 """Record files, atomic writes, moves, copies, and paths."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import errno
 from pathlib import Path
 
@@ -11,7 +11,6 @@ import pytest
 from rasm.records.faults import Fault, Reason
 from rasm.records.fields import Count, Name
 from rasm.records.files import atomic_write, copy_files, make_folder, mirror_path, move, nearest_folder, RecordFile, remove_file
-from rasm.testing.bench import clear_type_lookup_cache
 from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -112,11 +111,14 @@ def test_record_file_written_without_overwrite_refuses_existing_file(tmp_path: P
     assert settled(store.read()) == first
 
 
-def test_record_file_reads_stay_bounded_and_keep_nothing(stored_batch: tuple[RecordFile[tuple[_Entry, ...]], tuple[_Entry, ...]], repeats: int) -> None:
+def test_record_file_reads_stay_bounded_and_keep_nothing(stored_batch: tuple[RecordFile[tuple[_Entry, ...]], tuple[_Entry, ...]], repeated: Callable[[Callable[[], object]], None]) -> None:
     """Repeated `read` of a stored batch peaks under 12 MB and keeps no native or Python allocation and no object past each result."""
     store, batch = stored_batch
-    assert all(settled(store.read()) == batch for _ in range(repeats))
-    clear_type_lookup_cache()
+
+    def read() -> None:
+        assert settled(store.read()) == batch
+
+    repeated(read)
 
 
 # --- [ENTRIES]

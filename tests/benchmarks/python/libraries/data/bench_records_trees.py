@@ -6,10 +6,11 @@ from itertools import filterfalse
 
 from expression import Nothing, Some
 import msgspec
+import numpy
 import pytest
 
 from rasm.records.trees import Node, Tree
-from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, fixture_word, traced
+from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -46,19 +47,14 @@ def _builtin(value: object, /) -> object:
 def node_tree(request: pytest.FixtureRequest) -> Tree[int, str, str]:
     """Builds the shared breadth-first topology with four values and up to four children per node."""
     keys = tuple(f"n{index:05d}" for index in range(request.param))
-    seed = 137
+    source = numpy.random.default_rng(137)
     return Tree(
         roots=keys[:1],
         rows=tuple(
             (
                 key,
                 Node(
-                    rows=(
-                        ("x", fixture_word(seed, index * 3) % 20_001 - 10_000),
-                        ("y", fixture_word(seed, index * 3 + 1) % 20_001 - 10_000),
-                        ("z", fixture_word(seed, index * 3 + 2) % 4096),
-                        ("rank", index),
-                    ),
+                    rows=(("x", int(source.integers(-10_000, 10_001))), ("y", int(source.integers(-10_000, 10_001))), ("z", int(source.integers(4096))), ("rank", index)),
                     children=keys[index * 4 + 1 : index * 4 + 5],
                 ),
             )
@@ -85,7 +81,7 @@ def _edited_tree(before: Tree[int, str, str], /, *, stride: int) -> Tree[int, st
         roots=tuple(filterfalse(deleted.__contains__, before.roots)),
         rows=(
             *((key, edited(index, key, node)) for index, (key, node) in enumerate(before.rows) if key not in deleted),
-            *((key, Node(rows=(("x", fixture_word(139, index) % 500 + 1), ("y", 0), ("z", 1), ("rank", -1)))) for index, (key,) in enumerate(inserted.values())),
+            *((key, Node(rows=(("x", index % 500 + 1), ("y", 0), ("z", 1), ("rank", -1)))) for index, (key,) in enumerate(inserted.values())),
         ),
     )
 

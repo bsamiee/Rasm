@@ -10,14 +10,12 @@ import bpy
 from expression import Error, NOTHING, Ok, Some
 import gpu
 import msgspec
+import numpy
 import PyOpenColorIO
 import pytest
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import read_exr
-from rasm.render_outputs.errors import OutputReason
-from rasm.testing.arrays import uniform_rgba
-
-from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.plugin import BlendFile, Registered
 from rasm.datablocks.errors import HostReason
 from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scaled
@@ -27,6 +25,7 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Reason
 from rasm.render_jobs.outputs import Output
+from rasm.render_outputs.errors import OutputReason
 from rasm.render_outputs.formats.images import code_step, OutputFormat, rounds_straight
 from rasm.render_outputs.formats.video import validate_hdr_video, VideoFormat
 from rasm.render_outputs.framing.overscan import FrameSize
@@ -230,7 +229,7 @@ def test_output_format_held_restoration_and_proxies(identity: Identity, scene: b
     assert LongestSide(pixels=16).fitted(8, 4) == NOTHING
 
     src = tmp_path / "plate.png"
-    pixels = uniform_rgba((0.5, 0.5, 0.5), shape=(8, 12))
+    pixels = numpy.full((8, 12, 4), (0.5, 0.5, 0.5, 1.0), dtype=numpy.float32)
     settled(ImageFile(pixels=pixels, colorspace="sRGB").written(src, Storage(depth=Depth.UINT8), {}, ocio_config))
 
     img = bpy.data.images.load(str(src))
