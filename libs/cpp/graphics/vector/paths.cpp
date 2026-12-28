@@ -109,7 +109,7 @@ auto at_station(vector_tip tip, float position, std::span<const Passage> control
     std::ranges::for_each(controls, [&](const Passage& passage) {
         const auto& control = passage.control;
         const float level = std::lerp(passage.from, passage.to, share);
-        const auto answer = field_response_at(control.response, {level, level, level, level});
+        const auto answer = field_response_at(control.response, packed_float4{level, level, level, level});
         const std::array lanes{answer.x, answer.y, answer.z, answer.w};
         const auto first = std::clamp<std::size_t>(control.offset / sizeof(float), 1UZ, count);
         std::ranges::for_each(std::views::indices(std::min({std::size_t{control.lanes}, lanes.size(), count - first})), [&](std::size_t lane) {
