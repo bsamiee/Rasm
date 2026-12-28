@@ -426,7 +426,10 @@ let layouts: [Target] = [
         name: "ShadingLayout", path: "libs/cpp/graphics/shading", exclude: ["fields/ornament.json", "fields/patches.json", "fields/preparation.metal", "fields/pressing.json", "fields/symmetry.json"],
         sources: ["fields/lowering.cpp", "fields/ornament.cpp", "fields/paths.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
-    .systemLibrary(name: "SimulationLayout", path: "libs/cpp/graphics/simulation"),
+    .target(
+        name: "SimulationLayout", dependencies: ["EffectsLayout", "SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/simulation",
+        exclude: ["cells.metal", "fluids", "growth", "library.mm", "particles", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"], sources: ["waves.cpp"],
+        publicHeadersPath: ".", cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",
         exclude: ["chains.metal", "compositing.metal", "contours.metal", "glyphs.metal", "hands.json", "media.json", "media.metal", "nearest.metal", "outlines.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiles.metal"],

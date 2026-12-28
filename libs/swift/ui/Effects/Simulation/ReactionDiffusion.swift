@@ -125,7 +125,7 @@ public import SwiftUI
         return max(1, Int(needed.rounded(.up))) | 1
     }
 
-    private func seed(_ levels: [any MTLTexture], at step: SimulationStep, from picture: (any MTLTexture)?, encoded encoding: metal_display_encoding) -> [Pass] {
+    private func seed(_ levels: [any MTLTexture], at step: SimulationStep, from picture: (any MTLTexture)?, encoded encoding: shading_color_encoding) -> [Pass] {
         [EffectLibrary.pass("field_reaction_diffusion_seed", textures: [step.states(in: levels).after, picture], buffers: [.value(spots.record(at: step.time)), .value(encoding)])]
     }
 
