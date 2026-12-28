@@ -202,7 +202,8 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         """Begins a picture by its columns and rows from what is stated of it, then from its view. A number or a time makes it one of a clip."""
         held = stated.over(Conditions(form=stated.shot.form, elevation=stated.shot.elevation, slowdown=1.0))
         cadence, moving = held.rate or 1.0, (held.index, held.time) != (None, None)
-        usual = {"side": side, "place": place, "columns": size[0], "rows": size[1], "unknown": held.lacking, "time": (held.index or 0) / cadence}
+        moment = {"index": round((held.time or 0.0) * cadence), "time": (held.index or 0) / cadence}
+        usual = {"side": side, "place": place, "columns": size[0], "rows": size[1], "unknown": held.lacking, **moment}
         known = {name: value for name in cls.__struct_fields__ if (value := getattr(held, name, None)) is not None}
         settled = {"rate": cadence * moving, "width": held.across(size[0]) or 1.0, "estimated": held.estimated - held.lacking}
         begun = msgspec.convert({**usual, **known, **settled}, cls)
