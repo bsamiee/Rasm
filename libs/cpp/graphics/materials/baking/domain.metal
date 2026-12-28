@@ -70,7 +70,10 @@
         const auto laid = [&] {
             const material_set_unit row = rows[edge.unit];
             const Drawn_unit unit = Drawn_unit::of(row, *stock, own, edge.copy);
-            return risen.with<&Surface_state::stock, &Surface_state::element>(pictured ? placed(unit.stock, region) : unit.stock, uint(row.element)).raised(unit.lift);
+            return risen
+                .with<&Surface_state::stock, &Surface_state::element, &Surface_state::lot, &Surface_state::unit>(
+                    pictured ? placed(unit.stock, region) : unit.stock, uint(row.element), uint(row.lot), with<&Surface_unit::period>(unit.laid, period.length))
+                .raised(unit.lift);
         };
         return (edge.unit != field_none ? laid() : risen).with<&Surface_state::edge>(edge.distance);
     };
