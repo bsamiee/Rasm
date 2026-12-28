@@ -19,7 +19,7 @@ from rasm.mahak.subjects.captures import displayed, visited
 from rasm.mahak.subjects.sources import Anchor, Evidence, Provenance
 from rasm.mahak.views.frames import Factor, Frame, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.matching import Coverage, cut_alike, Matching, shared, tracks, watched, worded
+from rasm.mahak.views.matching import Coverage, cut_alike, Matching, shared, tracks, watched
 from rasm.mahak.views.shots import Channel, CROP, WHOLE
 from rasm.rasters.analysis.texture import Measure, relative_differences, Texture
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf
@@ -125,33 +125,29 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def coverage(self) -> Coverage:
-        """What its matched pictures settle and lack, a thing somebody made settling as little of the real one as its route says."""
-        shown, route = Coverage.of(self.medium, self.matching, self.called, thickness=self.thickness), self.opposite.route
-        made = shown.settled.difference(route.settles)
-        real = (f"something real to stand beside for {worded(made)}, as the route of its reference is `{route}`",) if made else ()
-        return copy.replace(shown, settled=shown.settled - made, lacking=(*shown.lacking, *real))
+        """What the pictures on both sides show together."""
+        return Coverage.of(self.medium, self.matching, self.called)
 
     @cached_property
     def called(self) -> Mapping[str, str]:
         """The name of the file of each source, none for one still to be drawn."""
         return {source: name for source, file in self.rasters.items() if (name := Path(file).name.partition(".")[0])}
 
-    @property
+    @cached_property
     def beside(self) -> tuple[str, ...]:
-        """Which file stands beside which."""
+        """File pairs in the plan, omitting pairs of drawings."""
         whole = {own.uncut: (own, other) for own, other in reversed(self.matching.pairs) if not own.crop}
-        return tuple(" beside ".join(self.called.get(frame.source, "a drawing") for frame in pair) for pair in reversed(whole.values()))
+        return tuple(" beside ".join(self.called.get(frame.source, "a drawing") for frame in pair) for pair in reversed(whole.values()) if any(frame.source in self.called for frame in pair))
 
     @property
     def lacking(self) -> tuple[str, ...]:
-        """What it needs before a judge can complete a grade of it. One that calibrates judges makes no claim, and needs its origins and pictures alone."""
-        unsaid = tuple(f"{side} states no {origin.lacking}" for side, origin in self.origins.items() if origin.lacking)
+        """What the comparison still needs for a complete grade. An anchor makes no claim."""
         if self.anchor is not None:
-            return (*unsaid, *self.omitted)
+            return self.omitted
         (least, _), apart = self.claim, ", unless each shows a piece of its own, as `#pieces` behind a folder says" if len(self.beside) > self.independent else ""
         few = (f"{self.independent} of the {least} independent samples a claim takes{apart}",) if self.pairs and self.independent < least else ()
-        shown = self.coverage.lacking if Side.REFERENCE in self.origins else ("something real or made to stand beside, as `--reference` names it",)
-        return (*unsaid, *shown, *few, *filter(None, (self.missing,)), *self.omitted)
+        shown = self.coverage.lacking if Side.REFERENCE in self.origins else ("a reference named by path or library title with `--reference`",)
+        return (*shown, *few, *filter(None, (self.missing,)), *self.omitted)
 
     @property
     def opposite(self) -> Provenance:
@@ -194,13 +190,9 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         return numpy.random.default_rng(int.from_bytes(content_hash(Comparison, self.study, self.seed, self.sources.get(Side.CANDIDATE, ""), purpose)))
 
     def assembled(self, sides: Mapping[Side, Evidence], /) -> "Outcome[Comparison]":
-        """Stands the pictures of both sides, planned or drawn, beside each other, cuts both at the same places and shuffles the trials. A frame of a film or a screen is the thing itself, so one without color stays as it is."""
-        whole, pictured = Evidence.joined(tuple(sides.values())), self.medium not in {Medium.FILM, Medium.INTERFACE}
-        frames = tuple(
-            copy.replace(frame, side=side, content=frame.content or frame.source, specimen=frame.specimen or own.identity, gray=frame.gray if pictured else None)
-            for side, own in sides.items()
-            for frame, _ in own.frames
-        )
+        """Stands the pictures of both sides, planned or drawn, beside each other, cuts both at the same places and shuffles the trials."""
+        whole = Evidence.joined(tuple(sides.values()))
+        frames = tuple(copy.replace(frame, side=side, content=frame.content or frame.source, specimen=frame.specimen or own.identity) for side, own in sides.items() for frame, _ in own.frames)
         doubled = len(frames) - len({frame.file for frame in frames})
         if doubled:
             return Error(Fault.of(Reason.INVALID, self.subject, f"{doubled} pictures share the view, light, place, setting and moment of another"))
@@ -244,7 +236,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         return copy.replace(self, controls=tuple(part for (part,) in halves), pairs=tuple(copy.replace(pair, twin=names.get((pair.left, pair.right), "")) for pair in ordered))
 
     def exposed(self) -> "Outcome[Comparison]":
-        """Shows each made picture as bright as the photograph beside it where a side leaves its exposure open, as a camera would have, and a clip as bright as all of its pictures together."""
+        """Shows each made picture as bright as the reference beside it where a side leaves its exposure open, as a camera would have, and a clip as bright as all of its pictures together."""
         unlit = tuple(pair for pair in self.matching.pairs if self.medium.lit and not pair[0].crop and pair[0].channel is None and Factor.EXPOSURE in pair[0].unknown | pair[1].unknown)
         linear = srgb_eotf(numpy.arange(256) / 255.0)
 

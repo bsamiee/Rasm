@@ -12,7 +12,7 @@ import numpy
 
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.views.frames import Factor, Frame, Side, spanned, taken_in
+from rasm.mahak.views.frames import Factor, Frame, Side, spanned
 from rasm.mahak.views.shots import CROP
 from rasm.records.iterables import grouped
 
@@ -48,7 +48,7 @@ class Matching(msgspec.Struct, frozen=True, kw_only=True):
                 yield view + light + setting + crop, called.get(own.source) != called.get(other.source), place, len(own.differences(other))
 
         def timed(own: tuple[Frame, ...], other: tuple[Frame, ...], /) -> Iterator[tuple[Frame, Frame]]:
-            """Finds the made picture at each moment looked at, by number for stills and where a side states no cadence. Both take the gray of a real one without color."""
+            """Finds the made picture at each moment looked at, by number for stills and where a side states no cadence. Both take the tint of a monochrome reference."""
             first, second, colored = own[0], other[0], any(frame.gray is None for frame in other)
             numbered = not first.moving or Factor.CADENCE in first.unknown | second.unknown
             slower, step = (first.rate, 1) if numbered else (min(first.rate, second.rate), max(1, round(second.rate / first.rate)))
@@ -81,46 +81,41 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
     scope: str = ""
 
     @classmethod
-    def of(cls, medium: Medium, matching: Matching, called: Mapping[str, str] = {}, /, *, thickness: float | None = None) -> Self:
-        """Reads what matched pictures settle, planned or finished, `called` naming the file of each source."""
+    def of(cls, medium: Medium, matching: Matching, called: Mapping[str, str] = {}, /) -> Self:
+        """Reads what the matched pictures show, planned or finished."""
 
         def titled(frame: Frame, /) -> str:
             return "/".join(frame.names) or ("the clip" if frame.moving else called.get(frame.source, "a picture"))
 
-        def few(names: Iterable[str], /) -> str:
-            held = tuple(dict.fromkeys(names))
-            return listed(held) if len(held) < 4 else f"{len(held)} pictures"
+        def limits(own: Frame, other: Frame, /) -> dict[Attribute, str]:
+            unknown = own.unknown | other.unknown
+            rows = (
+                (medium.scaled and not own.shot.whole and Factor.WIDTH in unknown, "no width", (Attribute.RELIEF, Attribute.VARIETY, Attribute.DETAIL)),
+                (medium.lit and min(*own.native[2:], *other.native[2:]) < CROP, f"fewer than {CROP} pixels a side", (Attribute.DETAIL,)),
+                (other.reduction > 1.01 and max(other.size) < own.shot.pixels[0], "fewer pixels than the reference", (Attribute.DETAIL,)),
+                (Factor.CADENCE not in unknown and own.rate < 0.98 * other.rate, "fewer pictures a second than the reference", (Attribute.MOTION,)),
+                (other.gray is not None, "black and white reference", (Attribute.COLOR,)),
+            )
+            return {attribute: reason for applies, reason, attributes in rows if applies for attribute in attributes}
 
-        def asked(attributes: frozenset[Attribute], /) -> Iterator[str]:
-            """Names the fewest pictures that show some attributes."""
-            taken = ((view, held) for view in medium.views for held in taken_in(view, opaque=thickness is None) if held.channel is None)
-            view, best = max(taken, key=lambda row: (len(attributes.intersection(row[0].attributes)), len(row[0].attributes)))
-            if gained := attributes.intersection(view.attributes):
-                across = f", {view.shot.across:g} m across" if view.shot.across else ""
-                yield f"nothing shows {worded(gained)}, which one {'clip' if view.shot.rate else 'picture'} of each side in {'/'.join(best.names)}{across} would"
-                yield from asked(attributes - gained)
-
-        whole = tuple(pair for pair in matching.pairs if not pair[0].crop)
-        seen = tuple((own, tuple((frame, said, holds) for frame, beside in ((own, other), (other, own)) for said, holds in frame.doubts(medium, beside))) for own, other in whole)
-        settled = frozenset[Attribute]().union(*(own.attributes.difference(*(holds for *_, holds in doubts)) for own, doubts in seen))
-        left = grouped(((said, frozenset(holds) - settled), frame) for own, doubts in seen for frame, said, holds in doubts if own.attributes.intersection(holds) - settled)
-        lone = grouped((", which states no width to draw it by" if medium.scaled and Factor.WIDTH in frame.unknown else "", titled(frame)) for frame in matching.alone)
-        shown = frozenset[Attribute]().union(*(frame.attributes for frame in (*(own for own, _ in whole), *(own for own, _, _ in matching.apart), *matching.alone)))
-        faded = grouped((Attribute.COLOR, titled(other)) for _, other in whole if other.gray and Attribute.COLOR not in settled)
-        known = tuple(own.beside(other) for own, other in whole)
-        sized = tuple(frame for frame in known if Factor.WIDTH not in frame.unsure)
-        finest = sorted(filter(None, (frame.pitch for frame in sized)))[:1]
-        lights = listed(frame.light for frame in known if Factor.LIGHT not in frame.unsure)
+        whole = tuple((own, other) for own, other in matching.pairs if not own.crop)
+        seen = tuple((own.attributes, limits(own, other)) for own, other in whole)
+        settled = frozenset(attribute for shown, held in seen for attribute in shown.difference(held))
+        reasons = grouped((why, item) for shown, held in seen for item, why in held.items() if item not in settled and (item in shown or item is Attribute.COLOR))
+        absent = frozenset(Attribute).difference(settled, *reasons.values())
+        lone = grouped((medium.scaled and Factor.WIDTH in frame.unknown, titled(frame)) for frame in matching.alone)
+        known = tuple(own for own, _ in whole if Factor.WIDTH not in own.unknown)
+        finest = min((pitch for frame in known if (pitch := frame.pitch) is not None), default=None)
+        lights = listed(own.light for own, other in whole if Factor.LIGHT not in own.unsure | other.unsure)
         return cls(
             settled=settled,
             lacking=(
                 *(f"both sides differ in {listed(causes)}, in {names}" for names, causes in dict.fromkeys((titled(own), causes) for own, _, causes in matching.apart)),
-                *(f"{Side.CANDIDATE} shows nothing beside {few(names)} of the {Side.REFERENCE}{unscaled}" for unscaled, names in lone.items()),
-                *(f"{listed(sorted(frame.side for frame in held))}: {said}, in {few(map(titled, held))}, which leaves {worded(kept)} open" for (said, kept), held in left.items()),
-                *(f"no color to judge beside {few(names)} of the {Side.REFERENCE}, so both sides are shown in black and white" for names in faded.values()),
-                *asked(frozenset(Attribute) - shown),
+                *(f"{Side.CANDIDATE} shows nothing beside {listed(names)} of the {Side.REFERENCE}{', which states no width' if unscaled else ''}" for unscaled, names in lone.items()),
+                *(f"{worded(held)} open ({reason})" for reason, held in reasons.items()),
+                *((f"no matched picture shows {worded(absent)}",) if absent else ()),
             ),
-            scope=", ".join(filter(None, (spanned(sized), *(f"down to {1000.0 * pitch:.2g} mm a pixel" for pitch in finest), lights and f"in {lights}"))),
+            scope=", ".join(filter(None, (spanned(known), f"down to {1000.0 * finest:.2g} mm a pixel" if finest else "", lights and f"in {lights}"))),
         )
 
 

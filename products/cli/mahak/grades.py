@@ -83,7 +83,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def of(cls, medium: Medium, judge: str, model: str, sittings: Iterable[tuple[Anchor, Mapping[Attribute, float], float]], /) -> Self:
-        """Reads what a judge gave each step of two originals or more, and the photograph beside it, oldest first. A later sitting replaces an earlier one on the same step."""
+        """Reads what a judge gave each step of two originals or more, and the reference beside it, oldest first. A later sitting replaces an earlier one on the same step."""
         steps = {(anchor.original, anchor.loss, anchor.difference): (anchor, given, original) for anchor, given, original in sittings}
         rated = tuple((anchor, {item: given[item] for item in anchor.attributes if item in given}) for _, (anchor, given, _) in sorted(steps.items(), key=lambda step: step[0]))
         ladders = grouped((anchor.original, (anchor, min(given.values()))) for anchor, given in rated if given).values()
@@ -120,7 +120,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
         untested, original = judgment.candidate.keys() - self.attributes, self.center if judgment.original is None else judgment.original
         gaps = (
             (untested, f"was never shown a known loss of {worded(untested)}"),
-            (abs(original - self.center) > self.reach, f"gives this photograph {original:.1f} and the originals {self.center:.1f} ± {self.reach:.1f}"),
+            (abs(original - self.center) > self.reach, f"gives this recording {original:.1f} and the originals {self.center:.1f} ± {self.reach:.1f}"),
         )
         return (*self.doubts, *stated(gaps))
 
@@ -470,7 +470,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return tuple(starmap(located, chain.from_iterable(rows[:RUN] for rows in worst)))
 
     def grade(self, at: datetime, /) -> Grade:
-        """Grades the comparison from its blind ratings. It passes with settled judges and whole evidence for all ten attributes, where it stands beside the real thing untold, or is wanted over a made one whose route settles them."""
+        """Grades the comparison from blind ratings of all ten attributes and the verdict on likeness or preference."""
         comparison, grades = self.comparison, {item: statistics.median_low(scores) for item, scores in self.given.items()}
         score = min((_overall(grades.values()), *self.caps.values()))
         reasons = {State.UNUSABLE: comparison.faults, State.CAPPED: tuple(self.caps), State.PROVISIONAL: tuple(self.rules(score)), State.OPEN: stated(self.addable())}

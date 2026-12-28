@@ -3,7 +3,7 @@
 [project]
 name              = "rasm-mahak"
 version           = "0.1.0"
-description       = "Compares made things with real ones: pictures side by side at one scale, light and exposure, judged without their names, each grade kept"
+description       = "Grades candidates against map sets, renders, scans and photographs in blind side-by-side comparisons"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.mahak"]
 import-namespaces = ["rasm"]

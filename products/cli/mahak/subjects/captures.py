@@ -8,7 +8,7 @@ from glob import has_magic
 from itertools import chain
 from pathlib import Path
 import re
-from typing import Annotated, Final, override
+from typing import Final, override
 
 from cyclopts.types import PositiveFloat
 from expression import Error, Ok
@@ -23,13 +23,13 @@ from rasm.mahak.subjects.sources import Evidence, Lookup, Place, Provenance, Rou
 from rasm.mahak.views.frames import Conditions, Factor, Frame, requested, Ruler, Side, STANDARD, taken_in
 from rasm.mahak.views.lights import Light, SKY, Standpoint, SunAngles
 from rasm.mahak.views.shots import Channel, View
-from rasm.rasters.analysis.metering import card_white, gray_tint
+from rasm.rasters.analysis.metering import gray_tint
 from rasm.rasters.files.clips import Clip, Crop, read_crops
 from rasm.rasters.files.exif import Photograph
 from rasm.rasters.files.formats import Format
 from rasm.rasters.files.photos import cached_photo, RAW_HEIF_SUFFIXES, split_exposure_brackets, without_companion_files
 from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, Outcome, Reason
-from rasm.records.fields import Name, Positive, Unit
+from rasm.records.fields import Name, Positive
 from rasm.records.files import nearest_folder
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.names import counted, numbered
@@ -38,19 +38,6 @@ from rasm.records.structs import layered
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Codes = NDArray[numpy.uint8]
-
-
-class Card(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """A patch of known reflectance by its left, top, width and height in pixels, in a `file` of its own where it was taken apart in the same light."""
-
-    bounds: tuple[int, int, Annotated[int, msgspec.Meta(ge=1)], Annotated[int, msgspec.Meta(ge=1)]]
-    reflectance: Unit = 0.18
-    file: str = ""
-
-    def white(self, path: Path, /) -> Outcome[tuple[float, float, float] | None]:
-        """Reads the linear Rec.709 a white surface shows in its light, nothing where it is clipped or black."""
-        part = Crop(path=path, region=self.bounds, size=self.bounds[2:])
-        return read_crops((part,), lambda _, codes: Ok(card_white(codes, self.reflectance)), clip=clip_of).map(lambda held: held[0])
 
 
 class Capture(Conditions, frozen=True, kw_only=True, forbid_unknown_fields=True):
@@ -63,14 +50,13 @@ class Capture(Conditions, frozen=True, kw_only=True, forbid_unknown_fields=True)
 
     file: Name = "*"
     place: int | None = None
-    card: Card | None = None
     closes: Positive | None = None
     bias: float | None = None
     provenance: Provenance = Provenance()
 
 
 class ListedShot(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """One picture to take: the entry its manifest takes, its columns and rows, and the seconds a clip lasts."""
+    """A standard view and its manifest entry, dimensions and duration."""
 
     capture: Capture
     pixels: tuple[int, int]
@@ -103,7 +89,7 @@ hashes_of = cache(Clip.hashes)
 
 
 def shots(medium: Medium, /, *, thickness: PositiveFloat | None = None) -> tuple[ListedShot, ...]:
-    """Print every picture a complete grade of a medium needs, each as the entry a capture manifest takes.
+    """List the standard views of a medium as capture entries.
 
     Args:
         medium: What the pictures are graded as.
@@ -226,7 +212,7 @@ def read(capture: Capture, folder: Path, cache: Path, /) -> Outcome[tuple[Captur
     """Reads what a file shows, keeping no picture. Raw and HEIC photographs are developed into the cache and known by the file the camera wrote, and skies are fetched there.
 
     Returns:
-        What is said of it completed by its header, its frames, and what names it in a comparison: all that is stated of it, with the content of its sky and what its card reads in place of their files.
+        The capture with its header, its frames and the conditions that identify the comparison, including white and the content of its sky.
     """
 
     def shown(file: Path, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
@@ -234,15 +220,15 @@ def read(capture: Capture, folder: Path, cache: Path, /) -> Outcome[tuple[Captur
         return header.bind(lambda held: framed(held, headed(copy.replace(capture, file=str(file)), held)))
 
     def framed(header: Photograph | Clip, known: Capture, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
-        exposed = Ok(known.white) if known.card is None else known.card.white(folder / (known.card.file or known.file))
-
-        def begun(lit: Capture, white: tuple[float, float, float] | None, digest: bytes, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
-            frame = copy.replace(Frame.of(Side.REFERENCE, copy.replace(lit, white=white), header.size), source=digest.hex(), content=digest.hex())
-            plain = msgspec.to_builtins(copy.replace(capture, file="*", light=frame.light, specimen="", provenance=Provenance(), card=None), order="deterministic")
+        def begun(lit: Capture, digest: bytes, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
+            """White identifies exposure by value. An explicit unit white also distinguishes fixed exposure from automatic matching."""
+            frame = copy.replace(Frame.of(Side.REFERENCE, lit, header.size), source=digest.hex(), content=digest.hex())
+            unit = capture.white if capture.white == (1.0, 1.0, 1.0) else None
+            plain = msgspec.to_builtins(copy.replace(capture, file="*", light=frame.light, white=unit, specimen="", provenance=Provenance()), order="deterministic")
             said = plain, frame.white, tuple(sky.file for sky in (frame.rig.sky,) if isinstance(sky, PhotographedSky))
             return played(header, lit, frame).bind(partial(toned, lit)).map(lambda frames: (lit, frames, said))
 
-        return combined(known.lit(folder, cache), exposed, file_hash(Path(capture.file))).bind(begun)
+        return combined(known.lit(folder, cache), file_hash(Path(capture.file))).bind(begun)
 
     def played(header: Photograph | Clip, held: Capture, frame: Frame, /) -> Outcome[tuple[Frame, ...]]:
         """Parts a clip into its pictures by the times the file has, a lone one staying the still it is."""
@@ -258,10 +244,10 @@ def read(capture: Capture, folder: Path, cache: Path, /) -> Outcome[tuple[Captur
         )
 
     def toned(held: Capture, frames: tuple[Frame, ...], /) -> Outcome[tuple[Frame, ...]]:
-        """Finds the tint of a recorded picture that holds no color, over five pictures of a clip."""
-        few = frames[:: len(frames) // 5 + 1] if held.provenance.route.recorded else ()
+        """Finds the tint of a monochrome picture or clip."""
+        few = frames[:: len(frames) // 5 + 1]
         parts = (Crop(path=Path(held.file), picture=frame.index, region=frame.native, size=(min(frame.columns, 512), min(frame.rows, 512))) for frame in few)
-        seen = read_crops(parts, lambda _, codes: Ok(codes.reshape(-1, 3)), clip=clip_of).map(lambda codes: gray_tint(numpy.concatenate(codes)) if codes else None)
+        seen = read_crops(parts, lambda _, codes: Ok(codes.reshape(-1, 3)), clip=clip_of).map(lambda codes: gray_tint(numpy.concatenate(codes)))
         return seen.map(lambda gray: tuple(copy.replace(frame, gray=gray) for frame in frames))
 
     return cached_photo(Path(capture.file), cache / "photos").bind(shown)

@@ -127,9 +127,9 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
             f"candidate: {self.candidate}",
             f"reference: {self.reference or 'none'}",
             f"pictures: {self.captured} to read, {self.drawn} to draw",
-            *(f"beside: {pair}" for pair in self.pairs),
+            *self.pairs,
             *(f"{judge}: {usage}" for judge, usage in self.judges.items()),
-            f"settles: {', '.join(self.settles) or 'nothing'}",
+            f"shows: {', '.join(self.settles) or 'nothing'}",
             *(f"lacks: {item}" for item in self.lacking),
         ))
 
@@ -264,7 +264,7 @@ async def compare(
     machines: Machines | None = None,
     folders: Folders,
 ) -> AsyncGenerator[Outcome[Grade | Calibration | Plan]]:
-    """Compare made things with real ones, have judges grade both without their names, and record each grade.
+    """Compare a candidate with a reference, have judges grade both without their names, and record each grade.
 
     Nobody is asked without `--judge`. A run then prints how far the numbers of both stand apart and what each judge would get.
     The same command, or `--study` with the name it printed, goes on where a run stopped. `mahak` alone lists the latest

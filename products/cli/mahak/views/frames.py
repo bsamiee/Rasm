@@ -16,12 +16,11 @@ from rasm.lighting_design.rigs.emitters import Angle
 from rasm.lighting_design.rigs.placement import Rig
 from rasm.lighting_design.rigs.skies import PhotographedSky
 from rasm.mahak.rubric.attributes import Attribute
-from rasm.mahak.rubric.media import Medium
 from rasm.mahak.views.lights import copied, Light, sky, Standpoint, SunAngles
 from rasm.mahak.views.shots import Channel, CROP, Form, Shot, SPAN, STILL, View, WHOLE
 from rasm.records.faults import Outcome
 from rasm.records.fields import Finite, NonNegative, Positive
-from rasm.records.structs import FieldEnum, layered
+from rasm.records.structs import layered
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -33,23 +32,20 @@ class Side(StrEnum):
     REFERENCE = auto()
 
 
-class Factor(FieldEnum):
-    """One thing two pictures have to agree in, by the condition that states it: what a picture that leaves it open lacks, and what stays open with it."""
+class Factor(StrEnum):
+    """A condition of a picture, named by its field in a capture."""
 
-    WIDTH = "width", "no measured width, as `#80cm` behind a name states one", (Attribute.RELIEF, Attribute.VARIETY, Attribute.DETAIL)
-    FORM = "form", "", ()
-    EXPOSURE = "white", "no `card` in a captures.json that settles exposure", (Attribute.COLOR,)
-    LIGHT = "light", "no light named, as `#raking` behind a name does", (Attribute.RELIEF, Attribute.SHINE, Attribute.LIGHT_WITHIN)
-    LAMPS = "rig", "no angles of the lamps, as a `rig` in a captures.json, `#sun:35:60` or `#kloofendal_43d_clear:60` behind a name states them", (Attribute.RELIEF, Attribute.SHINE)
-    ELEVATION = "elevation", "no view named or elevation of the camera stated, as `#hand` tells of one that looks straight down", (Attribute.RELIEF, Attribute.SHINE)
-    DISTANCE = "distance", "no distance of the camera", (Attribute.RELIEF, Attribute.SHINE)
-    THICKNESS = "thickness", "no thickness the light crosses, as `--thickness` states one", (Attribute.LIGHT_WITHIN,)
-    BACKDROP = "backdrop", "", ()
-    CADENCE = "rate", "no cadence, as `--rate` states one", (Attribute.MOTION,)
-    SPEED = "slowdown", "no word on how far motion is slowed", (Attribute.MOTION,)
-
-    lacks: str
-    holds: tuple[Attribute, ...]
+    WIDTH = auto()
+    FORM = auto()
+    EXPOSURE = "white"
+    LIGHT = auto()
+    LAMPS = "rig"
+    ELEVATION = auto()
+    DISTANCE = auto()
+    THICKNESS = auto()
+    BACKDROP = auto()
+    CADENCE = "rate"
+    SPEED = "slowdown"
 
 
 class Ruler(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
@@ -105,7 +101,7 @@ class Conditions(Setup, frozen=True, kw_only=True, omit_defaults=True):
     """What somebody states of a picture.
 
     `width` is the meters its columns span, `slope` the degrees the thing leans from level, `elevation` those of the camera above
-    its surface, `white` the linear Rec.709 of a white card in its plane and `slowdown` how many times slower than life a clip
+    its surface, `white` the linear Rec.709 values for white and `slowdown` how many times slower than life a clip
     plays. `sun` and `standpoint` tell where the sun stood where no `rig` does.
     """
 
@@ -203,9 +199,10 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         held = stated.over(Conditions(form=stated.shot.form, elevation=stated.shot.elevation, slowdown=1.0))
         cadence, moving = held.rate or 1.0, (held.index, held.time) != (None, None)
         moment = {"index": round((held.time or 0.0) * cadence), "time": (held.index or 0) / cadence}
-        usual = {"side": side, "place": place, "columns": size[0], "rows": size[1], "unknown": held.lacking, **moment}
+        unknown = held.lacking
+        usual = {"side": side, "place": place, "columns": size[0], "rows": size[1], "unknown": unknown, **moment}
         known = {name: value for name in cls.__struct_fields__ if (value := getattr(held, name, None)) is not None}
-        settled = {"rate": cadence * moving, "width": held.across(size[0]) or 1.0, "estimated": held.estimated - held.lacking}
+        settled = {"rate": cadence * moving, "width": held.across(size[0]) or 1.0, "estimated": held.estimated - unknown}
         begun = msgspec.convert({**usual, **known, **settled}, cls)
         return begun if stated.rig is not None else begun.under(held.lighting)
 
@@ -214,7 +211,7 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         return copy.replace(self, rig=rig.mirrored(Angle(elevation=math.radians(self.elevation))) if self.shot.mirrored else rig)
 
     def beside(self, other: "Frame", /) -> "Frame":
-        """Leaves open and guesses in it what another one does, to say what is known of both."""
+        """Keeps the caption to facts known on both sides of the pair."""
         return copy.replace(self, unknown=self.unknown | other.unknown, estimated=self.estimated | other.estimated)
 
     @property
@@ -285,32 +282,6 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         shown = frozenset(own if shot.whole else ()).union(*near) if flat else own
         lost = (Attribute.MOTION, shot.rate > 0.0 and not self.moving), (Attribute.COLOR, self.gray is not None)
         return shown.difference(attribute for attribute, gone in lost if gone)
-
-    def doubts(self, medium: Medium, beside: "Frame", /) -> Iterator[tuple[str, tuple[Attribute, ...]]]:
-        """Says what of it settles nothing beside another picture, with what stays open for it."""
-        shot, lit, made = self.shot, medium.lit and bool(self.shot.lights), self.side is Side.CANDIDATE
-        asked = {
-            Factor.WIDTH: medium.scaled and (not shot.whole or Factor.WIDTH in self.estimated),
-            Factor.EXPOSURE: lit,
-            Factor.LIGHT: lit and len(shot.lights) > 1 and Factor.LAMPS in self.unknown,
-            Factor.LAMPS: not self.rig.same_angles(self.rig.turned(math.pi / 2.0)),
-            Factor.ELEVATION: lit,
-            Factor.DISTANCE: self.slanted,
-            Factor.THICKNESS: self.light == Light.TRANSMITTED and self.form is Form.PANEL,
-            Factor.CADENCE: self.moving,
-            Factor.SPEED: self.moving,
-        }
-        open_to = (self.unknown, ""), (self.estimated - self.unknown, "only an estimate, so ")
-        few = beside.reduction > 1.01 and max(beside.size) < shot.pixels[0]
-        slow = Factor.CADENCE not in self.unknown | beside.unknown and self.rate < 0.98 * beside.rate
-        rows = (
-            *((needed and factor in held, f"{said}{factor.lacks}", factor.holds) for held, said in open_to for factor, needed in asked.items()),
-            (self.moving and shot.turn > 0.0 and Factor.LAMPS in self.unknown, "no angles of the lamps its turn starts from", (Attribute.MOTION,)),
-            (medium.lit and min(self.native[2:]) < CROP, f"fewer than {CROP} pixels a side", (Attribute.DETAIL,)),
-            (made and few, "fewer pixels than the reference", (Attribute.DETAIL,)),
-            (made and slow, "fewer pictures a second than the reference", (Attribute.MOTION,)),
-        )
-        return ((said, holds) for applies, said, holds in rows if applies)
 
     def differences(self, other: "Frame", /) -> tuple[str, ...]:
         """Names what keeps it apart from another picture at any scale or crop, where both state it. A backdrop nobody states is none."""

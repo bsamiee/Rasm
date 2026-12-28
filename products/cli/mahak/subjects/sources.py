@@ -3,6 +3,7 @@
 from collections.abc import Iterator, Mapping
 import copy
 from difflib import get_close_matches
+from enum import auto, StrEnum
 from functools import cache
 from itertools import chain
 from pathlib import Path
@@ -14,14 +15,12 @@ import msgspec
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.views.frames import Factor, Frame, spanned
-from rasm.mahak.views.shots import Channel
 from rasm.rasters.files.clips import Clip
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Name, NonNegative, Positive
 from rasm.records.files import nearest_folder
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
-from rasm.records.structs import FieldEnum
 
 if TYPE_CHECKING:
     from rasm.mahak.rendering.drawings import Drawing
@@ -29,28 +28,24 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Route(FieldEnum):
-    """How a thing reached its pictures: whether an instrument recorded a real one, what of a real one it settles as a reference, and what the ledger needs stated.
+class Route(StrEnum):
+    """How the reference was made. A picture of unknown origin counts as made."""
 
-    `picture` is anything nobody tells more of. `maps` were measured on a real surface, `approximated` ones guessed from a
-    photograph and `procedural` ones computed. A thing somebody made shows whether ours is wanted over it, and never how the
-    real one looks. Mahak renders maps and what a processor forms.
-    """
+    PICTURE = auto()
+    PHOTOGRAPH = auto()
+    SCAN = auto()
+    MAPS = auto()
+    APPROXIMATED = auto()
+    PROCEDURAL = auto()
+    RENDER = auto()
+    CPU = auto()
+    GPU = auto()
+    EXCHANGE = auto()
 
-    PICTURE = "picture", False, tuple(Attribute), ()
-    PHOTOGRAPH = "photograph", True, tuple(Attribute), ("producer", "output_transform")
-    SCAN = "scan", True, tuple(Attribute), ("producer", "output_transform")
-    MAPS = "maps", False, tuple(Attribute), ("producer",)
-    APPROXIMATED = "approximated", False, (*Channel.COLOR.attributes, Attribute.BEAUTY), ("producer",)
-    PROCEDURAL = "procedural", False, (Attribute.BEAUTY,), ("producer",)
-    RENDER = "render", False, (Attribute.BEAUTY,), ("renderer", "output_transform")
-    CPU = "cpu", False, (Attribute.BEAUTY,), ("producer", "revision")
-    GPU = "gpu", False, (Attribute.BEAUTY,), ("producer", "revision", "renderer", "output_transform")
-    EXCHANGE = "exchange", False, (Attribute.BEAUTY,), ("producer", "revision", "renderer", "output_transform")
-
-    recorded: bool
-    settles: tuple[Attribute, ...]
-    needs: tuple[str, ...]
+    @property
+    def recorded(self) -> bool:
+        """Whether judges compare likeness to a direct recording of the subject."""
+        return self in {Route.PHOTOGRAPH, Route.SCAN}
 
 
 class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
@@ -64,17 +59,6 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
     renderer: str = ""
     output_transform: str = ""
     settings: Mapping[str, str] = {}
-
-    @property
-    def lacking(self) -> str:
-        """What the ledger still needs to identify the source, empty once it has all."""
-        match self.route, tuple(f"`{name}`" for name in self.route.needs if not getattr(self, name).strip()):
-            case Route.PICTURE, _:
-                return f"origin, as `#photograph`, `#scan`, `#render`, `#{Route.APPROXIMATED}` or `#{Route.PROCEDURAL}` behind its name says it"
-            case _, ():
-                return ""
-            case _, unsaid:
-                return f"{' and '.join(unsaid)}, as the `provenance` of its captures.json or source.json does"
 
     @classmethod
     def agreed(cls, *found: Self) -> Self:
@@ -134,7 +118,7 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
         views = ", ".join(dict.fromkeys("/".join(frame.names) for frame in held if frame.names))
         grounds = (
             (sum(Factor.WIDTH in frame.unknown for frame in held if medium.scaled), f"of unknown width{scanned}"),
-            (sum(Factor.WIDTH in frame.estimated for frame in held), "estimated from the focus distance"),
+            (sum(Factor.WIDTH in frame.estimated for frame in held), "with estimated width"),
         )
         parts = (
             f"clip of {len(files)} pictures from {first.name}" if held[0].moving and not filmed else f"{kind} {first.name}{f' and {len(rest)} more' if rest else ''}",

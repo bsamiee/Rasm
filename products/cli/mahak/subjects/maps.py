@@ -77,7 +77,7 @@ def mapped(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
         sized = copy.replace(textures, size=(across, high * across / wide))
         said = f"{across:g} m across" if math.isclose(across, wide, rel_tol=0.01) else f"{across:g} m stated, {wide:g} m by its supplier"
         origin = layered(lookup.provenance, known.provenance, supplied.provenance, Provenance(specimen=place.path.name, input=name))
-        settings = {**origin.settings, "width": "of unknown width" if guessed else said}
+        settings = {**origin.settings, "width": f"{said} (estimated)" if guessed else said}
 
         def subject(found: HeightRange, hashes: tuple[bytes, ...], /) -> Subject:
             depth = found.depth if supplied.height_scale_m is None else supplied.height_scale_m * across / wide
