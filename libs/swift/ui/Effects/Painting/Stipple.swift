@@ -62,8 +62,9 @@ internal import SwiftUI
                 try textures.streamed(
                     Self.self, for: (light.pixelFormat, placed.dots, placed.jitter, placed.seed), like: light, by: clock, reading: read(in:_:), in: frame, into: &graph
                 ) { step, picture, stream, read, _ in
-                    let moved = motion.map { motion in (picture: read?.moved ?? light, field: motion.reading(over: light) ?? motion_field()) }
-                    return placed.plan(of: light, along: read?.form ?? form.map { _ in light }, stamp: read?.stamp ?? stamp.map { _ in light }, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: step.index)
+                    let read = read ?? Read(form: form.map { _ in light }, stamp: stamp.map { _ in light }, moved: light)
+                    let moved = motion.map { motion in (picture: read.moved ?? light, field: motion.reading(over: light) ?? motion_field()) }
+                    return placed.plan(of: light, along: read.form, stamp: read.stamp, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: step.index)
                 }.picture
             }
         try textures.present(shown, as: encoding, in: frame, into: &graph)

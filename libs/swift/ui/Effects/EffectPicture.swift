@@ -226,7 +226,8 @@ extension PassGraph {
     }
 
     internal mutating func texture(
-        laying picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, atAnySize isFree: Bool = false, sampling: field_sampling = .linear, over textures: EffectTextures, in frame: EffectFrame
+        laying picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, atAnySize isFree: Bool = false, sampling: field_sampling = .linear, over textures: EffectTextures,
+        in frame: EffectFrame
     ) throws(RenderingError) -> (any MTLTexture)? {
         let light = metal_pixel_encoding(space: frame.context.working(for: textures.source ?? textures.destination))
         return try texture(of: picture, as: encoding ?? light, over: textures, in: frame).map { held throws(RenderingError) in
