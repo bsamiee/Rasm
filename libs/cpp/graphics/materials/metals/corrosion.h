@@ -44,7 +44,8 @@ typedef struct SUBJECT(color) material_corrosion_product {
     material_deposit matter;
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 8000.0F, "Density of the solid, 0 for no such product");
     float metal PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mass of metal in a mass of product");
-    float hardness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mohs over 10 of the solid, 0 where nobody measured it. Its pores weaken the layer") USUAL(0.2F, 0.6F);
+    float hardness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mohs over 10 of the solid, whose pores weaken the layer. 0 where nobody measured it, which leaves it out of the mean of its crust")
+        USUAL(0.1F, 0.6F);
     float share SHARE("Weight it takes of the lost metal, divided by the weights of all products that form there");
     float limit PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Thickness at which it leaves as fast as it grows") USUAL(0.000001F, 0.01F);
     float forming PARAMETER(parameter_unit_year, 0.0F, 200.0F, "Time in which it comes to that weight, 0 from the first day") USUAL(0.0F, 25.0F);
@@ -358,13 +359,14 @@ static inline auto crust_matter(const material_corrosion_system& system, const f
         const float veiled = hidden + (share - hidden) * film.hiding(inner.matter);
         const Dual<2> pores = held.pores * (1.0F - veiled) + (veiled - hidden) * inner.matter.porosity + hidden * shown.porosity;
         const auto clad = [&](const Surface_state corroded) __attribute__((always_inline)) {
-            constexpr float told = 0.5F;
-            const float4 firm = lanes_of<material_corrosion_products, float>([&](const int row) { return outer[row].firmness(); });
-            const Dual<2> whole = crusted.depth + made.inner.depth;
-            const float2 known = crusted.depth.value * float2(metal::dot(spent.shares, float4(firm > 0.0F)), metal::dot(spent.shares, firm))
-                                 + made.inner.depth.value * float2(float(inner.hardness > 0.0F), inner.firmness());
-            const Surface_rind rind{Dual<2>(safe_div(known.y, known.x)), Differential(held.hardness), Differential(held.taken.field() + whole)};
-            return share > 0.5F && known.x > told * whole.value ? corroded.with<&Surface_state::rind>(rind) : corroded;
+            const auto each_product = [&](const auto part) { return lanes_of<material_corrosion_products, float>([&](const int row) { return part(outer[row]); }); };
+            const float4 firm = each_product([](const material_corrosion_product& product) { return product.firmness(); });
+            const float4 thick = spent.shares * each_product([&](const material_corrosion_product& product) { return product.expansion(metal.density); });
+            const float2 crusts = safe_div(float2(metal::dot(thick, float4(firm > 0.0F)), metal::dot(thick, firm)), float2(spent.expansion));
+            const float2 known = crusted.depth.value * crusts + made.inner.depth.value * float2(float(inner.hardness > 0.0F), inner.firmness());
+            const Dual<2> hardness = mix(held.hardness, Dual<2>(safe_div(known.y, known.x)), covered);
+            const Surface_rind rind{hardness, Differential(held.hardness), Differential(held.taken.field() + crusted.depth + made.inner.depth)};
+            return known.x > 0.0F && (share > 0.5F || !held.rind.stated()) ? corroded.with<&Surface_state::rind>(rind) : corroded;
         };
         const Dual<2> halo = bleed * settling > 0.0F ? started.beyond(bleed) * balanced(around, opened.age).spilled * opened.covered : Dual<2>();
         return clad(stained(held, outer[0].matter, halo)
