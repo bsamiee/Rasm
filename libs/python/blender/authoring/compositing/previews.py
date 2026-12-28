@@ -29,6 +29,7 @@ from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, Entry
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.operations.motion import rate
+from rasm.compositing.stacks.blocks import PackedBlock
 from rasm.compositing.stacks.layers import LayerStack, RenderPass
 from rasm.compositing.stacks.looks import LastLook, Look, SceneLook
 from rasm.compositing.stacks.recombination import Recombined
@@ -130,12 +131,13 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
 
 class TilePlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Routed, offered, and layer-stack preview entries for one tile render, with the pictures the stack brings along."""
+    """Routed, offered, and layer-stack preview entries for one tile render, with the pictures, masks and clips the stack brings along."""
 
     routed: tuple[RoutedEntry, ...]
     offered: tuple[Entry, ...]
     stack: LayerStack | None = None
     pictures: tuple[PackedImage, ...] = ()
+    blocks: tuple[PackedBlock, ...] = ()
 
 
 class TileAsk(msgspec.Struct, frozen=True, kw_only=True):
@@ -267,7 +269,9 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
 
                 return self.catalog.find(type(entry.record)).bind(tried)
             case Look() as look:
-                return look.converted().bind(lambda content: self.planned_tile(addon, scene, content, routed)).map(lambda plan: msgspec.structs.replace(plan, pictures=look.pictures))
+                return (
+                    look.converted().bind(lambda content: self.planned_tile(addon, scene, content, routed)).map(lambda plan: msgspec.structs.replace(plan, pictures=look.pictures, blocks=look.blocks))
+                )
             case SceneLook(stack=stack) as look:
 
                 def joined(last: LastLook, wanted: SceneLook) -> Outcome[TilePlan]:
@@ -305,7 +309,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             missing = tuple(layer.name for layer in stack.walked() if isinstance(layer.source, RenderPass | Recombined))
             if missing:
                 return Error(Fault.of(Reason.ABSENT, target, member=f"preview render passes for {', '.join(missing)}"))
-            opened = msgspec.structs.replace(Look.of(stack), pictures=plan.pictures).opened(scope=scope)
+            opened = msgspec.structs.replace(Look.of(stack), pictures=plan.pictures, blocks=plan.blocks).opened(scope=scope)
             added = opened.bind(lambda held: SceneStacks(effects).add(held, files=False, scope=scope))
             return added.bind(lambda held: move_effect(target, held.owner, int(has_input))).map(lambda _: None)
 
@@ -354,7 +358,11 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                         routed = tuple(item.values for item in plan.routed)
                         environment = engine, view.content_key, fields, ask.side, ask.scale, ask.crop, colors, lighting
                         known = tuple(key for held in content for key in held.to_list())
-                        key = content_hash(EffectTiles, plan.offered, plan.stack, tuple(held.identity for held in plan.pictures), environment, routed, known) if len(known) == len(content) else token
+                        key = (
+                            content_hash(EffectTiles, plan.offered, plan.stack, tuple(held.identity for held in (*plan.pictures, *plan.blocks)), environment, routed, known)
+                            if len(known) == len(content)
+                            else token
+                        )
                         icon = PreviewKey.read(key, ask.side) if place[1] is PreviewPriority.SHOWN else None
                         return TileRequest(key=key if icon is None else (place, icon), ask=ask, plan=Ok(plan), view=view, icon=icon)
                     case Error(faults):

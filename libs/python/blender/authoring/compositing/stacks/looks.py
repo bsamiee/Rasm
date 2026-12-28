@@ -1,6 +1,6 @@
 """A finish kept outside a scene, with the working space its colors were picked in."""
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
 from itertools import chain, count
@@ -22,12 +22,13 @@ from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.preparation.render import StagedRender
+from rasm.compositing.stacks.blocks import PackedBlock
 from rasm.compositing.stacks.layers import IMAGE_OUTPUT, LayerStack, NodeSource, RenderPass, StackLayer, stored
 from rasm.compositing.stacks.recombination import Recombined
 from rasm.compositing.stacks.store import SceneStacks
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.structs import BpyStruct
+from rasm.datablocks.rna.structs import bpy_type, BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.storage import RecordProperty
@@ -211,12 +212,13 @@ class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True):
     """The finish of a scene, a stack, a layer or an effect with every value it holds, as a file or a preset keeps it.
 
     `working_space` is the interop ID of the colorspace its colors are in, linear Rec.709 unless stated. `pictures` are those of its layers that no file of their own holds,
-    which `packed` reads from the open file and `opened` packs into another one.
+    and `blocks` the masks and movie clips its layers show, which `packed` reads from the open file and `opened` brings into another one.
     """
 
     content: T
     working_space: str = "lin_rec709_scene"
     pictures: tuple[PackedImage, ...] = ()
+    blocks: tuple[PackedBlock, ...] = ()
 
     @classmethod
     def of(cls, content: T, /) -> Self:
@@ -238,24 +240,27 @@ class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True):
         return self.packed().map(msgspec.json.encode)
 
     def packed(self) -> Outcome[Self]:
-        """Returns the look with each picture of its layers that the open file packs, generated or has painted on, for another file to open."""
-        held = {picture.image for picture in self.pictures}
-        names = dict.fromkeys(name for layer in stack_of(self.content).walked() for name in held_images(layer) if name not in held)
-        images = accumulated(name.resolve(bpy.types.Image) for name in names)
+        """Returns the look with each picture of its layers that the open file packs, generated or has painted on, and each mask and movie clip, for another file to open."""
+        held = {(bpy.types.Image.__name__, picture.image) for picture in self.pictures} | {(block.kind, block.block) for block in self.blocks}
+        named = dict.fromkeys(found for layer in stack_of(self.content).walked() for found in held_blocks(layer).values() if found not in held)
+        images = accumulated(name.resolve(bpy.types.Image) for kind, name in named if kind == bpy.types.Image.__name__)
         pictures = images.bind(lambda found: accumulated(PackedImage.of(image) for image in found if image.source != "VIEWER"))
-        return pictures.map(lambda added: msgspec.structs.replace(self, pictures=(*self.pictures, *added)))
+        shown = accumulated(name.resolve(kind).bind(PackedBlock.of) for kind in (bpy.types.Mask, bpy.types.MovieClip) for held_kind, name in named if held_kind == kind.__name__)
+        return combined(pictures, shown).map(lambda added, blocks: msgspec.structs.replace(self, pictures=(*self.pictures, *added), blocks=(*self.blocks, *blocks)))
 
     def converted(self) -> Outcome[T]:
-        """Returns the finish with its colors in the working space of the open file, and each of its pictures by the name it has there, or its own while it is not there."""
-        return self._read(accumulated(picture.found().map(lambda image, picture=picture: (picture.image, picture.image if image is None else IdName.of(image))) for picture in self.pictures))
+        """Returns the finish with its colors in the working space of the open file, and each of its pictures, masks and clips by the name it has there, or its own while it is not there."""
+        return self._read(lambda held: held.found())
 
     def opened(self, *, scope: ExitStack | None = None) -> Outcome[T]:
-        """Returns the finish as `converted` does, with every picture in the open file. The scope removes those that were not there."""
-        return self._read(accumulated(picture.placed(scope=scope).map(lambda image, picture=picture: (picture.image, IdName.of(image))) for picture in self.pictures))
+        """Returns the finish as `converted` does, with every picture, mask and clip in the open file. The scope removes those that were not there."""
+        return self._read(lambda held: held.placed(scope=scope))
 
-    def _read(self, names: Outcome[tuple[tuple[IdName, IdName], ...]], /) -> Outcome[T]:
+    def _read(self, brought: Callable[[PackedImage | PackedBlock], Outcome[bpy.types.ID | None]], /) -> Outcome[T]:
         colored = converted(self.content, self.working_space, bpy.data.colorspace.working_space_interop_id, PyOpenColorIO.GetCurrentConfig())
-        return combined(colored, names).bind(lambda content, rows: typed(type(content), Look, pictured(content, dict(rows))) if rows else Ok(content))
+        carried = (*(((bpy.types.Image.__name__, picture.image), picture) for picture in self.pictures), *(((block.kind, block.block), block) for block in self.blocks))
+        names = accumulated(brought(held).map(lambda found, key=key: (key, key[1] if found is None else IdName.of(found))) for key, held in carried)
+        return combined(colored, names).bind(lambda content, rows: typed(type(content), Look, renamed(content, dict(rows))) if rows else Ok(content))
 
     def graded(self, image: ImageFile, catalog: EffectCatalog, /, *, namespace: str, frame: int = 1) -> Outcome[ImageFile]:
         """Puts the look on a finished picture, in a scene of its own that is gone afterwards.
@@ -331,22 +336,24 @@ def stack_of(content: Finish, /) -> LayerStack:
             return LayerStack()
 
 
-def held_images(layer: StackLayer, /) -> tuple[IdName, ...]:
-    """Returns the image a layer names, as one with a file of its own goes by that."""
+def held_blocks(layer: StackLayer, /) -> Mapping[str, tuple[str, IdName]]:
+    """Returns the data-blocks the node of a layer names by the member that holds each, with their type. An image with a file of its own goes by that."""
     match layer.source:
-        case NodeSource(settings={"image": IdName() as name}):
-            return (name,)
+        case NodeSource(node=identifier, settings=settings):
+            members = bpy_type(bpy.types.Node, identifier).map(lambda kind: {prop.identifier: prop for prop in kind.bl_rna.properties}).default_value({})
+            named = ((path, members.get(path), value) for path, value in settings.items() if isinstance(value, IdName))
+            return {path: (prop.fixed_type.identifier, value) for path, prop, value in named if isinstance(prop, bpy.types.PointerProperty)}
         case _:
-            return ()
+            return {}
 
 
-def pictured(content: Finish, names: Mapping[IdName, IdName], /) -> Finish:
-    """Returns a finish whose layers name other images."""
+def renamed(content: Finish, names: Mapping[tuple[str, IdName], IdName], /) -> Finish:
+    """Returns a finish whose layers name other data-blocks, each by its type and name."""
 
     def shown(layer: StackLayer) -> StackLayer:
         match layer.source:
-            case NodeSource(settings={"image": IdName() as name} as settings) as source if name in names:
-                return msgspec.structs.replace(layer, source=msgspec.structs.replace(source, settings={**settings, "image": names[name]}))
+            case NodeSource(settings=settings) as source if changed := {path: names[key] for path, key in held_blocks(layer).items() if key in names}:
+                return msgspec.structs.replace(layer, source=msgspec.structs.replace(source, settings={**settings, **changed}))
             case _:
                 return layer
 
