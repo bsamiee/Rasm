@@ -22,7 +22,7 @@ function(package_listing output)
     add_custom_command(
         OUTPUT "${output}"
         COMMAND
-            "${CMAKE_COMMAND}" -E env "INTERFACE_DIGEST=${listing_INTERFACE_DIGEST}" "LISTING_DIGEST=${listing_DIGEST}" "LISTING_EXPORTS=${exports}" "LISTING_DEPFILE=${output}.d" "${metal_shell}"
+            "${CMAKE_COMMAND}" -E env "INTERFACE_DIGEST=${listing_INTERFACE_DIGEST}" "LISTING_DIGEST=${listing_DIGEST}" "LISTING_EXPORTS=${exports}" "LISTING_DEPFILE=${output}.d" "${script_shell}"
             "${program}/listing.sh" "${output}" "${include}" "${packages}" ${listing_FROM}
         DEPENDS ${sources} ${filters} ${listing_INTERFACE_DIGEST} ${listing_DIGEST}
         DEPFILE "${output}.d"

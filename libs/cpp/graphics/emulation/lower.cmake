@@ -2,11 +2,13 @@ include_guard(GLOBAL)
 
 # --- [SHELL] ----------------------------------------------------------------------------
 
+set(git_shell "")
 if(CMAKE_HOST_WIN32)
     find_package(Git REQUIRED)
-    cmake_path(GET GIT_EXECUTABLE PARENT_PATH git_folder)
+    cmake_path(GET GIT_EXECUTABLE PARENT_PATH git_shell)
+    cmake_path(APPEND git_shell ../bin)
 endif()
-find_program(metal_shell bash HINTS "${git_folder}/../bin" REQUIRED)
+find_program(script_shell bash HINTS ${git_shell} REQUIRED)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -29,7 +31,7 @@ function(target_metal_sources target)
         add_custom_command(
             OUTPUT "${lowered}"
             COMMAND
-                "${CMAKE_COMMAND}" -E env "SHADER_COMPILER=${CMAKE_CXX_COMPILER}" "${metal_shell}" "${emulation}/lower.sh" "${lowered}" "${source}" ${shader_INCLUDES} ${shader_DEFINITIONS} ${shader_OPTIONS} -MD
+                "${CMAKE_COMMAND}" -E env "SHADER_COMPILER=${CMAKE_CXX_COMPILER}" "${script_shell}" "${emulation}/lower.sh" "${lowered}" "${source}" ${shader_INCLUDES} ${shader_DEFINITIONS} ${shader_OPTIONS} -MD
                 -MF "${lowered}.d" -MQ "${lowered}"
             DEPENDS "${source}" "${emulation}/kernels.awk" "${emulation}/language.rsp" "${emulation}/lower.sed" "${emulation}/lower.sh" ${shader_DEPENDS}
             DEPFILE "${lowered}.d"
