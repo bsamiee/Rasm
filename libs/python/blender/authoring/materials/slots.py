@@ -1,5 +1,6 @@
 """Object and data-linked material slots on Blender geometry."""
 
+from collections.abc import Iterable
 from contextlib import ExitStack
 from typing import Final
 
@@ -11,7 +12,7 @@ from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.rna.conditions import Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.snapshots.restoration import temporary
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import completed, Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -20,24 +21,23 @@ ACTIVE_OBJECT: Final = Present(descriptor=Descriptor.of(bpy.types.ViewLayer, ("o
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def assign_material(scope: ExitStack, receiver: bpy.types.Object, material: bpy.types.Material, /) -> Outcome[None]:
-    """Replaces the active slot on one object, copying shared geometry only to create its first slot."""
+def assign_material(scope: ExitStack, receiver: bpy.types.Object, material: bpy.types.Material, /, *, slots: Iterable[int] | None = None) -> Outcome[None]:
+    """Puts a material in the active slot of one object, or in those chosen, copying shared geometry only to create its first slot."""
     data = receiver.data
-    if receiver.active_material == material:
-        return Ok(None)
     if data is None:
         return Error(Fault.of(Reason.ABSENT, receiver, member="material_slots"))
     shared = data.users > 1 or data.library is not None
-    if receiver.material_slots and (index := receiver.active_material_index) is not None:
-        slot = receiver.material_slots[index]
-        return bpy_call(receiver, temporary, scope, slot, link="OBJECT" if shared else slot.link, material=material)
+    if receiver.material_slots:
+        chosen = tuple(receiver.material_slots[index] for index in ((receiver.active_material_index or 0,) if slots is None else slots))
+        placed = (bpy_call(receiver, temporary, scope, slot, link="OBJECT" if shared else slot.link, material=material) for slot in chosen if slot.material != material)
+        return completed(placed).map(lambda _: None)
 
     def opened(collection: Descriptor[bpy.types.CollectionProperty], /) -> Outcome[None]:
         def added(owner: bpy.types.ID, /) -> None:
             temporary(scope, receiver, data=owner)
-            slots: bpy.types.IDMaterials = getattr(owner, collection.prop.identifier)
-            slots.append(material)
-            scope.callback(slots.pop)
+            held: bpy.types.IDMaterials = getattr(owner, collection.prop.identifier)
+            held.append(material)
+            scope.callback(held.pop)
 
         source = build_id(copy_id(data), Ok, Some(scope)) if shared else Ok(data)
         return source.bind(lambda owner: bpy_call(receiver, added, owner))
