@@ -45,7 +45,6 @@ public actor ClipDecoder {
     private struct Run {
         let samples: ClipSamples
         var held: [Sample] = []
-        var isOver = false
 
         var last: Int { held.last?.index ?? -1 }
 
@@ -221,12 +220,7 @@ public actor ClipDecoder {
             case let place?: runs.remove(at: place)
             case nil: try opened(at: backward ? max(index - room + 1, start) : index)
             }
-        while !run.isOver && run.last < index {
-            switch try await next(from: run.samples) {
-            case let sample?: run.held = run.held.suffix((backward ? room : 2) - 1) + [sample]
-            case nil: run.isOver = true
-            }
-        }
+        while let sample = try await run.last < index ? next(from: run.samples) : nil { run.held = run.held.suffix((backward ? room : 2) - 1) + [sample] }
         runs = runs.suffix(Self.mostRuns - 1) + [run]
         return run
     }
