@@ -17,8 +17,6 @@ public sealed record PolyEdgeSegment(
 
 public sealed record PolyEdge(Seq<PolyEdgeSegment> Segments, Seq<double> Parameters, int EvaluationMode);
 
-public sealed record SubDChain(Guid SubD, Seq<int> Edges);
-
 public sealed class HistoryKey<T> where T : notnull {
     private readonly int _slots;
     private readonly Func<int, RhinoDoc, HistoryRecord, T, IO<Unit>> _write;
@@ -163,11 +161,12 @@ public static unsafe class HistoryKey {
                 LanguageExt.Seq.createRange(new ReadOnlySpan<double>(row.parameters, checked((int)row.parameter_count))),
                 row.evaluation_mode));
 
-    public static HistoryKey<Seq<SubDChain>> SubDEdgeChain { get; }
-        = Many<rhino_subd_edge_chain, SubDChain>(
+    public static HistoryKey<Seq<(Guid SubD, Seq<(uint Edge, bool Reversed)> Edges)>> SubDEdgeChain { get; }
+        = Many<rhino_subd_edge_chain, (Guid SubD, Seq<(uint Edge, bool Reversed)> Edges)>(
             rhino_history_value_kind.subd_edge_chains,
             static (id, doc, record, values) => IO.lift(() => Chained(record, id, doc, values)),
-            static row => new SubDChain(row.subd.id, LanguageExt.Seq.createRange(new ReadOnlySpan<int>(row.edges, checked((int)row.count)))));
+            static row => (row.subd.id, LanguageExt.Seq.createRange(new ReadOnlySpan<int>(row.edges, checked((int)row.count)))
+                .Map(static edge => ((uint)int.Abs(edge), edge < 0)).Strict()));
 
     // --- [REFERENCES]
 
@@ -272,8 +271,8 @@ public static unsafe class HistoryKey {
                         evaluation_mode = edge.EvaluationMode,
                     }))));
 
-    private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<SubDChain> chains)
-        => Native.Pinned(chains.Bind(static chain => chain.Edges), edges => Written(
+    private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<(Guid SubD, Seq<(uint Edge, bool Reversed)> Edges)> chains)
+        => Native.Pinned(chains.Bind(static chain => chain.Edges).Map(static row => (row.Reversed ? -1 : 1) * checked((int)row.Edge)), edges => Written(
             record, slot, rhino_history_value_kind.subd_edge_chains,
             chains.Zip(
                 chains.Scan(0, static (at, chain) => at + chain.Edges.Count),
