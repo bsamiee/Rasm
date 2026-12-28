@@ -195,7 +195,7 @@ internal sealed class Paintings {
         using SKImage? image = fill is PathFill.Texture { Image: var pixels } ? Copied(pixels) : null;
         using SKShader? shader = fill switch {
             Color color => SKShader.CreateColor(Pigment(color)),
-            ColorGradient gradient => GradientOf(gradient),
+            ColorGradient gradient => gradient.GradientType is GradientType.Linear or GradientType.Radial ? GradientOf(gradient) : null,
             PathFill.Texture { Image.BottomUp: var reverse, Placement: var placed } => image?.ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal,
                 new SKSamplingOptions(SKFilterMode.Linear), Placed(placed, reverse ? image.Height : 0)),
         };
@@ -223,7 +223,7 @@ internal sealed class Paintings {
             [] => null,
             [var color] => SKShader.CreateColor(color),
             _ when from == to => SKShader.CreateColor(colors[0]),
-            _ when gradient.GradientType is GradientType.Radial or GradientType.RadialDisabled
+            _ when gradient.GradientType is GradientType.Radial
                 => SKShader.CreateRadialGradient(from, SKPoint.Distance(from, to), colors, positions, tile),
             _ => SKShader.CreateLinearGradient(from, to, colors, positions, tile),
         };
