@@ -225,7 +225,11 @@ def made_from(scopes: tuple[JobScope, ...], /) -> Outcome[tuple[MadeFrom, ...]]:
     def hashed(scope: JobScope, blocks: Mapping[str, str | None]) -> MadeFrom:
         return None if None in blocks.values() else content_hash(JobScope, scope.values, blocks).hex(), blocks
 
-    parts = accumulated(scene_of(scope.scene).map(lambda scene, scope=scope: (scene, scope.layer)) for scope in scopes)
+    def part(scope: JobScope) -> Outcome[tuple[bpy.types.Scene, str | None, *tuple[bpy.types.Object, ...]]]:
+        cameras = (camera for name in scope.camera.names if (camera := bpy.data.objects.get(name)) is not None)
+        return scene_of(scope.scene).map(lambda scene: (scene, scope.layer, *cameras))
+
+    parts = accumulated(map(part, scopes))
     return parts.bind(lambda held: dependencies(*held)).map(lambda found: tuple(map(hashed, scopes, found)))
 
 
