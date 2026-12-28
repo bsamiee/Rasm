@@ -138,6 +138,8 @@ typedef struct SUBJECT(relief) material_terraces {
 typedef struct SUBJECT(pattern) material_splitting {
     material_roughness walls MEANING("Shape of the break across the layers, of no amplitude where the body is sawn");
     float riser PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a layer its broken edge slopes over, 0 for steps cut square") USUAL(0.03F, 0.8F);
+    float raggedness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of how far the broken ends of its layers stand out where the face runs across them, over the thickness of each")
+        USUAL(0.2F, 1.0F);
     material_contact contact MEANING("Contacts it parts along");
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return walls.active(); }
@@ -743,9 +745,12 @@ inline auto material_splitting::split(const Strata_point sawn, const Surface_loc
     const Stratigraphy_sample met = read(sawn.raised(rough, outward));
     const Layer layer = contact == material_contact_bed ? met.bed : met.lamina;
     const float facing = metal::dot(outward, layer.normal);
-    const Dual<3> step = layer.thickness * layer.resolved * (1.0F / metal::max(metal::abs(facing), steepest));
+    const Dual<3> step = layer.thickness * layer.resolved * (metal::abs(facing) / metal::max(facing * facing, steepest * steepest));
     const Dual<3> passed = facing < 0.0F ? 1.0F - layer.place : layer.place;
-    const Dual<3> relief = rough + stepped(met.point.place(), passed, riser) * step;
+    const auto standing = [&](const uint key, const float laid) { return laid * triangular_draw(unit_draws(key, field).x); };
+    const float beside = standing(layer.beside, layer.drawn.y);
+    const Dual<3> ends = (beside + layer.inside * (standing(layer.key, layer.drawn.x) - beside)) * layer.resolved * (raggedness * metal::sqrt(metal::max(1.0F - facing * facing, 0.0F)));
+    const Dual<3> relief = rough + stepped(met.point.place(), passed, riser) * step + ends;
     return {sawn.raised(relief - step * skin, outward), relief};
 }
 
