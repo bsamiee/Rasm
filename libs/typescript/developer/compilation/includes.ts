@@ -24,9 +24,10 @@ class Includes extends Data.Class<{ readonly root: string }> {
             Option.map(Array.get(flags, index), (word) => {
                 const search = SEARCH.exec(word)?.[0];
                 const prefix = search ?? /^(?:--config(?:=|$)|@)/v.exec(word)?.[0];
-                const paired = (search === word && !word.endsWith('=')) || word === '--config' || word === '-mllvm' || word === '-o';
+                const literal = /^-(?:[DUx]|X(?:assembler|clang(?:as)?|linker|preprocessor)|mllvm)$/v.test(word);
+                const paired = literal || (search === word && !word.endsWith('=')) || word === '--config' || word === '-o';
                 const operand = paired ? flags[index + 1] : word.slice(prefix?.length ?? 0);
-                const path = operand !== undefined && operand !== '' && (prefix !== undefined || isAbsolute(operand)) ? (locate?.(operand) ?? operand) : operand;
+                const path = !literal && operand !== undefined && operand !== '' && (prefix !== undefined || isAbsolute(operand)) ? (locate?.(operand) ?? operand) : operand;
                 const args = paired ? [word, ...Array.fromNullishOr(path)] : [`${prefix ?? ''}${path ?? ''}`];
                 return [{ word, search, path, args }, index + (paired ? 2 : 1)] as const;
             }),
