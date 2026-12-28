@@ -290,8 +290,8 @@ struct Ribbon_line {
     }
 
     auto way() const -> float2 {
-        const float2 along = piece.end.xy - piece.start.xy;
-        return metal::any(along != 0.0F) ? metal::normalize(along) : float2(1.0F, 0.0F);
+        const float2 direction = piece.end.xy - piece.start.xy;
+        return metal::any(direction != 0.0F) ? metal::normalize(direction) : float2(1.0F, 0.0F);
     }
 
     auto ended(const vector_cap cap, const float before) const -> float {
@@ -404,9 +404,9 @@ struct Ribbon_line {
     const vector_ribbon ribbon = ribbons[payload.ribbon];
     const Ribbon_run run{ribbon, paths[ribbon.path], transform(view.transform), joints, distances};
     const uint layer = group / payload.groups;
-    const uint first = (group % payload.groups) * vector_ribbon_group_pieces;
-    const uint count = metal::min(metal::subsat(payload.pieces + payload.tips, first), uint(vector_ribbon_group_pieces));
-    const uint place = first + lane;
+    const uint base = (group % payload.groups) * vector_ribbon_group_pieces;
+    const uint count = metal::min(metal::subsat(payload.pieces + payload.tips, base), uint(vector_ribbon_group_pieces));
+    const uint place = base + lane;
     const uint turn = layer / (gathers ? 2U : 1U);
     const bool halo = ribbon.beneath != vector_none && turn == 0U;
     const uint pass = turn - uint(ribbon.beneath != vector_none && !halo);
