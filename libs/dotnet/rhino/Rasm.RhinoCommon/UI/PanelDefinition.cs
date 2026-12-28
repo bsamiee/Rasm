@@ -1,6 +1,6 @@
 using System.ComponentModel;
 using Rasm.Editing;
-using Rasm.Editing.Properties;
+using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -59,15 +59,17 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
     public CommandDefinition Open
         => new(Presentation.Name, run => Show(run.Document, expand: true).Map(unit)) { Presentation = Panel.Presentation };
 
+    [Description("Opens the panel, and in a script edits what it shows by options of the same names, choices and rules")]
     public CommandDefinition Editing {
         get {
-            Seq<Property<TState>> properties = Property.Derived<TState>();
+            Seq<Row<TState>> rows = HostedGroups.Leaves(
+                Interface.Tools.Map(static Row<TState> (tool) => new Group<TState>([.. tool.Groups, .. tool.Actions]) { Shown = tool.Shown }) + Interface.Commands);
             HostView.Panel panel = Panel;
             return new CommandDefinition(Presentation.Name, run => run.Mode switch {
                 RunMode.Scripted => panel.Floated(run.Document, None)
-                    >> IO.lift(() => State(run.Document)).Bind(source => run.Edit(panel.Presentation.Text, source, _ => properties)),
+                    >> IO.lift(() => State(run.Document)).Bind(source => run.Edit(panel.Presentation.Text, source, static _ => [], rows)),
                 RunMode.Interactive => Show(run.Document, expand: true).Map(unit),
-            }) { Presentation = panel.Presentation }.Offering(properties);
+            }) { Presentation = panel.Presentation }.Offering(rows);
         }
     }
 
