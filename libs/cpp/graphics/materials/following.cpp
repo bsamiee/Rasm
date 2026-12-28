@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "catalog.hpp"
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "fields/surface_readings.h"
 #include "forming.h"
@@ -22,12 +23,12 @@
 
 #pragma clang assume_nonnull begin
 
+using data::outcomes::borrowed;
 using data::outcomes::each;
 using data::outcomes::fold;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 namespace {
@@ -125,7 +126,7 @@ auto grown(Record_bytes record, const field_type& type, const field_member& memb
 
 auto type_of(std::uint32_t type) -> const field_type& { return type < field_kind_added ? *field_kind_type(static_cast<field_kind>(type)) : surface_field_types[type - field_kind_added]; }
 
-auto controls_of(const auto& node) -> std::span<const field_control> { return viewed(node.controls, node.control_count); }
+auto controls_of(const auto& node) -> std::span<const field_control> { return borrowed(node.controls, node.control_count); }
 
 // --- [LOWERING]
 
@@ -149,7 +150,7 @@ auto reads_of(std::span<const Surface_reads> earlier, const field_node& node) ->
     const auto& type = type_of(node.type);
     const bool measures = std::equal_to{}(type.members, surface_field_members<material_shelter>.data()) || std::equal_to{}(type.members, surface_field_members<material_curvature>.data());
     const auto member = [&](Surface_reads held, const field_member& read) -> Surface_reads {
-        const auto number = got<std::uint32_t>(viewed(static_cast<const std::byte*>(node.record), type.size).subspan(read.offset));
+        const auto number = got<std::uint32_t>(borrowed(static_cast<const std::byte*>(node.record), type.size).subspan(read.offset));
         switch (read.kind) {
         case field_member_kind_field:
             return number != 0U ? held.joined(earlier[number - 1U]) : held;
@@ -166,7 +167,7 @@ auto reads_of(std::span<const Surface_reads> earlier, const field_node& node) ->
         __builtin_verbose_trap("fields", "a member of a field is of a kind no case names");
     };
     const Surface_reads itself{.measured = std::vector<std::uint32_t>(measures ? 1U : 0U, static_cast<std::uint32_t>(earlier.size()) + 1U)};
-    const auto own = std::ranges::fold_left(viewed(type.members, type.member_count), itself, member);
+    const auto own = std::ranges::fold_left(borrowed(type.members, type.member_count), itself, member);
     return std::ranges::fold_left(controls_of(node), own, [&](const Surface_reads& held, const field_control& control) { return held.joined(earlier[control.field - 1U]); });
 }
 
@@ -316,7 +317,7 @@ auto with_made_lists(const Definition& definition, Record_bytes record, const st
     const auto parts = parts_of(definition, record, {}, place);
     return fold(parts | std::views::reverse, std::move(record), [](Record_bytes made, const Part& part) static {
         const auto* const type = making(part.definition->name);
-        const auto members = viewed(type != nullptr ? type->members : nullptr, type != nullptr ? type->member_count : 0UZ)
+        const auto members = borrowed(type != nullptr ? type->members : nullptr, type != nullptr ? type->member_count : 0UZ)
                              | std::views::filter([](const field_member& member) static { return member.kind == field_member_kind_made; });
         return fold(members, std::move(made), [&](Record_bytes held, const field_member& member) { return grown(std::move(held), *type, member, part); });
     });
@@ -326,7 +327,7 @@ auto followed_record(const Followed_stage& stage, std::span<const std::uint64_t>
     const auto placed = [&](const field_control& control) {
         const auto held = std::ranges::find_if(
             measurements, [&](const field_measurement& measured) { return measured.field == stage.followed[control.field - 1U].field && measured.measure == control.response.measure; });
-        return viewed(control.response.knots.first, control.response.knots.count) | std::views::transform([&](field_knot knot) {
+        return borrowed(control.response.knots.first, control.response.knots.count) | std::views::transform([&](field_knot knot) {
             knot.at = held != measurements.end() ? field_distribution_value(held->distribution, knot.at) : knot.at;
             return knot;
         }) | std::ranges::to<std::vector>();
