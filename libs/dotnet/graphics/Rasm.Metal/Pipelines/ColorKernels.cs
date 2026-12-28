@@ -154,7 +154,7 @@ internal static class ColorKernels {
     private static unsafe (Picture Table, uint Count) Zones(ToneZones tone, Grading_style_code style) {
         Vector4[] texels = new Vector4[InternalMetalTypes.imaging_tone_table_rows * InternalMetalTypes.imaging_tone_table_width];
         fixed (Vector4* written = texels) {
-            uint count = ((delegate* unmanaged<imaging_tone_zones, Grading_style_code, Vector4*, uint>)BundledNativeLibrary.Export(nameof(InternalMetalTypes.imaging_tone_zones_table)))(
+            uint count = ((delegate* unmanaged<imaging_tone_zones, Grading_style_code, Vector4*, uint>)BundledNativeLibrary.Export(nameof(Planners.imaging_tone_zones_table)))(
                 tone.Parameters(), style, written);
             return (Picture.Table(texels, InternalMetalTypes.imaging_tone_table_width).ThrowIfFail(), count);
         }
@@ -185,7 +185,7 @@ internal static class ColorKernels {
     }
 
     private static unsafe (Aces_rendering Rendering, Picture Tables) Rendered((float Peak, Gamut Limit) display) {
-        Aces_rendering rendering = ((delegate* unmanaged<float, metal_working_gamut, Aces_rendering>)BundledNativeLibrary.Export(nameof(InternalMetalTypes.imaging_aces_rendering_for)))(
+        Aces_rendering rendering = ((delegate* unmanaged<float, metal_working_gamut, Aces_rendering>)BundledNativeLibrary.Export(nameof(Planners.imaging_aces_rendering_for)))(
             display.Peak, display.Limit.Parameters());
         return (rendering, KernelRecord.Kernel(rendering, ShaderFunction.ImagingAcesTable).Drawn(s_hueTable));
     }

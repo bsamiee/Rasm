@@ -125,7 +125,7 @@ internal sealed class StreamCache : IDisposable {
 
     private static unsafe int First(int number, int held, Func<int, (uint Earlier, ulong Carried)> counted) {
         using GCHandle<Func<int, (uint Earlier, ulong Carried)>> context = new(counted);
-        return (int)((delegate* unmanaged<ulong, ulong, delegate* unmanaged[Cdecl]<void*, ulong, ulong*, uint>, void*, ulong>)BundledNativeLibrary.Export(nameof(SchedulingTypes.scheduling_first_frame)))(
+        return (int)((delegate* unmanaged<ulong, ulong, delegate* unmanaged[Cdecl]<void*, ulong, ulong*, uint>, void*, ulong>)BundledNativeLibrary.Export(nameof(Planners.scheduling_first_frame)))(
             (ulong)number, (ulong)held, &Counted, (void*)GCHandle<Func<int, (uint Earlier, ulong Carried)>>.ToIntPtr(context));
     }
 

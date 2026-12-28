@@ -182,7 +182,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [05]   | `InterfaceLibrary`                                    | C library a package ships for every system in `SupportedPlatforms`          |
 |  [06]   | `NativeLibrary` (`NxImplicitDependency`)              | Library a build copies and packs, with `RuntimeIdentifiers` of its own      |
 |  [07]   | `NativeAsset`                                         | File to copy or pack for a runtime identifier                               |
-|  [08]   | `BindingHeader`, `BindingRemap`, `BindingAccess`      | Binding sets by `MethodClassName`, with `Access` of a set or of one name    |
+|  [08]   | `BindingHeader`, `Binding{Remap,Access,Export}`       | Binding sets by `MethodClassName`, names in them, and functions beside plans |
 |  [09]   | `FetchedResource` (`Sha256`)                          | URL a graphics library embeds, downloaded once and verified                 |
 |  [10]   | `NxImplicitDependency` (`Configuration`)              | Implicit edge to a project, built in the configuration it names             |
 |  [11]   | `NxOutput`                                            | Generated file a build supplies to consumers from outside its output folder |
