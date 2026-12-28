@@ -368,7 +368,7 @@ auto list_at(const Record& record [[clang::lifetimebound]], std::string_view pat
 
 auto entry_rows(const material_parameter& parameter, std::span<const std::reference_wrapper<const Record>> scope) -> std::optional<const std::vector<Record>&> {
     return std::ranges::fold_left(scope, std::optional<const std::vector<Record>&>{}, [&](std::optional<const std::vector<Record>&> outer, const Record& held) {
-        return list_at(held, parameter.part).or_else([&] { return outer; });
+        return list_at(held, text_of(parameter.part)).or_else([&] { return outer; });
     });
 }
 
@@ -1465,14 +1465,13 @@ auto Importer::source(std::uint32_t number, const std::string& at) const -> std:
 auto Importer::step(const material_node& node, const std::string& place) const -> std::expected<Step, Refusal> {
     const auto definition = catalog.get().record(node.stage);
     const auto entries = borrowed(node.entries, node.entry_count);
-    const auto text = [](const char* _Nullable held) static { return std::string{held != nullptr ? held : ""}; };
     const auto entry_at = [&](const std::string& path) { return borrowed(std::ranges::find_if(entries, [&](const material_entry& held) { return path == held.place; }), entries.end()); };
     const auto tree = [&](this const auto& self, const Definition& of, std::span<const std::byte> bytes, const std::string& path) -> std::expected<Record, Refusal> {
         auto made = blank(of);
         std::ranges::for_each(entry_at(path), [&](const material_entry& held) {
-            made.name = text(held.name);
-            made.base = text(held.base);
-            made.source = text(held.source);
+            made.name = text_of(held.name);
+            made.base = text_of(held.base);
+            made.source = text_of(held.source);
         });
         const auto read = [&](const auto& item) -> std::expected<void, Refusal> {
             const auto& [index, value] = item;
@@ -1490,7 +1489,7 @@ auto Importer::step(const material_node& node, const std::string& place) const -
             };
             const auto named = [&](const Control& one, const std::string& there) {
                 const auto number = static_cast<std::uint32_t>(one.lanes[0]);
-                const auto told = entry_at(there).transform([&](const material_entry& held) { return text(held.name); }).value_or(std::string{});
+                const auto told = entry_at(there).transform([&](const material_entry& held) { return std::string{text_of(held.name)}; }).value_or(std::string{});
                 const bool same = parameter.kind == material_parameter_kind_entry ? number == 0U : !told.empty() && number == word_number(told);
                 const auto shown_name = [&] { return number > 0U && surface ? surface(number) : std::string{}; };
                 return parameter.kind == material_parameter_kind_surface ? shown_name() : same ? told : std::string{};

@@ -327,7 +327,7 @@ auto rename(Document& document, std::span<const std::string> steps, const std::s
         const auto last = std::ranges::find_last_if(held, [&](const Placed_step<Step>& row) { return lies_in(place, row.place); });
         std::ranges::for_each(last | std::views::take(1), [&](const Placed_step<Step>& row) {
             controls(row.step, [&](const material_parameter& parameter) {
-                const std::string_view list{parameter.kind == material_parameter_kind_entry ? parameter.part : ""};
+                const auto list = parameter.kind == material_parameter_kind_entry ? text_of(parameter.part) : std::string_view{};
                 return list.substr(list.rfind('.') + 1U) == steps[steps.size() - 2U];
             });
         });
@@ -436,7 +436,7 @@ struct Builder {
 
     auto node(Record record, Laying& laying, const std::string& place) -> std::expected<Node, Refusal> {
         std::ranges::for_each(document.get().given, [&](const auto& row) {
-            const auto lists = [&](const auto& held) { return held.parameter.get().kind == material_parameter_kind_rows && held.parameter.get().part == row.first; };
+            const auto lists = [&](const auto& held) { return held.parameter.get().kind == material_parameter_kind_rows && text_of(held.parameter.get().part) == row.first; };
             std::ranges::for_each(values_in(record) | std::views::filter(lists), [&](const auto& held) {
                 held.value.get().records.assign_range(row.second | std::views::transform(&Step::record));
                 taken.insert(row.first);
@@ -1177,7 +1177,7 @@ auto bound(const material_design& design, std::span<void* _Nullable const> textu
     const auto shows = [](const Node& node) static {
         return each(node.made.pictures, [&](const Picture_slot& held) -> std::expected<void, Refusal> {
             const auto slot = got<field_picture_slot>(node.made.at(held.at));
-            const std::string_view path{static_cast<const char* _Nonnull>(slot.path)};
+            const auto path = text_of(slot.path);
             return slot.texture != nullptr
                        ? accepted()
                        : refused(material_refusal_absent, held.place, path.empty() ? std::string{"names no picture, and none was given"} : std::format("has no texture for \"{}\"", path));
@@ -1191,7 +1191,7 @@ auto bound(const material_design& design, std::span<void* _Nullable const> textu
 }
 
 auto composed(const Catalog& catalog, const Graph& graph, std::span<const material_node> given) -> std::expected<Built, Refusal> {
-    const auto place_in = [](const material_node& node) static { return std::string{node.place != nullptr ? node.place : ""}; };
+    const auto place_in = [](const material_node& node) static { return std::string{text_of(node.place)}; };
     const auto numbers = std::views::indices(graph.fields.size()) | std::views::transform([](std::size_t index) static { return indexed({}, index); }) | std::ranges::to<std::vector>();
     const auto names = given | std::views::transform([&](const material_node& node) {
         const auto place = place_in(node);
@@ -1212,7 +1212,7 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
     const auto concerned = [&](const auto& pair) {
         const Node& held = std::get<0>(pair);
         const auto lists = [&](std::string_view part) {
-            return holds(*catalog.record(held.stage), [=](const material_parameter& parameter) { return parameter.kind == material_parameter_kind_rows && parameter.part == part; });
+            return holds(*catalog.record(held.stage), [=](const material_parameter& parameter) { return parameter.kind == material_parameter_kind_rows && text_of(parameter.part) == part; });
         };
         return std::ranges::any_of(given, [&](const material_node& node) { return place_in(node).empty() ? lists(node.stage) : place_in(node).starts_with(held.place); });
     };
@@ -1248,7 +1248,7 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
         std::ranges::for_each(opened, [&](Opened& held) {
             lists.append_range(values_in(held.record) | std::views::filter([&](const auto& row) {
                 const material_parameter& parameter = row.parameter;
-                return parameter.kind == material_parameter_kind_rows && (place.empty() ? parameter.part == std::string_view{node.stage} : joined(held.node.get().place, row.seat.place) == place);
+                return parameter.kind == material_parameter_kind_rows && (place.empty() ? text_of(parameter.part) == node.stage : joined(held.node.get().place, row.seat.place) == place);
             }));
         });
         const auto stride = catalog.record(node.stage).transform([](const Definition& part) static { return part.size; }).value_or(1UZ);
@@ -1265,7 +1265,7 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
                : !list
                    ? refused(material_refusal_absent, place, place.empty() ? std::format("was given rows of {}, which no list of it holds", node.stage) : "names no field and no list of the design")
                : !place.empty() && (list->flags & material_parameter_flags_supplied) == 0U ? refused(material_refusal_unfit, place, "is no list its caller supplies")
-               : list->part != std::string_view{node.stage}                                ? refused(material_refusal_unfit, place, std::format("lists {}, and {} was given", list->part, node.stage))
+               : text_of(list->part) != node.stage                                         ? refused(material_refusal_unfit, place, std::format("lists {}, and {} was given", list->part, node.stage))
                : node.size % stride != 0U ? refused(material_refusal_malformed, place, std::format("holds {} bytes, no whole number of {}", node.size, node.stage))
                                           : fill();
     };

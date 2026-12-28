@@ -224,6 +224,10 @@ constexpr auto name_of(Enum held) -> std::string_view {
     return whole.substr(std::min(whole.size(), magic_enum::enum_type_name<Enum>().size() + 1U));
 }
 
+inline auto text_of(const char* _Nullable held [[clang::lifetimebound]]) -> std::string_view {
+    return data::outcomes::borrowed(held).transform([](const char& first [[clang::lifetimebound]]) static { return std::string_view{&first}; }).value_or(std::string_view{""});
+}
+
 template <typename Enum>
 constexpr auto case_of(std::string_view name) -> std::optional<Enum> {
     constexpr auto cases = magic_enum::enum_values<Enum>();

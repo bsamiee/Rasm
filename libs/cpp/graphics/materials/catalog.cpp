@@ -265,7 +265,7 @@ Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t re
     images.assign_range(every | std::views::transform([](const Node& node) static {
         return node.made.pictures | std::views::transform([&node](const Picture_slot& held) {
             const auto slot = got<field_picture_slot>(node.made.at(held.at));
-            return material_image{.place = held.place.c_str(), .path = slot.path, .color = slot.content == field_picture_content_color ? 1U : 0U, .reserved = 0U};
+            return material_image{.place = held.place.c_str(), .path = text_of(slot.path).data(), .color = slot.content == field_picture_content_color ? 1U : 0U, .reserved = 0U};
         });
     }) | std::views::join);
     const auto drawn = std::span<const material_node>{described}.subspan(nodes.size());
@@ -340,7 +340,7 @@ auto Catalog::read(const material_shaders& source) -> std::expected<Listed, Fail
         const auto fault = glz::file_to_buffer(text, std::filesystem::path{std::u8string{std::from_range, path}}.replace_extension(".json").string());
         return fault == glz::error_code::none ? read(std::string_view{text}) : failure(Cause::missing, std::format("no listing beside {}", path));
     };
-    return !stated.empty() ? read(std::string_view{stated}) : source.path != nullptr ? beside(source.path) : failure(Cause::missing, "a shader library needs a listing");
+    return !stated.empty() ? read(std::string_view{stated}) : source.path != nullptr ? beside(text_of(source.path)) : failure(Cause::missing, "a shader library needs a listing");
 }
 
 auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
@@ -437,7 +437,7 @@ auto Catalog::describe() -> std::expected<void, Failure> {
     const auto link = [&](Definition& held) {
         return each(held.parameters, [&](const material_parameter& parameter) -> std::expected<void, Failure> {
             const bool holds = parameter.kind == material_parameter_kind_part || parameter.kind == material_parameter_kind_rows;
-            const auto part = holds && parameter.part != nullptr ? record(parameter.part) : std::nullopt;
+            const auto part = holds ? record(text_of(parameter.part)) : std::nullopt;
             const auto entry = parameter.kind == material_parameter_kind_rows ? sizeof(field_knot_rows) : part ? part->size : std::size_t{parameter.lanes} * parameter_scalar_size(parameter.scalar);
             held.parts.push_back(part ? &*part : nullptr);
             return holds && !part
@@ -456,7 +456,7 @@ auto Catalog::describe() -> std::expected<void, Failure> {
         });
     };
     const auto list_of = [](const material_parameter& entry) static {
-        const std::string_view path{entry.part};
+        const auto path = text_of(entry.part);
         return std::string{path.substr(path.rfind('.') + 1U)};
     };
     lists.insert_range(records | std::views::transform(&Definition::parameters) | std::views::join | std::views::filter([](const material_parameter& held) static {

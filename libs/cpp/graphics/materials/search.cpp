@@ -392,7 +392,7 @@ auto names_of(Lexicon& lexicon, const auto& held) -> std::vector<Search_index::T
 }
 
 auto source_of(Lexicon& lexicon, const auto& held) -> std::vector<Search_index::Text> {
-    return held.source != nullptr ? std::vector{lexicon.text(material_answer_kind_source, held.source)} : std::vector<Search_index::Text>{};
+    return held.source != nullptr ? std::vector{lexicon.text(material_answer_kind_source, std::string{text_of(held.source)})} : std::vector<Search_index::Text>{};
 }
 
 auto look_of(Lexicon& lexicon, const Definition& record, const material_stage& stage, const material_preset& preset) -> Search_index::Look {
@@ -407,7 +407,7 @@ auto look_of(Lexicon& lexicon, const Definition& record, const material_stage& s
         return !std::string_view{entry.place}.empty();
     }) | std::views::transform([&](const material_entry& entry) {
         const auto place = std::format("formed[0].{}", entry.place);
-        const std::array<std::string, 2U> titles{entry.base != nullptr ? title_at(record, entry.place, entry.base) : std::string{}, entry.name != nullptr ? std::string{entry.name} : std::string{}};
+        const std::array<std::string, 2U> titles{entry.base != nullptr ? title_at(record, entry.place, text_of(entry.base)) : std::string{}, std::string{text_of(entry.name)}};
         return titles | std::views::filter([](const std::string& title) static { return !title.empty(); }) | std::views::transform([&](const std::string& title) {
             return lexicon.text(material_answer_kind_look, title, place);
         }) | std::ranges::to<std::vector>();
@@ -453,7 +453,7 @@ auto look_of(Lexicon& lexicon, const material_search_entry& entry, std::size_t n
     texts.append_range(borrowed(entry.terms, entry.term_count) | std::views::transform([&](const char* term) { return lexicon.text(material_answer_kind_name, term); }));
     return {
         .title = entry.name,
-        .design = entry.text != nullptr ? entry.text : "",
+        .design = std::string{text_of(entry.text)},
         .entry = number,
         .texts = std::move(texts),
     };
