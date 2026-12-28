@@ -3,7 +3,6 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
-#import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #include <simd/simd.h>
 
 #include <algorithm>
@@ -26,18 +25,17 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
-#include "requests.hpp"
 
 #pragma clang assume_nonnull begin
 
+using data::outcomes::borrowed;
 using data::outcomes::each;
 using data::outcomes::traverse;
-using graphics::reconstruction::check_texture;
-using graphics::reconstruction::Extent;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
@@ -52,6 +50,15 @@ namespace {
 enum class Effect : std::uint8_t { spatial, temporal, denoised, interpolated };
 
 enum class Resolution : std::uint8_t { render, motion, output, texel };
+
+struct Extent {
+    NSUInteger width;
+    NSUInteger height;
+
+    static auto of(id<MTLTexture> _Nullable image) -> Extent { return {.width = image.width, .height = image.height}; }
+
+    auto operator==(const Extent&) const noexcept -> bool = default;
+};
 
 constexpr auto effect_count = 4UZ;
 constexpr auto most_inputs = 12UZ;
@@ -131,8 +138,8 @@ struct Form {
     std::array<Input<Descriptor, Scaler>, Count> inputs;
     Limits (*limits)(id<MTLDevice>);
     void (*describe)(Descriptor*, const Key&, const Building&);
-    id _Nullable (*make)(Descriptor*, const Building&);
     void (*configure)(Scaler, const reconstruction_frame&, const Key&, bool);
+    id _Nullable (*make)(Descriptor*, const Building&);
     void (*encode)(id, id<NSObject>, reconstruction_commands);
 };
 
@@ -191,12 +198,6 @@ auto limits_of(id<MTLDevice> device) -> Limits {
     return {.least = [Descriptor supportedInputContentMinScaleForDevice:device], .most = [Descriptor supportedInputContentMaxScaleForDevice:device]};
 }
 
-template <typename Classic, typename Modern>
-auto encode_effect(id effect, id<NSObject> commands, reconstruction_commands kind) -> void {
-    kind == reconstruction_commands_metal4 ? [static_cast<Modern>(effect) encodeToCommandBuffer:static_cast<id<MTL4CommandBuffer>>(commands)]
-                                           : [static_cast<Classic>(effect) encodeToCommandBuffer:static_cast<id<MTLCommandBuffer>>(commands)];
-}
-
 #define INPUT(size, need, path, property, wanted, ...) \
     {.field = #path, \
         .needed = need, \
@@ -213,6 +214,17 @@ auto encode_effect(id effect, id<NSObject> commands, reconstruction_commands kin
 
 #define EXPOSURE INPUT(texel, false, exposure, exposureTexture, MTLTextureUsageShaderRead, descriptor.autoExposureEnabled = format == MTLPixelFormatInvalid)
 
+#define MADE(name) \
+    .make = \
+        [](MTLFX##name##Descriptor* descriptor, const Building& with) static { \
+            const id<MTL4Compiler> compiler = with.compiler; \
+            return compiler != nil ? static_cast<id>([descriptor new##name##WithDevice:with.device compiler:compiler]) : static_cast<id>([descriptor new##name##WithDevice:with.device]); \
+        }, \
+    .encode = [](id effect, id<NSObject> commands, reconstruction_commands kind) static { \
+        kind == reconstruction_commands_metal4 ? [static_cast<id<MTL4FX##name>>(effect) encodeToCommandBuffer:static_cast<id<MTL4CommandBuffer>>(commands)] \
+                                               : [static_cast<id<MTLFX##name>>(effect) encodeToCommandBuffer:static_cast<id<MTLCommandBuffer>>(commands)]; \
+    }
+
 constexpr Form<MTLFXSpatialScalerDescriptor, id<MTLFXSpatialScalerBase>, 1UZ> spatial_form{
     .asked = "color",
     .inputs = {{NEEDED(render, color, color)}},
@@ -222,18 +234,13 @@ constexpr Form<MTLFXSpatialScalerDescriptor, id<MTLFXSpatialScalerBase>, 1UZ> sp
             constexpr std::array modes{MTLFXSpatialScalerColorProcessingModePerceptual, MTLFXSpatialScalerColorProcessingModeLinear, MTLFXSpatialScalerColorProcessingModeHDR};
             descriptor.colorProcessingMode = modes[std::to_underlying(key.mode)];
         },
-    .make =
-        [](MTLFXSpatialScalerDescriptor* descriptor, const Building& with) static {
-            const id<MTL4Compiler> compiler = with.compiler;
-            return compiler != nil ? static_cast<id>([descriptor newSpatialScalerWithDevice:with.device compiler:compiler]) : static_cast<id>([descriptor newSpatialScalerWithDevice:with.device]);
-        },
     .configure =
         [](id<MTLFXSpatialScalerBase> scaler, const reconstruction_frame& frame, const Key& key, bool) static {
             const auto content = content_of(frame, key.rendered);
             scaler.inputContentWidth = content.width;
             scaler.inputContentHeight = content.height;
         },
-    .encode = encode_effect<id<MTLFXSpatialScaler>, id<MTL4FXSpatialScaler>>
+    MADE(SpatialScaler)
 };
 
 constexpr Form<MTLFXTemporalScalerDescriptor, id<MTLFXTemporalScalerBase>, 5UZ> temporal_form{
@@ -249,11 +256,6 @@ constexpr Form<MTLFXTemporalScalerDescriptor, id<MTLFXTemporalScalerBase>, 5UZ> 
             descriptor.inputContentPropertiesEnabled = key.resizes;
             descriptor.inputContentMinScale = least;
             descriptor.inputContentMaxScale = most;
-        },
-    .make =
-        [](MTLFXTemporalScalerDescriptor* descriptor, const Building& with) static {
-            const id<MTL4Compiler> compiler = with.compiler;
-            return compiler != nil ? static_cast<id>([descriptor newTemporalScalerWithDevice:with.device compiler:compiler]) : static_cast<id>([descriptor newTemporalScalerWithDevice:with.device]);
         },
     .configure =
         [](id<MTLFXTemporalScalerBase> scaler, const reconstruction_frame& frame, const Key& key, bool restarts) static {
@@ -271,7 +273,7 @@ constexpr Form<MTLFXTemporalScalerDescriptor, id<MTLFXTemporalScalerBase>, 5UZ> 
             scaler.reactiveMaskContentOffsetY = frame.reactive != nil ? y : 0U;
             scaler.preExposure = factor_of(frame.pre_exposure);
         },
-    .encode = encode_effect<id<MTLFXTemporalScaler>, id<MTL4FXTemporalScaler>>
+    MADE(TemporalScaler)
 };
 
 constexpr Form<MTLFXTemporalDenoisedScalerDescriptor, id<MTLFXTemporalDenoisedScalerBase>, most_inputs> denoised_form{
@@ -291,12 +293,6 @@ constexpr Form<MTLFXTemporalDenoisedScalerDescriptor, id<MTLFXTemporalDenoisedSc
             EXPOSURE}},
     .limits = limits_of<MTLFXTemporalDenoisedScalerDescriptor>,
     .describe = [](MTLFXTemporalDenoisedScalerDescriptor* descriptor, const Key&, const Building& with) static { descriptor.requiresSynchronousInitialization = with.waits; },
-    .make =
-        [](MTLFXTemporalDenoisedScalerDescriptor* descriptor, const Building& with) static {
-            const id<MTL4Compiler> compiler = with.compiler;
-            return compiler != nil ? static_cast<id>([descriptor newTemporalDenoisedScalerWithDevice:with.device compiler:compiler])
-                                   : static_cast<id>([descriptor newTemporalDenoisedScalerWithDevice:with.device]);
-        },
     .configure =
         [](id<MTLFXTemporalDenoisedScalerBase> scaler, const reconstruction_frame& frame, const Key&, bool restarts) static {
             place_frame(scaler, frame);
@@ -305,7 +301,7 @@ constexpr Form<MTLFXTemporalDenoisedScalerDescriptor, id<MTLFXTemporalDenoisedSc
             scaler.viewToClipMatrix = matrix(frame.view_to_clip);
             scaler.preExposure = factor_of(frame.pre_exposure);
         },
-    .encode = encode_effect<id<MTLFXTemporalDenoisedScaler>, id<MTL4FXTemporalDenoisedScaler>>
+    MADE(TemporalDenoisedScaler)
 };
 
 constexpr Form<MTLFXFrameInterpolatorDescriptor, id<MTLFXFrameInterpolatorBase>, 6UZ> interpolated_form{
@@ -319,12 +315,6 @@ constexpr Form<MTLFXFrameInterpolatorDescriptor, id<MTLFXFrameInterpolatorBase>,
             INPUT(output, false, interval->distortion, distortionTexture, MTLTextureUsageShaderRead, descriptor.distortionTextureEnabled = format != MTLPixelFormatInvalid)}},
     .limits = unlimited,
     .describe = [](MTLFXFrameInterpolatorDescriptor* descriptor, const Key&, const Building& with) static { descriptor.scaler = with.scaler; },
-    .make =
-        [](MTLFXFrameInterpolatorDescriptor* descriptor, const Building& with) static {
-            const id<MTL4Compiler> compiler = with.compiler;
-            return compiler != nil ? static_cast<id>([descriptor newFrameInterpolatorWithDevice:with.device compiler:compiler])
-                                   : static_cast<id>([descriptor newFrameInterpolatorWithDevice:with.device]);
-        },
     .configure =
         [](id<MTLFXFrameInterpolatorBase> scaler, const reconstruction_frame& frame, const Key& key, bool restarts) static {
             const auto content = content_of(frame, key.rendered);
@@ -346,9 +336,10 @@ constexpr Form<MTLFXFrameInterpolatorDescriptor, id<MTLFXFrameInterpolatorBase>,
             scaler.viewToClipMatrix = matrix(frame.view_to_clip);
             scaler.uiTextureComposited = frame.interval->overlay_composited != 0U;
         },
-    .encode = encode_effect<id<MTLFXFrameInterpolator>, id<MTL4FXFrameInterpolator>>
+    MADE(FrameInterpolator)
 };
 
+#undef MADE
 #undef EXPOSURE
 #undef OPTIONAL
 #undef NEEDED
@@ -385,6 +376,10 @@ auto support_of(Effect effect, id<MTLDevice> device) -> reconstruction_effect_su
     });
 }
 
+auto supports_of(id<MTLDevice> device) -> std::array<reconstruction_effect_support, effect_count> {
+    return {support_of(Effect::spatial, device), support_of(Effect::temporal, device), support_of(Effect::denoised, device), support_of(Effect::interpolated, device)};
+}
+
 auto enlarges(const reconstruction_effect_support& support, Extent from, Extent into) -> bool {
     const auto within = [&](NSUInteger shorter, NSUInteger longer) {
         const auto growth = static_cast<float>(longer) / static_cast<float>(shorter);
@@ -394,6 +389,16 @@ auto enlarges(const reconstruction_effect_support& support, Extent from, Extent 
 }
 
 // --- [FRAME_DECODING]
+
+auto check_texture(id<MTLTexture> _Nullable image, id<MTLDevice> device, Extent size, std::string_view field, bool needed) -> std::expected<void, Failure> {
+    return valid(
+        {{.holds = image != nil || !needed, .reason = "is missing", .control = field, .cause = Cause::missing},
+            {.holds = image == nil || image.device == device, .reason = "belongs to another device", .control = field},
+            {.holds = image == nil || (image.textureType == MTLTextureType2D && image.storageMode != MTLStorageModeMemoryless),
+                .reason = "must be a two-dimensional texture that stays in memory",
+                .control = field},
+            {.holds = image == nil || Extent::of(image) == size, .reason = "differs in size from the pictures it goes with", .control = field}});
+}
 
 auto key_of(const reconstruction_frame& frame, reconstruction_commands commands, id<MTLDevice> device, const reconstruction_effect_support& support) -> std::expected<Key, Failure> {
     const auto effect = effect_of(frame);
@@ -491,6 +496,16 @@ auto make_effect(const Key& key, const Building& with) -> std::expected<Made, Fa
 }
 
 // --- [ENCODING]
+
+auto hand_over(NSArray* held, id<MTLCommandBuffer> _Nullable keeper, void* _Nullable* _Nullable resources) -> void {
+    const auto alone = resources == nullptr ? filled(keeper) : std::nullopt;
+    std::ranges::for_each(alone, [&](id<MTLCommandBuffer> commands) {
+        [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
+            (void)held;
+        }];
+    });
+    std::ranges::for_each(borrowed(resources), [&](void* _Nullable& into) { into = (__bridge_retained void*)held; });
+}
 
 auto grants(id<MTLTexture> image, MTLTextureUsage usage) -> bool { return image.usage == MTLTextureUsageUnknown || (image.usage & usage) == usage; }
 
@@ -659,15 +674,7 @@ struct reconstruction_scaler {
 
 // --- [SUPPORT_API]
 
-auto reconstruction_support_read(METAL_OBJECT(MTLDevice) device) noexcept -> reconstruction_support {
-    return {
-        .enlargement = support_of(Effect::spatial, device),
-        .temporal_enlargement = support_of(Effect::temporal, device),
-        .denoised_enlargement = support_of(Effect::denoised, device),
-        .interpolation = support_of(Effect::interpolated, device),
-        .light_filter = {.metal3 = MPSSupportsMTLDevice(device) ? 1U : 0U, .metal4 = 0U, .least_enlargement = 1.0F, .most_enlargement = 1.0F}
-    };
-}
+auto reconstruction_support_read(METAL_OBJECT(MTLDevice) device) noexcept -> reconstruction_support { return std::bit_cast<reconstruction_support>(supports_of(device)); }
 
 auto reconstruction_render_size(METAL_OBJECT(MTLDevice) device, reconstruction_size output, float enlargement) noexcept -> reconstruction_size {
     const std::array supports{support_of(Effect::temporal, device), support_of(Effect::denoised, device)};
@@ -697,8 +704,7 @@ auto reconstruction_scaler_create(METAL_OBJECT(MTLDevice) device, reconstruction
     return reported(error, [&] {
         *scaler = nullptr;
         return required(static_cast<id<MTLDevice>>(device), nil, "a scaler needs a Metal device", Cause::missing).transform([&](id<MTLDevice> gpu) {
-            const std::array supports{support_of(Effect::spatial, gpu), support_of(Effect::temporal, gpu), support_of(Effect::denoised, gpu), support_of(Effect::interpolated, gpu)};
-            *scaler = std::make_unique<reconstruction_scaler>(gpu, supports).release();
+            *scaler = std::make_unique<reconstruction_scaler>(gpu, supports_of(gpu)).release();
         });
     });
 }
@@ -719,7 +725,7 @@ auto reconstruction_scaler_encode(
                          {.holds = !modern || resources != nullptr, .reason = "must be taken, as a Metal 4 command buffer keeps nothing alive", .control = "resources", .cause = Cause::missing}})
             .and_then([&] { return scaler->key(*frame, modern ? reconstruction_commands_metal4 : reconstruction_commands_metal3); })
             .and_then(encode)
-            .transform([&](NSArray* held) { graphics::reconstruction::hand_over(held, keeper, resources); });
+            .transform([&](NSArray* held) { hand_over(held, keeper, resources); });
     });
 }
 

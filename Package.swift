@@ -417,7 +417,7 @@ let layouts: [Target] = [
     .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
     .target(
         name: "ReconstructionLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/reconstruction",
-        exclude: ["frames.mm", "history.metal", "light_filter.mm", "motion.metal"], sources: ["history.cpp"], publicHeadersPath: ".",
+        exclude: ["frames.mm", "history.metal"], sources: ["history.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "SchedulingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/scheduling", exclude: ["ordering.metal"], sources: ["ordering.cpp"], publicHeadersPath: ".",
