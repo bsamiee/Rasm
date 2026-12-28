@@ -45,6 +45,7 @@ Rasm/
 │   ├── dotnet/
 │   ├── licenses/
 │   ├── nix/                  # Development shells
+│   ├── pandoc/               # HTML edition of the language guides
 │   ├── patches/              # Patches of npm and Git dependencies
 │   ├── python/               # Links from import paths to project folders
 │   ├── typescript/           # Compiler programs per runtime
@@ -114,7 +115,7 @@ Folder layout fences in Markdown take this tree shape (`├──`, `│`, `└�
 - SQL schemas reconcile live databases to owning types with no migration files, and drop or retype only what an owning type retires
 - Use [API design](docs/API.md) for the operations a package offers and [file organization](docs/FileOrganization.md) for where they belong
 - Use `docs/Naming.md` for identifier, file, and folder names in every language
-- Use `docs/Quality.md` for choosing and running checks, and `docs/LintPlugins.md` for writing rules
+- Use `docs/Quality.md` for answering findings, and `docs/Checkers.md` for configuring checkers and writing rules
 
 ## [03]-[DEVELOPMENT_ENVIRONMENTS]
 
@@ -223,7 +224,7 @@ Run `nx install <project>` to install a local build or start local services.
 
 Run `nx deploy <project>` to apply [cloud infrastructure](docs/Infrastructure.md) or update a [Chrome Web Store listing](docs/ChromeExtensions.md).
 
-Use `docs/LintPlugins.md` for the first release of a developer tool.
+Use `docs/Checkers.md` for the first release of a developer tool.
 
 Run `gh workflow run release.yml` to [release changed projects](docs/Workflows.md#02-release) from `main`. GitHub Actions builds and publishes each project on its runner.
 
