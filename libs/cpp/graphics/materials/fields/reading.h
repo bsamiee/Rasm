@@ -76,7 +76,10 @@ typedef struct ROLE(field, 1.0F) SUBJECT(relief) material_curvature {
 
 typedef struct ROLE(field, 1.0F) SUBJECT(relief) material_facing {
     float lean PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Angle of the direction away from straight up, as of driving rain") USUAL(0.0F, 1.2F);
-    float heading PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Way it leans, turned around up from the right of the picture");
+    float heading PARAMETER(parameter_unit_radian,
+        -3.1415927F,
+        3.1415927F,
+        "Way it leans, turned around up from the right of whoever faces a wall, the right of a picture of a floor, or the x of an object, clockwise from above");
     uint32_t surface SURFACE("Surface whose face is measured");
 #ifdef __METAL_VERSION__
     template <typename Read>
@@ -197,7 +200,7 @@ inline auto material_curvature::operator()(const Field_site, const Read read) co
 template <typename Read>
 inline auto material_facing::operator()(const Field_site, const Read read) const -> Field_sample {
     const Surface_state held = read.surface(surface);
-    const float cosine = metal::clamp(metal::dot(slope_normal(metric_relief(held.site, held.height).slope), held.surroundings.toward(lean, heading)), -1.0F, 1.0F);
+    const float cosine = metal::clamp(metal::dot(slope_normal(metric_relief(held.site, held.height).slope), held.toward(lean, heading)), -1.0F, 1.0F);
     return Field_sample(float4(cosine, metal::acos(cosine), 0.0F, 0.0F));
 }
 

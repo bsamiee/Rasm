@@ -25,7 +25,10 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_fading {
     float even PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it that reaches hollows as freely as crests, as heat and ozone do");
     float sun PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that comes straight from the sun, the rest from open sky") USUAL(0.0F, 0.8F);
     float lean PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Angle between straight up and the middle of the sun's path") USUAL(0.3F, 1.2F);
-    float heading PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Way that middle leans, turned around up from the right of the picture");
+    float heading PARAMETER(parameter_unit_radian,
+        -3.1415927F,
+        3.1415927F,
+        "Way that middle leans, turned around up from the right of whoever faces a wall, the right of a picture of a floor, or the x of an object, clockwise from above");
     float rubbing PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Further loss on crests that hands and washing rub, as the logarithm of the color left") USUAL(0.0F, 2.0F);
     float crest PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius of a crest rubbed as hard as an edge, rounder ones wearing less") USUAL(0.00005F, 0.002F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the light taken") USUAL(0.0F, 0.6F);
@@ -58,7 +61,7 @@ static inline float material_fading_dose(const float lightfastness, const float 
 [[gnu::always_inline]] static inline auto daylight(const Surface_state held, const float sun, const float lean, const float heading) -> float {
     constexpr float path = 0.4F;
     const Surface_surroundings around = held.surroundings;
-    const float3 toward = around.toward(lean, heading);
+    const float3 toward = held.toward(lean, heading);
     const float open = metal::saturate(around.visibility.value * held.local_visibility);
     const float past = metal::dot(toward, around.sky) - metal::sqrt(1.0F - open);
     const float struck = metal::max(metal::dot(slope_normal(metric_relief(held.site, held.height).slope), toward), 0.0F) * smootherstep(-path, path, past);

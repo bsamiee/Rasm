@@ -185,15 +185,6 @@ struct Surface_surroundings {
         return with<&Surface_surroundings::worn, &Surface_surroundings::marked, &Surface_surroundings::struck>(*this, later.depth, later.marked, later.struck);
     }
 
-    auto toward(const float lean, const float heading) const -> float3 {
-        const float3 up = facing * float3(-1.0F, -1.0F, 1.0F);
-        const float3 across = metal::abs(up.x) < 1.0F ? float3(1.0F, 0.0F, 0.0F) : float3(0.0F, 0.0F, 1.0F);
-        const float3 right = safe_normalize(across - up * metal::dot(across, up));
-        const float2 turned = bearing(heading);
-        const float2 tilted = bearing(lean);
-        return up * tilted.x + (right * (rightward * turned.x) + metal::cross(up, right) * turned.y) * tilted.y;
-    }
-
     MEANING("A way right and down for someone who faces the surface upright, along the right and the down of the raster, shorter the flatter it lies") auto along_gravity(const float2 way) const
         -> float2 {
         return float2(facing.y, -facing.x) * (rightward * way.x) + facing.xy * way.y;
@@ -376,6 +367,17 @@ struct Surface_state {
 
     auto shape(float reach) const -> Surface_shape;
 
+    MEANING("The level way to the right, up, and the level way ahead, along the right, the down and the out of the raster. Right is that of someone who faces a drawn wall upright, that of the "
+            "picture "
+            "on a drawn floor, and the x of an object, alike from every chart of it") auto
+    upright() const -> metal::float3x3;
+
+    MEANING("A way that leans from up, and heads from the right round by ahead, clockwise as seen from above") auto toward(const float lean, const float heading) const -> float3 {
+        const float2 tilted = bearing(lean);
+        const float2 turned = bearing(heading);
+        return upright() * float3(tilted.y * turned.x, tilted.x, tilted.y * turned.y);
+    }
+
     auto spreading() const -> float4 { return {oxide, deposit, wear, heat}; }
 
     auto varied(const uint property) const -> float {
@@ -477,6 +479,21 @@ static inline auto metric_relief(const Surface_location at, const Dual<2> relief
 inline auto Surface_state::shape(const float reach) const -> Surface_shape {
     const Surface_shape held = surroundings.shape(reach);
     return {surroundings.finest > 0.0F ? held.slope : metric_relief(site, height).slope, held.convexity};
+}
+
+inline auto Surface_state::upright() const -> metal::float3x3 {
+    const float side = surroundings.rightward;
+    const float3 down = surroundings.facing;
+    const float3 up = down * float3(-1.0F, -1.0F, 1.0F);
+    const bool stands = metal::length_squared(down.xy) > 0.5F;
+    const auto held = [&] {
+        const metal::float3x3 axes = surface_axes(site);
+        const float3 x = float3(1.0F, 0.0F, 0.0F) * axes;
+        return metal::abs(metal::dot(x, up)) < 0.9F ? x : float3(0.0F, 0.0F, 1.0F) * axes;
+    };
+    const float3 along = side * site.outward < 0.0F ? held() : stands ? float3(down.y, -down.x, 0.0F) : float3(1.0F, 0.0F, 0.0F);
+    const float3 right = safe_normalize(along - up * metal::dot(along, up));
+    return {right, up, metal::cross(up, right) * side};
 }
 
 template <typename Stage>
