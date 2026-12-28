@@ -257,20 +257,20 @@ auto Library::rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLText
 
 // --- [ERRORS]
 
-auto answered(std::optional<void* _Nullable&> error, std::expected<void, Refusal> outcome) noexcept -> scheduling_status {
+auto answered(std::optional<void* _Nullable&> error, std::expected<void, Failure> outcome) noexcept -> scheduling_status {
     const auto status = outcome ? scheduling_status_done : static_cast<scheduling_status>(outcome.error().cause);
     std::ranges::for_each(error, [&](void* _Nullable& into) {
 #ifdef __OBJC__
-        const auto retained = [](const Refusal& refusal) static -> void* {
+        const auto retained = [](const Failure& refusal) static -> void* {
             NSMutableDictionary<NSErrorUserInfoKey, id>* const details = [NSMutableDictionary new];
-            details[@"MaterialRefusal"] = @(std::to_underlying(refusal.kind));
+            details[@SCHEDULING_ERROR_CONTROL_KEY] = refusal.place.empty() ? nil : @(refusal.place.c_str());
             details[@"MaterialMessage"] = [NSData dataWithBytes:refusal.message.c_str() length:refusal.message.size() + 1U];
             details[@"MaterialPlace"] = [NSData dataWithBytes:refusal.place.c_str() length:refusal.place.size() + 1U];
             return (__bridge_retained void*)scheduling::error_of(refusal, details);
         };
         into = outcome ? nullptr : retained(outcome.error());
 #else
-        into = outcome ? nullptr : new(std::nothrow) Refusal{std::move(outcome.error())};
+        into = outcome ? nullptr : new(std::nothrow) Failure{std::move(outcome.error())};
 #endif
     });
     return status;
@@ -283,25 +283,22 @@ extern "C" auto material_error_read(const void* error) noexcept -> material_diag
     NSData* const spot = details[@"MaterialPlace"];
     const auto message = static_cast<const char*>(text.bytes);
     const auto place = static_cast<const char*>(spot.bytes);
-    NSNumber* const refusal = details[@"MaterialRefusal"];
-    const auto kind = static_cast<material_refusal>(refusal.unsignedIntValue);
     const auto number = [&](const char* key, double absent = 0.0) {
         NSString* const named = @(key);
         NSNumber* const value = details[named];
         return value != nil ? value.doubleValue : absent;
     };
 #else
-    const auto& refusal = *static_cast<const Refusal*>(error);
+    const auto& refusal = *static_cast<const Failure*>(error);
     const auto message = refusal.message.c_str();
     const auto place = refusal.place.c_str();
-    const auto kind = refusal.kind;
     const auto number = [&](std::string_view key, double absent = 0.0) {
         const auto found = std::ranges::find(refusal.details, key, &scheduling::Detail::key);
         return found != refusal.details.end() && std::holds_alternative<double>(found->value) ? std::get<double>(found->value) : absent;
     };
 #endif
     return {
-        .refusal = kind,
+        .refusal = static_cast<material_refusal>(number(Refusal::key)),
         .row = static_cast<std::uint32_t>(number(SCHEDULING_ERROR_ROW_KEY, -1.0) + 1.0),
         .message = message,
         .place = place,
@@ -315,7 +312,7 @@ extern "C" auto material_error_destroy(void* _Nullable error) noexcept -> void {
 #ifdef __OBJC__
     static_cast<void>((__bridge_transfer NSError*)error);
 #else
-    delete static_cast<Refusal*>(error);
+    delete static_cast<Failure*>(error);
 #endif
 }
 
@@ -355,14 +352,10 @@ extern "C" auto material_design_compile(const material_design* design,
     void* _Nullable backing,
     material_program* _Nullable* _Nonnull program,
     void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Refusal> {
+    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto* const library = static_cast<const Library*>(design->host.get());
-        const auto compile = [&](Built made) {
-            return compile_program(*library, std::move(made), (__bridge id<NSObject>)backing).transform([&](auto compiled) { *program = compiled.release(); }).transform_error([](Failure held) static {
-                return Refusal{std::move(held)};
-            });
-        };
-        return library == nullptr ? std::expected<void, Refusal>{failure(Cause::unsupported, "the library was opened without a device")}
+        const auto compile = [&](Built made) { return compile_program(*library, std::move(made), (__bridge id<NSObject>)backing).transform([&](auto compiled) { *program = compiled.release(); }); };
+        return library == nullptr ? std::expected<void, Failure>{failure(Cause::unsupported, "the library was opened without a device")}
                                   : bound(*design, {.textures = textures, .texture_count = texture_count}).and_then(compile);
     }));
 }

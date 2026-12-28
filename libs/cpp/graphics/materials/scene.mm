@@ -34,6 +34,7 @@
 #include "bake.hxx"
 #include "baking/domain.hxx"
 #include "baking/steps.hxx"
+#include "catalog.hxx"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
@@ -540,7 +541,7 @@ auto digest_of(const Fact&... fact) -> Digest {
 auto placed_at(std::string place) {
     return [at = std::move(place)](Failure cause) {
         cause.message = std::format("{}: {}", at, cause.message);
-        cause.place = at;
+        cause.place = cause.place.empty() ? at : graphics::materials::joined(at, cause.place);
         return cause;
     };
 }

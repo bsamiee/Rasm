@@ -1096,7 +1096,7 @@ auto alike(const material_matches& matches, std::span<const imaging_appearance_m
 extern "C" auto material_search_create(
     const material_library* library, const material_search_entry* _Nullable entries, size_t count, material_search* _Nullable* _Nonnull search, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
-    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
+    return answered(borrowed(error), contain([&] -> std::expected<void, scheduling::Failure> {
         *search = std::make_unique<material_search>(index_of(catalog_of(*library), borrowed(entries, count))).release();
         return {};
     }));
@@ -1104,7 +1104,7 @@ extern "C" auto material_search_create(
 
 extern "C" auto material_search_find(
     const material_search* search, const char* text, size_t size, float least, material_matches* _Nullable* _Nonnull matches, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
+    return answered(borrowed(error), contain([&] -> std::expected<void, scheduling::Failure> {
         const auto held = borrowed(text, size);
         return letters_of({held.data(), held.size()}).transform([&](std::vector<utf8proc_int32_t> letters) {
             *matches = matches_for(search->index, runs_of(std::move(letters), [](utf8proc_int32_t point) static { return !is_space(point); }), std::clamp(least, 0.0F, 1.0F)).release();
@@ -1118,10 +1118,10 @@ extern "C" auto material_matches_rank(const material_matches* matches,
     float least,
     material_matches* _Nullable* _Nonnull ranked,
     void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
+    return answered(borrowed(error), contain([&] -> std::expected<void, scheduling::Failure> {
         const bool compares = likeness->picture.color_count > 0U && likeness->color + (likeness->picture.octave_count > 0U ? likeness->texture : 0.0F) > 0.0F;
         const auto rank = [&] { *ranked = alike(*matches, borrowed(looks, matches->results.size()), *likeness, std::clamp(least, 0.0F, 1.0F)).release(); };
-        return compares ? std::expected<void, Refusal>{}.transform(rank) : failure(Cause::invalid, "a likeness needs a picture with colors, and a weight on its colors or its patterns");
+        return compares ? std::expected<void, scheduling::Failure>{}.transform(rank) : failure(Cause::invalid, "a likeness needs a picture with colors, and a weight on its colors or its patterns");
     }));
 }
 
@@ -1135,12 +1135,12 @@ extern "C" auto material_search_destroy(material_search* _Nullable search) noexc
 
 extern "C" auto material_appearance_measure(
     const packed_float4* pixels, uint32_t columns, uint32_t rows, float width, imaging_appearance_measurement* measured, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
+    return answered(borrowed(error), contain([&] -> std::expected<void, scheduling::Failure> {
         const auto count = std::uint64_t{columns} * rows;
         const bool held = count > 0U && count <= std::numeric_limits<std::int32_t>::max() / 4U;
         std::vector<float> workspace(held ? imaging_appearance_workspace(columns, rows) : 0U);
         *measured = held ? imaging_appearance_measured(pixels, columns, rows, width, workspace.data()) : imaging_appearance_measurement{};
-        return measured->color_count > 0U ? std::expected<void, Refusal>{} : failure(Cause::invalid, std::format("a picture of {} by {} pixels has none to measure", columns, rows));
+        return measured->color_count > 0U ? std::expected<void, scheduling::Failure>{} : failure(Cause::invalid, std::format("a picture of {} by {} pixels has none to measure", columns, rows));
     }));
 }
 

@@ -39,10 +39,15 @@ namespace graphics::materials {
 // --- [REFUSALS]
 
 struct Refusal : scheduling::Failure {
-    explicit(false) Refusal(scheduling::Failure held, material_refusal reason = material_refusal_none)
-        : Failure{std::move(held)}, kind{reason} {}
+    static constexpr auto key = "MaterialRefusal";
 
-    material_refusal kind;
+    explicit(false) Refusal(scheduling::Failure held) noexcept
+        : Failure{std::move(held)} {}
+
+    Refusal(scheduling::Failure held, material_refusal reason)
+        : Refusal{std::move(held)} {
+        details.push_back({.key = key, .value = static_cast<double>(reason)});
+    }
 };
 
 // --- [VALUES]
@@ -274,7 +279,7 @@ auto name_in(const material_node& node) -> std::string;
 
 // --- [PRESETS]
 
-auto preset_graph(const Catalog& catalog, const Definition& definition, const glz::generic& row) -> std::expected<Listed_preset, Refusal>;
+auto preset_graph(const Catalog& catalog, const Definition& definition, const glz::generic& row) -> std::expected<Listed_preset, scheduling::Failure>;
 
 auto preset_record(const Catalog& catalog, const Definition& definition, std::string_view name) -> std::optional<Record>;
 
@@ -388,7 +393,7 @@ auto alike(const material_parameter& parameter, const Value& one, const Value& o
 
 // --- [BOUNDARY]
 
-auto answered(std::optional<void* _Nullable&> error, std::expected<void, Refusal> outcome) noexcept -> scheduling_status;
+auto answered(std::optional<void* _Nullable&> error, std::expected<void, scheduling::Failure> outcome) noexcept -> scheduling_status;
 
 }
 

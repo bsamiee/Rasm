@@ -95,7 +95,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
                     Page = (int)image.page, Layer = MaterialLibrary.Text(image.layer) is { Length: > 0 } layer ? Some(layer) : None,
                 }).Strict();
             States = toSeq(new ReadOnlySpan<material_variant>(Graph->variants, (int)Graph->variant_count).ToArray())
-                .Map(static state => (MaterialLibrary.Text(state.name), state.approved is 0d ? Option<DateTimeOffset>.None : Some(DateTimeOffset.UnixEpoch.AddSeconds(state.approved)))).Strict();
+                .Map(static state => (MaterialLibrary.Text(state.name), MaterialRefusal.Approval(state.approved))).Strict();
         }
 
         internal T Retained<T>(Func<T> use) => _resource.Retained(_ => use());
@@ -289,13 +289,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         Fin<MaterialDesign> made = held.Retained(() => Made(held.Library,
             (_, changed, error) => held.Library.Table->design_edit(held.Native, first, count, changed, error), changes.Map(static change => change.Place), Origin, pictures));
         GC.KeepAlive(changes);
-        return made.MapFail(error => Error.Many(error.FoldM(leaf => Seq(leaf is Fault<MaterialReason> { Subject: MaterialRefusal refusal } fault && fault.HasReason(MaterialReason.Approved)
-            ? fault with {
-                Subject = refusal with {
-                    Approved = held.States.Find(state => string.Equals($"variants.{state.Name}", refusal.Place, StringComparison.Ordinal)).Bind(static state => state.Approved),
-                },
-            }
-            : leaf)).As()));
+        return made;
     }
 
     public unsafe Fin<MaterialDesign> Lifted(string place)

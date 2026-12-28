@@ -168,6 +168,10 @@ auto laid_parts(const glz::generic& listed) -> glz::generic {
     return json_object({{"fields", part("fields")}, {"stages", part("stages")}});
 }
 
+auto locked(const Variant& held, const std::string& place) -> std::unexpected<Refusal> {
+    return refused(material_refusal_approved, place, "is approved. Clear its approved to change it", {}, held.approved);
+}
+
 auto write_variant(Variant& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal> {
     const auto* const object = value.get_if<glz::generic::object_t>();
     const auto approve = [&](const glz::generic& item) -> std::expected<void, Refusal> {
@@ -179,9 +183,7 @@ auto write_variant(Variant& held, const glz::generic& value, const std::string& 
     const auto edit = [&](const glz::generic& item) -> std::expected<void, Refusal> {
         const auto rows = borrowed(item.get_if<glz::generic::object_t>());
         const auto replace = [&] { return accepted().transform([&] { held.edits = *rows; }); };
-        return held.is_approved() ? refused(material_refusal_approved, place, "is approved. Clear its approved to change it")
-               : rows             ? replace()
-                                  : refused(material_refusal_unfit, joined(place, "edits"), "is no object of places and values");
+        return held.is_approved() ? locked(held, place) : rows ? replace() : refused(material_refusal_unfit, joined(place, "edits"), "is no object of places and values");
     };
     const auto key = [&](const auto& row) -> std::expected<void, Refusal> {
         const std::array openings{std::format("{}.", row.first), std::format("{}[", row.first)};
@@ -195,10 +197,7 @@ auto write_variant(Variant& held, const glz::generic& value, const std::string& 
             held.edits = std::move(kept);
             return accepted();
         };
-        return row.first == "approved" ? accepted()
-               : row.first == "edits"  ? edit(row.second)
-               : held.is_approved()    ? refused(material_refusal_approved, place, "is approved. Clear its approved to change it")
-                                       : write();
+        return row.first == "approved" ? accepted() : row.first == "edits" ? edit(row.second) : held.is_approved() ? locked(held, place) : write();
     };
     return object == nullptr ? refused(material_refusal_unfit, place, "is no variant. A variant is an object with edits") : each(*object, key).and_then([&] {
         const auto approved = member(value, "approved");
@@ -855,9 +854,7 @@ struct Editor {
             const auto known = edits.find(steps[2]);
             const bool stands = known != edits.end();
             edits.erase(known, stands && !held->second.is_approved() ? std::next(known) : known);
-            return held->second.is_approved() ? refused(material_refusal_approved, joined("variants", steps[1]), "is approved. Clear its approved to change it")
-                   : stands                   ? accepted()
-                                              : refused(material_refusal_absent, place, "does not stand in the variant");
+            return held->second.is_approved() ? locked(held->second, joined("variants", steps[1])) : stands ? accepted() : refused(material_refusal_absent, place, "does not stand in the variant");
         };
         return held != document.variants.end() ? erase() : change({.place = place});
     }
@@ -1165,11 +1162,8 @@ auto opened(std::shared_ptr<const Catalog> catalog, std::shared_ptr<const void> 
 }
 
 auto built(const Catalog& catalog, const Document& document) -> std::expected<Built, Refusal> {
-    return Builder{.catalog = catalog, .document = document}.build().and_then([&](Built made) {
-        return lowerable(catalog, made.nodes, made.fields).transform([&] { return std::move(made); }).transform_error([](scheduling::Failure held) static {
-            return Refusal{std::move(held), material_refusal_unfit};
-        });
-    });
+    return Builder{.catalog = catalog, .document = document}.build().and_then(
+        [&](Built made) -> std::expected<Built, Refusal> { return lowerable(catalog, made.nodes, made.fields).transform([&] { return std::move(made); }); });
 }
 
 auto textured(Built made, const material_instance& instance) -> Built {
@@ -1186,7 +1180,7 @@ auto textured(Built made, const material_instance& instance) -> Built {
     return made;
 }
 
-auto bound(const material_design& design, const material_instance& instance) -> std::expected<Built, Refusal> {
+auto bound(const material_design& design, const material_instance& instance) -> std::expected<Built, scheduling::Failure> {
     const auto& images = design.graph.images;
     const auto count = instance.texture_count;
     const auto shows = [](const Node& node) static {
@@ -1205,7 +1199,7 @@ auto bound(const material_design& design, const material_instance& instance) -> 
                  });
 }
 
-auto composed(const Catalog& catalog, const Graph& graph, std::span<const material_node> given) -> std::expected<Built, Refusal> {
+auto composed(const Catalog& catalog, const Graph& graph, std::span<const material_node> given) -> std::expected<Built, scheduling::Failure> {
     const auto place_in = [](const material_node& node) static { return std::string{text_of(node.place)}; };
     const auto numbers = std::views::indices(graph.fields.size()) | std::views::transform([](std::size_t index) static { return indexed({}, index); }) | std::ranges::to<std::vector>();
     const auto names = given | std::views::transform([&](const material_node& node) {

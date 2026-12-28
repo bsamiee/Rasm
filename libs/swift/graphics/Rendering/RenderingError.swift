@@ -73,11 +73,17 @@ public import Tagged
 
         public let reason: Reason
         public let place: String?
+        public let row: Int?
+        public let value: Double?
         public let description: String
 
-        public init(_ reason: Reason, at place: String? = nil, stating description: String) {
+        public var approvedAt: Date? { reason == .approved ? value.map(Date.init(timeIntervalSince1970:)) : nil }
+
+        public init(_ reason: Reason, at place: String? = nil, row: Int? = nil, value: Double? = nil, stating description: String) {
             self.reason = reason
             self.place = place
+            self.row = row
+            self.value = value
             self.description = description
         }
     }
@@ -237,7 +243,7 @@ extension RenderingError.Refusal {
             case (true, false): "\(text(limits.lowerBound)) or more"
             case (false, _): "\(text(limits.upperBound)) or less"
             }
-        self.init(.outside(limits), at: place, stating: "\(title) is \(text(number)), and takes \(range)")
+        self.init(.outside(limits), at: place, value: number, stating: "\(title) is \(text(number)), and takes \(range)")
     }
 
     fileprivate init?(_ status: scheduling_status, _ error: NSError) {
@@ -249,7 +255,7 @@ extension RenderingError.Refusal {
             case (nil, nil): Reason(status) ?? .invalid
             }
         switch (details[SCHEDULING_ERROR_CONTROL_KEY] as? String, details[SCHEDULING_ERROR_ROW_KEY] as? Int) {
-        case (let control?, let row): self.init(reason, at: row.map { row in "\(control)[\(row)]" } ?? control, stating: error.localizedDescription)
+        case (let control?, let row): self.init(reason, at: row.map { row in "\(control)[\(row)]" } ?? control, row: row, value: details[SCHEDULING_ERROR_VALUE_KEY] as? Double, stating: error.localizedDescription)
         case (nil, _): return nil
         }
     }

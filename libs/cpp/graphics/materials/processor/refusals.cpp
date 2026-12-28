@@ -1,3 +1,4 @@
+#include <expected>
 #include <format>
 
 #include "data/outcomes/borrowed.hxx"
@@ -12,7 +13,9 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto refused(const char* operation, void* _Nullable* _Nullable told) -> scheduling_status {
-    return graphics::materials::answered(data::outcomes::borrowed(told), graphics::scheduling::failure(graphics::scheduling::Cause::unsupported, std::format("{} needs a GPU", operation)));
+    return graphics::materials::answered(data::outcomes::borrowed(told), graphics::scheduling::contain([&] -> std::expected<void, graphics::scheduling::Failure> {
+        return graphics::scheduling::failure(graphics::scheduling::Cause::unsupported, std::format("{} needs a GPU", operation));
+    }));
 }
 
 }
@@ -41,9 +44,7 @@ auto material_scene_create(material_library*, const material_shape*, size_t, con
     return refused(__func__, error);
 }
 
-auto material_scene_edit(material_scene*, const material_shape*, size_t, const uint32_t* _Nullable, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
-    return refused(__func__, error);
-}
+auto material_scene_edit(material_scene*, const material_shape*, size_t, const uint32_t* _Nullable, void* _Nullable* _Nullable error) noexcept -> scheduling_status { return refused(__func__, error); }
 
 auto material_scene_bounds_read(const material_scene*) noexcept -> material_bounds { return {}; }
 

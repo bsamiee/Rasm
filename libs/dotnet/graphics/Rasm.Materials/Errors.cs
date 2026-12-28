@@ -32,12 +32,17 @@ public sealed partial class MaterialReason : IFaultReason {
 public sealed record MaterialRefusal(string Place) {
     public Option<(double Least, double Most)> Limits { get; init; }
     public Option<DateTimeOffset> Approved { get; init; }
+    public Option<uint> Row { get; init; }
+    public Option<double> Value { get; init; }
 
-    internal static unsafe Option<Error> Of(material_diagnostic error) {
-        MaterialRefusal subject = new(MaterialLibrary.Text(error.place)) { Limits = error.refusal is material_refusal.outside ? Some((error.least, error.most)) : None };
-        Error cause = Error.New(MaterialLibrary.Text(error.message));
-        return (error.refusal switch {
-            material_refusal.none => Option<MaterialReason>.None,
+    internal static Option<DateTimeOffset> Approval(double seconds)
+        => seconds is 0d ? None : Try.lift(() => DateTimeOffset.UnixEpoch.AddSeconds(seconds)).Run().ToOption();
+
+    internal static unsafe Error Of(material_diagnostic error, MaterialReason fallback, object subject) {
+        string place = MaterialLibrary.Text(error.place);
+        string message = MaterialLibrary.Text(error.message);
+        MaterialReason reason = error.refusal switch {
+            material_refusal.none => fallback,
             material_refusal.malformed => MaterialReason.Malformed,
             material_refusal.absent => MaterialReason.Absent,
             material_refusal.unknown => MaterialReason.Unknown,
@@ -46,7 +51,16 @@ public sealed record MaterialRefusal(string Place) {
             material_refusal.repeated => MaterialReason.Repeated,
             material_refusal.circular => MaterialReason.Circular,
             material_refusal.approved => MaterialReason.Approved,
-        }).Map<Error>(reason => Fault.Of(reason, subject, inner: cause));
+        };
+        object at = error.refusal is material_refusal.none ? place.Length == 0 ? subject : place : new MaterialRefusal(place) {
+            Row = error.row == 0 ? None : Some(error.row - 1u),
+            Value = error.refusal is material_refusal.outside or material_refusal.approved ? Some(error.value) : None,
+            Limits = error.refusal is material_refusal.outside ? Some((error.least, error.most)) : None,
+            Approved = error.refusal is material_refusal.approved ? Approval(error.value) : None,
+        };
+        return message.Length > 0 && (reason == MaterialReason.Missing || reason == MaterialReason.Unsupported)
+            ? Error.New(0, message, Fault.Of(reason, at))
+            : Fault.Of(reason, at, inner: Error.New(message));
     }
 
     public override string ToString()

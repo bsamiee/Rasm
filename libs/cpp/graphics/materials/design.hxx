@@ -14,6 +14,7 @@
 
 #include "catalog.hxx"
 #include "design.h"
+#include "graphics/scheduling/errors.hxx"
 #include "records.hxx"
 
 #pragma clang assume_nonnull begin
@@ -56,11 +57,11 @@ struct Built {
 
 auto built(const Catalog& catalog, const Document& document) -> std::expected<Built, Refusal>;
 
-auto bound(const material_design& design, const material_instance& instance) -> std::expected<Built, Refusal>;
+auto bound(const material_design& design, const material_instance& instance) -> std::expected<Built, scheduling::Failure>;
 
 auto textured(Built made, const material_instance& instance) -> Built;
 
-auto composed(const Catalog& catalog, const Graph& graph, std::span<const material_node> given) -> std::expected<Built, Refusal>;
+auto composed(const Catalog& catalog, const Graph& graph, std::span<const material_node> given) -> std::expected<Built, scheduling::Failure>;
 
 }
 

@@ -72,23 +72,17 @@ struct Shown {
 
 // --- [INTERFACE]
 
-template <auto Destroy, typename Made>
-auto made_by(std::invocable<Made**, void**> auto call) -> std::expected<std::unique_ptr<Made, std::constant_wrapper<Destroy>>, std::string> {
-    Made* made{};
-    void* error{};
-    const auto status = call(&made, &error);
-    const std::unique_ptr<void, std::constant_wrapper<material_error_destroy>> held{error};
-    std::unique_ptr<Made, std::constant_wrapper<Destroy>> owned{made};
-    return status == scheduling_status_done ? std::expected<decltype(owned), std::string>{std::move(owned)}
-                                            : std::unexpected{held ? std::string{material_error_read(held.get()).message} : std::format("Material request failed ({})", std::to_underlying(status))};
+auto done_by(std::invocable<void**> auto call) -> std::expected<void, std::string> {
+    std::unique_ptr<void, std::constant_wrapper<material_error_destroy>> error{};
+    const auto status = call(std::out_ptr(error));
+    return status == scheduling_status_done ? std::expected<void, std::string>{}
+                                            : std::unexpected{error ? std::string{material_error_read(error.get()).message} : std::format("Material request failed ({})", std::to_underlying(status))};
 }
 
-auto done_by(std::invocable<void**> auto call) -> std::expected<void, std::string> {
-    void* error{};
-    const auto status = call(&error);
-    const std::unique_ptr<void, std::constant_wrapper<material_error_destroy>> held{error};
-    return status == scheduling_status_done ? std::expected<void, std::string>{}
-                                            : std::unexpected{held ? std::string{material_error_read(held.get()).message} : std::format("Material request failed ({})", std::to_underlying(status))};
+template <auto Destroy, typename Made>
+auto made_by(std::invocable<Made**, void**> auto call) -> std::expected<std::unique_ptr<Made, std::constant_wrapper<Destroy>>, std::string> {
+    std::unique_ptr<Made, std::constant_wrapper<Destroy>> made{};
+    return done_by([&](void** error) { return call(std::out_ptr(made), error); }).transform([&] { return std::move(made); });
 }
 
 auto design_of(const material_library& library, std::string_view text) {

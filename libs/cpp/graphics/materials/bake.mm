@@ -122,12 +122,7 @@ auto instanced(const std::shared_ptr<const Program>& program, std::optional<cons
             .and_then(stated)
             .transform([&](std::vector<float> spans) -> std::shared_ptr<const Program> { return std::make_shared<const Program>(library, std::move(built), std::move(spans), program->backing); });
     };
-    const auto made = [&] {
-        return composed(*library.catalog, surfaces, given)
-            .transform_error([](Failure held) static { return held; })
-            .transform([&](Built built) { return textured(std::move(built), *instance); })
-            .and_then(read);
-    };
+    const auto made = [&] { return composed(*library.catalog, surfaces, given).transform([&](Built built) { return textured(std::move(built), *instance); }).and_then(read); };
     return textures == 0U && given.empty() ? std::expected<std::shared_ptr<const Program>, Failure>{program}
            : textures != 0U && (instance->textures == nullptr || textures != surfaces.images.size())
                ? failure(Cause::invalid, std::format("the instance gives {} textures for {} images", textures, surfaces.images.size()))

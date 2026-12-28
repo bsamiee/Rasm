@@ -1356,9 +1356,9 @@ auto index_of(std::string_view token) -> std::optional<std::size_t> {
 auto refused(material_refusal kind, const std::string& place, std::string_view reason, std::array<double, 2U> limits, double value, std::uint32_t row) -> std::unexpected<Refusal> {
     const auto cause = kind == material_refusal_unknown || kind == material_refusal_absent ? Cause::missing : Cause::invalid;
     scheduling::Failure held{.cause = cause, .message = std::format("{} {}", place.empty() ? "the design" : place, reason), .place = place};
-    held.details.push_back({.key = SCHEDULING_ERROR_CONTROL_KEY, .value = place});
+    std::ranges::for_each(kind == material_refusal_outside || kind == material_refusal_approved ? std::optional{value} : std::nullopt,
+        [&](double number) { held.details.push_back({.key = SCHEDULING_ERROR_VALUE_KEY, .value = number}); });
     std::ranges::for_each(kind == material_refusal_outside ? std::optional{limits} : std::nullopt, [&](const auto& bounds) {
-        held.details.push_back({.key = SCHEDULING_ERROR_VALUE_KEY, .value = value});
         held.details.push_back({.key = SCHEDULING_ERROR_LEAST_KEY, .value = bounds.front()});
         held.details.push_back({.key = SCHEDULING_ERROR_MOST_KEY, .value = bounds.back()});
     });
@@ -1673,7 +1673,7 @@ auto Importer::step(const material_node& node, const std::string& place) const -
 
 // --- [PRESETS]
 
-auto preset_graph(const Catalog& catalog, const Definition& definition, const glz::generic& row) -> std::expected<Listed_preset, Refusal> {
+auto preset_graph(const Catalog& catalog, const Definition& definition, const glz::generic& row) -> std::expected<Listed_preset, scheduling::Failure> {
     Preset_fields fields{.catalog = catalog};
     const auto place = std::format("{}.{}", definition.name, text_in(row, "name"));
     auto held = blank(definition);

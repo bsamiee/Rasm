@@ -127,16 +127,8 @@ public abstract unsafe class MaterialLibrary : IDisposable {
         }
     }
 
-    private static Error Refused(MaterialReason reason, object subject, material_interface* table, void* error) {
-        Error Described(material_diagnostic detail) => MaterialRefusal.Of(detail).IfNone(() => {
-            string message = Text(detail.message);
-            object at = Text(detail.place) switch { "" => subject, var place => place };
-            return message.Length > 0 && (reason == MaterialReason.Missing || reason == MaterialReason.Unsupported)
-                ? Error.New(0, message, Fault.Of(reason, at))
-                : Fault.Of(reason, at, inner: Error.New(message));
-        });
-        return error is null ? Fault.Of(reason, subject) : Described(table->error_read(error));
-    }
+    private static Error Refused(MaterialReason reason, object subject, material_interface* table, void* error)
+        => error is null ? Fault.Of(reason, subject) : MaterialRefusal.Of(table->error_read(error), reason, subject);
 
     internal static IO<T> Apart<T>(Func<EnvIO, Fin<T>> call)
         => IO.liftAsync(env => Task.Factory.StartNew(() => call(env), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).Bind(static outcome => IO.lift(outcome));

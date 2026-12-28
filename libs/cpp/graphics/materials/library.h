@@ -46,7 +46,7 @@ typedef struct material_diagnostic {
     const char* place MEANING("Place in the design, empty where the error speaks of none");
     double least MEANING("Least value that fits, for a number outside its limits");
     double most;
-    double value MEANING("Number outside the limits");
+    double value MEANING("Number outside the limits, or seconds since 1970 UTC when the variant was approved");
 } material_diagnostic;
 
 // --- [LISTING]
@@ -184,7 +184,7 @@ typedef struct material_source {
 material_interface_verify(uint64_t digest);
 
 [[gnu::nothrow]] MEANING("Reads a failure from this library. The texts last until material_error_destroy. On Metal the error is a retained NSError") material_diagnostic material_error_read(
-    const void* error);
+    const void* error __attribute__((lifetimebound)));
 
 [[gnu::nothrow]] MEANING("Releases the error returned to the caller by any failed operation of this library. Null does nothing") void material_error_destroy(void* _Nullable error);
 

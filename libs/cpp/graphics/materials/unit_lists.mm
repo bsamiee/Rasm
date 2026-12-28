@@ -741,8 +741,8 @@ auto layout_record(const material_design& design, std::span<const material_node>
                              : failure(Cause::missing, node != 0U ? graph.nodes[node - 1U].place + " lays no units that can be listed" : "no stage of the design lays units that can be listed");
             });
     };
-    const auto handed = [&] { return composed(*design.catalog, graph, given).transform_error([](Failure held) static { return held; }); };
-    return node > graph.nodes.size() ? failure(Cause::invalid, std::format("the design has {} stages, and stage {} is asked for", graph.nodes.size(), node)) : handed().and_then(searched);
+    return node > graph.nodes.size() ? failure(Cause::invalid, std::format("the design has {} stages, and stage {} is asked for", graph.nodes.size(), node))
+                                     : composed(*design.catalog, graph, given).and_then(searched);
 }
 
 auto landed(Layout_record record, material_landing along, material_landing up) -> Layout_record {

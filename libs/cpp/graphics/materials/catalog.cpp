@@ -451,11 +451,9 @@ auto Catalog::describe() -> std::expected<void, Failure> {
     };
     const auto shape = [&](Definition& held) {
         return each(rows_in(*held.stated, "presets"), [&](const glz::generic& row) {
-            return preset_graph(*this, held, row)
-                .transform([&](Listed_preset made) {
-                    held.looks.emplace_back(std::string{text_in(row, "name")}, std::string{text_in(row, "source")}, std::vector<Node>{std::move(made.record)}, std::move(made.fields));
-                })
-                .transform_error([](Refusal refused) static { return Failure{std::move(refused)}; });
+            return preset_graph(*this, held, row).transform([&](Listed_preset made) {
+                held.looks.emplace_back(std::string{text_in(row, "name")}, std::string{text_in(row, "source")}, std::vector<Node>{std::move(made.record)}, std::move(made.fields));
+            });
         });
     };
     const auto list_of = [](const material_parameter& entry) static {

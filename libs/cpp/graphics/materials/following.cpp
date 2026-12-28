@@ -32,6 +32,7 @@
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/preparation.h"
 #include "library.h"
+#include "records.hxx"
 #include "slots.h"
 #include "texel.h"
 #include "weathering/growth.h"
@@ -423,7 +424,8 @@ auto guides_in(const Definition& definition, const Record_bytes& record) -> std:
 
 auto field_failure(std::span<const Node> fields, const field_lowered& answer) -> Failure {
     const auto place = answer.field != 0U && answer.field <= fields.size() ? fields[answer.field - 1U].place : std::string{"a field"};
-    return {.cause = answer.refusal == field_refusal_memory ? Cause::out_of_memory : Cause::invalid, .message = std::format("{} {}", place, reason_of(answer)), .place = place};
+    return answer.refusal == field_refusal_memory ? Failure{.cause = Cause::out_of_memory, .message = std::format("{} {}", place, reason_of(answer)), .place = place}
+                                                  : Failure{refused(material_refusal_unfit, place, reason_of(answer)).error()};
 }
 
 auto lowerable(const Catalog& catalog, std::span<const Node> stages, std::span<const Node> fields) -> std::expected<void, Failure> {
