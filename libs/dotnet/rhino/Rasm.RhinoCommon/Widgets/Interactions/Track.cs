@@ -180,13 +180,11 @@ public sealed record Track {
 
     private Fin<Seq<double>> Parameters(ScalarScope scope, Curve curve, Seq<double> values) {
         bool closed = curve.IsClosed;
-        return values.TraverseM(value => Share(scope, value).Map(share => Bounded(share, closed))).As()
+        return values.TraverseM(value => Share(scope, value).Map(share => closed ? share - double.Floor(share) : double.Clamp(share, 0d, 1d))).As()
             .Bind(shares => ByLength
                 ? CurveMeasure.NormalizedLength.Parameters(curve, shares).MapFail(error => Fault.Contextualize(error, RhinoReason.Declined, shares))
                 : shares.Map(curve.Domain.ParameterAt).Strict());
     }
-
-    private static double Bounded(double share, bool closed) => closed ? share - double.Floor(share) : double.Clamp(share, 0d, 1d);
 
     private static Fin<Plane> Frame(Curve curve, double parameter) {
         Vector3d tangent = curve.TangentAt(parameter);

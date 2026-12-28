@@ -312,7 +312,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
         double Along(Curve curve, Primitive primitive) {
             using NurbsCurve? copy = model.IsIdentity && curve is NurbsCurve ? null : curve.ToNurbsCurve();
-            return (copy ?? curve) is NurbsCurve outline && (model.IsIdentity || (copy is not null && copy.Transform(model)))
+            return (copy ?? curve) is NurbsCurve outline && (model.IsIdentity || copy?.Transform(model) is true)
                 && pick.PickFrustumTest(outline, out double parameter, out _, out _)
                 ? double.Max(0d, Distance(outline.PointAt(parameter), primitive) - strokeWidth / 2d) : double.PositiveInfinity;
         }

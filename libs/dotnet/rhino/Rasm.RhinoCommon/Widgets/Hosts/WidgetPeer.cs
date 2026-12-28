@@ -112,6 +112,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     private readonly WidgetFocus _focus = new(source.Focus);
     private readonly WidgetFocus _field = new(source.Field);
     private DisplayList? _spare;
+    private readonly Lock _editGate = new();
     private EditSamples? _edits;
     private object _requested = new();
     private ulong _nativeDefinition;
@@ -124,6 +125,13 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private rhino_handle LiveHandle() => Volatile.Read(ref _closing) ? default : _mount.Value.Handle;
 
+    private EditSamples Edits {
+        get {
+            lock (_editGate)
+                return _edits ??= new EditSamples(source.Together, Sampled);
+        }
+    }
+
     internal ShownWidget Widget
         => ShownWidget.Of(_documentSerial, LiveHandle) with {
             IsAdopting = () => _mount.Value is ( { IsSome: true } shown, var pending, _, _)
@@ -132,7 +140,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             Presentation = IO.lift(() => Presentation(_requested)),
             Refreshed = IO.lift(static () => new object()).Bind(request => serialize(RefreshWith(() => request)).Map(_ => Presentation(request))),
             Defined = Current.Map(static held => held.Authored),
-            Edits = LazyInitializer.EnsureInitialized(ref _edits, () => new EditSamples(source.Together, Sampled)),
+            Edits = Edits,
             Pressed = (doc, _, _) => Native.Call<Unit>(typeof(TState), (session, _) => NativeMethods.rhino_display_list_drag(session, _mount.Value.Handle, doc.RuntimeSerialNumber))
                 | @catch(static error => error.Only(RhinoReason.Declined), static _ => unitIO),
         };
