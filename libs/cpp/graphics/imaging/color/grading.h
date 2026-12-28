@@ -495,7 +495,7 @@ inline auto dyed(const float3 rgb, const float density) -> float3 {
 }
 
 [[gnu::always_inline]] inline auto selective_graded(const float4 color, const Imaging_selective_grade grade, const float share) -> float4 {
-    const float3 weights(grade.light.rgb);
+    const float3 weights = grade.light.shares();
     const auto recolored = [&]() __attribute__((always_inline)) -> float3 {
         switch (grade.space) {
         case imaging_hue_space_hexagonal: {

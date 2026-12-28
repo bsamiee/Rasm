@@ -13,6 +13,8 @@ typedef struct Light_weights {
     packed_float3 rgb MEANING("Shares of red, green and blue in light, which follow the primaries the picture is stored in");
 
 #ifdef __METAL_VERSION__
+    auto shares() const -> float3 { return float3(rgb); }
+
     auto operator()(const float3 color) const -> float { return metal::dot(color, float3(rgb)); }
 
     auto operator()(const float4 color) const -> float { return (*this)(unpremultiply(color).rgb); }
