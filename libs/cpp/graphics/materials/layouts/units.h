@@ -152,7 +152,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     auto named(const uint object, const uint instance) const -> uint { return (object | instance) != 0U ? metal::max(hashed(int4(int(object), int(instance), 0, 0), seed).x, 1U) : 0U; }
 
-    [[gnu::always_inline]] auto drawn(const struct Unit_place unit, const material_unit_choice_rows choices, const uint object) const -> struct Unit_draw;
+    [[gnu::always_inline]] auto drawn(const struct Unit_place unit, const material_unit_choice_rows choices, const uint object, const uint instance) const -> struct Unit_draw;
 
     auto pitch() const -> float2;
 
@@ -463,7 +463,8 @@ struct Unit_layout {
     float margin;
     Distort distorted;
     Dual_vector<2, 2> variation;
-    uint object;
+    uint object MEANING("Number its draws take in, of the object and the instance");
+    uint instance;
     float2 start;
 
     // --- [ADDRESSES]
@@ -714,7 +715,7 @@ struct Unit_layout {
 
         const bool turned = units.angle != 0.0F && metal::any(grid.tile.period > 0.0F);
         const Unit_place home = turned ? wall.at(float3(grid.tile.homed(middle), 0.0F)) : unit;
-        const Unit_draw drawn = units.drawn(home, wall.choices, object);
+        const Unit_draw drawn = units.drawn(home, wall.choices, object, instance);
         const uint place = metal::max(hashed(int4(int3(home.address), 0), units.seed).x, 1U);
         const Unit_identity own{drawn.element, place, kind.name, drawn.lot, drawn.standing};
 
@@ -1396,13 +1397,13 @@ inline auto material_units::batch(const material_lot_rows from, const uint eleme
     return {element, found < from.count ? from.first[found].name : 0U, packed(0U, gathering.likeness)};
 }
 
-[[gnu::always_inline]] inline auto material_units::drawn(const Unit_place unit, const material_unit_choice_rows choices, const uint object) const -> Unit_draw {
+[[gnu::always_inline]] inline auto material_units::drawn(const Unit_place unit, const material_unit_choice_rows choices, const uint object, const uint instance) const -> Unit_draw {
     const auto stated = [](const device int32_t* const place) { return int3(place[0], place[1], place[2]); };
     const auto other = [&](const uint index) { return metal::any(stated(choices.first[index].address) != int3(unit.address)); };
     const uint row = fold(Steps<field_rows_limit>(choices.count), 0U, [](const uint, const uint held) { return held + 1U; }, other);
     const material_unit_choice choice = row < choices.count ? choices.first[row] : material_unit_choice{};
     const int3 place = row < choices.count ? int3(choice.drawn[0], choice.drawn[1], choice.drawn[2]) : int3(unit.address);
-    const uint drawer = row < choices.count ? named(choice.object, 0U) : object;
+    const uint drawer = row < choices.count ? named(choice.object, instance) : object;
     const material_lot_rows own = row_at(bond.kinds, unit.kind).lots;
     const Unit_draw found = batch(own.count > 0U ? own : lots, metal::max(hashed(int4(place, as_type<int>(drawer)), seed).x, 1U), drawer, float2(place.xy));
     return choice.lot != 0U ? with<&Unit_draw::lot>(found, choice.lot) : found;
@@ -1462,7 +1463,7 @@ template <typename Distort>
         const float margin = widest + metal::max(grid.spare.x, grid.spare.y) + farthest_deviation * (metal::length(tolerance.shift) + metal::length(tolerance.size) + tolerance.wander)
                              + metal::min(metal::max(at.span().x, at.span().y), bonded() ? metal::min(grid.pitch.x, grid.pitch.y) : metal::max(grid.pitch.x, grid.pitch.y));
         const uint object = named(held.object.object, held.object.instance);
-        const Unit_layout<Distort> layout{*this, grid, at, margin, distorted, outline_variation(tolerance, grid.tile.period, wall, branch(seed, 3U)), object, first};
+        const Unit_layout<Distort> layout{*this, grid, at, margin, distorted, outline_variation(tolerance, grid.tile.period, wall, branch(seed, 3U)), object, held.object.instance, first};
 
         const bool arched = arch.span > 0.0F && arch.rise > 0.0F;
         const auto cut_through = [&] {

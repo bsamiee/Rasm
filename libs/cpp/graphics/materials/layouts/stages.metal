@@ -107,7 +107,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
             const uint inward = 3U - search.across - search.up;
             const float2 face = whole.zw - whole.xy;
             const bool level = face.x >= face.y;
-            const Unit_draw drawn = laid.drawn(unit, set.choices, object);
+            const Unit_draw drawn = laid.drawn(unit, set.choices, object, 0U);
             rows.write(search,
                 laid.sides(unit.size),
                 {0.5F * (whole.xy + whole.zw),
@@ -146,7 +146,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
     const Unit_module grid = laid.module(period);
     const float2 middle = grid.tile.stated * (frame.low + (float2(frame.square) + 0.5F) * frame.cell - start);
     const float margin = 0.5F * metal::max(frame.cell.x, frame.cell.y) * metal::max(metal::length(grid.tile.stated[0]), metal::length(grid.tile.stated[1]));
-    const Unit_layout<Unit_distortion> layout{laid, grid, {float3(middle, 0.0F), float3(0.0F), float3(0.0F)}, margin, {}, {}, object, start};
+    const Unit_layout<Unit_distortion> layout{laid, grid, {float3(middle, 0.0F), float3(0.0F), float3(0.0F)}, margin, {}, {}, object, 0U, start};
     const float2 scale(metal::length(grid.tile.laid[0]), metal::length(grid.tile.laid[1]));
     const auto set = [&](const float2 place) { return start + grid.tile.laid * place; };
 

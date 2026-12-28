@@ -40,7 +40,7 @@ ROWS(material_set_unit);
 typedef struct material_unit_choice {
     int32_t address MEANING("Place the unit lies in: along its course, course, and leaf into the wall")[3];
     int32_t drawn MEANING("Place whose draw it takes, its own where the unit is kept and another where two change places")[3];
-    uint32_t object MEANING("Object that draw was made for");
+    uint32_t object MEANING("Object that draw was made for, by the instance the wall is. The object of the wall itself leaves a unit in its place its own draw");
     uint32_t lot WORD("Name of the lot it takes, 0 where the draw decides");
 } material_unit_choice;
 
