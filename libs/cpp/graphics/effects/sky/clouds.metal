@@ -23,25 +23,26 @@
 [[kernel]] void effect_cloud_placing(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> world [[texture(1)]],
     const device uchar* const chain [[buffer(0)]],
-    const device Cloud_row& row [[buffer(1)]]) {
+    const device Cloud_row& row [[buffer(1)]],
+    constant uint& geographic [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const float cells = float(output.get_height());
     const Cloud_grid grid = Cloud_grid::of(row);
     const float2 beside = grid.place(graphics::shading::sample_position(pixel) / cells);
     const float2 pitch = metal::max(grid.pitch(beside, cells), 0.5F * row.spacing);
     const float2 point = beside + float2(row.placed);
+    const float2 uv = row.radius > 0.0F ? cloud_map(row, point) : float2(0.0F);
     const auto globe = [&] {
-        const float2 uv = cloud_map(row, point);
         const auto step = [&](const float2 along) {
             const float2 moved = cloud_map(row, point + along) - uv;
             return float3(moved.x - metal::round(moved.x), moved.y, 0.0F);
         };
         return Surface_location{float3(uv, 0.0F), step(float2(pitch.x, 0.0F)), step(float2(0.0F, pitch.y))};
     };
-    const Field_site at(row.radius > 0.0F ? globe() : Surface_location{float3(point, 0.0F), float3(pitch.x, 0.0F, 0.0F), float3(0.0F, pitch.y, 0.0F)}, row.time, 0.0F);
-    const float2 extent = row.radius > 0.0F ? float2(1.0F) : 2.0F * grid.place(float2(1.0F));
+    const Field_site at(geographic != 0U ? globe() : Surface_location{float3(point, 0.0F), float3(pitch.x, 0.0F, 0.0F), float3(0.0F, pitch.y, 0.0F)}, row.time, 0.0F);
+    const float2 extent = geographic != 0U ? float2(1.0F) : 2.0F * grid.place(float2(1.0F));
     constexpr metal::sampler wrap(metal::filter::linear, metal::s_address::repeat, metal::t_address::clamp_to_edge);
-    const float share = metal::is_null_texture(world) ? 1.0F : world.sample(wrap, at.point.xy, metal::level(0.0F)).r;
+    const float share = metal::is_null_texture(world) ? 1.0F : world.sample(wrap, uv, metal::level(0.0F)).r;
     const effect_cloud_deck stated = row.deck;
     const effect_cloud_deck found = fields_followed(chain, shared_fields(), at, Field_textures::behind(chain, extent), stated);
     output.write(float4(metal::saturate(found.coverage * share), metal::max(found.base_height, 0.0F), metal::max(found.depth, 1.0F), metal::max(found.matter.water, 0.0F)), pixel);

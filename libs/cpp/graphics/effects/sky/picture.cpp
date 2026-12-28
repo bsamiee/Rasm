@@ -717,7 +717,7 @@ auto places_of(Plan& plan, const Seen_sky& sky, std::size_t index, Cloud_row row
             return made.run({.function = "effect_cloud_placing", .grid = {held.cells, held.cells, 1U}, .cut = scheduling_axis_flags_all},
                 as_role(role, ground),
                 {.resources = {textured(made, row.deck.world)},
-                    .records = {Record{chain.bytes}, listed_rows({row})},
+                    .records = {Record{chain.bytes}, listed_rows({row}), Record{held.geographic}},
                     .handles = chain.handles(made, effect_sky_role_cloud_textures + std::max(held.pictures, 1U) - 1U, 0U)});
         });
     };
@@ -1065,26 +1065,24 @@ auto daylight(double elevation) -> double {
 }
 
 auto haze_of(const effect_sky_place& place, const effect_sky_matter& haze) -> float {
-    const std::array sites{shading_haze_london, shading_haze_rome, shading_haze_hamburg, shading_haze_tehran};
-    const auto distance = [](const auto& first, const auto& second) static {
+    const auto near = [&](const shading_haze& site) {
         const auto squared = [](float angle) static {
             const auto half = std::sin(0.5F * angle);
             return half * half;
         };
-        return squared(first.latitude - second.latitude) + std::cos(first.latitude) * std::cos(second.latitude) * squared(first.longitude - second.longitude);
+        return std::pair{squared(place.latitude - site.latitude) + std::cos(place.latitude) * std::cos(site.latitude) * squared(place.longitude - site.longitude), &site};
     };
-    const auto& nearest = *std::ranges::min_element(sites, {}, [&](const shading_haze& site) { return distance(place, site); });
-    auto others = sites | std::views::filter([&](const shading_haze& site) { return &site != &nearest; });
-    const auto away = std::ranges::min(others | std::views::transform([&](const shading_haze& site) { return distance(place, site); }));
-    const auto share = 1.0F - distance(place, nearest) / away;
-    const auto date = std::chrono::floor<std::chrono::days>(std::chrono::sys_time<std::chrono::duration<double>>{std::chrono::duration<double>{place.time}});
-    const std::chrono::year_month_day today{date};
+    std::array sites{near(shading_haze_london), near(shading_haze_rome), near(shading_haze_hamburg), near(shading_haze_tehran)};
+    std::ranges::sort(sites, {}, &decltype(sites)::value_type::first);
+    const auto share = 1.0F - sites[0].first / sites[1].first;
+    const std::chrono::sys_time<std::chrono::duration<double>> instant{std::chrono::duration<double>{place.time}};
+    const std::chrono::year_month_day today{std::chrono::floor<std::chrono::days>(instant)};
     const auto month = today.year() / today.month();
     const auto start = std::chrono::sys_days{month / 1};
     const auto end = std::chrono::sys_days{(month + std::chrono::months{1}) / 1};
-    const auto fraction = static_cast<float>((date - start).count()) / static_cast<float>((end - start).count()) - 0.5F;
+    const auto fraction = static_cast<float>((instant - start) / (end - start)) - 0.5F;
     const auto index = static_cast<unsigned>(today.month()) - 1U;
-    const auto depths = std::span{nearest.depth};
+    const auto depths = std::span{sites.front().second->depth};
     const auto adjacent = (index + (fraction < 0.0F ? depths.size() - 1UZ : 1UZ)) % depths.size();
     const auto daily = std::lerp(depths[index], depths[adjacent], std::abs(fraction));
     return std::lerp(haze.extinction, effect_sky_haze_extinction(haze, daily), share * share);
