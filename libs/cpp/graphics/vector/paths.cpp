@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
@@ -90,7 +91,7 @@ struct Passage {
     auto crossings(std::vector<float>& places) const -> void {
         const auto knots = borrowed(control.response.knots.first, control.response.knots.count);
         std::ranges::for_each(knots, [&](const field_knot& knot) {
-            const float part = to != from ? (knot.at - from) / (to - from) : 0.0F;
+            const float part = std::is_neq(to <=> from) ? (knot.at - from) / (to - from) : 0.0F;
             const bool step = control.response.blend == field_blend_step;
             const std::array near{std::nextafter(part, 0.0F), part, std::nextafter(part, 1.0F)};
             const auto held = std::span{near}.subspan(step ? 0UZ : 1UZ, step ? 3UZ : 1UZ);
