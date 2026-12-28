@@ -1,6 +1,5 @@
 #pragma once
 
-#include "alloys.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/primitives.h"
@@ -40,12 +39,6 @@ typedef struct ROLE(finish, 0.08F) material_pattern_weld {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the acid leaves") USUAL(0.25F, 0.6F);
     STAGE
 } material_pattern_weld;
-
-typedef struct ROLE(substance, 0.08F) material_pattern_welded_steel {
-    material_metal steel MEANING("Steel the acid leaves bright, ground and polished");
-    material_pattern_weld pattern;
-    STAGE
-} material_pattern_welded_steel;
 
 #ifdef __METAL_VERSION__
 
@@ -178,7 +171,5 @@ inline auto material_pattern_weld::operator()(const Surface_state held) const ->
     const Band_spectrum kept = mix(Band_spectrum(1.0F), Band_spectrum::reflecting(darkened), seen.share.value);
     return held.replaced(dark, seen.share, held.constituent + 1U).raised(seen.share * -etch).with<&Surface_state::conductor, &Surface_state::element>(held.conductor * kept, seen.key);
 }
-
-inline auto material_pattern_welded_steel::operator()(const Surface_state held) const -> Surface_state { return held >> steel >> pattern; }
 
 #endif
