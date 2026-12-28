@@ -38,7 +38,8 @@ public static class Soundings {
             shading_weather_level[] rows = [.. levels.Map(static level => new shading_weather_level {
                 height = (float)level.Height.Meters, temperature = (float)level.Temperature.Kelvins, dew_point = (float)level.DewPoint.Kelvins, wind = Atmospheres.Upright(level.Wind),
             })];
-            effect_cloud_deck formed = NativeMethods.effect_cloud_formed(&stated, pins.Of<shading_weather_level>(rows), (nuint)rows.Length, (effect_cloud_derived_flags)derived);
+            effect_cloud_deck formed = ((delegate* unmanaged<effect_cloud_deck*, shading_weather_level*, nuint, effect_cloud_derived_flags, effect_cloud_deck>)
+                BundledNativeLibrary.Export(nameof(InternalMetalTypes.effect_cloud_formed)))(&stated, pins.Of<shading_weather_level>(rows), (nuint)rows.Length, (effect_cloud_derived_flags)derived);
             Vector2 bend = formed.streaks.bend;
             return deck with {
                 BaseHeight = UnitsNet.Length.FromMeters(formed.base_height),
