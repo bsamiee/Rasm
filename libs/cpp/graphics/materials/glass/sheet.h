@@ -183,9 +183,6 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_temper {
     auto spacings() const -> metal::array<Pattern_steps, 2> {
         return {{{float2(wave > 0.0F ? wavelength : 0.0F, 0.0F), float2(0.0F), travel}, grid_steps(retardation > 0.0F ? float2(jets) : float2(0.0F), travel + M_PI_2_F)}};
     }
-
-    auto rolled(const Surface_location at, const Pattern_period period) const -> Dual<2>;
-    auto tint(const Surface_location at, const Pattern_period period) const -> float3;
 #endif
 } material_temper;
 
@@ -448,38 +445,30 @@ inline auto material_glass::stacked(const material_constituent near, const float
     return absorption * yield > 0.0F ? held.with<&Surface_state::surface>(glowing()) : held;
 }
 
-inline auto material_temper::rolled(const Surface_location at, const Pattern_period period) const -> Dual<2> {
-    const auto waved = [&] {
-        const Dual<2> phase = plane_axis(at, metal::transpose(repeating(spacings()[0], period).stated)[0]) * (math_tau / wavelength);
-        const float cosine = metal::cos(phase.value);
-        return phase.mapped(cosine, -metal::sin(phase.value), -cosine) * (0.5F * wave * frequency_clamp(at.footprint() / wavelength));
-    };
-    return wave * wavelength > 0.0F ? waved() : Dual<2>();
-}
-
-inline auto material_temper::tint(const Surface_location at, const Pattern_period period) const -> float3 {
-    constexpr float grouped = 4.0F;
-    const float2 place = repeating(spacings()[1], period).stated * at.point.xy;
-    const float pixel = at.footprint();
-    const auto between = [&](const float way, const float pitch) {
-        const float sine = metal::sinpi(way / pitch);
-        return pitch > 0.0F ? metal::mix(0.5F, sine * sine, frequency_clamp(pixel / pitch)) : 0.0F;
-    };
-    const float cooled = (1.0F - between(place.x, jets.x)) * (1.0F - between(place.y, jets.y));
-    const float delay = retardation * (1.0F - cooled) * uneven(at.point, grouped * metal::max(jets.x, jets.y), brownian, drift, pixel, seed);
-    const float3 crossed = metal::sinpi(delay / rgb_wavelengths);
-    return 1.0F - polarized * crossed * crossed;
-}
-
 [[gnu::always_inline]] inline auto material_temper::operator()(const Surface_state held) const -> Surface_state {
+    const Surface_location at = held.stock;
+    const float pixel = at.footprint();
+    const auto rolled = [&] {
+        const Dual<2> phase = plane_axis(at, metal::transpose(repeating(spacings()[0], held.period).stated)[0]) * (math_tau / wavelength);
+        const float cosine = metal::cos(phase.value);
+        return phase.mapped(cosine, -metal::sin(phase.value), -cosine) * (0.5F * wave * frequency_clamp(pixel / wavelength));
+    };
     const auto strained = [&] {
+        constexpr float grouped = 4.0F;
         const auto& surface = held.surface;
-        const float3 seen = tint(held.stock, held.period);
+        const float2 place = repeating(spacings()[1], held.period).stated * at.point.xy;
+        const auto between = [&](const float way, const float pitch) {
+            const float sine = metal::sinpi(way / pitch);
+            return pitch > 0.0F ? metal::mix(0.5F, sine * sine, frequency_clamp(pixel / pitch)) : 0.0F;
+        };
+        const float cooled = (1.0F - between(place.x, jets.x)) * (1.0F - between(place.y, jets.y));
+        const float3 crossed = metal::sinpi(retardation * (1.0F - cooled) * uneven(at.point, grouped * metal::max(jets.x, jets.y), brownian, drift, pixel, seed) / rgb_wavelengths);
+        const float3 seen = 1.0F - polarized * crossed * crossed;
         const float3 cleared = surface.transmission.rgb * metal::powr(seen, float3(safe_div(surface.transmission_depth, surface.thickness)));
         return with<&metal_surface_properties::transmission, &metal_surface_properties::specular>(
             surface, float4(cleared, surface.transmission.a), float4(surface.specular.rgb * seen, surface.specular.a));
     };
-    const Surface_state waved = held.raised(rolled(held.stock, held.period));
+    const Surface_state waved = wave * wavelength > 0.0F ? held.raised(rolled()) : held;
     return retardation * polarized > 0.0F ? waved.with<&Surface_state::surface>(strained()) : waved;
 }
 

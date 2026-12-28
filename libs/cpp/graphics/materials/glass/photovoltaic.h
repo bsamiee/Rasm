@@ -26,7 +26,6 @@ typedef struct material_electrode {
     float overhang PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Length a line runs on past the edge of the cell, below 0 where it stops short") USUAL(-0.002F, 0.02F);
 #ifdef __METAL_VERSION__
     auto line(const Dual<2> across, const Dual<2> along, const float2 extent) const -> Dual<2>;
-    auto surface(const float3 stained = float3(1.0F)) const -> metal_surface_properties;
 #endif
 } material_electrode;
 
@@ -107,8 +106,6 @@ inline auto material_electrode::line(const Dual<2> across, const Dual<2> along, 
     const Dual<2> lines = width < gap ? drawn_in() : Dual<2>(1.0F);
     return gap > 0.0F && width > 0.0F ? lines * shape_coverage(abs(across) - 0.5F * extent.x) * shape_coverage(abs(along) - (0.5F * extent.y + overhang)) : Dual<2>();
 }
-
-inline auto material_electrode::surface(const float3 stained) const -> metal_surface_properties { return metallic_beneath(dielectric_surface(), float3(color) * stained, roughness, 0.0F); }
 
 // --- [CRYSTAL_AND_FILM]
 
@@ -191,7 +188,8 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     const float aged = present ? wear.browning * smootherstep(0.0F, wear.bleached, sheltered) : 0.0F;
     const float3 passed = metal::mix(float3(1.0F), float3(wear.browned) * float3(wear.browned), aged);
     const auto strung = [&](const Surface_state before, const material_electrode ribbon, const Dual<2> cover, const float3 stained) {
-        return before.replaced(ribbon.surface(passed * stained), cover, material_photovoltaic_constituent_metal).raised(cover * ribbon.rise);
+        const auto conductor = metallic_beneath(dielectric_surface(), float3(ribbon.color) * passed * stained, ribbon.roughness, 0.0F);
+        return before.replaced(conductor, cover, material_photovoltaic_constituent_metal).raised(cover * ribbon.rise);
     };
     const auto celled = [&] {
         const float side = metal::max(extent.x, extent.y);
