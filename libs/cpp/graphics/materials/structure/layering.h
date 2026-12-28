@@ -51,7 +51,7 @@ typedef struct SUBJECT(relief) material_fold {
     float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the waves that keep an even beat, as curl in wood does, 0 where their distances vary as freely as those of any noise");
     uint32_t octaves PARAMETER(parameter_unit_one, 0, material_fold_octaves, "Halvings of the wavelength, none leaving the layers flat");
 #ifdef __METAL_VERSION__
-    auto restored(const struct Strata_point held, const uint field) const -> struct Strata_point;
+    auto restored(const struct Strata_point held, const uint field, const float bed = 0.0F, const float contrast = 0.0F) const -> struct Strata_point;
 #endif
 } material_fold;
 
@@ -465,7 +465,7 @@ inline auto material_attitude::operator()() const -> metal::float3x3 {
 
 // --- [DEFORMATION]
 
-[[gnu::always_inline]] inline auto material_fold::restored(const Strata_point held, const uint field) const -> Strata_point {
+[[gnu::always_inline]] inline auto material_fold::restored(const Strata_point held, const uint field, const float bed, const float contrast) const -> Strata_point {
     return by_reference([&]() __attribute__((always_inline)) -> Strata_point {
         constexpr float lacunarity = 2.0F;
         const Steps<material_fold_octaves> steps(octaves);
@@ -492,7 +492,17 @@ inline auto material_attitude::operator()() const -> metal::float3x3 {
                 const float still = normal_quantile(calm);
                 return swell * gradient_noise(field).scaled(1.0F / lacunarity).shaped(smooth_step(still, still + 1.0F))(place);
             };
-            const Dual<3> rise = calm > 0.0F ? zoned() : swell;
+            const Dual<3> common = calm > 0.0F ? zoned() : swell;
+            const auto buckled = [&] {
+                const Dual<3> level = (flat.depth + flat.origin.y) / bed;
+                const float first = metal::floor(level.value);
+                const auto strength = [&](const float index) { return unit_draws(int2(int(index), 1), field).x - 0.5F; };
+                const Dual<3> phase = level - first;
+                const Dual<3> strength_here = strength(first) + (strength(first + 1.0F) - strength(first)) * squared(phase) * (3.0F - 2.0F * phase);
+                const float extent = metal::min(amplitude, 0.5F * bed) * contrast / (1.0F + contrast);
+                return common + strength_here * (extent / amplitude) * min(max(common, -amplitude), amplitude) * frequency_clamp(flat.blur(flat.depth) / bed);
+            };
+            const Dual<3> rise = bed * contrast > 0.0F ? buckled() : common;
             const Dual<3> slip = rise * vergence;
             return with<&Strata_point::along, &Strata_point::depth, &Strata_point::strike>(flat, flat.along + slip * heading.x, flat.depth + rise, flat.strike + slip * heading.y);
         };
@@ -500,10 +510,10 @@ inline auto material_attitude::operator()() const -> metal::float3x3 {
     });
 }
 
-[[gnu::always_inline]] static inline auto unfolded(const material_fold_rows folds, const Strata_point block, const uint seed) -> Strata_point {
+[[gnu::always_inline]] static inline auto unfolded(const material_fold_rows folds, const Strata_point block, const uint seed, const float bed = 0.0F, const float contrast = 0.0F) -> Strata_point {
     return fold(Steps<field_rows_limit>(folds.count), block, [&](const uint generation, const Strata_point& held) __attribute__((always_inline)) {
         const material_fold wave = folds.first[generation];
-        return wave.restored(held, branch(seed, generation));
+        return wave.restored(held, branch(seed, generation), bed, contrast);
     });
 }
 
@@ -535,7 +545,7 @@ inline auto material_shear::travel(const Dual<3>& depth, const uint field) const
 
 [[gnu::always_inline]] inline auto material_layering::restored(const Strata_point block) const -> Strata_point {
     return by_reference([&]() __attribute__((always_inline)) -> Strata_point {
-        const Strata_point flat = unfolded(folds, block, seed);
+        const Strata_point flat = unfolded(folds, block, seed, beds.thickness, beds.pinching);
         const auto ringed = [&]() __attribute__((always_inline)) {
             const Dual<3> along = flat.along + flat.origin.x;
             const Dual<3> height = flat.depth + flat.origin.y;

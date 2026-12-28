@@ -795,7 +795,10 @@
             "source": "Fine-grained dolomite marble of Crevoladossola, whitish without mica or yellowish with clear layers of it, Cavallo et al., The Verbano Cusio Ossola province. About 80 % dolomite and 12 % phlogopite, rossittis.de. Crystals of 0.5 mm as in the dolomite beds of Delos, studies/evidence/masonry/stone.md. Colors from measured mineral spectra, USGS splib06a. Folds by the law of Biot 1961 for a layer 50 times as stiff as its host, the fault stepping 1 % of its length. Beds, lenses, knots and directions are designed",
             "veins": [{ "name": "fault", "base": "hairlines", "length": 1.5, "spacing": 2.5, "width": 0.0004, "fractures": { "network": { "attitude": { "strike": 1.2 }, "sheets": 1, "seed": 97 }, "motion": { "offset": 0.015 }, "filling": { "opacity": 0.7 } } }],
             "layering": {
-                "folds": [{ "name": "major", "amplitude": 0.0458, "wavelength": 0.382, "hinge": 1.15, "persistence": 0.382, "roughness": 0.35, "octaves": 2 }],
+                "folds": [
+                    { "name": "buckle", "amplitude": 0.062, "wavelength": 1.53, "hinge": 2.29, "persistence": 0.76, "roughness": 0.23, "bearing": 0.21, "octaves": 2 },
+                    { "name": "major", "amplitude": 0.0458, "wavelength": 0.382, "hinge": 1.15, "persistence": 0.127, "calm": 0.58, "vergence": 0.61, "roughness": 0.35, "octaves": 2 }
+                ],
                 "beds": { "thickness": 0.03, "variation": 0.8, "correlation": 0.3, "extent": 40.0, "pinching": 0.6, "doublings": 4, "seed": 3 },
                 "laminae": { "thickness": 0.003, "variation": 0.8, "correlation": 0.3, "extent": 60.0, "pinching": 0.6, "gradation": 0.3, "doublings": 4, "seed": 5 },
                 "attitude": { "strike": 0.15, "lean": 0.2 },
@@ -1168,7 +1171,10 @@
         "onyx": {
             "source": "Bands of a few millimeters to centimeters with domed fronts, as the banded travertine of the Lycus valley, Turkish Journal of Earth Sciences 34, 143, and columns of calcite over 1 cm long, as in eastern Anatolia, both read in search excerpts. Milky bands have the color of calcite, clear and gray ones that of calcite with 1 and 5 % of pyrite, USGS splib06a. No color of a cut onyx was found measured, so the blue of others and all shares are designed. No free path was found measured for onyx, so its paths are designed to let 8 mm glow and 20 mm dim",
             "layering": {
-                "folds": [{ "name": "swell", "amplitude": 0.02, "wavelength": 0.92, "hinge": 1.38, "persistence": 0.69, "roughness": 0.4, "octaves": 3 }],
+                "folds": [
+                    { "name": "swell", "amplitude": 0.02, "wavelength": 0.92, "hinge": 1.38, "persistence": 0.69, "roughness": 0.4, "octaves": 3 },
+                    { "name": "dome", "amplitude": 0.013, "wavelength": 0.16, "hinge": 0.23, "persistence": 0.097, "cuspation": 0.62, "calm": 0.37, "roughness": 0.35, "octaves": 2 }
+                ],
                 "beds": { "thickness": 0.012, "variation": 1.0, "correlation": 0.3, "extent": 12.0, "pinching": 1.4, "gradation": 0.4, "fading": 0.7, "doublings": 5, "seed": 6 },
                 "laminae": { "thickness": 0.001, "variation": 1.0, "correlation": 0.4, "extent": 24.0, "pinching": 1.2, "gradation": 0.8, "fading": 0.7, "doublings": 4, "seed": 3 },
                 "attitude": { "strike": -0.4708, "lean": 0.1208 },
