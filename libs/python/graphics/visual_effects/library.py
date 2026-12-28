@@ -152,6 +152,7 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
                 if not pictures:
                     return Ok(plan)
                 first = self.catalog.roles(operation.name)["followed"]
+                kept = {role: value for role, value in plan.inputs.items() if role < first}
                 supplied = {role - first + 1: value for role, value in plan.inputs.items() if role >= first}
                 sources = ((role, present(operation.name, f"followed picture {slot.texture}", supplied.get(slot.texture))) for role, slot in enumerate(pictures, first))
                 return keyed(sources).map(lambda inputs: msgspec.structs.replace(plan, inputs=kept | inputs))
