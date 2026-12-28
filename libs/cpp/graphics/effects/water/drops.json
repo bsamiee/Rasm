@@ -1,4 +1,5 @@
 {
+    "effect_drops_stroke": {},
     "effect_drops": {
         "rain": { "facing": [0.0, 0.0, -1.0], "size": [0.6, 0.3375], "contact": [0.5, 1.15], "retention": 1.0, "tension": 0.073, "viscosity": 0.001, "width": 1.0, "start": 0.22, "condensing": 0.0, "angle": 0.8, "capacity": 6144, "seed": 1 },
         "downpour": { "base": "rain", "start": 0.35 },

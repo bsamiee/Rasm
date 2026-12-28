@@ -1,4 +1,5 @@
 {
+    "shading_weather_level": {},
     "shading_weather_wind": {
         "breeze": { "velocity": [3.0, 0.0, 1.0], "roughness": 0.03, "gustiness": 0.15, "gust_length": 25.0, "gust_life": 12.0, "seed": 1 },
         "calm": { "base": "breeze", "velocity": [0.8, 0.0, 0.2], "gustiness": 0.25, "gust_length": 6.0, "gust_life": 6.0 },
@@ -19,11 +20,11 @@
         "thaw": { "base": "clearing", "wind": "calm", "seconds": 28800.0, "air": 278.0, "sunshine": 700.0 }
     },
     "shading_weather_storm": {
-        "first_drops": { "spells": ["first_drops"], "count": 1 },
-        "shower": { "spells": ["shower", "clearing"], "count": 2 },
-        "downpour": { "spells": ["first_drops", "downpour", "clearing"], "count": 3 },
-        "snowfall": { "spells": ["snowfall"], "count": 1 },
-        "blizzard": { "spells": ["snowfall", "blizzard"], "count": 2 },
-        "winter_night": { "spells": ["first_drops", "shower", "downpour", "sleet", "snowfall", "thaw"], "count": 6 }
+        "first_drops": { "spells": ["first_drops"] },
+        "shower": { "spells": ["shower", "clearing"] },
+        "downpour": { "spells": ["first_drops", "downpour", "clearing"] },
+        "snowfall": { "spells": ["snowfall"] },
+        "blizzard": { "spells": ["snowfall", "blizzard"] },
+        "winter_night": { "spells": ["first_drops", "shower", "downpour", "sleet", "snowfall", "thaw"] }
     }
 }

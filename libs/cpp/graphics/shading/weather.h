@@ -64,7 +64,7 @@ typedef struct SUBJECT(motion) shading_weather_spell {
 
 typedef struct SUBJECT(motion) shading_weather_storm {
     shading_weather_spell spells MEANING("Spells of weather one after another, as drizzle, a downpour, a night of snow and a thaw. The last goes on for good")[shading_weather_most_spells];
-    uint32_t count PARAMETER(parameter_unit_one, 1, shading_weather_most_spells, "Spells in the storm");
+    uint32_t count COUNTS("spells");
 } shading_weather_storm;
 
 // --- [DROPS]

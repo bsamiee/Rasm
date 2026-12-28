@@ -95,7 +95,7 @@ typedef struct SUBJECT(form) effect_ground_cover_scene {
     shading_weather_storm storm;
     effect_ground_cover cover;
     effect_ground_snow snow MEANING("Snow that lies on the plants as on the ground beneath them");
-    uint32_t plant_count;
+    uint32_t plant_count COUNTS("plants");
     metal_packed_float4x4 clip MEANING("World to the clip space of the picture and its depth");
     packed_float3 eye MEANING("Place of the eye in the world, in meters");
     effect_ground_light light;

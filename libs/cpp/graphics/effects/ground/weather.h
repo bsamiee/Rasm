@@ -71,7 +71,7 @@ typedef struct SUBJECT(form) effect_ground {
 } effect_ground;
 
 typedef struct SUBJECT(form) effect_ground_light {
-    packed_float3 direction MEANING("Unit direction toward the sun, y up");
+    packed_float3 direction PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction toward the sun, y up");
     packed_float3 sun PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Value of the picture that a white matte face turned to the sun takes from it alone");
     packed_float3 sky PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Value that face takes from the whole sky alone");
 } effect_ground_light;

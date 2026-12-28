@@ -157,7 +157,7 @@ typedef struct SUBJECT(form) effect_precipitation_scene {
     shading_camera_view view MEANING("Camera of the picture drawn, with y up, in meters");
     shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, so drops fall alike on both sides of a border. A lens without pixels for a picture by itself");
     shading_camera_view shelter MEANING("Camera that looks along the fall, its lens sized to the picture of its depth");
-    uint32_t lamp_count;
+    uint32_t lamp_count COUNTS("lamps");
     shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_precipitation_scene;
 

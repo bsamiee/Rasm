@@ -108,7 +108,7 @@ typedef struct SUBJECT(form) effect_drops_scene {
     shading_weather_storm storm MEANING("Weather that strikes the pane. The inner side of a window, drawn over the outer, takes a spell without rain or wind");
     effect_drops drops;
     packed_float4 part PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Upper left corner and sides of what the picture shows of the pane, all 0 for the whole");
-    uint32_t stroke_count;
+    uint32_t stroke_count COUNTS("strokes");
     float elapsed PARAMETER(parameter_unit_second, 0.0F, 0.1F, "Time since the step before. 0 draws the pane as it stands, as every tile of one picture does") USUAL(0.008F, 0.05F);
     shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_drops_scene;
