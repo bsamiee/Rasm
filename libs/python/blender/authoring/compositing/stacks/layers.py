@@ -78,7 +78,7 @@ class NestedStack[R: CompositorRecord = CompositorRecord](Case, frozen=True, kw_
     """
 
     name: Name
-    stack: "LayerStack[R]"
+    stack: Final["LayerStack[R]"]
 
 
 class StackPlace(msgspec.Struct, frozen=True, omit_defaults=True):
@@ -113,7 +113,7 @@ class StackLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
     """
 
     name: str
-    source: Adjustment | RenderPass | NodeSource | NestedStack[R] | Recombined = Adjustment()
+    source: Final[Adjustment | RenderPass | NodeSource | NestedStack[R] | Recombined] = Adjustment()
     _effects: tuple[Entry[R], ...] = msgspec.field(default=(), name="effects")
     use_effects: bool = True
     placement: Placement = Placement()
@@ -131,7 +131,7 @@ class StackLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
     @property
     def node(self) -> Identifier:
         """Key of the layer's source node."""
-        return item_key(self.key, StackLayer.source)
+        return item_key(self.key, Source)
 
     @property
     def mask_part(self) -> str:
@@ -175,7 +175,7 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         """Every effect by key, with the layer it runs in."""
         return {entry.key: (layer, entry) for layer in self.layers for entry in layer.effects}
 
-    def walked(self) -> Iterator[StackLayer[R]]:
+    def walked(self) -> Iterator[StackLayer]:
         """Yields every layer, those of a nested stack ahead of the layer that shows it."""
         for layer in self.layers:
             if isinstance(layer.source, NestedStack):
@@ -238,10 +238,10 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
 
     # --- [EDITS]
 
-    def edited(self, edit: Callable[[StackLayer[R]], StackLayer], /) -> Self:
+    def edited(self, edit: Callable[[StackLayer], StackLayer], /) -> Self:
         """Returns the stack with every layer edited, those of nested stacks as well."""
 
-        def within(layer: StackLayer[R]) -> StackLayer:
+        def within(layer: StackLayer) -> StackLayer:
             source = layer.source
             return edit(msgspec.structs.replace(layer, source=msgspec.structs.replace(source, stack=source.stack.edited(edit))) if isinstance(source, NestedStack) else layer)
 
@@ -358,9 +358,9 @@ def duplicated[T: StackLayer | Entry | BlendMask](item: T, /) -> T:
 
 def settings(layer: StackLayer, /) -> dict[Identifier, msgspec.Struct]:
     """Returns the records of a layer whose controls its panels show, each by the key that leads them."""
-    gains = {StackLayer.source: layer.source.recombination} if isinstance(layer.source, Recombined) else {}
-    held = {**gains, StackLayer.placement: layer.placement, StackLayer.blend: layer.blend, **({} if layer.matte is None else {StackLayer.matte: layer.matte})}
-    return {item_key(layer.key, name): record for name, record in held.items()}
+    gains = {layer.node: layer.source.recombination} if isinstance(layer.source, Recombined) else {}
+    held = {StackLayer.placement: layer.placement, StackLayer.blend: layer.blend, **({} if layer.matte is None else {StackLayer.matte: layer.matte})}
+    return {**gains, **{item_key(layer.key, name): record for name, record in held.items()}}
 
 
 def effects_key(layer: StackLayer, /) -> Identifier:

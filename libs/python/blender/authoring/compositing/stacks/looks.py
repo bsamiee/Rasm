@@ -53,12 +53,12 @@ type Finish = SceneLook | LayerStack | StackLayer | Entry
 class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     """Everything that finishes a scene: its effects by name in stack order, and the layer stack that runs with the evaluations it runs in."""
 
-    effects: Mapping[Name, Entry[R]] = {}
-    stack: LayerStack[R] | None = None
+    effects: Final[Mapping[Name, Entry[R]]] = {}
+    stack: Final[LayerStack[R] | None] = None
     enables: frozenset[Enabled] = frozenset(Enabled)
 
     @property
-    def entries(self) -> tuple[Entry[R], ...]:
+    def entries(self) -> tuple[Entry, ...]:
         """Every effect, those of the layer stack first."""
         layers = () if self.stack is None else self.stack.walked()
         return (*(entry for layer in layers for entry in layer.effects), *self.effects.values())

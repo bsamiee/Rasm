@@ -288,7 +288,7 @@ def value_types(annotation: object, metadata: tuple[object, ...] = (), /) -> tup
         case TypeAliasType(__type_params__=parameters, __value__=value):
             given = arguments or tuple(parameter.__default__ for parameter in parameters)
             return value_types(get_args(GenericAlias(tuple, (*parameters, value))[given])[-1] if parameters else value, metadata)
-        case _ if origin is Annotated:
+        case _ if origin in {Annotated, Final}:
             return value_types(arguments[0], (*arguments[1:], *metadata))
         case _ if origin in {Union, UnionType}:
             return tuple(member for held in arguments for member in value_types(held, metadata))

@@ -32,7 +32,7 @@ from rasm.nodes.trees.links import interface_sockets
 from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.rasters.sampling.noise import Seed
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier, Name, Unit
 from rasm.records.names import label
 from rasm.records.structs import Case
@@ -98,6 +98,7 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True):
     state: object | None = None
 
 
+@final
 class Stateful(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Prepared picture of an effect that goes on from frame to frame, with the state its next frame reads from the stage."""
 
@@ -309,7 +310,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         """Record at its class defaults, `None` for a class only a scene or a file can fill."""
         return None if any(field.required for field in msgspec.structs.fields(self.record)) else self.record()
 
-    def seeded(self, scene: bpy.types.Scene, /) -> Outcome[CompositorRecord]:
+    def seeded(self, scene: bpy.types.Scene, /) -> Outcome[R]:
         """Returns the record a new effect starts with."""
         match self.source:
             case FromFile():
@@ -317,7 +318,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             case None:
                 return Ok(self.record())
             case source:
-                return Ok(source(scene))
+                return typed(self.record, self.kind, source(scene))
 
     def interface_of(self, entry: Entry[CompositorRecord], /) -> Interface:
         """Inputs of the group an entry needs: its controls, the hidden inputs, and the blend where the result mixes."""

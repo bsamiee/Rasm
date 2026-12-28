@@ -6,7 +6,7 @@ from functools import partial
 from math import isclose
 from operator import getitem
 from types import GenericAlias, MemberDescriptorType
-from typing import Annotated, get_args, get_origin, Protocol, runtime_checkable, Self, Union
+from typing import Annotated, get_args, get_origin, Protocol, runtime_checkable, Self, TypeAliasType, Union
 
 from expression import Error, Ok
 from expression.extra.result import catch
@@ -70,13 +70,13 @@ class Part(msgspec.Struct, frozen=True):
 
 
 def item_key(*parts: object) -> Identifier:
-    """Joins key path into item key: field descriptors by name, case classes in snake case, other parts as text."""
+    """Joins key path into item key: field descriptors by name, case classes and type aliases in snake case, other parts as text."""
 
     def part(value: object) -> str:
         match value:
             case MemberDescriptorType():
                 return value.__name__
-            case type():
+            case type() | TypeAliasType():
                 return "_".join(word.lower() for word in words(value.__name__))
             case _:
                 return str(value)

@@ -307,8 +307,8 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         state, previews = self.states[addon], PREVIEWS[addon]
         live = IdReference.live({*state.proxies, *(place[0] for place in state.asked)})
         lost = tuple(place for place in state.asked if place[0] not in live)
-        for held in (state.asked, state.last):
-            seq.iter(lambda place, held=held: held.pop(place, None))(lost)
+        seq.iter(state.asked.__delitem__)(lost)
+        seq.iter(state.last.__delitem__)(state.last.keys() & lost)
         seq.iter(state.proxies.__delitem__)(state.proxies.keys() - live.keys())
         erased = accumulated(previews.dropped((self.states, place)) for place in lost)
         asked = {place: held for place, held in state.asked.items() if place[1] is PreviewPriority.SHOWN or place[0] in state.proxies}
