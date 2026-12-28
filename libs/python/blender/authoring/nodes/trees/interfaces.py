@@ -61,7 +61,8 @@ def edited_interface(keys: KeyedTree, desired: Interface, rollback: ExitStack, w
     held = {address: item for address, item in keys.standing.items() if address in wanted} | keys.resolved
     foreign = frozenset(address for address in held if address not in before and ("PANEL", address[1]) in wanted)
     retiring = frozenset(held[address] for address in held.keys() - wanted - foreign)
-    ordered = wanted <= held.keys() and [(item.address, item.parent) for item, _ in rows] == [(item.address, item.parent) for item in keys.declared.items]
+    adding = not wanted <= held.keys()
+    ordered = not adding and [(item.address, item.parent) for item, _ in rows] == [(item.address, item.parent) for item in keys.declared.items]
 
     def panel(item: DeclaredItem, /) -> bpy.types.NodeTreeInterfacePanel:
         match held.get(item.address):
@@ -78,7 +79,9 @@ def edited_interface(keys: KeyedTree, desired: Interface, rollback: ExitStack, w
         pending = tuple((native, _pending(native, before.get(item.address), item) if item.address in held else item.members, item) for item, _, native in live)
 
         def steps() -> Iterator[Outcome[bool]]:
-            yield from (_stated(rollback, watch_users, native, {path: value for path, value in members.items() if not _waits(item, path)}) for native, members, item in pending)
+            for native, members, item in pending:
+                if item.address in held or item.side == "PANEL":
+                    yield _stated(rollback, watch_users, native, {path: value for path, value in members.items() if not _waits(item, path)})
             for item, control, native in live:
                 if control is not None and item.address in held and (item.address not in before or before[item.address].drawn != item.drawn):
                     yield _drawn(control, native, rollback)
@@ -89,9 +92,11 @@ def edited_interface(keys: KeyedTree, desired: Interface, rollback: ExitStack, w
         late = ((native, {path: value for path, value in members.items() if _waits(item, path)}) for native, members, item in pending)
         waiting = tuple(partial(_stated, rollback, watch_users, native, members) for native, members in late if members)
         items = tuple(msgspec.structs.replace(item, identifier=native.identifier) for item, _, native in live)
-        return applied_changes(steps()).map(lambda changed: InterfaceEdit(interface=interface, items=items, waiting=waiting, retiring=retiring, changed=changed or bool(retiring)))
+        return applied_changes(steps()).map(lambda changed: InterfaceEdit(interface=interface, items=items, waiting=waiting, retiring=retiring, changed=changed or adding or bool(retiring)))
 
     try:
+        if adding:
+            watch_users()
         panels: dict[Identifier | None, bpy.types.NodeTreeInterfacePanel] = {None: interface.root_panel, **{item.key: panel(item) for item, _ in rows if item.side == "PANEL"}}
         ports = ((item, control) for item, control in rows if item.side != "PANEL")
         sockets = (Ok(held[item.address]) if item.address in held else _entered(keys.tree, item, control, panels[item.parent], rollback) for item, control in ports)
