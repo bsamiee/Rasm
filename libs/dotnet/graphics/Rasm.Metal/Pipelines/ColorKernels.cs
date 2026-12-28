@@ -17,6 +17,7 @@ internal static class ColorKernels {
     private static readonly ConditionalWeakTable<RampTable, StrongBox<(PixelPass Colors, Fin<PixelTable> Opacity)>> s_ramps = [];
     private static readonly Seq<HueCurveKind> s_hues = toSeq(HueCurveKind.Items.OrderBy(static kind => kind.Code())).Strict();
     private static readonly ConditionalWeakTable<SignalLight, PixelPass> s_lights = [];
+    private static readonly LogCurve s_acesCc = new(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero);
 
     // --- [TRANSFORMS]
 
@@ -35,18 +36,18 @@ internal static class ColorKernels {
             })),
             ColorTransform.Affine affine => Call(Parameters.Of(affine.Parameters())),
             ColorTransform.Range range => Call(Parameters.Of(range.Parameters())),
-            ColorTransform.Log log => Call(Parameters.Of(new Log_parameters { curve = log.Curve.Parameters(), inverted = log.Inverted.Flag })),
-            ColorTransform.Exponent exponent => Call(Parameters.Of(new Exponent_parameters {
-                mon_curve = exponent.Style.MonCurve.Flag, mirror = exponent.Style.Mirror.Flag, passthrough = exponent.Style.PassThru.Flag, forward = exponent.Style.Forward.Flag,
-                power = exponent.Power, offset = exponent.Offset,
-            })),
+            ColorTransform.Log log => Curved(new() { law = shading_transfer_law.logarithmic, logarithm = log.Curve.Parameters() }, log.Inverted),
+            ColorTransform.Exponent { Style: var style } exponent => Curved(new() {
+                law = shading_transfer_law.power, exponent = exponent.Power, offset = style.MonCurve ? exponent.Offset : Vector3.Zero,
+                below = style.Mirror ? shading_transfer_below.mirrored : style.PassThru ? shading_transfer_below.kept : shading_transfer_below.continued,
+            }, style.Forward),
             ColorTransform.Cdl cdl => Call(Parameters.Of(new Cdl_parameters {
                 forward = cdl.Style.Forward.Flag, clamps = cdl.Style.Clamps.Flag, slope = Directed(cdl.Style, cdl.Slope),
                 offset = cdl.Offset, power = Directed(cdl.Style, cdl.Power),
                 saturation = Directed(cdl.Style, new Vector3(cdl.Saturation)).X, luma = CdlStyle.Luma,
             })),
             ColorTransform.Transfer { Function: Transfer.Linear } => [],
-            ColorTransform.Transfer transfer => [TransferRecord(transfer).Called(transfer, transfer.Function)],
+            ColorTransform.Transfer transfer => Curved(Curve(transfer.Function, transfer.Working), transfer.Inverted),
             ColorTransform.GamutCompression compression => Call(Parameters.Of(new Gamut_compression_parameters {
                 threshold = compression.Compression.Threshold, scale = compression.Compression.Scale, power = compression.Compression.Power, inverted = compression.Inverted.Flag,
             })),
@@ -123,24 +124,25 @@ internal static class ColorKernels {
         };
 
         Seq<KernelDispatch> Call(Parameters parameters) => [parameters.Called(transform)];
+
+        static Seq<KernelDispatch> Curved(shading_transfer curve, bool inverted) => [Parameters.Of(new Imaging_transfer { curve = curve, inverted = inverted.Flag }).Called("imaging_transfer")];
     }
 
-    private static Parameters TransferRecord(ColorTransform.Transfer step)
-        => (step.Function, new Transfer_parameters { inverted = step.Inverted.Flag }) switch {
-            (Transfer.Linear or Transfer.AcesCc, var transfer) => Parameters.Of(transfer),
-            (Transfer.Gamma gamma, var transfer) => Parameters.Of(new Transfer_gamma_parameters { transfer = transfer, exponent = gamma.Exponent, offset = gamma.Offset }),
-            (Transfer.Pq pq, var transfer) => Parameters.Of(new Transfer_pq_parameters { transfer = transfer, range = pq.Range.Parameters() }),
-            (Transfer.Hlg hlg, var transfer) => Parameters.Of(new Transfer_hlg_parameters {
-                transfer = transfer, range = hlg.Range.Parameters(), luminance = step.Working.Luminance, black = (float)hlg.Range.MinLuminance,
+    private static shading_transfer Curve(Transfer function, Gamut working)
+        => function switch {
+            Transfer.Linear => default,
+            Transfer.Gamma gamma => new() { law = shading_transfer_law.power, exponent = new(gamma.Exponent), offset = new(gamma.Offset) },
+            Transfer.Pq pq => new() { law = shading_transfer_law.pq, range = pq.Range.Parameters() },
+            Transfer.Hlg hlg => new() { law = shading_transfer_law.hlg, range = hlg.Range.Parameters(), black = (float)hlg.Range.MinLuminance, luminance = working.Luminance },
+            Transfer.AcesCc => new() {
+                law = shading_transfer_law.logarithmic, below = shading_transfer_below.clipped, greatest = (float)Half.MaxValue, logarithm = s_acesCc.Parameters(),
+                segment = shading_transfer_segment.logarithmic, joint = float.ScaleB(1f, -15),
+                lower = (s_acesCc with { LinSideSlope = new(0.5f), LinSideOffset = new(float.ScaleB(1f, -16)) }).Parameters(),
+            },
+            Transfer.Log log => log.Lower.Fold(new shading_transfer { law = shading_transfer_law.logarithmic, logarithm = log.Curve.Parameters() }, static (curve, segment) => segment switch {
+                LowerSegment.Logarithmic lower => curve with { segment = shading_transfer_segment.logarithmic, joint = lower.Joint, lower = lower.Curve.Parameters() },
+                LowerSegment.Power lower => curve with { segment = shading_transfer_segment.power, joint = lower.Joint, power = new(lower.Scale, lower.Shift, lower.Exponent) },
             }),
-            (Transfer.Log log, var transfer) => Parameters.Of(log.Lower.Map(static segment => (segment switch {
-                LowerSegment.Logarithmic logarithmic => new Transfer_log_parameters {
-                    lower = Lower_segment_code.logarithmic, joint = logarithmic.Joint, below = logarithmic.Curve.Parameters(),
-                },
-                LowerSegment.Power power => new Transfer_log_parameters {
-                    lower = Lower_segment_code.power, joint = power.Joint, scale = power.Scale, shift = power.Shift, exponent = power.Exponent,
-                },
-            }) with { has_lower_segment = true.Flag }).IfNone(new Transfer_log_parameters()) with { transfer = transfer, curve = log.Curve.Parameters() }),
         };
 
     private static (PixelPass Colors, Fin<PixelTable> Opacity) Ramped(RampTable ramp)

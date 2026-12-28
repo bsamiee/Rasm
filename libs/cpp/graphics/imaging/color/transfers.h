@@ -6,6 +6,11 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef struct Imaging_transfer {
+    shading_transfer curve;
+    uint32_t inverted MEANING("1 turns codes into light, 0 light into codes");
+} Imaging_transfer;
+
 typedef enum __attribute__((enum_extensibility(closed))) Lower_segment_code : uint32_t { lower_segment_code_logarithmic, lower_segment_code_power } Lower_segment_code;
 
 typedef struct Log_parameters {
@@ -56,6 +61,7 @@ typedef struct Transfer_log_parameters {
     float exponent;
 } Transfer_log_parameters;
 
+static_assert(sizeof(Imaging_transfer) == 236U && alignof(Imaging_transfer) == 4U);
 static_assert(sizeof(Log_parameters) == 80U && alignof(Log_parameters) == 4U);
 static_assert(sizeof(Exponent_parameters) == 40U && alignof(Exponent_parameters) == 4U);
 static_assert(sizeof(Transfer_parameters) == 4U && alignof(Transfer_parameters) == 4U);
@@ -91,6 +97,8 @@ static inline Log_curve_parameters agx_log_curve(void) {
 }
 
 #ifdef __METAL_VERSION__
+inline auto transferred(const float3 color, const Imaging_transfer step) -> float3 { return transfer_applied(color, step.curve, step.inverted != 0U); }
+
 // --- [LOGARITHMIC_AND_POWER]
 
 inline auto log_applied(const float3 color, const Log_parameters parameters) -> float3 { return log_curve_applied(parameters.curve, color, parameters.inverted != 0U); }
