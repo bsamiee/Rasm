@@ -335,11 +335,7 @@ def material_plan(document: Document, material: Node, scene: Callable[..., Scene
     }
     if not any(isinstance(term, Expr) for term in terms.values()):
         return Error((losses[0], *losses[1:]) if losses else Fault.of(Reason.ABSENT, material.getNamePath(), member="shader"))
-    method = (
-        converted_value(Literal["BUMP", "DISPLACEMENT", "BOTH"], material.getNamePath(), material.getAttribute("blender_displacement_method")).default_value("DISPLACEMENT")
-        if height is not None
-        else None
-    )
+    method = None if height is None else converted_value(Method, material.getNamePath(), material.getAttribute("blender_displacement_method")).default_value("DISPLACEMENT")
     thickness = product(read(port).term, 1.0 / receiving.meters_per_unit) if (port := document.getOutput(THICKNESS)) is not None else None
     return Ok(MaterialPlan({**terms, "thickness": thickness}, method, tuple(dict.fromkeys(losses))))
 
