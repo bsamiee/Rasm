@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using Darkroom.Cameras;
 using Darkroom.Looks;
 using Darkroom.Pictures;
@@ -90,9 +91,9 @@ internal static class GradePanel {
                     Tone(LightPoint.Base<ToneZones, float>(Effect.Setting(static (ToneZones grade) => grade.Zones.Shadows.Master))
                         with { Name = Wording.Write(culture, "Picture.Shadows") }),
                     Tone(LightPoint.Tint with { Name = Wording.Write(culture, "Picture.Tint") }),
-                    Tone(LightPoint.Base<PrimaryGrade, float>(Effect.Setting(static (PrimaryGrade grade) => grade.Pivot))),
-                    Tone(LightPoint.Base<PrimaryGrade, float>(Effect.Setting(static (PrimaryGrade grade) => grade.Vibrance))),
-                    Tone(LightPoint.Base<PrimaryGrade, float>(Effect.Setting(static (PrimaryGrade grade) => grade.Saturation))),
+                    .. Seq<Expression<Func<PrimaryGrade, float>>>(static grade => grade.Pivot, static grade => grade.Vibrance, static grade => grade.Saturation,
+                            static grade => grade.Black, static grade => grade.White)
+                        .Map(Row<Workspace> (setting) => Tone(LightPoint.Base<PrimaryGrade, float>(Effect.Setting(setting)))),
                 ]) { Key = new Key.Named("Tone"), Name = Wording.Write(culture, "Picture.ToneSettings"), Folded = true },
             ])],
         };
