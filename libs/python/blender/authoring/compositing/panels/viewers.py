@@ -12,8 +12,6 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.image_editor.quads import PickPoint, rectangle_picker
-from rasm.addons.image_editor.viewers import shown_image
 from rasm.addons.layout.buttons import Button
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.calls import OperatorCall
@@ -23,11 +21,13 @@ from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.screens.arrangements import EditorState
+from rasm.addons.screens.image_editor import shown_image
+from rasm.addons.screens.quads import PickPoint, rectangle_picker
 from rasm.compositing.effects.entries import EXECUTING, Named
 from rasm.compositing.effects.inputs import grouped
 from rasm.compositing.effects.installation import VIEWER
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.compositing.preparation.input import captured_input
+from rasm.compositing.preparation.graph import captured_input
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Condition, JobRunning
@@ -36,8 +36,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.nodes.groups.graphs import End, INPUTS, OUTPUTS
 from rasm.nodes.trees.editing import new_node, remove_item
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.links import endpoints, links_of, new_link
-from rasm.nodes.trees.sockets import socket_at
+from rasm.nodes.trees.links import endpoints, links_of, new_link, socket_at
 from rasm.rasters.color.processors import called
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
@@ -45,7 +44,7 @@ from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.capture.color_origins import entering_space
-from rasm.render.capture.results import INTERMEDIATES
+from rasm.render.capture.results import RENDERS
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 
 if TYPE_CHECKING:
@@ -175,7 +174,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
         return msgspec.structs.replace(rectangle_picker("EYEDROPPER", PickedSpot, picked), icon="EYEDROPPER", options=frozenset())
 
-    def measured(self, measure: Measure, call: Call[Named], *, native: bool = False, region: Option[Rectangle] = NOTHING) -> Outcome[OperatorResult]:
+    def measured[F: Named](self, measure: Measure, call: Call[F], *, native: bool = False, region: Option[Rectangle] = NOTHING) -> Outcome[OperatorResult]:
         """Views the named entry's input, the completed frame read by the measure."""
         title = bpy.path.display_name(measure.__name__)
 
@@ -197,7 +196,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Acquires pending deliveries and native prefix isolation resources."""
-        return self._pending, INTERMEDIATES, EXECUTING
+        return self._pending, RENDERS, EXECUTING
 
 
 class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -224,12 +223,9 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         chosen = call.properties
 
         def viewed(entry: bpy.types.SceneCompositorEffect, keyed_nodes: KeyedTree) -> Outcome[None]:
+            unlinked = partial(Fault.of, Reason.ABSENT, keyed_nodes.tree.links, member=chosen.socket)
             entering = (
-                option
-                .of_optional(keyed_nodes.nodes.get(OUTPUTS))
-                .bind(lambda output: option.of_optional(keyed_nodes.sockets[OUTPUTS].inputs.get(chosen.socket)).bind(lambda identifier: socket_at(output.inputs, identifier).to_option()))
-                .bind(lambda socket: Block.of_seq(links_of(socket)).try_head().map(lambda link: endpoints(link)[1]))
-                .to_result_with(partial(Fault.of, Reason.ABSENT, keyed_nodes.interface.tree.links, member=chosen.socket))
+                keyed_nodes.socket(OUTPUTS, chosen.socket, output=False).bind(lambda socket: Block.of_seq(links_of(socket)).try_head().map(lambda link: endpoints(link)[1]).to_result_with(unlinked))
                 if chosen.node == OUTPUTS
                 else keyed_nodes.socket(chosen.node, chosen.socket, output=True)
             )
@@ -316,7 +312,7 @@ def cleared_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect) -> Outc
 
 def connected_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect, keyed_nodes: KeyedTree, source: bpy.types.NodeSocket) -> Outcome[None]:
     """Connects and activates the prepared native source, retaining the old Viewer until linking succeeds."""
-    tree = keyed_nodes.interface.tree
+    tree = keyed_nodes.tree
     viewer = keyed_nodes.nodes.get(VIEWER)
     stale = tuple(link for link in tree.links if link.to_node == viewer) if viewer is not None else ()
     with ExitStack() as rollback:

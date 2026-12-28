@@ -1,16 +1,15 @@
 """Edit one layer's EXR delivery in a shot with separate render layers."""
 
-import datetime
 from pathlib import Path
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 
 from rasm.blender_host.addons import Registered
 from rasm.datablocks.rna.writes import write
+from rasm.render.files.controls import FileOutputs
 from rasm.render.files.nodes import FileItems
 from rasm.render.files.passes import FileSplit
-from rasm.render.files.routing import RoutingRow
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.view_layers.passes import Derived, Family
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
@@ -21,8 +20,8 @@ from rasm.testing.outcomes import settled
 
 def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Registered, scene: bpy.types.Scene, render_output_directory: Path) -> None:
     """Time pass routing when one delivery changes from layered to separate EXRs."""
-    addon = registered((ScenePaths(), RoutingRow()))
-    routing = settled(RoutingRow.bound(addon))
+    addon = registered((ScenePaths(), FileOutputs()))
+    routing = settled(FileOutputs.bound(addon))
     settled(write(scene.render, {"engine": "CYCLES"}))
     subject = scene.view_layers[0]
     subject.name = "Hero"
@@ -34,10 +33,7 @@ def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Regist
         chosen.totals = {Family.DIFFUSE.name}
         chosen.derived = {Derived.DEPTH_MAP.name}
 
-    outputs = routing.pathed.attached.struct(scene)
-    outputs.template = "{layer}/{pass}/{frame:4}"
-    folder = render_output_directory
-    path = settled(OutputPath.of(outputs, scene, (str(folder), folder), Some(folder / "Shot.blend"), datetime.date(2026, 5, 1)))
+    path = settled(OutputPath.of(scene, "{layer}/{pass}/{frame:4}", folder=render_output_directory))
     settled(routing.placed(scene, path))
     tree = routing.held(scene).value
     edited = routing.routing.struct(subject)

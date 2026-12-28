@@ -15,10 +15,9 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.forms import Form
 from rasm.addons.layout.items import Content, Layout
-from rasm.addons.layout.properties import properties
+from rasm.addons.layout.properties import DataPath, properties
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lists import UIList
 from rasm.addons.operators.operator import Call, Operator
@@ -26,15 +25,14 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import AreaQuery
-from rasm.addons.settings.attachments import Attachment
+from rasm.addons.settings.attachments import Attachment, TextRecord
 from rasm.addons.settings.definitions import property_definitions
-from rasm.addons.settings.text import TextRecord
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import BpyStruct, context_member, PropertyCollection
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Coding, Depth
 from rasm.rasters.files.formats import Storage
@@ -43,7 +41,7 @@ from rasm.records.fields import Identifier
 from rasm.render.capture.frames import CompletedRender, Consume, source_file
 from rasm.render.capture.results import Queued, ResultRead
 from rasm.render.delivery.exports import Encoding, still
-from rasm.render.paths.templates import OutputPath, Pathed, ScenePaths, today
+from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render_jobs.outputs import Fields, NumberKey, Output, OutputName, TextKey
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -168,9 +166,9 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def named(settings: DeliverySettings) -> Outcome[OutputName]:
             return OutputName.of(settings.template).bind(lambda name: OutputName.of(f"{settings.template}/{{frame:4}}") if sequence and NumberKey.FRAME not in name.keys else Ok(name))
 
-        def placed(rows: tuple[DeliverableSettings, ...], name: OutputName, paths: Pathed) -> Outcome[tuple[Callable[[], Outcome[Path]], ...]]:
+        def placed(rows: tuple[DeliverableSettings, ...], name: OutputName) -> Outcome[tuple[Callable[[], Outcome[Path]], ...]]:
             return accumulated(
-                scene_named(picture.fields).bind(lambda scene: combined(row.deliverable(scene), paths.path(scene, today())).bind(partial(located, name, picture, scene)))
+                scene_named(picture.fields).bind(lambda scene: combined(row.deliverable(scene), ScenePaths.path(addon, scene)).bind(partial(located, name, picture, scene)))
                 for picture in pictures
                 for row in rows
             )
@@ -182,11 +180,11 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return (
                 msgspec.structs
                 .replace(path, name=name, fields=fields)
-                .literal(layer, Output.PREVIEW, Some(deliverable.name), frame, suffix=Some(deliverable.suffix))
+                .file(layer, Output.PREVIEW, frame, item=deliverable.name, suffix=deliverable.suffix)
                 .map(lambda target: lambda: picture.opened().bind(lambda source: deliverable.written(source, target, addon.manifest.stamp, formation=view)))
             )
 
-        return self.settings(addon).bind(lambda settings: combined(named(settings), ScenePaths().bound(addon)).bind(partial(placed, tuple(row for row in settings.deliverables if row.use))))
+        return self.settings(addon).bind(lambda settings: named(settings).bind(partial(placed, tuple(row for row in settings.deliverables if row.use))))
 
     def queued(self, addon: Addon, scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Consume]:
         """Prepares the files of a frame a render queue finishes, none for a render someone started here or with queued delivery off."""
@@ -300,7 +298,9 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             rows=3,
         )
         packing = Panel(key="deliverable_compression", title="Compression", switch=DataPath(row, "use_compression"), items=properties(row, "compression", "quality"), default_closed=True)
-        encoding = Panel(key="deliverable_format", title="Format", data=listed, items=(*properties(row, "format", "depth", "display", "longest_side", "use_dither"), packing), default_closed=True)
+        encoding = Panel(
+            key="deliverable_format", title="Format", data=listed.selected, items=(*properties(row, "format", "depth", "display", "longest_side", "use_dither"), packing), default_closed=True
+        )
         return Layout(listed, encoding)
 
     def draw_status(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:

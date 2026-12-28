@@ -1,1 +1,1 @@
-"""Darkroom review: look and parameter proofs, chart calibration, metering, and render results."""
+"""Darkroom's Image Editor, exposure meter and chart calibration."""

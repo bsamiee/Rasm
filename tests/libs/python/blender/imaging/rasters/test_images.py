@@ -7,11 +7,12 @@ from expression import NOTHING, Ok, Some
 import numpy
 import OpenImageIO
 import PyOpenColorIO
+import pytest
 
 from rasm.rasters.color.processors import REC709_SCENE
 from rasm.rasters.files import formats, images
 from rasm.rasters.files.buffers import Coding, Depth
-from rasm.rasters.files.formats import Codec, Deflate, Format, Plain, Storage
+from rasm.rasters.files.formats import Codec, Deflate, Dwa, Format, Plain, Storage
 from rasm.rasters.files.images import ImageFile, read_codes, read_file
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
@@ -21,20 +22,21 @@ from rasm.testing.outcomes import refused, settled
 # --- [FORMATS]
 
 
-def test_dwa_margin_piecewise_seam_at_50_and_storage_headroom_clipping() -> None:
-    """Dwa.margin follows the exact piecewise formula across level 50 and Storage clips HALF by margin."""
-    assert tuple(formats.Dwa(level=level).margin for level in (0, 45, 50, 51, 100)) == (2048, 3488, 3648, 3752, 10024)
-
+def test_half_floats_clip_at_their_largest_value_and_floats_stay_as_they_are() -> None:
+    """Halves hold up to 65504, and a value past it would read back as infinite."""
     extreme = numpy.array([[[-1e5, 0.5, 1e5, 1.0]]], dtype=numpy.float32)
-    half_plain = Storage(depth=Depth.HALF).stored(extreme)
-    numpy.testing.assert_array_equal(half_plain, [[[-65504.0, 0.5, 65504.0, 1.0]]])
-
-    dwa50 = formats.Dwa(level=50)
-    half_dwa = Storage(depth=Depth.HALF, compression=Some(dwa50)).stored(extreme)
-    bound = 65504.0 - dwa50.margin
-    numpy.testing.assert_array_equal(half_dwa, [[[-bound, 0.5, bound, 1.0]]])
-
+    numpy.testing.assert_array_equal(Storage(depth=Depth.HALF).stored(extreme), [[[-65504.0, 0.5, 65504.0, 1.0]]])
     assert Storage(depth=Depth.FLOAT).stored(extreme) is extreme
+
+
+@pytest.mark.parametrize("level", [100, 450])
+def test_the_brightest_pixels_read_back_finite_from_lossy_storage(tmp_path: pathlib.Path, ocio_config: PyOpenColorIO.Config, level: int) -> None:
+    """Quantized block transforms overshoot, so sparks at the largest half would turn infinite without room above them."""
+    sparks = numpy.where(numpy.random.default_rng(0).random((64, 64, 3)) < 0.5, 1e6, 0.0).astype(numpy.float32)
+    path = tmp_path / "sparks.exr"
+    storage = Storage(depth=Depth.HALF, compression=Some(Dwa(level=level)))
+    settled(ImageFile(pixels=sparks, colorspace=REC709_SCENE).written(path, storage, {}, ocio_config))
+    assert numpy.isfinite(settled(read_file(path, ocio_config)).pixels).all()
 
 
 def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.Path) -> None:
@@ -44,7 +46,7 @@ def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.P
     assert (png.name, exr.name) == ("png", "openexr")
     assert (settled(png.stored(Depth.UINT8)), settled(exr.stored(Depth.HALF))) == (Depth.UINT8, Depth.HALF)
     assert any(isinstance(c, Deflate) for c in png.compressions)
-    assert any(isinstance(c, formats.Dwa) for c in exr.compressions)
+    assert any(isinstance(c, Dwa) for c in exr.compressions)
     for codec, lossy in ((Codec.HTJ2K256, False), (Codec.PIZ, False), (Codec.PXR24, True)):
         assert Plain(codec=codec).lossy is lossy
 

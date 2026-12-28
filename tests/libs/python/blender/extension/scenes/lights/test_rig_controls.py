@@ -12,8 +12,7 @@ from rasm.blender_host.addons import Registered
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.lighting_design.references.presets import read_setup, REFERENCES
 from rasm.lighting_design.references.setups import ReferenceLighting
-from rasm.lights.panels.rig_controls import LightRig, REFERENCE_IMAGE, REFERENCE_SETUPS
-from rasm.lights.panels.rig_settings import RIG_SETTINGS, rig_state, RigState
+from rasm.lights.panels.rig_controls import LightRig, REFERENCE_IMAGE, REFERENCE_SETUPS, RIG_SETTINGS, rig_state, RigState
 from rasm.lights.placement import RIG_EMPTY, RIG_LIGHTS
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled

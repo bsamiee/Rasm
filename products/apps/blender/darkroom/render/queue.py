@@ -1,6 +1,6 @@
 """Darkroom's render queue and what it did with each view, the settings views share, and the frame denoising a queued render can run."""
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 from typing import Final, TYPE_CHECKING
 
@@ -12,8 +12,7 @@ from expression import Option, option, Some
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.items import Layout
-from rasm.addons.layout.text import Label
+from rasm.addons.layout.items import Label, Layout
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import PopupTarget
 from rasm.addons.panels import EditorRegion, Panel
@@ -21,16 +20,14 @@ from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.render.execution.preflight import Preflight
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.commands import QueueRun
-from rasm.render.queues.progress import QUEUES
+from rasm.render.queues.temporal import temporal_denoise
 from rasm.render.resolution.regions import Framing
+from rasm.render.sets.controls import RenderSet
 from rasm.render.sets.effects import EffectSetups
 from rasm.render.sets.members import Category
-from rasm.render.sets.sets import RenderSet
-from rasm.render_jobs.queues.files import Watched
 from rasm.render_jobs.queues.progress import Ending, JobPhase
 
 from ..catalog import effect_chain
-from .temporal import temporal_denoise
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -49,14 +46,9 @@ PHASES: Final[Mapping[JobPhase, "rna_enums.IconItems"]] = MappingProxyType({
 # --- [READS]
 
 
-def runs(addon: Addon) -> Iterator[Watched]:
-    """Yields the last queue sent from this file, once its machines have written something."""
-    return (run for held in QUEUES[addon].observed.to_list() for run in held.run.to_list())
-
-
 def view_icon(addon: Addon, view: bpy.types.Scene) -> "Option[rna_enums.IconItems]":
     """Returns the icon of what the last queue did with a view."""
-    phases = (run.progress.job(run.queue, key).phase for run in runs(addon) for key, job in run.queue.keyed.items() if job.scene == view.name)
+    phases = (run.progress.job(run.queue, key).phase for run in batch.runs(addon) for key, job in run.queue.keyed.items() if job.scene == view.name)
     return option.of_optional(next(phases, None)).map(PHASES.__getitem__)
 
 
@@ -75,13 +67,13 @@ def output_status(addon: Addon, context: bpy.types.Context) -> Iterable[str]:
 def draw_run(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
     """Draws the progress of the last queue, why a view failed, and the button that renders what is left."""
     batch.draw_progress(layout, context, data, addon)
-    for run in runs(addon):
+    for run in batch.runs(addon):
         for key, job in run.queue.keyed.items():
             state = run.progress.job(run.queue, key)
             if state.phase is JobPhase.REFUSED:
                 layout.label_multiline(text=f"{job.scene}: {'. '.join(state.reasons)}", translate=False, icon=PHASES[state.phase])
         if run.progress.ending in {Ending.FAILED, Ending.CANCELLED}:
-            Button(resume, text="Render What Is Left").draw(layout, context, addon)
+            Button(batch.resume, text="Render What Is Left").draw(layout, context, addon)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -142,12 +134,11 @@ sets: Final = RenderSet(
         Category(key="output_format", settings=("render.image_settings",)),
     ),
 )
-batch: Final = QueueRun(sets=sets, render=effect_chain.render, planning=Some(temporal_denoise.planned), temporal=Some(temporal_denoise.blended_frame))
-resume, stop, open_log, keep_on, pack = batch.controls
-items: Final = (Button(batch.dispatching, text="Render in Background..."), Layout(draw_run, prerequisites=(batch,)))
+batch: Final = QueueRun(sets=sets, render=effect_chain.render, temporal=temporal_denoise)
+items: Final = (Button(batch.send, text="Render in Background..."), Layout(draw_run, prerequisites=(batch,)))
 queue: Final = Panel(
     key="queue",
-    items=(Label(output_status), Layout.grid(Button(stop), Button(open_log), Button(keep_on), Button(pack), columns=2, align=True), Preflight().panel),
+    items=(Label(output_status), Layout.grid(Button(batch.stop), Button(batch.open_log), Button(batch.keep_on), Button(batch.pack), columns=2, align=True), Preflight().panel),
     use_property_split=False,
     default_closed=True,
 )
@@ -155,6 +146,6 @@ declarations: Final = (
     sets,
     batch,
     temporal_denoise,
-    Append(target=TOPBAR_MT_render, items=(Button(PopupTarget.menu(RenderSet.key)), Button(batch.dispatching), *map(Button, batch.controls))),
+    Append(target=TOPBAR_MT_render, items=(Button(PopupTarget.menu(RenderSet.key)), *map(Button, (batch.send, batch.resume, batch.stop, batch.open_log, batch.keep_on, batch.pack)))),
     *(panel.placed(EditorRegion.of(RENDER_PT_color_management)) for panel in (sets.panel, temporal_denoise.panel)),
 )

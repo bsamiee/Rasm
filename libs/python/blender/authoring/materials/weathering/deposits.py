@@ -5,7 +5,7 @@ from typing import Annotated, override
 import msgspec
 
 from rasm.materials.forming.fields import draws, profile, ruggedness, spread_since
-from rasm.materials.forming.processes import Amount, Layer, Length, number, Process, Share, Substance, SurfaceState, Years
+from rasm.materials.forming.processes import Amount, Layer, Length, Process, Share, SurfaceState, Years
 from rasm.materials.surfaces.inputs import Color
 from rasm.nodes.expressions.textures import AmbientOcclusion, WhiteNoise
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
@@ -57,9 +57,8 @@ class Growth(Process, frozen=True, kw_only=True):
     preference: Preference = Preference()
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Finds how long ago the front passed each place, which decides thickness, color and rim together."""
-        seed = held.object + self.seed
         years = math("MINIMUM", self.age, held.age)
         since = spread_since(
             held.site, years, spacing=self.spacing, speed=self.preference.rate(held, seed + 60.0) * self.speed, delay=self.delay, variety=self.variety, raggedness=self.raggedness, seed=seed
@@ -70,7 +69,7 @@ class Growth(Process, frozen=True, kw_only=True):
         crumbs = ruggedness(held.site, self.grain, 0.55, seed=seed + 61.0, octaves=3.0) * self.crumble
         thick = positive(built * (1.0 + crumbs) + front) * self.thickness * (since > 0.0)
         color = mix(1.0 - math("EXPONENT", behind * -1.0 / self.turning), self.fresh, self.aged)
-        return held.laid(Layer(substance=Substance.of(color, self.roughness), thickness=thick, hiding=number(self.hiding)), self.grain, deviation=math("MULTIPLY", self.thickness, 0.3))
+        return held.laid(Layer.of(color, self.roughness, thick, self.hiding), self.grain, deviation=self.thickness * 0.3)
 
 
 class Erosion(Process, frozen=True, kw_only=True):
@@ -85,14 +84,14 @@ class Erosion(Process, frozen=True, kw_only=True):
     patch: Annotated[Length, msgspec.Meta(description="Size of those places", extra={"usual": (0.005, 0.3)})] = 0.03
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Takes depth by hardness, so mortar recedes behind brick and a skin holds until it is breached."""
-        years = math("DIVIDE", math("MINIMUM", self.age, held.age), 100.0)
+        years = math("MINIMUM", self.age, held.age) / 100.0
         soft = positive(1.0 - held.hardness) ** 3.0 * 4.0
         edged = math("EXPONENT", math("MINIMUM", held.edge_distance, 0.0) / self.reach) * self.arris + 1.0
         open_face = math("EXPONENT", positive(held.hollow) / self.reach * -1.0)
-        chance = positive(1.0 + ruggedness(held.stock, self.patch, 0.6, seed=held.object + self.seed) * self.unevenness)
-        return held.carved(soft * edged * open_face * chance * years * self.depth * self.exposure, self.patch, deviation=math("MULTIPLY", self.depth, 0.2))
+        chance = positive(1.0 + ruggedness(held.stock, self.patch, 0.6, seed=seed) * self.unevenness)
+        return held.carved(soft * edged * open_face * chance * years * self.depth * self.exposure, self.patch, deviation=self.depth * 0.2)
 
 
 class Leaks(Process, frozen=True, kw_only=True):
@@ -113,15 +112,14 @@ class Leaks(Process, frozen=True, kw_only=True):
     filling: Annotated[Years, msgspec.Meta(description="Time in which a run builds up")] = 10.0
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Follows gravity across the face, whichever way the face was turned."""
-        seed = held.object + self.seed
         steep = vector_math("LENGTH", combine_xyz(held.facing["X"], held.facing["Y"]))
         down = combine_xyz(held.facing["X"], held.facing["Y"]) / steep
         fallen, across = vector_math("DOT_PRODUCT", held.site, down), held.site["Y"] * down["X"] - held.site["X"] * down["Y"]
-        wandered = across + ruggedness(combine_xyz(across * 0.3, fallen), math("MULTIPLY", self.length, 0.5), seed=seed, octaves=3.0) * self.stray
+        wandered = across + ruggedness(combine_xyz(across * 0.3, fallen), self.length * 0.5, seed=seed, octaves=3.0) * self.stray
         lane = math("FLOOR", wandered / self.spacing)
-        reach = math("MULTIPLY", self.length, 2.5)
+        reach = self.length * 2.5
         lifted = fallen / reach + WhiteNoise().node(combine_xyz(lane, seed))
         cell = math("FLOOR", lifted)
 
@@ -134,9 +132,9 @@ class Leaks(Process, frozen=True, kw_only=True):
             started = (chance["Red"] < self.share) * profile(below, (0.0, self.width))
             return started * section * math("EXPONENT", positive(below) / self.length * -1.0)
 
-        built = 1.0 - math("EXPONENT", math("MULTIPLY", math("DIVIDE", math("MINIMUM", self.age, held.age), self.filling), -1.0))
+        built = 1.0 - math("EXPONENT", math("MINIMUM", self.age, held.age) / self.filling * -1.0)
         load = math("MAXIMUM", run(0.0), run(1.0)) * steep * built
-        return held.coated(Layer(substance=Substance.of(self.color, self.roughness), thickness=load * self.thickness, hiding=number(self.hiding)))
+        return held.coated(Layer.of(self.color, self.roughness, load * self.thickness, self.hiding))
 
 
 class Dust(Process, frozen=True, kw_only=True):
@@ -154,14 +152,14 @@ class Dust(Process, frozen=True, kw_only=True):
     hiding: Annotated[Length, msgspec.Meta(description="Thickness that hides what lies beneath")] = 0.00002
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Weighs how level, how deep and how sheltered each place is."""
         level = mix(self.settling, 1.0, positive(held.facing["Z"]))
-        shelter = 1.0 - AmbientOcclusion(samples=8, distance=math("DIVIDE", self.corner, held.meters_per_unit)).node()
+        shelter = 1.0 - AmbientOcclusion(samples=8, distance=self.corner / held.meters_per_unit).node()
         sunk = clamp(held.hollow / self.reach, -1.0, 1.0)
-        kept = math("EXPONENT", (sunk * 1.5 + shelter * 3.0) * self.gathering + ruggedness(held.site, self.cloud, 0.6, seed=held.object + self.seed) * self.clouding)
+        kept = math("EXPONENT", (sunk * 1.5 + shelter * 3.0) * self.gathering + ruggedness(held.site, self.cloud, 0.6, seed=seed) * self.clouding)
         load = (level + shelter * self.gathering * 0.5) * kept * self.amount
-        return held.coated(Layer(substance=Substance.of(self.color, self.roughness), thickness=load, hiding=number(self.hiding)))
+        return held.coated(Layer.of(self.color, self.roughness, load, self.hiding))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

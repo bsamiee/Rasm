@@ -1,4 +1,4 @@
-"""Dialogs, searches, confirmations and menus an operator opens before it runs."""
+"""Dialogs, searches, confirmations and menus an operator opens before it runs, and the scope a person chooses in one."""
 
 from collections.abc import Callable
 from functools import partial
@@ -14,13 +14,17 @@ from rasm.addons.operators.operator import Body, Call, Draw
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import property_definitions
+from rasm.datablocks.ids.scopes import Scope
+from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import addon_preferences, context_member, rna_definition
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import combined, Outcome
+from rasm.records.faults import combined, converted_value, Outcome
 from rasm.records.fields import Identifier
+from rasm.records.structs import Case
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
+
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -179,6 +183,26 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
             layout.prop(properties, "suppress")
 
 
+class ScopeForm(bpy.types.PropertyGroup):
+    """Form with a scope to choose, and the collection a collection scope names.
+
+    A form deriving from it declares `scope: Annotated[str, ScopeForm.choice(Scenes)]` to open on another scope.
+    """
+
+    @staticmethod
+    def choice(default: type[Scope]) -> bpy.props._PropertyDeferred:
+        """Return the scope setting with its first choice."""
+        return bpy.props.EnumProperty(name="Scope", description="Owners the operator reaches", items=enum_items(Scope), default=default.__struct_config__.tag)
+
+    scope: Annotated[str, bpy.props.EnumProperty(name="Scope", description="Owners the operator reaches", items=enum_items(Scope))]
+    collection: Annotated[str, bpy.props.StringProperty(name="Collection", description="Collection whose objects a collection scope reaches")]
+
+    @staticmethod
+    def chosen(form: "ScopeForm", /) -> Outcome[Scope]:
+        """Return the chosen scope, refusing a choice that names none."""
+        return converted_value(Scope, form, {Case.__struct_config__.tag_field: form.scope, "collection": form.collection})
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -193,4 +217,4 @@ def _declared(addon: Addon, flag: str, /) -> Option[bpy.types.AddonPreferences]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Popup"]
+__all__ = ["Popup", "ScopeForm"]

@@ -66,25 +66,26 @@ class SurfaceLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             The surface, or a fault for a tile that states neither a width nor a pitch.
         """
-        if tile.width is None and tile.pitch is None:
+        if tile.span is None:
             return Error(Fault.of(Reason.UNMET, "tile", member="a width or a pitch"))
-        texel = tile.texel(0.0)
+        texel = tile.span / tile.shape[1]
 
         def read(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
             lanes = numpy.array([channel.property + lane for channel in properties.values() for lane in range(channel.lanes)], numpy.uint32)
             ends = numpy.cumsum([channel.lanes for channel in properties.values()])[:-1]
 
-            def formed(part: Window, /) -> Outcome[Mapping[str, Plane]]:
+            def formed(part: Window, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
                 values, reason = numpy.empty((part.height, part.width, lanes.size), numpy.float32), ctypes.create_string_buffer(1024)
                 area = _Area(origin[0] + part.left * texel, origin[1] + part.top * texel, texel, part.width, part.height)
                 if self.image.surface_form(self.handle, ctypes.byref(area), lanes.ctypes.data, lanes.size, values.ctypes.data, reason, len(reason)):
                     return Error(Fault.of(Reason.FAILED, self.folder, reason.value.decode(errors="replace")))
+                yield 1.0
                 squares = values.reshape(part.height // reduction, reduction, part.width // reduction, reduction, -1)
                 return Ok(dict(zip(properties, numpy.split(values if reduction == 1 else squares.mean(axis=(1, 3)), ends, axis=-1), strict=True)))
 
-            return stepped(formed, window, reduction, step=None)
+            return stepped(formed, window, reduction, rows=window.height)
 
-        return Ok(Raster(listing=self.listing, shape=tile.shape, texel=texel, uv_map=tile.uv_map, read=read))
+        return Ok(Raster(listing=self.listing, shape=tile.shape, texel=texel, uv_map=tile.uv_map, repeats=tile.repeats, read=read))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

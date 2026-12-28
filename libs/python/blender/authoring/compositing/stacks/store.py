@@ -1,9 +1,10 @@
-"""Persistent layer stacks bound to Blender scenes, node groups, and screens."""
+"""Layer stacks of a scene: their rows, selection and edits as the scene keeps them, and the native outputs a layer reads."""
 
 from collections.abc import Callable, Mapping
-from contextlib import ExitStack
-from functools import partial
+from contextlib import ExitStack, nullcontext
+from functools import cache, cached_property, partial
 import itertools
+from types import GenericAlias
 from typing import Annotated, Final
 
 import bpy
@@ -13,9 +14,12 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.settings.attachments import Attached
-from rasm.compositing.effects.camera_inputs import CameraFrame, FRAME
+from rasm.addons.lifecycle.callbacks import Handler, Subscription
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.registration.declarations import Declaration, Declarations
+from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.compositing.effects.entries import EXECUTING
+from rasm.compositing.effects.graph_inputs import CameraFrame, FRAME, FRAMING
 from rasm.compositing.effects.inputs import captured, defaulted, entered, restored, snapshot, valued
 from rasm.compositing.effects.presets import Valued
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix
@@ -24,9 +28,8 @@ from rasm.compositing.operations.blending import OPACITY
 from rasm.compositing.stacks.graph import planned, TermFiltering
 from rasm.compositing.stacks.layers import Adjustment, EFFECTS, effects_lens, LAYERS, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, StoredLayer, TITLE
 from rasm.compositing.stacks.recombination import LightGroups, Recombined
-from rasm.compositing.stacks.sources import sources
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.structs import context_member, PropertyCollection
+from rasm.datablocks.rna.structs import bpy_type, context_member, PropertyCollection
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
@@ -34,20 +37,30 @@ from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.items import ordered_items
-from rasm.nodes.trees.editing import new_group
+from rasm.nodes.trees.editing import new_group, new_node
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color import processors
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens
-from rasm.records.transactions import commit
+from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.compositor_effects import add_effect, move_effect
+from rasm.render.files.nodes import output_ports, OutputPorts, render_layers
 from rasm.render.view_layers.passes import enable_passes, PassFlags, PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 FRAME_KEYS: Final = frozenset(socket.key for socket in FRAME)
+
+
+class StackView(bpy.types.PropertyGroup):
+    """Screen's active layer index, bottom-first layer order."""
+
+    active: Annotated[int, bpy.props.IntProperty(name="Active Layer", description="Bottom-first index of the edited layer", min=0)]
+
+
+VIEW: Final = Attachment(key=f"{OWNERSHIP.key}_view", form=StackView, owner=bpy.types.Screen)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -79,12 +92,6 @@ class LayerRows(bpy.types.PropertyGroup):
     """Layer rows of one stack, bottom first."""
 
     layers: Annotated[PropertyCollection[LayerRow], bpy.props.CollectionProperty(type=LayerRow, name="Layers", description="Layers bottom first")]
-
-
-class StackView(bpy.types.PropertyGroup):
-    """Screen's active layer index, bottom-first layer order."""
-
-    active: Annotated[int, bpy.props.IntProperty(name="Active Layer", description="Bottom-first index of the edited layer", min=0)]
 
 
 class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
@@ -379,6 +386,56 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
+class LayerStacks(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+    """Registers scene compositor layer stacks and binds their persistent storage."""
+
+    rows: SceneEffects
+    filtering: Option[TermFiltering] = NOTHING
+
+    @cached_property
+    def refresh(self) -> Resource[Callable[[], None]]:
+        """Deferred reconciliation of editable stacks for the registered extension."""
+        return Resource[Callable[[], None]](made=lambda addon: addon.scheduler.deferred(lambda: self.bound(addon).bind(LayerStackService.refreshed)))
+
+    @cached_property
+    def layered(self) -> Attachment[LayerRows]:
+        """Layer names, flags, and order stored on the stack group."""
+        return Attachment(key=f"{OWNERSHIP.key}_layers", form=LayerRows, owner=bpy.types.NodeTree, update=lambda addon: nullcontext(lambda _owner, _context: self.refresh[addon]()))
+
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """Native attachments and the scene execution scope shared with rendering."""
+        return self.rows, self.refresh, VIEW, self.layered, EXECUTING
+
+    @cached_property
+    def decoder(self) -> msgspec.msgpack.Decoder[Mapping[Identifier, StoredLayer]]:
+        """Decoder for layer keys and the registered effect records."""
+        return msgspec.msgpack.Decoder(GenericAlias(Mapping, (Identifier, GenericAlias(StoredLayer, (self.rows.form,)))))
+
+    def bound(self, addon: Addon) -> Outcome[LayerStackService]:
+        """Binds the layer records, native rows, and screen selection."""
+        return combined(self.layered.bound(addon), VIEW.bound(addon)).map(
+            lambda layer_rows, view: LayerStackService(
+                addon=addon, rows=self.rows, filtering=self.filtering, store=RecordProperty.of(addon.manifest.id, OWNERSHIP.key, self.decoder), layer_rows=layer_rows, view=view, flags=PassFlags.of()
+            )
+        )
+
+    def declarations(self, addon: Addon) -> Declarations:
+        """Registers stack ownership and subscribes reconciliation to native changes."""
+
+        def schedule() -> Outcome[None]:
+            self.refresh[addon]()
+            return Ok(None)
+
+        watched = ((bpy.types.RenderSettings, "film_transparent"), (bpy.types.ViewLayer, "name"), (bpy.types.ViewLayer, "use"), (bpy.types.Object, "lightgroup"), (bpy.types.World, "lightgroup"))
+        return (
+            OWNERSHIP,
+            Handler(bpy.app.handlers.load_post, schedule),
+            *(Subscription(owner, (prop.identifier,), schedule) for owner, prop in FRAMING.reads),
+            *(Subscription(owner, (name,), schedule) for owner, name in watched),
+        )
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -401,6 +458,38 @@ def nested_tree(addon: Addon, tree: bpy.types.NodeTree, layer: StackLayer) -> Op
             return NOTHING
 
 
+def sources(addon: Addon, scene: bpy.types.Scene, record: LayerStack, tree: bpy.types.NodeTree) -> Outcome[dict[Identifier, OutputPorts]]:
+    """Reads matching Render Layers and owned node outputs before planning a stack."""
+    live = KeyedTree.of(tree, addon.manifest.id).nodes
+    requested = (source.layer for layer in record.layers if isinstance((source := layer.source), RenderPass | Recombined))
+
+    def observed(passes: dict[str, OutputPorts]) -> Outcome[dict[Identifier, OutputPorts]]:
+        with ExitStack() as scope, bpy.context.temp_override(scene=scene):
+
+            @cache
+            def temporary() -> Outcome[bpy.types.CompositorNodeTree]:
+                return remove_on_exit(scope, bpy.data.node_groups.remove, new_group(bpy.types.CompositorNodeTree, tree.name))
+
+            @cache
+            def defaults(kind: type[bpy.types.Node]) -> Outcome[OutputPorts]:
+                return temporary().bind(lambda group: new_node(group, kind)).map(output_ports)
+
+            def outputs(layer: StackLayer) -> Outcome[OutputPorts]:
+                match layer.source, live.get(layer.node):
+                    case RenderPass(layer=name) | Recombined(layer=name), _:
+                        return Ok(passes[name])
+                    case NodeSource(node=identifier), node if node is not None and node.bl_idname == identifier:
+                        return Ok(output_ports(node))
+                    case NodeSource(node=identifier), _:
+                        return bpy_type(bpy.types.Node, identifier).bind(defaults)
+                    case Adjustment(), _:
+                        return Ok({})
+
+            return accumulated(outputs(layer).map(lambda found: (layer.node, found)) for layer in record.layers).map(dict[Identifier, OutputPorts])
+
+    return render_layers(scene, requested, lambda _layer, node: Ok(output_ports(node)), live.values()).bind(observed)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LayerRow", "LayerRows", "LayerStackService", "Selection", "StackView", "stacked_by"]
+__all__ = ["LayerRow", "LayerRows", "LayerStackService", "LayerStacks", "Selection", "StackView", "stacked_by"]

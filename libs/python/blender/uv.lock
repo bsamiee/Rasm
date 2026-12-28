@@ -1589,6 +1589,7 @@ dependencies = [
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-render-jobs" },
+    { name = "scipy" },
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
@@ -1815,12 +1816,10 @@ name = "rasm-darkroom"
 version = "0.0.0"
 source = { virtual = "../../../products/apps/blender/darkroom" }
 dependencies = [
-    { name = "cachetools" },
     { name = "expression" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
-    { name = "openimageio" },
     { name = "rasm-blender-addons", extra = ["telemetry"] },
     { name = "rasm-blender-blend-files" },
     { name = "rasm-blender-compositing" },
@@ -1834,7 +1833,6 @@ dependencies = [
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-render-jobs" },
-    { name = "scipy" },
 ]
 
 [[package]]
@@ -2162,6 +2160,7 @@ dependencies = [
     { name = "numpy" },
     { name = "opencolorio" },
     { name = "openimageio" },
+    { name = "rasm-bindings" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "scipy" },
@@ -2170,9 +2169,7 @@ dependencies = [
 
 [package.optional-dependencies]
 bake = [
-    { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "pyobjc-framework-cocoa", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "rasm-bindings", extra = ["metal"] },
 ]
 materialx = [
     { name = "materialx" },
@@ -2180,8 +2177,7 @@ materialx = [
 metal = [
     { name = "materialx" },
     { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "pyobjc-framework-cocoa", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "rasm-bindings", extra = ["metal"] },
 ]
 
 [package.dev-dependencies]
@@ -2201,6 +2197,7 @@ dependencies = [
     { name = "numpy" },
     { name = "openimageio" },
     { name = "pytest" },
+    { name = "rasm-bindings" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-testing" },

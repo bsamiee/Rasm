@@ -3,7 +3,7 @@
 [project]
 name              = "rasm-foundry"
 version           = "0.1.0"
-description       = "Command-line release of Persian and Arabic font faces: builds a declared set from its originals with rasm-typography, then checks, approves, and publishes it"
+description       = "Command-line release of Persian and Arabic font faces: builds a declared set from its originals with rasm-fonts, then checks, approves, and publishes it"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.foundry"]
 import-namespaces = ["rasm"]
@@ -16,8 +16,8 @@ dependencies = [
     "msgspec",         # Declaration, report, and stamp records with TOML and JSON codecs
     "packaging>=26.4", # Requirement markers the installed dependency closure walks, each evaluated against its requester's whole extras set from 26.4
     "rasm-cli",        # Process settings, results as JSON lines, fault exit statuses, and each invocation inside the telemetry scope
+    "rasm-fonts",      # Face construction, compilation, shaping approvals, and requirement checks
     "rasm-records",    # Fault results, record files, and atomic writes
-    "rasm-typography", # Face construction, compilation, shaping approvals, and requirement checks
     "ufoLib2",         # Width classes a declared face table names and the UFO source a family alignment rewrites
 ]
 

@@ -11,12 +11,11 @@ import pytest
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
-from rasm.addons.drawing.framebuffer import pixel_projection, read_pixels
+from rasm.addons.drawing.framebuffer import depth_tested, pixel_projection, read_pixels
 from rasm.addons.drawing.offscreen import Offscreen
 from rasm.addons.drawing.overlays import Overlay
-from rasm.addons.drawing.state import depth_tested
-from rasm.addons.image_editor.viewers import image_rect
 from rasm.addons.rectangles import Rect
+from rasm.addons.screens.image_editor import image_rect
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.windows import Window
 from rasm.datablocks.rna.writes import write
@@ -37,10 +36,10 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, addon: Addon, extension:
     space = area.spaces.active
     assert isinstance(space, bpy.types.SpaceImageEditor)
     shown = window.native
-    scopes, loupe = extension.module("review.scopes"), extension.module("review.loupe")
-    overlay = extension.vendored(Overlay)(area=scopes.IMAGE_AREA, read=lambda metrics: scopes.loupe_read(addon, metrics), draw=loupe.LoupeState.drawn)
+    readings = extension.module("rasm.review.readings")
+    overlay = extension.vendored(Overlay)(area=readings.IMAGE_AREA, read=lambda metrics: readings.loupe_read(addon, metrics), draw=readings.LoupeState.drawn)
     _, draw = overlay.acquired(addon, region="WINDOW")
-    switches = settled(scopes.SETTINGS.bound(addon)).struct(shown.screen)
+    switches = settled(readings.SETTINGS.bound(addon)).struct(shown.screen)
 
     width, height = 3840, 2160
     colors = ((0.125, 0.25, 0.5), (0.75, 0.375, 0.125))
@@ -54,7 +53,7 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, addon: Addon, extension:
         del plate
         image.update()
         unwrap(write(space, {"image": image}, scope=editor))
-        unwrap(write(switches, {"loupe": True, "loupe_zoom": loupe.LoupeZoom.X2.name}, scope=editor))
+        unwrap(write(switches, {"loupe": True, "loupe_zoom": readings.LoupeZoom.X2.name}, scope=editor))
         with bpy.context.temp_override(window=shown, area=area, region=region):
             bpy.ops.image.view_all(fit_view=True)
         area.tag_redraw()

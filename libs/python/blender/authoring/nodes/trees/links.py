@@ -1,9 +1,10 @@
-"""Links of live trees: making them, their order on a socket, the reroutes they run through, and their reconciliation."""
+"""Sockets and links of live trees: finding a socket, joining two, their order, the reroutes a link runs through, and their reconciliation."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack
 from functools import cache, partial, reduce
-from itertools import groupby
+from types import MappingProxyType
+from typing import Literal
 
 import bpy
 from expression import Error, Ok, option
@@ -14,8 +15,10 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.interfaces.items import matched_items
+from rasm.nodes.trees.declarations import applied_changes
 from rasm.nodes.trees.editing import remove_item
-from rasm.records.faults import combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, completed, Fault, Faults, Outcome, Reason
+from rasm.records.iterables import grouped
 from rasm.records.transactions import commit, unwrap
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -42,8 +45,8 @@ class SocketAddress(msgspec.Struct, frozen=True, kw_only=True):
             partial(Fault.of, Reason.ABSENT, self.node, member=self.identifier)
         )
 
-    def write(self, value: Value, scope: ExitStack, /) -> Outcome[bool]:
-        """Write the socket's default value, put back when the scope closes, and answer whether it changed."""
+    def write(self, value: Value, scope: ExitStack | None = None, /) -> Outcome[bool]:
+        """Write the socket's default value, put back when a scope closes, and answer whether it changed."""
         return self.socket().bind(lambda socket: write(socket, {"default_value": value}, scope=scope)).map(bool)
 
 
@@ -59,23 +62,31 @@ def links_of(socket: bpy.types.NodeSocket) -> tuple[bpy.types.NodeLink, ...]:
 
 
 def new_link(tree: bpy.types.NodeTree, source: bpy.types.NodeSocket, target: bpy.types.NodeSocket, *, verify_limits: bool = True, handle_dynamic_sockets: bool = False) -> Outcome[bpy.types.NodeLink]:
-    """Create a native link. Dynamic insertion may replace its endpoint sockets."""
+    """Create a native link, a fault for one Blender marks invalid. Dynamic insertion may replace its endpoint sockets."""
+
+    def judged(link: bpy.types.NodeLink) -> Outcome[bpy.types.NodeLink]:
+        refused = next(_invalid(tree, (link,)), None)
+        if refused is None:
+            return Ok(link)
+        tree.links.remove(link)
+        return Error(refused)
+
+    return _joined(tree, source, target, verify_limits=verify_limits, handle_dynamic_sockets=handle_dynamic_sockets).bind(judged)
+
+
+def _joined(tree: bpy.types.NodeTree, source: bpy.types.NodeSocket, target: bpy.types.NodeSocket, /, *, verify_limits: bool, handle_dynamic_sockets: bool) -> Outcome[bpy.types.NodeLink]:
+    """Creates a link whatever Blender makes of it, a fault for sockets it cannot join."""
     ports = (source.identifier, target.identifier)
-
-    def answered(link: bpy.types.NodeLink | None) -> Outcome[bpy.types.NodeLink]:
-        match link:
-            case bpy.types.NodeLink(is_valid=True):
-                return Ok(link)
-            case bpy.types.NodeLink():
-                tree.links.remove(link)
-                return Error(Fault.of(BlenderReason.REFUSED, tree.links, ValueError(f"Invalid link between {ports[0]!r} and {ports[1]!r}")))
-            case None:
-                return Error(Fault.of(Reason.ABSENT, tree.links, member=ports))
-
-    linked: Outcome[bpy.types.NodeLink | None] = catch(tree.links.new, exception=RuntimeError)(source, target, verify_limits=verify_limits, handle_dynamic_sockets=handle_dynamic_sockets).map_error(
+    made: Outcome[bpy.types.NodeLink | None] = catch(tree.links.new, exception=RuntimeError)(source, target, verify_limits=verify_limits, handle_dynamic_sockets=handle_dynamic_sockets).map_error(
         partial(Fault.of, BlenderReason.REFUSED, tree.links)
     )
-    return linked.bind(answered)
+    return made.bind(lambda link: option.of_optional(link).to_result_with(partial(Fault.of, Reason.ABSENT, tree.links, member=ports)))
+
+
+def _invalid(tree: bpy.types.NodeTree, links: Iterable[bpy.types.NodeLink], /) -> Iterator[Faults]:
+    """Faults of the links Blender marks invalid in the tree as it stands."""
+    ends = (endpoints(link) for link in links if not link.is_valid)
+    return (Fault.of(BlenderReason.REFUSED, tree.links, ValueError(f"Invalid link from {source.name} {outlet.name!r} to {target.name} {inlet.name!r}")) for source, outlet, target, inlet in ends)
 
 
 def endpoints(link: bpy.types.NodeLink, /) -> tuple[bpy.types.Node, bpy.types.NodeSocket, bpy.types.Node, bpy.types.NodeSocket]:
@@ -135,47 +146,50 @@ def preserve_links(tree: bpy.types.NodeTree, rollback: ExitStack, /) -> None:
     def restore() -> None:
         socket = cache(SocketAddress.socket)
         rows = completed(combined(socket(out), socket(inlet), Ok(muted)).outcome for out, inlet, muted in before)
-        unwrap(rows.bind(lambda links: reconcile_links(tree, links, top_first(tree), lambda _: True, restore=True)))
+        unwrap(rows.bind(lambda links: reconcile_links(tree, links, top_first(tree), restore=True)))
 
 
 def reconcile_links(
     tree: bpy.types.NodeTree,
     wanted: tuple[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None], ...],
     candidates: tuple[bpy.types.NodeLink, ...],
-    prune: Callable[[bpy.types.NodeLink], bool],
+    prune: Callable[[bpy.types.NodeLink], bool] = lambda _: True,
     /,
     *,
+    direct: bool = False,
     restore: bool = False,
     handle_dynamic_sockets: bool = False,
 ) -> Outcome[tuple[tuple[bpy.types.NodeLink, ...], bool]]:
-    """Matches links by the sockets they join, a link through reroutes by the socket the first starts at, and reorders only those this edit owns."""
-    traced = rerouted(tree)
-    direct = tuple(((link.from_socket, link.to_socket), link) for link in candidates)
-    ends = direct if restore else tuple(((traced(link)[0], link.to_socket), link) for link in candidates)
-    matched = matched_items(ends, ((source, target) for source, target, _ in wanted))
+    """Matches links by the sockets they join, one through reroutes by the socket the first starts at unless all are direct, and reorders only those this edit owns.
+
+    New links are judged once all of them are in place, as what a socket carries (a field, a grid, a
+    menu) follows from the links above it. A restore takes links back as they were, valid or not.
+
+    Returns:
+        The wanted links that stand in the tree, and whether any changed.
+    """
+    traced, exact = rerouted(tree), direct or restore
+    held = (((link.from_socket if exact else traced(link)[0], link.to_socket), link) for link in candidates)
     rows = tuple(
         (SocketAddress.of(source), SocketAddress.of(target), muted, link)
-        for (source, target, muted), link in zip(wanted, matched, strict=True)
-        if link is not None or restore or (source.enabled and target.enabled)
+        for (source, target, muted), link in zip(wanted, matched_items(held, ((source, target) for source, target, _ in wanted)), strict=True)
+        if link is not None or exact or (source.enabled and target.enabled)
     )
     kept = frozenset(link for *_, link in rows)
     obsolete = tuple(link for link in candidates if link not in kept and prune(link))
 
-    def connect(row: tuple[SocketAddress, SocketAddress, bool | None, bpy.types.NodeLink | None], /) -> Outcome[tuple[bpy.types.NodeLink, bool]]:
-        source, target, muted, held = row
-        wire = combined(source.socket(), target.socket()).bind(partial(new_link, tree, verify_limits=False, handle_dynamic_sockets=handle_dynamic_sockets)) if held is None else Ok(held)
-        return wire.bind(lambda link: write(link, {"is_muted": muted}).map(lambda prior: (link, held is None or bool(prior))) if muted is not None else Ok((link, held is None)))
+    def connect(row: tuple[SocketAddress, SocketAddress, bool | None, bpy.types.NodeLink | None], /) -> Outcome[tuple[bpy.types.NodeLink, bool, bool]]:
+        source, target, muted, live = row
+        joined = partial(_joined, tree, verify_limits=False, handle_dynamic_sockets=handle_dynamic_sockets)
+        wire = combined(source.socket(), target.socket()).bind(joined) if live is None else Ok(live)
+        return wire.bind(lambda link: write(link, {} if muted is None else {"is_muted": muted}).map(lambda prior: (link, live is None, live is None or bool(prior))))
 
-    def sort(additions: tuple[tuple[bpy.types.NodeLink, bool], ...], /) -> Outcome[tuple[tuple[bpy.types.NodeLink, ...], bool]]:
-        def socket_key(link: bpy.types.NodeLink) -> int:
-            _, _, _, socket = endpoints(link)
-            return socket.as_pointer()
-
-        connected = tuple(link for link, _ in reversed(additions))
-        multi = (link for link in connected if link.to_socket is not None and link.to_socket.is_multi_input)
-        groups = (tuple(items) for _, items in groupby(sorted(multi, key=socket_key), key=socket_key))
-        moved = completed(ordered(group) for group in groups if group != tuple(sorted(group, key=lambda link: link.multi_input_sort_id, reverse=True)))
-        return moved.map(lambda changed: (connected, bool(obsolete or changed) or any(wrote for _, wrote in additions)))
+    def sort(joined: tuple[tuple[bpy.types.NodeLink, bool, bool], ...], /) -> Outcome[tuple[tuple[bpy.types.NodeLink, ...], bool]]:
+        connected = tuple(link for link, _, _ in reversed(joined))
+        siblings = grouped((inlet.as_pointer(), link) for link in connected for _, _, _, inlet in (endpoints(link),) if inlet.is_multi_input)
+        moved = completed(ordered(links) for links in siblings.values() if links != tuple(sorted(links, key=lambda link: link.multi_input_sort_id, reverse=True)))
+        refused = moved.bind(lambda _: accumulated(Error(faults) for faults in (() if restore else _invalid(tree, (link for link, made, _ in joined if made)))))
+        return combined(moved, refused).map(lambda changed, _: (connected, bool(obsolete or changed) or any(wrote for _, _, wrote in joined)))
 
     return completed(remove_item(tree, link) for link in obsolete).bind(lambda _: completed(map(connect, reversed(rows)))).bind(sort)
 
@@ -193,10 +207,60 @@ def set_links(tree: bpy.types.NodeTree, rows: Iterable[tuple[bpy.types.NodeSocke
     """
     with ExitStack() as rollback:
         preserve_links(tree, rollback)
-        edit = reconcile_links(tree, tuple(rows), top_first(tree), lambda _: True, restore=True, handle_dynamic_sockets=True)
+        edit = reconcile_links(tree, tuple(rows), top_first(tree), direct=True, handle_dynamic_sockets=True)
         return commit(edit.map(lambda done: done[1]), rollback, scope)
+
+
+# --- [SOCKETS]
+
+
+def socket_at(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, identifier: str | int, aliases: Mapping[str, str] = MappingProxyType({}), /) -> Outcome[bpy.types.NodeSocket]:
+    """Finds socket by identifier, alias, or enabled position."""
+    return option.of_optional(socket_index(sockets, aliases).get(identifier)).to_result_with(lambda: Fault.of(Reason.ABSENT, sockets, member=identifier))
+
+
+def socket_index(sockets: Iterable[bpy.types.NodeSocket], aliases: Mapping[str, str] = MappingProxyType({}), /) -> dict[str | int, bpy.types.NodeSocket]:
+    """Index a live side by native ID, declared key, preferred label and enabled position."""
+    entries = tuple(sockets)
+    named = tuple(socket for socket in entries if not isinstance(socket, bpy.types.NodeSocketVirtual))
+    enabled = tuple(socket for socket in named if socket.enabled)
+    identifiers = {socket.identifier: socket for socket in entries}
+    return {
+        **dict(enumerate(enabled)),
+        **{socket.name: socket for socket in (*reversed(named), *reversed(enabled))},
+        **{key: identifiers[value] for key, value in aliases.items() if value in identifiers},
+        **identifiers,
+    }
+
+
+def set_defaults(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, values: Mapping[str, Value] | Mapping[str | int, Value], keyed: Mapping[str, str]) -> Outcome[None]:
+    """Writes defaults by identifier, declaration key, label, or enabled position."""
+    index = socket_index(sockets, keyed)
+    addressed = accumulated(
+        option.of_optional(index.get(address)).to_result_with(partial(Fault.of, Reason.ABSENT, sockets, member=address)).map(lambda socket, value=value: (socket, value))
+        for address, value in values.items()
+    )
+    with ExitStack() as rollback:
+        return commit(addressed.bind(lambda rows: applied_changes(write(socket, {"default_value": value}, scope=rollback).map(bool) for socket, value in rows)), rollback).map(lambda _: None)
+
+
+# --- [INTERFACES]
+
+
+def interface_of(tree: bpy.types.NodeTree, /) -> bpy.types.NodeTreeInterface:
+    """Returns tree interface, raising `TypeError` for a tree built without one."""
+    match tree.interface:
+        case bpy.types.NodeTreeInterface() as interface:
+            return interface
+        case _:
+            raise TypeError(tree)
+
+
+def interface_sockets(tree: bpy.types.NodeTree, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> Iterator[bpy.types.NodeTreeInterfaceSocket]:
+    """Reads live interface sockets of one native side in tree order, including panel toggles."""
+    return (item for item in interface_of(tree).items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket) and item.in_out == side)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SocketAddress", "endpoints", "links_of", "new_link", "set_links", "top_first"]
+__all__ = ["SocketAddress", "endpoints", "interface_sockets", "links_of", "new_link", "set_defaults", "set_links", "socket_at", "socket_index", "top_first"]

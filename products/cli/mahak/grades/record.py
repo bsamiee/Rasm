@@ -14,8 +14,8 @@ from rasm.mahak.judging.sessions import rubric
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor, Provenance
-from rasm.mahak.views.coverage import listed
 from rasm.mahak.views.frames import Side
+from rasm.mahak.views.matching import listed
 from rasm.records.faults import Outcome
 from rasm.records.files import RecordFile
 from rasm.records.iterables import grouped

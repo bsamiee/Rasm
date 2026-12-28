@@ -26,7 +26,7 @@ DEFAULT_TARGET: Final = TARGET_CHOICES[0][4]
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Queued(bpy.types.PropertyGroup):
+class SentPlan(bpy.types.PropertyGroup):
     """Key of the last dispatched plan, stored in the file text record, empty before the first dispatch."""
 
     plan: Annotated[str, bpy.props.StringProperty(name="Plan", description="Content key of the dispatched plan")]
@@ -112,4 +112,4 @@ class QueuePreferences(bpy.types.PropertyGroup):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["QueuePreferences", "Queued"]
+__all__ = ()

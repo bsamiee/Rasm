@@ -5,7 +5,7 @@ from functools import partial
 import numpy
 import PyOpenColorIO
 
-from rasm.rasters.camera.apertures import Aperture, Pupil
+from rasm.rasters.camera.lenses import Aperture, Pupil
 from rasm.rasters.frames import Raster, Rectangle
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture

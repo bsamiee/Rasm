@@ -8,6 +8,7 @@ import io
 import logging
 import os
 from pathlib import Path
+import socket
 
 from expression.collections import seq
 from hypothesis import given, strategies
@@ -47,7 +48,7 @@ def test_a_record_is_one_line_in_the_log_record_order(handler: logging.Handler, 
         f"{span.get_span_context().trace_flags:02x}",
     )
     assert line["attributes"] == {"code.file.path": "/srv/part.py", "code.line.number": 7, "code.function.name": "rendered"}
-    assert line["resource"] == {"service.name": "suite", "service.version": "1.2.3", "process.pid": os.getpid()}
+    assert line["resource"] == {"service.name": "suite", "service.version": "1.2.3", "host.name": socket.gethostname(), "process.pid": os.getpid()}
 
 
 def test_a_record_outside_a_span_and_without_a_level_holds_neither(handler: logging.Handler, entries: Callable[[], Iterator[dict[str, object]]]) -> None:

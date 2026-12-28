@@ -1,8 +1,9 @@
 """A comparison before anything is drawn: what stands beside a subject, what both hold and what is left to draw of them."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+import copy
 from functools import partial
-from itertools import starmap
+from itertools import chain, starmap
 from pathlib import Path
 
 from expression import Error, Ok, Some
@@ -18,13 +19,13 @@ from rasm.mahak.rendering.workers import drawing_code
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Captures, Evidence
 from rasm.mahak.subjects.catalog import Catalog, Subject
-from rasm.mahak.subjects.designs import Design
-from rasm.mahak.subjects.maps import Maps
+from rasm.mahak.subjects.surfaces import Design, Maps
 from rasm.mahak.views.frames import Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
 from rasm.mahak.views.windows import planned, Window
-from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.faults import combined, completed, Fault, keyed, Outcome, Reason
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -32,14 +33,15 @@ from rasm.records.faults import completed, Fault, Outcome, Reason
 class Prepared(msgspec.Struct, frozen=True, kw_only=True):
     """Both sides of a comparison with every picture known by name: those captured, and those a machine is still to draw.
 
-    `comparison` is what they will make, and `kept` the account its study already holds of it.
+    `comparison` is what they will make, and `kept` the account its study already holds of it. A side made of several
+    pieces has a drawing for each, by the name of its specimen.
     """
 
     candidate: Subject
     reference: Subject | None
     comparison: Comparison
     captured: Mapping[Side, Evidence]
-    drawings: Mapping[Side, tuple[Drawing, tuple[Window, ...]]]
+    drawings: Mapping[tuple[Side, str], tuple[Drawing, tuple[Window, ...]]]
     kept: Comparison | None = None
 
     @property
@@ -64,13 +66,13 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             The comparison as its study holds it. Pictures drawn again for an account that shows them all only take the place of files that are gone.
         """
-        sides = dict(zip(self.drawings, drawn, strict=True))
+        sides = {side: Evidence.joined(parts) for side, parts in grouped(zip((side for side, _ in self.drawings), drawn, strict=True)).items()}
         match self.kept:
             case None:
                 return self.comparison.assembled({**self.captured, **sides}).bind(Comparison.exposed).map(measured).bind(Comparison.written)
             case kept:
                 files = {frame.source: str(path) for evidence in sides.values() for frame, path in evidence.frames}
-                return msgspec.structs.replace(kept, rasters={**kept.rasters, **files}).written()
+                return copy.replace(kept, rasters={**kept.rasters, **files}).written()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -84,7 +86,7 @@ def opposed(catalog: Catalog, subject: Subject, word: str | None, /) -> Outcome[
             case None, None:
                 return Error(Fault.of(Reason.UNMET, subject.name, member=f"--medium, one of {', '.join(Medium)}"))
             case None, Medium() as medium:
-                return msgspec.structs.replace(catalog, medium=medium).subject(subject.word).map(lambda own: (own, reference, medium))
+                return copy.replace(catalog, medium=medium).subject(subject.word).map(lambda own: (own, reference, medium))
             case Medium() as medium, other if other in {None, medium}:
                 return Ok((subject, reference, medium))
             case medium, other:
@@ -129,33 +131,50 @@ def prepared(
     items = {side: item for side, item in ((Side.CANDIDATE, candidate), (Side.REFERENCE, reference)) if item is not None}
     crossed = next((own for own in (thickness, *(item.thickness for item in items.values())) if own is not None), None)
 
-    def read(side: Side, item: Subject, /) -> Outcome[Evidence | Drawing]:
+    def formed(item: Subject, pieces: Mapping[str, Design | Maps], library: Shaders | None, /) -> Outcome[Mapping[str, Drawing]]:
+        return keyed((name, surfaced(copy.replace(item, source=piece), library)) for name, piece in pieces.items())
+
+    def read(side: Side, item: Subject, /) -> Outcome[Evidence | Mapping[str, Drawing]]:
         match item.source:
             case Captures() as captures:
                 return acquired(side, captures)
-            case Design():
-                return source.bind(lambda library: surfaced(item, library))
-            case Maps():
-                return surfaced(item, None)
+            case Design() as design:
+                return combined(design.pieces, source).bind(partial(formed, item))
+            case Maps() as maps:
+                return formed(item, {"": maps}, None)
 
-    def held(sources: tuple[Evidence | Drawing, ...], /) -> Outcome[Prepared]:
+    def synonyms(library: Shaders | None, /) -> Iterator[str]:
+        """Words people have for the finished materials either side is made of."""
+        stages = chain.from_iterable(item.source.document.stages for item in items.values() if isinstance(item.source, Design))
+        names = frozenset(str(stage["chain"]) for stage in stages if "chain" in stage)
+        return (word for name in names if library is not None and name in library.finished for word in library.finished[name].synonyms)
+
+    def held(sources: tuple[Evidence | Mapping[str, Drawing], ...], /) -> Outcome[Prepared]:
         captured = {side: own for side, own in zip(items, sources, strict=True) if isinstance(own, Evidence)}
-        surfaces = {side: own for side, own in zip(items, sources, strict=True) if isinstance(own, Drawing)}
-        spans = tuple(drawing.bounds for drawing in surfaces.values() if drawing.bounds is not None)
-        windows = partial(
-            planned,
-            lights=lights,
-            bounds=(min(wide for wide, _ in spans), min(high for _, high in spans)) if spans else None,
-            texel=max(drawing.texel for drawing in surfaces.values()) if len(surfaces) == len(Side) else 0.0,
-            thickness=crossed,
-            pixels=pixels,
-            opposite=tuple(frame for evidence in captured.values() for frame, _ in evidence.frames),
+        surfaces = {side: own for side, own in zip(items, sources, strict=True) if not isinstance(own, Evidence)}
+
+        def windows(side: Side, at: int, name: str, drawing: Drawing, /) -> tuple[Window, ...]:
+            beside = tuple(other for own, others in surfaces.items() if own is not side for other in others.values())
+            spans = tuple(other.bounds for other in (drawing, *beside) if other.bounds is not None)
+            shown = planned(
+                side,
+                tuple(view for view in medium.views if view in views),
+                seed,
+                lights=lights,
+                bounds=(min(wide for wide, _ in spans), min(high for _, high in spans)) if spans else None,
+                texel=max(other.texel for other in (drawing, *beside)) if beside else 0.0,
+                thickness=crossed,
+                pixels=pixels,
+                opposite=tuple(frame for evidence in captured.values() for frame, _ in evidence.frames),
+                piece=(at, len(surfaces[side])),
+            )
+            return tuple(map(partial(_foreseen, drawing, name), shown))
+
+        drawings = {(side, name): (drawing, windows(side, at, name, drawing)) for side, own in surfaces.items() for at, (name, drawing) in enumerate(own.items())}
+        foreseen = grouped(
+            (side, Evidence(frames=tuple((frame, Path()) for window in shown for frame in window.frames), identity=drawing.name, provenance=copy.replace(drawing.provenance, revision="")))
+            for (side, _), (drawing, shown) in drawings.items()
         )
-        drawings = {side: (drawing, tuple(map(partial(_foreseen, drawing), windows(side, tuple(view for view in medium.views if view in views), seed)))) for side, drawing in surfaces.items()}
-        foreseen = {
-            side: Evidence(frames=tuple((frame, Path()) for window in shown for frame in window.frames), identity=drawing.name, provenance=msgspec.structs.replace(drawing.provenance, revision=""))
-            for side, (drawing, shown) in drawings.items()
-        }
         stated = Comparison(
             subject=candidate.name,
             word=candidate.word,
@@ -163,22 +182,22 @@ def prepared(
             study=study,
             home=str(home),
             seed=seed,
-            families=frozenset[str]().union(*(item.families for item in items.values())),
+            families=frozenset[str]().union(*(item.families for item in items.values()), source.map(synonyms).default_value(())),
             thickness=crossed,
             anchor=candidate.anchor,
             missing=candidate.missing,
         )
-        return stated.assembled({side: {**captured, **foreseen}[side] for side in items}).map(
+        return stated.assembled({side: captured[side] if side in captured else Evidence.joined(foreseen[side]) for side in items}).map(
             lambda comparison: Prepared(candidate=candidate, reference=reference, comparison=comparison, captured=captured, drawings=drawings, kept=_kept(comparison, captured))
         )
 
     return completed(starmap(read, items.items())).bind(held)
 
 
-def _foreseen(drawing: Drawing, window: Window, /) -> Window:
-    """Names the pictures of a window by what they will be drawn from, the same before they exist and on every machine that draws them."""
+def _foreseen(drawing: Drawing, piece: str, window: Window, /) -> Window:
+    """Names the pictures of a window by what they will be drawn from, the same before they exist and on every machine that draws them, and by the piece they show where there are several."""
     name = named(drawing.name, drawing_code(), window)
-    return msgspec.structs.replace(window, frames=tuple(msgspec.structs.replace(frame, source=f"{name}-{frame.match}") for frame in window.frames))
+    return copy.replace(window, frames=tuple(copy.replace(frame, source=f"{name}-{frame.match}", specimen=piece or frame.specimen) for frame in window.frames))
 
 
 def _kept(comparison: Comparison, captured: Mapping[Side, Evidence], /) -> Comparison | None:
@@ -186,6 +205,6 @@ def _kept(comparison: Comparison, captured: Mapping[Side, Evidence], /) -> Compa
     match Comparison.account(comparison.folder).found():
         case Ok(Some(kept)) if {frame.file for frame in comparison.frames if not frame.crop} <= kept.pictures.keys():
             files = {frame.source: str(path) for evidence in captured.values() for frame, path in evidence.frames}
-            return msgspec.structs.replace(kept, subject=comparison.subject, word=comparison.word, home=comparison.home, rasters={**kept.rasters, **files})
+            return copy.replace(kept, subject=comparison.subject, word=comparison.word, home=comparison.home, rasters={**kept.rasters, **files})
         case _:
             return None

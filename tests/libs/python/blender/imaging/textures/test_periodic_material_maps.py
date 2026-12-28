@@ -11,8 +11,8 @@ import pytest
 
 from rasm.records.faults import Outcome
 from rasm.records.progress import run_steps
+from rasm.testing.listings import material_listing
 from rasm.testing.outcomes import settled
-from rasm.testing.shaders import material_listing
 from rasm.textures.materials.listing import Channel, Listing, Plane
 from rasm.textures.materials.maps import MaterialFile, MaterialMaps, Window
 

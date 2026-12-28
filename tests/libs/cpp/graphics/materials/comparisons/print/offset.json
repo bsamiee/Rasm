@@ -5,8 +5,7 @@
         "families": ["offset lithograph", "four-color process", "halftone"],
         "formed": [
             { "stage": "picture", "file": "pictures/market.jpg", "width": 0.24 },
-            { "stage": "print_process", "base": "offset" },
-            { "stage": "paper_sheet", "size": [0.26, 0.16] }
+            { "stage": "print", "base": "offset", "sheet": { "paper": { "size": [0.26, 0.16] } } }
         ]
     },
     {
@@ -15,9 +14,25 @@
         "families": ["offset lithograph", "four-color process", "halftone"],
         "formed": [
             { "stage": "picture", "file": "pictures/market.jpg", "width": 0.24 },
-            { "stage": "print_process", "base": "offset" },
-            { "stage": "print_plates", "base": "offset", "0": { "screen": { "angle": 1.308997 } }, "1": { "offset": [0.00012, -5e-5], "screen": { "angle": 0.261799 } }, "2": { "screen": { "angle": 0.785398 } } },
-            { "stage": "paper_sheet", "size": [0.26, 0.16] }
+            { "stage": "print", "base": "offset", "plates": { "black": { "screen": { "angle": 1.308997 } }, "cyan": { "offset": [0.00012, -5e-5] }, "magenta": { "screen": { "angle": 0.785398 } } }, "sheet": { "paper": { "size": [0.26, 0.16] } } }
+        ]
+    },
+    {
+        "name": "market-over-parrots",
+        "medium": "print",
+        "families": ["offset lithograph", "poster", "decollage"],
+        "source": "A poster pasted over an older one and torn back from its corner. The tear is a choice",
+        "formed": [
+            { "stage": "picture", "file": "pictures/market.jpg", "width": 0.42 },
+            {
+                "stage": "print",
+                "base": "offset",
+                "sheet": { "base": "pasted", "paper": { "size": [0.42, 0.297] }, "rips": [{ "base": "corner", "count": 5 }], "points": [{ "place": [0.215, -0.03] }, { "place": [0.15, -0.05] }, { "place": [0.1, -0.035] }, { "place": [0.06, -0.09] }, { "place": [0.03, -0.155] }] },
+                "on": [
+                    { "stage": "picture", "file": "pictures/parrots.jpg", "width": 0.42 },
+                    { "stage": "print", "base": "screen_print", "sheet": { "base": "aged", "paper": { "size": [0.42, 0.297] } } }
+                ]
+            }
         ]
     }
 ]

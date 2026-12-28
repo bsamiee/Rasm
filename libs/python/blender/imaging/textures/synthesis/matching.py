@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from itertools import accumulate
 import math
-from typing import Self
+from typing import Final, Self
 
 import msgspec
 import numpy
@@ -11,7 +11,12 @@ from numpy.typing import NDArray
 from scipy.fft import irfft2, next_fast_len, rfft2
 
 from rasm.textures.materials.listing import Plane, Transform
-from rasm.textures.synthesis.placements import Grid, Placement
+from rasm.textures.synthesis.exemplars import Grid, Placement
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_SHRUNK: Final = 4
+_SEARCHED: Final = 4
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -39,6 +44,14 @@ class Surroundings(msgspec.Struct, frozen=True, eq=False):
     painted: Plane
     needed: NDArray[numpy.bool]
 
+    @property
+    def shrunk(self) -> Self:
+        """The same window at the size orientations are ranked at."""
+        painted = _shrunk(self.painted)
+        shared = _shrunk(self.shared[..., None])
+        values, wanted = _shrunk(self.values * self.shared[..., None]) / numpy.maximum(shared, 1e-6), _shrunk(self.wanted * self.painted) / numpy.maximum(painted, 1e-6)
+        return type(self)(values, shared[..., 0], wanted, painted, _shrunk(self.needed[..., None])[..., 0] == 1.0)
+
 
 class Fit(msgspec.Struct, frozen=True):
     """A place in an oriented exemplar, the top left texel of the patch there."""
@@ -58,7 +71,9 @@ class Candidates(msgspec.Struct, frozen=True, eq=False):
     texels: NDArray[numpy.intp]
     relief: bool
     searched: int
-    _spectra: tuple[tuple[tuple[int, int], NDArray[numpy.complex64]], ...]
+    _size: tuple[int, int]
+    _spectra: tuple[NDArray[numpy.complex64], ...]
+    _rough: "Candidates | None"
 
     @classmethod
     def of(cls, grids: Sequence[Grid], guided: Sequence[Plane], turns: Sequence[tuple[Placement, ...]], held: Sequence[Placement], /, *, axes: int, relief: bool) -> Self:
@@ -90,14 +105,17 @@ class Candidates(msgspec.Struct, frozen=True, eq=False):
         orientations = tuple(Orientation(way.source, way.derivative, shape, begin) for way, shape, begin in zip(ways, shapes, begins))
         searched = sum(map(len, turns))
 
-        def spectrum(shape: tuple[int, int], features: Plane, guides: Plane, held: NDArray[numpy.bool], /) -> tuple[tuple[int, int], NDArray[numpy.complex64]]:
-            size = (next_fast_len(shape[0], real=True), next_fast_len(shape[1], real=True))
+        size = (next_fast_len(max(shape[0] for shape in shapes[:searched]), real=True), next_fast_len(max(shape[1] for shape in shapes[:searched]), real=True))
+
+        def spectrum(shape: tuple[int, int], features: Plane, guides: Plane, held: NDArray[numpy.bool], /) -> NDArray[numpy.complex64]:
             lanes = numpy.concatenate((features, numpy.square(features).sum(axis=1, keepdims=True), numpy.ones((len(held), 1)), guides, numpy.square(guides)), axis=1) * held[:, None]
             lanes[:, features.shape[1] + 1] = ~held
-            return size, numpy.asarray(rfft2(numpy.moveaxis(lanes.reshape(*shape, -1), -1, 0).astype(numpy.float32), s=size, workers=-1), numpy.complex64)
+            return numpy.asarray(rfft2(numpy.moveaxis(lanes.reshape(*shape, -1), -1, 0).astype(numpy.float32), s=size, workers=-1), numpy.complex64)
 
         spectra = tuple(map(spectrum, shapes[:searched], values, shown, usable))
-        return cls(orientations, numpy.concatenate(values), numpy.concatenate(shown), numpy.concatenate(usable), numpy.concatenate(texels), relief, searched, spectra)
+        smaller = [Grid(_shrunk(grid.values), _shrunk(grid.usable[..., None])[..., 0] == 1.0, grid.periodic) for grid in grids] if searched > 2 * _SEARCHED and min(size) >= 32 * _SHRUNK else []
+        rough = cls.of(smaller, [_shrunk(plane) for plane in guided], turns, (), axes=axes, relief=relief) if smaller and all(grid.usable.any() for grid in smaller) else None
+        return cls(orientations, numpy.concatenate(values), numpy.concatenate(shown), numpy.concatenate(usable), numpy.concatenate(texels), relief, searched, size, spectra, rough)
 
     def under(self, fit: Fit, shape: tuple[int, int], /) -> NDArray[numpy.intp]:
         """Index of every texel of a window laid at a fit."""
@@ -111,6 +129,9 @@ class Candidates(msgspec.Struct, frozen=True, eq=False):
         Returns:
             Mean squared distance by the top left texel, absent where the window is larger than the exemplar. A place that leaves needed texels uncovered costs far more than any mismatch.
         """
+        rough = None if self._rough is None or min(window.shared.shape) < 4 * _SHRUNK else self._rough.mismatches(window.shrunk, guidance)
+        ranks = numpy.zeros(self.searched) if rough is None else numpy.asarray([math.inf if cost is None else float(cost.min()) for cost in rough])
+        likely = set(numpy.argsort(ranks, stable=True)[: self.searched if rough is None else _SEARCHED].tolist())
         rows, columns = window.shared.shape
         mass = max(float(window.shared.sum()), 1e-6)
         lanes, guides = window.values.shape[2], window.wanted.shape[2]
@@ -120,28 +141,32 @@ class Candidates(msgspec.Struct, frozen=True, eq=False):
         own = float((window.shared[..., None] * numpy.square(window.values)).sum())
         level = float((window.shared * window.values[..., 0]).sum()) if self.relief else 0.0
         aim = float((asked * window.wanted).sum())
-        turned = {size: numpy.conj(rfft2(layers, s=size, workers=-1)) for size in {size for size, _ in self._spectra}}
+        seen = numpy.conj(rfft2(layers, s=self._size, workers=-1))
 
-        def found(orientation: Orientation, size: tuple[int, int], spectra: NDArray[numpy.complex64], /) -> Plane | None:
-            if rows > orientation.shape[0] or columns > orientation.shape[1]:
+        def found(number: int, orientation: Orientation, spectra: NDArray[numpy.complex64], /) -> Plane | None:
+            if number not in likely or rows > orientation.shape[0] or columns > orientation.shape[1]:
                 return None
-            seen = turned[size]
             split = lanes + 2
             squares = seen[lanes] * spectra[lanes] - 2.0 * (seen[:lanes] * spectra[:lanes]).sum(axis=0)
             bare = seen[lanes + 1] * spectra[lanes + 1]
             shift = seen[lanes] * spectra[0]
             steer = (seen[split + guides :] * spectra[split + guides :] - 2.0 * seen[split : split + guides] * spectra[split : split + guides]).sum(axis=0)
             places = numpy.s_[:, : orientation.shape[0] - rows + 1, : orientation.shape[1] - columns + 1]
-            apart, uncovered, heights, aside = irfft2(numpy.stack((squares, bare, shift, steer)), s=size, workers=-1)[places]
+            apart, uncovered, heights, aside = irfft2(numpy.stack((squares, bare, shift, steer)), s=self._size, workers=-1)[places]
             leveled = numpy.square(level - heights) / mass if self.relief else 0.0
             return numpy.asarray(
                 numpy.maximum(apart + own - leveled, 0.0) / mass + guidance * numpy.maximum(aside + aim, 0.0) / window.shared.size + 100.0 * numpy.rint(uncovered) / window.shared.size, numpy.float32
             )
 
-        return [found(orientation, size, spectra) for orientation, (size, spectra) in zip(self.orientations, self._spectra)]
+        return [found(number, orientation, spectra) for number, (orientation, spectra) in enumerate(zip(self.orientations, self._spectra))]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _shrunk(plane: Plane | NDArray[numpy.bool], /) -> Plane:
+    rows, columns, lanes = plane.shape[0] // _SHRUNK, plane.shape[1] // _SHRUNK, plane.shape[2]
+    return plane[: rows * _SHRUNK, : columns * _SHRUNK].reshape(rows, _SHRUNK, columns, _SHRUNK, lanes).mean(axis=(1, 3), dtype=numpy.float32)
 
 
 def spacing(grid: Grid, /) -> tuple[tuple[float, float], tuple[float | None, float | None]]:
@@ -154,8 +179,10 @@ def spacing(grid: Grid, /) -> tuple[tuple[float, float], tuple[float | None, flo
     mean = grid.values[held].mean(axis=0)
     centered = numpy.where(held[..., None], grid.values - mean, 0.0)
     size = tuple(next_fast_len(2 * extent, real=True) for extent in held.shape)
-    power = numpy.square(abs(rfft2(numpy.moveaxis(centered, -1, 0), s=size, workers=-1))).sum(axis=0)
-    pairs = irfft2(numpy.square(abs(rfft2(held.astype(numpy.float64), s=size, workers=-1))), s=size)
+    spectra = rfft2(numpy.moveaxis(centered, -1, 0), s=size, workers=-1)
+    shown = rfft2(held.astype(numpy.float64), s=size, workers=-1)
+    power = (numpy.square(spectra.real) + numpy.square(spectra.imag)).sum(axis=0)
+    pairs = irfft2(numpy.square(shown.real) + numpy.square(shown.imag), s=size)
     alike = irfft2(power, s=size) / numpy.maximum(pairs, 1.0)
     alike /= max(float(alike[0, 0]), 1e-12)
 

@@ -4,22 +4,21 @@ from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, ExitStack
 from functools import partial
-from typing import Self, TYPE_CHECKING
+from typing import override, Self, TYPE_CHECKING
 
-from bl_ui import UI_MT_button_context_menu, UI_MT_list_item_context_menu
 import bpy
 from expression import Ok
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.addons.layout.buttons import Button, operator_context, popup_of
-from rasm.addons.layout.data_paths import DataPath
-from rasm.addons.layout.items import Content, drawing, host_draw, Keyed, Layout, separator
-from rasm.addons.operators.calls import OperatorCall, PopupKind, PopupTarget
-from rasm.addons.operators.operator import Draw, OperatorType, polled
+from rasm.addons.layout.buttons import Button, operator_context
+from rasm.addons.layout.items import Content, drawing, host_draw, Layout, separator
+from rasm.addons.layout.properties import DataPath
+from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupKind, PopupTarget
+from rasm.addons.operators.operator import OperatorType, polled
 from rasm.addons.panels import Panel
 from rasm.addons.registration.classes import Interface
-from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.addons.registration.declarations import Declarations, declared_by, Keyed
 from rasm.addons.registration.lifetimes import hook_draw
 from rasm.datablocks.operators import operator_type, OperatorFunction
 from rasm.datablocks.rna.conditions import Condition
@@ -61,7 +60,7 @@ class Pie(msgspec.Struct, frozen=True, kw_only=True):
         return tuple(map(slot, stated[: next((end for end in range(len(stated), 0, -1) if stated[end - 1] is not None), 0)]))
 
 
-class Menu(Keyed, frozen=True, kw_only=True):
+class Menu(PopupClass, frozen=True, kw_only=True):
     """Menu of items, or a pie menu of the items around the pointer.
 
     `order` picks and arranges items by index each time the menu opens. `search` finds an item by typing.
@@ -87,25 +86,23 @@ class Menu(Keyed, frozen=True, kw_only=True):
         return cls(key=key, title=title, description=description, items=flat, condition=condition, search=search)
 
     @property
-    def target(self) -> PopupTarget:
-        """Menu as buttons and shortcuts open it."""
-        return PopupTarget(self.key, PopupKind.PIE if isinstance(self.items, Pie) else PopupKind.MENU)
-
-    @property
-    def popup(self) -> OperatorCall:
-        """Opens the menu at the pointer from a shortcut."""
-        return OperatorCall(self.target)
+    @override
+    def kind(self) -> PopupKind:
+        """Opens as a pie where the items stand around the pointer."""
+        return PopupKind.PIE if isinstance(self.items, Pie) else PopupKind.MENU
 
     @property
     def _content(self) -> tuple[Content, ...]:
         return (Layout(*self.items.slots, sublayout=lambda layout: layout.menu_pie()),) if isinstance(self.items, Pie) else self.items
 
+    @override
     def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires what the items reach, then the menu class."""
-        return (*declared_by(self._content), Interface(lambda: drawing(addon, self._content, order=self.order).map(partial(self._class, addon))))
+        return (*declared_by(self._content), Interface(lambda: Ok((self._class(addon),))))
 
-    def _class(self, addon: Addon, draw: Draw[BpyStruct], /) -> tuple[type[bpy.types.Menu]]:
-        name = self.target.idname(addon)
+    def _class(self, addon: Addon, /) -> type[bpy.types.Menu]:
+        name, title = self.target.idname(addon), label(self.key) if self.title is None else self.title
+        draw = drawing(addon, self._content, order=self.order)
         find = Button(OperatorCall(bpy.ops.wm.search_single_menu, {"menu_idname": name}), text="Search...", icon="VIEWZOOM")
 
         def searched(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon) -> None:
@@ -117,14 +114,14 @@ class Menu(Keyed, frozen=True, kw_only=True):
 
         members = {
             "bl_idname": name,
-            "bl_label": label(self.key) if self.title is None else self.title,
+            "bl_label": title,
             "bl_description": self.description,
             "bl_owner_id": addon.package,
             "bl_options": {"SEARCH_ON_KEY_PRESS"} if self.search else set(),
             **polled(self.condition),
-            "draw": host_draw(searched if self.search else draw, addon),
+            "draw": host_draw(title, searched if self.search else draw, addon),
         }
-        return (type(name, (bpy.types.Menu,), members),)
+        return type(name, (bpy.types.Menu,), members)
 
 
 class Header(Keyed, frozen=True, kw_only=True):
@@ -136,11 +133,15 @@ class Header(Keyed, frozen=True, kw_only=True):
     region: "rna_enums.RegionTypeItems" = "HEADER"
     condition: Condition | None = None
 
+    def names(self, addon: Addon, /) -> tuple[str, ...]:
+        """Returns the class name."""
+        return (addon.name(bpy.types.Header, self.key),)
+
     def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires what the items and menus reach, then the header class."""
 
-        def classed(draw: Draw[BpyStruct], menus: type[bpy.types.Menu] | None) -> tuple[type[bpy.types.Header]]:
-            name = addon.name(bpy.types.Header, self.key)
+        def classed(menus: type[bpy.types.Menu] | None) -> tuple[type[bpy.types.Header]]:
+            draw, (name,) = drawing(addon, self.items), self.names(addon)
 
             def shown(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon) -> None:
                 if self.condition is None or self.condition.holds(context):
@@ -148,27 +149,36 @@ class Header(Keyed, frozen=True, kw_only=True):
                         menus.draw_collapsible(context, layout)
                     draw(layout, context, data, held)
 
-            return (type(name, (bpy.types.Header,), {"bl_idname": name, "bl_space_type": self.space, "bl_region_type": self.region, "draw": host_draw(shown, addon)}),)
+            return (type(name, (bpy.types.Header,), {"bl_idname": name, "bl_space_type": self.space, "bl_region_type": self.region, "draw": host_draw(name, shown, addon)}),)
 
         def build() -> Outcome[tuple[type[bpy.types.Header]]]:
-            target = popup_of(self.menus)
+            target = PopupTarget.of(self.menus)
             menus: Outcome[type[bpy.types.Menu] | None] = Ok(None) if target is None else bpy_type(bpy.types.Menu, target.idname(addon))
-            return combined(drawing(addon, self.items), menus).map(classed)
+            return menus.map(classed)
 
         return (*declared_by((self.menus, *self.items)), Interface(build))
 
 
-class ContextMenu(msgspec.Struct, frozen=True):
-    """Blender's right-click menu while the pointer is over one property, operator, kind of data or condition."""
+class Append(msgspec.Struct, frozen=True, kw_only=True):
+    """Items added after the content of a menu, header or panel, or before it with `prepend`.
 
-    hovered: type[BpyStruct] | DataPath | OperatorType | OperatorFunction | Condition
-    menu: type[UI_MT_button_context_menu | UI_MT_list_item_context_menu] = UI_MT_button_context_menu
+    A panel takes them at each of its places. `hovered` shows them in a right-click menu while the pointer is over one property, operator or kind of data.
+    """
 
-    def test(self, addon: Addon, /) -> Outcome[Callable[[bpy.types.Context], bool]]:
-        """Resolves what the pointer has to be over once."""
+    target: "Menu | Panel | Header | StockLayout"
+    items: tuple[Content, ...]
+    hovered: type[BpyStruct] | DataPath | OperatorType | OperatorFunction | None = None
+    prepend: bool = False
+    condition: Condition | None = None
+
+    def declarations(self, addon: Addon, /) -> Declarations:
+        """Acquires the target and what the items reach, then the added draw."""
+        return (*declared_by((self.target, self.hovered, *self.items)), Interface(lambda: self._added(addon)))
+
+    def _hovers(self, addon: Addon, /) -> Outcome[Callable[[bpy.types.Context], bool]]:
         match self.hovered:
-            case Condition() as condition:
-                return Ok(condition.holds)
+            case None:
+                return Ok(lambda _context: True)
             case DataPath() as path:
                 return path.resolved(addon).map(lambda found: lambda context: getattr(context, "button_prop", None) == found.descriptor.prop)
             case type() as kind:
@@ -178,61 +188,29 @@ class ContextMenu(msgspec.Struct, frozen=True):
                     lambda kind: lambda context: (held := getattr(context, "button_operator", None)) is not None and rna_definition(held) == kind
                 )
 
-
-class Append(msgspec.Struct, frozen=True, kw_only=True):
-    """Items added after the content of a menu, header or panel, or before it with `prepend`.
-
-    A panel takes them at each of its places, and a `ContextMenu` while the pointer is over what it names.
-    """
-
-    target: "Menu | Header | Panel | ContextMenu | StockLayout"
-    items: tuple[Content, ...]
-    prepend: bool = False
-    condition: Condition | None = None
-
-    def declarations(self, addon: Addon, /) -> Declarations:
-        """Acquires the target and what the items reach, then the added draw."""
-        target = self.target.hovered if isinstance(self.target, ContextMenu) else self.target
-        return (*declared_by((target, *self.items)), Interface(lambda: self._added(addon)))
-
-    def _targets(self, addon: Addon, /) -> "Outcome[tuple[StockLayout, ...]]":
-        match self.target:
-            case Panel() as panel:
-                return accumulated(bpy_type(bpy.types.Panel, name) for name in panel.names(addon))
-            case Menu(target=target):
-                return bpy_type(bpy.types.Menu, target.idname(addon)).map(lambda kind: (kind,))
-            case Header(key=key):
-                return bpy_type(bpy.types.Header, addon.name(bpy.types.Header, key)).map(lambda kind: (kind,))
-            case ContextMenu(menu=menu):
-                return Ok((menu,))
-            case stock:
-                return Ok((stock,))
-
     @contextmanager
     def _added(self, addon: Addon, /) -> Generator[Outcome[None]]:
-        hovering = self.target.test(addon) if isinstance(self.target, ContextMenu) else Ok(lambda _context: True)
+        target = self.target
+        kinds: Outcome[tuple[type, ...]] = Ok((target,)) if isinstance(target, type) else accumulated(bpy_type(bpy.types.bpy_struct, name) for name in target.names(addon))
         with ExitStack() as stack:
 
-            def added(kinds: "tuple[StockLayout, ...]", draw: Draw[BpyStruct], hovers: Callable[[bpy.types.Context], bool]) -> None:
-                def around(kind: "StockLayout") -> Draw[BpyStruct]:
-                    spaced = issubclass(kind, bpy.types.Menu)
+            def added(found: tuple[type, ...], hovers: Callable[[bpy.types.Context], bool]) -> None:
+                draw = drawing(addon, self.items)
 
-                    def shown(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon) -> None:
-                        if (self.condition is None or self.condition.holds(context)) and hovers(context):
-                            if spaced and not self.prepend:
-                                layout.separator()
-                            draw(layout, context, data, held)
-                            if spaced and self.prepend:
-                                layout.separator()
+                def shown(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon, *, spaced: bool) -> None:
+                    if (self.condition is None or self.condition.holds(context)) and hovers(context):
+                        if spaced and not self.prepend:
+                            layout.separator()
+                        draw(layout, context, data, held)
+                        if spaced and self.prepend:
+                            layout.separator()
 
-                    return shown
+                for kind in found:
+                    stack.callback(hook_draw(kind, host_draw(kind.__name__, partial(shown, spaced=issubclass(kind, bpy.types.Menu)), addon), prepend=self.prepend))
 
-                for kind in kinds:
-                    stack.callback(hook_draw(kind, host_draw(around(kind), addon), prepend=self.prepend))
-
-            yield combined(self._targets(addon), drawing(addon, self.items), hovering).map(added)
+            yield combined(kinds, self._hovers(addon)).map(added)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Append", "ContextMenu", "Header", "Menu", "Pie"]
+__all__ = ["Append", "Header", "Menu", "Pie"]

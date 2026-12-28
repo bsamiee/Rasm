@@ -22,7 +22,7 @@ from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.formats import Deflate, Storage
 from rasm.rasters.files.images import ImageFile, opened, read_file
 from rasm.textures.errors import MaterialXError
-from rasm.textures.materialx.graph import unwrap
+from rasm.textures.materialx.networks import unwrap
 
 sdf, shade = map(import_module, ("pxr.Sdf", "pxr.UsdShade"))
 

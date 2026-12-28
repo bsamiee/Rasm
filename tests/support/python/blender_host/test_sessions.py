@@ -67,7 +67,7 @@ Path(os.environ["TMPDIR"], "scene.crash.txt").write_text("SIGSEGV in worker")
     session = run_pytest(blender_bin=program, artifacts=tmp_path / "evidence")
     assert session.exit_code == 1
     assert session.faults == ("SIGSEGV in worker", 'scatter.log: {"severity_number": 17, "body": "raised"}')
-    assert {"scatter.log", "scene.crash.txt"} <= {file.name for file in (tmp_path / "evidence").iterdir()}
+    assert {file.name for file in (tmp_path / "evidence" / "main").iterdir()} == {"scatter.log", "scene.crash.txt"}
 
 
 def test_refused_extension_states_what_blender_printed(tmp_path: Path, child_program: Callable[[str], str]) -> None:

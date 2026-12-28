@@ -6,9 +6,7 @@
         "families": ["intaglio", "copperplate", "burin engraving", "line engraving"],
         "formed": [
             { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.15 },
-            { "stage": "print_process", "base": "engraving" },
-            { "stage": "print_plates", "base": "engraving", "0": { "screen": { "layout": "screen_layout_form", "relief": 0 } } },
-            { "stage": "paper_sheet", "base": "intaglio", "size": [0.194, 0.252], "plate_mark": { "size": [0.172, 0.23] } }
+            { "stage": "print", "base": "engraving", "plates": { "black": { "screen": { "layout": "form", "relief": 0 } } }, "sheet": { "paper": { "size": [0.194, 0.252], "plate_mark": { "size": [0.172, 0.23] } } } }
         ]
     },
     {
@@ -18,9 +16,123 @@
         "families": ["intaglio", "copperplate", "burin engraving", "line engraving"],
         "formed": [
             { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.15 },
-            { "stage": "print_process", "base": "engraving", "registration": { "draw": 1 }, "press": { "draw": 1 }, "paper": { "draw": 1 }, "stock": { "reflectance": "reflectance_natural_paper" } },
-            { "stage": "print_plates", "base": "engraving", "0": { "ink": "ink_bone_black", "screen": { "ruling": 75, "layout": "screen_layout_form", "relief": 0, "mark": "screen_mark_crossed_lines" } } },
-            { "stage": "paper_sheet", "base": "intaglio", "size": [0.194, 0.252], "plate_mark": { "size": [0.172, 0.23] } }
+            {
+                "stage": "print",
+                "base": "engraving",
+                "impression": 1,
+                "process": { "stock": { "reflectance": "reflectance_natural_paper" } },
+                "plates": { "black": { "ink": "bone_black", "screen": { "layout": "form", "relief": 0, "ruling": 75, "mark": "crossed_lines" } } },
+                "sheet": { "paper": { "size": [0.194, 0.252], "plate_mark": { "size": [0.172, 0.23] } } }
+            }
         ]
+    },
+    {
+        "name": "paintings",
+        "medium": "print",
+        "reference": "engraving",
+        "families": ["intaglio", "copperplate", "burin engraving", "line engraving"],
+        "source": "Sheet widths span those of the eight real sheets opposite, 0.063 to 0.194 m. Rulings, inks and stocks are choices",
+        "formed": [
+            { "stage": "picture", "file": "pictures/la-tour.jpg", "width": 0.094 },
+            { "stage": "print", "base": "engraving", "process": { "stock": "plate_paper" }, "plates": { "black": { "ink": "vine_black", "screen": { "layout": "form", "relief": 0, "ruling": 70 } } }, "sheet": { "paper": { "size": [0.12, 0.146], "plate_mark": { "size": [0.1, 0.122] } } } }
+        ],
+        "variants": {
+            "La Tour": {
+                "edits": {
+                    "formed.0.file": "pictures/la-tour.jpg",
+                    "formed.0.width": 0.094,
+                    "formed.1.process.stock": "plate_paper",
+                    "formed.1.plates.black.ink": "vine_black",
+                    "formed.1.plates.black.screen.ruling": 70,
+                    "formed.1.sheet.paper.size": [0.12, 0.146],
+                    "formed.1.sheet.paper.plate_mark.size": [0.1, 0.122],
+                    "formed.1.impression": 0
+                }
+            },
+            "Caravaggio": {
+                "edits": {
+                    "formed.0.file": "pictures/caravaggio.jpg",
+                    "formed.0.width": 0.125,
+                    "formed.1.process.stock": "cotton",
+                    "formed.1.plates.black.ink": "bone_black",
+                    "formed.1.plates.black.screen.ruling": 60,
+                    "formed.1.sheet.paper.size": [0.15, 0.195],
+                    "formed.1.sheet.paper.plate_mark.size": [0.133, 0.174],
+                    "formed.1.impression": 1
+                }
+            },
+            "Gentileschi": {
+                "edits": {
+                    "formed.0.file": "pictures/gentileschi.jpg",
+                    "formed.0.width": 0.17,
+                    "formed.1.process.stock": "soft_plate_paper",
+                    "formed.1.plates.black.ink": "carbon_black",
+                    "formed.1.plates.black.screen.ruling": 75,
+                    "formed.1.sheet.paper.size": [0.19, 0.142],
+                    "formed.1.sheet.paper.plate_mark.size": [0.176, 0.128],
+                    "formed.1.impression": 2
+                }
+            },
+            "Vouet": {
+                "edits": {
+                    "formed.0.file": "pictures/vouet.jpg",
+                    "formed.0.width": 0.135,
+                    "formed.1.process.stock": "laid",
+                    "formed.1.plates.black.ink": "vine_black",
+                    "formed.1.plates.black.screen.ruling": 65,
+                    "formed.1.sheet.paper.size": [0.165, 0.205],
+                    "formed.1.sheet.paper.plate_mark.size": [0.142, 0.178],
+                    "formed.1.impression": 3
+                }
+            },
+            "Ter Borch": {
+                "edits": {
+                    "formed.0.file": "pictures/ter-borch.jpg",
+                    "formed.0.width": 0.072,
+                    "formed.1.process.stock": "cotton_rag",
+                    "formed.1.plates.black.ink": "bone_black",
+                    "formed.1.plates.black.screen.ruling": 90,
+                    "formed.1.sheet.paper.size": [0.085, 0.102],
+                    "formed.1.sheet.paper.plate_mark.size": [0.076, 0.092],
+                    "formed.1.impression": 4
+                }
+            },
+            "Rembrandt": {
+                "edits": {
+                    "formed.0.file": "pictures/rembrandt.jpg",
+                    "formed.0.width": 0.088,
+                    "formed.1.process.stock": "laid",
+                    "formed.1.plates.black.ink": "lampblack",
+                    "formed.1.plates.black.screen.ruling": 80,
+                    "formed.1.sheet.paper.size": [0.108, 0.13],
+                    "formed.1.sheet.paper.plate_mark.size": [0.094, 0.114],
+                    "formed.1.impression": 5
+                }
+            },
+            "Strozzi": {
+                "edits": {
+                    "formed.0.file": "pictures/strozzi.jpg",
+                    "formed.0.width": 0.052,
+                    "formed.1.process.stock": "plate_paper",
+                    "formed.1.plates.black.ink": "carbon_black",
+                    "formed.1.plates.black.screen.ruling": 95,
+                    "formed.1.sheet.paper.size": [0.063, 0.089],
+                    "formed.1.sheet.paper.plate_mark.size": [0.056, 0.08],
+                    "formed.1.impression": 6
+                }
+            },
+            "Poussin": {
+                "edits": {
+                    "formed.0.file": "pictures/poussin.jpg",
+                    "formed.0.width": 0.176,
+                    "formed.1.process.stock": "cotton",
+                    "formed.1.plates.black.ink": "vine_black",
+                    "formed.1.plates.black.screen.ruling": 85,
+                    "formed.1.sheet.paper.size": [0.194, 0.14],
+                    "formed.1.sheet.paper.plate_mark.size": [0.182, 0.127],
+                    "formed.1.impression": 7
+                }
+            }
+        }
     }
 ]

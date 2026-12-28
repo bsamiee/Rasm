@@ -2,52 +2,43 @@
 
 from typing import Final
 
-from rasm.compositing.effects.order import Phase
+from rasm.compositing.effects.camera.flares import lens_flare, light_rays
+from rasm.compositing.effects.camera.glare import aperture_diffraction, bloom, ghosts, glare, streaks
+from rasm.compositing.effects.camera.glass import glass, raindrops
+from rasm.compositing.effects.camera.lens import chromatic_aberration, defocus, lens_distortion, vignette
+from rasm.compositing.effects.camera.sensor_noise import sensor_noise
+from rasm.compositing.effects.catalog import Phase
+from rasm.compositing.effects.color.cdl import cdl
+from rasm.compositing.effects.color.colorspace import convert_colorspace, gamut_compression, lut
+from rasm.compositing.effects.color.curves import curves, hue_curves
+from rasm.compositing.effects.color.display import formed_view, peak_mapping, view_transform
+from rasm.compositing.effects.color.dither import dither
+from rasm.compositing.effects.color.exposure import exposure, flicker, levels, local_exposure
+from rasm.compositing.effects.color.posterize import gradient_map, posterize
+from rasm.compositing.effects.color.primary import channel_mixer, primary_grade, saturation, tonal_zones, white_balance
+from rasm.compositing.effects.color.tone import neutral, photoreceptor, tone_curve, tony
+from rasm.compositing.effects.film.damage import film_damage, light_leak
+from rasm.compositing.effects.film.grain import film_grain
+from rasm.compositing.effects.film.halation import halation
+from rasm.compositing.effects.film.stocks import film_stock
+from rasm.compositing.effects.filters.detail import denoise, filtering, sharpen
+from rasm.compositing.effects.filters.outline import outline
+from rasm.compositing.effects.fog import fog
+from rasm.compositing.effects.halftone import halftone
+from rasm.compositing.effects.painting.kuwahara import kuwahara
+from rasm.compositing.effects.painting.mosaics import ascii_art, pixelate
+from rasm.compositing.effects.particles import particles
+from rasm.compositing.effects.patterns.fractal_noise import fractal_noise
+from rasm.compositing.effects.patterns.shapes import gradient, letterbox, lightning, shape
+from rasm.compositing.effects.video import analog_damage, digital_glitch, jpeg_damage
+from rasm.compositing.effects.warping.displacement import bulge, displacement_map, turbulent_displace, twirl, wave_warp
+from rasm.compositing.effects.warping.pixel_sort import pixel_sort
+from rasm.compositing.effects.warping.projections import kaleidoscope, panorama, polar_coordinates, tile
+from rasm.compositing.effects.warping.transform import transform
 from rasm.compositing.registration import EffectChain
+from rasm.review.instruments import difference, exposure_contours, matte_view
 
-from .color.stock import looks
-from .effects.finish.ascii_art import ascii_art
-from .effects.finish.dither import dither
-from .effects.finish.film_damage import film_damage
-from .effects.finish.halftone import halftone
-from .effects.finish.instruments import difference, exposure_contours, matte_view
-from .effects.finish.kuwahara import kuwahara
-from .effects.finish.outline import outline
-from .effects.finish.pixel_sort import pixel_sort
-from .effects.finish.pixelate import pixelate
-from .effects.finish.posterize import gradient_map, posterize
-from .effects.finish.video import analog_damage, digital_glitch, jpeg_damage
-from .effects.formation.display import formed_view, peak_mapping, view_transform
-from .effects.formation.film import film_stock
-from .effects.formation.tone import neutral, photoreceptor, tone_curve, tony
-from .effects.grade.cdl import cdl
-from .effects.grade.channel_mixer import channel_mixer
-from .effects.grade.colorspace import convert_colorspace
-from .effects.grade.curves import curves, hue_curves
-from .effects.grade.exposure import exposure, flicker, levels
-from .effects.grade.film_grain import film_grain
-from .effects.grade.gamut_compression import gamut_compression
-from .effects.grade.local_exposure import local_exposure
-from .effects.grade.lut import lut
-from .effects.grade.primary import primary_grade
-from .effects.grade.saturation import saturation
-from .effects.grade.sensor_noise import sensor_noise
-from .effects.grade.tonal_zones import tonal_zones
-from .effects.grade.white_balance import white_balance
-from .effects.optics.detail import denoise, filtering, sharpen
-from .effects.optics.displacement import bulge, displacement_map, turbulent_displace, twirl, wave_warp
-from .effects.optics.flares import lens_flare, light_rays
-from .effects.optics.fog import fog
-from .effects.optics.fractal_noise import fractal_noise
-from .effects.optics.glare import aperture_diffraction, bloom, ghosts, glare, streaks
-from .effects.optics.glass import glass, raindrops
-from .effects.optics.halation import halation
-from .effects.optics.lens import chromatic_aberration, defocus, lens_distortion, vignette
-from .effects.optics.light_leak import light_leak
-from .effects.optics.particles import particles
-from .effects.optics.projections import kaleidoscope, panorama, polar_coordinates, tile
-from .effects.optics.shapes import gradient, letterbox, lightning, shape
-from .effects.optics.transform import transform
+from .looks.stock import looks
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 

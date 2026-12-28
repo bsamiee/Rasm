@@ -13,7 +13,7 @@ import pytest
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.files import move
 from rasm.render_jobs.errors import JobReason
-from rasm.render_jobs.workers.exchange import run_with_files
+from rasm.render_jobs.workers.processes import run_with_files
 from rasm.testing.outcomes import refused
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")

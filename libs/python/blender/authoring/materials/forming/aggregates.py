@@ -50,9 +50,9 @@ class Matrix(Process, frozen=True, kw_only=True):
     clouds: Clouds = Clouds()
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Replaces the substance and keeps the place, the pieces and the relief."""
-        seed, clouds = held.object + self.seed, self.clouds
+        clouds = self.clouds
         tone = math("EXPONENT", ruggedness(held.stock, self.patch, self.marbling, seed=seed + 1.0) * self.mottle)
         clouding = ruggedness(held.stock / combine_xyz(1.0, clouds.stretch, 1.0), clouds.size, 0.55, seed=seed + 3.0, octaves=6.0)
         shaded = patches(clouding, clouds.share, mix(clouds.contrast, 3.0, 0.3)) * math("GREATER_THAN", clouds.share, 0.0)
@@ -78,13 +78,13 @@ class Spots(Process, frozen=True, kw_only=True):
     halvings: Annotated[int, Fixed] = 3
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Lays spots as one skin, or sinks them as pits that show what lies below."""
-        drawn, seed = held.stock / combine_xyz(1.0, self.stretch, 1.0), held.object + self.seed
+        drawn = held.stock / combine_xyz(1.0, self.stretch, 1.0)
         strewn = bodies(drawn, self.size, self.share, raggedness=self.raggedness, halvings=self.halvings, gathering=self.gathering, cluster=self.cluster, seed=seed)
-        cover, rise, shade = gathered(strewn, math("MULTIPLY", self.size, self.grading))
-        skin = Layer(substance=Substance.of(mix(shade, self.dark, self.pale), self.roughness), thickness=cover * hidden(self.opacity) * 0.00003, hiding=number(0.00003))
-        return held.pressed(rise * self.relief, math("MULTIPLY", self.size, 0.5), deviation=math("MULTIPLY", self.size, 0.03)).coated(skin)
+        cover, rise, shade = gathered(strewn, self.size * self.grading)
+        skin = Layer.of(mix(shade, self.dark, self.pale), self.roughness, cover * hidden(self.opacity) * 0.00003, 0.00003)
+        return held.pressed(rise * self.relief, self.size * 0.5, deviation=self.size * 0.03).coated(skin)
 
 
 class Aggregate(Process, frozen=True, kw_only=True):
@@ -107,9 +107,8 @@ class Aggregate(Process, frozen=True, kw_only=True):
     halvings: Annotated[int, Fixed] = 2
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Takes the paste down, and stands each stone in it by as much as the wash bared, rounded toward its outline."""
-        seed = held.object + self.seed
         wash = positive(1.0 + ruggedness(held.site, 0.08, 0.6, seed=seed + 9.0) * self.scour) * self.recess
         depth = wash + self.cut
         section = held.stock + combine_xyz(z=depth * -1.0)
@@ -120,18 +119,18 @@ class Aggregate(Process, frozen=True, kw_only=True):
             taken = share * (1.0 - cover)
             return cover + taken, rise + taken * dome, mix(taken, shade, mark), mix(taken, gone, draw)
 
-        edge = math("MAXIMUM", held.step, math("MULTIPLY", self.size, 0.03))
+        edge = math("MAXIMUM", held.step, self.size * 0.03)
         members = ((stone.cover(edge), stone.dome, stone.shade, stone.draw(1.0)["Red"]) for stone in stones)
         cover, dome, shade, draw = reduce(stood, members, (number(0.0), number(0.0), number(0.5), number(1.0)))
-        bared = cover * profile(depth - self.cover, (0.0, math("MULTIPLY", self.size, 0.08)))
+        bared = cover * profile(depth - self.cover, (0.0, self.size * 0.08))
         fallen = draw < self.lost
 
-        grain = math("MULTIPLY", self.size, 0.12)
+        grain = self.size * 0.12
         figure = math("EXPONENT", ruggedness(section, grain, 0.6, seed=seed + 5.0) * self.variety)
         paste = held.carved(depth)
-        socket = paste.raised(dome * math("MULTIPLY", self.size, -0.25), self.size)
+        socket = paste.raised(dome * (self.size * -0.25), self.size)
         stone = Substance.of(mix(shade, self.dark, self.pale), self.roughness).toned(figure)
-        rock = paste.raised(dome * wash, self.size, deviation=math("MULTIPLY", self.recess, 0.2)).replaced(stone, hardness=self.hardness, pores=held.pores * 0.1)
+        rock = paste.raised(dome * wash, self.size, deviation=self.recess * 0.2).replaced(stone, hardness=self.hardness, pores=held.pores * 0.1)
         return paste.joined(socket, bared * fallen).joined(msgspec.structs.replace(rock, plane=held.plane - self.cut), bared * (1.0 - fallen))
 
 
@@ -158,9 +157,8 @@ class Fractures(Process, frozen=True, kw_only=True):
     divisions: Annotated[int, Fixed] = 3
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Opens each generation as a V, narrower and shallower than the one before it."""
-        seed = held.object + self.seed
         stray = combine_xyz(*(ruggedness(held.stock, self.reach, 0.5, seed=seed + stream) for stream in (31.0, 32.0))) * self.bend
         cracks, _ = cracked(combine_xyz(held.stock["X"], held.stock["Y"]) + stray, self.along, self.across, divisions=self.divisions, spread=self.spread, share=self.share, seed=seed)
 
@@ -168,7 +166,7 @@ class Fractures(Process, frozen=True, kw_only=True):
             (groove, dirt), (distance, opened, size) = state, crack
             half = size * self.aperture * 0.5
             cut = positive(1.0 - distance / half) * opened * size * self.depth
-            soaked = math("EXPONENT", positive(distance - half) / math("ADD", self.soaking, 0.000001) * -1.0) * opened * size
+            soaked = math("EXPONENT", positive(distance - half) / (self.soaking + 0.000001) * -1.0) * opened * size
             return math("MAXIMUM", groove, cut), math("MAXIMUM", dirt, soaked)
 
         drawn = vector_math("ADD", self.traces, (0.0, 0.0, 0.0))
@@ -176,8 +174,8 @@ class Fractures(Process, frozen=True, kw_only=True):
         grown = ((crack.distance, crack.opened, max(index - 1, 0)) for index, crack in enumerate(cracks))
         sized = ((distance, opened, math("POWER", self.scaling, float(generation))) for distance, opened, generation in (*grown, *traced))
         groove, dirt = reduce(deepened, sized, (number(0.0), number(0.0)))
-        entered = Layer(substance=Substance.of(self.stain, 0.9), thickness=dirt * hidden(self.stained), hiding=number(1.0))
-        return held.carved(groove, math("MULTIPLY", self.aperture, 2.0)).coated(entered)
+        entered = Layer.of(self.stain, 0.9, dirt * hidden(self.stained), 1.0)
+        return held.carved(groove, self.aperture * 2.0).coated(entered)
 
 
 class Patches(Process, frozen=True, kw_only=True):
@@ -195,10 +193,10 @@ class Patches(Process, frozen=True, kw_only=True):
     age: Annotated[Years, msgspec.Meta(description="Time since it was laid")] = 0.0
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Lays it thinning toward its border."""
-        cover = patches(ruggedness(held.site / combine_xyz(1.0, self.stretch, 1.0), self.size, self.raggedness, seed=held.object + self.seed), self.cover, self.border)
-        laid = held.laid(Layer(substance=Substance.of(self.color, self.roughness), thickness=cover * self.thickness, hiding=number(self.hiding)), math("MULTIPLY", self.size, 0.1))
+        cover = patches(ruggedness(held.site / combine_xyz(1.0, self.stretch, 1.0), self.size, self.raggedness, seed=seed), self.cover, self.border)
+        laid = held.laid(Layer.of(self.color, self.roughness, cover * self.thickness, self.hiding), self.size * 0.1)
         return msgspec.structs.replace(laid, age=math("MINIMUM", held.age, mix(cover, held.age, self.age)))
 
 
@@ -207,7 +205,7 @@ class Patches(Process, frozen=True, kw_only=True):
 
 def hidden(share: Input[float], /) -> Expr:
     """Thickness of a layer, over the one that hides two thirds, at which it hides a share."""
-    return math("LOGARITHM", math("SUBTRACT", 1.0, math("MULTIPLY", share, 0.999)), e) * -1.0
+    return math("LOGARITHM", 1.0 - share * 0.999, e) * -1.0
 
 
 @node_group(bpy.types.GeometryNodeTree, members={"is_modifier": True})

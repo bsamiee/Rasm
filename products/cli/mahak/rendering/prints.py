@@ -1,10 +1,10 @@
-"""Prints as surfaces ready to draw: the pictures, plates, press and sheet a design states, over the records and presets of the native print library."""
+"""Prints as surfaces ready to draw: each sheet a look of the native print library, with the pictures its plates are made from."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping, Sequence
 from functools import partial
-from itertools import chain
 from pathlib import Path
 import re
+import tempfile
 from typing import Final
 
 from expression import Error, Ok
@@ -16,7 +16,7 @@ import PyOpenColorIO
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.shaders import Shaders
 from rasm.mahak.subjects.captures import Provenance, Route
-from rasm.mahak.subjects.designs import Design
+from rasm.mahak.subjects.surfaces import Design
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
@@ -26,7 +26,7 @@ from rasm.records.hashes import content_hash
 # --- [VALUES] ---------------------------------------------------------------------------
 
 HERE: Final = Path(__file__).parent
-WORD: Final = re.compile(r"[A-Za-z_]\w*(?:\[\d+\])?")
+HOSTS: Final = HERE / "print.cpp", HERE / "print.metal"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -46,51 +46,120 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
     width: Positive | None = None
     corner: tuple[Finite, Finite] | None = None
 
+    def placed(self, plane: Pixels, sheet: tuple[float, float], /) -> tuple[tuple[float, float], tuple[float, float]]:
+        """Meters it covers, and those from the middle of its sheet to its own."""
+        rows, columns = plane.shape[:2]
+        width = self.width or sheet[0]
+        size = width, width * rows / columns
+        left, top = self.corner or ((sheet[0] - size[0]) / 2.0, (sheet[1] - size[1]) / 2.0)
+        return size, (left + (size[0] - sheet[0]) / 2.0, top + (size[1] - sheet[1]) / 2.0)
+
+
+class Sheet(msgspec.Struct, frozen=True, kw_only=True):
+    """A printed sheet: a look of `Print_proof`, its size in meters, its number in the edition, and the places of the sheet it lies on and of the print on its back in a design, counted from 1."""
+
+    look: Mapping[str, object]
+    pictures: tuple[Picture, ...]
+    size: tuple[float, float]
+    impression: int
+    beneath: int
+    back: int
+
+    def row(self, at: int, planes: tuple[Pixels, ...], /) -> str:
+        """Writes it as the program reads it."""
+        size, place = self.pictures[0].placed(planes[0], self.size) if self.pictures else (self.size, (0.0, 0.0))
+        pictures = ", ".join(f'{{print_role_{picture.role}, "{picture.role}{at}", {plane.shape[1]}, {plane.shape[0]}}}' for picture, plane in zip(self.pictures, planes, strict=True))
+        placed = f".size = {{{size[0]}F, {size[1]}F}}, .place = {{{place[0]}F, {place[1]}F}}, .impression = {self.impression}, .beneath = {self.beneath}, .back = {self.back}"
+        return f"{{.proof = &print_proof_sheet{at}, .pictures = {{{pictures}}}, {placed}}}"
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def printed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawing]:
-    """Resolves a design of a print into what a worker builds its sheet from, which names all its pixels follow from.
-
-    Its stages are the pictures, then records of the print library by name: `print_process`, `print_plates`,
-    `print_head`, `viewing_lamp`, `paper_sheet` with its size in meters, `paper_folds` and the other rows of a sheet.
+    """Resolves a design of a print into what a worker forms its sheet from, which names all its pixels follow from.
 
     Returns:
         The sheet with its bounds, or what the design leaves out, misspells or names no picture for.
     """
-    records = tuple(stage for stage in design.document.stages if stage.get("stage") != "picture")
-    match tuple(stage.get("size") for stage in records if stage.get("stage") == "paper_sheet"):
-        case ([float() | int() as across, float() | int() as down],) if min(across, down) > 0.0:
-            sheet = float(across), float(down)
-        case _:
-            return Error(Fault.of(Reason.UNMET, subject, member="one stage paper_sheet with its size, [width, height] in meters"))
+    try:
+        held = sheets(design.document.stages)
+    except (ValueError, msgspec.ValidationError) as error:
+        return Error(Fault.of(Reason.INVALID, subject, error))
 
-    def drawing(pictures: tuple[Picture, ...], listing: bytes, planes: tuple[Pixels, ...], /) -> Outcome[Drawing]:
-        try:
-            job = written(records, pictures, planes, sheet)
-        except ValueError as error:
-            return Error(Fault.of(Reason.INVALID, subject, error))
-        library = source.sources(HERE / "print.cpp")
-        units = ("print.cpp", *(name for name in library if Path(name).suffix in {".cpp", ".metal"}))
+    def drawing(listing: bytes, looks: str, planes: tuple[tuple[Pixels, ...], ...], /) -> Drawing:
+        library = {name: content for host in HOSTS for name, content in source.sources(host).items()}
+        units = (*(host.name for host in HOSTS), *(name for name in library if Path(name).suffix in {".cpp", ".metal"}))
         files = {
             **library,
-            **{picture.role: plane.tobytes() for picture, plane in zip(pictures, planes, strict=True)},
-            "print.cpp": (HERE / "print.cpp").read_bytes(),
+            **{f"{picture.role}{at}": plane.tobytes() for at, (sheet, given) in enumerate(zip(held, planes, strict=True)) for picture, plane in zip(sheet.pictures, given, strict=True)},
+            **{host.name: host.read_bytes() for host in HOSTS},
             "build.sh": (HERE / "print.sh").read_bytes(),
-            "job.h": job.encode(),
+            "job.h": f"{looks}const Sheet sheets[] = {{{', '.join(sheet.row(at, given) for at, (sheet, given) in enumerate(zip(held, planes, strict=True)))}}};\n".encode(),
             "units.txt": "".join(f"{unit}\n" for unit in units).encode(),
             "listing.json": listing,
         }
         name = content_hash(Drawing, files).hex()
         origin = Provenance(route=Route.CPU, producer="imaging_print_plan", revision=source.revision or name, specimen=subject, input=msgspec.json.encode(design.document).decode())
-        return Ok(Drawing(name=name, provenance=origin, files=files, bounds=sheet))
+        return Drawing(name=name, provenance=origin, files=files, bounds=held[-1].size)
 
-    try:
-        pictures = msgspec.convert(tuple(stage for stage in design.document.stages if stage.get("stage") == "picture"), tuple[Picture, ...])
-    except msgspec.ValidationError as error:
-        return Error(Fault.of(Reason.INVALID, subject, error))
-    return combined(source.channels, completed(map(partial(pixels, design), pictures))).bind(partial(drawing, pictures))
+    planes = completed(completed(map(partial(pixels, design), sheet.pictures)) for sheet in held)
+    return combined(source.channels, stated(held, source), planes).map(drawing)
+
+
+def sheets(stages: Sequence[Mapping[str, object]], before: tuple[Sheet, ...] = (), face: tuple[float, float] | None = None, /) -> tuple[Sheet, ...]:
+    """Reads the pictures and the one print of a design, after the sheets it names: `on` holds the design of the sheet it lies on, `back` that of what is printed on its other side.
+
+    Args:
+        stages: Pictures, then the print they are made into.
+        before: Sheets already read.
+        face: Size of the sheet a print is the back of, which has that sheet's paper.
+
+    Returns:
+        The sheets already read, then those this design needs, the print itself last.
+
+    Raises:
+        ValueError: The stages are no single print, or its paper has no size.
+    """
+
+    def named(key: str, held: tuple[Sheet, ...], size: tuple[float, float] | None = None, /) -> tuple[Sheet, ...]:
+        return sheets(msgspec.convert(look[key], tuple[dict[str, object], ...]), held, size) if key in look else held
+
+    pictures = msgspec.convert(tuple(stage for stage in stages if stage.get("stage") == "picture"), tuple[Picture, ...])
+    match tuple(stage for stage in stages if stage.get("stage") != "picture"):
+        case ({"stage": "print", **look},):
+            pass
+        case _:
+            raise ValueError("a print is its pictures and one stage named print")
+    match look, face:
+        case {"sheet": {"paper": {"size": [float() | int() as across, float() | int() as down]}}}, None:
+            sheet, size = look["sheet"], (float(across), float(down))
+        case _, (across, down) if "sheet" not in look:
+            sheet, size = {"base": "flat", "paper": {"size": (across, down)}}, (across, down)
+        case _:
+            raise ValueError("a print states the size of its paper, sheet.paper.size as [width, height] in meters, and what is printed on its back takes that paper")
+    under = named("on", before)
+    behind = named("back", under, size)
+    return (
+        *behind,
+        Sheet(
+            look={**{key: value for key, value in look.items() if key not in {"on", "back", "impression"}}, "sheet": sheet},
+            pictures=pictures,
+            size=size,
+            impression=msgspec.convert(look.get("impression", 0), int),
+            beneath=len(under) if "on" in look else 0,
+            back=len(behind) if "back" in look else 0,
+        ),
+    )
+
+
+def stated(held: tuple[Sheet, ...], source: Shaders, /) -> Outcome[str]:
+    """Has the native library resolve every look into constants, or tell what it finds wrong with one."""
+    with tempfile.TemporaryDirectory(dir=source.folder) as scratch:
+        design, looks = Path(scratch, "design.h"), Path(scratch, "looks.h")
+        design.write_bytes(b'#include "graphics/imaging/print/proof.h"\n')
+        design.with_suffix(".json").write_bytes(msgspec.json.encode({"Print_proof": {f"sheet{at}": sheet.look for at, sheet in enumerate(held)}}))
+        return source.run("bash", source.lister, looks, ".", design).map(lambda _: re.sub(r"^#(?:pragma|include) .*\n", "", looks.read_text(encoding="utf-8"), flags=re.MULTILINE))
 
 
 def pixels(design: Design, picture: Picture, /) -> Outcome[Pixels]:
@@ -102,78 +171,3 @@ def pixels(design: Design, picture: Picture, /) -> Outcome[Pixels]:
 
     held = design.picture(picture.file).bind(lambda path: read_file(path, config))
     return held.bind(linear if picture.role == "picture" else Ok).map(lambda image: image.rgba().astype(numpy.float16))
-
-
-# --- [RECORDS]
-
-
-def written(records: tuple[Mapping[str, object], ...], pictures: tuple[Picture, ...], planes: tuple[Pixels, ...], sheet: tuple[float, float], /) -> str:
-    """Writes the function that fills the records of a job in the order a design states them. Plates come with the process they belong to unless a stage states them."""
-    bases = tuple({"stage": "print_plates", "base": stage["base"]} for stage in records if stage.get("stage") == "print_process" and "base" in stage)
-    plates = () if any(stage.get("stage") == "print_plates" for stage in records) else bases
-    given = (f'job.pictures.push_back({{print_role_{picture.role}, "{picture.role}", {plane.shape[1]}, {plane.shape[0]}}});' for picture, plane in zip(pictures, planes, strict=True))
-    stages = chain.from_iterable(staged(stage) for stage in (*plates, *records))
-    size, place = placed(pictures[0], planes[0], sheet) if pictures else (sheet, (0.0, 0.0))
-    lines = (*given, *stages, *stated("job.print_process", {"size": size, "place": place}))
-    return "\n    ".join(("auto stated(Job& job) -> void {", *lines)) + "\n}\n"
-
-
-def placed(picture: Picture, plane: Pixels, sheet: tuple[float, float], /) -> tuple[tuple[float, float], tuple[float, float]]:
-    """Meters a picture covers, and those from the middle of its sheet to its own."""
-    rows, columns = plane.shape[:2]
-    width = picture.width or sheet[0]
-    size = width, width * rows / columns
-    left, top = picture.corner or ((sheet[0] - size[0]) / 2.0, (sheet[1] - size[1]) / 2.0)
-    return size, (left + (size[0] - sheet[0]) / 2.0, top + (size[1] - sheet[1]) / 2.0)
-
-
-def staged(stage: Mapping[str, object], /) -> Iterator[str]:
-    """Writes a stage over the record of its name, its `base` a preset of that record by what stands behind the name.
-
-    Returns:
-        One statement for each value it states.
-
-    Raises:
-        ValueError: The stage has no name.
-    """
-    match stage:
-        case {"stage": str(name), **members}:
-            return stated(f"job.{_named(name)}", {key: f"{name}_{value}" if key == "base" else value for key, value in members.items()})
-        case _:
-            raise ValueError(f"{dict(stage)} names no stage")
-
-
-def stated(place: str, value: object, /) -> Iterator[str]:
-    """Writes a value where it goes in a job.
-
-    A word is a preset, a choice or a measured spectrum of the print library by its full name. A list of numbers fills a
-    vector or a table. An object takes its `base` first and then changes the members it states, a number standing
-    for a row of a list, in print order from 0.
-
-    Yields:
-        One statement for each value, a base ahead of what changes it.
-
-    Raises:
-        ValueError: The value is none of these.
-    """
-    match value:
-        case bool() | int() | float():
-            yield f"state({place}, {float(value) if isinstance(value, float) else int(value)});"
-        case str() if WORD.fullmatch(value):
-            yield f"state({place}, {value});"
-        case [*numbers] if numbers and all(isinstance(number, int | float) for number in numbers):
-            yield f"state({place}, {{{', '.join(map(str, numbers))}}});"
-        case {**members}:
-            yield from stated(place, members["base"]) if "base" in members else ()
-            for key, held in members.items():
-                yield from () if key == "base" else stated(f"row({place}, {key})" if key.isdecimal() else f"{place}.{_named(key)}", held)
-        case _:
-            raise ValueError(f"{place} takes a number, a list of numbers, a name of the print library or an object of them, not {value!r}")
-
-
-def _named(word: object, /) -> str:
-    match word:
-        case str() if word.isascii() and word.isidentifier():
-            return word
-        case _:
-            raise ValueError(f"{word!r} names no member of a record")

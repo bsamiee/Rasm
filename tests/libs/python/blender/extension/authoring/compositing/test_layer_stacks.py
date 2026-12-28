@@ -8,17 +8,17 @@ from expression import NOTHING, Ok, Some
 import pytest
 
 from rasm.blender_host.addons import Registered
-from rasm.compositing.effects.camera_inputs import FRAME_METERS
+from rasm.compositing.effects.catalog import Phase
 from rasm.compositing.effects.entries import Toward
+from rasm.compositing.effects.graph_inputs import FRAME_METERS
 from rasm.compositing.effects.inputs import captured, entered, valued
 from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.order import Phase
 from rasm.compositing.effects.presets import applied, recorded, Valued
 from rasm.compositing.effects.records import Entry, PassThrough
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.stacks.layers import Adjustment, Edit, LayerStack, RenderPass, StackLayer, StackTarget
-from rasm.compositing.stacks.registration import LayerStacks
+from rasm.compositing.stacks.store import LayerStacks
 from rasm.datablocks.rna.values import parse_length
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.controls import item_key
@@ -102,9 +102,6 @@ def test_offered_effects_phase_rank_rivals_holds_and_ownership_modes(registered:
     assert [held.entry.name for held in offered.owned(active, scene)] == [first_entry.name, tail_entry.name, rival_entry.name]
     settled(offered.moved(active, scene, tail_entry.name, NOTHING))
     assert [held.entry.name for held in offered.owned(active, scene)] == [first_entry.name, rival_entry.name, tail_entry.name]
-
-    settled(offered.pointwise(active, first_entry))
-    refused(offered.pointwise(active, tail_entry), Reason.OUTSIDE)
 
     second_tail = settled(offered.placed(active, scene, tail, Entry(_TailEffect())))
     settled(offered.removed(active, scene, tail_entry.name))

@@ -97,6 +97,7 @@ exclude = [".venv/*", "../../../**/__pycache__", "../../../tests/libs/python/ble
 
 [tool.uv.sources]
 imaging-stubs            = { path = "../graphics/imaging-stubs", editable = false }
+rasm-bindings            = { workspace = "../../.." }
 rasm-blender-addons      = { workspace = true }
 rasm-blender-blend-files = { workspace = true }
 rasm-blender-compositing = { workspace = true }

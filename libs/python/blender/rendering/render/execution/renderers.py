@@ -9,7 +9,7 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
 from rasm.records.faults import Outcome
-from rasm.render.capture.results import frame_delivery, RENDER_ORIGINS
+from rasm.render.capture.results import RENDERS
 from rasm.render.execution.render import FrameFinished, render, RenderCall
 from rasm.render.files.written import Written
 
@@ -29,14 +29,14 @@ class Renderer(Protocol):
         ...
 
     def rendered(self, addon: Addon, scene: bpy.types.Scene, call: RenderCall, /, *, finished: FrameFinished | None = None) -> Outcome[tuple[Written, ...]]:
-        """Renders the call and returns the files it wrote. `finished` takes each frame in place of `frame_delivery`."""
+        """Renders the call and returns the files it wrote. `finished` takes each frame in place of `Renders.delivery`."""
         ...
 
 
 class NativeRenderer(msgspec.Struct, frozen=True):
     """Renders through Blender alone."""
 
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (RENDER_ORIGINS,)
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (RENDERS,)
 
     @staticmethod
     def prepares(_addon: Addon, _scene: bpy.types.Scene, /) -> Outcome[bool]:
@@ -46,7 +46,7 @@ class NativeRenderer(msgspec.Struct, frozen=True):
     @staticmethod
     def rendered(addon: Addon, scene: bpy.types.Scene, call: RenderCall, /, *, finished: FrameFinished | None = None) -> Outcome[tuple[Written, ...]]:
         """Renders the call and returns the files it wrote."""
-        return render(scene, call, namespace=addon.manifest.id, finished=frame_delivery(addon, scene, layers=call.layers) if finished is None else finished)
+        return render(scene, call, namespace=addon.manifest.id, finished=RENDERS[addon].delivery(scene, layers=call.layers) if finished is None else finished)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

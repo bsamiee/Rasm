@@ -9,16 +9,15 @@ from expression import NOTHING, Nothing, Option, option, Some
 import PyOpenColorIO
 
 from rasm.datablocks.rna.structs import owning_id
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.nodes.trees.editing import active_output
-from rasm.nodes.trees.sockets import interface_sockets, socket_at
+from rasm.nodes.trees.links import interface_sockets, socket_at
 from rasm.nodes.trees.traversal import feeds
-from rasm.rasters.color.identifiers import named_space
+from rasm.rasters.color.processors import named_space
 from rasm.rasters.color.viewing import DisplayView
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type ColorOrigin = str | DisplayView
 type TraceState = tuple[bpy.types.NodeSocket, tuple[bpy.types.CompositorNodeGroup, ...]]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -26,18 +25,24 @@ type TraceState = tuple[bpy.types.NodeSocket, tuple[bpy.types.CompositorNodeGrou
 
 def entering_space(config: PyOpenColorIO.Config, entry: bpy.types.SceneCompositorEffect, identifier: str) -> Option[str]:
     """Returns a native entry input's encoding, Nothing for an unknown source."""
-    source: Option[ColorOrigin] = linear_space(config)
+    source: Option[str | DisplayView] = linear_space(config)
     first = option.of_optional(entry.node_group).map(lambda tree: next((socket.identifier for socket in interface_sockets(tree)), None)).to_optional()
     return (
         owning_id(entry, bpy.types.Scene)
-        .bind(lambda scene: flow(config, (prior for prior in takewhile(lambda prior: prior != entry, scene.compositor_effects) if prior.enable_for_preview), source))
+        .bind(lambda scene: _followed(config, (prior for prior in takewhile(lambda prior: prior != entry, scene.compositor_effects) if prior.enable_for_preview), source))
         .default_value(NOTHING)
         if identifier == first
         else source
     ).bind(lambda origin: origin_space(config, origin))
 
 
-def origin_space(config: PyOpenColorIO.Config, origin: ColorOrigin) -> Option[str]:
+def output_origin(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneCompositorEffect]) -> Option[str | DisplayView]:
+    """Returns the colorspace or the display formation a rendered picture leaves these effects in, Nothing where parts of it differ or the source is unknown."""
+    source: Option[str | DisplayView] = linear_space(config)
+    return _followed(config, entries, source).default_value(source)
+
+
+def origin_space(config: PyOpenColorIO.Config, origin: str | DisplayView) -> Option[str]:
     """Resolves a display formation to its native output colorspace."""
     return origin.colorspace(config).map(PyOpenColorIO.ColorSpace.getName) if isinstance(origin, DisplayView) else Some(origin)
 
@@ -47,16 +52,16 @@ def linear_space(config: PyOpenColorIO.Config) -> Option[str]:
     return option.of_optional(config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR)).map(PyOpenColorIO.ColorSpace.getName)
 
 
-def trace_origin(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket: bpy.types.NodeSocket, entering: Callable[[str], Option[ColorOrigin]]) -> Option[ColorOrigin]:
+def trace_origin(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket: bpy.types.NodeSocket, entering: Callable[[str], Option[str | DisplayView]]) -> Option[str | DisplayView]:
     """Follows linked sockets through groups and mute paths, returning an origin only when all sources agree."""
-    linear: Option[ColorOrigin] = linear_space(config)
-    completed: dict[TraceState, Option[ColorOrigin]] = {}
+    linear: Option[str | DisplayView] = linear_space(config)
+    completed: dict[TraceState, Option[str | DisplayView]] = {}
 
     @cache
     def linked(owner: bpy.types.NodeTree | None) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
         return feeds((owner,) if owner is not None else ())
 
-    def sources(inlet: bpy.types.NodeSocket, stack: tuple[bpy.types.CompositorNodeGroup, ...]) -> Option[ColorOrigin] | tuple[TraceState, ...]:
+    def sources(inlet: bpy.types.NodeSocket, stack: tuple[bpy.types.CompositorNodeGroup, ...]) -> Option[str | DisplayView] | tuple[TraceState, ...]:
         fed = linked(stack[-1].node_tree if stack else tree)
         match inlet.is_output, inlet.node:
             case False, _:
@@ -92,7 +97,7 @@ def trace_origin(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket:
             case _:
                 return linear
 
-    def resolve(state: TraceState, active: frozenset[TraceState]) -> Option[ColorOrigin]:
+    def resolve(state: TraceState, active: frozenset[TraceState]) -> Option[str | DisplayView]:
         match completed.get(state):
             case None if state in active:
                 return NOTHING
@@ -114,21 +119,16 @@ def trace_origin(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket:
     return resolve((socket, ()), frozenset())
 
 
-def traced(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket: bpy.types.NodeSocket, entering: Callable[[str], Option[str]]) -> Option[str]:
-    """Returns the colorspace reaching an input socket through effective links and native mute connections."""
-    return trace_origin(config, tree, socket, entering).bind(lambda origin: origin_space(config, origin))
+def _followed(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneCompositorEffect], entering: Option[str | DisplayView]) -> Option[Option[str | DisplayView]]:
+    """Follows an encoding through effects, Nothing once one of them has no color output, as Blender then shows the picture without any."""
 
-
-def flow(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneCompositorEffect], entering: Option[ColorOrigin]) -> Option[Option[ColorOrigin]]:
-    """Propagates encoding until native output eligibility stops the effect stack."""
-
-    def exited(entry: bpy.types.SceneCompositorEffect, incoming: Option[ColorOrigin]) -> Option[Option[ColorOrigin]]:
+    def exited(entry: bpy.types.SceneCompositorEffect, incoming: Option[str | DisplayView]) -> Option[Option[str | DisplayView]]:
         match entry.node_group:
             case None | bpy.types.NodeTree(is_missing=True):
                 return Some(incoming)
             case tree if isinstance(socket := next(interface_sockets(tree, "OUTPUT"), None), bpy.types.NodeTreeInterfaceSocketColor):
                 first = next((item.identifier for item in interface_sockets(tree)), None)
-                linear: Option[ColorOrigin] = linear_space(config)
+                linear: Option[str | DisplayView] = linear_space(config)
                 return Some(
                     active_output(tree)
                     .bind(lambda output: socket_at(output.inputs, socket.identifier))
@@ -144,4 +144,4 @@ def flow(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneComposit
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ColorOrigin", "entering_space", "flow", "linear_space", "origin_space", "trace_origin", "traced"]
+__all__ = ["entering_space", "output_origin"]

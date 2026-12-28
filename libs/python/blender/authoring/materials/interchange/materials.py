@@ -21,11 +21,12 @@ import PyOpenColorIO
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.rna.values import length_scale
-from rasm.image_data.color.management import working_space
+from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace, read_image
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import bake_maps
 from rasm.materials.baking.passes import Bake
+from rasm.materials.baking.positions import uv_densities
 from rasm.materials.interchange.closures import read_closure, shader_writer
 from rasm.materials.interchange.trees import live_tree, LiveTree
 from rasm.materials.interchange.values import Frame, InexpressibleError, PortValue, Scene, value_reader, value_writer
@@ -228,30 +229,6 @@ def _worn(context: bpy.types.Context, receiver: bpy.types.Object, frame: Frame, 
     )
 
 
-def uv_densities(mesh: bpy.types.Mesh, /) -> dict[str, float]:
-    """Repeats of each UV map along one unit of the mesh, taken over its whole area."""
-    mesh.calc_loop_triangles()
-    points, corners = numpy.empty((2, len(mesh.loop_triangles), 3), dtype=numpy.int32)
-    mesh.loop_triangles.foreach_get("vertices", points.ravel())
-    mesh.loop_triangles.foreach_get("loops", corners.ravel())
-    places = numpy.empty((len(mesh.vertices), 3), dtype=numpy.float32)
-    mesh.vertices.foreach_get("co", places.ravel())
-
-    def sides(rows: numpy.ndarray, /) -> tuple[numpy.ndarray, numpy.ndarray]:
-        return rows[:, 1] - rows[:, 0], rows[:, 2] - rows[:, 0]
-
-    area = float(numpy.linalg.norm(numpy.cross(*sides(places[points])), axis=-1).sum(dtype=numpy.float64))
-
-    def density(layer: bpy.types.MeshUVLoopLayer, /) -> float:
-        uv = numpy.empty((len(mesh.loops), 2), dtype=numpy.float32)
-        layer.uv.foreach_get("vector", uv.ravel())
-        across, up = sides(uv[corners])
-        covered = float(numpy.abs(across[:, 0] * up[:, 1] - across[:, 1] * up[:, 0]).sum(dtype=numpy.float64))
-        return (covered / area) ** 0.5 if area > 0.0 and covered > 0.0 else 1.0
-
-    return {layer.name: density(layer) for layer in mesh.uv_layers}
-
-
 # --- [IMAGES]
 
 
@@ -422,7 +399,8 @@ def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace
             return Error(Fault.of(Reason.OUTSIDE, material, "a connected material output", member="an unbound material output"))
         with ExitStack() as changes:
             changes.callback(lambda: seq.iter(tree.nodes.remove)(tuple(node for node in tree.nodes if node not in before)))
-            result = install_surface(material, plan.surface, namespace, displacement=plan.displacement, volume=plan.volume, thickness=plan.thickness, method=plan.method, scope=changes)
+            terms = {"surface": plan.surface, "volume": plan.volume, "displacement": plan.displacement, "thickness": plan.thickness}
+            result = install_surface(material, terms, namespace, method=plan.method, scope=changes)
             return commit(result.bind(lambda held: Ok(held) if before else arrange_tree(tree, namespace).map(lambda _: held)), changes)
 
     return tree_of(material).bind(install)

@@ -1,21 +1,34 @@
-"""Native scene and frame selection for queued Blender jobs."""
+"""What a queue renders: scenes, layers, cameras and frames chosen from the open file, and the version each output takes."""
 
+from collections.abc import Mapping
+import copy
 import datetime
 from enum import auto, Enum
-from functools import partial
-from typing import Annotated, Final
+from functools import partial, reduce
+from itertools import chain, product, starmap
+from pathlib import Path
+from types import MappingProxyType
+from typing import Annotated, Final, Self
 
 import bpy
 from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 
+from rasm.addons.addon import Addon
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Count
+from rasm.records.files import RecordFile
+from rasm.records.hashes import content_hash
+from rasm.records.iterables import grouped
 from rasm.render.cameras.views import camera_cuts
+from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.sets.members import Members
+from rasm.render.view_layers.selection import rendered_layers
+from rasm.render_jobs.outputs import NumberKey, OutputName, TextKey
 from rasm.render_jobs.queues.inventory import FixedCamera, Frames, JobCamera, MarkedCamera, Marker
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -30,23 +43,59 @@ class RenderScope(Enum):
     CAMERAS = auto()
 
 
+class FrameChoice(Enum):
+    """Frames each job renders."""
+
+    CURRENT_FRAME = auto()
+    FRAME_RANGE = auto()
+
+
 class Dispatch(bpy.types.PropertyGroup):
     """Dispatch dialog options."""
 
     scope: Annotated[str, bpy.props.EnumProperty(name="Render", description="Scope queue renders", items=enum_items(RenderScope))]
+    frames: Annotated[
+        str, bpy.props.EnumProperty(name="Frames", description="Render a still of each scene's current frame, or its frame range", items=enum_items(FrameChoice), default=FrameChoice.FRAME_RANGE.name)
+    ]
+    tile: Annotated[
+        int,
+        bpy.props.IntProperty(
+            name="Tile Size", description="Side of the tiles each frame is rendered and shared in, so a stopped machine loses one tile. Whole frames at 0", subtype="PIXEL", min=0, soft_max=8192
+        ),
+    ]
 
 
 class JobScope(msgspec.Struct, frozen=True, kw_only=True):
-    """Planned job render scope: the scene values its job file takes before writing, and the plan positions of scopes whose frames it reads."""
+    """What one job of a queue renders.
+
+    Attributes:
+        scene: Name of the scene.
+        camera: Camera of each frame.
+        layer: View layer rendered alone, `None` for those in use.
+        frames: Frames of the job, `None` for the scene's own range.
+        tile: Side of the tiles each frame is rendered in, in pixels, `None` for whole frames. A machine that stops loses one tile, and one with little memory takes part in a large frame.
+        values: Values the scene takes first.
+        prerequisites: Positions in the plan of the jobs done before this one.
+        version: Number in its output path, given when the plan is sent.
+        raw_frames: Frames whose passes stay on disk for another job.
+        raw_source: Position in the plan of the job whose passes it reads.
+    """
 
     scene: str
     camera: JobCamera
     layer: str | None = None
+    frames: Frames | None = None
+    tile: Count | None = None
     values: Snapshot | None = None
     prerequisites: tuple[int, ...] = ()
     version: int | None = None
     raw_frames: tuple[int, ...] = ()
     raw_source: int | None = None
+
+    @classmethod
+    def of(cls, scene: bpy.types.Scene, /, *, layer: str | None = None, camera: str | None = None, frames: Frames | None = None, tile: int | None = None) -> Self:
+        """Returns the job of a scene through its own camera and markers, or through one camera."""
+        return cls(scene=scene.name, camera=scene_camera(scene) if camera is None else FixedCamera(camera=camera), layer=layer, frames=frames, tile=tile)
 
 
 class Plan(msgspec.Struct, frozen=True, kw_only=True):
@@ -57,6 +106,42 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True):
 
 
 PLAN_DECODER: Final = msgspec.json.Decoder(Plan)
+
+
+class VersionReservations(msgspec.Struct, frozen=True, kw_only=True):
+    """Next unclaimed takes by output name and fixed template fields."""
+
+    next: Mapping[str, int] = MappingProxyType({})
+
+
+class _Claim(msgspec.Struct, frozen=True, kw_only=True):
+    """What a scope needs of the versions under its output folder: names its paths take without number and date, and the first number free on disk."""
+
+    index: int
+    template: tuple[Path, OutputName]
+    keys: tuple[str, ...]
+    step: int
+    free: int
+
+    @classmethod
+    def of(cls, index: int, scope: JobScope, scene: bpy.types.Scene, path: OutputPath, /) -> Self:
+        """Reads the paths a scope writes, one for each camera and layer its template tells apart."""
+        keys, fixed = path.name.keys, path.name.keys - {TextKey.DATE}
+        layers = tuple(layer.name for layer in rendered_layers(scene)) if scope.layer is None else (scope.layer,)
+        varied = (tuple((key, name) for name in names) for key, names in ((TextKey.CAMERA, scope.camera.names), (TextKey.LAYER, layers)) if names and key in keys)
+        selections = tuple(copy.replace(path.fields, texts={**path.fields.texts, **dict(row)}) for row in product(*varied))
+        return cls(
+            index=index,
+            template=(path.base.resolve(), path.name),
+            keys=tuple(content_hash(OutputName, path.name, tuple(sorted((key, value) for key, value in fields.texts.items() if key in fixed))).hex() for fields in selections),
+            step=1 + bool(scope.raw_frames),
+            free=max(path.version if scope.version is None else scope.version, path.next_version(scene, selections=selections)),
+        )
+
+    def needed(self, held: VersionReservations, /) -> int:
+        """Returns the first number nobody took."""
+        return max(self.free, *(held.next.get(key, 1) for key in self.keys))
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -71,31 +156,107 @@ def ranged(scene: bpy.types.Scene) -> Frames:
     return Frames(start=scene.frame_start, end=scene.frame_end, step=scene.frame_step)
 
 
+def scene_camera(scene: bpy.types.Scene, /) -> MarkedCamera:
+    """Returns the cameras a scene renders through as its markers switch them."""
+    cuts = tuple(Marker(frame=frame, camera=camera.name) for frame, camera in camera_cuts(scene))
+    return MarkedCamera(camera=None if cuts or scene.camera is None else scene.camera.name, markers=cuts)
+
+
+def usual_frames(scene: bpy.types.Scene, /) -> FrameChoice:
+    """Returns what a queue of the open file most likely renders: its range where something is animated or a marker cuts to another camera, else a still."""
+    return FrameChoice.FRAME_RANGE if any(action.users for action in bpy.data.actions) or len(camera_cuts(scene)) > 1 else FrameChoice.CURRENT_FRAME
+
+
 def plan_scenes(context: bpy.types.Context, dispatch: Dispatch, moment: datetime.datetime, members: Members, /) -> Outcome[Plan]:
     """Plans the selected scenes, layer, or cameras from the active Blender context."""
+    still = FrameChoice[dispatch.frames] is FrameChoice.CURRENT_FRAME
 
-    def marked(scene: bpy.types.Scene) -> MarkedCamera:
-        cuts = tuple(Marker(frame=frame, camera=camera.name) for frame, camera in camera_cuts(scene))
-        return MarkedCamera(camera=None if cuts or scene.camera is None else scene.camera.name, markers=cuts)
+    def job(scene: bpy.types.Scene, *, layer: str | None = None, camera: str | None = None) -> JobScope:
+        now = scene.frame_current
+        return JobScope.of(scene, layer=layer, camera=camera, frames=Frames(start=now, end=now, step=1) if still else None, tile=dispatch.tile or None)
 
     def reached(scene: bpy.types.Scene) -> Outcome[tuple[JobScope, ...]]:
         match RenderScope[dispatch.scope]:
             case RenderScope.SETS:
-                return members.rendered(context).map(
-                    lambda members: tuple(JobScope(scene=held.name, layer=layer.map(lambda value: value.name).to_optional(), camera=marked(held)) for held, layer in members)
-                )
+                return members.rendered(context).map(lambda rows: tuple(job(held, layer=layer.map(lambda value: value.name).to_optional()) for held, layer in rows))
             case RenderScope.SCENE:
-                return Ok((JobScope(scene=scene.name, camera=marked(scene)),))
+                return Ok((job(scene),))
             case RenderScope.LAYER:
-                return context_member(context, bpy.types.ViewLayer).map(lambda layer: (JobScope(scene=scene.name, layer=layer.name, camera=marked(scene)),))
+                return context_member(context, bpy.types.ViewLayer).map(lambda layer: (job(scene, layer=layer.name),))
             case RenderScope.CAMERAS:
-                return Ok(tuple(JobScope(scene=scene.name, camera=FixedCamera(camera=camera.name)) for camera in context.selected_objects if isinstance(camera.data, bpy.types.Camera)))
+                return Ok(tuple(job(scene, camera=camera.name) for camera in context.selected_objects if isinstance(camera.data, bpy.types.Camera)))
 
     return (
         context_member(context, bpy.types.Scene).bind(reached).bind(lambda scopes: Ok(Plan(moment=moment, scopes=scopes)) if scopes else Error(Fault.of(Reason.ABSENT, context, member=dispatch.scope)))
     )
 
 
+def reserved(plan: Plan, addon: Addon, *, source: Path | None = None) -> Outcome[Plan]:
+    """Gives every scope of a plan its version before any file is written, one number for all that share a template.
+
+    That is the highest one any of them needs, so views rendered together are delivered together. Scopes whose paths would be the same take numbers after it, and a job
+    that reads the frames of another takes the one after that job's.
+
+    Returns:
+        The plan with its versions, or the faults of a scene, a template or the record of taken numbers.
+    """
+    day = plan.moment.astimezone().date()
+
+    def claimed(index: int, scope: JobScope) -> Outcome[tuple[_Claim, ...]]:
+        def read(scene: bpy.types.Scene, path: OutputPath) -> Outcome[tuple[_Claim, ...]]:
+            match NumberKey.VERSION in path.name.keys, scope.raw_frames:
+                case True, _:
+                    return Ok((_Claim.of(index, scope, scene, path),))
+                case _, ():
+                    return Ok(())
+                case _:
+                    return Error(Fault.of(Reason.ABSENT, scene, member="version field in temporal output template"))
+
+        return scene_of(scope.scene).bind(lambda scene: ScenePaths.path(addon, scene, day=day, file=source).bind(partial(read, scene))) if scope.raw_source is None else Ok(())
+
+    def numbered(claims: tuple[tuple[_Claim, ...], ...]) -> Outcome[Plan]:
+        shared = grouped((claim.template, claim) for held in claims for claim in held)
+        return accumulated(starmap(_reserve, ((base, tuple(held)) for (base, _), held in shared.items()))).map(lambda found: _with_versions(plan, dict(chain.from_iterable(found))))
+
+    return (
+        Ok(plan.scopes)
+        .filter_with(
+            lambda scopes: {scope.raw_source for scope in scopes} <= {None, *(index for index, scope in enumerate(scopes) if scope.raw_frames)},
+            lambda _: Fault.of(Reason.INVALID, plan, member="temporal producer position"),
+        )
+        .bind(lambda scopes: accumulated(starmap(claimed, enumerate(scopes))))
+        .bind(numbered)
+    )
+
+
+def _reserve(base: Path, claims: tuple[_Claim, ...], /) -> Outcome[tuple[tuple[int, int], ...]]:
+    ledger = RecordFile(path=base / "snapshots" / ".versions.json", decoder=msgspec.json.Decoder(VersionReservations))
+
+    def placed(taken: tuple[Mapping[str, int], tuple[int, ...]], claim: _Claim) -> tuple[Mapping[str, int], tuple[int, ...]]:
+        """Puts a claim after the ones before it that would write the same paths."""
+        ends, offsets = taken
+        offset = max((ends.get(key, 0) for key in claim.keys), default=0)
+        return {**ends, **dict.fromkeys(claim.keys, offset + claim.step)}, (*offsets, offset)
+
+    initial: tuple[Mapping[str, int], tuple[int, ...]] = ({}, ())
+    ends, offsets = reduce(placed, claims, initial)
+
+    def reserve(held: VersionReservations) -> Outcome[VersionReservations]:
+        first = max(claim.needed(held) for claim in claims)
+        return Ok(VersionReservations(next={**held.next, **{key: first + end for key, end in ends.items()}}))
+
+    key, end = next(iter(ends.items()))
+    return ledger.update(reserve, initial=VersionReservations()).map(lambda update: tuple((claim.index, update.after.next[key] - end + offset) for claim, offset in zip(claims, offsets, strict=True)))
+
+
+def _with_versions(plan: Plan, versions: Mapping[int, int], /) -> Plan:
+    def numbered(index: int, scope: JobScope) -> JobScope:
+        source = index if scope.raw_source is None else scope.raw_source
+        return copy.replace(scope, version=versions[source] + (source != index)) if source in versions else scope
+
+    return copy.replace(plan, scopes=tuple(starmap(numbered, enumerate(plan.scopes))))
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Dispatch", "JobScope", "Plan", "RenderScope", "plan_scenes", "ranged"]
+__all__ = ["JobScope", "Plan"]

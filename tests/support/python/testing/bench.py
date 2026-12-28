@@ -3,7 +3,7 @@
 __lazy_modules__ = ("memray",)
 
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
-from contextlib import closing, contextmanager, ExitStack
+from contextlib import closing, ExitStack
 from contextvars import ContextVar
 import ctypes
 from functools import cache, wraps
@@ -38,6 +38,7 @@ _STARTER: Final = "import resource, subprocess, sys; code = subprocess.call(sys.
 _SAMPLING = ContextVar("sampling", default=True)
 _MEMRAY_TRACKING = ContextVar("memray_tracking", default=False)
 _BUDGETS: Final = ("limit_memory", "limit_leaks", "limit_leaked_objects")
+_COUNTERS: Final = {"logical_writes": 27, "lifetime_max_phys_footprint": 28, "instructions": 29, "cycles": 30, "pcycles": 39, "energy_nj": 40}
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -68,71 +69,13 @@ class BenchmarkFixture(Protocol):
 
 
 class _RusageInfoV6(ctypes.Structure):
-    """Darwin SDK struct rusage_info_v6, `ri_uuid` then 64-bit counters in header order."""
+    """Darwin SDK struct rusage_info_v6: `ri_uuid`, then its counters and reserved words in header order, 64 bits each."""
 
-    _fields_ = (
-        ("ri_uuid", ctypes.c_uint8 * 16),
-        *(
-            (name, ctypes.c_uint64)
-            for name in (
-                "ri_user_time",
-                "ri_system_time",
-                "ri_pkg_idle_wkups",
-                "ri_interrupt_wkups",
-                "ri_pageins",
-                "ri_wired_size",
-                "ri_resident_size",
-                "ri_phys_footprint",
-                "ri_proc_start_abstime",
-                "ri_proc_exit_abstime",
-                "ri_child_user_time",
-                "ri_child_system_time",
-                "ri_child_pkg_idle_wkups",
-                "ri_child_interrupt_wkups",
-                "ri_child_pageins",
-                "ri_child_elapsed_abstime",
-                "ri_diskio_bytesread",
-                "ri_diskio_byteswritten",
-                "ri_cpu_time_qos_default",
-                "ri_cpu_time_qos_maintenance",
-                "ri_cpu_time_qos_background",
-                "ri_cpu_time_qos_utility",
-                "ri_cpu_time_qos_legacy",
-                "ri_cpu_time_qos_user_initiated",
-                "ri_cpu_time_qos_user_interactive",
-                "ri_billed_system_time",
-                "ri_serviced_system_time",
-                "ri_logical_writes",
-                "ri_lifetime_max_phys_footprint",
-                "ri_instructions",
-                "ri_cycles",
-                "ri_billed_energy",
-                "ri_serviced_energy",
-                "ri_interval_max_phys_footprint",
-                "ri_runnable_time",
-                "ri_flags",
-                "ri_user_ptime",
-                "ri_system_ptime",
-                "ri_pinstructions",
-                "ri_pcycles",
-                "ri_energy_nj",
-                "ri_penergy_nj",
-                "ri_secure_time_in_system",
-                "ri_secure_ptime_in_system",
-                "ri_neural_footprint",
-                "ri_lifetime_max_neural_footprint",
-                "ri_interval_max_neural_footprint",
-                "ri_conclave_footprint",
-                "ri_page_wait_time_mach",
-                "ri_page_cache_hits",
-            )
-        ),
-        ("ri_reserved", ctypes.c_uint64 * 6),
-    )
+    _fields_ = (("ri_uuid", ctypes.c_uint8 * 16), ("counters", ctypes.c_uint64 * 56))
 
 
 class DarwinCounters(msgspec.Struct, frozen=True, kw_only=True):
-    """Footprint, hardware counter, storage, and energy readings of the running process, each named for its `ri_` field."""
+    """Footprint, hardware counter, storage, and energy readings of the running process, each named for its `ri_` field, whose place after `ri_uuid` stands in `_COUNTERS`."""
 
     lifetime_max_phys_footprint: int
     instructions: int
@@ -157,16 +100,12 @@ def digest_bytes(data: bytes, /) -> str:
 
 def darwin_counters() -> DarwinCounters | None:
     """Reads the process's `RUSAGE_INFO_V6` counters, or returns None outside Darwin or when the kernel refuses the flavor."""
-    match sys.platform:
-        case "darwin":
-            info = _RusageInfoV6()
-            match _proc_pid_rusage()(os.getpid(), 6, ctypes.byref(info)):
-                case 0:
-                    return DarwinCounters(**{field: int(getattr(info, f"ri_{field}")) for field in DarwinCounters.__struct_fields__})
-                case _:
-                    return None
-        case _:
-            return None
+    if sys.platform != "darwin":
+        return None
+    info = _RusageInfoV6()
+    if _proc_pid_rusage()(os.getpid(), 6, ctypes.byref(info)):
+        return None
+    return DarwinCounters(**{name: int(info.counters[place]) for name, place in _COUNTERS.items()})
 
 
 @cache
@@ -178,20 +117,13 @@ def _proc_pid_rusage() -> Callable[[int, int, object], int]:
 
 
 def _bytes_written() -> int | None:
-    match sys.platform:
-        case "linux":
-            try:
-                return int(psutil.Process().io_counters().write_bytes)
-            except (psutil.NoSuchProcess, psutil.AccessDenied, FileNotFoundError, RuntimeError):
-                return None
-        case "darwin":
-            match darwin_counters():
-                case DarwinCounters(logical_writes=written):
-                    return written
-                case None:
-                    return None
-        case _:
+    if sys.platform == "linux":
+        try:
+            return int(psutil.Process().io_counters().write_bytes)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, FileNotFoundError, RuntimeError):
             return None
+    counters = darwin_counters()
+    return None if counters is None else counters.logical_writes
 
 
 # --- [PASSES]
@@ -212,21 +144,15 @@ def _idle() -> None:
 
 
 def _change[V, R](read: Callable[[], V | None], change: Callable[[V, V], R], run: Callable[[], object], calls: int, /) -> R | None:
-    with _settled():
+    gc.collect()
+    restore = gc.enable if gc.isenabled() else gc.disable
+    gc.disable()
+    try:
         if (before := read()) is None:
             return None
         for _ in range(calls):
             run()
         return None if (after := read()) is None else change(after, before)
-
-
-@contextmanager
-def _settled() -> Generator[None]:
-    gc.collect()
-    restore = gc.enable if gc.isenabled() else gc.disable
-    gc.disable()
-    try:
-        yield
     finally:
         restore()
 

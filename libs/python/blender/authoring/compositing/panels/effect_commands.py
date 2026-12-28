@@ -16,12 +16,11 @@ from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Content
 from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.file_browser import OpenFiles
-from rasm.addons.operators.file_handlers import FileHandler
+from rasm.addons.operators.files import FileHandler, OpenFiles
 from rasm.addons.operators.operator import Call, Operator, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
-from rasm.addons.settings.forms import PropertyCallbacks, with_callbacks
+from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.entries import Named, Toward
 from rasm.compositing.effects.inputs import defaulted

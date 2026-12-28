@@ -46,13 +46,17 @@ class Ending(IntEnum):
 
 
 class Rendered(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
-    """Finished frame, tile or movie of a job, the time it took, the machine that finished it and the files it wrote, those beneath the job's output folder relative to it."""
+    """Finished frame, tile or movie of a job, the time it took and the machine that finished it.
+
+    `files` it wrote are relative to the job's output folder where they are beneath it. `span` is the id of its span in the trace of the run.
+    """
 
     frame: int
     tile: int | None
     elapsed: datetime.timedelta
     machine: str
     files: tuple[str, ...] = ()
+    span: str | None = None
 
 
 class Refusal(msgspec.Struct, frozen=True, kw_only=True):
@@ -88,6 +92,7 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
     """State of a run, one record for every machine in it.
 
     Finished tasks are held by job key, so they outlast an edited queue. `machines` holds the tasks each machine has taken and not finished.
+    `trace` names the span that first submitted the run, as a W3C `traceparent`.
     """
 
     finished: Mapping[str, tuple[Rendered, ...]] = MappingProxyType({})
@@ -97,6 +102,7 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
     stopping: bool = False
     stays_on: bool = False
     ending: Ending | None = None
+    trace: str | None = None
 
     # --- [READING]
 
@@ -176,6 +182,12 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
     @cached_property
     def _tasks(self) -> frozenset[Task]:
         return frozenset(Task(job=key, frame=rendered.frame, tile=rendered.tile) for key, marks in self.finished.items() for rendered in marks)
+
+    def awaited(self, queue: RenderQueue, task: Task, /) -> tuple[Rendered, ...]:
+        """Returns what a task waited for: the last of its tiles to finish, or the last finished task of each job it reads."""
+        tiles = {(tile.frame, tile.tile) for tile in queue.tiles(task)}
+        joined = tuple(mark for mark in self.finished.get(task.job, ()) if (mark.frame, mark.tile) in tiles)[-1:]
+        return joined or tuple(marks[-1] for part in queue.keyed[task.job].prerequisites if (marks := self.finished.get(queue.keys[part], ())))
 
     # --- [DIRECTING]
 

@@ -11,6 +11,7 @@ import msgspec
 from rasm.mahak.rubric.attributes import Attribute, SCALE, STEPS
 from rasm.records.faults import completed, Outcome
 from rasm.records.files import atomic_write, copy_files, read_bytes, RecordFile, remove_folder
+from rasm.records.hashes import content_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -89,9 +90,9 @@ class Questionnaire(msgspec.Struct, frozen=True, kw_only=True):
         return written.bind(lambda _: completed(map(remove_folder, stale))).bind(lambda _: self._bound()).map(lambda _: None)
 
     def _bound(self) -> Outcome[Path]:
-        """Writes the page over every question of this run."""
+        """Writes the page over every question of this run. A browser keeps drafts by the name of the study as it is hashed here, so another study of the same pictures starts empty."""
         held = {
-            "judge": self.folder.name,
+            "study": content_hash(Questionnaire, self.folder.parent.parent.name, self.folder.name).hex()[:12],
             "questions": dict(sorted(self.questions.items())),
             "attributes": {attribute.value: (attribute.label, attribute.question) for attribute in Attribute},
             "grades": tuple((step, SCALE.get(step, "")) for step in reversed(STEPS)),

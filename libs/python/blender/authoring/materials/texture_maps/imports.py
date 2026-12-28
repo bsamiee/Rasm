@@ -11,7 +11,7 @@ from expression import Ok, option
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.addons.operators.file_browser import OpenFiles
+from rasm.addons.operators.files import OpenFiles
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult, Report
 from rasm.datablocks.errors import bpy_call
@@ -99,11 +99,10 @@ def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
         notes: tuple[Report, ...] = tuple(("INFO", f"{path.name} matches no map kind") for path in unmatched)
         shared = takewhile(lambda row: len(set(row)) == 1, zip(*(words(path.stem) for path in call.paths if path not in unmatched), strict=False))
         name = " ".join(first for first, *_ in shared) or label(setup.ownership.key)
-        shader, displacement = setup.shader()
 
         def shaded(rollback: ExitStack, item: bpy.types.Object, /) -> Outcome[None]:
             made = setup.ownership.acquire(call.addon.manifest.id, lambda: bpy_call(name, bpy.data.materials.new, name).bind(emptied), scope=rollback)
-            surfaced = made.bind(lambda material: install_surface(material, shader, call.addon.manifest.id, displacement=displacement, scope=rollback))
+            surfaced = made.bind(lambda material: install_surface(material, setup.outputs(), call.addon.manifest.id, scope=rollback))
             return surfaced.bind(partial(assign_material, rollback, item))
 
         with ExitStack() as rollback:

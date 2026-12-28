@@ -18,23 +18,37 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form
-from rasm.addons.layout.text import Label
+from rasm.addons.layout.items import Label
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.forms import reconciling
+from rasm.addons.settings.definitions import reconciling
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.lighting_design.solar import Daylight, Polar, Site, SolarDay, Study, SunPosition
 from rasm.lights.emitters import effective_worlds
-from rasm.lights.sun import ANALEMMA_CURVE, ANALEMMAS, move_sun, place_sun, remove_sun, SKY_BAND, SKY_BAND_MESH, SolarStudy, SUN, SUN_LIGHT, SunPathStyle
-from rasm.lights.worlds.atmosphere import SUN_SIZE
+from rasm.lights.sun import (
+    ANALEMMA_CURVE,
+    ANALEMMAS,
+    clear_solar_keys,
+    editable_world_trees,
+    move_sun,
+    place_sun,
+    remove_sun,
+    SKY_BAND,
+    SKY_BAND_MESH,
+    SolarStudy,
+    SUN,
+    SUN_LIGHT,
+    SunFollower,
+    SunPathStyle,
+)
+from rasm.lights.worlds.backdrops import SUN_SIZE
 from rasm.lights.worlds.environment import followers, WorldEnvironment
-from rasm.lights.worlds.solar import clear_solar_keys, editable_world_trees, SunFollower
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.history import Retention
 

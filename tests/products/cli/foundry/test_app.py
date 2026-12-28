@@ -5,10 +5,10 @@ from pathlib import Path
 import pytest
 import sysexits
 
+from rasm.fonts.compiled import CompiledFont
 from rasm.foundry.cli import app
 from rasm.testing.fonts import draw_ttf
 from rasm.testing.outcomes import settled
-from rasm.typography.compiled import CompiledFont
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

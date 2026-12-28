@@ -11,6 +11,8 @@ from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Draw
+from rasm.compositing.effects.color.exposure import Exposure, exposure
+from rasm.compositing.effects.color.primary import tonal_zones, TonalZones, White, white_balance, WhiteBalance
 from rasm.compositing.effects.inputs import entry_input, entry_value
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.registration import SceneEffects
@@ -20,9 +22,6 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 
 from .catalog import effect_chain
-from .effects.grade.exposure import Exposure, exposure
-from .effects.grade.tonal_zones import tonal_zones, TonalZones
-from .effects.grade.white_balance import White, white_balance, WhiteBalance
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
