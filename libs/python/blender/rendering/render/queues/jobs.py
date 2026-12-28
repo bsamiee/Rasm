@@ -1,5 +1,6 @@
 """Files of a render queue, one saved for each job, from the open scenes or from a captured file."""
 
+from collections.abc import Mapping
 from contextlib import ExitStack
 import datetime
 from functools import partial
@@ -36,7 +37,8 @@ from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.paths.images import frame_file, written_out
 from rasm.render.paths.templates import OutputPath, relative_text, ScenePaths
 from rasm.render.queues.plans import JobScope, Plan, PLAN_DECODER, ranged, reserved, scene_of
-from rasm.render.queues.progress import no_trailing, PlanFile, PrepareArguments, Refused, RunCommand, submission_record
+from rasm.render.queues.preferences import QueuePreferences
+from rasm.render.queues.progress import no_trailing, PlanFile, PrepareArguments, Refused, RunCommand, SentQueue, submission_record
 from rasm.render.queues.queue import Dispatcher
 from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.passes import PassFlags
@@ -44,7 +46,8 @@ from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import Output
 from rasm.render_jobs.queues.files import QueueFiles
 from rasm.render_jobs.queues.jobs import Job, RenderQueue
-from rasm.render_jobs.workers.targets import MachinePool
+from rasm.render_jobs.queues.progress import Status
+from rasm.render_jobs.workers.targets import MachinePool, Submission
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -226,7 +229,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
     source = Path(arguments.source or bpy.data.filepath).absolute()
     arguments = msgspec.structs.replace(arguments, source=str(source))
     staging = arguments.staging(source)
-    host = dispatcher.state.host
+    host, log = dispatcher.state.host, dispatcher.addon.log
 
     def configure() -> Outcome[None]:
         return (
@@ -243,44 +246,57 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
             lambda held: accumulated(snapshot_job(dispatcher, capture, source, staging, held.moment.astimezone().date(), part, scope) for part, scope in enumerate(held.scopes)).bind(apart)
         )
 
-    def sent(jobs: tuple[Job, ...]) -> Outcome[tuple[Path, ...]]:
-        """Submits the queue. One for other machines too is saved beside the job files, where each of them and anyone who opens this file on any machine finds it."""
+    def sent(plan: Plan, jobs: tuple[Job, ...]) -> Outcome[Path]:
+        """Submits the queue, with its plan and where it went beside the job files, where anyone who opens this file on any machine finds them. A queue for other machines too is saved there."""
         queue = RenderQueue(jobs=jobs, blender=bpy.app.version_string, extension=dispatcher.addon.manifest.version)
         folder = staging.with_name(arguments.plan)
         beside = QueueFiles(folder=folder.parent)
         match arguments.target:
             case MachinePool(machines=machines, folder=None) as target if target.roots or any(machine.command for machine in machines):
-                submit, stores = msgspec.structs.replace(target, folder=str(beside.folder)).submit, (host.files, beside)
+                submit = msgspec.structs.replace(target, folder=str(beside.folder)).submit
             case target:
-                submit, stores = target.submit, (host.files,)
-        return (
-            move(staging, folder)
-            .bind(lambda _: submit(queue, host))
-            .bind(
-                lambda submission: accumulated(
-                    submission_record(files, arguments.plan).write(submission if files is host.files else msgspec.structs.replace(submission, file=f"../{Path(submission.file).name}"))
-                    for files in stores
-                )
-            )
-        )
+                submit = target.submit
 
-    def refused(faults: Faults) -> Outcome[tuple[Path, ...]]:
-        return dispatcher.state.refused(arguments.plan, Refused(messages=tuple(fault.message for fault in faults))).bind(lambda _: Error(faults))
+        def recorded(submission: Submission) -> Outcome[Path]:
+            file = Path(submission.file)
+            named = msgspec.structs.replace(submission, file=f"../{file.name}") if file.parent == beside.folder else submission
+            stores = accumulated(submission_record(files, arguments.plan).write(held) for files, held in ((host.files, submission), (beside, named)))
+            return stores.bind(lambda _: RecordFile(path=folder / PlanFile.PLAN, decoder=PLAN_DECODER).write(plan))
+
+        return move(staging, folder).bind(lambda _: submit(queue, host)).bind(recorded)
+
+    def pruned(preferences: QueuePreferences, queues: Mapping[str, SentQueue]) -> Outcome[None]:
+        """Removes the oldest queues past the number that stays, with their job files, but none that still has frames to render."""
+
+        def names(held: SentQueue) -> tuple[str, ...]:
+            return (held.key,) if held.file is None else (held.key, held.file.key)
+
+        ended = {key for key, held in queues.items() if held.refused or held.status(dispatcher.state.timeout) in {Status.SUCCEEDED, Status.CANCELLED}}
+        known = {name for held in queues.values() for name in names(held)}
+        stays = {name for place, held in enumerate(queues.values()) if place < preferences.kept or held.key not in ended for name in names(held)}
+
+        def kept(keys: tuple[str, ...]) -> frozenset[str]:
+            return stays.union(tuple(key for key in keys if key not in known)[: 2 * preferences.kept])
+
+        return accumulated(files.prune(kept) for files in (host.files, QueueFiles(folder=staging.parent))).map(lambda _: None)
+
+    def refused(faults: Faults) -> Outcome[None]:
+        return dispatcher.state.refusal(arguments.plan).write(Refused(messages=tuple(fault.message for fault in faults))).bind(lambda _: Error(faults))
 
     def held() -> Outcome[int]:
         with ExitStack() as cleanup:
-            cleanup.callback(dispatcher.addon.log.logging_faults(arguments.released))
+            cleanup.callback(log.logging_faults(arguments.released))
             return (
                 no_trailing(RunCommand.PREPARE, trailing)
                 .bind(lambda _: configure())
                 .bind(lambda _: RecordFile(path=host.files.folder / arguments.plan / PlanFile.PLAN, decoder=PLAN_DECODER).read())
-                .bind(planned)
-                .bind(sent)
+                .bind(lambda plan: planned(plan).bind(partial(sent, plan)))
+                .map(lambda _: log.faults(combined(dispatcher.preference.read(dispatcher.addon), dispatcher.state.listed(str(source))).bind(pruned)))
                 .or_else_with(refused)
                 .map(lambda _: 0)
             )
 
-    return with_lock(host.files.queue(arguments.plan).lease(host.machine), held, timeout=datetime.timedelta())
+    return with_lock(host.files.queue(arguments.plan).lease(host.machine), held, timeout=datetime.timedelta(seconds=10))
 
 
 def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: Path, day: datetime.date, part: int, scope: JobScope, /) -> Outcome[tuple[Job, frozenset[str]]]:

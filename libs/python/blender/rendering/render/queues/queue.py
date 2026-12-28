@@ -1,31 +1,27 @@
 """Binds a Blender render queue to its scene, settings, and run state."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import datetime
 from functools import partial, reduce
-from pathlib import Path
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, Ok, option
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.addons.settings.attachments import Attached, Attachment
+from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.structs import context_member
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render.execution.render import Renderer
 from rasm.render.files.controls import PassRouting
 from rasm.render.queues.plans import Dispatch, Plan, plan_scenes
-from rasm.render.queues.preferences import QueuePreferences, SentPlan
-from rasm.render.queues.progress import Observed, QueueState, read_submission, Refused
+from rasm.render.queues.preferences import QueuePreferences
+from rasm.render.queues.progress import QueueState, SentQueue
 from rasm.render.queues.temporal import FollowUp
 from rasm.render.sets.members import Members
-from rasm.render_jobs.queues.files import QueueFile, QueueFiles, Watched
 from rasm.render_jobs.queues.notices import Listener, Notice, publish
-from rasm.render_jobs.workers.targets import Submission
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -37,7 +33,6 @@ class Dispatcher(msgspec.Struct, frozen=True):
     state: QueueState
     members: Members
     routing: PassRouting
-    queued: Attached[SentPlan]
     render: Renderer
     planning: Callable[[Addon, Plan], Outcome[Plan]] | None
     preparing: Callable[[Addon, Plan], Outcome[Plan]] | None
@@ -63,83 +58,21 @@ class Dispatcher(msgspec.Struct, frozen=True):
         steps = (*(() if self.temporal is None else (self.temporal.planned,)), *(() if revise is None else (revise,)))
         return reduce(lambda plan, step: plan.bind(partial(step, self.addon)), steps, plan_scenes(context, dispatch, moment, self.members))
 
-    # --- [OBSERVATION]
+    # --- [SENT_QUEUES]
 
-    def observation(self, context: bpy.types.Context) -> Outcome[Callable[[], Outcome[Option[Observed]]]]:
-        """Returns the read of where the selected plan went and of its run on whatever machines render it. It takes nothing from Blender and can wait for a drive. A run whose drive is away stays as it was last read."""
+    def chosen(self, key: str, fits: Callable[[SentQueue], bool], /) -> Outcome[SentQueue]:
+        """Reads the queue of a key as it now stands, or the last one sent that fits where no key is given."""
         state = self.state
-        beside, earlier = QueueFiles(folder=Path(bpy.data.filepath).absolute().parent / "snapshots"), state.observed
 
-        def watched(plan: str, sent: Submission) -> Outcome[Option[Watched]]:
-            known = earlier.filter(lambda held: held.plan == plan).bind(lambda held: held.run)
-            return Ok(NOTHING) if sent.queue is None else sent.queue.watch(known.to_optional()).map(Some).or_else_with(lambda _: Ok(known))
+        def picked(queues: Mapping[str, SentQueue]) -> Outcome[SentQueue]:
+            held = queues.get(key) if key else next(filter(fits, queues.values()), None)
+            return option.of_optional(held).to_result_with(partial(Fault.of, Reason.ABSENT, bpy.data.filepath, member="queue the command fits"))
 
-        def submitted(plan: str) -> Outcome[Option[Submission]]:
-            return read_submission(state.host.files, plan).bind(lambda here: Ok(here) if here.is_some() else read_submission(beside, plan))
+        return (Ok(state.queues) if state.queues else state.listed(bpy.data.filepath)).bind(picked).bind(state.read)
 
-        def read(plan: str) -> Outcome[Option[Observed]]:
-            return combined(submitted(plan), state.refusal(plan).found()).bind(
-                lambda sent, refused: (
-                    sent
-                    .map(partial(watched, plan))
-                    .default_value(Ok(NOTHING))
-                    .map(lambda run: Some(Observed(plan=plan, sent=sent, run=run, refused=refused.map(lambda item: item.messages).default_value(()))))
-                )
-            )
-
-        nothing: Callable[[], Outcome[Option[Observed]]] = lambda: Ok(NOTHING)
-        return context_member(context, bpy.types.WindowManager).map(lambda manager: self.queued.struct(manager).dispatched.map(lambda plan: partial(read, plan)).default_value(nothing))
-
-    def current(self, context: bpy.types.Context) -> Outcome[tuple[Submission, QueueFile, Watched]]:
-        """Reads the queue of the selected plan with its run."""
-        return (
-            self
-            .observation(context)
-            .bind(lambda read: read())
-            .bind(
-                lambda found: next(
-                    (Ok((sent, file, run)) for held in found.to_list() for sent in held.sent.to_list() for file in option.of_optional(sent.queue).to_list() for run in held.run.to_list()),
-                    Error(Fault.of(Reason.ABSENT, self.queued, member="progress of a run")),
-                )
-            )
-        )
-
-    def ticked(self) -> Outcome[float | None]:
-        """Takes the last read of the current plan and starts the next one beside Blender's main loop, until nothing it sent is pending.
-
-        A preparation that ended without a word is recorded as refused, by a read that started after its end.
-
-        Returns:
-            Seconds to the next call, `None` once nothing is pending, or the faults of a read.
-        """
-        state = self.state
-        state.ended = state.ended.or_else_with(state.exited)
-
-        def refreshed(fresh: Option[Observed], ended: Option[tuple[str, int]], preferences: QueuePreferences) -> Outcome[bool]:
-            state.ended = NOTHING if ended == state.ended else state.ended
-            match fresh, ended:
-                case Some(held), Some((plan, code)) if held.plan == plan and held.sent.is_none() and not held.refused:
-                    refusal = Refused.preparation(code)
-                    state.observed = Some(msgspec.structs.replace(held, refused=refusal.messages))
-                    return state.refused(plan, refusal, timeout=datetime.timedelta()).map(lambda _: False)
-                case _:
-                    state.observed = fresh
-                    return Ok(fresh.map(lambda held: held.next(preferences.settings.machine_timeout)).default_value(value=False))
-
-        match state.reading:
-            case (answer, ended) if not answer.empty():
-                state.reading = None
-                pending = combined(answer.get(), self.preference.read(self.addon)).bind(lambda fresh, preferences: refreshed(fresh, ended, preferences))
-                return pending.map(lambda held: 1.0 if held else None)
-            case None:
-                return self.observation(bpy.context).map(state.read).map(lambda _: 0.1)
-            case _:
-                return Ok(0.1)
-
-    def watched(self) -> Outcome[None]:
-        """Observes a dispatched run until nothing it dispatched is pending."""
-        self.state.watch(self.ticked)
-        return Ok(None)
+    def followed(self, *, again: str | None = None) -> Outcome[None]:
+        """Reads the queues of the open file until none is pending."""
+        return self.preference.read(self.addon).map(lambda preferences: self.state.follow(preferences.settings.machine_timeout, again=again))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

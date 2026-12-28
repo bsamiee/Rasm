@@ -7,7 +7,6 @@ import threading
 from typing import Annotated, Final
 
 import bpy
-from expression import Option, Some
 from expression.extra.result import catch
 import numpy
 
@@ -24,17 +23,6 @@ TARGET_CHOICES: Final = enum_items(Target)
 DEFAULT_TARGET: Final = TARGET_CHOICES[0][4]
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class SentPlan(bpy.types.PropertyGroup):
-    """Key of the last dispatched plan, stored in the file text record, empty before the first dispatch."""
-
-    plan: Annotated[str, bpy.props.StringProperty(name="Plan", description="Content key of the dispatched plan")]
-
-    @property
-    def dispatched(self) -> Option[str]:
-        """Plan key, `Nothing` before the first dispatch."""
-        return Some(self.plan).filter(bool)
 
 
 class QueuePreferences(bpy.types.PropertyGroup):
@@ -92,7 +80,9 @@ class QueuePreferences(bpy.types.PropertyGroup):
         ),
     ]
     misses: Annotated[int, bpy.props.IntProperty(name="Missed Heartbeats", description="Missed heartbeats before the frames of a machine go to others", min=2, default=10)]
-    kept: Annotated[int, bpy.props.IntProperty(name="Runs Kept", description="Newest plans and queues whose run files and logs stay in extension folder", min=1, max=1000, default=16)]
+    kept: Annotated[
+        int, bpy.props.IntProperty(name="Queues Kept", description="Newest queues whose job files, runs and logs stay. One that has not finished stays as well", min=1, max=1000, default=16)
+    ]
 
     @property
     def target(self) -> Target:

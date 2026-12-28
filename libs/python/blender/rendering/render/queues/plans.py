@@ -99,10 +99,17 @@ class JobScope(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Plan(msgspec.Struct, frozen=True, kw_only=True):
-    """Ordered job scopes and dispatch time."""
+    """Jobs of a queue in the order they are taken, when they were planned, and the file they are from, stated as the plan is sent."""
 
     moment: datetime.datetime
     scopes: tuple[JobScope, ...]
+    source: str | None = None
+
+    @property
+    def title(self) -> str:
+        """Names the scene and layer of the first job, with how many others there are."""
+        names = tuple(" ".join(filter(None, (scope.scene, scope.layer))) for scope in self.scopes)
+        return f"{names[0]} and {len(names) - 1} more" if len(names) > 1 else "".join(names)
 
 
 PLAN_DECODER: Final = msgspec.json.Decoder(Plan)
