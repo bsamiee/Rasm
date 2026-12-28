@@ -45,7 +45,7 @@ public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor
 public sealed record ResizeHandle(Bound<HashMap<Key, float>> Sizes, Key Subject, float Length, (float Least, float Most) Limits) : View.Component {
     private const float Step = 8f;
 
-    public string Name { get; init; } = Sizes.Name;
+    public string Name { get => field ?? Sizes.Name; init; }
     public PhysicalAxis Along { get; init; } = PhysicalAxis.Horizontal;
     public Option<float> Rest { get; init; }
     public View Face { get; init; } = new Layers { Style = StyleRole.Grip }.Grown();

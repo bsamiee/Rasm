@@ -30,13 +30,16 @@ public sealed record SessionView(Stage Stage, PanelState Panel, Key Tool, bool H
 }
 
 internal sealed class SpotReading(Option<Spot> latest) {
-    internal Option<Spot> Latest { private get; set; } = latest;
+    private Option<Spot> _latest = latest;
+
     internal bool Taken { get; private set; }
 
     internal Option<Spot> Read() {
         Taken = true;
-        return Latest;
+        return _latest;
     }
+
+    internal void Follow(Option<Spot> spot) => _latest = spot;
 
     public override bool Equals(object? obj) => obj is SpotReading;
 

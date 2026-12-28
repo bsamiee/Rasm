@@ -61,8 +61,10 @@ public sealed record Presentation(Seq<PresentedPane> Panes) {
 }
 
 public sealed record PresentedPane(Key Key, PanePlane Plane, SKRect Frame, Painting Painting) {
+    private readonly Option<SKRect> _clip;
+
     public Option<Key> Region { get; init; }
-    public SKRect Clip { get; init; } = Frame;
+    public SKRect Clip { get => _clip.IfNone(Frame); init => _clip = value; }
     public float Opacity { get; init; } = 1f;
     public bool Captured { get; init; }
     public Option<(Painting Since, Seq<SKRect> Area)> Damage { get; init; }

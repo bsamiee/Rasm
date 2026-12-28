@@ -147,11 +147,7 @@ public sealed partial class DisplayChoice {
     [SupportedOSPlatform("windows")]
     private static unsafe partial class WindowsDisplay {
         [StructLayout(LayoutKind.Sequential)]
-        private struct HighContrast {
-            public uint Size;
-            public uint Flags;
-            public nint Scheme;
-        }
+        private readonly record struct HighContrast(uint Size, uint Flags, nint Scheme);
 
         private const uint ReadHighContrast = 0x0042;
         private const uint ReadClientAreaAnimation = 0x1042;
@@ -159,7 +155,7 @@ public sealed partial class DisplayChoice {
 
         internal static Seq<(bool Holds, DisplayChoice Choice)> Choices {
             get {
-                HighContrast contrast = new() { Size = (uint)sizeof(HighContrast) };
+                HighContrast contrast = new((uint)sizeof(HighContrast), Flags: 0, Scheme: 0);
                 int animates = 1;
                 _ = SystemParametersInfoW(ReadHighContrast, contrast.Size, &contrast, 0);
                 _ = SystemParametersInfoW(ReadClientAreaAnimation, 0, &animates, 0);

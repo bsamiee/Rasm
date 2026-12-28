@@ -91,7 +91,7 @@ internal sealed class SessionPanes<TState>(
 
         Seq<PaneContent> Recalled(Key slot, Func<SessionView, Seq<PaneContent>> build) {
             Option<Built> kept = _built.Find(slot).Filter(held => !held.Reading.Taken || held.Spot == state.Spot);
-            _ = kept.Iter(held => held.Reading.Latest = state.Spot);
+            _ = kept.Iter(held => held.Reading.Follow(state.Spot));
             return kept.Map(static held => held.Contents).IfNone(() => {
                 SpotReading reading = new(state.Spot);
                 Seq<PaneContent> contents = build(view with { Reading = reading });
