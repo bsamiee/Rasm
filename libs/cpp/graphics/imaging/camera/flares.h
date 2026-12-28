@@ -424,7 +424,7 @@ static inline auto ray_light(const Ray_march record, const float2 point, const T
     const Steps<uint(ray_sample_limit)> steps(metal::min(float(record.samples), metal::ceil(span)));
     const auto marched = [&] {
         const float interval = 1.0F / float(steps.count);
-        const auto drawn = [&] { return record.jitter * (sample_sequence(uint2(point), record.seed.period, seeded({record.seed.seed, 0U, record.seed.stream}))(0U).square.x - 0.5F); };
+        const auto drawn = [&] { return record.jitter * (sample_sequence(uint2(point), record.seed.draw, seeded({record.seed.seed, 0U, record.seed.stream}))(0U).square.x - 0.5F); };
         const float place = 0.5F + (steps.count > 1U && record.jitter > 0.0F ? drawn() : 0.0F);
         return fold(steps, float4(0.0F, 0.0F, 0.0F, 1.0F), [&](const uint index, const float4 held) {
             const float remaining = falloff_power(1.0F - float(index + 1U) * interval, record.falloff + 1.0F);

@@ -49,7 +49,7 @@ TEST_CASE("Damage bends color where blocks may stand alone, and leaves luma and 
             .size = {.value = 0.125F},
             .gain = {.value = 1},
             .ranks = {1, 1, 0, 0},
-            .seed = {.seed = 43, .period = 1024, .stream = 7},
+            .seed = {.seed = 43, .draw = 1024, .stream = 7},
             .spacing = 0.25F,
             .separation = 0.25F,
             .evenness = 1,

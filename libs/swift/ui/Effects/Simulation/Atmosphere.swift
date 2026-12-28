@@ -346,7 +346,7 @@ private struct SkySurface: SurfaceEffect {
         return metal_cloud_layer(
             cloud: cloud, march: march, travel: travel, diameter: simd_clamp(dropDiameter, 1.5e-6, 50e-6), reach: simd_clamp(reach, 1, 1e6),
             shadow_steps: UInt32(min(max(shadowSteps, 1), Int(cloud_most_shadow_steps))), near_steps: UInt32(min(max(nearSteps, 1), Int(cloud_most_near_steps))),
-            shadow_growth: simd_clamp(shadowGrowth, 0.125, 8), frame: sample, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: metal_cloud_layer.self))
+            shadow_growth: simd_clamp(shadowGrowth, 0.125, 8), frame: sample, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: metal_cloud_layer.self))
     }
 
     private func shade(

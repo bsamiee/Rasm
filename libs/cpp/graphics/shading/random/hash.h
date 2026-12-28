@@ -1,13 +1,14 @@
 #pragma once
 
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_seed_parameters {
     int32_t seed;
-    uint32_t period;
-    uint32_t stream;
+    uint32_t draw MEANING("Number of the draw. Held for a clip it keeps every place, and another number draws them again");
+    uint32_t stream MEANING("Use the draw serves, apart from every other use of one seed");
 } metal_seed_parameters;
 
 static_assert(sizeof(metal_seed_parameters) == 12U && alignof(metal_seed_parameters) == 4U);
@@ -41,7 +42,7 @@ static inline auto nested_scramble(const Words reversed, const Words seed) -> Wo
     return folded ^ (folded * 0x53A22864U);
 }
 
-static inline auto seeded(const metal_seed_parameters seed) -> uint { return pcg(uint3(as_type<uint>(seed.seed), seed.period, seed.stream)).x; }
+static inline auto seeded(const metal_seed_parameters seed) -> uint { return pcg(uint3(as_type<uint>(seed.seed), seed.draw, seed.stream)).x; }
 
 static inline auto branch(const uint field, const uint index) -> uint { return pcg(uint3(field, index, 0U)).x; }
 
