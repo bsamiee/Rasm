@@ -25,7 +25,7 @@ typedef struct SUBJECT(pattern) material_scales {
     float valley PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the fold between scales at half its depth, 0 for none") USUAL(0.0003F, 0.003F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth of that fold") USUAL(0.0001F, 0.002F);
     float fullness PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Section of a scale, a cushion below 1 and a flat plate with steep sides above it") USUAL(0.8F, 3.0F);
-    float corner PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a round scale draws back from its corners, leaving pockets of skin");
+    float corner PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a scale draws back from its corners, leaving pockets of skin, and how round its shoulders are there");
     float lap PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Halvings of the fold from the side of a scale to its free rear end, and doublings to its hinge in front");
     float overlap PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of its length a scale lays over the one behind it, 0 for plates that meet at a hinge") USUAL(0.0F, 0.4F);
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height of its free rear edge over its hinge, once scales overlap") USUAL(0.00005F, 0.0008F);
