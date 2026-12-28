@@ -178,7 +178,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component where T : notnul
 
     private Option<View> Spanned(Scale scale, Seq<double> shown)
         => Reach.Of([.. (shown.Count is 1 ? shown.Add(Neutral.IfNone(scale.Origin)) : shown).Map(held => (float)scale.Share(held))]).Range
-            .Map(span => (View)new Mark(Readout.Band(Along, span, Band)) {
+            .Map(span => (View)new Mark(Figure.Region.Across(Along, span, Band)) {
                 Style = new(StyleRole.Span) { Rules = Primary.IsSome ? s_span : StyleSheet.Empty },
             });
 }

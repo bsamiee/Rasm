@@ -142,7 +142,7 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
         View bar = new Plotted(PlotPlane.Track.Unit(Along), segments.Map((part, index) => {
             TrackSegment segment = part.Segment;
             string written = segment.Value.IfNone(() => ((float)part.Share).ToString("P0", context.Format.Culture));
-            View mark = AxisRange.Validated(part.Start, part.End).ToOption().Map<View>(span => new Mark(Readout.Band(Along, span)) {
+            View mark = AxisRange.Validated(part.Start, part.End).ToOption().Map<View>(span => new Mark(Figure.Region.Across(Along, span)) {
                 Style = new(segment.Role.IfNone(StyleRole.Span)) { States = segment.States, Series = new DataSeries((uint)index) { Color = segment.Color } },
             }).IfNone(Empty);
             return new Pinned(Vector2.Zero, mark with {
@@ -274,12 +274,9 @@ public static class Readout {
     public static View Segments(Seq<TrackSegment> segments, Option<PhysicalAxis> along = default, Option<Seq<float>> boundaries = default, bool showCaptions = true)
         => new SegmentTrack(segments) { Along = along.IfNone(PhysicalAxis.Horizontal), Boundaries = boundaries, ShowCaptions = showCaptions };
 
-    internal static Figure.Region Band(PhysicalAxis along, AxisRange span, Option<AxisRange> cross = default)
-        => along.Map(horizontal: new Figure.Region { First = span, Second = cross }, vertical: new Figure.Region { First = cross, Second = span });
-
     internal static View Track(Fraction share, Option<ColorValue> tint, HashSet<StyleState> states, PhysicalAxis along)
         => new View.Plotted(PlotPlane.Track.Unit(along), AxisRange.Validated((float)Fraction.MinValue, (float)share).ToOption()
-            .Map(span => new Pinned(Vector2.Zero, new View.Mark(Band(along, span)) {
+            .Map(span => new Pinned(Vector2.Zero, new View.Mark(Figure.Region.Across(along, span)) {
                 Style = new(StyleRole.Span) { States = states, Series = new DataSeries(0) { Color = tint } },
             })).ToSeq()) {
             Style = new(StyleRole.Track) { States = states },

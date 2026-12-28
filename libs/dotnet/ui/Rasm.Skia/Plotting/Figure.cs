@@ -73,6 +73,9 @@ public closed partial record Figure : IInterpolated<Figure> {
             => (AxisRange.Validated(bounds.Left, bounds.Right), AxisRange.Validated(bounds.Top, bounds.Bottom))
                 .Apply(static (across, up) => new Region { First = across, Second = up }).As().ToOption();
 
+        public static Region Across(PhysicalAxis along, AxisRange span, Option<AxisRange> cross = default)
+            => along.Map(horizontal: new Region { First = span, Second = cross }, vertical: new Region { First = cross, Second = span });
+
         public override Reach Reached(PhysicalAxis along) => along.Map(horizontal: First, vertical: Second).Map(static range => Reach.Of(range.From, range.To)).IfNone(Reach.Empty);
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Interior(path, frame, pen);

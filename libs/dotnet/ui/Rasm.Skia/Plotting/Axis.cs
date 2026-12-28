@@ -48,6 +48,11 @@ public sealed partial class AxisRange : IInterpolated<AxisRange> {
         => Factor.Validated(factor).ToOption()
             .Bind(scale => Validated((float)(to + ((double)From - from) * (float)scale), (float)(to + ((double)To - from) * (float)scale)).ToOption());
 
+    public (float Low, float High) Widened(float share) {
+        double margin = float.IsFinite(share) ? Math.Abs((double)To - From) * float.Max(share, 0f) : 0d;
+        return ((float)double.Max(-float.MaxValue, Low - margin), (float)double.Min(float.MaxValue, High + margin));
+    }
+
     public Option<AxisRange> Shifted(float delta) => Validated(From + delta, To + delta).ToOption();
 
     static partial void ValidateFactoryArguments(ref Fault<SkiaReason>? validationError, ref float from, ref float to) {

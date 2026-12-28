@@ -1,6 +1,5 @@
 using System.Numerics;
 using BitFaster.Caching.Lru;
-using MathNet.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -10,7 +9,6 @@ using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
-using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Plotting;
@@ -39,7 +37,7 @@ public sealed record LinkedBrush(AxisRange Range, PlotChannel Channel) {
             (active, edit) => (from brush in active
                                from axis in edit.Dimension(brush.Channel.Along)
                                select (Option<LinkedBrush>)(brush with { Range = axis.Domain })).ToFin(Fault.Of(SkiaReason.Missing, Channel.Id)))).Drawn(plane)
-            : new View.Mark(Channel.Along.Map(horizontal: new Figure.Region { First = Range }, vertical: new Figure.Region { Second = Range })) {
+            : new View.Mark(Figure.Region.Across(Channel.Along, Range)) {
                 Inspect = false,
                 Style = StyleRole.Selection,
             };
@@ -48,85 +46,6 @@ public sealed record LinkedBrush(AxisRange Range, PlotChannel Channel) {
 public sealed record SeriesTable(Key Key, string Label, Option<string> Unit, SeriesSummary Summary, Seq<TabularDatum> Rows, Option<HistogramSummary> Histogram);
 
 public sealed record ChartTable(string Title, PlotPlane Plane, Seq<SeriesTable> Series, Option<PlotProbe> ActiveProbe);
-
-public sealed record ColorAxis(Axis Axis, ColorRamp Ramp) {
-    public Option<Bound<AxisRange>> Filter { get; init; }
-
-    internal Option<(Axis Axis, AxisRange Range)> Window => Filter.Bind(static filter => filter.Value).Map(range => (Axis, range));
-
-    internal static bool Shows(Option<(Axis Axis, AxisRange Range)> filter, Option<double> value)
-        => filter.ForAll(window => value.ForAll(held => window.Axis.Contains(window.Range, (float)held)));
-
-    internal static DataSeries Series(Option<ColorAxis> color, uint ordinal, Option<ColorValue> fixedColor, Option<double> value)
-        => new(ordinal) { Color = fixedColor, Value = value.Map(held => color.Map(axis => (double)axis.Axis.Fraction((float)held)).IfNone(held)) };
-
-    internal static StyleSheet Sheet(Option<ColorAxis> color)
-        => color.Map(static axis => new StyleSheet(HashMap((StyleRole.Series, ViewStyle.Empty with { Scale = axis.Ramp })))).IfNone(StyleSheet.Empty);
-}
-
-public closed record Legend : View.Component {
-    public sealed record Swatches(Seq<Series> Series) : Legend {
-        private static readonly Figure s_line = new Figure.Path([new Vector2(0f, 0.5f), new Vector2(1f, 0.5f)]);
-        private static readonly Figure s_area = new Figure.Region();
-
-        public Option<Selection> Shown { get; init; }
-        public Option<Func<Edit<Selection>, IO<Unit>>> Toggled { get; init; }
-
-        internal Selection Visible => Shown.IfNone(() => new Selection.Many(Series.Map(static held => held.Key).Distinct().Strict()));
-
-        public override View Drawn(Context context) {
-            Selection visible = Visible;
-            Seq<Key> keys = Series.Map(static held => held.Key).Strict();
-            return new Flex(PhysicalAxis.Vertical, Series.Map((held, ordinal) => (View)new Flex(PhysicalAxis.Horizontal,
-                new Plotted(PlotPlane.Cartesian.Unit, new Pinned(PlotPlane.Cartesian.Unit.Center, new Mark(held.Figure switch {
-                    Figure.Points points => new Figure.Points([new Vector2(0.5f)]) { Marker = points.Marker },
-                    Figure.Curve { Fill.IsSome: true } or Figure.Path { Closed: true } or Figure.Region or Figure.Bars or Figure.Box or Figure.Field => s_area,
-                    Figure.Path or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Label => s_line,
-                }) {
-                    Style = new(held.Role | Some(StyleRole.Series)) { Series = ColorAxis.Series(None, (uint)ordinal, held.Color, held.Value) },
-                })) {
-                    Style = new(StyleRole.Legend) { States = visible.Holds(held.Key) ? [] : [StyleState.Muted] },
-                },
-                new Text(held.Label) { Role = TypeRole.Label }) {
-                Key = held.Key,
-                Baseline = Baseline.Cap,
-                Spoken = Accessible.Derived with { Label = held.Label },
-            })) {
-                Style = StyleRole.Panel,
-                Behavior = Behavior.None with {
-                    Part = Toggled.Map(edited => (Part)new Part.Choose(keys,
-                        new Bound<Selection>(new Key.Path(keys), context.Format.Culture.TextInfo.Listed(Series.Map(static held => held.Label)), visible, edited) {
-                            Settable = true,
-                        }) { Toggles = true }),
-                },
-            };
-        }
-    }
-
-    public sealed record Ramp(ColorAxis Axis) : Legend {
-        private static readonly Grips<AxisRange> s_filter = Grips.Fixed(AxisRange.Ends.Map(static end =>
-            Lens<AxisRange, Vector2>.New(range => new Vector2(end.Get(range), 0.5f), to => range => end.Set(to.X, range))).Strict());
-
-        private static readonly Mark s_strip =
-            new(new Figure.Field(Marks.Steps, 1, new Samples(Generate.LinearSpacedMap(Marks.Steps, 0.5d / Marks.Steps, 1d - 0.5d / Marks.Steps, static at => (float)at)))) {
-                Style = StyleRole.Well,
-            };
-
-        public override View Drawn(Context context) {
-            PlotPlane.Track plane = new(PhysicalAxis.Horizontal, Axis.Axis);
-            return new Plotted(plane, new Pinned(plane.Center, Axis.Filter.Match(
-                Some: filter => new Part.Drag<AxisRange>(filter, s_filter).Drawn(plane, s_strip).Grown(),
-                None: static () => s_strip))) {
-                Guides = [new Guide(plane.Along)],
-                Style = new(StyleRole.Legend) {
-                    Rules = new(HashMap((StyleRole.Well, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Data())), Scale = Axis.Ramp }))),
-                },
-            }.Stretched(plane.Along);
-        }
-    }
-
-    internal static Option<Legend> Of(Option<ColorAxis> color, Option<Swatches> swatches) => color.Map(static axis => (Legend)new Ramp(axis)) | swatches.Map(static held => (Legend)held);
-}
 
 public sealed record Brush(Bound<PlotPlane> Value) {
     internal View Drawn(PlotPlane plane) {
@@ -210,7 +129,14 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
                select new ChartTable(Caption(format), plane, rows.Strict(), ActiveProbe(plane, laid.Arranged));
     }
 
-    private Legend.Swatches Swatches => new(Series) { Shown = Shown, Toggled = Toggled };
+    private Legend.Swatches Swatches {
+        get {
+            (Key key, string name) = (new Key.Named(nameof(Legend)), string.Join(", ", Series.Map(static held => held.Label)));
+            return new(Series.Map(static held => new LegendEntry(held.Key, held.Label) { Figure = held.Figure, Role = held.Role, Color = held.Color, Value = held.Value })) {
+                Shown = Toggled.Map(edited => new Bound<Selection>(key, name, Shown, edited) { Settable = true }) || Shown.Map(shown => Bound.ReadOnly(key, name, shown)),
+            };
+        }
+    }
 
     private Option<Part.Navigate> Navigator
         => Interaction.Bind(static part => part is Part.Navigate navigable ? Some(navigable) : None) || Navigation.Map(static bound => new Part.Navigate(bound));
@@ -219,7 +145,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     private string Caption(QuantityFormat format) => Title.IfNone(() => format.Culture.TextInfo.Listed(Series.Map(static held => held.Label)));
 
-    private Option<(Axis Axis, AxisRange Range)> ColorFilter => Color.Bind(static axis => axis.Window);
+    private Option<(Axis Axis, AxisRange Range)> ColorFilter => Color.Bind(static color => color.Window.Map(range => (color.Axis, range)));
 
     private Fin<(PlotPlane Plane, Seq<Series> Arranged)> Laid(Selection visible)
         => s_layoutCache.GetOrAdd(new LayoutKey(Series, Plane, Stacking, HiddenSeries.ReservesLayout ? None : Some(visible),
@@ -296,7 +222,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         View plot = new Plotted(plane, drag.Map(held => Seq(new Pinned(plane.Center, held.Drawn(plane, new Plotted(plane, interior).Grown()).Grown())))
             .IfNone(interior)) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Style = PlotStyle with { Rules = ColorAxis.Sheet(Color).Combine(PlotStyle.Rules) },
+            Style = PlotStyle with { Rules = Color.Map(static color => color.Rules).IfNone(StyleSheet.Empty).Combine(PlotStyle.Rules) },
             Behavior = Behavior.None with {
                 Part = drag.IsSome ? None : Interaction.Filter(static part => part is not Part.Navigate) || navigation.Map<Part>(navigable => navigable with {
                     Plane = navigable.Plane with { Value = Some(plane), Default = navigable.Plane.Default || Some(fitted) },
@@ -321,7 +247,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
                         .IfNone(static () => new Layers());
                 }),
         };
-        return Legend.Of(Color, Some(swatches).Filter(_ => Series.Count > 1 || Toggled.IsSome)).Filter(_ => ShowLegend)
+        return (Color.Map(static color => (Legend)new Legend.Ramp(color)) || Some((Legend)swatches).Filter(_ => Series.Count > 1 || Toggled.IsSome)).Filter(_ => ShowLegend)
             .Map(legend => (View)new Layers(plot, new Flex(PhysicalAxis.Vertical, legend) { Align = LegendAlign }.Grown()))
             .IfNone(plot);
 
@@ -348,7 +274,8 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     }
 
     private static bool Shows(Series series, Option<Selection> visible, Option<(Axis Axis, AxisRange Range)> filter)
-        => visible.ForAll(selection => selection.Holds(series.Key)) && ColorAxis.Shows(filter, series.Value);
+        => visible.ForAll(selection => selection.Holds(series.Key))
+            && filter.ForAll(window => series.Value.ForAll(value => window.Axis.Contains(window.Range, (float)value)));
 
     private Mark Marked(Series series, int ordinal, bool shown)
         => new(series.Figure) {
@@ -356,7 +283,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             Inspect = shown,
             Spoken = Accessible.Derived with { Label = series.Label },
             Style = new(series.Role | Some(StyleRole.Series)) {
-                Series = ColorAxis.Series(Color, (uint)ordinal, series.Color, series.Value),
+                Series = new DataSeries((uint)ordinal) { Color = series.Color, Value = series.Value } switch { var data => Color.Map(color => color.Placed(data)).IfNone(data) },
                 States = shown ? [] : [StyleState.Muted],
             },
         };
