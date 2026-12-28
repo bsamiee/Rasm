@@ -18,13 +18,11 @@ struct Workload: Editable, Sendable {
 }
 
 extension Workload {
-    static func passes(
-        _ operation: String, _ regime: String, _ prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int) throws(RenderingError) -> [Pass]
-    ) -> Self { Self(operation: operation, regime: regime, prepare: prepare) }
+    static func passes(_ operation: String, _ regime: String, _ prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int) throws(RenderingError) -> [Pass]) -> Self {
+        Self(operation: operation, regime: regime, prepare: prepare)
+    }
 
-    init(
-        _ operation: String, _ regime: String, draw prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int, _ graph: inout PassGraph) throws(RenderingError) -> Void
-    ) {
+    init(_ operation: String, _ regime: String, draw prepare: @escaping @Sendable (Stage) async throws(any Error) -> @Sendable (_ step: Int, _ graph: inout PassGraph) throws(RenderingError) -> Void) {
         self.init(
             operation: operation, regime: regime,
             prepare: { stage in
@@ -37,13 +35,11 @@ extension Workload {
         self.init(drawing: regime, from: start) { stage in (try await effect(stage), nil) }
     }
 
-    init<Drawn: ComputeEffect>(
-        _ effect: Drawn, _ regime: String, from start: Double = 0, reading picture: @escaping @Sendable (Stage) async throws(any Error) -> (any MTLTexture)? = { _ in nil }
-    ) { self.init(drawing: regime, from: start) { stage in (effect, try await picture(stage)) } }
+    init<Drawn: ComputeEffect>(_ effect: Drawn, _ regime: String, from start: Double = 0, reading picture: @escaping @Sendable (Stage) async throws(any Error) -> (any MTLTexture)? = { _ in nil }) {
+        self.init(drawing: regime, from: start) { stage in (effect, try await picture(stage)) }
+    }
 
-    private init<Drawn: ComputeEffect>(
-        drawing regime: String, from start: Double, _ make: @escaping @Sendable (Stage) async throws(any Error) -> (effect: Drawn, picture: (any MTLTexture)?)
-    ) {
+    private init<Drawn: ComputeEffect>(drawing regime: String, from start: Double, _ make: @escaping @Sendable (Stage) async throws(any Error) -> (effect: Drawn, picture: (any MTLTexture)?)) {
         self.init(String(describing: Drawn.self), regime) { stage in
             let (effect, picture) = try await make(stage)
             let (session, frame) = (ComputeEffectSession(device: stage.device), EffectFrame(covering: stage.output))
@@ -70,8 +66,7 @@ extension Workload {
 
     func register() {
         BenchmarkCase<Frames, Frames.Cost>(
-            operation, regime, size.x * size.y, "pixels", moves: costs,
-            timedBy: [.init("gpu_ns", \.gpuNs), .init("gpu_peak_bytes", \.peakBytes), .init("gpu_allocated_bytes", \.allocatedBytes)]
+            operation, regime, size.x * size.y, "pixels", moves: costs, timedBy: [.init("gpu_ns", \.gpuNs), .init("gpu_peak_bytes", \.peakBytes), .init("gpu_allocated_bytes", \.allocatedBytes)]
         ) { _ in
             try await Frames(of: self)
         } run: { frames in

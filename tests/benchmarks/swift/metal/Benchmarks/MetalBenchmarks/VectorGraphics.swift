@@ -70,7 +70,8 @@ private func page(repeating tooth: Float = 0) -> vector_page {
 }
 
 private func portrait(in medium: vector_medium) throws(RenderingError) -> HandDrawing {
-    let layers = [(angle: Float(0.6), onset: Float(0.15), full: Float(0.9)), (-0.5, 0.5, 1)].map { layer in
+    let shades: [(angle: Float, onset: Float, full: Float)] = [(0.6, 0.15, 0.9), (-0.5, 0.5, 1)]
+    let layers = shades.map { layer in
         var rows = Stripes()
         (rows.spacing, rows.pitch, rows.angle, rows.middle, rows.reach, rows.course) = (7, 8, layer.angle, 0.5, 4, .form(smoothing: 0.02))
         return HandDrawing.Layer(rows: rows, onset: layer.onset, full: layer.full)
@@ -78,8 +79,8 @@ private func portrait(in medium: vector_medium) throws(RenderingError) -> HandDr
     let practice = (0..<10).map { index in
         let (start, turn) = (SIMD2(12 * Float(index), 10), 0.3 * Float(index))
         let end = start + 40 * SIMD2(cos(turn), sin(turn))
-        let isBent = index.isMultiple(of: 3)
-        return VectorPath([isBent ? .quadratic(start, SIMD2(end.x, start.y - 30), end) : .line(start, end)])
+        let segment: VectorSegment = index.isMultiple(of: 3) ? .quadratic(start, SIMD2(end.x, start.y - 30), end) : .line(start, end)
+        return VectorPath([segment])
     }
     var hand = vector_hand.hatching.measured(from: try VectorPenLine.drawn(practice, by: .outline).map(\.samples))
     hand.unit = 0.0254 / 300
@@ -119,9 +120,7 @@ extension Workload {
         // --- [STROKES]
 
         Self("VectorLine", "256-lines") { stage in
-            { step, graph throws(RenderingError) in
-                try graph.encode(VectorLine.pass(lines(256, at: step % 2), into: stage.output, page: page(), load: .clear, graph: &graph))
-            }
+            { step, graph throws(RenderingError) in try graph.encode(VectorLine.pass(lines(256, at: step % 2), into: stage.output, page: page(), load: .clear, graph: &graph)) }
         }.with { lines in lines.costs = [.timed, .instructions] }.shows(light: 0.05...1.5, detail: 0.05...2, changed: 0.8...1)
         Self("VectorDeposit", "charcoal-on-felt") { stage in
             let deposit = VectorDeposit(medium: .charcoal, page: page(), color: SIMD4(0.16, 0.14, 0.12, 0.92))

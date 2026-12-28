@@ -10,9 +10,7 @@ internal import simd
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Workload {
-    private init<Drawn: RenderedTransition>(
-        _ transition: Drawn, _ regime: String, reading maps: @escaping @Sendable (Stage) async throws(any Error) -> TransitionMaps = { _ in TransitionMaps() }
-    ) {
+    private init<Drawn: RenderedTransition>(_ transition: Drawn, _ regime: String, reading maps: @escaping @Sendable (Stage) async throws(any Error) -> TransitionMaps = { _ in TransitionMaps() }) {
         self = Self(String(describing: Drawn.self), regime) { stage in
             let maps = try await maps(stage)
             return { step, graph throws(RenderingError) in
@@ -41,11 +39,13 @@ extension Workload {
         Self(PictureTransition<effect_transition_prisms>.cards.with { cards in cards.geometry.count = SIMD2(24, 0) }, "24-cards")
         Self(PictureTransition<effect_transition_panels>.foldingScreen, "folding-screen")
         Self(PictureTransition<effect_transition_page>.pagePeel, "page-peel")
-        Self(PictureTransition<effect_transition_morph>.motionMorph.with { morph in
-            let field = motion_field(across: SIMD2(1_920, 0), down: SIMD2(0, 1_080), span: 1, moment: 0, confident: 0, fit: .stretched)
-            (morph.scene.motion, morph.scene.returning) = (field, field)
-            morph.scene.returning.span = -1
-        }, "morph-by-motion") { stage in
+        Self(
+            PictureTransition<effect_transition_morph>.motionMorph.with { morph in
+                let field = motion_field(across: SIMD2(1_920, 0), down: SIMD2(0, 1_080), span: 1, moment: 0, confident: 0, fit: .stretched)
+                (morph.scene.motion, morph.scene.returning) = (field, field)
+                morph.scene.returning.span = -1
+            }, "morph-by-motion"
+        ) { stage in
             let motion = try await stage.expansion()
             return TransitionMaps(motion: motion, returning: motion)
         }

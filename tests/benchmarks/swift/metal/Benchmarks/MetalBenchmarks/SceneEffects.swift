@@ -131,8 +131,8 @@ extension Workload {
             return ribbons(.volume(.picture(.texture(try await stage.shear()), at: place, extent: size), corner: corner, size: size, seen: try stage.camera()))
         }.shows(light: 1.00001...3, detail: 0.9...2, changed: 5e-4...0.98)
         Self(
-            TrailAgents(
-                count: 32_768, food: .picture(.content).combined(.product, with: .value(1), lanes: (.luminance, .each)), color: .stated(Color(red: 0.95, green: 0.85, blue: 0.3)), seed: 17), "32768-agents"
+            TrailAgents(count: 32_768, food: .picture(.content).combined(.product, with: .value(1), lanes: (.luminance, .each)), color: .stated(Color(red: 0.95, green: 0.85, blue: 0.3)), seed: 17),
+            "32768-agents"
         ).with { agents in agents.costs = [.timed, .counted] }.shows(light: 0.5...3, detail: 0.5...2, changed: 5e-4...0.98)
     }
 }

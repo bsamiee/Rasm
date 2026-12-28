@@ -40,9 +40,7 @@ private func treemap(_ leaves: Int, on device: any MTLDevice) throws(RenderingEr
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Workload {
-    private static func chart<Layer: ChartLayer>(
-        _ regime: String, in frame: ChartFrame = unit, _ layer: @escaping @Sendable (Stage) async throws(any Error) -> Layer
-    ) -> Self {
+    private static func chart<Layer: ChartLayer>(_ regime: String, in frame: ChartFrame = unit, _ layer: @escaping @Sendable (Stage) async throws(any Error) -> Layer) -> Self {
         Self(String(describing: Layer.self), regime) { stage in
             let (layer, session) = (try await layer(stage), ComputeEffectSession(device: stage.device))
             return { _, graph throws(RenderingError) in try frame.encode([layer], into: stage.output, size: CGSize(width: 1_920, height: 1_080), in: linear, session: session, graph: &graph) }
@@ -116,8 +114,7 @@ extension Workload {
                 0.35, width: 0.12, ramp: [.light(SIMD4(0, 1, 1, 1)), .light(SIMD4(0, 0, 1, 1)), .light(SIMD4(0.2, 0, 0.2, 1))], track: .light(SIMD4(0.2, 0.2, 0.2, 0.3)),
                 ticks: .init(count: 24, length: 0.05, color: .white), glow: .init(radius: 24, strength: 0.5), margin: 0.05)
             let session = ComputeEffectSession(device: stage.device)
-            return { _, graph throws(RenderingError) in
-                try gauge.frame.encode(gauge.layers, into: stage.output, size: CGSize(width: 1_920, height: 1_080), in: linear, session: session, graph: &graph)
+            return { _, graph throws(RenderingError) in try gauge.frame.encode(gauge.layers, into: stage.output, size: CGSize(width: 1_920, height: 1_080), in: linear, session: session, graph: &graph)
             }
         }.with { gauge in gauge.costs = [.timed, .instructions] }.shows(light: 0.005...1, detail: 1e-3...1, changed: 0.9...1)
 
@@ -155,7 +152,7 @@ extension Workload {
             return StreakLayer(flow, colors: ColorScale(0...1, colors: heat), length: 18, grain: 4, steps: 32)
         }
         Self(ScaledColors(ColorScale(0...1, colors: heat)), "by-light").shows(light: 0.3...2.5, detail: 0.2...4, changed: 0.8...1)
-        Self(ScaledColors(ColorScale(0.02...0.52, colors: heat), reading: .distance(to: Image(systemName: "square"), by: .init(reach: 2))), "by-distance") { stage in stage.photographs[1] }
-            .shows(light: 0.1...3, detail: 1e-3...5, changed: 0.8...1)
+        Self(ScaledColors(ColorScale(0.02...0.52, colors: heat), reading: .distance(to: Image(systemName: "square"), by: .init(reach: 2))), "by-distance") { stage in stage.photographs[1] }.shows(
+            light: 0.1...3, detail: 1e-3...5, changed: 0.8...1)
     }
 }

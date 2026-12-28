@@ -9,7 +9,7 @@ internal import SwiftUI
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let blank = Image(size: CGSize(width: 1, height: 1)) { _ in }
+let blank = Image(size: CGSize(width: 1, height: 1)) { _ in }
 private let middle = CGPoint(x: 960, y: 540)
 private let rim = LayerStyle.stroke(RegionLine(thickness: 1.5), color: .white)
 private let joined = LayerOutline.joined([0.1, 0.3].map { origin in SurfaceRegion(CGRect(x: 1_920 * origin, y: 1_080 * origin, width: 576, height: 324), radius: 12) }, flow: 64)
@@ -26,8 +26,8 @@ private func clearGlass(frost: EffectLength, lamps: [LayerLamp]) -> LayerBody {
 extension Workload {
     @ListBuilder<Workload> static var layers: [Self] {
         Self(clearGlass(frost: 0, lamps: [.key]), "clear-glass-1-lamp").shows(light: 0.6...1.8, detail: 0.1...1.6, changed: 0.4...1)
-        Self(clearGlass(frost: 0, lamps: [.key, .fill, LayerLamp(placement: .near(.sphere(radius: 24), at: .fixed(.center), height: 160), intensity: 1), .fill]), "clear-glass-4-lamps")
-            .shows(light: 0.6...1.8, detail: 0.1...1.6, changed: 0.4...1)
+        Self(clearGlass(frost: 0, lamps: [.key, .fill, LayerLamp(placement: .near(.sphere(radius: 24), at: .fixed(.center), height: 160), intensity: 1), .fill]), "clear-glass-4-lamps").shows(
+            light: 0.6...1.8, detail: 0.1...1.6, changed: 0.4...1)
         Self(clearGlass(frost: 12, lamps: [.key]), "frosted-glass").shows(light: 0.6...1.8, detail: 0...0.5, changed: 0.4...1)
         Self(LayerBody.liquidLens, "liquid-lens").shows(light: 0.6...1.8, detail: 0.2...1.6, changed: 0.2...1)
         Self(LayerBody.enclosureBevel, "bevel").shows(light: 0.7...1.6, detail: 0.5...1.5, changed: 0.2...1)
@@ -95,8 +95,10 @@ extension Workload {
         Self(Backdrop<effect_background_ridges>.layeredRidges, "mountains").shows(light: 0.02...4, detail: 1e-5...4)
         Self(Ornament(), "fine-stars").with { stars in stars.costs = [.timed, .instructions] }.shows(light: 0.02...4, detail: 1e-3...4)
         Self(Ornament.truchet, "truchet").shows(light: 0.02...4, detail: 1e-3...4)
-        Self(Ornament.hexPulse.with { ornament in ornament.pulses = [0, 0.2].map { time in Ornament.Pulse(origin: SIMD2(0.3 + time, 0.7 - time), time: time) } }, "2-waves").shows(light: 1e-3...4, detail: 1e-3...4)
-        Self(Ornament(pattern: unsafe .init(.grid), size: .share(0.125), ground: .clear, active: .white, upper: .white, lower: .white, behind: 1), "grid").shows(light: 0.7...2, detail: 0.7...1.1, changed: 0.0002...1)
+        Self(Ornament.hexPulse.with { ornament in ornament.pulses = [0, 0.2].map { time in Ornament.Pulse(origin: SIMD2(0.3 + time, 0.7 - time), time: time) } }, "2-waves").shows(
+            light: 1e-3...4, detail: 1e-3...4)
+        Self(Ornament(pattern: unsafe .init(.grid), size: .share(0.125), ground: .clear, active: .white, upper: .white, lower: .white, behind: 1), "grid").shows(
+            light: 0.7...2, detail: 0.7...1.1, changed: 0.0002...1)
         Self(NoiseField.themeBackdrop, "fractal").shows(light: 0.1...2, detail: 0.1...1.1, changed: 0.7...1)
         Self(NoiseField.plasma, "magic").shows(light: 0.2...2, detail: 0.1...1.2)
         Self(NoiseField.plasmaBands, "waves").shows(light: 0.2...2, detail: 0.1...1.2, changed: 0.2...1)
@@ -113,8 +115,7 @@ extension Workload {
         Self(PixelLoupe(lenses: [.init(center: .at(middle), zoom: 8)]), "8-times").shows(light: 0.8...1.2, detail: 0.7...1.1, changed: 0.0005...0.5)
         Self(LiquidLevel(level: 0.55), "waves").shows(light: 0.4...1.6, detail: 0.3...1.1, changed: 0.4...0.75)
         Self(FrontMark.holdFill(0.6, from: .at(middle)), "hold-fill").shows(light: 0.4...1.8, detail: 0.2...1.1, changed: 0.05...0.98)
-        Self(FrontMark.scanReveal(0.5, over: blank), "scan-over-a-picture") { stage in
-            try await stage.disc { distance in SIMD4(Float16(max(0, 1 - abs(distance))), distance < 0 ? 1 : 0, 0, 1) }
-        }.shows(light: 0.3...2, detail: 0.3...1.5, changed: 0.001...1)
+        Self(FrontMark.scanReveal(0.5, over: blank), "scan-over-a-picture") { stage in try await stage.disc { distance in SIMD4(Float16(max(0, 1 - abs(distance))), distance < 0 ? 1 : 0, 0, 1) } }
+            .shows(light: 0.3...2, detail: 0.3...1.5, changed: 0.001...1)
     }
 }

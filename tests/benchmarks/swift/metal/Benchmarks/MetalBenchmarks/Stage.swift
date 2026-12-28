@@ -72,9 +72,7 @@ struct Stage: Sendable {
         }
     }
 
-    func depths(_ distance: (_ place: SIMD2<Float>) -> Float = Self.hills) async throws(any Error) -> any MTLTexture {
-        try await picture(.r32) { place in (1 - 0.1 / distance(place)) / 0.999 }
-    }
+    func depths(_ distance: (_ place: SIMD2<Float>) -> Float = Self.hills) async throws(any Error) -> any MTLTexture { try await picture(.r32) { place in (1 - 0.1 / distance(place)) / 0.999 } }
 
     static func normal(_ place: SIMD2<Float>) -> SIMD3<Float> {
         let turn: SIMD2<Float> = 6 * place - 3

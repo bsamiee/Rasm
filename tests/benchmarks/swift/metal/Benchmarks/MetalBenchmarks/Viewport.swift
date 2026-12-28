@@ -18,15 +18,15 @@ internal import simd
 
 private let ground = ModelPlane(origin: SIMD3(0, -1, -4), normal: SIMD3(0, 1, 0), across: SIMD3(1, 0, 0))
 private let ink = SIMD4<Float>(0.1, 0.1, 0.12, 1)
-private let boxes = 64
+private let side = 64
 
 private func boxes(on device: any MTLDevice) async throws(RenderingError) -> ModelScene {
     let faces: [[UInt32]] = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
     let corners = (0..<8).map { corner in SIMD3<Float>(0.25, 0.25, 0) + 0.5 * SIMD3(Float(corner & 1), Float(corner >> 1 & 1), Float(corner >> 2 & 1)) }
     let mesh = try await SurfaceMesh(positions: .single(corners), triangles: faces.flatMap { face in [0, 1, 2, 0, 2, 3].map { corner in face[corner] } }, on: device)
-    let objects = (0..<(boxes * boxes)).map { index in
+    let objects = (0..<(side * side)).map { index in
         var place = matrix_identity_double4x4
-        place.columns.3 = SIMD4(Double(index % boxes), Double(index / boxes), 0, 1)
+        place.columns.3 = SIMD4(Double(index % side), Double(index / side), 0, 1)
         return ModelObject(id: index, mesh: mesh, transform: place, materials: [index % 12], cutMaterial: 12)
     }
     let materials = (0..<12).map { index in ModelMaterial(id: index, color: SIMD4(Float(index) / 11, 0.6, 1 - Float(index) / 11, 0.5)) }
@@ -38,7 +38,8 @@ private func tubes(_ count: Int) -> [SurfaceTube] {
     return (0..<count).map { _ in
         let start = SIMD4<Float>(.random(in: 4..<60, using: &random), .random(in: 4..<60, using: &random), 0, 0.3)
         let end = start + SIMD4(SIMD3.random(in: -4..<4, using: &random), 0)
-        return SurfaceTube(start: start, startHandle: simd_mix(start, end, SIMD4(repeating: 0.33)) + SIMD4(0, 2, 0, 0.1), endHandle: simd_mix(start, end, SIMD4(repeating: 0.66)) - SIMD4(0, 2, 0, 0.1), end: end)
+        return SurfaceTube(
+            start: start, startHandle: simd_mix(start, end, SIMD4(repeating: 0.33)) + SIMD4(0, 2, 0, 0.1), endHandle: simd_mix(start, end, SIMD4(repeating: 0.66)) - SIMD4(0, 2, 0, 0.1), end: end)
     }
 }
 
@@ -52,21 +53,20 @@ extension Stage {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Workload {
-    private static func surface(
-        _ regime: String, _ draw: @escaping @Sendable (_ surface: SurfacePicture, _ stage: Stage, _ step: Int, _ graph: inout PassGraph) throws(RenderingError) -> Void
-    ) -> Self {
+    private static func surface(_ regime: String, _ draw: @escaping @Sendable (_ surface: SurfacePicture, _ stage: Stage, _ step: Int, _ graph: inout PassGraph) throws(RenderingError) -> Void) -> Self
+    {
         Self("SurfacePicture", regime) { stage in
             let surface = try await stage.surface()
             return { step, graph throws(RenderingError) in try draw(surface, stage, step, &graph) }
         }.shows(light: 1e-4...3, detail: 1e-6...4, changed: 0.9...1)
     }
 
-    private static func model(_ regime: String, _ style: ModelStyle, of scene: @escaping @Sendable (Stage) async throws(any Error) -> ModelScene = { stage in try await boxes(on: stage.device) }) -> Self {
+    private static func model(
+        _ regime: String, _ style: ModelStyle, of scene: @escaping @Sendable (Stage) async throws(any Error) -> ModelScene = { stage in try await boxes(on: stage.device) }
+    ) -> Self {
         Self("ModelScene", regime) { stage in
             let (scene, session) = (try await scene(stage), ComputeEffectSession(device: stage.device))
-            let poses = [32, 32.25].compactMap { across in
-                CameraPose(eye: SIMD3(across, 32, 10), target: SIMD3(across, 32, 0), up: SIMD3(0, 1, 0), lens: .parallel(height: Double(boxes)))
-            }
+            let poses = [32, 32.25].compactMap { across in CameraPose(eye: SIMD3(across, 32, 10), target: SIMD3(across, 32, 0), up: SIMD3(0, 1, 0), lens: .parallel(height: Double(side))) }
             return { step, graph throws(RenderingError) in
                 let textures = EffectTextures(destination: stage.output, session: session)
                 try scene.encode(style, from: poses[step % 2], into: textures, in: EffectFrame(covering: stage.output), graph: &graph)
@@ -152,7 +152,9 @@ extension Workload {
             let floor = { @Sendable (place: SIMD2<Float>) in place.y > 0.5 ? Float(3).squareRoot() / (2 * place.y - 1) : .infinity }
             let surface = try await stage.surface { place in
                 min(floor(place), Stage.hills(place))
-            } _: { place in floor(place) < Stage.hills(place) ? SIMD3(0, 1, 0) : Stage.normal(place) }
+            } _: { place in
+                floor(place) < Stage.hills(place) ? SIMD3(0, 1, 0) : Stage.normal(place)
+            }
             var record = viewport_reflection.ground
             (record.steps, record.reflectance, record.tolerance) = (32, 0.75, 0.35)
             let reflection = SurfaceReflection(plane: ground, record: record)
