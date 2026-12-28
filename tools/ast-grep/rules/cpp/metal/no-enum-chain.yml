@@ -1,6 +1,6 @@
 language: cpp
 severity: error
-files: ['**/*.{c,h,m,metal}']
+files: ['**/*.{c,h,hpp,m,metal}']
 utils:
     case:
         kind: binary_expression
@@ -12,6 +12,7 @@ rule:
     all:
         - has: { field: condition, all: [{ matches: case }, { has: { field: left, pattern: $TAG } }, { has: { field: right, pattern: $CASE } }] }
         - has: { field: alternative, kind: conditional_expression, has: { field: condition, all: [{ matches: case }, { has: { field: left, pattern: $TAG } }] } }
+        - not: { matches: cpp-host-header, inside: { stopBy: end, kind: namespace_definition } }
         - not: { inside: { kind: conditional_expression, field: alternative, has: { field: condition, all: [{ matches: case }, { has: { field: left, pattern: $TAG } }] } } }
         - not: { inside: { stopBy: end, kind: function_definition, has: { stopBy: end, kind: 'init_declarator, parameter_declaration', has: { field: declarator, pattern: $CASE } } } }
 message: '`$TAG` is compared with enumerators in a chain, whose last arm hides one added later, return from each case of a `switch` without `default`, which the compiler refuses when a case is missing'

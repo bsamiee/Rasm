@@ -19,7 +19,7 @@ IncludeCategories:
 
 # --- [MACROS]
 
-AttributeMacros: [UCLASS, UENUM, UINTERFACE, USTRUCT]
+AttributeMacros: [MEANING, UCLASS, UENUM, UINTERFACE, USTRUCT]
 StatementMacros: [GENERATED_BODY, UFUNCTION, UPROPERTY]
 
 # --- [SPACING]

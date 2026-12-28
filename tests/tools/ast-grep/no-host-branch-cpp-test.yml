@@ -6,6 +6,8 @@ valid:
         #ifdef __METAL_VERSION__
         void f(const bool drawn, device uint& held) { drawn ? void(held = 1U) : void(); }
         #endif
+    - "#pragma once\n#ifdef __METAL_VERSION__\nstatic inline auto drawn(const bool shown) -> void { shown ? draw() : void(); }\n#endif"
 invalid:
     - 'void f(bool drawn) { drawn ? draw() : void(); }'
     - 'template <typename T> int f(T held) { if constexpr (sizeof(T) > 4U) { return 1; } else { return 0; } }'
+    - "#pragma once\n#ifdef __METAL_VERSION__\n#else\nvoid f(bool drawn) { drawn ? draw() : void(); }\n#endif"

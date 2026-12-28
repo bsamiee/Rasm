@@ -29,7 +29,12 @@
           ./.config/nix/shells.nix
         ];
         perSystem =
-          { pkgs, system, ... }:
+          {
+            config,
+            pkgs,
+            system,
+            ...
+          }:
           let
             # --- [PRODUCTS]
 
@@ -77,7 +82,12 @@
               carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix { };
             }
             // lib.optionalAttrs (system == "x86_64-linux") (
-              generators // { generators = pkgs.linkFarmFromDrvs "generators" (lib.attrValues generators); }
+              generators
+              // {
+                generators = pkgs.linkFarmFromDrvs "generators" (
+                  lib.attrValues generators ++ [ config.packages.fonts ]
+                );
+              }
             );
           };
       }

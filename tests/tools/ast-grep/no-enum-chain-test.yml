@@ -4,6 +4,8 @@ valid:
     - 'float f(Kind kind, float x) { return kind == Kind::disk ? x : -x; }'
     - 'float f(float x, float low, float high) { return x == low ? 0.0F : x == high ? 1.0F : x; }'
     - 'float f(float at) { const float first = 1.0F; return at == first ? 0.0F : at == first + 1.0F ? 1.0F : at; }'
+    - "#pragma once\nnamespace film { auto level(Stage stage) -> int { return stage == first ? 1 : stage == second ? 2 : 3; } }"
 invalid:
     - 'float f(Kind kind, float x) { return kind == Kind::disk ? x : kind == Kind::box ? -x : 0.0F; }'
     - 'float f(shape_kind kind, float x) { return kind == shape_kind_disk ? x : kind == shape_kind_box ? -x : 0.0F; }'
+    - "#pragma once\n#ifdef __METAL_VERSION__\nnamespace film { static inline auto level(const film_stage stage) -> int { return stage == film_stage_first ? 1 : stage == film_stage_second ? 2 : 3; } }\n#endif"

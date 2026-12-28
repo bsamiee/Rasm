@@ -18,7 +18,7 @@ const FIXTURE = {
         .join('')}</Project>`,
     'Directory.Build.targets': '<Project />',
     ...Record.fromEntries(['global.json', 'Directory.Packages.props', 'tests/Directory.Build.props', 'tests/Directory.Build.targets', 'tests/testconfig.json'].map((file) => [file, readFileSync(join(workspaceRoot, file), 'utf-8')])),
-    [PROJECT]: '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework /><TargetFrameworks>net11.0;net10.0</TargetFrameworks></PropertyGroup><ItemGroup><GlobalPackageReference Remove="@(GlobalPackageReference)" /></ItemGroup></Project>',
+    [PROJECT]: '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><BeforeMicrosoftNETSdkTargets /><TargetFramework /><TargetFrameworks>net11.0;net10.0</TargetFrameworks></PropertyGroup><ItemGroup><GlobalPackageReference Remove="@(GlobalPackageReference)" /></ItemGroup></Project>',
     'tests/application/Tests.cs': `using Xunit;
 public sealed class Tests {
     [Fact] public void AlwaysRuns() {}

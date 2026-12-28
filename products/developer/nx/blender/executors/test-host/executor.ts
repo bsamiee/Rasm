@@ -59,7 +59,7 @@ const testHostExecutor = benchmarkExecutor(
             [
                 files,
                 NxWorkspace.decodeFile(BlenderManifest, manifest, { root, ...BlenderManifest.decoding }),
-                fs.glob(glob, { root: path.resolve(root, project.data.root) }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.resolve(root, project.data.root, glob) }, subject))),
+                fs.glob(path.join('**', glob), { root: path.resolve(root, project.data.root) }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.resolve(root, project.data.root, glob) }, subject))),
             ],
             { concurrency: 'unbounded' },
         );

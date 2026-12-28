@@ -1,0 +1,12 @@
+id: cpp-shader-code
+language: cpp
+utils:
+    guard: { kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' } }
+    ifdef: { matches: guard, regex: '^#\s*ifdef' }
+    ifndef: { matches: guard, regex: '^#\s*ifndef' }
+rule:
+    any:
+        - inside: { stopBy: end, matches: ifdef }
+          not: { inside: { stopBy: end, kind: preproc_else, inside: { matches: ifdef } } }
+        - inside: { stopBy: end, kind: preproc_else, inside: { matches: ifndef } }
+        - inside: { stopBy: end, kind: translation_unit, has: { kind: preproc_include, has: { field: path, regex: '^<metal_' } } }
