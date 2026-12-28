@@ -187,16 +187,20 @@ struct Field_reading {
 
     // --- [EVALUATION]
 
-    template <typename Type>
-    [[gnu::noinline]] auto sampled(const Field_site& at) const -> Field_sample {
+    [[gnu::noinline]] auto follow(thread uchar* const bytes) const -> void {
         const device field_follower* const own = followers();
-        const uint count = step().own;
-        Type taken = *reinterpret_cast<const device Type*>(own + count + step().followers);
-        each(Steps<field_controls_limit>(count), [&](const uint index) {
+        each(Steps<field_controls_limit>(step().own), [&](const uint index) {
             const device field_follower& row = own[index];
             const Field_sample followed = before(row.place);
-            row.control().store(row.answer(field_reach(row.reach) == field_reach_texel ? followed : Field_sample(followed.value)), reinterpret_cast<thread uchar*>(&taken));
+            row.control().store(row.answer(field_reach(row.reach) == field_reach_texel ? followed : Field_sample(followed.value)), bytes);
         });
+    }
+
+    template <typename Type>
+    [[gnu::noinline]] auto sampled(const Field_site& at) const -> Field_sample {
+        const uint count = step().own;
+        Type taken = *reinterpret_cast<const device Type*>(followers() + count + step().followers);
+        count > 0U ? follow(reinterpret_cast<thread uchar*>(&taken)) : void();
         return taken(at, *this);
     }
 

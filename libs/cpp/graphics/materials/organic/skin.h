@@ -374,7 +374,7 @@ static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, 
 }
 
 [[gnu::always_inline]] static inline auto sample_creases(const material_creases& set, const Skin_place& skin) -> Crease_relief {
-    return by_reference([&]() __attribute__((always_inline)) -> Crease_relief {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Crease_relief {
         constexpr float halvings = 12.0F;
         constexpr float sharpest = 0.5F;
         constexpr float vanishing = 1.0e-9F;

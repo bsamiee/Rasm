@@ -122,140 +122,144 @@ struct Follicle_relief {
 // --- [GRAIN]
 
 [[gnu::always_inline]] static inline auto sample_grain_pattern(const material_grain_pattern& grain, const Skin_place& skin) -> Crease_relief {
-    const float2 joined = metal::max(float2(grain.joined), 1.0F);
-    const bool lengthwise = joined.x >= joined.y;
-    const float2 moments = crease_moments(grain.fullness);
-    const auto patched = [&]() __attribute__((always_inline)) {
-        return rough<3U>(skin.at, patch_wavelength * grain.patch, brownian, branch(grain.seed, material_grain_pattern_sets)).without_unresolved_variance() * grain.patching;
-    };
-    const Dual<2> loosened = grain.regions(skin) * (grain.patch * grain.patching > 0.0F ? exp(patched()) : Dual<2>(1.0F));
-    return fold(Steps<material_grain_pattern_sets>(grain.sets), Crease_relief{}, [&](const uint order, const Crease_relief held) __attribute__((always_inline)) {
-        const float scale = metal::powr(grain.ratio, float(order));
-        const float2 pitch = scale * float2(grain.rows.pitch);
-        const float narrow = metal::min(pitch.x, pitch.y);
-        const float reach = 0.5F * grain.width * narrow;
-        const float steep = grain.steepness * metal::powr(grain.persistence, float(order));
-        const float peak = steep * reach;
-        const uint seed = branch(grain.seed, order);
-        const Dual<2> gain = powr(loosened, 1.0F + float(order));
-        const Dual<2> seen = frequency_clamp(skin.pixel / narrow);
-        const auto parted = [&]() __attribute__((always_inline)) -> Crease_relief {
-            const auto bowed = [&](const Dual<2>& place, const uint axis) { return place + undulation(skin.at, float3(1.5F * narrow), branch(seed, 2U + axis)) * (grain.bend * narrow); };
-            const Skin_place bent = grain.bend > 0.0F ? skin.drawn(bowed(skin.along, 0U), bowed(skin.across, 1U)) : skin;
-            const metal::float2x3 steps = reciprocal_steps(bent.at);
-            const auto members = grain.rows.around(bent, seed, scale, grain.turn + grain.crossing * float(order));
-            const auto run = [&](const Row_member own) {
-                const float2 lines(float(own.site.y), metal::floor(float(own.site.x) + grain.rows.stagger * float(own.site.y)));
-                const float2 runs = lengthwise ? (lines / joined).yx : lines / joined;
-                const int beside = int(metal::floor(runs.x));
-                return int2(beside, int(metal::floor(runs.y + unit_draws(int2(beside, 0), seed).x)));
-            };
-            const auto levels = collected<row_neighbors>([&](const uint index) __attribute__((always_inline)) { return length_squared(members[index].apart(bent)); });
-            const uint home = least_of(levels);
-            const int2 own = run(members[home]);
-            const Row_borders borders = unrolled<0, int(row_neighbors)>(Row_borders::of(grain.rounding), [&](const int index, const Row_borders before) {
-                const int2 next = run(members[uint(index)]);
-                const auto opened = [&] {
-                    const float draw = unit_draws(pcg(uint4(as_type<uint2>(next + own), seed, 1U))).x;
-                    const Dual<2> distance = meters_to(levels[uint(index)] - levels[home], steps);
-                    return before.met(max(distance, FLT_EPSILON * narrow), lognormal(grain.spread, normal_quantile(draw)));
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Crease_relief {
+        const float2 joined = metal::max(float2(grain.joined), 1.0F);
+        const bool lengthwise = joined.x >= joined.y;
+        const float2 moments = crease_moments(grain.fullness);
+        const auto patched = [&]() __attribute__((always_inline)) {
+            return rough<3U>(skin.at, patch_wavelength * grain.patch, brownian, branch(grain.seed, material_grain_pattern_sets)).without_unresolved_variance() * grain.patching;
+        };
+        const Dual<2> loosened = grain.regions(skin) * (grain.patch * grain.patching > 0.0F ? exp(patched()) : Dual<2>(1.0F));
+        return fold(Steps<material_grain_pattern_sets>(grain.sets), Crease_relief{}, [&](const uint order, const Crease_relief held) __attribute__((always_inline)) {
+            const float scale = metal::powr(grain.ratio, float(order));
+            const float2 pitch = scale * float2(grain.rows.pitch);
+            const float narrow = metal::min(pitch.x, pitch.y);
+            const float reach = 0.5F * grain.width * narrow;
+            const float steep = grain.steepness * metal::powr(grain.persistence, float(order));
+            const float peak = steep * reach;
+            const uint seed = branch(grain.seed, order);
+            const Dual<2> gain = powr(loosened, 1.0F + float(order));
+            const Dual<2> seen = frequency_clamp(skin.pixel / narrow);
+            const auto parted = [&]() __attribute__((always_inline)) -> Crease_relief {
+                const auto bowed = [&](const Dual<2>& place, const uint axis) { return place + undulation(skin.at, float3(1.5F * narrow), branch(seed, 2U + axis)) * (grain.bend * narrow); };
+                const Skin_place bent = grain.bend > 0.0F ? skin.drawn(bowed(skin.along, 0U), bowed(skin.across, 1U)) : skin;
+                const metal::float2x3 steps = reciprocal_steps(bent.at);
+                const auto members = grain.rows.around(bent, seed, scale, grain.turn + grain.crossing * float(order));
+                const auto run = [&](const Row_member own) {
+                    const float2 lines(float(own.site.y), metal::floor(float(own.site.x) + grain.rows.stagger * float(own.site.y)));
+                    const float2 runs = lengthwise ? (lines / joined).yx : lines / joined;
+                    const int beside = int(metal::floor(runs.x));
+                    return int2(beside, int(metal::floor(runs.y + unit_draws(int2(beside, 0), seed).x)));
                 };
-                return metal::any(next != own) ? opened() : before;
-            });
-            const auto bordered = [&]() __attribute__((always_inline)) -> Crease_relief {
-                const Dual<2> away = borders.away();
-                const Dual<2> depth = borders.weight();
-                const Dual<2> breadth = length(Dual<2>(reach), 0.5F * skin.pixel);
-                const Dual<2> profile = (reach / breadth) * crease_profile(away, breadth, grain.fullness, 0.0F);
-                return {profile * depth, -away, profile * min(depth, 1.0F)};
+                const auto levels = collected<row_neighbors>([&](const uint index) __attribute__((always_inline)) { return length_squared(members[index].apart(bent)); });
+                const uint home = least_of(levels);
+                const int2 own = run(members[home]);
+                const Row_borders borders = unrolled<0, int(row_neighbors)>(Row_borders::of(grain.rounding), [&](const int index, const Row_borders before) {
+                    const int2 next = run(members[uint(index)]);
+                    const auto opened = [&] {
+                        const float draw = unit_draws(pcg(uint4(as_type<uint2>(next + own), seed, 1U))).x;
+                        const Dual<2> distance = meters_to(levels[uint(index)] - levels[home], steps);
+                        return before.met(max(distance, FLT_EPSILON * narrow), lognormal(grain.spread, normal_quantile(draw)));
+                    };
+                    return metal::any(next != own) ? opened() : before;
+                });
+                const auto bordered = [&]() __attribute__((always_inline)) -> Crease_relief {
+                    const Dual<2> away = borders.away();
+                    const Dual<2> depth = borders.weight();
+                    const Dual<2> breadth = length(Dual<2>(reach), 0.5F * skin.pixel);
+                    const Dual<2> profile = (reach / breadth) * crease_profile(away, breadth, grain.fullness, 0.0F);
+                    return {profile * depth, -away, profile * min(depth, 1.0F)};
+                };
+                return metal::isfinite(borders.least) ? bordered() : Crease_relief{};
             };
-            return metal::isfinite(borders.least) ? bordered() : Crease_relief{};
-        };
-        const auto averaged = [&] {
-            const float crowd = metal::dot(1.0F / joined, 1.0F / (pitch * float2(1.0F, skin.width.value)));
-            return float2(-expm1(-crowd * reach * moments.x), crowd * peak * peak * moments.y / reach);
-        };
-        const Crease_relief found = seen.value > 0.0F ? parted() : Crease_relief{};
-        const float2 mean = seen.value < 1.0F ? averaged() : float2(0.0F);
-        const Dual<2> left = 1.0F - held.openness;
-        const Dual<2> fleck = grain_deviation(skin.at, metal::sqrt(narrow * reach), seen.value, mean.x, branch(seed, 4U)) * metal::sqrt(mean.x * (1.0F - mean.x));
-        const Dual<2> depth = max(mix(Dual<2>(mean.x), found.depth, seen) + fleck, 0.0F) * gain * peak;
-        const Dual<2> exposed = saturate(mix(Dual<2>(mean.x), found.openness, seen) + fleck) * Crease_relief::opening(gain * steep);
-        return Crease_relief{held.depth + depth * left + skin.at.unresolved_slopes(mean.y * gain.value * gain.value, seen.value), max(held.edge, found.edge), 1.0F - left * (1.0F - exposed)};
+            const auto averaged = [&] {
+                const float crowd = metal::dot(1.0F / joined, 1.0F / (pitch * float2(1.0F, skin.width.value)));
+                return float2(-expm1(-crowd * reach * moments.x), crowd * peak * peak * moments.y / reach);
+            };
+            const Crease_relief found = seen.value > 0.0F ? parted() : Crease_relief{};
+            const float2 mean = seen.value < 1.0F ? averaged() : float2(0.0F);
+            const Dual<2> left = 1.0F - held.openness;
+            const Dual<2> fleck = grain_deviation(skin.at, metal::sqrt(narrow * reach), seen.value, mean.x, branch(seed, 4U)) * metal::sqrt(mean.x * (1.0F - mean.x));
+            const Dual<2> depth = max(mix(Dual<2>(mean.x), found.depth, seen) + fleck, 0.0F) * gain * peak;
+            const Dual<2> exposed = saturate(mix(Dual<2>(mean.x), found.openness, seen) + fleck) * Crease_relief::opening(gain * steep);
+            return Crease_relief{held.depth + depth * left + skin.at.unresolved_slopes(mean.y * gain.value * gain.value, seen.value), max(held.edge, found.edge), 1.0F - left * (1.0F - exposed)};
+        });
     });
 }
 
 // --- [FOLLICLES]
 
 [[gnu::always_inline]] static inline auto sample_follicles(const material_follicles& set, const Skin_place& skin, const Follicle_relief before, const uint seed, const uint kind) -> Follicle_relief {
-    constexpr float largest = 3.0F;
-    constexpr float faded = 2.5F;
-    const auto thinned = [&]() __attribute__((always_inline)) {
-        const Dual<2> grown = rough<3U>(skin.at, patch_wavelength * skin.body.region, skin.body.softness, branch(seed, 1U)).without_unresolved_variance();
-        return smoothstep(0.0F, metal::max(set.thinning, FLT_EPSILON), grown - normal_quantile(set.bald));
-    };
-    const Dual<2> living = (set.bald >= 1.0F ? Dual<2>() : set.bald > 0.0F ? thinned() : Dual<2>(1.0F)) * set.regions(skin);
-    const float count = float(set.members);
-    const float2 stretch = 1.0F + float2(set.slant, set.oval);
-    const float2 cell(set.groups.pitch.x / set.groups.parts(skin.width.value), set.groups.pitch.y * skin.width.value);
-    const float seen = living.value > 0.0F ? frequency_clamp(skin.pixel.value / metal::min(cell.x, cell.y)) : 0.0F;
-    const auto grown = [&](const Follicle_relief held, const Dual_vector<2, 2> place, const Dual<2> size) __attribute__((always_inline)) -> Follicle_relief {
-        const Dual<2> radius = size * set.radius;
-        const Dual<2> nodule = size * set.nodule;
-        const auto opened = [&]() __attribute__((always_inline)) {
-            const Dual<2> along = (place[0] + nodule * set.lean) / (radius * stretch.x);
-            const Dual<2> across = place[1] / radius;
-            const Disc_moments mouth = disc_moments(along, across);
-            const Dual<2> bare = (1.0F - held.openness) * (set.lid > 0.0F ? 1.0F - disc_moments(along - 2.0F * (1.0F - set.lid), across).covered() : Dual<2>(1.0F));
-            return with<&Follicle_relief::sunk, &Follicle_relief::openness>(held, held.sunk + mouth.bowl() * bare * (radius * set.depth), held.openness + mouth.covered() * bare);
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Follicle_relief {
+        constexpr float largest = 3.0F;
+        constexpr float faded = 2.5F;
+        const auto thinned = [&]() __attribute__((always_inline)) {
+            const Dual<2> grown = rough<3U>(skin.at, patch_wavelength * skin.body.region, skin.body.softness, branch(seed, 1U)).without_unresolved_variance();
+            return smoothstep(0.0F, metal::max(set.thinning, FLT_EPSILON), grown - normal_quantile(set.bald));
         };
-        const Follicle_relief open = radius.value > 0.0F ? opened() : held;
-        const auto swollen = [&]() __attribute__((always_inline)) {
-            const Dual<2> mounded = mound<2>(length(place[0] / stretch.y, place[1]), nodule, skin.pixel);
-            const Dual<2> spared = mounded.without_unresolved_variance();
-            return with<&Follicle_relief::along, &Follicle_relief::across, &Follicle_relief::height, &Follicle_relief::raised>(
-                open, held.along - place[0] * spared, held.across - place[1] * spared, held.height + mounded * nodule * set.rise, max(held.raised, spared * set.stain));
-        };
-        return nodule.value > 0.0F ? swollen() : open;
-    };
-    const auto stood = [&]() __attribute__((always_inline)) {
-        const float ring = 0.5F / metal::sin(M_PI_F / metal::max(count, 2.0F)) * float(set.members > 1U);
-        const float gathered = set.spacing * (metal::mix(0.5F * (count - 1.0F) * (1.0F + metal::abs(set.arch)), ring, set.gathering) + M_SQRT1_2_F * set.scatter) + metal::abs(set.lag);
-        const float extent = metal::max(set.radius * stretch.x + set.lean * set.nodule, faded * set.nodule * stretch.y);
-        const float reach = living.value * lognormal(set.radius_spread, largest) * extent + skin.pixel.value;
-        const auto groups = set.groups.around(skin, seed);
-        return fold(Steps<row_neighbors * material_follicle_members>(row_neighbors * set.members), before, [&](const uint index, const Follicle_relief held) __attribute__((always_inline)) {
-            const Row_member group = groups[index / set.members];
-            const auto place = group.apart(skin);
-            const float2 way = place.value();
-            const auto met = [&]() __attribute__((always_inline)) {
-                const uint member = index % set.members;
-                const float4 own = unit_draws(pcg(group.words + 1U + member + kind * material_follicle_members));
-                const float rank = float(member) - 0.5F * (count - 1.0F);
-                const float2 ringed = bearing(math_tau * (unit_draws(group.words).z + float(member) / count)) * ring;
-                const float2 center = float2(set.lag, 0.0F) + set.spacing * (metal::mix(float2(-set.arch * metal::abs(rank), rank), ringed, set.gathering) + set.scatter * (own.xy - 0.5F));
-                return own.w >= set.closed && metal::distance(way, center) < reach ? grown(held, place - center, living * lognormal(set.radius_spread, metal::min(normal_quantile(own.z), largest)))
-                                                                                   : held;
+        const Dual<2> living = (set.bald >= 1.0F ? Dual<2>() : set.bald > 0.0F ? thinned() : Dual<2>(1.0F)) * set.regions(skin);
+        const float count = float(set.members);
+        const float2 stretch = 1.0F + float2(set.slant, set.oval);
+        const float2 cell(set.groups.pitch.x / set.groups.parts(skin.width.value), set.groups.pitch.y * skin.width.value);
+        const float seen = living.value > 0.0F ? frequency_clamp(skin.pixel.value / metal::min(cell.x, cell.y)) : 0.0F;
+        const auto grown = [&](const Follicle_relief held, const Dual_vector<2, 2> place, const Dual<2> size) __attribute__((always_inline)) -> Follicle_relief {
+            const Dual<2> radius = size * set.radius;
+            const Dual<2> nodule = size * set.nodule;
+            const auto opened = [&]() __attribute__((always_inline)) {
+                const Dual<2> along = (place[0] + nodule * set.lean) / (radius * stretch.x);
+                const Dual<2> across = place[1] / radius;
+                const Disc_moments mouth = disc_moments(along, across);
+                const Dual<2> bare = (1.0F - held.openness) * (set.lid > 0.0F ? 1.0F - disc_moments(along - 2.0F * (1.0F - set.lid), across).covered() : Dual<2>(1.0F));
+                return with<&Follicle_relief::sunk, &Follicle_relief::openness>(held, held.sunk + mouth.bowl() * bare * (radius * set.depth), held.openness + mouth.covered() * bare);
             };
-            return metal::length(way) < gathered + reach ? met() : held;
-        });
-    };
-    const Follicle_relief near = seen > 0.0F ? stood() : before;
-    const float2 radii = living.value * float2(set.radius, set.nodule);
-    const float crowd = M_PI_F * metal::exp(set.radius_spread * set.radius_spread) * count * (1.0F - set.closed) / (cell.x * cell.y);
-    const float2 covered = metal::min(crowd * radii * radii * stretch, 1.0F);
-    const float2 steep = covered * (1.0F + 1.0F / (stretch * stretch)) * float2(set.depth * set.depth, 0.5F * set.rise * set.rise);
-    const Dual<2> draw = grain_deviation(skin.at, radii.x * metal::sqrt(M_PI_F * stretch.x), 0.0F, covered.x, branch(seed, kind + 2U));
-    const Dual<2> mouths = saturate(covered.x + draw * metal::sqrt(covered.x * (1.0F - covered.x))) * (1.0F - set.lid) * (1.0F - before.openness);
-    const auto added = [&](const auto part, const Dual<2> mean) { return mix(before.*part + mean, near.*part, seen, 1.0F); };
-    return {
-        added(&Follicle_relief::along, 0.0F),
-        added(&Follicle_relief::across, 0.0F),
-        added(&Follicle_relief::height, covered.y * set.rise * radii.y) + skin.at.unresolved_slopes(steep.y, seen),
-        added(&Follicle_relief::sunk, 0.5F * set.depth * radii.x * mouths) + skin.at.unresolved_slopes(steep.x * (1.0F - before.openness.value), seen),
-        added(&Follicle_relief::openness, mouths),
-        added(&Follicle_relief::raised, max(covered.y * set.stain - before.raised, 0.0F))
-    };
+            const Follicle_relief open = radius.value > 0.0F ? opened() : held;
+            const auto swollen = [&]() __attribute__((always_inline)) {
+                const Dual<2> mounded = mound<2>(length(place[0] / stretch.y, place[1]), nodule, skin.pixel);
+                const Dual<2> spared = mounded.without_unresolved_variance();
+                return with<&Follicle_relief::along, &Follicle_relief::across, &Follicle_relief::height, &Follicle_relief::raised>(
+                    open, held.along - place[0] * spared, held.across - place[1] * spared, held.height + mounded * nodule * set.rise, max(held.raised, spared * set.stain));
+            };
+            return nodule.value > 0.0F ? swollen() : open;
+        };
+        const auto stood = [&]() __attribute__((always_inline)) {
+            const float ring = 0.5F / metal::sin(M_PI_F / metal::max(count, 2.0F)) * float(set.members > 1U);
+            const float gathered = set.spacing * (metal::mix(0.5F * (count - 1.0F) * (1.0F + metal::abs(set.arch)), ring, set.gathering) + M_SQRT1_2_F * set.scatter) + metal::abs(set.lag);
+            const float extent = metal::max(set.radius * stretch.x + set.lean * set.nodule, faded * set.nodule * stretch.y);
+            const float reach = living.value * lognormal(set.radius_spread, largest) * extent + skin.pixel.value;
+            const auto groups = set.groups.around(skin, seed);
+            return fold(Steps<row_neighbors * material_follicle_members>(row_neighbors * set.members), before, [&](const uint index, const Follicle_relief held) __attribute__((always_inline)) {
+                const Row_member group = groups[index / set.members];
+                const auto place = group.apart(skin);
+                const float2 way = place.value();
+                const auto met = [&]() __attribute__((always_inline)) {
+                    const uint member = index % set.members;
+                    const float4 own = unit_draws(pcg(group.words + 1U + member + kind * material_follicle_members));
+                    const float rank = float(member) - 0.5F * (count - 1.0F);
+                    const float2 ringed = bearing(math_tau * (unit_draws(group.words).z + float(member) / count)) * ring;
+                    const float2 center = float2(set.lag, 0.0F) + set.spacing * (metal::mix(float2(-set.arch * metal::abs(rank), rank), ringed, set.gathering) + set.scatter * (own.xy - 0.5F));
+                    return own.w >= set.closed && metal::distance(way, center) < reach ? grown(held, place - center, living * lognormal(set.radius_spread, metal::min(normal_quantile(own.z), largest)))
+                                                                                       : held;
+                };
+                return metal::length(way) < gathered + reach ? met() : held;
+            });
+        };
+        const Follicle_relief near = seen > 0.0F ? stood() : before;
+        const float2 radii = living.value * float2(set.radius, set.nodule);
+        const float crowd = M_PI_F * metal::exp(set.radius_spread * set.radius_spread) * count * (1.0F - set.closed) / (cell.x * cell.y);
+        const float2 covered = metal::min(crowd * radii * radii * stretch, 1.0F);
+        const float2 steep = covered * (1.0F + 1.0F / (stretch * stretch)) * float2(set.depth * set.depth, 0.5F * set.rise * set.rise);
+        const Dual<2> draw = grain_deviation(skin.at, radii.x * metal::sqrt(M_PI_F * stretch.x), 0.0F, covered.x, branch(seed, kind + 2U));
+        const Dual<2> mouths = saturate(covered.x + draw * metal::sqrt(covered.x * (1.0F - covered.x))) * (1.0F - set.lid) * (1.0F - before.openness);
+        const auto added = [&](const auto part, const Dual<2> mean) { return mix(before.*part + mean, near.*part, seen, 1.0F); };
+        return {
+            added(&Follicle_relief::along, 0.0F),
+            added(&Follicle_relief::across, 0.0F),
+            added(&Follicle_relief::height, covered.y * set.rise * radii.y) + skin.at.unresolved_slopes(steep.y, seen),
+            added(&Follicle_relief::sunk, 0.5F * set.depth * radii.x * mouths) + skin.at.unresolved_slopes(steep.x * (1.0F - before.openness.value), seen),
+            added(&Follicle_relief::openness, mouths),
+            added(&Follicle_relief::raised, max(covered.y * set.stain - before.raised, 0.0F))
+        };
+    });
 }
 
 // --- [HIDE]
@@ -269,10 +273,20 @@ struct Follicle_relief {
     const Crease_relief cells = grain.formed() ? sample_grain_pattern(grain, turned) : Crease_relief{};
     const Crease_relief bent = folds.formed() ? sample_creases(folds, turned) : Crease_relief{};
     const Crease_relief vessels = veins.formed() ? sample_creases(veins, skin) : Crease_relief{};
-    const Strand_sample healed = scars.sampled<4U * material_strand_visits>(Strand_guide{skin.along, skin.across, false, 1.0F, skin.at.tile()});
+
+    struct Scar {
+        Dual<2> height;
+        Dual<2> area;
+    };
+
+    const auto scar = [&]() __attribute__((noinline)) -> Scar {
+        const Strand_sample found = scars.sampled<4U * material_strand_visits>(Strand_guide{skin.along, skin.across, false, 1.0F, skin.at.tile()});
+        return {found.height, found.area()};
+    };
+    const Scar healed = scar();
     const Dual<2> creased = max(bent.openness, cells.openness);
     const Dual<2> mouths = mix(1.0F - plating, 1.0F, creased);
-    const Dual<2> clear = 1.0F - healed.area();
+    const Dual<2> clear = 1.0F - healed.area;
     const Dual<2> open = max(creased, hairs.openness * mouths) * clear;
     const Dual<2> sunk = hairs.sunk * mouths + (bent.depth + cells.depth) * (1.0F - hairs.raised);
     const auto surface = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(

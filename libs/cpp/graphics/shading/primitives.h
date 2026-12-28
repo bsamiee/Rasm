@@ -103,16 +103,19 @@ template <auto... Member, typename Held, typename... Value>
 // --- [CALLS]
 
 MEANING("What a piece of work gives. The compiler may leave it a real call however large that is, as it goes back by reference. Apple GPUs lose fields of a record over 128 bytes a real call takes or "
-        "gives by value, so the work itself is always inlined") template <typename Work>
+        "gives by value. Separate keeps a single call around the work, which is always inlined into the constructor") template <bool Separate = false, typename Work>
 [[gnu::always_inline]] static inline auto by_reference(const thread Work& work) {
     struct Delivery {
         decltype(work()) value;
 
-        explicit Delivery(const thread Work& operation)
+        Delivery(const thread Work& operation, metal::integral_constant<bool, false>)
+            : value(operation()) {}
+
+        [[gnu::noinline]] Delivery(const thread Work& operation, metal::integral_constant<bool, true>)
             : value(operation()) {}
     };
 
-    return Delivery{work}.value;
+    return Delivery{work, metal::integral_constant<bool, Separate>{}}.value;
 }
 
 // --- [ARITHMETIC]

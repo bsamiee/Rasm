@@ -79,7 +79,7 @@ struct Stage_controls {
         return metal::max(change(level), least_change * metal::abs(level.value));
     }
 
-    auto hidden_share() const -> float {
+    [[gnu::noinline]] auto hidden_share() const -> float {
         return fold(controls(), 0.0F, [&](const uint index, const float held) {
             const field_control control = following->controls.first[index];
             const auto found = [&] { return control.hidden(sampled(control.field - 1U), [&](const uint knot) { return control.response.knots.first[knot]; }); };
@@ -87,8 +87,8 @@ struct Stage_controls {
         });
     }
 
-    MEANING("Writes what its fields say here into a copy of the record, the controls of one of them moved on by a step of it") auto apply(thread Stage& own, const uint moved, const float step) const
-        -> void {
+    MEANING("Writes what its fields say here into a copy of the record, the controls of one of them moved on by a step of it") [[gnu::noinline]] auto apply(
+        thread Stage& own, const uint moved, const float step) const -> void {
         thread uchar* const bytes = reinterpret_cast<thread uchar*>(&own);
         each(controls(), [&](const uint index) {
             const field_control control = following->controls.first[index];

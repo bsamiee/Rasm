@@ -522,12 +522,12 @@ struct Surface_state {
         const bool dry = together.moisture.value <= 0x1p-10F;
         const auto amounts = [&](const Pore_water liquid) { return dry ? 1.0F : liquid.filled(liquid.moisture); };
         const float filled = amounts(together.water());
-        const auto drunk = [](const auto& face, const Pore_water liquid, const float amount) {
+        const auto drunk = [](const shading_surface_properties& face, const Pore_water liquid, const float amount) __attribute__((noinline)) {
             const float clearing = graphics::shading::drinking_share(liquid.open) * (1.0F - face.thin_wall) * amount;
             const float3 scattered(graphics::shading::imbibed_scattering(face.ior, clearing, liquid.index));
             return kubelka_munk_reflectance(kubelka_munk_ratio(face.base.rgb), scattered);
         };
-        const auto ratio = [&](const float own, const float beside, const float alike) {
+        const auto ratio = [&](const float own, const float beside, const float alike) __attribute__((noinline)) {
             const float3 first = drunk(surface, water(), own) * soaked.at(own);
             const float3 second = drunk(other, across, beside) * wet.at(beside);
             return safe_div(sides.mean(first, second), drunk(together.surface, together.water(), alike), float3(1.0F));

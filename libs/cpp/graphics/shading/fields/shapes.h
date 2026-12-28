@@ -929,7 +929,7 @@ template <typename Number, typename Pictures = No_pictures>
     const Shape_sample<Number> below,
     const Pictures pictures = {},
     const metal::float3x2 place = metal::float3x2(float2(1.0F, 0.0F), float2(0.0F, 1.0F), float2(0.0F))) -> Shape_sample<Number> {
-    return by_reference([&]() __attribute__((always_inline)) -> Shape_sample<Number> {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Shape_sample<Number> {
         const float4 first = instruction.first;
         const float4 second = instruction.second;
         const float narrow = metal::min(first.x, first.y);

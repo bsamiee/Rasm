@@ -453,7 +453,7 @@ inline auto material_indenter::measured() const -> Outline_measure {
 template <typename Level>
 [[gnu::always_inline]] inline auto material_indenter::pressed(
     const Impression& before, const Bearing_ground& ground, const Dual_vector<2, 2>& place, const float2 ahead, const float load, const uint name, const Level level) const -> Impression {
-    return by_reference([&]() __attribute__((always_inline)) -> Impression {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Impression {
         constexpr float told_apart = 0.15F;
         const auto& print = ground.print;
         const float crumb = ground.strength.crumb;
@@ -546,7 +546,7 @@ template <typename Level>
 }
 
 [[gnu::always_inline]] inline auto material_bearing::Section::over(const Impression& before, const Dual<2>& edge, const Dual<2>& kept, const Dual<2>& rest) const -> Impression {
-    return by_reference([&]() __attribute__((always_inline)) -> Impression {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Impression {
         const Dual<2> inside = shape_coverage(edge);
         const Dual<2> level = rest - depth;
         const Dual<2> reached = positive_share(before.rise - level);
@@ -582,7 +582,7 @@ inline auto material_bearing::Section::mean(const Outline_measure outline) const
 }
 
 [[gnu::always_inline]] inline auto material_bearing::under(const float load, const float breadth, const Dual<2>& damp, const Dual<2>& packed) const -> Section {
-    return by_reference([&]() __attribute__((always_inline)) -> Section {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Section {
         constexpr float reference = 0.01F;
         constexpr float extreme = 16.0F;
         constexpr float steepest = 20.0F;

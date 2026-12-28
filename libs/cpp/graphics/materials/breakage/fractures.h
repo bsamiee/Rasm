@@ -1409,7 +1409,7 @@ struct Unhalted {
 MEANING("Reads every crack at a place. The last argument gives the share left there of the crack of a name whose middle lies that far away") template <bool Struck = false, typename Halting = Unhalted>
 [[gnu::always_inline]] static inline auto fractures(const material_fractures& cracks, const Fracture_ground ground, const Dual<2> scale = 1.0F, const float depth = 0.0F, const Halting halting = {})
     -> Fractured {
-    return by_reference([&]() __attribute__((always_inline)) -> Fractured {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Fractured {
         struct Walk {
             Fracture_frame::Divided<Fractured> own;
             Fracture_frame::Piece beside MEANING("Piece across the nearest wall, where that wall is close enough to show the step between the two");
@@ -1549,7 +1549,7 @@ MEANING("Reads every crack at a place. The last argument gives the share left th
 
 // --- [FILLING]
 
-static inline auto slotted(const material_fractures& set, const Fractured& found, const Dual<2>& blur, const Dual<2>& scale) -> Fractured::Slot {
+[[gnu::noinline]] static inline auto slotted(const material_fractures& set, const Fractured& found, const Dual<2>& blur, const Dual<2>& scale) -> Fractured::Slot {
     constexpr float drawn = 2.0F;
     const material_fracture_network& network = set.network;
     const auto seated = [&](const float exposed, const float deep) { return deep < INFINITY ? metal::powr(metal::saturate(1.0F - exposed / deep), network.closing) : 1.0F; };
@@ -1586,7 +1586,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 }
 
 [[gnu::always_inline]] static inline auto filled(const material_fractures& set, const Fractured& found, const Dual<2> scale = 1.0F) -> Filled {
-    return by_reference([&]() __attribute__((always_inline)) -> Filled {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Filled {
         constexpr uint laminae = 5U;
         constexpr uint splinters = 20U;
         constexpr float thinning = 1.0F / 24.0F;

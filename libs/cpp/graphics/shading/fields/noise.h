@@ -297,7 +297,7 @@ struct Gradient_lattice {
 
     template <int Rank, bool Tiled = false, typename Value = Dual<Lattice<Rank>::lanes>>
     [[gnu::always_inline]] static auto level(const Lattice<Rank> lattice, const uint field, const uint phase = 0U) -> Value {
-        return by_reference([&]() __attribute__((always_inline)) -> Value {
+        return by_reference<(Rank == 4)>([&]() __attribute__((always_inline)) -> Value {
 #pragma METAL fp math_mode(fast)
             constexpr int L = Lattice<Rank>::lanes;
             constexpr float fade_reach = 5.0F / 42.0F;
@@ -1019,7 +1019,7 @@ template <uint Most = shading_octaves_limit_count>
     return self_affine<Most>(at.coordinates(), wavelength, hurst, seed, finest, span, at.tile());
 }
 
-static inline auto undulation(const Surface_location& at, const float3 pitch, const uint seed) -> Dual<2> {
+[[gnu::noinline]] static inline auto undulation(const Surface_location& at, const float3 pitch, const uint seed) -> Dual<2> {
     return along(gradient_noise(seed).repeating(at.tile(), metal::max(pitch, finest_relief))(at), at);
 }
 
@@ -1144,17 +1144,23 @@ template <shading_noise_basis Basis, typename At>
     }
 }
 
+template <int Rank>
+[[gnu::always_inline]] static inline auto noise_warped(const thread field_noise& noise, const thread Noise_place& laid, const float pull) -> Place<Rank, 2, true, true> {
+    return by_reference<true>([&]() __attribute__((always_inline)) {
+        constexpr uint streams = 16U;
+        const uint field = branch(noise.seed, 0U);
+        const auto still = laid.template place<Rank>();
+        return fold(Steps<shading_noise_limit_stages>(metal::max(noise.stages, 1U)), still, [&](const uint stage, const auto& held) __attribute__((always_inline)) {
+            return still.moved(still.at + gradient_noise(branch(field, streams * stage)).vector(pull)(held));
+        });
+    });
+}
+
 template <shading_noise_basis Basis, int Rank>
 [[gnu::noinline]] static inline auto noise_answer(const thread field_noise& noise, const thread Noise_place& laid) -> Field_sample {
     constexpr bool bends = Basis != shading_noise_basis_wave && Basis != shading_noise_basis_magic;
-    constexpr uint streams = 16U;
-    const uint field = branch(noise.seed, 0U);
-    const float pull = bends ? noise.distortion : 0.0F;
-    const auto still = laid.template place<Rank>();
-    const auto warped = fold(Steps<shading_noise_limit_stages>(pull != 0.0F ? metal::max(noise.stages, 1U) : 0U), still, [&](const uint stage, const auto& held) __attribute__((always_inline)) {
-        return still.moved(still.at + gradient_noise(branch(field, streams * stage)).vector(pull)(held));
-    });
-    return noise.template answered<Basis>(warped, branch(field, 1U));
+    const auto at = bends && noise.distortion != 0.0F ? noise_warped<Rank>(noise, laid, noise.distortion) : laid.template place<Rank>();
+    return noise.template answered<Basis>(at, branch(branch(noise.seed, 0U), 1U));
 }
 
 template <typename Read>

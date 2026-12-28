@@ -91,7 +91,7 @@ static inline auto lay_axes(const float direction, const float stretch) -> metal
 // --- [HEIGHT]
 
 template <uint Octaves = shading_octaves_limit_count>
-static inline auto rough(const Surface_location& at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief) -> Dual<2> {
+[[gnu::noinline]] static inline auto rough(const Surface_location& at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief) -> Dual<2> {
     return self_affine<Octaves>(at, wavelength, hurst, seed, finest).height;
 }
 
