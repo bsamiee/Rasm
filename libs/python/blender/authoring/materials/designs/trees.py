@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from functools import cache, cached_property, reduce
 from itertools import chain, count, pairwise
 from pathlib import Path
-from typing import Annotated, ClassVar, override
+from typing import Annotated, ClassVar
 
 import bpy
 from expression import Error, Ok, option, Some
@@ -46,7 +46,10 @@ class _Relations(msgspec.Struct, frozen=True, eq=False, dict=True):
 
     @cached_property
     def sources(self) -> Mapping[StageNode | OutputNode, Mapping[str, StageNode]]:
-        """Stage or field behind every linked input, by the input's identifier."""
+        """Stage behind every linked surface input and field behind every other, by the input's identifier.
+
+        A link that joins a surface to a control, or a field to a surface, has no meaning and is left out.
+        """
         follow = upstream(feeds((self.tree,)))
 
         def origin(occurrence: SocketOccurrence, /) -> StageNode | None:
@@ -59,7 +62,16 @@ class _Relations(msgspec.Struct, frozen=True, eq=False, dict=True):
                     return None
 
         nodes = (node for node in self.tree.nodes if isinstance(node, StageNode | OutputNode))
-        return {node: {socket.identifier: found for socket in node.inputs if socket.is_linked and (found := origin(SocketOccurrence(socket))) is not None} for node in nodes}
+        return {
+            node: {
+                socket.identifier: found
+                for socket in node.inputs
+                if socket.is_linked
+                and (found := origin(SocketOccurrence(socket))) is not None
+                and found.is_field is (isinstance(socket, ControlSocket) or (isinstance(node, StageNode) and node.is_field))
+            }
+            for node in nodes
+        }
 
     @cached_property
     def output(self) -> OutputNode | None:
@@ -110,14 +122,6 @@ class DesignTree(MeasuredTree):
     bl_icon = "MATERIAL"
     classes: ClassVar[DesignClasses]
     source: Annotated[str, bpy.props.StringProperty(name="Source", description="Where the design comes from")]
-
-    @override
-    def update(self) -> None:
-        for link in self.links:
-            source, target = link.from_socket, link.to_socket
-            if link.is_valid and target is not None and source is not None and not isinstance(link.to_node, bpy.types.NodeReroute) and not isinstance(link.from_node, bpy.types.NodeReroute):
-                wanted = self.classes.field if isinstance(target, ControlSocket) else target.bl_idname
-                link.is_valid = source.bl_idname == wanted
 
     # --- [DESIGNS]
 
@@ -217,21 +221,11 @@ class DesignTree(MeasuredTree):
             return Graph(kind=type(self), nodes={**placed, output: Node(kind=_registered(self.classes.output))}, links=tuple(dict.fromkeys(wired)))
 
         def installed(scope: ExitStack, desired: Graph, /) -> Outcome[bool]:
-            stages = tuple(node for node in self.nodes if isinstance(node, StageNode))
-            seq.iter(lambda node: node.pop(namespace, None))(node for node in stages if node not in nodes.values())
-            claimed = {keys[place]: node for place, node in nodes.items()} | ({} if held.output is None else {output: held.output})
-            wanted = {(link.source.node, link.target.node, link.target.socket) for link in desired.links}
-            owners = {node: key for key, node in claimed.items()}
-            stale = tuple(
-                link
-                for node, key in owners.items()
-                for socket in node.inputs
-                for link in self.links
-                if link.to_socket == socket and (owners.get(held.sources[node].get(socket.identifier)), key, socket.identifier) not in wanted
-            )
-            seq.iter(self.links.remove)(stale)
-            marked = accumulated(OwnershipTag(key=key).write(namespace, node) for key, node in claimed.items())
-            return marked.bind(lambda _: reconcile_tree(desired, self, namespace, scope=Some(scope)))
+            idle = (node for node in self.nodes if isinstance(node, StageNode) and node not in used)
+            seq.iter(lambda node: node.pop(namespace, None))(idle)
+            gone = {f"gone_{index}": node for index, node in enumerate(used) if node not in nodes.values()}
+            shown = {} if held.output is None else {output: held.output}
+            return reconcile_tree(desired, self, namespace, adopt={**{keys[place]: node for place, node in nodes.items()}, **gone, **shown}, scope=Some(scope))
 
         with ExitStack() as scope:
             settings = accumulated(_settings(design, step, scope) for step in steps)
@@ -239,7 +233,6 @@ class DesignTree(MeasuredTree):
             source = design.document.get("source")
             if changed.is_ok():
                 self.source = source if isinstance(source, str) else ""
-                seq.iter(self.nodes.remove)(node for node in used if node not in nodes.values())
             return commit(changed, scope)
 
     def edit(self, library: MaterialLibrary, change: Callable[[Design], Outcome[Design]], /) -> Outcome[bool]:
