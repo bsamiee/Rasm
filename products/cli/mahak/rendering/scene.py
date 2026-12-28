@@ -20,7 +20,7 @@ from rasm.mahak.rendering.drawings import Job, Report
 from rasm.mahak.rendering.lighting import lit, located
 from rasm.mahak.rendering.plate import Evaluator
 from rasm.mahak.rendering.stages import NAMESPACE, square, staged, traced
-from rasm.mahak.rendering.surfaces import coded, formed, Inside, plotted, scanned, settled, Surface, surveyed, thinned
+from rasm.mahak.rendering.surfaces import coded, formed, Inside, plotted, scanned, settled, Surface, thinned
 from rasm.mahak.views.shots import Form
 from rasm.mahak.views.windows import Window
 from rasm.materials.surfaces.fields import SurfaceFields
@@ -123,12 +123,12 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         ruled(scene, max(window.across), first.backdrop + (first.thickness or 0.0))
     clean = msgspec.structs.replace(inside, depth=0.0).under(settled(thin))
     back = msgspec.structs.replace(SurfaceFields.from_maps(clean, name="back"), mesh_height=0.0, bumped=False, coat_bumped=False)
-    ground, backs, surveys = layer(body, "ground", inside.under(maps), extent), {"back": back} if body.depth else {}, [surveyed(maps)]
+    ground, backs, limits = layer(body, "ground", inside.under(maps), extent), {"back": back} if body.depth else {}, [maps.surveyed.limits]
 
     def near(cells: Box, /) -> SurfaceFields:
         """Lays the surface at its own texels over some cells."""
         held, reach = surface.fine(cells)
-        surveys.append(surveyed(held))
+        limits.append(held.surveyed.limits)
         passed("forming")
         body.marked("near", body.reading(cells))
         return layer(body, "near", inside.under(held), reach)
@@ -160,7 +160,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         for name, codes in canvases.items():
             unwrap(write_codes(out / f"{name}.png", codes))
     return msgspec.structs.replace(
-        surface.found(tuple(surveys)),
+        surface.found(maps, limits),
         pictures={frame.source: (frame.columns, frame.rows) for frame in taken},
         output_transform="sRGB",
         settings={**{path.rpartition(".")[2].removeprefix("use_"): f"{scene.path_resolve(path)}" for path in STATED}, "parts": f"{max(parts)}"},
