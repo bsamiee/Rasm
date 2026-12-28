@@ -324,7 +324,7 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
 
     public string To() {
         return string.Join(' ', Subpaths.Bind(static subpath => $"M {Point(subpath.Start)}".Cons(subpath.Segments.Map((segment, index) =>
-            segment is VectorSegment.Quadratic { Weight: not 1d } curve ? Conic(index == 0 ? subpath.Start : subpath.Segments[index - 1].End, curve) : Written(segment))) + (subpath.Closed ? Seq("Z") : [])));
+            segment is VectorSegment.Quadratic { Weight: not 1d } curve ? Conic(index is 0 ? subpath.Start : subpath.Segments[index - 1].End, curve) : Written(segment))) + (subpath.Closed ? Seq("Z") : [])));
 
         static string Conic(Complex start, VectorSegment.Quadratic curve)
             => CurveSegments.Conic(start, curve.Weight * curve.Control, curve.End, curve.Weight).Match(
