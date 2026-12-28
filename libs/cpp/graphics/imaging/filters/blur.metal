@@ -65,7 +65,7 @@ static inline auto blur_ended(const imaging_blur_pass pass, const float4 mean, c
     const blurs::Site site = blur_site(position, texture_extent(output), held);
     const float share = blur_share(shares, site);
     const blurs::Overlapping_levels levels{picture, site.bounds.zw, held.edge};
-    output.write(blur_ended(held, blurs::softened(site, levels, site.position, share * share * float3(spread), held.edge), layer, position), position);
+    output.write(blur_ended(held, blurs::softened(levels, site.position, share * share * float3(spread), site.reads, held.edge), layer, position), position);
 }
 
 [[kernel]] void imaging_blur_opened(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

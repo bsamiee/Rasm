@@ -262,10 +262,10 @@ auto planned(const imaging_path_blur_work& work, const scheduling_request& reque
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_blur_plan(const imaging_blur_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto imaging_blur_plan(const imaging_blur_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::planned(*work, *request); }, storage, size, refusal);
 }
 
-extern "C" auto imaging_path_blur_plan(const imaging_path_blur_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto imaging_path_blur_plan(const imaging_path_blur_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::planned(*work, *request); }, storage, size, refusal);
 }

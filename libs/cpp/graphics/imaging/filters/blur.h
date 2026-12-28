@@ -356,20 +356,15 @@ template <typename Levels, typename Read>
     return next > 0.0F ? metal::mix(nearer, read(level + 1U), next) : nearer;
 }
 
-template <typename Place>
-static inline auto drawn_at(const Place site) -> float2 {
-    return sample_sequence(as_type<uint2>(int2(metal::floor(site.position / site.pixel))), 0U, 0U)(0U).square;
-}
-
-template <typename Place, typename Levels>
-[[gnu::always_inline]] static inline auto softened(const Place site, const Levels levels, const float2 at, const float3 spread, const imaging_blur_edge edge) -> float4 {
+template <typename Levels>
+[[gnu::always_inline]] static inline auto softened(const Levels levels, const float2 at, const float3 spread, const uint reads, const imaging_blur_edge edge) -> float4 {
     const float2 texel = levels.extent / levels.size(0U);
     const float square = metal::max(texel.x, texel.y) * metal::max(texel.x, texel.y);
     const float middle = 0.5F * (spread.x + spread.y);
     const float apart = metal::length(float2(0.5F * (spread.x - spread.y), spread.z));
     const float least = metal::max(middle - apart, 0.0F);
-    const float reads = 1.5F * normal_reach * normal_reach * metal::sqrt((middle + apart) / square * metal::max(least / square, 0.36F));
-    const auto weighed = [&](const uint level) {
+    const float needed = 1.5F * normal_reach * normal_reach * metal::sqrt((middle + apart) / square * metal::max(least / square, 0.36F));
+    return across_levels(levels, imaging_blur_octave(least / square, needed, float(metal::max(reads, 1U))), [&](const uint level) {
         const float2 cell = levels.extent / levels.size(level);
         const float2 held = levels.held(level);
         const float narrowest = narrowest_variance * metal::max(cell.x, cell.y) * metal::max(cell.x, cell.y);
@@ -379,21 +374,16 @@ template <typename Place, typename Levels>
         return every_texel(levels, at, level, normal_reach * normal_reach * rest, edge, [&](const float4 x, const float4 y, const float2) {
             return Corners{metal::exp(-0.5F * (inverse.x * x * x + inverse.y * y * y + inverse.z * x * y))};
         });
-    };
-    const auto drawn = [&] {
-        const Steps<most_reads> steps(site.reads);
-        const float turn = drawn_at(site).x;
-        const float across = metal::sqrt(spread.x);
-        const metal::float2x2 deviations(float2(across, safe_div(spread.z, across)), float2(0.0F, metal::sqrt(metal::max(spread.y - safe_div(spread.z * spread.z, spread.x), 0.0F))));
-        const float evened = metal::rsqrt(1.0F - 0.5F * M_LN2_F / float(steps.count));
-        const metal::float2x4 sum = fold(steps, metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 held) {
-            const float2 place = at + deviations * (evened * fibonacci_point(index, steps.count, float2(turn, 0.5F)).gaussian());
-            const float shown = bounded(edge) ? inside(site, site.bounds.xy + place) : 1.0F;
-            return held + metal::float2x4(shown > 0.0F ? shown * levels(place, 0U) : float4(0.0F), float4(edge == imaging_blur_edge_transparent ? 1.0F : shown));
-        });
-        return safe_div(float4(sum[0]), float4(sum[1]));
-    };
-    return levels.top() == 0.0F && reads > float(site.reads) ? drawn() : across_levels(levels, imaging_blur_octave(least / square, reads, float(site.reads)), weighed);
+    });
+}
+
+template <typename Picture>
+[[gnu::always_inline]] static inline auto gathered(const Picture picture, const float2 at, const metal::float2x2 deviations, const uint reads, const float turn) -> float4 {
+    const Steps<most_reads> steps(metal::max(reads, 1U));
+    const float evened = metal::rsqrt(1.0F - 0.5F * M_LN2_F / float(steps.count));
+    const metal::float2x2 turned = deviations * rotation(math_tau * turn);
+    const auto spot = [&](const uint index) { return evened * fibonacci_point(index, steps.count).gaussian(); };
+    return fold(steps, float4(0.0F), [&](const uint index, const float4 held) { return held + picture(at + turned * spot(index)); }) / float(steps.count);
 }
 
 static inline auto spread_of(const metal::float2x2 deviations) -> float3 {
@@ -402,6 +392,11 @@ static inline auto spread_of(const metal::float2x2 deviations) -> float3 {
 }
 
 // --- [OPENINGS]
+
+template <typename Place>
+static inline auto drawn_at(const Place site) -> float2 {
+    return sample_sequence(as_type<uint2>(int2(metal::floor(site.position / site.pixel))), 0U, 0U)(0U).square;
+}
 
 static inline auto even_opening(const metal::float2x2 inverse, const float softness) {
     return [=](const float4 x, const float4 y, const float2 cell) {
