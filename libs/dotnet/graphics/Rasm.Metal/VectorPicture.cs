@@ -265,7 +265,7 @@ internal sealed class VectorRows {
     private readonly Func<Vector4, Vector4> _encode;
     private readonly Dictionary<VectorPath, uint> _outlined = [with(ReferenceEqualityComparer.Instance)];
     private readonly Dictionary<uint, Picture> _images = [];
-    private readonly Lazy<(vector_path[] Paths, vector_verb[] Verbs, Vector2[] Points, float[] Weights)> _outlines;
+    private readonly Lazy<(vector_path[] Paths, VectorVerb[] Verbs, Vector2[] Points, float[] Weights)> _outlines;
 
     private readonly List<VectorPath> _paths = [];
     private readonly List<vector_node> _nodes = [];
@@ -322,7 +322,7 @@ internal sealed class VectorRows {
         (view.extent[0], view.extent[1]) = ((uint)Source.Extent.Width, (uint)Source.Extent.Height);
         shading_color_encoding encoding = _page.Stored;
         XxHash128 digest = new XxHash128().Bytes(MemoryMarshal.AsBytes(new ReadOnlySpan<vector_view>(in view))).Integer((uint)encoding.primaries).Integer((uint)encoding.transfer);
-        (vector_path[] paths, vector_verb[] verbs, Vector2[] points, float[] weights) = _outlines.Value;
+        (vector_path[] paths, VectorVerb[] verbs, Vector2[] points, float[] weights) = _outlines.Value;
         vector_drawing drawing = new() {
             paths = new vector_paths {
                 paths = Held(paths), path_count = (nuint)paths.Length, verbs = Held(verbs), verb_count = (nuint)verbs.Length,
@@ -480,7 +480,7 @@ internal sealed class VectorRows {
     }
 
     private double Reach(VectorStroke stroke, Space inside) {
-        double corner = double.Max(stroke.Join is vector_join.miter ? stroke.MiterLimit : 0d, double.Sqrt(2d));
+        double corner = double.Max(stroke.Join is VectorJoin.Miter ? stroke.MiterLimit : 0d, double.Sqrt(2d));
         (UnitsNet.Length one, double scale) = stroke.NonScaling ? (VectorDrawing.UserUnit, Source.Scale * inside.Scale) : (inside.Unit, 1d);
         return ((double.Abs((stroke.Offset / one).ToDouble()) + (stroke.Width / one).ToDouble() / 2d) * corner + (stroke.Bristles.Reach / one).ToDouble()) / scale;
     }

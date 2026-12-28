@@ -20,6 +20,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Typed Records">
+        <RecordHeader Include="$(NativeSources)vector/outlines.h" Namespace="Rasm.Imaging" />
         <RecordHeader Include="$(NativeSources)imaging/color/dither.h;$(NativeSources)shading/color/spaces.h;$(NativeSources)shading/color/transfers.h" Namespace="Rasm.Imaging.Color" />
         <RecordHeader Include="$(NativeSources)imaging/color/measures.h;$(NativeSources)imaging/filters/resizing.h" Namespace="Rasm.Imaging.Pixels" />
         <RecordHeader Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/diffraction.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/flares.h;$(NativeSources)imaging/camera/glare.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/sensors.h;$(NativeSources)shading/color/spectra.h" Namespace="Rasm.Imaging.Cameras" />
@@ -41,6 +42,10 @@
         <RecordType Include="Rasm.Imaging.Patterns.NoiseSource" Declaration="field_noise" />
         <RecordType Include="Rasm.Imaging.Skies.Aurora" Declaration="effect_aurora" />
         <RecordEnumeration Include="Rasm.Imaging.Pixels.PixelMeasure" Declaration="imaging_measure" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorCap" Declaration="vector_cap" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorFillRule" Declaration="vector_fill_rule" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorJoin" Declaration="vector_join" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorVerb" Declaration="vector_verb" />
     </ItemGroup>
 
     <ItemGroup Label="Material Interface">

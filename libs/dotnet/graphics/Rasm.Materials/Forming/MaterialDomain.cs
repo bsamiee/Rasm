@@ -158,7 +158,7 @@ public closed record GivenOutline {
 
     [Description("Outlines of the units, whose edges stay exact at any size")]
     public sealed record Drawing(params Seq<DrawnUnit> Units) : GivenOutline {
-        public vector_fill_rule Rule { get; init; }
+        public VectorFillRule Rule { get; init; }
 
         [Description("Most an edge may leave its curve by. Omit for the finest a drawing holds")]
         public Option<UnitsNet.Length> Flatness { get; init; }
@@ -176,7 +176,7 @@ public closed record GivenOutline {
                 word => names.Find(name => string.Compare(name, word, CultureInfo.InvariantCulture, CompareOptions.IgnoreCase | CompareOptions.IgnoreSymbols) is 0));
             Vector3 spread = Around(pieces.Map(static piece => piece.Outline)).Map(static box => new Vector3((float)box.Size.X, (float)box.Size.Y, 0f)).IfNone(Vector3.Zero);
             return new Drawing(pieces.Map(piece => new DrawnUnit(piece.Outline) { Lot = piece.Words.Head.Map(Entry), Kind = piece.Words.Last.Map(Entry) }).Strict()) {
-                Rule = vector_fill_rule.even_odd, Stock = new Region_stock { spread = spread, seed = seed }, Unmatched = toSeq(known).Filter(static word => word.Value.IsNone).Map(static word => word.Key).Strict(),
+                Rule = VectorFillRule.EvenOdd, Stock = new Region_stock { spread = spread, seed = seed }, Unmatched = toSeq(known).Filter(static word => word.Value.IsNone).Map(static word => word.Key).Strict(),
             };
 
             LayoutEntry Entry(string word) => LayoutEntry.Of(known[word].IfNone(word));
@@ -195,12 +195,12 @@ public closed record GivenOutline {
         private static Option<Bounds> Around(Seq<VectorPath> outlines) => new VectorPath(outlines.Bind(static outline => outline.Subpaths).Strict()).Bounds;
 
         internal unsafe material_drawing* Parameters(PinnedMemory pins) {
-            (vector_path[] paths, vector_verb[] verbs, Vector2[] points, float[] weights) = VectorDrawing.Outlines(Units.Map(static unit => unit.Outline));
+            (vector_path[] paths, VectorVerb[] verbs, Vector2[] points, float[] weights) = VectorDrawing.Outlines(Units.Map(static unit => unit.Outline));
             return pins.Of<material_drawing>(new[] {
                 new material_drawing {
                     paths = pins.Of<vector_paths>(new[] {
                         new vector_paths {
-                            paths = pins.Of<vector_path>(paths), path_count = (nuint)paths.Length, verbs = pins.Of<vector_verb>(verbs), verb_count = (nuint)verbs.Length,
+                            paths = pins.Of<vector_path>(paths), path_count = (nuint)paths.Length, verbs = pins.Of<VectorVerb>(verbs), verb_count = (nuint)verbs.Length,
                             points = pins.Of<Vector2>(points), point_count = (nuint)points.Length, weights = pins.Of<float>(weights), weight_count = (nuint)weights.Length,
                         },
                     }),
