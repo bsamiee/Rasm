@@ -138,7 +138,7 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
     [Description("Where on the maps that part starts")] public Vector2 OriginMeters { get; init; }
     [Description("Where the middle of the form, or the origin of a mesh, stands")] public Vector3 CenterMeters { get; init; }
     public Quaternion Turn { get; init; } = Quaternion.Identity;
-    [Description("Cells along the longer side of the relief. Omit for one on each texel up to 1,024")] public Option<uint> Cells { get; init; }
+    [Description("Cells along the longer side of the grid a sphere, a cube or a sheet of points is built of. Omit for as many as the curve needs, or one on each texel of the points up to 1,024. Relief is as fine as its maps on any of them, and every other form takes none")] public Option<uint> Cells { get; init; }
     [Description("Number the identity plane shows. A shape keeps its history by this number, and shapes that share one by their order")] public uint Object { get; init; }
     [Description("Cutting plane that opened this surface, counted from 1, 0 for a surface of the model")] public uint Cut { get; init; }
 
@@ -271,8 +271,6 @@ public sealed record SceneSampling {
 
 [Description("Shapes under a light, seen by one or more cameras side by side. A value to keep, compare and change, which owns nothing")]
 public sealed record MaterialScene(params Seq<SceneShape> Shapes) {
-    private const uint SwatchCells = 2048u;
-
     public SceneLighting Light { get; init; } = SceneLighting.Photographic;
     public Seq<SceneCamera> Cameras { get; init; } = [SceneFraming.Face];
     [Description("Place in the model the scene is measured from. Omit for the origin of the first mesh")] public Option<(double X, double Y, double Z)> Origin { get; init; }
@@ -284,7 +282,7 @@ public sealed record MaterialScene(params Seq<SceneShape> Shapes) {
         uint texels = (uint)float.Ceiling(whole * int.Max(extent.Width, extent.Height));
         return new(new SceneShape(new SceneForm.Plane(), new SceneMaterial.Formed(material) {
             Extent = Some((width * whole, height * whole)), CornerMeters = -margin * new Vector2((float)width.Meters, (float)height.Meters), Texels = Some(texels),
-        }) { Cells = Some(uint.Min(texels, SwatchCells)) }) {
+        })) {
             Light = SceneLighting.Photographic with { Unit = Some(UnitsNet.UnitMath.Max(width, height)) },
             Cameras = [SceneFraming.Face with { Share = 1f / whole }],
         };
