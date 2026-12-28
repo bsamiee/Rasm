@@ -1,6 +1,5 @@
 #pragma once
 
-#include "creases.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -16,7 +15,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_marking_pattern {
-    material_fracture_network lines MEANING("Lines the marking follows");
+    material_fracture_network lines MEANING("Lines the marking follows, narrowing to a point where one ends");
     float band PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Total width the marking extends beyond both sides of a line opening, 0 for no lines");
     packed_float2 patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between patches along the body and across it, 0 for none") USUAL(0.01F, 0.6F);
     float irregularity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of a patch from its place, over the distance to the next, rosettes of a cat below 0.5 and the coat of a cow at 1");
@@ -76,17 +75,10 @@ inline auto material_marking_pattern::shares(const Surface_location root, const 
         const float within = border > 0.0F ? beyond(width) : 0.0F;
         return {whole - within, rim_width > 0.0F ? beyond(-rim_width) - whole : 0.0F, within};
     };
-    const auto lined = [&]() -> Marking_shares {
-        const Fracture_frame frame = crease_frame(lines, root, 1.0F, footprint);
-        const auto nearest = [&](const Fracture_approach near, const auto resolved, const float rounding, const Crease_boundary& edge) {
-            const auto outlined = [&] {
-                const Fracture found = resolved();
-                return edge.joined(found, crease_reach(lines, frame, found) - frame.measured(found), rounding).boundary;
-            };
-            return near.open.value > 0.5F * frame.gathered.value ? outlined() : edge;
-        };
-        const Marking_shares found = classed(fractures(lines, frame, Crease_boundary{}, nearest).state.edge.value + 0.5F * band, 0.0F, border);
-        return {found.marked * frame.gathered.value, found.beside * frame.gathered.value, found.within * frame.gathered.value};
+    const auto lined = [&] {
+        constexpr float farthest = 4.0F;
+        const Fractured found = fractures(material_fractures{.network = lines}, root.widened(safe_div(footprint, root.footprint(), 1.0F)), 1.0F, band + rim_width + farthest * scatter);
+        return classed(0.5F * band * metal::sqrt(found.presence.value) - found.edge.value, 0.0F, border);
     };
     const auto patched = [&]() -> Marking_shares {
         const float smallest = metal::min(radius.x, radius.y);

@@ -7,7 +7,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "marking.h"
-#include "rows.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/ridges.h"
@@ -53,8 +52,9 @@ typedef struct ROLE(substance, 0.3F) material_scaled_skin {
     material_scales scales;
     material_creases wrinkles MEANING("Creases on the face of a scale");
     material_marking marking;
-    float keel PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height of a ridge along the middle of a scale, lost with the area of scales that shrink on the flank");
-    float keel_width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of that ridge");
+    float keel PARAMETER(
+        parameter_unit_meter, 0.0F, 0.02F, "Height of the ridge along the middle of a scale at its rear, rising from its front and lost with the area of scales that shrink on the flank");
+    float keel_width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of that ridge at its crest, its sides spreading over the scale");
     float slit PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width and depth of the slit along its crest, 0 for none");
     float stain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the slit loses");
     float organ PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Radius of the sense organ near the rear of a scale, 0 for none");
@@ -104,13 +104,13 @@ inline auto material_scales::grown(const Skin_place& place, const uint seed) con
     const Dual<2> distance = max(member.edge, 0.0F);
     const Dual<2> inside = smoothstep(0.0F, 0.5F, safe_div(distance, pixel, float(distance.value > 0.0F)));
     const Dual<2> reach = half_width * exp(-M_LN2_F * lap * member.rear * inside);
-    const Dual<2> fold = crease_profile(distance, reach, fullness, pixel, M_LN2_F);
+    const Dual<2> fold = crease_profile(distance, reach, fullness, pixel);
     const Dual<2> face = (1.0F - fold) * inside;
     const float2 leaned = tilt * normal_quantile(member.draw.xy);
     const float2 plate = metal::saturate(1.0F - skin / member.half_extent);
     const Dual<2> bare = skin > 0.0F ? mix(1.0F - plate.x * plate.y, shape_coverage(member.edge - skin), seen) : Dual<2>();
     const float lost = safe_div(depth * depth, half_width * narrow) * (1.0F - frequency_clamp(safe_div(pixel.value, valley, 1.0F)));
-    const Dual<2> swell = dome > 0.0F ? dome * max(1.0F - squared(member.along / member.half_extent.x) - squared(member.across / member.half_extent.y), 0.0F) : Dual<2>();
+    const Dual<2> swell = dome > 0.0F ? dome * (max(1.0F - squared(member.along / member.half_extent.x), 0.0F) * max(1.0F - squared(member.across / member.half_extent.y), 0.0F)) : Dual<2>();
     const float plane = dome * (1.0F - grinding);
     const Dual<2> ground = dome * grinding > 0.0F ? mix(Dual<2>(grinding), shape_coverage(plane - swell), seen) : Dual<2>();
     const Dual<2> top = mix(swell, plane, ground) + member.along * leaned.x + member.across * leaned.y;
@@ -141,7 +141,12 @@ inline auto material_scaled_skin::operator()(const Surface_state held) const -> 
             return mound<2>(length(member.along - center.x, member.across - center.y), organ, pixel) * -organ;
         };
         const Dual<2> cleft = slit > 0.0F ? mound(member.across, slit, pixel) * (skin.kept() * scale.face) : Dual<2>();
-        const Dual<2> ridge = keel > 0.0F ? mound(member.across, keel_width, pixel) * (keel * skin.kept()) : Dual<2>();
+        const auto keeled = [&] {
+            const Dual<2> behind = saturate(0.5F + 0.5F * member.along / member.half_extent.x);
+            const Dual<2> side = max(1.0F - length(member.across, 0.5F * keel_width) / member.half_extent.y, 0.0F);
+            return squared(side) * behind * (keel * skin.kept());
+        };
+        const Dual<2> ridge = keel > 0.0F ? keeled() : Dual<2>();
         const Dual<2> sense = member.draw.z < organ_share * float(organ > 0.0F) ? sensed() : Dual<2>();
         const Surface_location own = skin_location(member.along + member.draw.x, member.across + member.draw.y, {});
         const Crease_relief lined = wrinkles.formed() ? sample_creases(wrinkles, own) : Crease_relief{};
