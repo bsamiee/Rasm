@@ -15,9 +15,9 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -45,9 +45,12 @@ typedef struct material_lathe_checks {
 } material_lathe_checks;
 
 typedef struct material_flaking {
-    material_strands chips MEANING("Flakes pressed over one another, their length along the turn of their ply");
+    material_strands chips MEANING("Large flakes, their length along the turn of their ply. Below a density of about 3 the bed under them shows between");
+    material_strands fines MEANING("Slivers they lie on, which show where no large one covers them");
+    float splintering PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Farthest the end of a flake broke back along its grain, in steps a few bundles of fibers wide, 0 for a square cut")
+        USUAL(0.0F, 0.02F);
     float slicing PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Farthest a flake's face turns from the bark toward the rays");
-    float distance PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Mean distance from the pith, far beside a flake's width where its years lie flat") USUAL(1.0F, 100.0F);
+    float distance PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Mean distance from the pith, 0 for flakes from anywhere in the stem, heartwood, stain and all") USUAL(0.0F, 0.2F);
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of absorption between flakes") USUAL(0.1F, 0.5F);
     float raising PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Height damp adds to a flake, over the height it stands dry") USUAL(0.0F, 10.0F);
 } material_flaking;
@@ -80,17 +83,7 @@ typedef struct material_panel_substance {
 
 ROWS(material_panel_substance);
 
-// --- [WORK_AND_DAMP]
-
-typedef struct material_panel_sanding {
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Mean depth the sander took off the face") USUAL(0.0F, 0.001F);
-    material_roughness unevenness MEANING("Rise and fall of the face before, whose high places lose the first sheet");
-    float edge PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Further depth it took at the edge, where it tips over") USUAL(0.0F, 0.001F);
-    float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from the edge over which that falls to 1/e") USUAL(0.005F, 0.05F);
-#ifdef __METAL_VERSION__
-    auto taken(const Surface_location face, const Dual<2> inward, const uint key) const -> struct Sanded_face;
-#endif
-} material_panel_sanding;
+// --- [DAMP]
 
 typedef struct material_panel_damp {
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from a cut edge over which the damp it drank falls to 1/e, 0 for an edge that stayed dry") USUAL(0.005F, 0.05F);
@@ -98,26 +91,17 @@ typedef struct material_panel_damp {
     float swelling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Thickness a soaked panel gains, over that of the dry one") USUAL(0.0F, 0.35F);
     float parting PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Standard deviations by which a soaked bond lets go sooner than a dry one") USUAL(0.0F, 4.0F);
     float blister PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the face sheet rises over a place its bond let go") USUAL(0.0F, 0.003F);
-#ifdef __METAL_VERSION__
-    auto soaked(const Surface_location face, const Dual<2> inward) const -> Dual<2>;
-#endif
 } material_panel_damp;
 
 typedef struct ROLE(substance, 0.5F) material_panel {
     material_panel_substance_rows substances MEANING("What its plies are made of, each ply naming one");
     material_layup layup MEANING("Its plies from the face through to the back");
     material_layup band MEANING("Strips glued over its edge, from outside inward, their grain along the edge");
-    material_panel_sanding sanding;
     material_panel_damp damp;
     STAGE
 } material_panel;
 
 #ifdef __METAL_VERSION__
-
-struct Sanded_face {
-    Dual<2> cut MEANING("Meters taken off");
-    Dual<2> level MEANING("Height of the face that is left");
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -161,14 +145,17 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
 
 [[gnu::always_inline]] inline auto material_panel_substance::flaked(const Laid_ply ply, const Laid_ply under, const Surface_state start, const Surface_state binder, const Dual<2> wet) const
     -> Surface_state {
-    const bool last = under.index == ply.index;
+    constexpr float lengths = 32.0F;
+    constexpr float bundles = 4.0F;
+    const uint lowest = under.index == ply.index ? 1U : 0U;
     const auto laid = [&](const uint step, const Surface_state below) __attribute__((always_inline)) -> Surface_state {
-        const bool deeper = !last && step == 0U;
+        const uint layer = lowest + step;
+        const bool deeper = layer == 0U;
+        const material_strands cut_to = layer == 1U ? flakes.fines : flakes.chips;
         const Laid_ply mat = deeper ? under : ply;
         const Surface_location at = deeper ? under.seat(start.stock, ply.turn, ply.top) : start.stock;
         const float scale = metal::exp2(mat.ply.coarsening);
-        const auto strands = with<&material_strands::length, &material_strands::width, &material_strands::seed>(
-            flakes.chips, flakes.chips.length * scale, flakes.chips.width * scale, branch(flakes.chips.seed, mat.index));
+        const auto strands = with<&material_strands::length, &material_strands::width, &material_strands::seed>(cut_to, cut_to.length * scale, cut_to.width * scale, branch(cut_to.seed, mat.index));
         const Strand_guide guide = straight_guide(at, 0.0F).closing(start.period, rotation(mat.turn));
         const Strand_sample flake = strands.sampled<4U * material_strand_visits>(guide);
         const auto exposed = [&] {
@@ -176,19 +163,22 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
             const Dual<2> along = flake.half_length > 0.0F ? flake.run() * flake.half_length : guide.along;
             const Dual<2> across = flake.half_length > 0.0F ? flake.offset() : guide.across;
             const auto lean = rotation(flakes.slicing * (2.0F * draw.x - 1.0F));
-            const float span = wood.stem.branches.count > 0U ? metal::max(strands.length, wood.stem.branches.spacing) : strands.length;
+            const float pith = flakes.distance > 0.0F ? flakes.distance * (0.5F + draw.z) : wood.stem.radius * metal::sqrt(draw.z);
             const auto section = metal::transpose(lean) * Dual_vector<2, 2>{{{across, at.along(float3(0.0F, 0.0F, 1.0F))}}};
-            const Wood_cut cut{{{{along + span * draw.y, section[0], section[1]}}}, flake.element, flakes.distance * (0.5F + draw.z)};
+            const Wood_cut cut{{{{along + lengths * strands.length * draw.y, section[0], section[1]}}}, flake.element, pith};
             const Surface_state sliced = wood.grown(start, cut).state;
             const float3 toned = reflectance_scaled(sliced.surface.base.rgb, float3(lognormal(flakes.shade, normal_quantile(draw.w))));
+            const float torn = metal::min(flakes.splintering, 0.5F * flake.half_length)
+                               * unit_draws(int2(int(metal::floor(across.value / (bundles * wood.grain.fibers.bundle))), int(along.value > 0.0F)), flake.element).x;
+            const Dual<2> whole = torn > 0.0F ? shape_coverage(abs(along) - (flake.half_length - torn)) : Dual<2>(1.0F);
             const Dual<2> height = flake.height * (1.0F + flakes.raising * wet) - (deeper ? ply.ply.thickness : 0.0F);
             return covered(below,
                 sliced.with<&Surface_state::surface, &Surface_state::element>(with<&metal_surface_properties::base>(sliced.surface, float4(toned, 1.0F)), flake.element).raised(height),
-                saturate(flake.area()));
+                saturate(flake.area()) * whole);
         };
         return flake.coverage() > 0.0F ? exposed() : below;
     };
-    return fold(Steps<2U>(last ? 1U : 2U), binder.raised(-ply.ply.thickness - (last ? 0.0F : under.ply.thickness)), laid);
+    return fold(Steps<3U>(3U - lowest), binder.raised(-ply.ply.thickness - (lowest > 0U ? 0.0F : under.ply.thickness)), laid);
 }
 
 // --- [FIBERS]
@@ -212,35 +202,20 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
 
 // --- [PANEL]
 
-[[gnu::always_inline]] inline auto material_panel_sanding::taken(const Surface_location face, const Dual<2> inward, const uint key) const -> Sanded_face {
-    const Dual<2> before = unevenness.active() ? unevenness(face, key) : Dual<2>();
-    const Dual<2> tipped = edge * reach > 0.0F ? exp(inward * (-1.0F / reach)) * edge : Dual<2>();
-    const Dual<2> cut = max(depth + tipped + before, 0.0F);
-    return {cut, before - cut};
-}
-
-[[gnu::always_inline]] inline auto material_panel_damp::soaked(const Surface_location face, const Dual<2> inward) const -> Dual<2> {
-    const Dual<2> drunk = reach > 0.0F ? exp(inward * (-1.0F / reach)) : Dual<2>();
-    return max(drunk, places(face));
-}
-
 [[gnu::always_inline]] inline auto material_panel::operator()(const Surface_state held) const -> Surface_state {
     constexpr float farthest = 64.0F;
     const Surface_location at = held.stock;
-    const Surface_location face = at * float3(1.0F, 1.0F, 0.0F);
-    const uint key = held.element ^ layup.seed;
     const Ply_stack stack = layup.whole();
     const Ply_stack strips = band.whole();
 
-    // --- [WORK]
+    // --- [DAMP]
 
     const float upright = at.normal().z * at.normal().z;
-    const Dual<2> inward = min(max(-held.edge, 0.0F), farthest * metal::max3(damp.reach, sanding.reach, strips.depth));
-    const Dual<2> wet = damp.soaked(face, inward);
+    const Dual<2> inward = min(max(-held.edge, 0.0F), farthest * metal::max(damp.reach, strips.depth));
+    const Dual<2> wet = max(damp.reach > 0.0F ? exp(inward * (-1.0F / damp.reach)) : Dual<2>(), damp.places(at * float3(1.0F, 1.0F, 0.0F)));
     const Dual<2> swollen = damp.swelling * wet;
-    const Sanded_face sanded = sanding.taken(face, inward, branch(key, 1U));
     const float middle = 0.5F * stack.depth;
-    const Dual<2> level = middle - (at.along(float3(0.0F, 0.0F, 1.0F)) + middle) / (1.0F + swollen * (1.0F - upright)) + sanded.cut * upright;
+    const Dual<2> level = middle - (at.along(float3(0.0F, 0.0F, 1.0F)) + middle) / (1.0F + swollen * (1.0F - upright));
     const Dual<2> parting = damp.parting * wet;
 
     // --- [EDGE]
@@ -296,7 +271,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
         return domed.missed(at, held.element, 0U, parting) * shape_coverage(level - sheet) * damp.blister;
     };
     const Dual<2> lifted = damp.blister > 0.0F && stack.count > 1U ? blistered() : Dual<2>();
-    return whole.raised((swollen * (middle - level) + sanded.level + lifted) * (upright * (1.0F - strip)));
+    return whole.raised((swollen * (middle - level) + lifted) * (upright * (1.0F - strip)));
 }
 
 #endif

@@ -1,7 +1,7 @@
 #include "domain.h"
+#include "followed_rows.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "rows.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

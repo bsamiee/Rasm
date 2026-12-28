@@ -10,10 +10,9 @@
 #include "treads.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -307,8 +306,8 @@ inline auto material_indenter::resting(const Outline_measure print, const Dual_v
     return 0.5F * (bend.x * (squared(place[0]) - sides.x * sides.x / 12.0F) + bend.y * (squared(place[1]) - sides.y * sides.y / 12.0F));
 }
 
-inline auto material_indenter::pressed(
-    const Impression& before, const Dual_vector<2, 2>& place, const Impression_section& section, const Dual<2>& ragged, const uint name, const Dual<2>& rest) const -> Impression {
+inline auto material_indenter::pressed(const Impression& before, const Dual_vector<2, 2>& place, const Impression_section& section, const Dual<2>& ragged, const uint name, const Dual<2>& rest) const
+    -> Impression {
     const float2 sides = page();
     const auto paged = [&] { return Outline_sample{max(abs(place[0]) - 0.5F * sides.x, abs(place[1]) - 0.5F * sides.y), 1.0F, 0.5F * metal::min(sides.x, sides.y)}; };
     const Outline_sample found = rolling() ? Outline_sample{abs(place[0]) - 0.5F * width, 1.0F, 0.5F * width} : outline.stated() ? outline(place, length) : paged();
@@ -429,8 +428,7 @@ inline auto material_tracks::operator()(const Surface_state held) const -> Surfa
         };
         const auto crossing = [&](const uint index, const Impression& before) {
             const uint own = index > 0U ? branch(lanes.seed, uint(material_track_crossings) + index) : lanes.seed;
-            const material_lanes ways =
-                with<&material_lanes::direction, &material_lanes::seed>(lanes, lanes.direction + disorder * (2.0F * unit_draws(uint2(branch(own, 3U))).x - 1.0F), own);
+            const material_lanes ways = with<&material_lanes::direction, &material_lanes::seed>(lanes, lanes.direction + disorder * (2.0F * unit_draws(uint2(branch(own, 3U))).x - 1.0F), own);
             const float2 ahead = bearing(ways.direction);
             const Lane_place place = ways.placed(at, step, held.period);
             const auto rolled = [&](const Track_lane way, const Impression& so) {

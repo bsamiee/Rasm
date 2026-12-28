@@ -19,6 +19,7 @@
 #include "graphics/materials/slots.h"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/shading/fields/preparation.h"
+#include "region.h"
 #include "steps.hpp"
 
 #pragma clang assume_nonnull begin
@@ -81,6 +82,7 @@ private:
 
     struct Plane {
         field_grid grid;
+        Material_region region;
         material_field_map map;
         id<MTLTexture> texture;
     };

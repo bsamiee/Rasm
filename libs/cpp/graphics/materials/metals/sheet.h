@@ -46,7 +46,7 @@ typedef struct ROLE(finish, 1.0F) material_profile {
     float canning PARAMETER(parameter_unit_one, 0.0F, 0.05F, "Rise of a buckle over the width of the flat it stands in, least where a support holds the sheet") USUAL(0.0F, 0.01F);
     float buckle PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Length of a buckle over twice that width, 0 for none") USUAL(0.5F, 2.0F);
     float coil PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the coil sheets are cut from") USUAL(0.0F, 10.0F);
-    uint32_t seed MEANING("Draw of the sheets");
+    uint32_t seed SEED("Draw of the sheets");
 #ifdef __METAL_VERSION__
     auto rib(const Dual<2> across) const -> struct Section_sample;
     auto spacings() const -> metal::array<Pattern_steps, 1>;
@@ -110,7 +110,7 @@ typedef struct ROLE(finish, 0.1F) material_weld {
     float swelling PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the width") USUAL(0.0F, 0.1F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance over which the bead strays and swells, 0 for one that runs true") USUAL(0.02F, 0.3F);
     float stop PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length laid before the arc breaks off and leaves a crater, 0 for a bead without a stop") USUAL(0.05F, 0.4F);
-    uint32_t seed MEANING("Draw of the beads");
+    uint32_t seed SEED("Draw of the beads");
 #ifdef __METAL_VERSION__
     auto spacings() const -> metal::array<Pattern_steps, 1>;
 #endif
@@ -121,10 +121,10 @@ typedef struct ROLE(finish, 0.1F) material_weld {
 
 #include "finishes.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 
 enum class Sheet_formation : uint { profile, fastener, weld };
 
@@ -248,7 +248,7 @@ inline auto material_fasteners::driven(const Dual<2> down, const Dual<2> across,
             const float4 draw = unit_draws(own);
             const Dual<2> share = across.mapped(formed.place, 1.0F / formed.flat);
             const Dual<2> loose = share * (1.0F - share) * 4.0F;
-            const Dual<2> turns = down / wave + draw.x + undulating(run.guide, 4.0F * wave, 1.0F, branch(own, 1U)) * (0.3F / noise_deviation);
+            const Dual<2> turns = down / wave + draw.x + undulating(run.guide, 4.0F * wave, 1.0F, branch(own, 1U)) * (0.3F * noise_reach);
             const Dual<2> freed = fasteners.spacing > 0.0F ? 0.65F + 0.35F * cospi(down * (2.0F / fasteners.spacing)) : Dual<2>(1.0F);
             const float seen = frequency_clamp(2.0F * metal::length(turns.slope));
             return cospi(turns * 2.0F) * freed * (loose * loose) * (canning * formed.flat * (0.5F + draw.y) * seen);
@@ -360,9 +360,7 @@ inline auto material_stamping::spacings() const -> metal::array<Pattern_steps, 1
         };
         const Dual<2> pressed = slump > 0.0F && draw.x < failing ? sunken() : formed;
 
-        const auto trodden = [&] {
-            return (gauge - saturate(undulating({laid.place[0], laid.place[1], false}, traffic, 1.0F, branch(rows.seed, 1U)) * (0.5F / noise_deviation) + 0.5F) * worn) * visible;
-        };
+        const auto trodden = [&] { return (gauge - saturate(undulating({laid.place[0], laid.place[1], false}, traffic, 1.0F, branch(rows.seed, 1U)) * (0.5F * noise_reach) + 0.5F) * worn) * visible; };
         const Dual<2> crest = worn * traffic > 0.0F ? trodden() : Dual<2>(INFINITY);
         const float rubbed = metal::saturate(safe_div(pressed.value - crest.value, worn));
         const bool inside = nearest.outside.value < 0.0F;
@@ -414,7 +412,7 @@ inline auto material_weld::spacings() const -> metal::array<Pattern_steps, 1> { 
         const float line = metal::rint(place.value * safe_div(1.0F, spacing));
         const uint key = run.key(float2(0.0F, line), Sheet_formation::weld, seed).x;
         const auto drift = [&](const uint stream, const float over) {
-            return over > 0.0F ? undulating({Dual<2>(0.5F * over), run.guide.along, false}, over, 1.0F, branch(key, stream)) * (1.0F / noise_deviation) : Dual<2>(0.0F);
+            return over > 0.0F ? undulating({Dual<2>(0.5F * over), run.guide.along, false}, over, 1.0F, branch(key, stream)) * noise_reach : Dual<2>(0.0F);
         };
         const Dual<2> swings = run.guide.along * safe_div(2.0F, beat) + drift(6U, 4.0F * beat) * (0.3F * hand);
         const Dual<2> swung = weave * beat > 0.0F ? cospi(swings) * (weave * frequency_clamp(metal::length(swings.slope))) : Dual<2>(0.0F);

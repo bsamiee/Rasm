@@ -14,18 +14,25 @@
 
 // --- [SITES]
 
-struct Field_site {
-    float3 point;
-    float3 dx;
-    float3 dy;
+struct Field_site : Surface_location {
     float time;
     float shutter;
-    float3 period MEANING("Length after which its place repeats along each axis, 0 for never");
 
-    explicit Field_site(const Surface_location at, const float now = 0.0F, const float open = 0.0F, const float3 whole = 0.0F)
-        : point(at.point), dx(at.dx), dy(at.dy), time(now), shutter(open), period(whole) {}
+    explicit Field_site(const Surface_location at, const float now = 0.0F, const float open = 0.0F)
+        : Surface_location(at), time(now), shutter(open) {}
 
-    auto location() const -> Surface_location { return {point, dx, dy}; }
+    auto location() const -> Surface_location { return *this; }
+
+    MEANING("Length after which its place repeats along each of its own axes, 0 where no side of the tile runs along one") auto period() const -> float3 {
+        const auto alone = [](const float3 side) {
+            constexpr float straight = 0x1p-12F;
+            const float3 size = metal::abs(side);
+            const float whole = metal::max3(size.x, size.y, size.z);
+            const bool along = size.x + size.y + size.z - whole <= straight * whole;
+            return metal::select(float3(0.0F), size, size == whole && bool3(along));
+        };
+        return metal::max(alone(sides[0]), alone(sides[1]));
+    }
 };
 
 #endif
@@ -113,7 +120,8 @@ inline auto field_placement::operator()(const Field_site at) const -> Field_site
     const auto turned = [&] {
         const float4 attitude = attitude_of(turn);
         const float4 back(-attitude.xyz, attitude.w);
-        return with<&Field_site::point, &Field_site::dx, &Field_site::dy, &Field_site::period>(moved, rotated(back, moved.point), rotated(back, moved.dx), rotated(back, moved.dy), float3(0.0F));
+        const metal::float3x3 axes(rotated(back, float3(1.0F, 0.0F, 0.0F)), rotated(back, float3(0.0F, 1.0F, 0.0F)), rotated(back, float3(0.0F, 0.0F, 1.0F)));
+        return Field_site(axes * moved.location(), at.time, at.shutter);
     };
     return metal::any(float3(turn) != 0.0F) ? turned() : moved;
 }

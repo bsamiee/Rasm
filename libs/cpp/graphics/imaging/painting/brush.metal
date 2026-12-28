@@ -161,7 +161,7 @@ inline auto stroke_order(const uint turn) -> int2 {
         const float hair = side / brush.bristle;
         const float4 strays = 2.0F * unit_draws(int2(int(metal::floor(hair)), int(mark.key & 0xFFFFU)), branch(brush.seed, mark.key)) - 1.0F;
         const float resolved = frequency_clamp(sheet.pixel / brush.bristle);
-        const float ridge = resolved * gradient_noise(float2(hair, mark.along / (bristle_run * brush.bristle)), branch(mark.key, 2U)) / noise_deviation;
+        const float ridge = resolved * gradient_noise(float2(hair, mark.along / (bristle_run * brush.bristle)), branch(mark.key, 2U));
         const float inside = reach - metal::abs(side);
         const float fraying = brush.width * brush.streaking * 0.25F * (1.0F + strays.y);
         const float ended = metal::smoothstep(0.0F, 0.5F * reach, mark.along - 0.5F * fraying) * metal::smoothstep(0.0F, reach, mark.left - fraying);

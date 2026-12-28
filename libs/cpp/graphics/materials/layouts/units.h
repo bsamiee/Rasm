@@ -8,14 +8,11 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/loss.h"
-#include "graphics/materials/stated_steps.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/outlines.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -125,7 +122,7 @@ typedef struct ROLE(finish, 1.0F) material_units {
     material_lot_rows lots MEANING("Lots the units come from, for every kind that names none of its own");
     float margin PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Room a bond leaves at the edges of its wall, apart from its joints") USUAL(0.0F, 0.01F);
     material_unit_object_rows objects SUPPLIED("What belongs to each object a bond lies on");
-    uint32_t seed MEANING("Draw of the units");
+    uint32_t seed SEED("Draw of the units");
 #ifdef __METAL_VERSION__
     template <typename Distort = struct Unit_distortion>
     auto laid(const Surface_state held, const Distort distorted = {}) const -> Surface_state;
@@ -419,11 +416,10 @@ static inline auto outline_variation(const material_tolerance tolerance, const f
         const float reach = metal::max(tolerance.reach, finest_relief);
         const float detail = metal::log2(reach / finest_relief);
         const float keep = tolerance.raggedness;
-        const float gain = tolerance.wander * summed_octaves(keep, detail + 1.0F) / (noise_deviation * metal::sqrt(summed_octaves(keep * keep, detail + 1.0F)));
         const metal::float2x2 pixel(at.dx.xy, at.dy.xy);
         const auto field = [&](const int lane) {
             const auto wave = fbm(branch(seed, uint(lane)), {.detail = detail, .roughness = keep, .lacunarity = 2.0F}).repeating(period, reach);
-            return wave(at.point.xy, pixel).pulled_back(pixel) * gain;
+            return wave(at.point.xy, pixel).pulled_back(pixel) * tolerance.wander;
         };
         return Dual_vector<2, 2>::made(field);
     };

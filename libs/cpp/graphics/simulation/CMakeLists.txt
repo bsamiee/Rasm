@@ -19,4 +19,5 @@ target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 # --- [SHADERS]
 
 get_target_property(kernels ${PROJECT_NAME} SOURCE_SET_kernels)
-target_metallib(${PROJECT_NAME} SOURCES ${kernels} INCLUDE_TARGETS ${PROJECT_NAME} rasm-effects)
+get_target_property(ordering rasm-scheduling-abi SOURCE_SET_kernels)
+target_metallib(${PROJECT_NAME} SOURCES ${kernels} ${ordering} INCLUDE_TARGETS ${PROJECT_NAME} rasm-effects)

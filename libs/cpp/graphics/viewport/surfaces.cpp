@@ -1,4 +1,5 @@
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -110,7 +111,7 @@ auto planned(const viewport_toning& toning, const scheduling_request& request) -
 
 auto planned(const viewport_relief& relief, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto around = 8.0F;
-    const auto rings = relief.near_radius == relief.far_radius || relief.far_share <= 0.0F || relief.far_share >= 1.0F ? 1.0F : 2.0F;
+    const auto rings = std::is_eq(relief.near_radius <=> relief.far_radius) || relief.far_share <= 0.0F || relief.far_share >= 1.0F ? 1.0F : 2.0F;
     return within("pixel", relief.pixel, 0x1p-10, 1024.0)
         .and_then([&] { return within("ridge", relief.ridge, 0.0, endless); })
         .and_then([&] { return within("valley", relief.valley, 0.0, endless); })

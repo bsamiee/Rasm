@@ -28,8 +28,8 @@ typedef struct pressure_sweep {
 
 typedef struct pressure_bottom_solve {
     simulation_domain domain;
-    uint32_t sweeps PARAMETER("1", 1, pressure_most_sweeps, "Times every cell relaxes");
-    float relaxation PARAMETER("1", 0.0F, 2.0F, "Share of the change each relaxation takes") USUAL(1.0F, 1.9F);
+    uint32_t sweeps PARAMETER(parameter_unit_one, 1, pressure_most_sweeps, "Times every cell relaxes");
+    float relaxation PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Share of the change each relaxation takes") USUAL(1.0F, 1.9F);
 } pressure_bottom_solve;
 
 static_assert(pressure_bottom_cells % pressure_bottom_lanes == 0);

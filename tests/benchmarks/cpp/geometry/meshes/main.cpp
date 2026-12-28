@@ -158,7 +158,7 @@ auto clusters_case(benchmark::State& state) -> void {
     constexpr Ground ground{.rise = 0.25F, .wave = 0.1F};
     constexpr auto radius = 0.04F;
     const std::array solids{ground.solid(cells_of(state))};
-    const mesh_site site{.body = 0U, .triangle = 0U, .weights = {.x = 0.3F, .y = 0.3F}, .coverage = 1.0F};
+    const mesh_site site{.body = 0U, .triangle = 0U, .weights = {0.3F, 0.3F}, .coverage = 1.0F};
     packed_float2 found{};
     std::expected<test::meshes::Stage, mesh_status> stage{std::unexpected{mesh_status_failed}};
     const auto status = measure(

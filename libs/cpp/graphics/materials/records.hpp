@@ -235,7 +235,7 @@ auto each_step(Step& step, const std::function<void(Step&)>& visit) -> void;
 
 auto each_source(Step& step, const std::function<void(Source&)>& visit) -> void;
 
-auto each_name(Record& record, const std::function<void(const material_parameter&, Control&)>& visit) -> void;
+auto each_control(Record& record, const std::function<void(const std::string&, const material_parameter&, Control&)>& visit) -> void;
 
 // --- [BOUNDARY]
 

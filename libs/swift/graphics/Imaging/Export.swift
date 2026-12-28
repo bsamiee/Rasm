@@ -230,6 +230,10 @@ func replaceFile(at url: URL, _ write: (URL) throws(RenderingError) -> Void) thr
     defer { _ = Result { try manager.removeItem(at: staging) } }
     let file = staging.appending(path: url.lastPathComponent)
     try write(file)
+    try place(file, at: url)
+}
+
+func place(_ file: URL, at url: URL) throws(RenderingError) {
     try RenderingError.checkCancellation()
     let paths = (FilePath(file), FilePath(url))
     switch paths {

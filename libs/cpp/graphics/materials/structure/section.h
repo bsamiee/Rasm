@@ -12,7 +12,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_corner {
+typedef struct SUBJECT(form) material_corner {
     float place PARAMETER(parameter_unit_one, -1024.0F, 1024.0F, "Place across the run of the point where its 2 flats would meet");
     float height PARAMETER(parameter_unit_one, -1024.0F, 1024.0F, "Height of that point");
     float radius PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Radius it is bent to, 0 for a sharp one");
@@ -20,7 +20,7 @@ typedef struct material_corner {
 
 ROWS(material_corner);
 
-typedef struct material_section {
+typedef struct SUBJECT(form) material_section {
     material_corner_rows corners MEANING("Corners in the order the outline is drawn, over the size the section is formed at. One can stand above the last for a wall, or behind it where a seam folds "
                                          "over itself. Fewer than 2 leave the face flat");
     uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 to repeat them on the other side of place 0, a first corner at 0 staying one");

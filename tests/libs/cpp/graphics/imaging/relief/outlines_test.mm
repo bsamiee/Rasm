@@ -14,11 +14,12 @@
 #include <span>
 #include <vector>
 
+#include "metal/operation.hpp"
 #include "passes.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/relief/outlines.h"
+#include "graphics/imaging/relief/measurement.h"
 }
 
 namespace imaging {
@@ -46,23 +47,15 @@ TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside a
         };
         const Relief_passes passes{image};
         const auto mask = image.plane(width, height, [&](std::size_t x, std::size_t y) { return std::array{0.0F, covered(x, y), 0.0F, 1.0F}; });
-        const Relief_domain domain{.texel_size = {static_cast<float>(texel[0]), static_cast<float>(texel[1])}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic};
-        const Relief_boundary boundary{.level = level, .channel = 1U};
         const auto distances = passes.target();
-        const std::vector<test::metal::Buffer_binding> buffers{
-            {.index = 0U, .buffer = image.uniform(boundary)},
-            {.index = 1U, .buffer = image.uniform(domain)},
-            {.index = 2U, .buffer = passes.storage(width * height * 4U)},
-            {.index = 3U, .buffer = passes.storage(width * height * 8U)},
-            {.index = 4U, .buffer = passes.storage(width * height * 4U)}
-        };
-        const std::vector<test::metal::Texture_binding> textures{{.index = 0U, .texture = mask}, {.index = 1U, .texture = distances}};
-        const std::array steps{
-            step("boundary_edges", image.extent, textures, buffers),
-            step("boundary_rows", MTLSizeMake(height, 2U, 1U), textures, buffers),
-            step("boundary_distances", MTLSizeMake(width, 1U, 1U), textures, buffers)
-        };
-        const auto observed = image.read(distances, steps);
+        test::metal::Operation_stage{width, height}.run(imaging_outline_plan,
+            imaging_outline{
+                .domain = {.texel_size = {static_cast<float>(texel[0]), static_cast<float>(texel[1])}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic},
+                .boundary = {.level = level, .channel = 1U}
+            },
+            {.role = imaging_outline_role_distance, .object = distances},
+            {{.role = imaging_outline_role_mask, .object = mask}});
+        const auto observed = checked(image.gpu.read_texture<std::array<float, 4>>(distances));
         const auto coarse = std::max(texel[0], texel[1]);
         const auto expected = [&](std::size_t x, std::size_t y) {
             const auto [u, v] = from(x, y);
@@ -77,6 +70,42 @@ TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside a
         });
         const auto errors = std::views::indices(observed.size()) | std::views::transform([&](std::size_t at) { return std::abs(double{observed[at][0]} - expected(at % width, at / width)); });
         CHECK(std::ranges::fold_left(errors, 0.0, std::plus{}) < 0.05 * coarse * static_cast<double>(observed.size()));
+    });
+}
+
+TEST_CASE("The border of a chart is no edge, and an edge in the next chart is none of this one", "[gpu][relief]") {
+    constexpr auto length = 24UZ;
+    constexpr auto breadth = 3UZ;
+    const bool upright = GENERATE(false, true);
+    const auto width = upright ? breadth : length;
+    const auto height = upright ? length : breadth;
+    with_image(width, height, [&](const Image& image) {
+        constexpr double texel = 0.5;
+        constexpr std::array borders{8UZ, 12UZ};
+        constexpr std::array edges{3.0, 18.0};
+        const auto along = [&](std::size_t x, std::size_t y) { return upright ? y : x; };
+        const auto covered = [&](std::size_t at) { return at < borders[0] || at >= borders[1]; };
+        const auto drawn = [&](std::size_t at) { return covered(at) && static_cast<double>(at) >= edges[at < borders[0] ? 0U : 1U]; };
+        const auto channel = [&](auto value) {
+            return image.plane(width, height, [&, value](std::size_t x, std::size_t y) { return std::array{value(along(x, y)) ? 1.0F : 0.0F, 0.0F, 0.0F, value(along(x, y)) ? 1.0F : 0.0F}; });
+        };
+        const auto charts = std::views::indices(width * height) | std::views::transform([&](std::size_t at) {
+            const auto place = along(at % width, at / width);
+            return place < borders[0] ? 1U : place >= borders[1] ? 2U : 0U;
+        }) | std::ranges::to<std::vector<std::uint32_t>>();
+        const auto distances = Relief_passes{image}.target();
+        test::metal::Operation_stage{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)}.run(imaging_outline_plan,
+            imaging_outline{.domain = {.texel_size = {float{texel}, float{texel}}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}, .boundary = {.level = 0.5F}},
+            {.role = imaging_outline_role_distance, .object = distances},
+            {{.role = imaging_outline_role_mask, .object = channel(drawn)},
+                {.role = imaging_outline_role_coverage, .object = channel(covered)},
+                {.role = imaging_outline_role_charts, .object = checked(image.gpu.texture(image.extent, MTLPixelFormatR32Uint, MTLTextureUsageShaderRead, std::as_bytes(std::span{charts})))}});
+        image.each_pixel(checked(image.gpu.read_texture<std::array<float, 4>>(distances)), [&](std::size_t x, std::size_t y, const auto& found) {
+            const auto place = along(x, y);
+            const auto edge = edges[2U * place < borders[0] + borders[1] ? 0U : 1U];
+            CAPTURE(upright, x, y);
+            CHECK(std::abs(double{found[0]} - texel * (edge - static_cast<double>(place) - 0.5)) < 0.01 * texel);
+        });
     });
 }
 

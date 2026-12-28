@@ -104,7 +104,7 @@ internal import simd
             }
         return record(in: frame, encoding: frame.context.destination.displayEncoding).map { record in
             let (pixels, run) = farthest(record, in: frame)
-            let plane = effect_plane(width: UInt32(headings.columns), height: UInt32(headings.rows.count / max(1, headings.columns)), source: .rows, reserved: 0)
+            let plane = effect_plane(width: UInt32(headings.columns), height: UInt32(headings.rows.count / max(1, headings.columns)), source: .rows, level: 0)
             let isHeld = margin > 0 || hold > 0
             return EffectDraw(
                 WarpFunction.sorted, effect_sort(spans: record, headings: plane), payload: Data(elements: headings.rows), reach: simd_min(pixels * Float(frame.context.pixelLength), frame.bounds.size.extent),

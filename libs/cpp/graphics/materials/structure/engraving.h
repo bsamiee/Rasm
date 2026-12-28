@@ -30,8 +30,8 @@ typedef struct ROLE(finish, 0.05F) material_engraving {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/weathering/abrasion.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/paths.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
 
@@ -51,7 +51,7 @@ struct Engraved_face {
     const Path_tree tree = lay.path.tree();
     const field_nearest own = way.line;
     const float3 point = way.seen.point;
-    const Path_search search{reach, lay.path.width, at.normal()};
+    const Path_search search{reach, lay.path.width};
     const float beside = 2.0F * (lay.path.width * own.width + reach);
     const Path_place other = tree.walked(
         Path_place::beyond(reach),

@@ -14,20 +14,6 @@ extension Lens_pupil {
 }
 
 public enum ImageOptics: Sendable {
-    public static func glareSource(_ picture: any MTLTexture, into target: any MTLTexture, settings: Glare_source, coverage: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([picture] + [coverage].compactMap(\.self), target)
-        return [ImageGPU.kernel("glare_source", into: target, reading: [picture, coverage], buffers: [.value(settings)])]
-    }
-
-    public static func glareJoin(
-        _ picture: any MTLTexture, spread: any MTLTexture, into target: any MTLTexture, settings: Glare_join, tint: SIMD4<Float> = .one, source: (any MTLTexture)? = nil,
-        green: (any MTLTexture)? = nil, blue: (any MTLTexture)? = nil
-    ) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([picture, spread] + [source, green, blue].compactMap(\.self), target)
-        try RenderingError.require(settings.core == 0 || source != nil, .requiredInput)
-        return [ImageGPU.kernel("glare_join", into: target, reading: [picture, spread, source, green, blue], buffers: [.value(settings), .value(tint)])]
-    }
-
     public static func exposure(_ meter: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try RenderingError.requireDisjoint([meter], from: target)
         try RenderingError.require(target.pixelFormat == .r16Float, .pixelFormat(.r16Float))

@@ -222,7 +222,7 @@ struct Cells {
 
     template <typename At>
     [[gnu::always_inline]] auto operator()(const At at) const -> Cellular<Norm, At, Ranked> {
-        return (*this)(at, Lattice<At::rank>::at(at.at.value(), at.period));
+        return (*this)(at, Lattice<At::rank>::at(at.at.value(), at.period, at.slant));
     }
 
     auto nearest() const { return Cells<Norm, 1U>{norm, jitter, weight}; }

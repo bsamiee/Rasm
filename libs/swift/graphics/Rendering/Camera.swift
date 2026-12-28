@@ -394,6 +394,20 @@ public struct Camera: Equatable, Sendable {
 
     package func view(of target: any MTLTexture) throws(RenderingError) -> shading_camera_view { try view(width: target.width, height: target.height) }
 
+    package func flatView(of target: any MTLTexture) throws(RenderingError) -> shading_camera_view {
+        _ = try matrix
+        return try view(of: target)
+    }
+
+    package var matrix: simd_float4x4 {
+        get throws(RenderingError) {
+            switch clipFromScene {
+            case let matrix?: matrix
+            case nil: throw .refused(RenderingError.Refusal(.unsupported, at: "lens", stating: "This pass draws straight lines, and the lens bends them"))
+            }
+        }
+    }
+
     public var clipFromScene: simd_float4x4? {
         let matrices = shading_camera_matrices_of(shading_camera_view(camera: placement, depth: depth, jitter: .zero))
         return matrices.exact == 0 ? nil : simd_float4x4(columns: matrices.view_to_clip.rows) * simd_float4x4(columns: matrices.world_to_view.rows)

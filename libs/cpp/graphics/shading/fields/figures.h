@@ -4,7 +4,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "rows.h"
-#include "signed_distance.h"
+#include "shapes.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"

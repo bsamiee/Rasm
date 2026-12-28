@@ -6,7 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/stage.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
@@ -573,6 +573,31 @@ inline auto Gas_wall::turned(const Dual<2> rim) const -> float {
         return held.replaced(immersed(held.surface, light.rgb / light.a, host, below), share, kind).with<&Surface_state::height>(select(held.height, held.coat - below, share > 0.5F));
     };
     return light.a > 0.0F ? submerged_body() : held;
+}
+
+// --- [CLOUDING]
+
+[[gnu::always_inline]] static inline auto turbid(const metal_surface_properties surface, const float3 absorption, const float scattering) -> metal_surface_properties {
+    const auto clouded = [&] {
+        const float whole = 1.0F + scattering;
+        const float passed = surface.transmission.a * metal::exp(-scattering);
+        const float clouding = safe_div(surface.transmission.a - passed, 1.0F - passed);
+        const Pigment added{Band_spectrum::reflecting(absorption), scattering};
+        const Band_spectrum cloud = added.opaque();
+        const auto returned = [&](const float3 clean) { return mix((Pigment::from(Band_spectrum::reflecting(clean, surface.metamerism)) + added).opaque(), cloud, clouding); };
+        const Band_spectrum face = returned(surface.base.rgb);
+        return with<&metal_surface_properties::base,
+            &metal_surface_properties::metamerism,
+            &metal_surface_properties::subsurface,
+            &metal_surface_properties::subsurface_radius,
+            &metal_surface_properties::transmission>(surface,
+            float4(face.color(), surface.base.a),
+            face.metamerism(),
+            float4(returned(surface.subsurface.rgb).color(), surface.subsurface.a * (1.0F - clouding)),
+            float4(surface.subsurface_radius.xyz / whole, surface.subsurface_radius.w),
+            float4(surface.transmission.rgb * metal::exp(-absorption), passed));
+    };
+    return scattering > 0.0F || metal::any(absorption > 0.0F) ? clouded() : surface;
 }
 
 #endif

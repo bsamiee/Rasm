@@ -33,7 +33,7 @@ auto lobe_step(const float weight, const float2 roughness, const float2 a, const
 auto body_color(const thread metal_surface_properties& held) -> float3 { return held.opacity * surface_color(held) * metal::mix(float3(1.0F), held.coat.rgb, held.coat.a); }
 
 auto mirror_color(const thread metal_surface_properties& held) -> float3 {
-    return held.specular.a * held.specular.rgb * normal_reflectance(held.ior) + held.coat.a * normal_reflectance(held.coat_ior);
+    return held.specular.a * held.specular.rgb * surface_index_reflect(held.ior) + held.coat.a * surface_index_reflect(held.coat_ior);
 }
 
 auto shine(const thread metal_surface_properties& held) -> float { return metal::max(held.specular.a, held.conductor.a); }

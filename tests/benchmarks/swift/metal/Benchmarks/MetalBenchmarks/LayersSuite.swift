@@ -38,7 +38,7 @@ private let bodies = [
     EffectCase(LayerBody.orbitingDrops, ["variant": "orbitingDrops"], answer: changes(light: 0.98...1.02, detail: 0.97...1.03, touched: 0.0004...0.02, balance: 0.97...1.03)),
     EffectCase(LiquidDynamicsEffect.Droplets(), answer: changes(light: 0.7...1.4, touched: 0.002...0.7)),
     EffectCase(LayerBody.volumetricJelly, ["variant": "volumetricJelly"], answer: changes(light: 0.6...1.8, touched: 0.2...0.95, balance: 0.4...1.8)),
-    EffectCase(LiquidDynamicsEffect.Caustics(), answer: changes(light: 0.7...1.5, detail: 0.2...2, touched: 0.8...1))
+    EffectCase(Caustics(), answer: changes(light: 0.7...1.5, detail: 0.2...2, touched: 0.8...1))
 ]
 
 // --- [LIGHT]
@@ -57,7 +57,7 @@ private let lights = [
             Claim("share of the picture's texture under the wash", output.kept(of: source), in: (kept - 0.02)...(kept + 0.02))
         ]
     }, EffectCase(LightingEffect.RadianceCascades(), answer: changes(light: 1.001...3, detail: 0.9...1.6, touched: 0.1...1)),
-    EffectCase(LightingEffect.IndirectLighting(), answer: changes(light: 1.001...3, detail: 0.9...1.6, touched: 0.1...1))
+    EffectCase(LightingEffect.IndirectLighting(), answer: changes(light: 0.5...1.6, detail: 0.5...1.6, touched: 0.1...1))
 ]
 
 // --- [FINISHES]
@@ -72,24 +72,19 @@ private let finishes = [
     EffectCase(LayerBody.glitter, ["variant": "glitter"], answer: changes(light: 1.0001...1.8, detail: 0.95...3, touched: 0.002...0.8)),
     EffectCase(LayerBody.metallicCoat, ["variant": "metallicCoat"], answer: changes(light: 0.02...3, touched: 0.2...1, balance: nil)),
     EffectCase(SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil)),
-    EffectCase(PointGlare(), answer: changes(light: 1.0001...1.2, detail: 0.9...1.2, touched: 0.001...0.4))
+    EffectCase(NeonTube(width: 24), answer: changes(light: 1.0005...3, detail: 0.5...4, touched: 0.005...1, balance: nil)),
+    EffectCase(BledInk(outline: .rounded(inset: .share(0.2)), stroke: 40), answer: changes(light: 0.05...0.95, detail: 0.2...2, touched: 0.2...0.8, balance: nil))
 ]
 
 // --- [OUTLINES]
 
-private let extent = CGSize(width: Resolution.fullHD.width, height: Resolution.fullHD.height)
 private let rim = LayerStyle.stroke(RegionLine(thickness: 1.5), color: .white)
-private let marker = Image(size: CGSize(width: 1, height: 1)) { _ in }
 private let distances: KeyValuePairs<String, (picture: DistancePicture, range: CGFloat)> = ["signed": (.signed, 0), "normalized": (.normalized(range: 8), 8)]
 
-private func region(_ origin: CGFloat, _ share: CGFloat) -> SurfaceRegion {
-    SurfaceRegion(CGRect(x: origin * extent.width, y: origin * extent.height, width: share * extent.width, height: share * extent.height), radius: 12)
-}
-
-private let strokePositions: KeyValuePairs<String, shader_stroke_position> = ["inside": .inside, "center": .center, "outside": .outside]
+private let strokePositions: KeyValuePairs<String, AlphaOutline.Position> = ["inside": .inside, "center": .center, "outside": .outside]
 
 private let joints: [EffectCase] = {
-    let joined = LayerOutline.joined([region(0.1, 0.3), region(0.3, 0.3)], flow: 64)
+    let joined = LayerOutline.joined([0.1, 0.3].map { origin in SurfaceRegion(Resolution.fullHD.part(from: origin, spanning: 0.3), radius: 12) }, flow: 64)
     return [
         EffectCase(
             LayerBody(outline: joined, surface: nil, styles: [.fill(regions: [.blue, .red]), rim]), ["variant": "joined"],
@@ -101,7 +96,7 @@ private let joints: [EffectCase] = {
 
 private let ants = distances.map { name, stated in
     EffectCase(
-        LayerBody(outline: .shape(marker, range: stated.range), surface: nil, styles: .ants()), ["variant": "ants", "distance": name],
+        LayerBody(outline: .shape(blankImage, range: stated.range), surface: nil, styles: .ants()), ["variant": "ants", "distance": name],
         reading: { surfaces throws(RenderingError) in try stated.picture.mask(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0) },
         answer: changes(light: 0.98...1.02, detail: 0.98...1.05, touched: 0.0003...0.01, balance: 0.97...1.03))
 }

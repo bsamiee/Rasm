@@ -2,7 +2,7 @@
 
 #include "graphics/effects/effect.h"
 #include "graphics/effects/visualization.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/random/sequences.h"
 #include "simulation/particle_flow.h"
 #include "visualization.h"

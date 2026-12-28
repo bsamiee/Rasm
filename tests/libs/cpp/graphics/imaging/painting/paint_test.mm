@@ -65,7 +65,7 @@ struct Stated {
 auto studio(float pixel) -> imaging_paint_work {
     return {
         .palette = {.pigments = {{.body = pigment_ultramarine, .share = 0.45F, .grain = 4.0F, .density = 2350.0F, .staining = 0.15F}}, .count = 1U, .binder = 1.4F, .roughness = 0.9F},
-        .sheet = {.color = {.x = 0.9F, .y = 0.9F, .z = 0.85F}, .pixel = pixel, .relief_size = {0.1F, 0.1F}, .tooth = 1.0F, .sizing = 1.0F},
+        .sheet = {.color = {.x = 0.9F, .y = 0.9F, .z = 0.85F}, .pixel = pixel, .sizing = 1.0F},
         .water = {.viscosity = 1.0e-3F, .drying = 600.0F, .rim = 0.5F, .rim_width = 2.0e-4F}
     };
 }

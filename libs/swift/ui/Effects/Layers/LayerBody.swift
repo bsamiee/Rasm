@@ -15,13 +15,15 @@ internal enum LayerFunction: String, EffectFunction {
     case styles = "effect_layer_styles"
     case finish = "effect_layer_finish"
     case sweep = "effect_layer_sweep"
+    case tube = "effect_layer_tube"
+    case bleed = "effect_layer_bleed"
 
     var name: String { "\(rawValue)_view" }
     var textureName: String? { rawValue }
     var usage: Shader.UsageType {
         switch self {
         case .body, .styles, .finish: .layerEffect
-        case .sweep: .colorEffect
+        case .sweep, .tube, .bleed: .colorEffect
         }
     }
 }

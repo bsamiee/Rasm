@@ -83,7 +83,17 @@ package struct LoweredRecord: Equatable, Sendable {
 
 // --- [LOWERING]
 
-extension Field { package var readsContent: Bool { FieldConditions().order(of: [self]).contains { field in field.record.pictures.contains { picture in picture.source == .content } } } }
+extension Field {
+    package var readsContent: Bool { FieldConditions().order(of: [self]).contains { field in field.record.pictures.contains { picture in picture.source == .content } } }
+
+    package var isMoving: Bool {
+        let root = AuthoredRecord(UInt32.zero, [.field(self, at: \.self)])
+        return switch Result(catching: { () throws(FieldRefusal) in try root.lowered() }) {
+        case .success(let lowered): lowered.isMoving
+        case .failure: false
+        }
+    }
+}
 
 extension AuthoredRecord {
     package func lowered(behind heading: Self, under conditions: FieldConditions = .init(), types: FieldTypes = .shared) throws(FieldRefusal) -> LoweredRecord {

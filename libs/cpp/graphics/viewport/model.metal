@@ -358,3 +358,21 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
         return layer.found() ? source_over(float4(thickness > 0.0F ? stained() : through.rgb, through.a), premultiply(float4(layer.color))) : through;
     });
 }
+
+// --- [LENSES]
+
+[[fragment]] float4 viewport_face_seen(
+    const float4 pixel [[position]], constant shading_camera_view& lens [[buffer(0)]], constant shading_camera_view& face [[buffer(1)]], const metal::texture2d<float> picture [[texture(0)]]) {
+    constexpr float reach = 1.0001F;
+    constexpr float same_size = 1.01F;
+    const metal::float4x4 from = transform(lens.camera.view_to_world);
+    const metal::float4x4 onto = transform(face.camera.view_to_world);
+    const float3 sight = direction(lens.camera.lens, pixel.xy);
+    const float3 ahead = (from * float4(sight, 0.0F)).xyz * metal::float3x3(onto[0].xyz, onto[1].xyz, onto[2].xyz);
+    const float2 at = image_point(face.camera.lens, ahead);
+    const metal::float2x2 steps(metal::dfdx(at), metal::dfdy(at));
+    const bool owned = present(sight) && ahead.z < 0.0F && metal::all(metal::abs(ahead.xy) <= -reach * ahead.z);
+    const auto shown = [&] { return footprint_axes(steps).x > same_size ? anisotropic(picture, at, steps, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp) : bilinear(picture, at); };
+    owned ? void() : metal::discard_fragment();
+    return owned ? shown() : float4(0.0F);
+}

@@ -145,6 +145,8 @@ static inline bool vector_stroke_measured(const vector_stroke stroke) { return s
 
 #ifndef __METAL_VERSION__
 
+#if __STDC_HOSTED__
+
 // --- [CURVES]
 
 static inline vector_curve vector_cubic(const simd_float2 start, const simd_float2 start_control, const simd_float2 end_control, const simd_float2 end) {
@@ -164,6 +166,8 @@ static inline vector_curve vector_conic(const simd_float2 start, const simd_floa
 }
 
 static inline vector_curve vector_line(const simd_float2 start, const simd_float2 end) { return vector_cubic(start, start + (end - start) / 3.0F, end + (start - end) / 3.0F, end); }
+
+#endif
 
 // --- [PATHS]
 
@@ -203,7 +207,7 @@ vector_paths_measure(const vector_curve* _Nullable curves,
     const vector_contour* _Nullable contours,
     uint32_t contour_count,
     uint32_t first_contour,
-    simd_float3x3 transform,
+    metal_packed_float3x3 transform,
     vector_span* _Nullable spans);
 
 #pragma clang assume_nonnull begin
@@ -277,14 +281,16 @@ typedef struct vector_hatch {
         USUAL(0.0F, 0.11F);
     float bow PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Height of the arc a line bends into, as a share of its length") USUAL(0.0F, 0.012F);
     float same_side PARAMETER(parameter_unit_one, 0.5F, 1.0F, "Share of the lines that bend to one side") USUAL(0.7F, 1.0F);
+    float joined PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the solid lines from which the pen goes on into the next, turning back at the edge. 0 lifts it after each, 1 draws one zigzag");
+    float rounding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roundness of those turns, 0 for a sharp one and 1 for a half circle, which passes the edge by half a gap");
     uint32_t seed SEED("Which lines stray, and how");
 } vector_hatch;
 
-static_assert(sizeof(vector_hatch) == sizeof(hatch_family) + 32U && alignof(vector_hatch) == 4U);
+static_assert(sizeof(vector_hatch) == sizeof(hatch_family) + 40U && alignof(vector_hatch) == 4U);
 
 [[gnu::nothrow]] MEANING("Covers an area with ruled families and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. Every line is a path that "
                          "ends on the outline, one contour for each of its dashes, and a dot is a contour without length. Dashes count from the origin of the family, so they line up from row to "
-                         "row and from area to area. All lines run one way") size_t
+                         "row and from area to area. All lines run one way, but for those a pen draws to and fro as one path") size_t
 vector_paths_hatch(const vector_hatch* _Nullable hatches, size_t count, const vector_paths* area, vector_fill_rule rule, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Fills vector_marks_width_count rows for the width_count of the stroke that draws a hatch, so each loose line presses and tapers as the marks of its family do where "
@@ -321,10 +327,12 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_length_unit : ui
     vector_length_unit_viewport_long_side
 } vector_length_unit;
 
+#if __STDC_HOSTED__
 static inline float vector_length_in_pixels(const float length, const vector_length_unit unit, const simd_uint2 viewport) {
     const simd_float2 extent = simd_float(viewport);
     const simd_float4 sides = {extent.x, extent.y, simd_reduce_min(extent), simd_reduce_max(extent)};
     return unit == vector_length_unit_pixels ? length : length * sides[unit - vector_length_unit_viewport_width];
 }
+#endif
 
 #endif

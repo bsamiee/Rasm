@@ -1,8 +1,0 @@
-{
-    "material_glass_edge": {
-        "seamed": { "bevel": { "section": { "width": 0.0008, "depth": 0.0008, "fullness": 1.0 } }, "roughness": 0.5, "frosting": 0.35, "light": 0.05, "reach": 0.003 },
-        "polished": { "bevel": { "section": { "width": 0.001, "depth": 0.001, "fullness": 1.0 } }, "light": 0.06, "reach": 0.004 },
-        "beveled": { "bevel": { "section": { "width": 0.025, "depth": 0.0022, "fullness": 1.0 } }, "roughness": 0.01, "light": 0.04, "reach": 0.003 },
-        "cut": { "bevel": { "section": { "chips": { "share": 0.12, "size": 0.006, "slope": 0.3, "jag": 0.12, "hurst": 1.0, "halvings": 3 }, "width": 0.0002, "depth": 0.0002, "fullness": 1.0 } }, "light": 0.06, "reach": 0.004 }
-    }
-}

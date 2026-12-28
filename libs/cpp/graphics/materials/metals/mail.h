@@ -9,9 +9,9 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/interlacing.h"
 #include "graphics/materials/structure/tool_marks.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -327,7 +327,7 @@ inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { 
         const Repeating_lattice lattice = repeating(spacings()[0], held.period);
         const metal::float2x2 axes = metal::transpose(lattice.stated);
         const Strand_guide rows{plane_axis(held.stock, axes[0]), plane_axis(held.stock, axes[1]), false};
-        const auto hung = [&](const uint stream) { return drift > 0.0F ? undulating(rows, reach, 1.0F, branch(seed, stream)) * (drift / noise_deviation) : Dual<2>(); };
+        const auto hung = [&](const uint stream) { return drift > 0.0F ? undulating(rows, reach, 1.0F, branch(seed, stream)) * (drift * noise_reach) : Dual<2>(); };
         const Dual<2> along = rows.along + hung(1U);
         const Dual<2> across = rows.across + hung(2U);
         const float2 site(along.value, across.value);

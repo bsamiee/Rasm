@@ -6,7 +6,7 @@
         "missing": "A second lichen, brown and cracked, in patches of 20 to 40 cm on the same face as the white rosettes: `growth` lays one kind a stage, so it takes a second stage of the same preset",
         "formed": [
             {
-                "stage": "material_banded_stone",
+                "stage": "material_rock",
                 "base": "slate",
                 "minerals": { "mica": { "body": { "color": [0.045, 0.044, 0.046] } }, "graphite": { "body": { "color": [0.026, 0.028, 0.034] } }, "iron": { "body": { "color": [0.17, 0.09, 0.035] } }, "quartz": { "body": { "color": [0.085, 0.08, 0.075] } } },
                 "layering": { "laminae": { "thickness": 0.004 } },
@@ -23,7 +23,7 @@
         "width": 2.5,
         "formed": [
             {
-                "stage": "material_banded_stone",
+                "stage": "material_rock",
                 "base": "slate",
                 "slabs": { "turn": -0.95 },
                 "mottle": { "size": 0.09 },
@@ -40,7 +40,7 @@
         "formed": [
             { "stage": "material_units", "base": "wall_tile", "size": [0.605, 0.6], "joint": [0.02, 0.02], "depth": 0.008, "cell": "stack", "cut": [3, 3, 3] },
             {
-                "stage": "material_banded_stone",
+                "stage": "material_rock",
                 "base": "slate",
                 "minerals": {
                     "mica": { "body": { "color": [0.27, 0.265, 0.24] } },
@@ -64,8 +64,8 @@
         "formed": [
             { "stage": "material_units", "base": "wall_tile", "size": [0.413, 0.413], "joint": [0.006, 0.006], "depth": 0.004, "cell": "stack", "cut": [1.6, 1.6, 1.6] },
             {
-                "stage": "material_banded_stone",
-                "base": "slate_green",
+                "stage": "material_rock",
+                "base": "slate",
                 "minerals": { "mica": { "body": { "color": [0.138, 0.148, 0.143] } }, "graphite": { "body": { "color": [0.086, 0.098, 0.098] } }, "iron": { "body": { "color": [0.19, 0.15, 0.1] } }, "quartz": { "body": { "color": [0.235, 0.25, 0.235] } } },
                 "splitting": { "walls": { "amplitude": 0.001279 } }
             },

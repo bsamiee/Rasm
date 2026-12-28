@@ -83,23 +83,6 @@ typedef struct Hue_curve_parameters {
     packed_float3 luminance;
 } Hue_curve_parameters;
 
-typedef struct Hue_weight_parameters {
-    packed_float3 center;
-    packed_float3 width;
-    packed_float3 softness;
-    Grading_style_parameters style;
-    packed_float3 luminance;
-} Hue_weight_parameters;
-
-typedef struct Hue_range_parameters {
-    Hue_weight_parameters within;
-    float shift;
-    float saturation;
-    float gain;
-    packed_float4 tint MEANING("Light the range is mixed toward, its share in the last channel");
-    uint32_t isolated;
-} Hue_range_parameters;
-
 typedef enum __attribute__((enum_extensibility(closed))) Imaging_hue_space : uint32_t {
     imaging_hue_space_hexagonal MEANING("The hexagon of red, green and blue at constant luminance, as OpenColorIO grades hue"),
     imaging_hue_space_perceived MEANING("Oklab, where a hue stays itself as chroma rises")
@@ -123,6 +106,7 @@ typedef struct Imaging_selective_grade {
     imaging_canvas canvas MEANING("Lengths and time those fields are read in");
     Light_weights light;
     Grading_style_parameters style MEANING("How the picture is encoded, which the hexagonal space measures saturation by");
+    float outside PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the selection left out of it. A field this follows selects as well, by the picture before the first step");
 } Imaging_selective_grade;
 
 typedef enum __attribute__((enum_extensibility(closed))) Imaging_color_moves_limit : uint32_t { imaging_color_moves_limit_rows = 16U, imaging_color_moves_limit_steps = 32U } Imaging_color_moves_limit;
@@ -134,8 +118,8 @@ typedef struct Imaging_color_move {
 } Imaging_color_move;
 
 typedef struct Imaging_color_moves {
-    uint32_t count MEANING(
-        "Moves that follow, each applied to what the ones before it left. Two colors never change places. Where a reach is far shorter than its way, a color stops short of its goal");
+    uint32_t count
+        MEANING("Moves that follow, each applied to what the ones before it left. Two colors never change places. Where a reach is far shorter than its way, a color stops short of its goal");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the change");
 } Imaging_color_moves;
 
@@ -186,10 +170,8 @@ static_assert(sizeof(Primary_parameters) == 92U && alignof(Primary_parameters) =
 static_assert(sizeof(Tone_parameters) == 96U && alignof(Tone_parameters) == 8U);
 static_assert(sizeof(Rgb_curve_parameters) == 96U && alignof(Rgb_curve_parameters) == 8U);
 static_assert(sizeof(Hue_curve_parameters) == 104U && alignof(Hue_curve_parameters) == 8U);
-static_assert(sizeof(Hue_weight_parameters) == 132U && alignof(Hue_weight_parameters) == 4U);
-static_assert(sizeof(Hue_range_parameters) == 164U && alignof(Hue_range_parameters) == 4U);
 static_assert(sizeof(Imaging_hue_space) == 4U && sizeof(Imaging_selective_view) == 4U && sizeof(Imaging_color_moves_limit) == 4U);
-static_assert(sizeof(Imaging_selective_grade) == 156U && alignof(Imaging_selective_grade) == 4U);
+static_assert(sizeof(Imaging_selective_grade) == 160U && alignof(Imaging_selective_grade) == 4U);
 static_assert(sizeof(Imaging_color_move) == 36U && alignof(Imaging_color_move) == 4U && sizeof(Imaging_color_moves) == 8U && alignof(Imaging_color_moves) == 4U);
 static_assert(sizeof(Grading_limit) == 4U && alignof(Grading_limit) == 4U);
 static_assert(sizeof(Ink_change) == 16U && alignof(Ink_change) == 4U);
@@ -387,29 +369,6 @@ inline auto window_weight(const T offset, const T width, const T softness) -> T 
     return metal::select(T(outside <= 0.0F), 1.0F - smootherstep(metal::saturate(safe_div(outside, softness))), softness > 0.0F);
 }
 
-[[gnu::always_inline]] inline auto hue_weight(const float3 hsy, const Hue_weight_parameters parameters) -> float {
-    const float3 offset = float3(hsy.x, hsy.y, styled<false>(parameters.style, float3(hsy.z)).x) - float3(parameters.center);
-    const float3 inside = window_weight(offset - float3(metal::rint(offset.x), 0.0F, 0.0F), float3(parameters.width), float3(parameters.softness));
-    return inside.x * inside.y * inside.z;
-}
-
-[[gnu::always_inline]] inline auto hue_weight_applied(const float3 color, const Hue_weight_parameters parameters) -> float3 {
-    return float3(hue_weight(to_hsy(color, float3(parameters.luminance), parameters.style), parameters));
-}
-
-[[gnu::always_inline]] inline auto hue_range_applied(const float3 color, const Hue_range_parameters parameters) -> float3 {
-    const float3 weights = float3(parameters.within.luminance);
-    const float3 hsy = to_hsy(color, weights, parameters.within.style);
-    const float weight = hue_weight(hsy, parameters.within);
-    const auto adjusted = [&] {
-        const float3 edited = float3(hsy.x + parameters.shift, hsy.y * parameters.saturation, hsy.z);
-        const float3 graded = parameters.gain * (parameters.shift == 0.0F && parameters.saturation == 1.0F ? color : from_hsy(edited, weights, parameters.within.style));
-        const float4 tint(parameters.tint);
-        return metal::mix(color, oklch_mix(float4(graded, 1.0F), float4(tint.rgb, 1.0F), tint.a).rgb, weight);
-    };
-    return parameters.isolated != 0U ? metal::mix(float3(hsy.z), color, weight) : weight > 0.0F ? adjusted() : color;
-}
-
 template <typename Table>
 inline auto selective_color_from(const float3 color, const Selective_color_parameters parameters, const Table families) -> float3 {
     const float3 light = metal::max(color, 0.0F);
@@ -531,7 +490,7 @@ inline auto dyed(const float3 rgb, const float density) -> float3 {
         const Field_textures textures = Field_textures::behind(records.first, grade.canvas.lengths(site.extent));
         return selected(records.first, grade.canvas.site(site.point, site.extent), Selection_host{textures, associated(color)});
     };
-    return selective_graded(color, grade, grade.fields != 0U ? picked() : 1.0F);
+    return selective_graded(color, grade, (1.0F - grade.outside) * (grade.fields != 0U ? picked() : 1.0F));
 }
 
 // --- [MOVES]

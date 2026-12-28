@@ -9,8 +9,10 @@
 #include "baking/region.h"
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/fields/evaluation.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "loss.h"
 #include "sampling/pages.h"
 #include "stage.h"
@@ -292,6 +294,16 @@ template <typename... Type>
     skips ? void() : run();
 }
 
+template <typename Record>
+[[kernel]] void material_stated_steps(const device Record& record [[buffer(0)]], device Pattern_steps* steps [[buffer(1)]]) {
+    const Record own = record;
+    const auto stated = own.spacings();
+    static_assert(sizeof(stated) <= material_stated_steps_limit * sizeof(Pattern_steps));
+    each(Steps<material_stated_steps_limit>(), [&](const uint index) { steps[index] = index < uint(stated.size()) ? stated[index] : Pattern_steps{}; });
+}
+
+#define MATERIAL_SPACINGS(record) INSTANTIATE(#record "_spacings", kernel, material_stated_steps, record)
+
 #define MATERIAL_STAGE(stage, ...) INSTANTIATE(#stage, kernel, material_formed, stage, false __VA_OPT__(, ) __VA_ARGS__)
 
 #if __has_include(<metal_kernels>)
@@ -317,5 +329,7 @@ template <typename Stage>
 #define MATERIAL_STAGE(stage, ...) typedef stage material_formed_##stage __VA_OPT__(ANNOTATED("parts", #__VA_ARGS__))
 
 #define MATERIAL_LOSS(stage, ...) typedef stage material_lost_##stage __VA_OPT__(ANNOTATED("parts", #__VA_ARGS__))
+
+#define MATERIAL_SPACINGS(record)
 
 #endif

@@ -32,7 +32,14 @@
             ],
             "joining": 0.03
         },
-        "cloven_hoof": { "parts": [{ "near": [-0.2, -0.33], "far": [-0.12, 0.36], "breadth": 0.36, "taper": 0.45, "load": 1.0 }, { "near": [0.2, -0.33], "far": [0.12, 0.36], "breadth": 0.36, "taper": 0.45, "load": 1.0 }], "joining": 0.02, "crown": 0.2 },
+        "cloven_hoof": {
+            "parts": [
+                { "near": [-0.2, -0.33], "far": [-0.12, 0.36], "breadth": 0.36, "taper": 0.45, "load": 1.0 },
+                { "near": [0.2, -0.33], "far": [0.12, 0.36], "breadth": 0.36, "taper": 0.45, "load": 1.0 }
+            ],
+            "joining": 0.02,
+            "crown": 0.2
+        },
         "paw": {
             "parts": [
                 { "near": [-0.12, -0.24], "far": [0.12, -0.24], "breadth": 0.34, "taper": 1.0, "load": 1.0 },
@@ -113,14 +120,8 @@
         "packed_snow": { "base": "snow", "pressure": 400000.0, "stiffening": 0.8, "packing": 0.5, "source": "Assumed: snow of 465 kg/m3 as vehicles leave it, studies/evidence/masonry/ground.md [05]" },
         "rubber": { "pressure": 1000000.0, "stiffening": 1.0, "recovery": 0.97, "repose": 1.2, "standing": 1.0, "binding": 1.0, "source": "Assumed: a sheet of 5 MPa stiffness, which keeps a few hundredths of the depth pressed into it" }
     },
-    "material_lanes": {
-        "car_lane": { "spacing": 3.0, "share": 1.0, "gauge": 1.55, "wander": 0.06, "reach": 6.0, "seed": 6 },
-        "road_lane": { "spacing": 3.6, "share": 1.0, "gauge": 1.8, "wander": 0.2, "seed": 10, "source": "Assumed: a lane of 3.6 m whose wheels stray 0.2 m" }
-    },
-    "material_wheel_paths": {
-        "road_wheels": { "lanes": "road_lane", "width": 0.25 },
-        "car_wheels": { "lanes": "car_lane", "width": 0.2 }
-    },
+    "material_lanes": { "car_lane": { "spacing": 3.0, "share": 1.0, "gauge": 1.55, "wander": 0.06, "reach": 6.0, "seed": 6 }, "road_lane": { "spacing": 3.6, "share": 1.0, "gauge": 1.8, "wander": 0.2, "seed": 10, "source": "Assumed: a lane of 3.6 m whose wheels stray 0.2 m" } },
+    "material_wheel_paths": { "road_wheels": { "lanes": "road_lane", "width": 0.25 }, "car_wheels": { "lanes": "car_lane", "width": 0.2 } },
     "material_tracks": {
         "walkers": {
             "lanes": { "spacing": 1.1, "share": 0.6, "gauge": 0.13, "wander": 0.07, "reach": 3.0, "seed": 1 },

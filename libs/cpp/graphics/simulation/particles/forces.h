@@ -4,6 +4,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
+#include "neighbors.h"
 #include "state.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/particles/flight.h"
@@ -21,6 +22,7 @@
     APPLY(air) \
     APPLY(turbulence) \
     APPLY(attraction) \
+    APPLY(flock) \
     APPLY(limit) \
     APPLY(burning) \
     APPLY(heat) \
@@ -70,7 +72,15 @@ struct Particle_flight {
     }
 };
 
+struct Particle_company {
+    neighbor_grid grid;
+    const device uint* starts;
+    const device uint2* placed;
+    const device simulation_particle* particles;
+};
+
 struct Particle_surroundings {
+    Particle_company company;
     Flow flow;
     Grid_field walls;
     float3 size;
@@ -155,6 +165,17 @@ typedef struct simulation_particle_attraction {
     FORCE
 } simulation_particle_attraction;
 
+typedef struct simulation_particle_flock {
+    float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance within which it heeds others. A field it follows can shorten it alone") USUAL(0.01F, 5.0F);
+    float separation PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Push away from each, in m2/s2, stronger the nearer it is") USUAL(0.0F, 5.0F);
+    float alignment PARAMETER(parameter_unit_per_second, 0.0F, INFINITY, "Pull toward their velocity") USUAL(0.0F, 10.0F);
+    float cohesion PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Pull toward their middle, in 1/s2") USUAL(0.0F, 10.0F);
+    float core PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance within which the push grows no more") USUAL(0.001F, 0.1F);
+    float sight PARAMETER(parameter_unit_radian, 0.0F, 3.14159265F, "Angle to each side of its way within which it sees them") USUAL(1.5F, 3.14159265F);
+    uint32_t others MEANING("A bit for each source whose particles it heeds, 0 for all");
+    FORCE
+} simulation_particle_flock;
+
 typedef struct simulation_particle_limit {
     float least PARAMETER(parameter_unit_meter_per_second, 0.0F, INFINITY, "Least speed");
     float most PARAMETER(parameter_unit_meter_per_second, 0.0F, INFINITY, "Greatest speed");
@@ -215,6 +236,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_qua
     simulation_particle_quantity_density MEANING("kg/m3"),
     simulation_particle_quantity_temperature MEANING("K"),
     simulation_particle_quantity_draw MEANING("Four even draws from 0 to 1 that a particle keeps for life"),
+    simulation_particle_quantity_kin MEANING("Four even draws from 0 to 1 that a particle shares with its parent and that one's other children"),
     simulation_particle_quantity_source MEANING("Place of its source in the design")
 } simulation_particle_quantity;
 
@@ -230,7 +252,7 @@ typedef struct simulation_particle_reading {
 enum { simulation_field_kind_particle = field_kind_added };
 
 static_assert(sizeof(simulation_particle_gravity) == 12U && sizeof(simulation_particle_air) == 20U && sizeof(simulation_particle_turbulence) == 28U);
-static_assert(sizeof(simulation_particle_attraction) == 48U && sizeof(simulation_particle_limit) == 20U && sizeof(simulation_particle_burning) == 28U);
+static_assert(sizeof(simulation_particle_attraction) == 48U && sizeof(simulation_particle_limit) == 20U && sizeof(simulation_particle_flock) == 28U && sizeof(simulation_particle_burning) == 28U);
 static_assert(sizeof(simulation_particle_heat) == 12U && sizeof(simulation_particle_collision) == 8U && sizeof(simulation_particle_reading) == 8U);
 
 // --- [PRESETS]
@@ -284,6 +306,8 @@ template <typename Read>
             return float4(particle.temperature);
         case simulation_particle_quantity_draw:
             return unit_draws(pcg(uint4(particle.number, seed, 0U, 0U)));
+        case simulation_particle_quantity_kin:
+            return unit_draws(pcg(uint4(particle.kin, seed, 1U, 0U)));
         case simulation_particle_quantity_source:
             return float4(float(particle.source));
         }
@@ -299,13 +323,13 @@ inline auto simulation_particle_gravity::operator()(const Particle_flight held, 
 
 inline auto simulation_particle_air::operator()(const Particle_flight held, const thread Particle_surroundings& around) const -> Particle_flight {
     const Flow flow = around.flow;
-    const float3 solved = metal::is_null_texture(flow.velocity) ? float3(0.0F) : flow(float3(held.particle.position) / flow.grid.spacing);
+    const float3 solved = metal::is_null_texture(flow.velocity) ? float3(0.0F) : flow(flow.grid.place(float3(held.particle.position)));
     const float3 air = held.air + solved + float3(wind);
     return with<&Particle_flight::air, &Particle_flight::drag>(held, air, held.drag + (rate > 0.0F ? rate : strength * around.drag(held.particle, air)));
 }
 
 inline auto simulation_particle_turbulence::operator()(const Particle_flight held, const thread Particle_surroundings& around) const -> Particle_flight {
-    constexpr float even = 1.7F;
+    const float even = around.flat ? metal::rsqrt(2.0F * gradient_steepness) : metal::rsqrt(6.0F) / gradient_steepness;
     const float3 at(held.particle.position);
 
     struct Swirls {
@@ -320,7 +344,7 @@ inline auto simulation_particle_turbulence::operator()(const Particle_flight hel
         const float share = metal::smoothstep(0.0F, 1.0F, turned.y);
         const auto slope = [&](const uint layer) {
             const uint field = branch(seed, 2U * octave + layer);
-            const auto stage = [&](const float moment) { return gradient_noise<float4>(at / sum.width, branch(field, uint(int(moment)))).yzw; };
+            const auto stage = [&](const float moment) { return gradient_noise<float4>(at / sum.width, branch(field, uint(int(moment)))).xyz; };
             return metal::mix(stage(turn), stage(turn + 1.0F), share) / metal::sqrt(share * share + (1.0F - share) * (1.0F - share));
         };
         const float3 other = around.flat ? float3(0.0F, 0.0F, 1.0F) : slope(1U);
@@ -339,6 +363,32 @@ inline auto simulation_particle_attraction::operator()(const Particle_flight hel
     const float3 toward = safe_normalize(offset);
     const float3 push = eased * (pull * toward + swirl * safe_normalize(metal::cross(toward, about)));
     return distance < reach ? with<&Particle_flight::acceleration>(held, held.acceleration + push) : held;
+}
+
+inline auto simulation_particle_flock::operator()(const Particle_flight held, const thread Particle_surroundings& around) const -> Particle_flight {
+    const Particle_company company = around.company;
+    const float3 here(held.particle.position);
+    const float3 velocity(held.particle.velocity);
+    const float3 way = safe_normalize(velocity);
+    const float seen = metal::cos(sight);
+
+    struct Heeded {
+        float3 push;
+        float count;
+    };
+
+    const auto heed = [&](const uint index, const float share, const Heeded sum) {
+        const simulation_particle other = company.particles[company.placed[index].y];
+        const float3 toward = float3(other.position) - here;
+        const float squared = metal::length_squared(toward);
+        const bool known = squared > 0.0F && squared < reach * reach && (others == 0U || (others >> other.source & 1U) != 0U);
+        const bool visible = metal::all(way == 0.0F) || metal::dot(way, toward) >= seen * metal::sqrt(squared);
+        const float3 pull = alignment * (float3(other.velocity) - velocity) + (cohesion - separation / metal::max(squared, core * core)) * toward;
+        return known && visible ? Heeded{sum.push + share * pull, sum.count + share} : sum;
+    };
+    const uint draw = pcg(uint3(held.particle.number, as_type<uint>(held.particle.age), around.seed)).x;
+    const Heeded total = Neighbor_cells{company.grid}.sampled(company.starts, here, draw, Heeded{float3(0.0F), 0.0F}, heed);
+    return with<&Particle_flight::acceleration>(held, held.acceleration + total.push / metal::max(total.count, 1.0F));
 }
 
 inline auto simulation_particle_limit::operator()(const Particle_flight held, const thread Particle_surroundings&) const -> Particle_flight {
@@ -399,12 +449,12 @@ inline auto simulation_particle_collision::operator()(const Particle_flight held
     const float3 start(held.particle.before);
     const float3 position(held.particle.position);
     const float3 velocity(held.particle.velocity);
-    const float open = flow.open(position / sides.spacing);
+    const float open = flow.open(sides.place(position));
     const auto struck = [&] {
-        const float before = flow.open(start / sides.spacing);
+        const float before = flow.open(sides.place(start));
         const float share = metal::saturate(safe_div(metal::max(before - 0.5F, 0.0F), before - open));
         const float3 contact = metal::mix(start, position, share);
-        const float3 place = contact / sides.spacing;
+        const float3 place = sides.place(contact);
         const float3 slope = volume_slope(sides.spacing, [&](const int3 beside) { return flow.open(place + float3(beside)); });
         const float3 normal = safe_normalize(metal::any(slope != 0.0F) ? slope : start - position);
         const float3 wall = metal::is_null_texture(around.walls) ? float3(0.0F) : Flow{sides, around.walls, flow.faces, float3(0.0F)}(place);
@@ -419,13 +469,13 @@ inline auto simulation_particle_collision::operator()(const Particle_flight held
         const float3 radius = metal::min(0.5F * around.size, flown.particle.radius);
         const float3 lower = metal::select(radius, float3(-INFINITY), sides.open_below | sides.joined);
         const float3 upper = metal::select(around.size - radius, float3(INFINITY), sides.open_above | sides.joined);
-        const float3 at(flown.particle.position);
+        const float3 at = float3(flown.particle.position) - sides.origin;
         const float3 speed(flown.particle.velocity);
         const float3 contact = metal::clamp(at, lower, upper);
         const bool3 hit = ((at <= lower) & (speed < 0.0F)) | ((at >= upper) & (speed > 0.0F));
         const float3 landed = metal::clamp(contact + metal::select(float3(0.0F), bounce * (contact - at), hit), lower, upper);
         const float glide = metal::any(hit) ? 1.0F - grip : 1.0F;
-        return flown.going(landed, speed * metal::select(float3(glide), float3(-bounce), hit));
+        return flown.going(sides.origin + landed, speed * metal::select(float3(glide), float3(-bounce), hit));
     };
     return confined(open < 0.5F ? struck() : held);
 }

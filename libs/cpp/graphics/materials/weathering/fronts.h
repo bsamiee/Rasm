@@ -16,7 +16,7 @@ constexpr constant float growth_hurst = 0.5F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_preference {
+typedef struct SUBJECT(age) material_preference {
     packed_float3 facing PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Direction a face must look to grow fast, out of the wall in the third axis, its length the logarithm of the rate gained")
         USUAL(-3.0F, 3.0F);
     float edge PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of raised edges, as the logarithm of the rate, negative where growth avoids them");
@@ -34,7 +34,7 @@ typedef struct material_preference {
         USUAL(0.0F, 4.0F);
 } material_preference;
 
-typedef struct material_line_source {
+typedef struct SUBJECT(age) material_line_source {
     material_guide distance PARAMETER(parameter_unit_meter,
         0.0F,
         1000.0F,
@@ -45,13 +45,13 @@ typedef struct material_line_source {
 #endif
 } material_line_source;
 
-typedef struct material_fronts {
+typedef struct SUBJECT(age) material_fronts {
     material_preference preference MEANING("Where growth starts first and runs fastest");
     nucleation_sites sites MEANING("Where it starts and how it spreads from there");
     simd_float2 drift PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Distance gravity or wind carries a front in one unit of dose. Beyond the speed, fronts trail as wedges");
     float grain PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Longest wavelength of the outline, 0 for the spacing. A front from a line alone needs it, as it has no spacing");
     float wander PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance the ground bends paths and borders aside over one grain") USUAL(0.0F, 0.02F);
-    uint32_t seed MEANING("Draw of the sites");
+    uint32_t seed SEED("Draw of the sites");
     float scoring PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Longest starting cut over the site spacing along the drift, 0 for point sources");
     material_guide starts PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sites that start, read where each one stands, as under a brush. All of them where it follows nothing");
     material_line_source line MEANING("A line it also spreads from");
@@ -133,9 +133,9 @@ static inline auto height_over(const Surface_state held, const float foot) -> Du
         const metal::float2x2 pixel(at.dx.xy, at.dy.xy);
         const Lattice_repeat grid = Lattice_repeat::fitted(period, longest);
         const auto wave = fbm(seed, metal_octaves_parameters{.detail = detail, .roughness = keep, .lacunarity = 2.0F}).tiled(int2(grid.count)).scaled(1.0F / grid.pitch);
-        return wave(at.point.xy, pixel).pulled_back(pixel) * (summed_octaves(keep, detail + 1.0F) / (noise_deviation * metal::sqrt(summed_octaves(keep * keep, detail + 1.0F))));
+        return wave(at.point.xy, pixel).pulled_back(pixel);
     };
-    const auto solid = [&] { return self_affine(at.coordinates(), float3(metal::sqrt(longest.x * longest.y)), hurst, seed, shortest).height; };
+    const auto solid = [&] { return self_affine(at, float3(metal::sqrt(longest.x * longest.y)), hurst, seed, shortest).height; };
     return lies_flat(at) ? level() : solid();
 }
 

@@ -51,7 +51,7 @@ struct Swept_line {
     });
 }
 
-[[kernel]] void imaging_extremum(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_extremum")]] [[kernel]] void extremum(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d_array<float, metal::access::read> runs [[texture(2)]],
     constant Extremum& parameters [[buffer(0)]]) {

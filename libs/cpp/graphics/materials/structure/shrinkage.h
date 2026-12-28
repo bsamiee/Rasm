@@ -14,7 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 1.0F) material_shrinkage {
+typedef struct ROLE(finish, 1.0F) SUBJECT(age) material_shrinkage {
     material_fractures pattern MEANING("Plan of the cracks, drawn at any size: how plates part, stray and settle, what lies in a crack and how its lips broke. The law below brings it to scale, opens "
                                        "it and gives its depth and curl");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth of the layer that dried, cooled or cured, which sets how far apart it cracks, 0 for a sound one") USUAL(0.0003F, 0.1F);
@@ -117,15 +117,16 @@ template <typename Older>
 [[gnu::always_inline]] inline auto material_shrinkage::broken(const thread Surface_state& held, const Dual<2>& pressed) const -> Surface_state {
     const Surface_piece plate = held.pieces.finest();
     const Dual<2> brittle = saturate(pressed * (1.0F - drying * held.moisture.field()));
-    return with<&material_shrinkage::depth>(*this, plate.key != 0U && metal::isfinite(plate.depth) ? plate.depth : depth).parted(
-        held, brittle, [](const Surface_state left, const Fractured&) { return left; });
+    return with<&material_shrinkage::depth>(*this, plate.key != 0U && metal::isfinite(plate.depth) ? plate.depth : depth).parted(held, brittle, [](const Surface_state left, const Fractured&) {
+        return left;
+    });
 }
 
 [[gnu::always_inline]] inline auto material_shrinkage::lost(const Surface_state held) const -> Surface_loss {
     const Dual<2> share = reached(held);
     const auto opened = [&] {
         const material_fractures set = cracks();
-        const Fractured crack = split(set, Fracture_ground::on(held), share);
+        const Fractured crack = split(set, Fracture_ground{held, held.site, {.own = held.unit.own}}, share);
         return Surface_loss{filled(set, crack, share).taken, crack.stock};
     };
     return share.value > 0.0F && active() ? opened() : Surface_loss{Dual<2>(), held.site};
@@ -135,7 +136,7 @@ template <typename Older>
     const Dual<2> share = reached(found);
     const auto plated = [&] {
         const material_fractures set = cracks();
-        const Fractured crack = split(set, with<&Fracture_ground::worn>(Fracture_ground::on(found), held.surroundings.worn.value), share);
+        const Fractured crack = split(set, with<&Fracture_ground::worn>(Fracture_ground{found, found.site, {.own = found.unit.own}}, held.surroundings.worn.value), share);
         return bordered(set, crack, set.finished(held, found, crack, share));
     };
     return share.value > 0.0F && active() ? plated() : held;

@@ -55,26 +55,28 @@ public enum MaterialSurface: Sendable {
         public var panorama: (any MTLTexture)? = nil
         public var turn: metal_packed_quaternion = .zero
         public var gain: SIMD3<Float> = SIMD3(repeating: 1)
+        public var sun: Float = 0
+        public var masks: [Mask] = []
         public var size: Float = 0
         public var side: UInt32 = 0
         public var filteredSide: UInt32 = 0
     }
 
-    @MemberwiseInit(.public) public struct Mask: Sendable {
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Mask: Sendable {
         @Init(label: "_") public var record: light_mask
-        public var picture: any MTLTexture
+        public var picture: (any MTLTexture)?
     }
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Lamp: Sendable {
         @Init(label: "_") public var record: metal_light
         public var picture: (any MTLTexture)?
         public var profile: (any MTLTexture)?
-        public var masks: [Mask] = []
         public var emitter: lamp_emitter?
     }
 
     public struct Environment: Sendable {
         public let record: metal_environment
+        public let sun: metal_light
         public let radiance: any MTLTexture
         public let filtered: any MTLTexture
     }
@@ -90,21 +92,20 @@ public enum MaterialSurface: Sendable {
 
     @unsafe private static func rig(_ lamps: [Lamp], in surroundings: Surroundings, library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_light_rig>? {
         let emitters = lamps.compactMap(\.emitter)
-        let places = lamps.reductions((emitter: 0, mask: 0)) { place, lamp in (place.emitter + (lamp.emitter == nil ? 0 : 1), place.mask + lamp.masks.count) }
-        let masks = try unsafe lamps.flatMap(\.masks).map { mask throws(RenderingError) in
+        let places = lamps.reductions(0) { place, lamp in place + (lamp.emitter == nil ? 0 : 1) }
+        func handle(_ image: (any MTLTexture)?) throws(RenderingError) -> metal_filtered_texture {
+            try unsafe metal_filtered_texture(handle: image.map { image throws(RenderingError) in UInt64(UInt(bitPattern: try unsafe library.opaque(image))) } ?? 0)
+        }
+        let masks = try surroundings.masks.map { mask throws(RenderingError) in
             var record = mask.record
-            record.picture = try unsafe metal_filtered_texture(handle: UInt64(UInt(bitPattern: library.opaque(mask.picture))))
+            record.picture = try handle(mask.picture)
             return record
         }
         let records = try unsafe zip(lamps, places).map { entry throws(RenderingError) in
             let (lamp, place) = entry
-            func handle(_ image: (any MTLTexture)?) throws(RenderingError) -> metal_filtered_texture {
-                try unsafe metal_filtered_texture(handle: image.map { image throws(RenderingError) in UInt64(UInt(bitPattern: try unsafe library.opaque(image))) } ?? 0)
-            }
             var record = lamp.record
             (record.picture, record.profile) = (try handle(lamp.picture), try handle(lamp.profile))
-            (record.masks, record.mask_count) = (UInt64(place.mask), UInt32(lamp.masks.count))
-            record.emitter = lamp.emitter == nil ? 0 : UInt32(place.emitter + 1)
+            record.emitter = lamp.emitter == nil ? 0 : UInt32(place + 1)
             return record
         }
         var rig = unsafe material_light_rig()
@@ -113,7 +114,7 @@ public enum MaterialSurface: Sendable {
         unsafe (rig.emitters.first, rig.emitters.count) = (arena.buffer(emitters), UInt32(emitters.count))
         unsafe rig.panorama = try surroundings.panorama.map(library.opaque)
         unsafe (rig.backdrop, rig.turn, rig.gain) = (surroundings.backdrop, surroundings.turn, packed_float3(surroundings.gain))
-        unsafe (rig.size, rig.side, rig.filtered_side) = (surroundings.size, surroundings.side, surroundings.filteredSide)
+        unsafe (rig.sun, rig.size, rig.side, rig.filtered_side) = (surroundings.sun, surroundings.size, surroundings.side, surroundings.filteredSide)
         return unsafe arena.stored(rig)
     }
 
@@ -168,7 +169,7 @@ public enum MaterialSurface: Sendable {
                 case nil: preconditionFailure("A lighting holds both of its maps")
                 }
             }
-            return unsafe Environment(record: record, radiance: map(radiance), filtered: map(filtered))
+            return unsafe Environment(record: record, sun: library.runtime.lighting_sun_read(handle), radiance: map(radiance), filtered: map(filtered))
         }
     }
 }

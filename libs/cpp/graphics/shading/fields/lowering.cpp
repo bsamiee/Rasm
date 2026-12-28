@@ -26,6 +26,7 @@
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "noise.h"
 #include "pictures.h"
 #include "preparation.h"
 #include "pressing.h"
@@ -144,6 +145,7 @@ constexpr std::array touches_members{
 };
 constexpr std::array pressing_members{member(field_member_kind_rows, offsetof(field_pressing, corners), sizeof(field_section_corner)), member(field_member_kind_field, offsetof(field_pressing, path))};
 constexpr std::array shape_members{member(field_member_kind_rows, offsetof(field_shape, figures), sizeof(field_figure)), member(field_member_kind_basis, offsetof(field_shape, place.basis))};
+constexpr std::array noise_members{member(field_member_kind_field, offsetof(field_noise, clock)), member(field_member_kind_basis, offsetof(field_noise, place.basis))};
 constexpr std::array scatter_members{member(field_member_kind_field, offsetof(field_scatter, clock)), member(field_member_kind_basis, offsetof(field_scatter, place.basis))};
 constexpr std::array stroke_members{member(field_member_kind_made, offsetof(field_stroke, waypoints), sizeof(field_waypoint))};
 
@@ -217,6 +219,16 @@ constexpr std::array kinds{
                 .part = 0U,
                 .reserved = 0U
             };
+        }
+    },
+    field_type{
+        .name = "field_noise",
+        .size = sizeof(field_noise),
+        .members = noise_members.data(),
+        .member_count = noise_members.size(),
+        .moving = [](const void* record) -> std::uint32_t {
+            const auto noise = loaded<field_noise>(record);
+            return noise.evolution != 0.0F || noise.drift.x != 0.0F || noise.drift.y != 0.0F || noise.drift.z != 0.0F ? 1U : 0U;
         }
     },
     field_type{.name = "field_scatter", .size = sizeof(field_scatter), .members = scatter_members.data(), .member_count = scatter_members.size(), .moving = [](const void* record) -> std::uint32_t {

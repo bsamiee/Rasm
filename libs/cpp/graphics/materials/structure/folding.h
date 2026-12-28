@@ -61,10 +61,10 @@ typedef struct ROLE(finish, 0.3F) material_folding {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -105,7 +105,7 @@ inline auto material_broken_face::frayed(const Surface_location at, const Dual<2
 inline auto material_split::distance(const thread Creased_sheet& sheet, const uint field) const -> Dual<2> {
     const auto parted = [&] {
         const Dual<2> draw = gradient_noise(branch(field, sheet.nearest))(float2(sheet.run.value / length, 0.5F), metal::length(sheet.run.slope) / length);
-        const Dual<2> along = sheet.run.mapped(draw.value, draw.slope.x / length, draw.curvature[0].x / (length * length)) * (1.0F / noise_deviation);
+        const Dual<2> along = sheet.run.mapped(draw.value, draw.slope.x / length, draw.curvature[0].x / (length * length));
         return abs(sheet.away) - max(along + normal_quantile(metal::min(share, 1.0F - FLT_EPSILON)), 0.0F) * (0.5F * width);
     };
     return width > 0.0F && share > 0.0F && metal::isfinite(sheet.away.value) ? parted() : Dual<2>(INFINITY);
@@ -129,8 +129,7 @@ inline auto material_folding::operator()(const Surface_state held) const -> Surf
     const Creased_sheet flat = Creased_sheet::laid(axis(heading), axis(float2(-heading.y, heading.x)));
     const Creased_sheet folded = fold(Steps<field_rows_limit>(folds.count), flat, [&](const uint index, const thread Creased_sheet& before) __attribute__((always_inline)) {
         const Sheet_crease line = folds.first[index];
-        const auto strayed = [&] { return gradient_noise(branch(seed, index)).repeating(held.period.length, wander_length)(at) * (wander / noise_deviation); };
-        return creased(before, with<&Sheet_crease::angle>(line, line.angle * memory * left), sheet, wander > 0.0F ? strayed() : Dual<2>());
+        return creased(before, with<&Sheet_crease::angle>(line, line.angle * memory * left), sheet, wander > 0.0F ? undulation(at, wander_length, branch(seed, index)) * wander : Dual<2>());
     });
     const Creased_sheet found = crushed(folded, with<&Sheet_crushing::slope>(crushing, crushing.slope * left), sheet, held.period);
 

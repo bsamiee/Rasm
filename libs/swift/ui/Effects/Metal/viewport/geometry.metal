@@ -1,9 +1,8 @@
 #include "graphics/effects/viewport.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/viewport/view.h"
@@ -119,7 +118,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float depth_delta = line_occlusion ? viewport::depth_delta(settings.camera.depth, ndc_depth - scene.read(uint2(pixel))) - settings.bias : -INFINITY;
     const bool hidden = depth_delta > 0.0F;
     const shader_draft_stroke pen = hidden ? settings.hidden : settings.visible;
-    const float wobble = pencil_line ? settings.wobble * gradient_noise(float2(world_distance * settings.frequency, in.variation.x), branch(settings.seed, in.edge)) : 0.0F;
+    const float wobble = pencil_line ? settings.wobble * perlin_noise(float2(world_distance * settings.frequency, in.variation.x), branch(settings.seed, in.edge)) : 0.0F;
     const float extension = settings.overshoot * in.variation.x;
     const float2 shift = normal * (wobble + (in.variation.y - 0.5F) * settings.wobble);
     const float pressure =
@@ -133,5 +132,5 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float dash = dash_coverage(float2(in.arc_start, arc), pen.phase, arc_aa, pen.first, pen.second);
     const float grain = pencil_line ? metal::mix(1.0F, sample_sequence(uint2(pixel), 0U, branch(settings.seed, 1U))(0U).scalar(), settings.grain) : 1.0F;
     const float fade = hidden ? 1.0F - settings.fade * metal::smoothstep(0.0F, settings.fade_depth, depth_delta) : 1.0F;
-    return shading::with_coverage(pen.color, coverage * dash * grain * fade);
+    return with_coverage(pen.color, coverage * dash * grain * fade);
 }

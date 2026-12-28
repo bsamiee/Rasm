@@ -31,15 +31,7 @@ constexpr vector_page copy_paper{
     .down = {.x = 0, .y = 1, .z = 0},
     .unit = 1,
     .space = vector_page_space_drawing,
-    .tooth = 3.0e-6F,
-    .felt = {4.0e-4F, 4.0e-4F},
-    .detail = 5,
-    .roughness = 0.71F,
-    .laid = 0,
-    .chain = 0,
-    .mark = 0,
-    .picture = {0, 0},
-    .seed = 0
+    .tooth = {.height = 3.0e-6F, .size = {4.0e-4F, 4.0e-4F}, .detail = 5, .roughness = 0.71F}
 };
 
 constexpr vector_medium graphite{
@@ -156,7 +148,7 @@ TEST_CASE("Drying water carries pigment to the rim of a stroke and loses none", 
     constexpr float pixel = 2.0e-5F;
     constexpr float half_width = 0.5F * side * pixel;
     auto page = copy_paper;
-    page.tooth = 0;
+    page.tooth.height = 0;
     auto medium = graphite;
     medium.softness = 0;
     medium.pigment = 1.0e-3F;

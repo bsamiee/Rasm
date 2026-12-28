@@ -22,7 +22,7 @@ ROWS(material_contribution);
 typedef struct ROLE(wear, 0.2F) material_adjustment {
     material_property property MEANING("Stored property it states. An age of 0 is a face laid or cleaned just now");
     field_operation operation MEANING("How the value meets what the surface holds");
-    packed_float4 value MEANING("Value in the unit of that property, one number for each of its lanes");
+    packed_float4 value PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Value in the unit of that property, one number for each of its lanes");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area it holds on");
     STAGE
 } material_adjustment;
@@ -51,8 +51,8 @@ static_assert(sizeof(material_contribution) == 8U && sizeof(material_adjustment)
 
 #include "graphics/materials/fields/reading.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/field.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/properties.h"

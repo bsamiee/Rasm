@@ -88,7 +88,6 @@ auto sheet(const effect_transition& transition, const scheduling_request& reques
         return stated("effect_transition_container", transition.container);
     case effect_transition_geometry_morph:
         return stated("effect_transition_morph", transition.morph);
-    case effect_transition_geometry_sand:
     case effect_transition_geometry_shatter:
         return refused();
     }
@@ -111,9 +110,12 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
         Plan plan{request, effect_transition_role_picture};
         const auto image = plan.picture(scheduling_format_any);
         const auto picture = as_role(effect_transition_role_picture, image);
+        const auto states = [&scene = transition.scene](std::uint32_t role) {
+            return role == effect_transition_role_motion ? scene.motion.span != 0.0F : role == effect_transition_role_returning ? scene.returning.span != 0.0F : true;
+        };
         Reads reads{
             .resources = std::views::iota(std::uint32_t{effect_transition_role_first}, std::uint32_t{effect_transition_role_picture}) | std::views::transform([&](std::uint32_t role) {
-                return plan.supplied(role, image);
+                return states(role) ? plan.supplied(role, image) : Resource::none;
             }) | std::ranges::to<std::vector>(),
             .records = drawn.records
         };

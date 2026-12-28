@@ -1,9 +1,8 @@
 ---
 Name: SimulationLayout
-Enumerators:
-    - { Name: ocean_radix, SwiftName: ocean_motion.radix }
-    - { Name: ocean_longest_side, SwiftName: ocean_motion.longestSide }
 Globals:
+    - { Name: simulation_ocean_sea_breeze, SwiftName: simulation_ocean_sea.breeze }
+    - { Name: simulation_foam_whitecaps, SwiftName: simulation_foam.whitecaps }
     - { Name: simulation_reaction_parameters_maze, SwiftName: simulation_reaction_parameters.maze }
     - { Name: simulation_reaction_parameters_stripes, SwiftName: simulation_reaction_parameters.stripes }
     - { Name: simulation_reaction_parameters_spots, SwiftName: simulation_reaction_parameters.spots }

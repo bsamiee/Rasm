@@ -194,6 +194,17 @@ auto emulation_lane_absent(const char* const function, const std::uint32_t lane)
     std::abort();
 }
 
+auto emulation_rows_dispatch(const std::uint32_t count, const std::uint32_t workers, void (*const form)(const void* kernel, std::uint32_t row), const void* const kernel) -> void {
+    std::atomic<std::uint32_t> next{0U};
+    const auto wanted = workers > 0U ? workers : std::thread::hardware_concurrency();
+    together(std::clamp(wanted, 1U, std::max(count, 1U)), [&](std::uint32_t) {
+        exhausted([&] {
+            const auto row = next.fetch_add(1U, std::memory_order_relaxed);
+            return row < count && (form(kernel, row), true);
+        });
+    });
+}
+
 auto emulation_groups_dispatch(const std::uint32_t groups,
     const std::uint32_t most,
     const std::uint32_t lanes,

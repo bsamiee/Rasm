@@ -3,8 +3,7 @@
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/vector/media.h"
 #include "visualization.h"
@@ -91,7 +90,7 @@ struct Stroke_coverage {
             const float2 heading = metal::abs(safe_normalize(chord));
             const float window = metal::max(heading.x + heading.y, track.pulse_feather) / track.spacing;
             const float length = track.pulse_length / track.spacing;
-            return area * shading::periodic_area(track.pulse_phase / track.spacing - 0.5F * length, length, reached.y / track.spacing, window);
+            return area * periodic_area(track.pulse_phase / track.spacing - 0.5F * length, length, reached.y / track.spacing, window);
         };
         const half2 marks(half(track.pressure_radius > 0.0F && area > 0.0F ? pigmented() : area), half(track.pulse_length > 0.0F ? pulsed() : 0.0F));
         return Stroke_coverage{held.color, metal::max(held.marks, marks)};

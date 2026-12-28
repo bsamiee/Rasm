@@ -79,7 +79,7 @@ struct Leaving_picture {
 
     auto depth(const float2, const bool) const -> float { return 1.0F; }
 
-    auto coverage(const shader_coverage, const float2) const -> float { return 0.0F; }
+    auto guided(const float2, const float2) const -> float { return 0.0F; }
 };
 
 template <typename Leaving>

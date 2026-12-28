@@ -1,31 +1,24 @@
 #pragma once
 
 #include "graphics/materials/aggregates/matrix.h"
-#include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/layouts/joints.h"
-#include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/chipping.h"
-#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/structure/strands.h"
-#include "graphics/materials/wood/finishing.h"
-#include "graphics/materials/wood/log.h"
-#include "graphics/materials/wood/sawing.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/composition.h"
-#include "graphics/materials/loss.h"
+#include "graphics/materials/layouts/units.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
@@ -41,8 +34,8 @@ typedef struct material_lifts {
     float variation PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Spread of that height over the mean");
     float slump PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height of the swells along the top of a lift") USUAL(0.0F, 0.15F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between those swells");
-    float tone PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between lifts") USUAL(0.0F, 0.1F);
-    float bleed PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Gain at the top of a lift, of tone in earth and of water in concrete, where the water rose through the pour") USUAL(-0.2F, 0.4F);
+    float tone PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation between lifts of the logarithm of tone in earth, and of the water in concrete, which its tone follows") USUAL(0.0F, 0.1F);
+    float bleed PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Gain of the same at the top of a lift, where water rose through the pour") USUAL(-0.2F, 0.4F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height over which that change fades") USUAL(0.01F, 0.1F);
     float seam PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth of the seam where a lift met one already stiff");
     uint32_t seed SEED("Draw of the lifts");
@@ -71,43 +64,47 @@ typedef struct material_ties {
 
     auto laid() const -> bool { return metal::all(float2(fixings.spacing) > 0.0F) && radius > 0.0F; }
 
-    [[gnu::always_inline]] auto nearest(const Surface_state held) const -> Fixing { return fixings.on(held.site, held.period, held.object).nearest(); }
+    auto nearest(const Surface_state held) const -> struct Fixing;
+
+    auto rim(const Surface_state held) const -> Dual<2>;
 
     auto operator()(const Surface_state held) const -> Surface_state;
 #endif
 } material_ties;
 
 typedef struct material_formwork {
-    material_units panels MEANING("Boards, sheets or climbing forms the wall was pressed against, or the bays of a fabric held between ties");
-    material_joint joint MEANING("Section of the fin or groove where a joint stood open");
+    float transfer PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of the relief beneath that the body takes in reverse, whatever made it: boards, sheets, cloth, a liner or another wall, laid out as the finished face shows them. 0 for a body that "
+        "lies on what is beneath and "
+        "keeps that relief") USUAL(0.5F, 1.0F);
+    float uses PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Pours that lining has served, this one among them. Its thirst and its stain fall with each") USUAL(1.0F, 50.0F);
+    float thirst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the water in the skin that the open pores of a new lining drink") USUAL(0.0F, 0.4F);
+    float stain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its own color that a new lining bled through those pores, as the tannin of oak, soot or rust") USUAL(0.0F, 0.3F);
+    float fibers PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the contact under matter of the lining that stayed behind as the form came away") USUAL(0.0F, 0.1F);
+    float variety PARAMETER(
+        parameter_unit_one, 0.0F, 4.0F, "Standard deviation, from one board or sheet to the next, of the logarithm of what it drinks, of the air it traps and of its hold on the skin")
+        USUAL(0.0F, 1.3F);
+    float film PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Depth of the release agent, which dents and dulls the skin where it pooled") USUAL(0.0F, 0.00006F);
+
+    material_joint joint MEANING("Section of the fin or groove where a joint of the lining stood open");
     float opened PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the length of the joints that stood open and let paste run, a tight one leaving only the step between its boards")
         USUAL(0.05F, 0.7F);
-    float run PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Distance along a joint between open places") USUAL(0.1F, 1.5F);
+    float run PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Distance between open places") USUAL(0.1F, 1.5F);
     float leak PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its water the skin lost at an open joint or a tie") USUAL(0.0F, 0.3F);
     float leakage PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance from there over which it was lost") USUAL(0.003F, 0.02F);
     float washout PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Depth of the paste that ran out beside it, baring the sand") USUAL(0.0F, 0.01F);
-    material_sawing sawing MEANING("The cut of the timber lining the form");
-    material_log lumber MEANING("The timber whose pores and grain touch the wall");
-    material_tooling tooling MEANING("Tool marks on the face of the lining");
-    material_strands folds MEANING("Wrinkles of a lining of fabric or film");
-    simd_float2 weave PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between the yarns of a fabric lining across and up, 0 for a smooth one") USUAL(0.0F, 0.003F);
-    float crossing PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height a yarn stands over the one it crosses") USUAL(0.0F, 0.0006F);
-    float transfer PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief of the lining the wall takes") USUAL(0.5F, 1.0F);
-    float uses PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Pours the lining has served, this one among them. Its thirst, its stain and the depth of its grain fall with each") USUAL(1.0F, 50.0F);
-    float thirst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the water in the skin that a new lining drinks, one of timber where its wood is soft") USUAL(0.0F, 0.3F);
-    float batch PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the share of water drawn between boards or sheets") USUAL(0.0F, 0.1F);
-    float stain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the extractives of new wood that bled into the skin") USUAL(0.0F, 0.05F);
-    float gloss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its roughness a dense skin lost against the lining") USUAL(0.0F, 0.5F);
-    float release PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bond between lining and skin the release agent took away") USUAL(0.0F, 1.0F);
-    float film PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Depth of the agent where it pooled") USUAL(0.0F, 0.00006F);
-    material_patches pools MEANING("Where it pooled on the lining, dulling and denting the skin");
-    float stripped PARAMETER(parameter_unit_second, 0.0F, 31557600.0F, "Time the form stood after the pour, 0 for one day. A skin stripped later has the strength to stay whole")
-        USUAL(43200.0F, 1209600.0F);
-    float adhesion PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the hold between one board and the next, each coming away in a pull of its own") USUAL(0.0F, 1.5F);
-    float prying PARAMETER(parameter_unit_one, 0.0F, 8.0F, "How much sooner the skin fails beside a joint, in standard deviations of its hold") USUAL(0.0F, 3.0F);
-    float fibers PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the contact covered by wood fibers left behind as the form came away") USUAL(0.0F, 0.1F);
+
+    material_patches tears
+        MEANING("Places where the skin came away with the form, more of them the sooner it was stripped and the less it was oiled, long the way it was pulled and thinning out over their border");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth they broke to") USUAL(0.001F, 0.006F);
+    float prying PARAMETER(parameter_unit_one, 0.0F, 8.0F, "How much sooner the skin fails beside a joint or a tie, in standard deviations of its hold") USUAL(0.0F, 3.0F);
+    uint32_t seed SEED("Draw of the boards and of the open places");
 #ifdef __METAL_VERSION__
     auto pressed(const Surface_state held, const Dual<2> tied = INFINITY) const -> struct Formed_face;
+
+    auto marked(const Surface_state body, const Surface_state lining, const Dual<2> skin) const -> Surface_state;
 #endif
 } material_formwork;
 
@@ -131,25 +128,16 @@ struct Lift {
 };
 
 struct Formed_face {
-    Surface_state state MEANING("The wall as the lining left it, its relief and borders pressed in and its substance as it was");
-    Dual<2> datum MEANING("Height of the wall without the relief of its lining");
-    Surface_location board MEANING("Place in the frame of the board, x along it");
-    uint draw MEANING("That board, 0 for one lining all over");
-    float standard MEANING("Standard normal draw of the board");
-    Dual<2> drawn MEANING("Share of the water in the skin the lining and its joints drew off") = 0.0F;
-    Dual<2> weakness MEANING("Standard deviations of its hold the skin had lost when the board came away") = 0.0F;
-    Dual<2> washed MEANING("Meters of paste gone beside an open joint or a tie") = 0.0F;
-    Band_spectrum stain MEANING("Absorption over scattering the wood added") = 0.0F;
-    float gloss MEANING("Share of its roughness the skin lost") = 0.0F;
-    metal_surface_properties timber;
-    Dual<2> timber_pores;
-    Dual<2> left MEANING("Share of the face under fibers of the lining") = 0.0F;
-    uint kind = 0U;
-
-    auto finished(const Surface_state body, const Dual<2> skin = 1.0F) const -> Surface_state;
+    Surface_state state MEANING("Wall as the lining left it, its relief, joints and tears pressed in and its substance still to form");
+    uint draw MEANING("Board or sheet, 0 for one lining all over") = 0U;
+    float standard MEANING("Standard normal draw of that board") = 0.0F;
+    Dual<2> drawn MEANING("Share of the water in the skin that the lining and its joints drew off") = 0.0F;
+    float polish MEANING("Share of the burnish of its skin that the lining was smooth enough to give") = 1.0F;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto wall_period(const thread Surface_state& held) -> Pattern_period { return Pattern_period(float2(held.unit.period), held.period.stretch); }
 
 // --- [LIFTS]
 
@@ -191,97 +179,77 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
 // --- [LINING]
 
 [[gnu::always_inline]] inline auto material_formwork::pressed(const Surface_state held, const Dual<2> tied) const -> Formed_face {
-    enum Stream : uint { sheets, openings, crumbs };
+    enum Stream : uint { sheets = 1U, openings, crumbs };
 
-    const bool divided = metal::all(panels.size > 0.0F);
-    const bool boarded = lumber.wood.ring > 0.0F && metal::max3(transfer, metal::max(thirst, stain), metal::max(gloss, fibers)) > 0.0F;
-    const Surface_state blank = held.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), Dual<2>());
-    const Surface_state mold = divided ? Surface_state(panels.laid(blank)) : blank.with<&Surface_state::unit>(with<&Surface_unit::within>(blank.unit, held.stock * wall_axes));
-    const Surface_state cast =
-        divided
-            ? mold.with<&Surface_state::height, &Surface_state::coat, &Surface_state::bed, &Surface_state::unit>(
-                  held.height - mold.height, held.coat - mold.coat, held.height - mold.bed, with<&Surface_unit::broken, &Surface_unit::break_depth>(mold.unit, held.unit.broken, held.unit.break_depth))
-            : held;
-    const Surface_location board = mold.unit.within;
-    const uint key = divided ? mold.element : 0U;
-    const float standard = divided ? normal_quantile(unit_draws(key, panels.seed, sheets).x) : 0.0F;
-    const float fresh = 1.0F / metal::max(uses, 1.0F);
+    const auto against = [&]() -> Formed_face {
+        const Surface_state lining = faced(held);
+        const bool divided = metal::isfinite(lining.bed.value);
+        const uint key = lining.unit.own.element;
+        const float standard = key != 0U ? normal_quantile(unit_draws(key, seed, sheets).x) : 0.0F;
 
-    // --- [CONTACT]
+        // --- [LEAKS]
 
-    const auto lined = [&] {
-        const Surface_state liner = unformed(held.stock).with<&Surface_state::unit, &Surface_state::element>(mold.unit, key);
-        const Wood_sample sawn = lumber.grown(liner, sawing.cut(liner, divided && mold.edge.value < 0.0F ? mold.height : Dual<2>()));
-        return Wood_sample::met(worn_by(sawn.state, tooling));
+        const auto near = [&](const Dual<2> distance) { return exp(max(distance, 0.0F) / -metal::max(leakage, finest_relief)); };
+        const Dual<2> beside = divided ? near(-lining.edge) : Dual<2>();
+        const Dual<2> bored = metal::isfinite(tied.value) ? near(tied) : Dual<2>();
+        const Dual<2> parted = divided ? patches(undulation(held.site, run, branch(seed, openings)), opened) : Dual<2>();
+        const Dual<2> lost = max(parted * beside, bored);
+        const Dual<2> drunk = lining.pores * (thirst * lognormal(variety, standard) / metal::max(uses, 1.0F));
+
+        // --- [TEARS]
+
+        const Dual<2> weakness = variety * standard + prying * max(beside, bored);
+        const Dual<2> torn = with<&material_patches::seed>(tears, branch(tears.seed, key))(lining.unit.within, weakness);
+        const Dual<2> fallen = max(torn * depth, lost * washout);
+        const Dual<2> broken = saturate(fallen / finest_relief);
+
+        // --- [CAST_FACE]
+
+        const Dual<2> plane = (divided ? lining.bed : Dual<2>()) - lining.leveled.field();
+        const Dual<2> level = -mix(plane, lining.coat, (1.0F - broken) * transfer) - film;
+        const Surface_unit whole = with<&Surface_unit::broken, &Surface_unit::break_depth>(lining.unit, Differential{}, Differential{});
+        const Surface_state shaped =
+            unformed(site_in_view(held), held.surroundings, wall_period(held))
+                .with<&Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::bed, &Surface_state::gap>(level, level, lining.edge, -plane, lining.gap);
+        const Surface_state wall =
+            shaped.with<&Surface_state::corner, &Surface_state::element, &Surface_state::lot, &Surface_state::unit, &Surface_state::object>(lining.corner, key, lining.lot, whole, held.object);
+        const auto closed = [&] {
+            const Dual<2> crumbled = saturate(0.5F + 0.5F * rough(held.site, metal::max(leakage, finest_relief), brownian, branch(seed, crumbs)));
+            const Dual<2> standing = joint.recess < 0.0F ? parted * crumbled : parted;
+            return pointed(wall, joint.bedded(wall).raised((1.0F - standing) * joint.recess));
+        };
+        const thread metal_surface_properties& sheet = lining.surface;
+        const float shine = 1.0F - metal::mix(sheet.roughness, sheet.coat_roughness, sheet.coat.a);
+        return {
+            .state = broken_off((divided ? closed() : wall).with<&Surface_state::bed>(Dual<2>(-INFINITY)), Chipped{fallen, broken}),
+            .draw = key,
+            .standard = standard,
+            .drawn = saturate(drunk + lost * leak),
+            .polish = shine * (1.0F - lining.pores.value) * (1.0F - lost.value) / (1.0F + film / finest_relief)
+        };
     };
-    const Wood_sample wood = boarded ? lined() : Wood_sample{};
-    const Dual<2> soft = boarded ? saturate(wood.softness() + wood.pore.share) : Dual<2>();
-    const Dual<2> pooled = film > 0.0F ? pools(board) * (1.0F - soft) : Dual<2>();
-    const auto woven = [&] {
-        constexpr float steepness = 0.25F * M_PI_F * M_PI_F;
-        const Dual<2> warp = plane_axis(held.site, float2(1.0F, 0.0F)) / weave.x;
-        const Dual<2> weft = plane_axis(held.site, float2(0.0F, 1.0F)) / weave.y;
-        const Dual<2> seen = frequency_clamp(max(length(gradient(warp)), length(gradient(weft))));
-        return (cospi(warp) * cospi(weft) * seen + hidden(warp, steepness, seen.value) + hidden(weft, steepness, seen.value)) * (0.5F * crossing);
-    };
-    const Dual<2> textile = crossing > 0.0F && metal::all(weave > 0.0F) ? woven() : Dual<2>();
-    const Dual<2> wrinkles = folds.active() ? folds.relief(straight_guide(held.site, 0.0F, held.period)) : Dual<2>();
-    const Dual<2> lining = boarded ? wood.state.height * metal::sqrt(fresh) : Dual<2>();
-    const Dual<2> imprint = (textile + wrinkles - lining) * transfer - pooled * film;
-
-    // --- [LEAKS]
-
-    const auto parted = [&] {
-        const float3 pitch = run * float3(panels.size / metal::max(panels.size.x, panels.size.y), 1.0F);
-        return patches(undulation(held.site, pitch, branch(panels.seed, openings)), opened);
-    };
-    const Dual<2> open = divided ? parted() : Dual<2>();
-    const auto near = [&](const Dual<2> distance) { return exp(max(distance, 0.0F) / -metal::max(leakage, finest_relief)); };
-    const Dual<2> beside = divided ? near(-mold.edge) : Dual<2>();
-    const Dual<2> bored = metal::isfinite(tied.value) ? near(tied) : Dual<2>();
-    const Dual<2> lost = max(open * beside, bored);
-    const Dual<2> drunk = (boarded ? soft : Dual<2>(1.0F)) * (thirst * fresh);
-
-    // --- [STRIPPING]
-
-    constexpr float day = 86400.0F;
-    const auto strength = [](const float days) { return days / (4.0F + 0.85F * days); };
-    const float set = stripped > 0.0F ? metal::log(strength(1.0F) / strength(stripped / day)) : 0.0F;
-    const float hold = set + metal::log(metal::max(1.0F - release, FLT_EPSILON));
-
-    const Surface_state skin = cast.raised(imprint);
-    const auto joined = [&] {
-        const Dual<2> broken = saturate(0.5F + rough(held.site, metal::max(leakage, finest_relief), brownian, branch(panels.seed, crumbs)) * 0.5F);
-        const Dual<2> standing = joint.recess < 0.0F ? open * broken : open;
-        const Surface_state filling = joint.bedded(cast).raised((1.0F - standing) * joint.recess);
-        return pierced(pointed(skin, filling.with<&Surface_state::surface>(held.surface))).with<&Surface_state::stock, &Surface_state::period>(held.stock, held.period);
-    };
-    return {
-        .state = divided ? joined() : skin,
-        .datum = cast.height,
-        .board = board,
-        .draw = key,
-        .standard = standard,
-        .drawn = saturate(drunk + lost * leak + batch * standard),
-        .weakness = hold + adhesion * standard + prying * max(beside, bored) + drunk,
-        .washed = lost * washout,
-        .stain = Pigment::from(float3(lumber.wood.extractive)).absorption * (stain * fresh * soft.value),
-        .gloss = gloss * (1.0F - soft.value) * (1.0F - lost.value) * (1.0F - pooled.value),
-        .timber = wood.state.surface,
-        .timber_pores = wood.pore.share,
-        .left = boarded ? Dual<2>(fibers) : Dual<2>(),
-        .kind = wood.state.constituent
-    };
+    return transfer > 0.0F ? against() : Formed_face{.state = held, .draw = held.unit.own.element};
 }
 
-[[gnu::always_inline]] inline auto Formed_face::finished(const Surface_state body, const Dual<2> skin) const -> Surface_state {
-    const Surface_state stained = redyed(body, [&](const Band_spectrum own) { return own + stain * skin.value; });
-    const Surface_state pressed = stained.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(stained.surface, stained.surface.roughness * (1.0F - gloss * skin.value)));
-    const Dual<2> covered = left * skin;
-    return covered.value > 0.0F ? pressed.replaced(timber, covered, kind, timber_pores) : pressed;
+[[gnu::always_inline]] inline auto material_formwork::marked(const Surface_state body, const Surface_state lining, const Dual<2> skin) const -> Surface_state {
+    const float bled = skin.value * lining.pores.value * stain / metal::max(uses, 1.0F);
+    const Dual<2> left = skin * fibers;
+    const auto dyed = [&] {
+        const Band_spectrum bath = Pigment::from(lining.surface.base.rgb).absorption * bled;
+        return redyed(body, [&](const Band_spectrum own) { return own + bath; });
+    };
+    const auto shown = [&] {
+        const Surface_state stained = bled > 0.0F ? dyed() : body;
+        return left.value > 0.0F ? stained.replaced(lining.surface, left, 3U + uint(material_particle_kinds) + lining.constituent, lining.pores) : stained;
+    };
+    return transfer > 0.0F ? shown() : body;
 }
 
 // --- [TIES]
+
+[[gnu::always_inline]] inline auto material_ties::nearest(const Surface_state held) const -> Fixing { return fixings.on(held.site, wall_period(held), held.object).nearest(); }
+
+[[gnu::always_inline]] inline auto material_ties::rim(const Surface_state held) const -> Dual<2> { return laid() ? nearest(held).distance() - radius : Dual<2>(INFINITY); }
 
 [[gnu::always_inline]] inline auto material_ties::operator()(const Surface_state held) const -> Surface_state {
     const auto bored = [&] {

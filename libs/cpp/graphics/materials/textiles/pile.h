@@ -12,16 +12,17 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_swaths {
+typedef struct SUBJECT(pattern) material_swaths {
     float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of the bands a cleaner, shears or a hand laid the pile in, 0 for none") USUAL(0.02F, 0.4F);
     float lean PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Slope each band adds along its run, turned about in the next") USUAL(0.1F, 1.0F);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the bands run in");
 #ifdef __METAL_VERSION__
     auto laid(const Nap_lie lie, const float2 point, const float pixel) const -> Nap_lie;
+    auto closing(const Pattern_period period) const -> material_swaths;
 #endif
 } material_swaths;
 
-typedef struct material_carving {
+typedef struct SUBJECT(relief) material_carving {
     material_guide figure PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of the drawing worked into the pile, below 0 inside. None where it follows no field");
     float length PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Length of the pile inside the drawing over the length around it") USUAL(0.2F, 1.0F);
     float looped PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of closed loops inside the drawing");
@@ -30,7 +31,7 @@ typedef struct material_carving {
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its length the pile loses in the middle of that groove") USUAL(0.2F, 0.7F);
 } material_carving;
 
-typedef struct ROLE(substance, 0.1F) material_pile {
+typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_pile {
     material_yarn yarn MEANING("Yarn a tuft or a loop is made of");
     material_tufts tufts;
     material_nap nap MEANING("Length and lie of the pile, tufts within a clump leaning together");
@@ -47,7 +48,7 @@ typedef struct ROLE(substance, 0.1F) material_pile {
     material_yarn_dye_rows dyes MEANING("Dyes the order names");
     float matted PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far feet have pressed the pile to its trodden length and tangled its strands");
     float wet PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Water held between the fibers, which draws the tips of a tuft into points");
-    uint32_t seed MEANING("Draw of the pile");
+    uint32_t seed SEED("Draw of the pile");
     STAGE
 } material_pile;
 
@@ -79,6 +80,15 @@ inline auto material_swaths::laid(const Nap_lie lie, const float2 point, const f
         return {lie.lean + way * (strength * swing * size), lie.change + Dual<2>::outer(way * turning, side)};
     };
     return width * lean > 0.0F ? banded() : lie;
+}
+
+inline auto material_swaths::closing(const Pattern_period period) const -> material_swaths {
+    const auto fitted = [&]() -> material_swaths {
+        const Repeating_lattice tile = repeating(metal::float2x2(float2(2.0F * width, 0.0F), float2(0.0F)), period, direction + M_PI_2_F);
+        const float2 across = metal::transpose(tile.stated)[0];
+        return with<&material_swaths::width, &material_swaths::direction>(*this, width / metal::length(across), metal::precise::atan2(across.y, across.x) - M_PI_2_F);
+    };
+    return width * lean > 0.0F && metal::any(period.length > 0.0F) ? fitted() : *this;
 }
 
 inline auto material_pile::operator()(const Surface_state held) const -> Surface_state {
@@ -123,8 +133,10 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const Cut worked = drawn ? carved() : Cut{1.0F, 0.0F};
         return ridged ? Cut{worked.length * ridging(), worked.inside} : worked;
     };
-    const auto swept = [&](const float2 at, const float width) { return swaths.laid(nap.lying(at, width), at, width); };
-    const auto lying = [&](const float2 at, const float width) { return nap.tufted(at, width, swept(at, width)); };
+    const float2 period = held.period.length;
+    const material_swaths bands = swaths.closing(held.period);
+    const auto swept = [&](const float2 at, const float width) { return bands.laid(nap.lying(at, width, period), at, width); };
+    const auto lying = [&](const float2 at, const float width) { return nap.tufted(at, width, swept(at, width), period); };
     const auto growing = [&](const Cut cut, const float2 lean) -> Tuft_growth {
         return {lean, nap.disorder, longest * cut.length.value, metal::mix(tufts.looped, carving.looped, cut.inside), nap.cover};
     };
@@ -239,9 +251,9 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const Tuft_growth growth = with<&Tuft_growth::disorder>(growing(cut, lean), nap.disorder * metal::sqrt(1.0F - clumps * clumps));
         const Tuft_canopy canopy = trod.canopy(center, across, grid, growth, crown * metal::mix(tufts.trodden, 1.0F, nap.cover), spun);
         const auto variation = [&](const uint stream, const float size, const float deviation) {
-            const Dual<2> dye = gradient_noise(branch(seed, stream))(center / size, width / size);
-            const float visible = metal::saturate(1.0F - dye.variance / (noise_deviation * noise_deviation));
-            return deviation * (dye.value / noise_deviation - 0.5F * deviation * visible);
+            const Dual<2> dye = gradient_noise(branch(seed, stream)).repeating(period, float2(size))(center, width);
+            const float visible = metal::saturate(1.0F - dye.variance);
+            return deviation * (dye.value - 0.5F * deviation * visible);
         };
         const float tone = variation(5U, metal::max(nap.clump, narrow), yarn.shade) + variation(4U, narrow, yarn.fiber.mottle);
         const float rows_seen = metal::max(1.0F, (metal::abs(held.stock.dx.y) + metal::abs(held.stock.dy.y)) / grid.pitch.y);
@@ -255,7 +267,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const float whole = safe_div(1.0F, filled);
         const float strand = trod.width(yarn.diameter);
         const float dome = 0.5F * strand * (1.0F - tufts.compression) * (0.95F - 0.165F / metal::max(canopy.layers, 1.0F));
-        const Dual<2> rise = canopy.stand * (shown.height * whole) * max(1.0F + tuft.rise * (tufts.unevenness / noise_deviation), 0.0F) + dome;
+        const Dual<2> rise = canopy.stand * (shown.height * whole) * max(1.0F + tuft.rise * (tufts.unevenness * noise_reach), 0.0F) + dome;
         const float slope = metal::length(lean);
         const float2 way = safe_normalize(lean);
         const float coherence = (1.0F - growth.looped) * slope * metal::rsqrt(slope * slope + 2.0F * trod.disorder * trod.disorder + growth.disorder * growth.disorder + FLT_MIN);

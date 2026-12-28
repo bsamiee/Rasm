@@ -67,8 +67,6 @@ typedef struct material_pitting {
 
 typedef struct material_scaling {
     material_detachment shedding MEANING("Where the crust lets go, for how long and in what sheets");
-    float lift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the crust bulges ahead of a broken edge") USUAL(0.0F, 0.002F);
-    float reach PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance over which it bulges") USUAL(0.002F, 0.03F);
     float regrowth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the first rate at which bared ground corrodes again under its inner layer");
     uint32_t reserved;
 } material_scaling;
@@ -114,7 +112,7 @@ typedef struct ROLE(wear, 0.3F) material_corrosion {
 } material_corrosion;
 
 static_assert(sizeof(material_corrodibility) == 88U && sizeof(material_corrosion_product) == 144U && sizeof(material_pitting) == 48U);
-static_assert(sizeof(material_scaling) == sizeof(material_detachment) + 16U && sizeof(material_streaking) == sizeof(material_fronts) + sizeof(material_run) + 20U);
+static_assert(sizeof(material_scaling) == sizeof(material_detachment) + 8U && sizeof(material_streaking) == sizeof(material_fronts) + sizeof(material_run) + 20U);
 static_assert(sizeof(material_corrosion_system)
               == sizeof(material_corrodibility) + (1U + material_corrosion_products) * sizeof(material_corrosion_product) + sizeof(material_fronts) + sizeof(material_crust) + sizeof(material_pitting)
                      + sizeof(material_scaling) + sizeof(material_streaking) + 12U);
@@ -122,8 +120,8 @@ static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + 
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -333,9 +331,8 @@ inline auto material_corrosion::stained(const Surface_state held, const Dual<2> 
     const float since = metal::isfinite(shed.since) ? metal::max(shed.since, 0.0F) : 0.0F;
     const float again = loss_after(first_year * scaling.regrowth, system.metal, since).value;
     const Dual<2> regrown = min(Dual<2>(again * mixture.expansion), whole) * bared;
-    const Dual<2> bulge = shed.beside(scaling.reach) * (1.0F - shed.share) * scaling.lift;
     const Deposit outer{whole - fallen + regrown, metal::mix(under.outer.age, since, bared), under.outer.mottle, under.outer.mound * (1.0F - bared)};
-    return {under.loss + again * bared, under.lifted + bulge, under.inner, outer};
+    return {under.loss + again * bared, under.lifted + shed.lift, under.inner, outer};
 }
 
 [[gnu::always_inline]] static inline auto streaked(const material_streaking streaking, const Surface_state held, const Dual<2> age, const Corrosion_layers under) -> Corrosion_layers {
@@ -429,8 +426,7 @@ static inline auto parted(const material_deposit matter, const float seen) -> ma
         return stained(held, halo)
             .replaced(surface, covered, held.constituent + uint(veiled > 0.5F) + uint(hidden > 0.5F))
             .raised((inner.depth + outer.depth + max(made.lifted - rubbed, 0.0F) - made.loss) * covered)
-            .with<&Surface_state::conductor, &Surface_state::oxide, &Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::age>(
-                share > 0.0F ? Band_spectrum() : held.conductor,
+            .with<&Surface_state::oxide, &Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::age>(
                 metal::max(held.oxide, share * (1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F))),
                 held.deposit + (1.0F - held.deposit) * veiled,
                 pores,

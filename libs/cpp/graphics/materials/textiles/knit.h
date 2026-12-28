@@ -30,7 +30,7 @@ typedef struct material_stitches {
 
 ROWS(material_stitches);
 
-typedef struct material_chart {
+typedef struct SUBJECT(pattern) material_chart {
     material_stitches_rows stitches MEANING("Courses from the first one up, each as many entries as its wales fill at 32 to an entry. None is stockinette");
     uint32_t wales PARAMETER(parameter_unit_one, 1, material_chart_wales, "Stitches across the repeat") USUAL(1, 64);
 #ifdef __METAL_VERSION__
@@ -40,7 +40,7 @@ typedef struct material_chart {
 #endif
 } material_chart;
 
-typedef struct material_loop {
+typedef struct SUBJECT(pattern) material_loop {
     simd_float2 gauge PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Distance between wales and between courses") USUAL(0.0005F, 0.01F);
     float bulge PARAMETER(parameter_unit_one, 0.0F, 0.3F, "How far a loop widens over its foot, in wales") USUAL(0.06F, 0.24F);
     float height PARAMETER(parameter_unit_one, 0.5F, 1.4F, "Half the height of a loop, in courses") USUAL(0.8F, 1.0F);
@@ -51,7 +51,7 @@ typedef struct material_loop {
     float tension PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the slack removed where the legs bear on their neighbors") USUAL(0.15F, 0.65F);
 } material_loop;
 
-typedef struct material_cable {
+typedef struct SUBJECT(form) material_cable {
     uint32_t wales PARAMETER(parameter_unit_one, 0, 16, "Stitches in each of the 2 strands, 0 for none");
     uint32_t first PARAMETER(parameter_unit_one, 0, 4095, "Wale the cable starts at in the chart");
     float courses PARAMETER(parameter_unit_one, 2.0F, 200.0F, "Courses from one crossing to the next of the same strand") USUAL(8.0F, 32.0F);
@@ -60,16 +60,16 @@ typedef struct material_cable {
 
 // --- [KNIT]
 
-typedef struct material_floats {
+typedef struct SUBJECT(pattern) material_floats {
     uint32_t carried PARAMETER(parameter_unit_one, 0, 1, "1 where the yarn a course is not knitting runs on behind its stitches, as in Fair Isle");
     float slack PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Courses a carried yarn sags between the stitches that hold it, tight at 0") USUAL(0.0F, 0.6F);
 } material_floats;
 
-typedef struct ROLE(substance, 0.05F) material_knit {
+typedef struct ROLE(substance, 0.05F) SUBJECT(pattern) material_knit {
     material_yarn yarn;
     material_yarn_dye_rows dyes MEANING("Colors the chart and the stripes name");
     material_yarn_order stripes MEANING("Dye of course after course, none for one color");
-    uint32_t seed MEANING("Draw of the fabric");
+    uint32_t seed SEED("Draw of the fabric");
     material_loop loop;
     material_chart chart;
     material_floats floats;

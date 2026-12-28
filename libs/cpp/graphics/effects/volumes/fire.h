@@ -145,8 +145,8 @@ static inline auto sheet_crossed(const float2 depths) -> float {
     };
     const auto burned = [&] {
         const uint field = seeded(flame.seed);
-        const auto folds = fbm(branch(field, 0U), flame.octaves);
-        const auto wind = gradient_noise(branch(field, 1U));
+        const auto folds = perlin_noise(branch(field, 0U), flame.octaves);
+        const auto wind = perlin_noise(branch(field, 1U));
         const auto fuel = [&](const float3 at) {
             const float rise = risen(at);
             const float2 across = aside(at);

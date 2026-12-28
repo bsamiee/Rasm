@@ -26,22 +26,22 @@ typedef struct metal_star_parameters {
     packed_float2 streak MEANING("Distance the field moves while the shutter is open");
     packed_float3 zenith MEANING("Angle from the zenith in radians, its rise along x and y and its value at the origin");
     packed_float3 extinction MEANING("Optical depth of red, green and blue air at the zenith");
-    float flight PARAMETER("levels", -__FLT_MAX__, __FLT_MAX__, "Levels flown past while the shutter is open");
-    float instrument_radius PARAMETER("field", 0.0F, __FLT_MAX__, "Half width of the instrument's spread");
-    float halo PARAMETER("1", 0.0F, 1.0F, "Share of light scattered into a halo");
-    float halo_radius PARAMETER("field", 0.0F, __FLT_MAX__, "Radius at which the halo starts to fall");
-    float halo_falloff PARAMETER("1", 1.0F, 8.0F, "Half the power of distance the halo falls by");
-    float spikes PARAMETER("1", 0.0F, 1.0F, "Share of light in the spikes");
-    float spike_length PARAMETER("field", 0.0F, __FLT_MAX__, "Distance at which a spike has half its light");
-    float spike_width PARAMETER("1", 0.0F, __FLT_MAX__, "Width of a spike over that of the core");
-    float spike_count PARAMETER("1", 0.0F, metal_star_most_spikes, "Spikes of each star");
-    float spike_angle PARAMETER("rad", -3.1415927F, 3.1415927F, "Turn of the spikes, one for the whole instrument");
-    float twinkle PARAMETER("stops", 0.0F, __FLT_MAX__, "Swing of a star's light at the zenith") USUAL(0.0F, 2.0F);
-    float twinkle_rate PARAMETER("Hz", 0.0F, __FLT_MAX__, "Swings each second") USUAL(1.0F, 30.0F);
-    float twinkle_color PARAMETER("1", 0.0F, 1.0F, "Parting of the swings of red and blue for each air mass past the first");
-    float shutter PARAMETER("s", 0.0F, __FLT_MAX__, "Time the shutter stays open, over which twinkling averages out");
-    float floor PARAMETER("light", 0.0F, __FLT_MAX__, "Light under which a star ends") USUAL(1e-5F, 1e-3F);
-    float crowding PARAMETER("1", 0.0F, __FLT_MAX__, "Stars of a level a pixel holds before it takes their mean, 0 for never") USUAL(1.0F, 8.0F);
+    float flight PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Levels flown past while the shutter is open");
+    float instrument_radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Half width of the instrument's spread");
+    float halo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light scattered into a halo");
+    float halo_radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Radius at which the halo starts to fall");
+    float halo_falloff PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Half the power of distance the halo falls by");
+    float spikes PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light in the spikes");
+    float spike_length PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Distance at which a spike has half its light");
+    float spike_width PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Width of a spike over that of the core");
+    float spike_count PARAMETER(parameter_unit_one, 0.0F, metal_star_most_spikes, "Spikes of each star");
+    float spike_angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the spikes, one for the whole instrument");
+    float twinkle PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Swing of a star's light at the zenith") USUAL(0.0F, 2.0F);
+    float twinkle_rate PARAMETER(parameter_unit_hertz, 0.0F, __FLT_MAX__, "Swings each second") USUAL(1.0F, 30.0F);
+    float twinkle_color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Parting of the swings of red and blue for each air mass past the first");
+    float shutter PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time the shutter stays open, over which twinkling averages out");
+    float floor PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light under which a star ends") USUAL(1e-5F, 1e-3F);
+    float crowding PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Stars of a level a pixel holds before it takes their mean, 0 for never") USUAL(1.0F, 8.0F);
 } metal_star_parameters;
 
 static_assert(sizeof(metal_star_parameters) == 744U && alignof(metal_star_parameters) == 8U);
@@ -82,15 +82,15 @@ static inline auto air_mass(const float zenith) -> float {
 [[gnu::noinline]] static inline auto star_swing(const float time, const float rate, const uint key, const float parting) -> float3 {
     const auto phase = lattice_at(time, rate);
     const float2 step(parting, 0.0F);
-    const float middle = gradient_noise(phase, key);
-    return parting == 0.0F ? float3(middle) : float3(gradient_noise(phase.shifted(-step), key), middle, gradient_noise(phase.shifted(step), key));
+    const float middle = perlin_noise(phase, key);
+    return parting == 0.0F ? float3(middle) : float3(perlin_noise(phase.shifted(-step), key), middle, perlin_noise(phase.shifted(step), key));
 }
 
 template <typename Stars>
 static inline auto star_twinkle(const Stars stars, const float time, const uint key, const float air) -> float3 {
     constexpr float depth_power = 11.0F / 12.0F;
     const float swing = stars.twinkle * metal::powr(air, depth_power) * metal::rsqrt(1.0F + 2.0F * stars.twinkle_rate * stars.shutter);
-    const float deviation = noise_deviation * swing;
+    const float deviation = swing / noise_reach;
     return metal::exp2(swing * star_swing(time, stars.twinkle_rate, key, stars.twinkle_color * (air - 1.0F)) - 0.5F * M_LN2_F * deviation * deviation);
 }
 

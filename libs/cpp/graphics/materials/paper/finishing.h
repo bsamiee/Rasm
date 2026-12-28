@@ -6,19 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.05F) material_paper_coating {
-    packed_float3 color COLOR("Color of a thick layer of the coating, linear Rec.709");
-    float weight PARAMETER(parameter_unit_kilogram_per_square_meter, 0.0F, 0.2F, "Mean mass laid on a square meter of one side, 0 for an uncoated sheet") USUAL(0.005F, 0.03F);
-    float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 300.0F, 5000.0F, "Mass over volume of the dried coating") USUAL(1100.0F, 1700.0F);
-    float scattering PARAMETER(parameter_unit_square_meter_per_kilogram, 0.0F, 1000.0F, "Light a kilogram over a square meter turns back") USUAL(80.0F, 250.0F);
-    float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Curtain that follows the sheet at 0, blade that scrapes it level at 1, filling hollows with what it takes off the crests");
-    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the coating") USUAL(0.15F, 0.6F);
-    float brightener PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ultraviolet the coating takes in that a brightener gives back as blue light") USUAL(0.0F, 0.6F);
-    uint32_t sides PARAMETER(parameter_unit_one, 1, 2, "Sides coated");
-    STAGE
-} material_paper_coating;
-
-typedef struct ROLE(finish, 0.05F) material_calendering {
+typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_calendering {
     field_pressing engraving MEANING("Figure standing out of the roll, its lengths in meters, none for a plain one");
     float plane PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Height over the middle of the sheet the roll comes down to, below every hollow for a sheet pressed all over") USUAL(-0.0001F, 0.0002F);
     float give PARAMETER(parameter_unit_meter, 0.0000001F, 0.005F, "Height over which fibers yield before they lie against the roll") USUAL(0.000001F, 0.00005F);
@@ -48,31 +36,6 @@ typedef struct ROLE(finish, 0.05F) material_calendering {
 #include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline auto material_paper_coating::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float farthest = 32.0F;
-    const auto coated = [&] {
-        const float depth = weight / density;
-        const float share = 1.0F / (1.0F + metal::exp(metal::clamp(2.0F * leveling * held.height.value / depth, -farthest, farthest)));
-        const float taken = 4.0F * leveling * share * (1.0F - share);
-        const float laid = 2.0F * depth * share;
-        const Dual<2> face = held.height.mapped(held.height.value + laid, 1.0F - taken, 2.0F * leveling * taken * (1.0F - 2.0F * share) / depth);
-        const float covered = metal::saturate(2.0F * laid / depth);
-        const shading::Sheet layer = shading::layer_light(Pigment::from(float3(color), scattering) * (density * laid));
-        const shading::Sheet front = laid_over(layer, shading::sheet_light(held.surface));
-        const float4 beneath = held.surface.fluorescence;
-        const float2 given(brightener * covered, beneath.a * layer.transmitted.b * layer.transmitted.b);
-        const float glow = given.x + given.y;
-        const auto finished = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::fluorescence, &metal_surface_properties::thickness>(
-            shading::lit_through(held.surface, sides > 1U ? laid_over(front, layer) : front),
-            metal::mix(held.surface.roughness, roughness, covered),
-            held.surface.anisotropy * (1.0F - covered),
-            float4(safe_div(shading::brightener_light * given.x + beneath.rgb * given.y, float3(glow), beneath.rgb), metal::min(glow, 1.0F)),
-            held.surface.thickness + laid * float(sides));
-        return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::pores>(finished, face, face, held.pores * (1.0F - covered));
-    };
-    return weight > 0.0F ? coated() : held;
-}
 
 inline auto material_calendering::operator()(const Surface_state held) const -> Surface_state {
     constexpr float hardest = 1.0e-7F;

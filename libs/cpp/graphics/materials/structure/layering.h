@@ -24,14 +24,9 @@
 
 enum { material_fold_octaves = 12, material_rhythm_doublings = 16 };
 
-#ifdef __METAL_VERSION__
-constexpr constant float2 laguerre_nodes = 2.0F + float2(-M_SQRT2_F, M_SQRT2_F);
-constexpr constant float2 laguerre_weights = 0.25F * float2(2.0F + M_SQRT2_F, 2.0F - M_SQRT2_F);
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_fold {
+typedef struct SUBJECT(relief) material_fold {
     float amplitude PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Rise of a crest above its undisturbed layer") USUAL(0.0F, 0.1F);
     float wavelength PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance between crests across their hinges") USUAL(0.01F, 1.0F);
     float hinge PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance a crest runs along its hinge") USUAL(0.05F, 3.0F);
@@ -50,7 +45,7 @@ typedef struct material_fold {
 
 ROWS(material_fold);
 
-typedef struct material_shear {
+typedef struct SUBJECT(relief) material_shear {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between bands of shear, 0 for none") USUAL(0.05F, 1.0F);
     float width PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Mean width of a band") USUAL(0.01F, 0.3F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the width");
@@ -65,7 +60,7 @@ typedef struct ROLE(finish, 1.0F) material_flow {
     material_fold_rows folds MEANING("Folds of the block, youngest first");
     material_shear shear MEANING("Bands it sheared along before they folded it");
     material_attitude attitude MEANING("Direction of the bands and of the travel along them");
-    uint32_t seed MEANING("Draw of the block");
+    uint32_t seed SEED("Draw of the block");
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return shear.spacing > 0.0F || folds.count > 0U; }
 
@@ -76,12 +71,12 @@ typedef struct ROLE(finish, 1.0F) material_flow {
 
 ROWS(material_flow);
 
-typedef struct material_variation {
+typedef struct SUBJECT(variation) material_variation {
     float contrast PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Coefficient of variation of a constituent's concentration between layers");
     float coherence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that variation each thicker group takes, layers of a group being alike at 1");
 } material_variation;
 
-typedef struct material_rhythm {
+typedef struct SUBJECT(pattern) material_rhythm {
     float thickness PARAMETER(parameter_unit_meter, 0.000001F, 10.0F, "Mean thickness of a layer");
     float variation PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Coefficient of variation of the thickness") USUAL(0.3F, 1.0F);
     float correlation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thickness variation each thicker group takes, neighbors being alike at 1") USUAL(0.1F, 0.5F);
@@ -90,10 +85,10 @@ typedef struct material_rhythm {
     float gradation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thinner half of a group over which its contact with the other half grades") USUAL(0.0F, 0.4F);
     float fading PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Side a contact grades to: the layer above at 1, sharp at its base, the layer below at -1, both alike at 0");
     uint32_t doublings PARAMETER(parameter_unit_one, 0, material_rhythm_doublings, "Halvings from the thickest group down to a layer");
-    uint32_t seed MEANING("Draw of the sequence");
+    uint32_t seed SEED("Draw of the sequence");
 } material_rhythm;
 
-typedef struct material_accretion {
+typedef struct SUBJECT(pattern) material_accretion {
     packed_float2 nuclei PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the places growth started from, along the floor and across it, 0 for growth from a level floor")
         USUAL(0.0F, 0.4F);
     float relief PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Fall of the first bands from such a place to the hollow beside it, half the distance between them growing round domes")
@@ -108,7 +103,7 @@ typedef struct material_accretion {
 
 typedef enum material_contact : uint32_t { material_contact_lamina, material_contact_bed } material_contact;
 
-typedef struct material_seam {
+typedef struct SUBJECT(pattern) material_seam {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Mean thickness of the seam on a contact") USUAL(0.0F, 0.02F);
     float occupancy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the contacts that hold one");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance along a contact over which its seam swells and dies, or length of the lenses it broke into, 0 for a seam alike everywhere")
@@ -124,7 +119,7 @@ typedef struct material_seam {
 #endif
 } material_seam;
 
-typedef struct material_terraces {
+typedef struct SUBJECT(relief) material_terraces {
     float steepness PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Slope of the broken edge of a layer, 0 for layers worn into one slope") USUAL(0.5F, 4.0F);
     float curl PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the free edge of a layer lifts") USUAL(0.0F, 0.004F);
     float curl_reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance from its edge over which it lifts") USUAL(0.001F, 0.01F);
@@ -133,7 +128,7 @@ typedef struct material_terraces {
 #endif
 } material_terraces;
 
-typedef struct material_splitting {
+typedef struct SUBJECT(pattern) material_splitting {
     material_roughness walls MEANING("Shape of the break across the layers, of no amplitude where the body is sawn");
     float riser PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a layer its broken edge slopes over, 0 for steps cut square") USUAL(0.03F, 0.8F);
     material_contact contact MEANING("Contacts it parts along");
@@ -145,7 +140,7 @@ typedef struct material_splitting {
 #endif
 } material_splitting;
 
-typedef struct material_rings {
+typedef struct SUBJECT(pattern) material_rings {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from the joint that let the water in to the first ring, 0 for none") USUAL(0.002F, 0.05F);
     float growth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Share each ring is wider by than the one before it") USUAL(0.0F, 0.5F);
     float gathering PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Power by which the mineral rises towards the outer rim of a ring, 0 staining it evenly") USUAL(0.0F, 8.0F);
@@ -154,7 +149,7 @@ typedef struct material_rings {
 #endif
 } material_rings;
 
-typedef struct material_layering {
+typedef struct SUBJECT(pattern) material_layering {
     material_fold_rows folds MEANING("Folds of the layers, youngest first");
     material_rhythm beds;
     material_rhythm laminae;
@@ -163,7 +158,7 @@ typedef struct material_layering {
     float foreset PARAMETER(parameter_unit_radian, 0.0F, 0.7F, "Steepest dip of laminae inside a bed") USUAL(0.0F, 0.6F);
     float tangency PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Flattening of a dipping lamina toward the base of its bed");
     float wander PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Spread of the dip direction between beds");
-    uint32_t seed MEANING("Draw of the block");
+    uint32_t seed SEED("Draw of the block");
 #ifdef __METAL_VERSION__
     auto restored(const struct Strata_point block) const -> struct Strata_point;
     auto restored(const Surface_location at) const -> struct Strata_point;
@@ -173,7 +168,7 @@ typedef struct material_layering {
 #endif
 } material_layering;
 
-typedef struct material_cloud {
+typedef struct SUBJECT(color) material_cloud {
     float size PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness of the largest cloud across the layers, 0 for none") USUAL(0.002F, 0.5F);
     float stretch PARAMETER(parameter_unit_one, 0.05F, 100.0F, "Length of a cloud along the layers over its thickness, below 1 for columns through them") USUAL(1.0F, 12.0F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of the content between clouds");
@@ -185,7 +180,7 @@ typedef struct material_cloud {
 #endif
 } material_cloud;
 
-typedef struct material_dispersion {
+typedef struct SUBJECT(variation) material_dispersion {
     material_variation grading MEANING("Change of the content from layer to layer");
     material_cloud clouds MEANING("Broad clouds that drift through the layers");
     material_cloud veils MEANING("Fine veils within them");
@@ -274,7 +269,7 @@ struct Strata_point {
     }
 
     auto drift(const float reach, const uint field) const -> Dual<3> {
-        const auto wave = gradient_noise(field).scaled(safe_div(1.0F, reach));
+        const auto wave = perlin_noise(field).scaled(safe_div(1.0F, reach));
         const auto flat = surface(0U);
         return metal::any(bulge.slope != 0.0F) ? wave(Place<3, 3, true>{{{{flat.at[0], flat.at[1], bulge}}}, pixel, int3(0), 0U, 0U}) : wave(flat);
     }
@@ -357,15 +352,15 @@ struct Split_face {
     const auto unfolded = [&] {
         const float2 heading = rotation(bearing)[0];
         const auto place = flat.turned(heading).place().scaled(safe_div(float3(1.0F), float3(wavelength, persistence, hinge)));
-        const auto crests = gradient_noise(field).then([bent = cuspation](const auto level, const auto at) {
-            const auto cusped = [&] { return (noise_deviation * metal::sqrt(M_2_PI_F) - at.magnitude(level)) * metal::copysign(metal::rsqrt(1.0F - M_2_PI_F), bent); };
+        const auto crests = perlin_noise(field).then([bent = cuspation](const auto level, const auto at) {
+            const auto cusped = [&] { return (metal::sqrt(M_2_PI_F) / noise_reach - at.magnitude(level)) * metal::copysign(metal::rsqrt(1.0F - M_2_PI_F), bent); };
             return bent != 0.0F ? mix(level, cusped(), metal::abs(bent)) : level;
         });
         const Octaves<> halved{.spectrum = {.detail = float(steps.count) - 1.0F, .roughness = roughness, .lacunarity = lacunarity, .turn = math_golden_angle}};
-        const Dual<3> swell = crests.octaves(halved)(place) * (amplitude * summed_octaves(roughness, float(steps.count)));
+        const Dual<3> swell = crests.octaves(halved)(place) * (amplitude * metal::sqrt(summed_octaves(roughness * roughness, float(steps.count))));
         const auto zoned = [&] {
-            const float still = noise_deviation * normal_quantile(calm);
-            return swell * gradient_noise(field).scaled(1.0F / lacunarity).shaped(smooth_step(still, still + noise_deviation))(place);
+            const float still = normal_quantile(calm);
+            return swell * gradient_noise(field).scaled(1.0F / lacunarity).shaped(smooth_step(still, still + 1.0F))(place);
         };
         const Dual<3> rise = calm > 0.0F ? zoned() : swell;
         const Dual<3> slip = rise * vergence;
@@ -495,7 +490,7 @@ static inline auto sample_layer_group(const material_rhythm sequence, const Laye
         .key = branch(field, as_type<uint>(int(first)))
     };
 
-    const float wedge = sequence.pinching * noise_deviation;
+    const float wedge = sequence.pinching / noise_reach;
     const float gain = metal::rsqrt(1.0F + wedge * wedge);
     const auto halved = [&](const uint step, const Layer_group held) {
         const Dual<3> body = held.roof - held.base;
@@ -639,14 +634,14 @@ inline auto material_seam::laid(const Stratigraphy_sample layers, const uint fie
         const auto rate = float3(safe_div(1.0F, reach));
         const auto toothed = [&] {
             const float2 pitch(safe_div(1.0F, tooth), 0.0F);
-            return (gradient_noise(branch(field, 1U)).scaled(pitch.xyx).shaped(smooth_step(-noise_deviation, noise_deviation))(place) - 0.5F) * suture;
+            return (gradient_noise(branch(field, 1U)).scaled(pitch.xyx).shaped(smooth_step(-1.0F, 1.0F))(place) - 0.5F) * suture;
         };
         const auto parted = [&] {
             const Dual<3> inside = min(2.0F * Cells<Euclidean_norm, 1U>{{}, 1.0F, 0.0F}(at.surface(branch(field, as_type<uint>(host.nearest))).scaled(rate.xy)).border(), 1.0F);
             return inside * (2.0F - inside) * (2.0F * draw.y * (1.0F + swelling));
         };
         const Dual<3> distance = suture > 0.0F ? host.above() - toothed() : host.above();
-        const Dual<3> swelled = necking < 1.0F ? draw.y + gradient_noise(field).scaled(rate)(place) * swelling : Dual<3>();
+        const Dual<3> swelled = necking < 1.0F ? draw.y + perlin_noise(field).scaled(rate)(place) * swelling : Dual<3>();
         const Dual<3> level = necking > 0.0F && reach > 0.0F ? mix(swelled, parted(), necking) : swelled;
         const Dual<3> half_width = max(level, 0.0F) * thickness;
         const auto transition = smooth_step(-0.5F * gradation, 0.5F * gradation);
@@ -712,7 +707,7 @@ inline auto material_splitting::split(const Strata_point sawn, const Surface_loc
     constexpr float steepest = 0.35F;
     constexpr float skin = 0x1p-5F;
     const float3 outward = at.normal();
-    const Dual<3> rough = walls.volume(at, field, origin);
+    const Dual<3> rough = walls.volume(at.shifted(origin), field);
     const Stratigraphy_sample met = read(sawn.raised(rough, outward));
     const Layer layer = contact == material_contact_bed ? met.bed : met.lamina;
     const float facing = metal::dot(outward, layer.normal);

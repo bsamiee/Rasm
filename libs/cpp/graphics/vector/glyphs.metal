@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "glyphs.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "paths.h"

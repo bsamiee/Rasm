@@ -63,7 +63,7 @@ typedef struct Display_wall {
     float level PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of brightness between faces in stops") USUAL(0.0F, 0.3F);
     float tint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of each color between faces") USUAL(0.0F, 0.1F);
     uint32_t repeated MEANING("1 where every face shows the whole picture");
-    uint32_t seed MEANING("Draw of those differences and of bad cells");
+    uint32_t seed SEED("Draw of those differences and of bad cells");
 } Display_wall;
 
 typedef struct Display_screen {
@@ -668,7 +668,7 @@ static inline Display_view imaging_display_view(const imaging_display display) {
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
@@ -895,7 +895,7 @@ static inline auto wall_index(const Display_face face, const Display_wall wall, 
     return uint2(metal::clamp(metal::floor(point / (float2(face.size) + float2(wall.gap)) + 0.5F * count), 0.0F, count - 1.0F));
 }
 
-static inline auto wall_face(const Display_face face, const Display_wall wall, const uint2 at) -> Wall_face {
+[[gnu::always_inline]] static inline auto wall_face(const Display_face face, const Display_wall wall, const uint2 at) -> Wall_face {
     const float2 count = float2(faces(wall));
     const float2 size = face.size;
     const float2 pitch = size + float2(wall.gap);
@@ -1108,7 +1108,7 @@ template <typename Display, typename Masked, typename Read, typename Zones>
         };
         const float2 inset = metal::min(seen.center, size - seen.center);
         const float edge = backlight.edge_width > 0.0F ? backlight.edge_glow * metal::exp(-metal::max(metal::min(inset.x, inset.y), 0.0F) / backlight.edge_width) : 0.0F;
-        const auto uneven = [&] { return 1.0F + backlight.unevenness * gradient_noise(seen.center / backlight.patch + 17.0F * float2(face.index), branch(screen->wall.seed, 2U)) / noise_deviation; };
+        const auto uneven = [&] { return 1.0F + backlight.unevenness * gradient_noise(seen.center / backlight.patch + 17.0F * float2(face.index), branch(screen->wall.seed, 2U)); };
         const float even = backlight.unevenness > 0.0F && backlight.patch > 0.0F ? metal::max(uneven(), 0.0F) : 1.0F;
         const float3 light = metal::mix(indexed ? resolved : spread(), zone, screen->leak) + edge;
         return cells->emission * even * metal::powr(upright, cells->falloff) * colored(display->phosphor.primaries, light);
@@ -1142,7 +1142,7 @@ struct Beamed {
     float light;
 };
 
-static inline auto projected(const Display_projection projection, const Display_face face, const float pitch, const Sight seen) -> Beamed {
+[[gnu::always_inline]] static inline auto projected(const Display_projection projection, const Display_face face, const float pitch, const Sight seen) -> Beamed {
     const float2 turn = bearing(projection.aim[0]);
     const float2 nod = bearing(projection.aim[1]);
     const float3 forward(nod.x * turn.y, -nod.y, nod.x * turn.x);

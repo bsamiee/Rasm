@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/effects/storm.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -19,12 +20,13 @@
 extern "C" {
 #endif
 
-enum { effect_drops_most = 16384, effect_drops_most_arrivals = 512, effect_drops_most_strokes = 64, effect_drops_most_neighbors = 288 };
+enum { effect_drops_most = 16384, effect_drops_most_arrivals = 512, effect_drops_most_strokes = 64 };
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_drops_role : uint32_t {
     effect_drops_role_picture MEANING("The scene seen through the wet pane"),
-    effect_drops_role_scene MEANING("Light of the scene behind the pane, premultiplied, which the caller gives"),
-    effect_drops_role_form MEANING("Height of the water in millimeters, its slope to the right and down, and micrometers of fog"),
+    effect_drops_role_scene MEANING("Light of the scene behind what the picture shows of the pane, premultiplied, which the caller gives"),
+    effect_drops_role_whole MEANING("Light of the scene behind the whole pane at any size, with its smaller levels, which the caller gives for a tile. Without it drops show the tile alone"),
+    effect_drops_role_form MEANING("Height of the water in millimeters, its slope to the right and down, and micrometers of fog. One the caller gives is drawn as it is, and the pane stands still"),
     effect_drops_role_drops MEANING("Drops on the pane as effect_drop, kept from frame to frame"),
     effect_drops_role_film MEANING("Micrometers of water left behind by running drops, and of fog, kept from frame to frame")
 } effect_drops_role;
@@ -45,10 +47,8 @@ typedef struct effect_drops_stroke {
 } effect_drops_stroke;
 
 typedef struct effect_drops {
-    shading_weather_wind wind;
-    shading_weather_precipitation fall;
     packed_float3 facing MEANING("Unit normal of the wet side, y up. The eye looks out through the pane");
-    packed_float2 size PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Sides of the part of the pane the picture shows") USUAL(0.1F, 2.0F);
+    packed_float2 size PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Sides of the pane") USUAL(0.1F, 2.0F);
     packed_float2 contact PARAMETER(parameter_unit_radian, 0.05F, 3.0F, "Angle at which the edge of a drop draws back, and at which it moves on. Far apart on dirty glass, close on waxed")
         USUAL(0.2F, 1.9F);
     float retention PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Hold of the pane over that the angles give") USUAL(0.5F, 1.5F);
@@ -56,9 +56,8 @@ typedef struct effect_drops {
     float viscosity PARAMETER(parameter_unit_pascal_second, 0.0001F, 100.0F, "Resistance to flow, 0.001 for water");
     float width PARAMETER(parameter_unit_one, 0.1F, 100.0F, "Width of a drop that strikes over the one the rainfall gives it") USUAL(0.5F, 3.0F);
     float start PARAMETER(parameter_unit_one, 0.0F, 0.8F, "Share of the pane drops cover when it starts") USUAL(0.0F, 0.4F);
-    float condensing PARAMETER(parameter_unit_millimeter_per_hour, 0.0F, 10.0F, "Water of the air that settles on the pane as fog") USUAL(0.0F, 0.1F);
-    float drying PARAMETER(parameter_unit_millimeter_per_hour, 0.0F, 10.0F, "Water the air takes from it") USUAL(0.0F, 0.5F);
-    float angle PARAMETER(parameter_unit_radian, 0.01F, 3.0F, "Angle the picture spans across, which decides how far a drop turns the scene") USUAL(0.3F, 1.5F);
+    float condensing PARAMETER(parameter_unit_millimeter_per_hour, -10.0F, 10.0F, "Water of the air that settles on the pane as fog, below 0 where a warm pane clears") USUAL(-0.1F, 0.1F);
+    float angle PARAMETER(parameter_unit_radian, 0.01F, 3.0F, "Angle the pane spans across, which decides how far a drop turns the scene") USUAL(0.3F, 1.5F);
     uint32_t capacity PARAMETER(parameter_unit_one, 16, effect_drops_most, "Most drops at once") USUAL(1024, 8192);
     uint32_t seed SEED("Draw of the drops");
 } effect_drops;
@@ -67,11 +66,13 @@ typedef struct effect_drops_frame {
     packed_float2 size;
     packed_float2 pull MEANING("Acceleration along the pane to the right and down, in m/s2");
     packed_float2 blown MEANING("Push of the wind along the pane over the radius of a drop, in m2/s2");
+    packed_float4 placed MEANING("Corner of the picture on the pane, then its size, as shares of the pane");
+    packed_float4 seen MEANING("The same of the light the drops show");
     float shape MEANING("Volume of a drop over the cube of its half width");
     float cosine MEANING("Cosine of the angle a drop stands at");
     float sine;
-    float held MEANING("Force that holds a drop for each meter of its half width, in N/m");
-    float drag MEANING("Force against a running drop for each meter of its half width and each m/s, in N s/m2");
+    float held MEANING("Force that holds a drop over its half width and the density of water, in m3/s2");
+    float drag MEANING("Force against a running drop over its half width, its speed and that density, in m2/s");
     float capillary MEANING("Viscosity over tension, in s/m");
     float standing MEANING("Half width of the largest drop that stands, in meters");
     float finest MEANING("Width of the finest drop that strikes, in meters");
@@ -82,7 +83,8 @@ typedef struct effect_drops_frame {
     float elapsed MEANING("Seconds of this step");
     float cell MEANING("Meters across a cell of drops");
     float pixel MEANING("Meters across a pixel");
-    float focal MEANING("Pixels light turned by 45 degrees moves in the picture");
+    float texel MEANING("Meters across a texel of the film");
+    float focal MEANING("Meters along the pane by which light turned by 45 degrees moves in the scene");
     uint32_t across;
     uint32_t down;
     uint32_t held_drops MEANING("Drops held from before");
@@ -95,25 +97,27 @@ typedef struct effect_drops_frame {
 } effect_drops_frame;
 
 static_assert(sizeof(effect_drop) == 24U && alignof(effect_drop) == 4U && sizeof(effect_drops_stroke) == 28U && alignof(effect_drops_stroke) == 4U);
-static_assert(sizeof(effect_drops) == 120U && alignof(effect_drops) == 4U && __builtin_offsetof(effect_drops, retention) == 80U);
-static_assert(sizeof(effect_drops_frame) == 124U && alignof(effect_drops_frame) == 4U && __builtin_offsetof(effect_drops_frame, across) == 88U);
+static_assert(sizeof(effect_drops) == 64U && alignof(effect_drops) == 4U && __builtin_offsetof(effect_drops, retention) == 28U);
+static_assert(sizeof(effect_drops_frame) == 164U && alignof(effect_drops_frame) == 4U && __builtin_offsetof(effect_drops_frame, across) == 124U);
 
 #ifndef __METAL_VERSION__
 
 typedef struct effect_drops_scene {
-    effect_drops drops;
-    double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture");
-    float elapsed PARAMETER(parameter_unit_second, 0.0F, 0.1F, "Time since the picture before") USUAL(0.008F, 0.05F);
-    uint32_t stroke_count;
+    double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
     const effect_drops_stroke* _Nullable strokes MEANING("Strokes of a hand, a wiper or a breath in that time");
+    shading_weather_storm storm MEANING("Weather that strikes the pane. The inner side of a window, drawn over the outer, takes a spell without rain or wind");
+    effect_drops drops;
+    packed_float4 part PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Upper left corner and sides of what the picture shows of the pane, all 0 for the whole");
+    uint32_t stroke_count;
+    float elapsed PARAMETER(parameter_unit_second, 0.0F, 0.1F, "Time since the step before. 0 draws the pane as it stands, as every tile of one picture does") USUAL(0.008F, 0.05F);
     shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_drops_scene;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING(
-    "Passes that wet a pane, run and join its drops and draw the scene through them, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a pane it cannot draw") size_t
-    effect_drops_plan(const effect_drops_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]]
+MEANING("Passes that wet a pane, run and join its drops and draw the scene through them, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a pane it cannot draw") size_t
+effect_drops_plan(const effect_drops_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #endif
 

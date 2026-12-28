@@ -170,14 +170,14 @@ INSTANTIATE("imaging_tape_play", kernel, line_stage, Video_tape, video::played);
     const auto kept = [&] {
         const float4 sweep = prior.read(uint2(0U, 0U));
         const float4 levels = prior.read(uint2(0U, 1U));
-        return video::Oscillators{sweep.x, sweep.y, uint(sweep.z), levels.xy, levels.zw};
+        return video::Oscillators{sweep.x, sweep.y, sweep.w, uint(sweep.z), levels.xy, levels.zw};
     };
     each(Steps<video_line_limit>(raster.lines), [&](const uint row) { timing.write(float4(0.0F), uint2(2U, row)); });
     const auto last = fold(Steps<video_line_limit + video_settling_lines>(raster.lines + before),
         settled ? kept() : video::Oscillators::resting(clock, (raster.lines - before) % raster.lines),
         [&](const uint index, const video::Oscillators held) {
             const uint line = (index + raster.lines - before) % raster.lines;
-            const video::Oscillators next = held.followed(clock, set, pulses.read(uint2(0U, line)), pulses.read(uint2(1U, line)).xy);
+            const video::Oscillators next = held.followed(clock, set, line, [&](const uint column, const uint at) { return pulses.read(uint2(column, at)); });
             const int row = next.row(clock, set.vertical_roll);
             const auto draw = [&] {
                 const float gain = metal::mix(1.0F, -video::sync_level / video::Oscillators::depth(next.levels), set.leveling);
@@ -187,7 +187,7 @@ INSTANTIATE("imaging_tape_play", kernel, line_stage, Video_tape, video::played);
             (index >= before && row >= 0 && row < int(raster.active)) ? draw() : void();
             return next;
         });
-    timing.write(float4(last.phase, last.down, float(last.field), 1.0F), uint2(0U, 0U));
+    timing.write(float4(last.phase, last.down, float(last.field), last.end), uint2(0U, 0U));
     timing.write(float4(last.levels, last.burst), uint2(0U, 1U));
 }
 

@@ -223,7 +223,7 @@ struct Sky_mode {
 [[kernel, required_threads_per_threadgroup(sky_profile_threads, 1, 1)]] void sky_profile(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> frame [[texture(1)]],
     metal::texture2d<float> matte [[texture(2)]],
-    constant Sky_profile& settings [[buffer(0)]],
+    constant imaging_sky& settings [[buffer(0)]],
     const uint index [[thread_index_in_threadgroup]],
     const uint wave [[simdgroup_index_in_threadgroup]],
     const uint waves [[simdgroups_per_threadgroup]]) {
@@ -352,14 +352,15 @@ struct Sky_mode {
 [[kernel]] void sky_sweep(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> mask [[texture(1)]],
     metal::texture2d<float, metal::access::read> reached [[texture(2)]],
-    constant Sky_sweep& sweep [[buffer(0)]]) {
+    constant imaging_sky& sky [[buffer(0)]],
+    constant uint& heading [[buffer(1)]]) {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(output);
-    const bool across = sweep.axis < 2U;
-    const bool reverse = (sweep.axis & 1U) != 0U;
+    const bool across = heading < 2U;
+    const bool reverse = (heading & 1U) != 0U;
     const uint2 oriented = across ? position : position.yx;
     const uint length = across ? extent.x : extent.y;
-    const float adjacent = metal::powr(sweep.retention, 1.0F / float(metal::max(length - 1U, 1U)));
+    const float adjacent = metal::powr(sky.retention, 1.0F / float(metal::max(length - 1U, 1U)));
     static_cast<void>(fold(Steps<sky_sweep_texels>(oriented.x == 0U ? length : 0U), 0.0F, [&](const uint step, const float carry) {
         const uint2 along(reverse ? length - 1U - step : step, oriented.y);
         const uint2 cell = across ? along : along.yx;

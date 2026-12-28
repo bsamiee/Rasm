@@ -1,6 +1,4 @@
-#import <Metal/MTLDevice.h>
-#import <Metal/MTLPixelFormat.h>
-#import <Metal/MTLTexture.h>
+#import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -11,16 +9,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <map>
+#include <initializer_list>
+#include <iterator>
 #include <numbers>
-#include <numeric>
 #include <ranges>
-#include <span>
-#include <utility>
 #include <vector>
 
-#include "graphics/scheduling/plan.hpp"
-#include "passes.hpp"
+#include "metal/operation.hpp"
 
 extern "C" {
 #include "graphics/imaging/relief/erosion.h"
@@ -32,87 +27,63 @@ namespace imaging {
 
 namespace {
 
-constexpr auto weathered_side = 32UZ;
+constexpr auto side = 32U;
+constexpr float fine = 0x1p-7F;
 
-struct Weathered {
-    std::vector<std::array<float, 4>> ground;
-    std::vector<std::array<float, 4>> beside;
+using test::metal::Supplied;
+
+struct Ground : test::metal::Operation_stage {
+    explicit Ground(std::uint32_t width = side, std::uint32_t height = side)
+        : Operation_stage{width, height} {}
+
+    auto leveled(auto height) const -> id<MTLTexture> {
+        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:size.width height:size.height mipmapped:YES];
+        descriptor.usage = MTLTextureUsageShaderRead;
+        const id<MTLTexture> heights = [device newTextureWithDescriptor:descriptor];
+        std::ranges::for_each(std::views::indices(heights.mipmapLevelCount), [&](std::size_t level) {
+            const auto block = 1U << level;
+            const auto [width, rows] = std::array{std::max(size.width >> level, 1U), std::max(size.height >> level, 1U)};
+            const auto averaged = [&](std::uint32_t at) {
+                const auto within = [&](std::uint32_t cell) { return height(((at % width) * block) + (cell % block), ((at / width) * block) + (cell / block)); };
+                return static_cast<float>(std::ranges::fold_left(std::views::indices(block * block) | std::views::transform(within), 0.0, std::plus{}) / static_cast<double>(block * block));
+            };
+            const auto texels = std::views::indices(width * rows) | std::views::transform(averaged) | std::ranges::to<std::vector>();
+            [heights replaceRegion:MTLRegionMake2D(0U, 0U, width, rows) mipmapLevel:level withBytes:texels.data() bytesPerRow:width * sizeof(float)];
+        });
+        return heights;
+    }
+
+    auto lane(auto value) const -> id<MTLTexture> {
+        return plane([&](std::uint32_t x, std::uint32_t y) { return std::array{static_cast<float>(value(x, y)), 0.0F, 0.0F, 0.0F}; });
+    }
+
+    auto worn(const imaging_erosion& asked, id<MTLTexture> heights, std::initializer_list<Supplied> also = {}, imaging_erosion_role role = imaging_erosion_role_ground) const {
+        std::array<Supplied, 3U> given{};
+        given.fill({.role = imaging_erosion_role_levels, .object = heights});
+        std::ranges::copy(also, std::next(given.begin()));
+        return picture(imaging_erosion_plan, asked, role, {given[0], given[1], given[2]});
+    }
 };
 
-auto total(const std::vector<std::array<float, 4>>& states, std::array<double, 4> weights) -> double {
-    return std::ranges::fold_left(states | std::views::transform([&](const auto& state) { return std::inner_product(state.begin(), state.end(), weights.begin(), 0.0); }), 0.0, std::plus{});
-}
-
-auto leveled(const Image& image, std::size_t side, auto height) -> id<MTLTexture> {
-    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:side height:side mipmapped:YES];
-    descriptor.usage = MTLTextureUsageShaderRead;
-    const id<MTLTexture> heights = [image.gpu.device() newTextureWithDescriptor:descriptor];
-    const auto first = std::views::indices(side * side) | std::views::transform([&](std::size_t at) { return static_cast<float>(height(at % side, at / side)); }) | std::ranges::to<std::vector>();
-    const auto left = std::ranges::fold_left(std::views::indices(heights.mipmapLevelCount), first, [&](const std::vector<float>& held, std::size_t level) {
-        const auto width = side >> level;
-        [heights replaceRegion:MTLRegionMake2D(0U, 0U, width, width) mipmapLevel:level withBytes:held.data() bytesPerRow:width * sizeof(float)];
-        const auto half = width / 2U;
-        return std::views::indices(half * half) | std::views::transform([&](std::size_t at) {
-            const auto corner = (at / half) * 2U * width + (at % half) * 2U;
-            return (held[corner] + held[corner + 1U] + held[corner + width] + held[corner + width + 1U]) / 4.0F;
-        }) | std::ranges::to<std::vector>();
-    });
-    REQUIRE(left.empty());
-    return heights;
-}
-
-auto weathered(const Image& image, const imaging_erosion& asked, std::map<std::uint32_t, id<MTLTexture>> planes, imaging_erosion_role read = imaging_erosion_role_ground) -> Weathered {
-    const auto heights = planes.at(imaging_erosion_role_levels);
-    const auto bit = [](std::uint32_t role) static { return std::uint64_t{1U} << role; };
-    const scheduling_request request{
-        .width = static_cast<std::uint32_t>(heights.width),
-        .height = static_cast<std::uint32_t>(heights.height),
-        .held = std::ranges::fold_left(planes | std::views::keys | std::views::transform(bit), std::uint64_t{}, std::bit_or{}),
-        .wanted = bit(imaging_erosion_role_ground) | bit(read)
-    };
-    std::vector<std::max_align_t> storage(imaging_erosion_plan(&asked, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
-    REQUIRE(imaging_erosion_plan(&asked, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
-    const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
-    const Relief_passes passes{image};
-    const auto placed = [&](const scheduling_resource& content) -> id<MTLTexture> {
-        const auto made = [&] { return passes.target(MTLSizeMake(content.extent[0], content.extent[1], 1U), MTLPixelFormatRGBA32Float); };
-        const bool named = content.source == scheduling_source_caller;
-        return named ? planes.try_emplace(content.role, planes.contains(content.role) ? nil : made()).first->second : made();
-    };
-    const auto resources = graphics::scheduling::listed(plan.resources, plan.resource_count) | std::views::transform(placed) | std::ranges::to<std::vector>();
-    const auto stepped = [&](const scheduling_pass& pass) {
-        const auto arguments = graphics::scheduling::listed(pass.arguments, pass.argument_count);
-        const auto of = [&](scheduling_argument_kind kind) {
-            return arguments
-                   | std::views::filter([kind](const scheduling_argument& argument) { return argument.kind == kind && (kind == scheduling_argument_kind_record || argument.resource != 0U); });
-        };
-        const auto texture = [&](const scheduling_argument& argument) { return test::metal::Texture_binding{.index = argument.slot, .texture = resources[argument.resource - 1U]}; };
-        const auto record = [&](const scheduling_argument& argument) {
-            const auto bytes = graphics::scheduling::listed(static_cast<const std::byte*>(argument.bytes), argument.size);
-            return test::metal::Buffer_binding{.index = argument.slot, .buffer = checked(image.gpu.upload(bytes))};
-        };
-        return step(pass.function,
-            MTLSizeMake(pass.grid[0], pass.grid[1], 1U),
-            of(scheduling_argument_kind_texture) | std::views::transform(texture) | std::ranges::to<std::vector>(),
-            of(scheduling_argument_kind_record) | std::views::transform(record) | std::ranges::to<std::vector>());
-    };
-    const auto steps = graphics::scheduling::listed(plan.passes, plan.pass_count) | std::views::transform(stepped) | std::ranges::to<std::vector<Step>>();
-    auto ground = image.read(planes.at(imaging_erosion_role_ground), steps);
-    return {.ground = std::move(ground), .beside = checked(image.gpu.read_texture<std::array<float, 4>>(planes.at(read)))};
+auto mean(const auto& states, auto value) -> double {
+    return std::ranges::fold_left(std::views::indices(states.size()) | std::views::transform(value), 0.0, std::plus{}) / static_cast<double>(states.size());
 }
 
 auto domain_of(float texel, metal_wrap_mode_code wrap = metal_wrap_mode_code_periodic) -> Relief_domain { return {.texel_size = {texel, texel}, .across = wrap, .down = wrap}; }
 
-auto rolling(double relief, double period) {
-    return [=](std::size_t x, std::size_t y) {
-        const double turn = 2.0 * std::numbers::pi / period;
-        return relief * (std::sin(turn * static_cast<double>(x + 2U * y)) + (0.5 * std::cos(turn * static_cast<double>(3U * x))));
-    };
-}
+constexpr auto rolling = [](std::uint32_t x, std::uint32_t y) static {
+    constexpr double turn = 2.0 * std::numbers::pi / double{side};
+    return 0.004 * (std::sin(turn * static_cast<double>(x + 2U * y)) + (0.5 * std::cos(turn * static_cast<double>(3U * x))));
+};
+constexpr auto flat = [](std::uint32_t, std::uint32_t) static { return 0.0; };
 
 constexpr Relief_erosion wall_storm{
     .storm = {.drift = {0.0F, 1.0F}, .rain = 0.01F, .film = 0.05F, .storms = 8.0F},
-    .ground = {.travel = 0.25F, .gathering = 1.0F, .soaking = 6.0F, .drying = 0.001F, .repose = 1.4F, .strength = 3.0F, .capacity = 0.02F, .abrasion = 10.0F, .settling = 40.0F}
+    .ground = {.travel = 0.25F, .gathering = 1.0F, .soaking = 6.0F, .drying = 0.001F, .repose = 1.4F, .strength = 3.0F, .beating = 0.01F, .capacity = 0.02F, .abrasion = 10.0F, .settling = 40.0F}
+};
+
+constexpr Relief_erosion striking_rain{
+    .storm = {.rain = 0.01F, .storms = 2.0F}, .ground = {.travel = 1.0F, .shedding = 1.0e6F, .repose = 1.0e6F, .strength = 1.0e6F, .selectivity = 4.5F, .beating = 0.01F}
 };
 
 }
@@ -120,26 +91,17 @@ constexpr Relief_erosion wall_storm{
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A storm wears a meter of wall alike in a picture of one tile and of four", "[gpu][relief]") {
-    with_image(weathered_side, weathered_side, [](const Image& image) static {
-        constexpr auto large = 2U * weathered_side;
-        constexpr float texel = 0x1p-7F;
-        const imaging_erosion asked{.domain = domain_of(texel), .process = wall_storm};
-        const auto height = rolling(0.004, double{weathered_side});
-        const auto one = weathered(image, asked, {{imaging_erosion_role_levels, leveled(image, weathered_side, height)}}).ground;
-        const auto four = weathered(image, asked, {{imaging_erosion_role_levels, leveled(image, large, height)}}).ground;
-        const auto lost = [&](const auto& states, std::size_t side) {
-            return std::ranges::fold_left(std::views::indices(side * side), 0.0, [&](double sum, std::size_t at) { return sum + height(at % side, at / side) - double{states[at][0]}; })
-                   / static_cast<double>(side * side);
-        };
-        const auto worn = lost(one, weathered_side);
-        CAPTURE(worn, lost(four, large));
-        CHECK(worn > 1e-6);
-        CHECK_THAT(lost(four, large), Catch::Matchers::WithinRel(worn, 1e-3));
-        CHECK(std::ranges::all_of(std::views::indices(large * large), [&](std::size_t at) {
-            const auto near = (at / large % weathered_side) * weathered_side + at % large % weathered_side;
-            return std::abs(four[at][0] - one[near][0]) < 1e-6F && std::abs(four[at][1] - one[near][1]) < 1e-6F;
-        }));
-    });
+    constexpr auto large = 2U * side;
+    const imaging_erosion asked{.domain = domain_of(fine), .process = wall_storm};
+    const Ground tile{};
+    const Ground tiles{large, large};
+    const auto one = tile.worn(asked, tile.leveled(rolling));
+    const auto four = tiles.worn(asked, tiles.leveled(rolling));
+    CHECK(mean(one, [&](std::size_t at) { return rolling(at % side, at / side) - double{one[at][0]}; }) > 1e-6);
+    CHECK(std::ranges::all_of(std::views::indices(four.size()), [&](std::size_t at) {
+        const auto& near = one[((at / large % side) * side) + (at % side)];
+        return std::abs(four[at][0] - near[0]) < 1e-6F && std::abs(four[at][1] - near[1]) < 1e-6F;
+    }));
 }
 
 TEST_CASE("All that a storm takes from the bed ends as loose matter, whatever the water still carries when it stops", "[gpu][relief]") {
@@ -147,161 +109,178 @@ TEST_CASE("All that a storm takes from the bed ends as loose matter, whatever th
     const float narrowing = GENERATE(1.0F, 0.5F);
     const float gathering = GENERATE(0.0F, 4.0F);
     const float film = GENERATE(0.01F, 1.0F);
-    with_image(weathered_side, weathered_side, [&](const Image& image) {
-        constexpr float texel = 0x1p-7F;
-        imaging_erosion asked{.domain = {.texel_size = {texel, texel * narrowing}, .across = wrap, .down = wrap}, .process = wall_storm};
-        asked.process.ground.gathering = gathering;
-        asked.process.storm.film = film;
-        const auto height = rolling(0.004, double{weathered_side});
-        const auto states = weathered(image, asked, {{imaging_erosion_role_levels, leveled(image, weathered_side, height)}}).ground;
-        const auto before = std::ranges::fold_left(std::views::indices(states.size()), 0.0, [&](double sum, std::size_t at) { return sum + height(at % weathered_side, at / weathered_side); });
-        const auto worn = before - total(states, {1.0, 0.0, 0.0, 0.0});
-        CAPTURE(static_cast<int>(wrap), narrowing, gathering, film, worn);
-        CHECK(worn / static_cast<double>(states.size()) > 1e-6);
-        CHECK_THAT(total(states, {0.0, 1.0, 0.0, 0.0}), Catch::Matchers::WithinRel(worn, 1e-2));
-        CHECK(std::ranges::all_of(
-            states, [](const auto& state) static { return state[1] >= 0.0F && state[2] >= 0.0F && std::ranges::all_of(state, [](float value) static { return std::isfinite(value); }); }));
-    });
+    imaging_erosion asked{.domain = {.texel_size = {fine, fine * narrowing}, .across = wrap, .down = wrap}, .process = wall_storm};
+    asked.process.ground.gathering = gathering;
+    asked.process.storm.film = film;
+    const Ground wall{};
+    const auto states = wall.worn(asked, wall.leveled(rolling));
+    const auto worn = mean(states, [&](std::size_t at) { return rolling(at % side, at / side) - double{states[at][0]}; });
+    CAPTURE(static_cast<int>(wrap), narrowing, gathering, film, worn);
+    CHECK(worn > 1e-6);
+    CHECK_THAT(mean(states, [&](std::size_t at) { return double{states[at][1]}; }), Catch::Matchers::WithinRel(worn, 1e-2));
+    CHECK(std::ranges::all_of(states, [](const auto& state) static { return std::isfinite(state[0]) && state[1] >= 0.0F && state[2] >= 0.0F; }));
 }
 
 TEST_CASE("Ten storms take ten times what one takes, and none takes nothing", "[gpu][relief]") {
-    with_image(weathered_side, weathered_side, [](const Image& image) static {
-        const auto height = rolling(0.004, double{weathered_side});
-        const auto worn = [&](float storms) {
-            imaging_erosion asked{.domain = domain_of(0x1p-7F), .process = wall_storm};
-            asked.process.storm.storms = storms;
-            const auto states = weathered(image, asked, {{imaging_erosion_role_levels, leveled(image, weathered_side, height)}}).ground;
-            return -total(states, {1.0, 0.0, 0.0, 0.0});
-        };
-        const auto still = worn(0.0F);
-        CHECK(std::abs(still) < 1e-5);
-        CHECK_THAT(worn(1.0F) / worn(0.1F), Catch::Matchers::WithinRel(10.0, 0.05));
-    });
+    const Ground wall{};
+    const auto worn = [&](float storms) {
+        imaging_erosion asked{.domain = domain_of(fine), .process = wall_storm};
+        asked.process.storm.storms = storms;
+        const auto states = wall.worn(asked, wall.leveled(rolling));
+        return -mean(states, [&](std::size_t at) { return double{states[at][0]}; });
+    };
+    CHECK(std::abs(worn(0.0F)) < 1e-7);
+    CHECK_THAT(worn(1.0F) / worn(0.1F), Catch::Matchers::WithinRel(10.0, 0.05));
 }
 
-TEST_CASE("Hard ground keeps its height while soft ground beside it washes out", "[gpu][relief]") {
-    with_image(weathered_side, weathered_side, [](const Image& image) static {
-        const imaging_erosion asked{.domain = domain_of(0x1p-7F), .process = wall_storm};
-        const auto height = rolling(0.004, double{weathered_side});
-        const auto hard = [](std::size_t y) static { return y / 8U % 2U == 0U; };
-        const auto hardness = image.plane(weathered_side, weathered_side, [&](std::size_t, std::size_t y) { return std::array{hard(y) ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F}; });
-        const auto states = weathered(image, asked, {{imaging_erosion_role_levels, leveled(image, weathered_side, height)}, {imaging_erosion_role_hardness, hardness}}).ground;
-        const auto lost = [&](bool wanted) {
-            const auto rows = std::views::indices(states.size())
-                              | std::views::filter([&](std::size_t at) { return hard(at / weathered_side) == wanted && at / weathered_side % 8U >= 3U && at / weathered_side % 8U < 5U; });
-            return std::ranges::fold_left(rows, 0.0, [&](double sum, std::size_t at) { return sum + height(at % weathered_side, at / weathered_side) - double{states[at][0]}; });
-        };
-        CAPTURE(lost(true), lost(false));
-        CHECK(lost(false) > 1e-6);
-        CHECK(lost(true) < 0.2 * lost(false));
-    });
+TEST_CASE("One storm takes from rammed earth and from limestone what each loses outdoors", "[gpu][relief]") {
+    constexpr double rain_a_year = 0.25;
+    imaging_erosion asked{.domain = domain_of(fine), .process = striking_rain};
+    asked.process.ground.beating = 0.014F;
+    const Ground wall{};
+    const auto hardness = wall.lane([](std::uint32_t, std::uint32_t y) static { return y < side / 2U ? 0.15 : 0.3; });
+    const auto states = wall.worn(asked, wall.leveled(flat), {{.role = imaging_erosion_role_hardness, .object = hardness}});
+    const auto a_year = [&](std::size_t row) { return -double{states[row * side][0]} * rain_a_year / double{asked.process.storm.rain * asked.process.storm.storms}; };
+    CAPTURE(a_year(8U), a_year(24U));
+    CHECK((a_year(8U) > 0.1e-3 && a_year(8U) < 3.5e-3));
+    CHECK((a_year(24U) > 7e-6 && a_year(24U) < 45e-6));
 }
 
-TEST_CASE("Slanted rain wets the face turned to it, and a ledge keeps it off what lies behind", "[gpu][relief]") {
-    const auto slant = GENERATE(-0.5F, 0.5F);
-    with_image(weathered_side, weathered_side, [&](const Image& image) {
-        constexpr float texel = 0.5F;
-        const auto domain = domain_of(texel);
-        const auto arriving = [&](auto height, float leaning, float scatter) {
-            Relief_erosion rates{};
-            rates.storm.slant = {leaning, 0.0F};
-            rates.storm.scatter = scatter;
-            return image.pass("imaging_erosion_arrival", {leveled(image, weathered_side, height)}, {image.uniform(rates), image.uniform(domain)});
-        };
-        constexpr double turn = 2.0 * std::numbers::pi / double{weathered_side};
-        const auto wet = arriving([](std::size_t x, std::size_t) static { return std::sin(turn * static_cast<double>(x)); }, slant, 0.0F);
-        CHECK_THAT(total(wet, {1.0, 0.0, 0.0, 0.0}) / static_cast<double>(wet.size()), Catch::Matchers::WithinAbs(1.0, 1e-3));
-        image.each_pixel(wet, [&](std::size_t x, std::size_t y, const auto& state) {
-            CAPTURE(x, y);
-            CHECK_THAT(state[0], Catch::Matchers::WithinAbs(1.0 + (double{slant} * std::cos(turn * static_cast<double>(x)) * std::sin(turn) / double{texel}), 1e-3));
-        });
-        const auto ledge = arriving([](std::size_t x, std::size_t) static { return x == 15U || x == 16U ? 4.0 : 0.0; }, 4.0F * slant, 0.2F);
-        const auto beyond = [&](std::size_t away) { return ledge[(8U * weathered_side) + (slant > 0.0F ? 16U + away : 15U - away)][0]; };
-        CHECK(beyond(4U) < 0.01F);
-        CHECK(ledge[(8U * weathered_side) + (slant > 0.0F ? 8U : 23U)][0] > 0.9F);
-    });
+TEST_CASE("Slanted rain wears the face turned to it, and a ledge keeps it off what lies behind", "[gpu][relief]") {
+    const float slant = GENERATE(-0.5F, 0.5F);
+    constexpr float texel = 0.5F;
+    constexpr double turn = 2.0 * std::numbers::pi / double{side};
+    imaging_erosion asked{.domain = domain_of(texel), .process = striking_rain};
+    const auto arrived = [&](auto height) {
+        const Ground ground{};
+        const auto states = ground.worn(asked, ground.leveled(height));
+        const auto& [storm, bed] = asked.process;
+        return std::views::indices(states.size())
+               | std::views::transform([&](std::size_t at) { return (height(at % side, at / side) - double{states[at][0]}) / double{storm.storms * storm.rain * bed.beating}; })
+               | std::ranges::to<std::vector>();
+    };
+    asked.process.storm.slant = {slant, 0.0F};
+    const auto wet = arrived([](std::uint32_t x, std::uint32_t) static { return 0.01 * std::sin(turn * static_cast<double>(x)); });
+    CHECK(std::ranges::all_of(std::views::indices(wet.size()),
+        [&](std::size_t at) { return std::abs(wet[at] - 1.0 - (0.01 * double{slant} * std::cos(turn * static_cast<double>(at % side)) * std::sin(turn) / double{texel})) < 2e-3; }));
+    asked.process.storm.slant = {4.0F * slant, 0.0F};
+    asked.process.storm.scatter = 0.2F;
+    const auto ledge = arrived([](std::uint32_t x, std::uint32_t) static { return x == 15U || x == 16U ? 4.0 : 0.0; });
+    CHECK(std::abs(ledge[(8U * side) + (slant > 0.0F ? 20U : 11U)]) < 0.01);
+    CHECK(ledge[(8U * side) + (slant > 0.0F ? 8U : 23U)] > 0.9);
 }
 
-TEST_CASE("Wind clears open ground and leaves loose matter in the still air behind a ridge", "[gpu][relief]") {
-    const auto blowing = GENERATE(-0.8F, 0.8F);
-    with_image(weathered_side, weathered_side, [&](const Image& image) {
-        constexpr double depth = 0.25;
-        const auto heights = leveled(image, weathered_side, [](std::size_t x, std::size_t) static { return depth + (x == 4U || x == 5U ? 1.0 : 0.0); });
-        const auto loose = image.solid({static_cast<float>(depth), 0.0F, 0.0F, 0.0F}, weathered_side, weathered_side);
-        const auto blown = [&](float wake) {
-            const imaging_erosion asked{
-                .domain = domain_of(1.0F), .process = {.storm = {.push = {blowing, 0.0F}, .wake = wake, .storms = 1.0F}, .ground = {.travel = 15.0F, .repose = 0.5F, .strength = 1.0e6F}}
-            };
-            return std::ranges::fold_left(std::views::indices(24), std::pair{heights, loose}, [&](const auto& held, int) {
-                const auto states = weathered(image, asked, {{imaging_erosion_role_levels, held.first}, {imaging_erosion_role_loose, held.second}}).ground;
-                const auto at = [&](std::size_t x, std::size_t y) { return states[(y * weathered_side) + x]; };
-                return std::pair{
-                    leveled(image, weathered_side, [&](std::size_t x, std::size_t y) { return double{at(x, y)[0]} + double{at(x, y)[1]}; }),
-                    image.plane(weathered_side, weathered_side, [&](std::size_t x, std::size_t y) { return std::array{at(x, y)[1], 0.0F, 0.0F, 0.0F}; })
-                };
-            }).second;
+TEST_CASE("An edge wears back faster than the face behind it, and the foot of it slower", "[gpu][relief]") {
+    const float turned = GENERATE(0.0F, 1.0F);
+    imaging_erosion asked{.domain = domain_of(0x1p-9F, metal_wrap_mode_code_clamp), .process = striking_rain};
+    asked.process.storm.storms = 40.0F;
+    asked.process.ground.beating = 0.02F;
+    asked.process.ground.rounding = 0.004F;
+    asked.process.ground.travel = 0.1F;
+    const auto block = [&](std::uint32_t x, std::uint32_t y) { return (turned > 0.0F ? y : x) < side / 2U ? 0.01 : 0.0; };
+    const Ground ground{};
+    const auto states = ground.worn(asked, ground.leveled(block));
+    const auto lost = [&](std::uint32_t at) {
+        const auto [x, y] = turned > 0.0F ? std::array{side / 2U, at} : std::array{at, side / 2U};
+        return block(x, y) - double{states[(y * side) + x][0]};
+    };
+    CAPTURE(lost(2U), lost(15U), lost(16U));
+    CHECK(lost(15U) > 1.3 * lost(2U));
+    CHECK(lost(16U) < 0.8 * lost(2U));
+}
+
+TEST_CASE("Water runs in the channel an earlier storm cut", "[gpu][relief]") {
+    imaging_erosion asked{
+        .domain = domain_of(0x1p-6F),
+        .process = {
+            .storm = {.drift = {0.0F, 0.2F}, .rain = 0.02F, .film = 0.01F, .storms = 10.0F},
+            .ground = {
+                .travel = 0.5F, .gathering = 1.0F, .soaking = 1.0F, .repose = 0.6F, .strength = 1.1F, .selectivity = 4.5F, .beating = 0.02F, .capacity = 0.3F, .abrasion = 6.0F, .settling = 8.0F
+            }
+        }
+    };
+    const Ground slope{};
+    const auto soft = [](std::size_t x) static { return x >= 14U && x < 18U; };
+    const auto hardness = slope.lane([&](std::uint32_t x, std::uint32_t) { return soft(x) ? 0.0 : 0.6; });
+    const auto first = slope.worn(asked, slope.leveled(flat), {{.role = imaging_erosion_role_hardness, .object = hardness}});
+    const auto cut = [&](std::uint32_t x, std::uint32_t y) { return double{first[(y * side) + x][0]} + double{first[(y * side) + x][1]}; };
+    const auto loose = slope.lane([&](std::uint32_t x, std::uint32_t y) { return first[(y * side) + x][1]; });
+    const auto second = slope.worn(asked, slope.leveled(cut), {{.role = imaging_erosion_role_loose, .object = loose}}, imaging_erosion_role_runoff);
+    const auto within = mean(second, [&](std::size_t at) { return soft(at % side) ? double{second[at][1]} : 0.0; }) * double{side} / 4.0;
+    CHECK(within > 1.5 * mean(second, [&](std::size_t at) { return double{second[at][1]}; }));
+}
+
+TEST_CASE("Wind moves a dune along its own heading and off no other way", "[gpu][relief]") {
+    const double heading = GENERATE(0.0, 0.5, 2.0);
+    constexpr auto wide = 64U;
+    constexpr double texel = 0.05;
+    const auto dune = [](std::uint32_t x, std::uint32_t y) static {
+        return 0.3 * std::exp(-(std::pow(static_cast<double>(x) - 31.5, 2.0) + std::pow(static_cast<double>(y) - 31.5, 2.0)) * texel * texel / 0.32);
+    };
+    const imaging_erosion asked{
+        .domain = domain_of(static_cast<float>(texel), metal_wrap_mode_code_clamp),
+        .process = {
+            .storm = {.push = {static_cast<float>(0.1 * std::cos(heading)), static_cast<float>(0.1 * std::sin(heading))}, .wake = 0.1F, .storms = 12.0F},
+            .ground = {.travel = 1.0F, .repose = 0.6F, .strength = 1.0e6F, .settling = 3.0F}
+        }
+    };
+    const Ground sand{wide, wide};
+    const auto states = sand.worn(asked, sand.leveled(dune), {{.role = imaging_erosion_role_loose, .object = sand.lane([&](std::uint32_t x, std::uint32_t y) { return 0.2 + dune(x, y); })}});
+    const auto moved = [&](auto away) {
+        const auto about = [&](auto height) {
+            const auto above = [&](std::size_t at) { return std::max(height(at) - 0.03, 0.0); };
+            return mean(states, [&](std::size_t at) { return above(at) * static_cast<double>(away(at)); }) / mean(states, above);
         };
-        const auto behind = [&](id<MTLTexture> left) {
-            const auto states = checked(image.gpu.read_texture<std::array<float, 4>>(left));
-            return std::ranges::fold_left(
-                       std::views::iota(1UZ, 4UZ) | std::views::transform([&](std::size_t away) { return double{states[blowing > 0.0F ? 5U + away : 4U - away][0]}; }), 0.0, std::plus{})
-                   / 3.0;
-        };
-        const auto still = behind(blown(0.2F));
-        const auto open = behind(blown(0.0F));
-        CAPTURE(blowing, still, open);
-        CHECK(still >= 0.99 * depth);
-        CHECK(open < 0.2 * depth);
-    });
+        return about([&](std::size_t at) { return double{states[at][0]} + double{states[at][1]}; }) - about([&](std::size_t at) { return dune(at % wide, at / wide); });
+    };
+    const auto across = moved([](std::size_t at) static { return at % wide; });
+    const auto down = moved([](std::size_t at) static { return at / wide; });
+    CAPTURE(across, down);
+    CHECK((across * std::cos(heading)) + (down * std::sin(heading)) > 0.3);
+    CHECK(std::abs((down * std::cos(heading)) - (across * std::sin(heading))) < 0.2 * std::hypot(across, down));
 }
 
 TEST_CASE("Loose grains slide to their angle of repose and keep their volume", "[gpu][relief]") {
     const float repose = GENERATE(0.4F, 0.8F);
-    with_image(weathered_side, weathered_side, [&](const Image& image) {
-        const auto pile = [](std::size_t x, std::size_t y) static { return std::max(0.0, 8.0 - (2.0 * std::hypot(static_cast<double>(x) - 15.5, static_cast<double>(y) - 15.5))); };
-        const imaging_erosion asked{.domain = domain_of(1.0F, metal_wrap_mode_code_clamp), .process = {.storm = {.storms = 1.0F}, .ground = {.travel = 15.0F, .repose = repose, .strength = 1.0e6F}}};
-        const auto loose = image.plane(weathered_side, weathered_side, [&](std::size_t x, std::size_t y) { return std::array{static_cast<float>(pile(x, y)), 0.0F, 0.0F, 0.0F}; });
-        const auto settled = std::ranges::fold_left(std::views::indices(60), checked(image.gpu.read_texture<std::array<float, 4>>(loose)), [&](const auto& held, int) {
-            const auto lying = [&](std::size_t x, std::size_t y) { return held[(y * weathered_side) + x][0]; };
-            const auto states = weathered(image, asked, {{imaging_erosion_role_levels, leveled(image, weathered_side, lying)}, {imaging_erosion_role_loose, image.plane(held, weathered_side)}}).ground;
-            return states | std::views::transform([](const auto& state) static { return std::array{state[1], 0.0F, 0.0F, 0.0F}; }) | std::ranges::to<std::vector>();
-        });
-        const auto height = [&](std::size_t x, std::size_t y) { return settled[(y * weathered_side) + x][0]; };
-        const auto steepest = std::ranges::max(std::views::indices(weathered_side * (weathered_side - 1U)) | std::views::transform([&](std::size_t at) {
-            const auto x = (at / weathered_side) + 1U;
-            const auto y = at % weathered_side;
-            return std::max(std::abs(height(x, y) - height(x - 1U, y)), std::abs(height(y, x) - height(y, x - 1U)));
-        }));
-        CAPTURE(repose, steepest);
-        CHECK(steepest < 1.01F * repose);
-        CHECK(steepest > 0.95F * repose);
-        CHECK_THAT(total(settled, {1.0, 0.0, 0.0, 0.0}), Catch::Matchers::WithinRel(total(checked(image.gpu.read_texture<std::array<float, 4>>(loose)), {1.0, 0.0, 0.0, 0.0}), 1e-4));
+    const auto pile = [](std::uint32_t x, std::uint32_t y) static { return std::max(0.0, 8.0 - (2.0 * std::hypot(static_cast<double>(x) - 15.5, static_cast<double>(y) - 15.5))); };
+    const imaging_erosion asked{.domain = domain_of(1.0F, metal_wrap_mode_code_clamp), .process = {.storm = {.storms = 1.0F}, .ground = {.travel = 31.0F, .repose = repose, .strength = 1.0e6F}}};
+    const Ground ground{};
+    const auto start = ground.worn(asked, ground.leveled(pile), {{.role = imaging_erosion_role_loose, .object = ground.lane(pile)}});
+    const auto settled = std::ranges::fold_left(std::views::indices(30), start, [&](const auto& held, int) {
+        const auto lying = [&](std::uint32_t x, std::uint32_t y) { return double{held[(y * side) + x][1]}; };
+        return ground.worn(asked, ground.leveled(lying), {{.role = imaging_erosion_role_loose, .object = ground.lane(lying)}});
     });
+    const auto height = [&](std::size_t x, std::size_t y) { return settled[(y * side) + x][1]; };
+    const auto steepest = std::ranges::max(std::views::indices(side * (side - 1U)) | std::views::transform([&](std::size_t at) {
+        const auto [x, y] = std::array{(at / side) + 1U, at % side};
+        return std::max(std::abs(height(x, y) - height(x - 1U, y)), std::abs(height(y, x) - height(y, x - 1U)));
+    }));
+    CAPTURE(repose, steepest);
+    CHECK((steepest > 0.95F * repose && steepest < 1.01F * repose));
+    CHECK_THAT(mean(settled, [&](std::size_t at) { return double{settled[at][1]}; }), Catch::Matchers::WithinRel(mean(settled, [&](std::size_t at) { return pile(at % side, at / side); }), 1e-4));
 }
 
-TEST_CASE("What water dissolves from one place dries below it and nowhere else, all of it", "[gpu][relief]") {
-    with_image(weathered_side, weathered_side, [](const Image& image) static {
-        constexpr float texel = 0x1p-7F;
-        constexpr float dissolving = 0.0001F;
-        imaging_erosion asked{.domain = domain_of(texel, metal_wrap_mode_code_clamp), .process = wall_storm};
-        asked.process.ground.dissolving = {dissolving, 0.0F};
-        asked.process.ground.gathering = 4.0F;
-        const auto fixing = [](std::size_t x, std::size_t y) static { return x >= 15U && x < 17U && y == 4U; };
-        const auto sources = image.plane(weathered_side, weathered_side, [&](std::size_t x, std::size_t y) { return std::array{fixing(x, y) ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F}; });
-        const auto flat = leveled(image, weathered_side, [](std::size_t, std::size_t) static { return 0.0; });
-        const auto crust = weathered(image, asked, {{imaging_erosion_role_levels, flat}, {imaging_erosion_role_sources, sources}}, imaging_erosion_role_crust).beside;
-        const auto within = [&](auto holds) {
-            return std::ranges::fold_left(std::views::indices(crust.size()) | std::views::filter([&](std::size_t at) { return holds(at % weathered_side, at / weathered_side); }),
-                0.0,
-                [&](double sum, std::size_t at) { return sum + double{crust[at][0]}; });
-        };
-        const auto all = within([](std::size_t, std::size_t) static { return true; });
-        CAPTURE(all);
-        CHECK(all > 0.5 * 2.0 * double{dissolving * asked.process.storm.storms});
-        CHECK(all < 1.01 * 2.0 * double{dissolving * asked.process.storm.storms});
-        CHECK(within([](std::size_t, std::size_t y) static { return y < 3U; }) < 0.05 * all);
-        CHECK(within([](std::size_t x, std::size_t y) static { return x >= 10U && x < 22U && y >= 4U; }) > 0.8 * all);
-    });
+TEST_CASE("Water from one fixing leaves all it dissolved along its run, most of it in a rim where the run ends", "[gpu][relief]") {
+    constexpr float dissolving = 0.0001F;
+    constexpr double given = 2.0 * 8.0 * double{dissolving};
+    const imaging_erosion asked{
+        .domain = domain_of(fine, metal_wrap_mode_code_clamp),
+        .process = {
+            .storm = {.drift = {0.0F, 1.0F}, .rain = 0.03F, .film = 0.05F, .storms = 8.0F},
+            .ground = {.travel = 0.35F, .gathering = 1.0F, .drying = 0.0012F, .repose = 1.0e6F, .strength = 1.0e6F, .dissolving = {dissolving, 0.0F}, .fixing = {2.0F, 0.0F}}
+        }
+    };
+    const Ground panel{};
+    const auto fixing = panel.lane([](std::uint32_t x, std::uint32_t y) static { return (x == 15U || x == 16U) && y == 4U ? 1.0 : 0.0; });
+    const auto crust =
+        panel.worn(asked, panel.leveled(flat), {{.role = imaging_erosion_role_sources, .object = fixing}, {.role = imaging_erosion_role_supply, .object = fixing}}, imaging_erosion_role_crust);
+    const auto row = [&](std::size_t y) { return std::ranges::fold_left(std::views::indices(side), 0.0, [&](double sum, std::size_t x) { return sum + double{crust[(y * side) + x][0]}; }); };
+    const auto rows = std::views::indices(std::size_t{side}) | std::views::transform(row) | std::ranges::to<std::vector>();
+    CAPTURE(rows);
+    CHECK_THAT(std::ranges::fold_left(rows, 0.0, std::plus{}), Catch::Matchers::WithinRel(given, 0.01));
+    CHECK(rows[2] < 1e-3 * given);
+    CHECK(rows[8] > 0.01 * given);
+    CHECK(std::ranges::max(rows | std::views::drop(8)) > 3.0 * rows[8]);
 }
 
 }

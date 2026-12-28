@@ -5,7 +5,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ThemeBackdrop: ColorEffect {
+@MemberwiseInit(.public) public struct ThemeBackdrop: DrawnEffect {
     public var speed: CGFloat = 0.35
     public var accentStrength: CGFloat = 0.45
     public var center: UnitPoint = UnitPoint(x: 0.5, y: 0.35)
@@ -16,14 +16,14 @@ public import SwiftUI
 
     public var drivers: EffectDriver { speed != 0 ? .clock : [] }
 
-    public func drawing(in frame: EffectFrame) -> ColorDrawing {
+    public func draw(in frame: EffectFrame) -> EffectDraw {
         let canvas = frame.context.theme.canvas
         let glow = canvas + Float(accentStrength.unit) * (frame.context.theme.accent - canvas)
         let noise = Noise(octaves: .init(detail: 2, roughness: 0.5, lacunarity: 2), evolution: speed)
         return NoiseField(
             noise: noise, cell: CGSize(width: cloudSize, height: cloudSize), opacity: opacity, colors: [canvas, glow].map(EffectContext.color(inLinearDisplayP3:)), center: center,
             envelope: CGSize(width: spread, height: spread), seed: seed
-        ).drawing(in: frame)
+        ).draw(in: frame)
     }
 }
 

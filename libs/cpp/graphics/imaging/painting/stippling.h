@@ -20,12 +20,12 @@ typedef struct Stippling {
     packed_float4 ink;
     packed_float4 paper;
     packed_float3 luminance;
-    float least_radius PARAMETER("px", 0.0F, INFINITY, "Radius of a dot on white");
-    float greatest_radius PARAMETER("px", 0.0F, INFINITY, "Radius of a dot on black");
-    float jitter PARAMETER("1", 0.0F, 1.0F, "Share of its cell in which a dot starts away from the middle");
-    float relaxation PARAMETER("1", 0.0F, 1.0F, "Share of the way each round moves a dot to the center of its darkness");
-    float power PARAMETER("1", 0.0F, 16.0F, "Exponent on darkness. Above 1 gathers dots in the shadows");
-    float faint PARAMETER("1", 0.0F, 1.0F, "Share of the greatest dot under which dots fade out");
+    float least_radius PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Radius of a dot on white");
+    float greatest_radius PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Radius of a dot on black");
+    float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its cell in which a dot starts away from the middle");
+    float relaxation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way each round moves a dot to the center of its darkness");
+    float power PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Exponent on darkness. Above 1 gathers dots in the shadows");
+    float faint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the greatest dot under which dots fade out");
     uint32_t width MEANING("Pixels of the picture across");
     uint32_t height MEANING("Pixels of the picture down");
     uint32_t columns MEANING("Texels of the seeds texture across");

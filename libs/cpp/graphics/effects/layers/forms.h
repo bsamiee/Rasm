@@ -13,7 +13,7 @@
 #include "regions.h"
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/warping/maps.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -160,7 +160,7 @@ static inline auto raised(const field_pressing pressing, const Place<2, 2, true>
 
 static inline auto raised(const effect_layer_swell swell, const Place<2, 2, true>& at) -> Dual<2> {
     const auto bent = [&](const effect_layer_bend bend, const uint field) {
-        const auto noise = [&] { return gradient_noise(branch(swell.seed, field)).scaled(1.0F / bend.reach).animated(bend.turn)(at) * bend.depth; };
+        const auto noise = [&] { return perlin_noise(branch(swell.seed, field)).scaled(1.0F / bend.reach).animated(bend.turn)(at) * bend.depth; };
         return bend.reach > 0.0F && bend.depth != 0.0F ? noise() : Dual<2>();
     };
     const auto folded = [&] {
@@ -177,7 +177,7 @@ static inline auto raised(const effect_layer_swell swell, const Place<2, 2, true
 }
 
 static inline auto raised(const effect_layer_brushing brushing, const Place<2, 2, true>& at) -> Dual<2> {
-    const auto grooved = [&] { return fbm(brushing.seed, brushing.octaves)(turned_axes(at, brushing.angle).scaled(1.0F / float2(brushing.pitch))) * brushing.depth; };
+    const auto grooved = [&] { return perlin_noise(brushing.seed, brushing.octaves)(turned_axes(at, brushing.angle).scaled(1.0F / float2(brushing.pitch))) * brushing.depth; };
     return metal::all(float2(brushing.pitch) > 0.0F) && brushing.depth != 0.0F ? grooved() : Dual<2>();
 }
 

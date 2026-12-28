@@ -8,9 +8,9 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
@@ -186,7 +186,7 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
     const auto set = [&]() -> Particle_bed {
         const bool closed = skin.thickness > 0.0F;
         const Dual<2> depth = face.lost + max(held.surroundings.worn, 0.0F) + held.unit.break_depth.field();
-        const Relief_bands bands = pitch > 0.0F && (closed || relief > 0.0F) ? self_affine(at.coordinates(), float3(pitch), hurst, branch(seed, 1U), finest_relief, face.diameter) : Relief_bands{};
+        const Relief_bands<> bands = pitch > 0.0F && (closed || relief > 0.0F) ? self_affine(at, float3(pitch), hurst, branch(seed, 1U), finest_relief, face.diameter) : Relief_bands<>{};
         const Dual<2> margin = closed ? (2.0F * (face.pressed - depth / skin.thickness) - 1.0F) * steadiness - bands.height : Dual<2>();
         const Dual<2> covered = closed ? positive_share(margin, 1.0F) : Dual<2>();
 

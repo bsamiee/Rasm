@@ -4,12 +4,10 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <functional>
 #include <memory>
 #include <numbers>
 #include <ranges>
@@ -25,15 +23,12 @@
 
 extern "C" {
 #include "graphics/imaging/analysis/measurement.h"
-#include "graphics/imaging/analysis/sorting.h"
-#include "graphics/imaging/camera/aperture.h"
 #include "graphics/imaging/patterns/density.h"
+#include "graphics/imaging/patterns/ramps.h"
+#include "graphics/imaging/patterns/shapes.h"
 #include "graphics/imaging/procedural/atmosphere.h"
-#include "graphics/imaging/procedural/particles.h"
-#include "graphics/imaging/procedural/patterns.h"
-#include "graphics/imaging/procedural/shapes.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
 }
 
@@ -52,19 +47,6 @@ constexpr std::array<std::int64_t, 2> program_shapes{4, 16};
 constexpr Extent ramp_bin_extent{.width = 64U, .height = 64U};
 constexpr Extent ramp_block_extent{.width = 8U, .height = 8U};
 constexpr metal_packed_float3x2 lattice_frame{.rows = {{1.0F / 256.0F, 0.0F}, {0.0F, 1.0F / 256.0F}, {0.0F, 0.0F}}};
-constexpr std::array quadrature{
-    std::array{-0.86113631F, 0.34785485F, 0.0F, 0.0F},
-    std::array{-0.33998104F, 0.65214515F, 0.0F, 0.0F},
-    std::array{0.33998104F, 0.65214515F, 0.0F, 0.0F},
-    std::array{0.86113631F, 0.34785485F, 0.0F, 0.0F}
-};
-constexpr std::array<std::int64_t, 2> shutter_samples{1, quadrature.size()};
-constexpr metal_iris_parameters disc_iris{.blades = 6, .rotation = 0.0F, .roundness = 0.8F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F};
-constexpr metal_noise_source_parameters glint_noise = [] {
-    metal_noise_source_parameters source = default_noise();
-    source.dimensions = 4;
-    return source;
-}();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -73,32 +55,6 @@ struct Noise_row {
     metal_noise_basis_code basis;
     bool octaves;
 };
-
-struct Lattice {
-    std::array<float, 4> travel;
-    std::array<float, 3> slice;
-    float spacing;
-    float first_column;
-    std::uint32_t columns;
-    std::uint32_t rows;
-
-    constexpr auto candidates() const noexcept -> std::uint32_t { return columns * rows; }
-
-    constexpr auto entries() const noexcept -> std::array<std::array<float, 4>, 3> {
-        return {std::array{spacing, first_column, static_cast<float>(columns), static_cast<float>(rows)}, travel, std::array{slice[0], slice[1], slice[2], 0.0F}};
-    }
-};
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::expected<id<MTLTexture>, Compute_error> {
-    constexpr auto normalized = [] static {
-        auto rule = quadrature;
-        std::ranges::transform(quadrature, rule.begin(), [](const auto& node) static { return std::array{(node[0] + 1.0F) / 2, node[1] / 2, 0.0F, 0.0F}; });
-        return rule;
-    }();
-    return count == 1U ? texel_of(harness, {0.5F, 1.0F, 0.0F, 0.0F}) : texels_of(harness, MTLSizeMake(normalized.size(), 1U, 1U), normalized);
-}
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -251,129 +207,6 @@ auto noise_workload(const Compute_harness& harness, const benchmark::State& stat
     return generator_of(harness, extent, {.entry = "noise"}, harness.upload(std::views::single(settings(0U))), harness.upload(std::views::single(settings(1U))));
 }
 
-auto particle_layer_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    constexpr std::array lattices{
-        Lattice{.travel = {0.0F, 0.0F, 0.0F, 0.0F}, .slice = {0.0F, 0.0F, 0.5F}, .spacing = 0.08F, .first_column = -8.0F, .columns = 16U, .rows = 2U},
-        Lattice{.travel = {0.1F, -0.05F, 0.02F, 0.01F}, .slice = {0.0F, 0.5F, 0.5F}, .spacing = 0.12F, .first_column = -6.0F, .columns = 12U, .rows = 2U}
-    };
-    constexpr std::uint32_t lattice_candidates = std::ranges::fold_left(lattices | std::views::transform(&Lattice::candidates), 0U, std::plus{});
-    const Extent extent = extent_of(state);
-    const auto samples = static_cast<std::uint32_t>(state.range(2));
-    constexpr std::uint32_t band = 64U;
-    const Extent candidates{.width = lattice_candidates, .height = 1U + ((extent.height - 1U) / band)};
-    const Extent field_extent{.width = lattice_candidates, .height = particle_field_planes * candidates.height};
-    static_assert(lattice_candidates <= sort_row_texels);
-    constexpr std::uint32_t network = std::max(2U, std::bit_ceil(lattice_candidates));
-    constexpr std::int32_t descending = -1;
-    const auto lattice_entries = lattices | std::views::transform(&Lattice::entries) | std::views::join | std::ranges::to<std::vector>();
-    const auto layer = [](std::uint32_t frame) {
-        return Particle_layer{
-            .wind = default_noise(),
-            .glint = glint_noise,
-            .elements =
-                {.density = uniform_varying(0.65F),
-                    .size = uniform_varying(0.007F),
-                    .gain = uniform_varying(0.7F),
-                    .attractor = {},
-                    .size_spread = {.table = {}, .law = metal_distribution_code_power, .location = 0.0F, .spread = 2.0F, .least = 1.0F, .most = 2.0F, .reserved = 0U},
-                    .gain_spread = {.table = {}, .law = metal_distribution_code_power, .location = 0.0F, .spread = 4.0F, .least = 1.0F, .most = std::numbers::sqrt2_v<float>, .reserved = 0U},
-                    .sites = {},
-                    .stream = {},
-                    .attitude = {},
-                    .ranks = {1.0F, 1.0F, 0.0F, 0.0F},
-                    .seed = default_seed(frame),
-                    .variation = {},
-                    .travel = {},
-                    .fall = {},
-                    .spacing = 0.08F,
-                    .separation = 0.0F,
-                    .evenness = 0.0F,
-                    .attraction = 0.0F,
-                    .alignment = 0.0F,
-                    .launch = 0.0F,
-                    .wander = 0.0F,
-                    .wander_rate = 0.0F,
-                    .lifetime = 0.0F,
-                    .onset = 0.5F,
-                    .time = 1.0F + (0.5F * static_cast<float>(frame)),
-                    .fade = 0.0F,
-                    .zoom = 0.0F,
-                    .parallax = 0.0F,
-                    .recession = 1.0F,
-                    .levels = 1U,
-                    .layers = 1U,
-                    .flying = 0U},
-            .scene = {},
-            .disc = disc_iris,
-            .velocity = {0.08F, -0.04F},
-            .softness = 0.3F,
-            .shutter = 0.05F,
-            .depth = 1.8F,
-            .focal = 0.8F,
-            .defocus = 0.008F,
-            .turbulence = 0.015F,
-            .eddy = 0.4F,
-            .evolution = 0.5F,
-            .radiance = 1.2F,
-            .incandescence = 0.25F,
-            .fade = 0.3F,
-            .fringe = 0.0F,
-            .twinkle = 0.2F,
-            .twinkle_rate = 1.0F,
-            .nearest = 0.0F,
-            .haze = 0.1F,
-            .cooling = 0.5F,
-            .band = band,
-            .covering = 1U,
-            .color_count = 8U,
-            .coating_count = 8U,
-            .glow_count = 8U,
-            .emitter = {},
-            .launch = 0.0F,
-            .rim = 0.0F,
-            .cat_eye = 0.0F,
-            .drop_range = 0.0F,
-            .gravity = 0.0F
-        };
-    };
-    return lift(
-        [&](id<MTLBuffer> first,
-            id<MTLBuffer> second,
-            id<MTLBuffer> channel,
-            id<MTLTexture> lattice,
-            id<MTLTexture> colors,
-            id<MTLTexture> shutter,
-            id<MTLTexture> aperture_rule,
-            id<MTLTexture> field,
-            id<MTLTexture> motes,
-            id<MTLTexture> output) {
-            const auto order = kernel({.entry = "imaging_sort_rows",
-                                          .threadgroup_memory = {{.index = 0, .length = network * sizeof(std::uint64_t)}},
-                                          .threadgroup = MTLSizeMake(std::min(network / 2U, 256U), 1U, 1U),
-                                          .threadgroups = MTLSizeMake(1U, candidates.height, 1U)},
-                candidates,
-                motes,
-                {field, field},
-                {channel});
-            const auto frame = [&](id<MTLBuffer> record) {
-                const auto placed = kernel({.entry = "dust_field"}, candidates, field, {lattice}, {record});
-                const auto drawn = kernel({.entry = "particle_layer"}, extent, output, {motes, colors, field, shutter, aperture_rule}, {record});
-                return std::vector<Step>{placed, order, drawn};
-            };
-            return workload_of(output, std::array{first, second}, frame);
-        },
-        harness.upload(std::views::single(Dust_field{.particles = layer(0U), .width = extent.width, .height = extent.height})),
-        harness.upload(std::views::single(Dust_field{.particles = layer(1U), .width = extent.width, .height = extent.height})),
-        harness.upload(std::views::single(descending)),
-        texels_of(harness, MTLSizeMake(lattice_entries.size(), 1U, 1U), lattice_entries),
-        ramp_of(harness, 24U, 0U),
-        shutter_of(harness, samples),
-        texels_of(harness, MTLSizeMake(quadrature.size(), 1U, 1U), quadrature),
-        plane_of(harness, field_extent, MTLPixelFormatRGBA32Float),
-        plane_of(harness, candidates, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
-}
-
 auto ramp_gradient_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const Ramp_gradient gradient{
@@ -508,7 +341,6 @@ auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std
         const auto build = std::bind_back(noise_workload, row);
         row.octaves ? register_workload(context, name, build, Parameter{.name = "octaves", .values = octave_counts}) : register_workload(context, name, build);
     });
-    register_workload(context, "imaging/procedural/particle_layer", particle_layer_workload, Parameter{.name = "samples", .values = shutter_samples});
     register_workload(context, "imaging/procedural/ramp_gradient", ramp_gradient_workload);
     register_workload(context, "imaging/procedural/bolt", bolt_workload);
     register_workload(context, "imaging/patterns/density", density_workload);

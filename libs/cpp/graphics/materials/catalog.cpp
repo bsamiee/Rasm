@@ -333,6 +333,15 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
     };
     const auto shipped = as<glz::generic::object_t>(member(document, "chains"));
     std::ranges::for_each(shipped, [&](const auto& held) { std::ranges::for_each(held, [&](const auto& row) { chains.insert_or_assign(row.first, row.second); }); });
+    const auto measured = member(document, "colors");
+    std::ranges::for_each(as<glz::generic::object_t>(measured), [&](const auto& held) {
+        std::ranges::for_each(held | std::views::keys, [&](const std::string& name) {
+            std::ranges::transform(rows_in(*measured, name) | std::views::take(3U), colors[name].begin(), [](const glz::generic& lane) static {
+                const auto number = as<double>(std::optional<const glz::generic&>{lane});
+                return number ? double{static_cast<float>(*number)} : 0.0;
+            });
+        });
+    });
     return fault ? failure(Cause::invalid, std::format("the listing is no JSON: {}", glz::format_error(fault, listing)))
                  : describe_channels().and_then([&] { return each(rows_in(document, "records"), remember); }).transform([&] { return std::move(found); });
 }

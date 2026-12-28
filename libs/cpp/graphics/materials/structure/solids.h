@@ -11,9 +11,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -55,7 +54,7 @@ typedef struct ROLE(finish, 0.2F) material_face {
     material_figure figures MEANING("Cuts of a roller, a hammer, an acid or a blast, added to each other")[material_solid_figures];
     material_roughness swell MEANING("Waves left where the face set, stretched the way it was drawn");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness between the cuts");
-    uint32_t seed MEANING("Draw of the face");
+    uint32_t seed SEED("Draw of the face");
     STAGE
 #ifdef __METAL_VERSION__
     auto operator()(const Surface_location at, const uint field) const -> Dual<2>;
@@ -70,7 +69,7 @@ typedef struct ROLE(finish, 0.2F) material_zoning {
     float skin PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth grown before the first of it came");
     float onset PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance over which it came");
     float closing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thickness where growth from both faces met, 0 for growth from the near face alone");
-    uint32_t seed MEANING("Draw of the clouds");
+    uint32_t seed SEED("Draw of the clouds");
 #ifdef __METAL_VERSION__
     auto active(const float thickness) const -> bool { return share > 0.0F && thickness > 0.0F && second.stated(); }
 
@@ -93,7 +92,7 @@ typedef struct ROLE(finish, 0.1F) material_inclusions {
     float clustering PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Spread of the logarithm of the content between rich and poor places");
     float cluster PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a rich place");
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of an outline over its radius");
-    uint32_t seed MEANING("Draw of the melt");
+    uint32_t seed SEED("Draw of the melt");
     STAGE
 } material_inclusions;
 
@@ -296,8 +295,8 @@ inline auto material_clefts::over(const Surface_state held, const material_const
         const Fracture_frame frame = framed(cracks, held, reach);
         const float3 pole = -held.stock.normal();
         const Fractured sound{.edge = INFINITY, .stock = held.stock, .gathering = frame.gathering, .gap = frame.gap};
-        const auto veiled = [&](const Fracture_approach near, const auto resolved, const float radius, const Veiled before) {
-            const Fractured found = opened(cracks, frame, near, resolved, radius, before.face);
+        const auto veiled = [&](const Fracture_approach near, const float radius, const Veiled before) {
+            const Fractured found = opened(cracks, frame, near, radius, before.face);
             const Fractured face = before.face.joined(found, radius);
             const float facing = -metal::dot(found.normal, pole);
             const float run = (found.edge.value + found.opening.value) / metal::max(facing, FLT_EPSILON);
@@ -324,10 +323,7 @@ inline auto material_clefts::over(const Surface_state held, const material_const
         return Veiled{displaced(cracks, frame, all.piece, all.state.face), all.state.seen, all.state.cut};
     };
     const Veiled split = active ? cracked() : Veiled{.face = {.stock = held.stock}};
-    const bool parts = active && cracks.network.divides() && !cracks.filling.healed();
-    const auto broken = [&](const Surface_wall wall) { return with<&Surface_wall::roughness>(wall, roughness); };
-    const Surface_pieces opened_up = active && !cracks.filling.healed() ? held.pieces.cracked(broken(split.face.nearest), metal::min(depth, split.face.deep)) : held.pieces;
-    const Surface_pieces pieces = parts ? opened_up.parted(with<&Surface_piece::depth, &Surface_piece::wall>(split.face.shape, depth, broken(split.face.shape.wall))) : opened_up;
+    const Surface_pieces pieces = active ? parted_by(cracks, held.pieces, split.face, depth, roughness) : held.pieces;
     const Surface_state body = older(held.with<&Surface_state::stock, &Surface_state::pieces>(split.face.stock, pieces));
     const auto exposed = [&] {
         const auto& filling = cracks.filling;
@@ -367,7 +363,7 @@ inline auto material_solid::formed(const Surface_state held, const Dual<2> relie
     const material_constituent medium = zoning.active(whole) ? zoning.dispersed(held, stirred, whole) : stirred.solved();
     const auto through = [&] {
         const float3 passed = metal::exp(-whole * medium.extinction());
-        const auto sheet = shading::Sheet::clear(float3(normal_reflectance(medium.ior)), passed);
+        const auto sheet = shading::Sheet::clear(float3(surface_index_reflect(medium.ior)), passed);
         const float returned = luminance(sheet.transmitted * passed);
         return returned / (1.0F + returned);
     };

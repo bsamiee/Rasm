@@ -1,6 +1,7 @@
 #pragma once
 
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/imaging/color/records.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "lens.h"
@@ -9,7 +10,8 @@
 
 typedef struct Lens_vignette {
     metal_table_texture color;
-    Lens lens;
+    Lens lens MEANING("Lens that lets less light through toward its edge. One whose projection has no width covers any picture. Its size then scales the sides of that picture, taken in half "
+                      "diagonals, and its center is in shares of them");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the color the darkening reaches");
     float strength MEANING("Factor on the squared slope of a ray, 1 as in nature");
     float highlights PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the brightest light that keeps its level");
@@ -38,9 +40,25 @@ inline auto vignetted(const float4 color, const float3 toward, const float amoun
     return float4(metal::mix(color.rgb, toward * color.a, metal::saturate(amount * (1.0F - kept))), color.a);
 }
 
+static inline auto lens_over(const Lens lens, const float2 extent) -> Lens {
+    const float2 window = float2(lens.projection.size) * extent / (0.5F * metal::length(extent));
+    const auto fitted = [&] {
+        Lens held = lens;
+        held.projection.width = uint(extent.x);
+        held.projection.height = uint(extent.y);
+        held.projection.size = window;
+        held.projection.center = float2(lens.projection.center) * window;
+        return held;
+    };
+    return lens.projection.width == 0U ? fitted() : lens;
+}
+
 template <typename Table>
-inline auto lens_vignette_from(const float4 color, const float2 point, const Lens_vignette vignette, const Table toward) -> float4 {
-    const auto darkened = [&] { return vignetted(color, toward.read(uint2(0U)).rgb, vignette.opacity * (1.0F - lens_illumination(vignette.lens, point, vignette.strength)), vignette.highlights); };
+inline auto lens_vignette_from(const float4 color, const Step_site site, const Lens_vignette vignette, const Table toward) -> float4 {
+    const auto darkened = [&] {
+        const float light = lens_illumination(lens_over(vignette.lens, site.extent), site.point, vignette.strength);
+        return vignetted(color, toward.read(uint2(0U)).rgb, vignette.opacity * (1.0F - light), vignette.highlights);
+    };
     return vignette.opacity > 0.0F ? darkened() : color;
 }
 #endif

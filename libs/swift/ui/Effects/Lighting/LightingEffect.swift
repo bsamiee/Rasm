@@ -1,7 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Imaging
-internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -16,6 +15,8 @@ internal enum LightFunction: String, EffectFunction {
 
     var usage: Shader.UsageType { .layerEffect }
 }
+
+internal protocol PictureLight: RenderedEffect { func light(over pixel: CGFloat) -> effect_indirect_light }
 
 public enum LightingEffect: Sendable {
     // --- [EFFECTS]
@@ -53,7 +54,7 @@ public enum LightingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct RadianceCascades: RenderedEffect {
+    @MemberwiseInit(.public) public struct RadianceCascades: PictureLight {
         public var reach: CGFloat = 32
         public var intensity: CGFloat = 0.65
         public var emissionThreshold: CGFloat = 0.55
@@ -62,32 +63,14 @@ public enum LightingEffect: Sendable {
         public var probeSpacing: Int = 4
         public var levels: Int = 2
 
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let extent = max(Float(reach), 0)
-            let reads = frame.reads()
-            let rays = min(1 << (2 * min(max(1, levels), 6)), reads / 4, Int(effect_indirect_light_ray_limit))
-            let steps = min(Float(reads / rays), max(1, (extent / Float(max(1, probeSpacing))).rounded(.up)))
-            let gain = Float(max(0, intensity))
-            var record = effect_indirect_light_glow
-            record.threshold = Float(max(emissionThreshold, 0))
-            record.knee = Float(max(0, knee))
-            record.reach = extent
-            record.falloff = Float(max(0, falloff))
-            record.tint = packed_float3(x: gain, y: gain, z: gain)
-            record.rays = UInt32(rays)
-            record.steps = UInt32(min(steps, Float(effect_indirect_light_step_limit)))
-            return EffectDraw(LightFunction.gathered, record, reach: .square(extent))
-        }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            try LightingEffect.illuminate(
-                source: source, destination: textures.destination, reach: reach, gain: intensity, threshold: emissionThreshold, knee: knee, occlusion: 0, falloff: falloff, spacing: probeSpacing,
-                levels: levels, context: frame.context, budget: frame.budget, session: textures.session, into: &graph)
+        internal func light(over pixel: CGFloat) -> effect_indirect_light {
+            var light = effect_indirect_light_glow
+            (light.threshold, light.knee) = (Float(max(emissionThreshold, 0)), Float(max(0, knee)))
+            return light.sent(over: reach / pixel, losing: falloff * pixel, gain: intensity, spacing: probeSpacing, levels: levels)
         }
     }
 
-    @MemberwiseInit(.public) public struct IndirectLighting: RenderedEffect {
+    @MemberwiseInit(.public) public struct IndirectLighting: PictureLight {
         public var radius: CGFloat = 14
         public var aoStrength: CGFloat = 0.45
         public var bounceStrength: CGFloat = 0.35
@@ -95,83 +78,47 @@ public enum LightingEffect: Sendable {
         public var probeSpacing: Int = 4
         public var levels: Int = 2
 
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let extent = max(Float(radius), 0)
-            let gain = Float(max(0, bounceStrength))
-            var record = effect_indirect_light_bounce
-            record.reach = extent
-            record.falloff = Float(max(0, falloff))
-            record.tint = packed_float3(x: gain, y: gain, z: gain)
-            record.occlusion = Float(min(max(aoStrength, 0), 1))
-            record.rays = min(record.rays, UInt32(frame.reads() / 4))
-            return EffectDraw(LightFunction.gathered, record, reach: .square(extent))
-        }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            try LightingEffect.illuminate(
-                source: source, destination: textures.destination, reach: radius, gain: bounceStrength, threshold: 0, knee: 0, occlusion: aoStrength, falloff: falloff, spacing: probeSpacing,
-                levels: levels, context: frame.context, budget: frame.budget, session: textures.session, into: &graph)
-        }
-    }
-
-    // --- [ENCODING]
-
-    fileprivate static func join(_ context: EffectContext, source: (any MTLTexture)? = nil, destination: (any MTLTexture)? = nil, intensity: Float, core: Float = 0, occlusion: Float = 0) -> Glare_join
-    {
-        let encoding = { (texture: (any MTLTexture)?) in texture.map { context.destination.stored(in: $0.pixelFormat).displayEncoding } ?? context.destination.displayEncoding }
-        return Glare_join(source: encoding(source), destination: encoding(destination), intensity: intensity, core: core, occlusion: occlusion)
-    }
-
-    fileprivate static func spread(
-        source: any MTLTexture, above bright: Bright_pass_parameters, destination: any MTLTexture, intensity: Float, occlusion: Float, context: EffectContext, session: ComputeEffectSession,
-        into graph: inout PassGraph, filtering: (any MTLTexture, any MTLTexture, inout PassGraph) throws(RenderingError) -> Void
-    ) throws(RenderingError) {
-        try destination.requireExtent(of: [source])
-        let format = spreadFormat(source, destination)
-        let selected = try extracted(source, above: bright, format: format, context: context, session: session, into: &graph)
-        let glow = try session.resources(of: Glare_join.self, for: (source.width, source.height, format), in: graph) { allocator throws(RenderingError) in
-            try allocator.texture(width: source.width, height: source.height, pixelFormat: format, label: "Light.Spread")
-        }
-        try filtering(selected, glow, &graph)
-        let settings = join(context, source: source, destination: destination, intensity: intensity, occlusion: occlusion)
-        try EffectLibrary.encode(ImageOptics.glareJoin(source, spread: glow, into: destination, settings: settings), into: &graph)
-    }
-
-    fileprivate static func spreadFormat(_ source: any MTLTexture, _ destination: any MTLTexture) -> MTLPixelFormat {
-        source.device.supports32BitFloatFiltering && (source.pixelFormat == .rgba32Float || destination.pixelFormat == .rgba32Float) ? .rgba32Float : .rgba16Float
-    }
-
-    fileprivate static func extracted(
-        _ source: any MTLTexture, above bright: Bright_pass_parameters, format: MTLPixelFormat, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) -> any MTLTexture {
-        let selected = try session.resources(of: Glare_source.self, for: (source.width, source.height, format), in: graph) { allocator throws(RenderingError) in
-            try allocator.texture(width: source.width, height: source.height, pixelFormat: format, label: "Light.Source")
-        }
-        let color = context.destination.stored(in: source.pixelFormat)
-        let settings = Glare_source(bright: bright, opacity: 1, encoding: color.displayEncoding)
-        try EffectLibrary.encode(ImageOptics.glareSource(source, into: selected, settings: settings), into: &graph)
-        return selected
-    }
-
-    fileprivate static func illuminate(
-        source: any MTLTexture, destination: any MTLTexture, reach: CGFloat, gain: CGFloat, threshold: CGFloat, knee: CGFloat, occlusion: CGFloat, falloff: CGFloat, spacing: Int, levels: Int,
-        context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        let count = min(max(1, levels), 6)
-        let range = Float(max(reach, context.pixelLength) / context.pixelLength)
-        let interval = max(range, 1) * 3 / Float((1 << (count * 2)) - 1)
-        let bright = Bright_pass_parameters(threshold: Float(max(threshold, 0)), knee: Float(min(max(knee, 0), max(threshold, 0))))
-        try spread(
-            source: source, above: bright, destination: destination, intensity: Float(max(gain, 0)), occlusion: Float(min(max(occlusion, 0), 1)), context: context, session: session, into: &graph
-        ) { selected, output, graph throws(RenderingError) in
-            try FieldImageEffect.radiance(baseInterval: interval, probeSpacing: max(1, spacing), maximumLevels: count, falloff: Float(max(falloff, 0) * context.pixelLength)).encode(
-                EffectTextures(source: selected, destination: output, session: session), in: EffectFrame(covering: output, context: context, budget: budget), into: &graph)
+        internal func light(over pixel: CGFloat) -> effect_indirect_light {
+            var light = effect_indirect_light_bounce
+            light.occlusion = Float(min(max(aoStrength, 0), 1))
+            return light.sent(over: radius / pixel, losing: falloff * pixel, gain: bounceStrength, spacing: probeSpacing, levels: levels)
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension PictureLight {
+    public func draw(in frame: EffectFrame) -> EffectDraw {
+        var light = light(over: 1)
+        let reads = frame.reads()
+        let rays = min(1 << (2 * Int(light.levels)), reads / 4, Int(effect_indirect_light_ray_limit))
+        let steps = min(Float(reads / rays), Float(effect_indirect_light_step_limit), max(1, (light.reach / Float(light.spacing)).rounded(.up)))
+        (light.rays, light.steps) = (UInt32(rays), UInt32(steps))
+        return EffectDraw(LightFunction.gathered, light, reach: .square(light.reach))
+    }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let (source, destination, space) = (try textures.content(), textures.destination, frame.context.destination)
+        try destination.requireExtent(of: [source])
+        var light = light(over: frame.context.pixelLength)
+        light.reach = max(1, light.reach)
+        (light.source, light.destination) = (space.stored(in: source.pixelFormat).displayEncoding, space.stored(in: destination.pixelFormat).displayEncoding)
+        try graph.encode(
+            Pass.Plan(
+                effect_indirect_light_plan, light, reading: [effect_indirect_light_role.scene: .texture(source)], writing: [effect_indirect_light_role.picture: .texture(destination)],
+                library: .bundle(EffectLibrary.bundle)))
+    }
+}
+
+extension effect_indirect_light {
+    fileprivate func sent(over reach: CGFloat, losing falloff: CGFloat, gain: CGFloat, spacing: Int, levels: Int) -> Self {
+        var light = self
+        (light.reach, light.falloff, light.tint) = (Float(max(0, reach)), Float(max(0, falloff)), packed_float3(.init(repeating: Float(max(0, gain)))))
+        (light.spacing, light.levels) = (UInt32(clamping: max(1, spacing)), UInt32(min(max(1, levels), Int(effect_indirect_light_level_limit))))
+        return light
+    }
+}
 
 extension SurfaceEffect where Self == LightingEffect.AmbientWash { public static var ambientWash: Self { Self() } }
 extension SurfaceEffect where Self == LightingEffect.RadianceCascades { public static var radianceCascades: Self { Self() } }

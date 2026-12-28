@@ -1,6 +1,5 @@
 #pragma once
 
-#include "creases.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -15,8 +14,8 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_marking_pattern {
-    material_fracture_network lines MEANING("Lines the marking follows");
+typedef struct SUBJECT(pattern) material_marking_pattern {
+    material_fracture_network lines MEANING("Lines the marking follows, narrowing to a point where one ends");
     float band PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Total width the marking extends beyond both sides of a line opening, 0 for no lines");
     packed_float2 patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between patches along the body and across it, 0 for none") USUAL(0.01F, 0.6F);
     float irregularity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of a patch from its place, over the distance to the next, rosettes of a cat below 0.5 and the coat of a cow at 1");
@@ -28,7 +27,7 @@ typedef struct material_marking_pattern {
     float breaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a stripe or a ring breaks up, running on at 0 and in spots at 1");
     float rim_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the rim beside the marking");
     float scatter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of every border from one scale or hair to the next");
-    uint32_t seed MEANING("Draw of the patches and stripes");
+    uint32_t seed SEED("Draw of the patches and stripes");
 #ifdef __METAL_VERSION__
     auto drawn() const -> bool { return band > 0.0F || share * metal::max(stripe, metal::min(patch.x, patch.y)) > 0.0F; }
 
@@ -36,7 +35,7 @@ typedef struct material_marking_pattern {
 #endif
 } material_marking_pattern;
 
-typedef struct material_marking {
+typedef struct SUBJECT(color) material_marking {
     material_marking_pattern pattern;
     packed_float3 color COLOR("Color of the marked scales, linear Rec.709");
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of the marking");
@@ -76,17 +75,10 @@ inline auto material_marking_pattern::shares(const Surface_location root, const 
         const float within = border > 0.0F ? beyond(width) : 0.0F;
         return {whole - within, rim_width > 0.0F ? beyond(-rim_width) - whole : 0.0F, within};
     };
-    const auto lined = [&]() -> Marking_shares {
-        const Fracture_frame frame = crease_frame(lines, root, 1.0F, footprint);
-        const auto nearest = [&](const Fracture_approach near, const auto resolved, const float rounding, const Crease_boundary& edge) {
-            const auto outlined = [&] {
-                const Fracture found = resolved();
-                return edge.joined(found, crease_reach(lines, frame, found) - frame.measured(found), rounding).boundary;
-            };
-            return near.open.value > 0.5F * frame.gathered.value ? outlined() : edge;
-        };
-        const Marking_shares found = classed(fractures(lines, frame, Crease_boundary{}, nearest).state.edge.value + 0.5F * band, 0.0F, border);
-        return {found.marked * frame.gathered.value, found.beside * frame.gathered.value, found.within * frame.gathered.value};
+    const auto lined = [&] {
+        constexpr float farthest = 4.0F;
+        const Fractured found = fractures(material_fractures{.network = lines}, root.widened(safe_div(footprint, root.footprint(), 1.0F)), 1.0F, band + rim_width + farthest * scatter);
+        return classed(0.5F * band * metal::sqrt(found.presence.value) - found.edge.value, 0.0F, border);
     };
     const auto patched = [&]() -> Marking_shares {
         const float smallest = metal::min(radius.x, radius.y);
@@ -111,7 +103,7 @@ inline auto material_marking_pattern::shares(const Surface_location root, const 
         constexpr float repeats = 2.0F;
         const float scale = 1.0F / (repeats * stripe);
         const Wavelets<Steady_heading, 3U> waves{.frequency = repeats, .spread = breaking, .impulses = 3U, .heading = {turn}};
-        const Dual<2> level = gabor_noise(waves, branch(seed, 3U))(root.point.xy * scale, footprint * scale) * (1.0F / noise_deviation);
+        const Dual<2> level = gabor_noise(waves, branch(seed, 3U))(root.point.xy * scale, footprint * scale);
         const float wave = math_tau * repeats;
         const float run = repeats * stripe * metal::rsqrt(metal::length_squared(level.slope) + wave * wave * (level.value * level.value + level.variance) + FLT_MIN);
         return classed((level.value + normal_quantile(share)) * run, metal::sqrt(level.variance) * run, border);

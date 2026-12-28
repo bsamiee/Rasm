@@ -37,11 +37,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Dither_tile : uint32_t 
 
 typedef enum __attribute__((enum_extensibility(closed))) Palette_limit {
     palette_limit_mixture = 8U,
-    palette_limit_clusters = 32U,
     palette_limit_cluster_samples = 64U,
-    palette_limit_cluster_turns = 1024U,
-    palette_limit_cluster_threads = 256U,
-    palette_limit_cluster_passes = 24U,
     palette_limit_weights = 64U,
     palette_limit_cached = 256U,
     palette_limit_entries = 1U << 16U
@@ -177,17 +173,17 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_dither_role : u
 
 typedef struct imaging_dither {
     Quantized rounding MEANING("Levels, strength and source of the thresholds. Its pictures are the roles");
-    const float* _Nullable weights MEANING(
-        "Share of an error that each later neighbor takes, row by row, to pass errors on in place of thresholds. The first row starts with the pixels before this one and "
-        "itself, as zeros, and rounding.dither.offset is its own column");
+    const float* _Nullable weights
+        MEANING("Share of an error that each later neighbor takes, row by row, to pass errors on in place of thresholds. The first row starts with the pixels before this one and "
+                "itself, as zeros, and rounding.dither.offset is its own column");
     size_t weight_count;
     uint32_t columns MEANING("Weights in a row");
     uint32_t mask_side PARAMETER(parameter_unit_one, 8U, 256U, "Pixels along a side of a noise mask that is made") USUAL(64U, 128U);
     imaging_noise_mask mask MEANING("How a noise mask is made");
 } imaging_dither;
 
-[[gnu::nothrow]] MEANING("Rounds a picture to few levels or the colors of a palette and hides the steps in noise, a screen or passed-on errors") size_t
-    imaging_dither_plan(const imaging_dither* _Nonnull dither, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Rounds a picture to few levels or the colors of a palette and hides the steps in noise, a screen or passed-on errors") size_t imaging_dither_plan(
+    const imaging_dither* _Nonnull dither, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
@@ -198,9 +194,12 @@ typedef struct imaging_dither {
 
 // --- [CHANNEL_QUANTIZATION]
 
-static inline auto quantized_applied(const float4 color, const float2 point, const Quantized settings) -> float4 {
-    return float4(settings(color.rgb, settings.amount != 0.0F ? settings.dither(uint2(point)) : float3(0.0F)), color.a);
+template <typename Screen>
+static inline auto quantized_from(const float4 color, const float2 point, const Quantized settings, const Screen screen) -> float4 {
+    return float4(settings(color.rgb, settings.amount != 0.0F ? settings.dither.threshold(uint2(point), screen) : float3(0.0F)), color.a);
 }
+
+static inline auto quantized_applied(const float4 color, const float2 point, const Quantized settings) -> float4 { return quantized_from(color, point, settings, settings.dither.thresholds); }
 
 // --- [PALETTES]
 

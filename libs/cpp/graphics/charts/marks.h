@@ -5,8 +5,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -103,9 +102,8 @@ static_assert(sizeof(chart_bars) == 1128U && __builtin_offsetof(chart_bars, cush
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Cushion of a tile that rises inside its parent, by the shares of the frame it covers")
-
-static inline chart_cushion chart_cushion_within(const chart_cushion parent, const chart_interval tile, const float height) {
+MEANING("Cushion of a tile that rises inside its parent, by the shares of the frame it covers") static inline chart_cushion chart_cushion_within(
+    const chart_cushion parent, const chart_interval tile, const float height) {
     const float across = tile.high.x - tile.low.x;
     const float up = tile.high.y - tile.low.y;
     const float bend_across = -8.0F * height / (across * across);

@@ -3,9 +3,8 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -168,7 +167,7 @@ struct Ribbon_hand {
     }
 
     auto stray(const float along) const -> float {
-        const float wander = sketch.wavelength > 0.0F ? gradient_noise(float2(along / sketch.wavelength, draws.x), key) / noise_deviation : 0.0F;
+        const float wander = sketch.wavelength > 0.0F ? gradient_noise(float2(along / sketch.wavelength, draws.x), key) : 0.0F;
         return sketch.wobble * metal::clamp(M_SQRT1_2_F * (wander + 3.4641016F * (draws.y - 0.5F)), -farthest_stray, farthest_stray);
     }
 
@@ -194,7 +193,7 @@ auto each_dash(const Dash_pattern pattern, const State start, const Step step) -
 auto dash_share(const Dash_pattern pattern, const float along, const float footprint, const float grown) -> float {
     return metal::saturate(each_dash(pattern, 0.0F, [&](const float2 dash, const float sum) {
         const float length = metal::min(dash.y - dash.x + 2.0F * grown, pattern.period);
-        return sum + shading::periodic_area((dash.x - grown) / pattern.period, length / pattern.period, along / pattern.period, footprint / pattern.period);
+        return sum + periodic_area((dash.x - grown) / pattern.period, length / pattern.period, along / pattern.period, footprint / pattern.period);
     }));
 }
 

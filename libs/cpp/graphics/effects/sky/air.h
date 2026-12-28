@@ -7,6 +7,7 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -330,12 +331,6 @@ struct Air_sample {
 
 // --- [TABLES]
 
-static inline auto air_table(const metal::texture2d<float> table, const float2 uv) -> float4 {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const float2 extent = float2(texture_extent(table));
-    return table.sample(linear, (metal::saturate(uv) * (extent - 1.0F) + 0.5F) / extent);
-}
-
 static inline auto horizon_angle(const float altitude, const constant effect_sky_medium& medium) -> float {
     return -metal::precise::atan2(metal::precise::sqrt(altitude * metal::fma(2.0F, medium.radius, altitude)), medium.radius);
 }
@@ -411,9 +406,9 @@ struct Atmosphere {
 
     // --- [LOSS]
 
-    auto beyond(const Air_level level) const -> float4 { return air_table(depths, Air_mapping::covering(*medium, depths.get_height()).coordinate(level)); }
+    auto beyond(const Air_level level) const -> float4 { return table_sample(depths, Air_mapping::covering(*medium, depths.get_height()).coordinate(level)); }
 
-    auto above(const float altitude) const -> float4 { return air_table(depths, float2(0.0F, Air_rows::of(*medium, depths.get_height()).row(altitude))); }
+    auto above(const float altitude) const -> float4 { return table_sample(depths, float2(0.0F, Air_rows::of(*medium, depths.get_height()).row(altitude))); }
 
     [[gnu::always_inline]] auto passed(const float3 point, const float3 toward, const float angular_radius = 0.0F) const -> float4 {
         const Air_level level = Air_level::of(point, toward, medium->radius);
@@ -439,7 +434,7 @@ struct Atmosphere {
         const float across = 0.5F + 0.5F * metal::copysign(metal::fast::sqrt(metal::abs(cosine)), cosine);
         const uint rows = scattered.get_height() / 2U;
         const float row = Air_rows::of(*medium, rows).row(level.altitude) * float(rows - 1U);
-        const auto half_of = [&](const uint first) { return float4(body.irradiance) * air_table(scattered, float2(across, (float(first) + row) / float(2U * rows - 1U))); };
+        const auto half_of = [&](const uint first) { return float4(body.irradiance) * table_sample(scattered, float2(across, (float(first) + row) / float(2U * rows - 1U))); };
         return metal::float2x4(half_of(0U), half_of(rows));
     }
 
@@ -480,16 +475,12 @@ struct Atmosphere {
                 return held + direct(point, body) * open(point, index) * toward(index, float3(body.direction)) + diffuse(point, body) * scattering;
             });
         };
-        const auto crossed = [&](const shading::Transported<4> held, const float3 point, const Air_sample here, const float first, const float width) {
-            const float4 taken = here.extinction * width;
-            const float4 left = metal::exp(-taken);
-            const float opacity = shading::channel_mean(-expm1(-taken, left));
-            const float2 within = shading::absorbed_moments(taken, left, float4(1.0F)) * float2(width, width * width);
-            const float2 moments(metal::fma(first, opacity, within.x), first * metal::fma(first, opacity, 2.0F * within.x) + within.y);
-            const float4 arriving = lit(point, here.scattering, [&](const uint index, const float3) { return here.toward[index]; });
-            return held.then({arriving * (width * exprel(-taken, left)), left, moments});
+        const auto crossed = [&](const shading::Traversal<4> held, const float3 point, const Air_sample here, const float first, const float width) {
+            return held.through({here.extinction - here.scattering, here.scattering}, first, first + 0.5F * width, width, 0.5F, [&](const shading::Medium<4>, const shading::Segment<4> segment) {
+                return segment.attenuated() * lit(point, here.scattering, [&](const uint index, const float3) { return here.toward[index]; });
+            });
         };
-        const auto seen = air_marched(origin, ray, path.inside, *medium, phases, Steps<effect_sky_most_samples>(sight.samples), shading::Transported<4>::clear(), crossed);
+        const shading::Transported<4> seen = air_marched(origin, ray, path.inside, *medium, phases, Steps<effect_sky_most_samples>(sight.samples), shading::Traversal<4>{}, crossed).light;
         const auto reflected = [&] {
             const float3 point = origin + ray * path.ground;
             const float3 facing = normal(point);

@@ -23,7 +23,7 @@ typedef struct shading_weather_wind {
     float gustiness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the speed over its mean") USUAL(0.05F, 0.3F);
     float gust_length PARAMETER(parameter_unit_meter, 0.1F, 10000.0F, "Distance along the wind from one gust to the next") USUAL(5.0F, 100.0F);
     float gust_life PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time a gust keeps its shape as the wind carries it, 0 for ever") USUAL(1.0F, 60.0F);
-    uint32_t seed MEANING("Draw of the gusts");
+    uint32_t seed SEED("Draw of the gusts");
 #ifdef __METAL_VERSION__
     auto operator()(const float3 point, const float time, const float footprint = 0.0F) const -> float3;
 #endif
@@ -45,7 +45,7 @@ typedef struct shading_weather_precipitation {
     float frozen PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that water that falls as snow. Between the ends it is sleet");
     float temperature PARAMETER(parameter_unit_kelvin, 200.0F, 300.0F, "Air in which the crystals grew. Plates near 271 and 261, needles near 268, stars at 258") USUAL(250.0F, 273.0F);
     float mist PARAMETER(parameter_unit_per_meter, 0.0F, 1.0F, "Light lost to droplets the rate leaves out") USUAL(0.0F, 0.01F);
-    uint32_t seed MEANING("Draw of what falls");
+    uint32_t seed SEED("Draw of what falls");
 } shading_weather_precipitation;
 
 // --- [STORMS]
@@ -222,7 +222,7 @@ static inline float shading_weather_extinction(const shading_weather_precipitati
 inline auto shading_weather_wind::operator()(const float3 point, const float time, const float footprint) const -> float3 {
     constexpr float finer = 3.0F;
     constexpr float falloff = 0.6934F;
-    constexpr float evened = 0.8218F / noise_deviation;
+    constexpr float evened = 0.8218F;
     constexpr float3 narrower(1.0F, 3.0F, 3.0F);
     constexpr float3 weights(1.0F, 0.8F, 0.5F);
     const float3 travel(velocity);
@@ -327,7 +327,7 @@ struct Rain_rings {
             };
             const float pitch = 0.594F * wavelength;
             const Dual<3> churned = lattice_gradient<3>(Lattice<3>::at(float3(point / pitch, crests * time)), branch(seed, 2U));
-            const Dual<2> crowded = along(churned, float3(1.0F / pitch, 0.0F, 0.0F), float3(0.0F, 1.0F / pitch, 0.0F)) * (crowd / noise_deviation);
+            const Dual<2> crowded = along(churned, float3(1.0F / pitch, 0.0F, 0.0F), float3(0.0F, 1.0F / pitch, 0.0F)) * crowd;
             return visible * fold(Steps<around.x * around.y * around.z>(), crowded, [&](const uint index, const Dual<2> held) { return held + ring(index); });
         };
         const float lost = hidden * (1.0F - visible * visible);

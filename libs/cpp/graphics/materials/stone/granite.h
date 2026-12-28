@@ -6,8 +6,7 @@
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "slabs.h"
-#include "veins.h"
+#include "rock.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,8 +56,8 @@ typedef struct material_granite_phase {
 
 typedef struct ROLE(substance, 0.3F) material_granite {
     material_slabs slabs;
-    material_flow motions MEANING("Motions of the rock after it grew, oldest first")[material_rock_motions];
-    material_vein veins MEANING("Aplite, quartz and healed joints that cross the grown rock, oldest first")[material_vein_generations];
+    material_flow_rows motions MEANING("Motions of the rock after it grew, oldest first");
+    material_vein_rows veins MEANING("Aplite, quartz and healed joints that cross the grown rock, oldest first");
     material_granite_phase phases MEANING("Minerals in the order they grew")[material_crystal_phases];
     material_crystals growth;
     material_layering layering;
@@ -69,8 +68,8 @@ typedef struct ROLE(substance, 0.3F) material_granite {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -117,8 +116,13 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
     const float2 cores = 0.5F + (crystal.draw.zw - 0.5F) * metal::rsqrt(crystal.population);
     const material_crystal_grain grain = mineral.grain;
     const float3 stretch(safe_div(1.0F, grain.length), 1.0F, 1.0F);
-    const Wander cloud = grain.pitch > 0.0F && distinct ? wander<tone_octaves>(crystal.local * stretch, grain.pitch, grain.hurst, 1.0F, pixel, crystal.key) : Wander{};
-    const Dual<3> mottle(cloud.shift.x, crystal.frame * (stretch * float3(cloud.rate[0].x, cloud.rate[1].x, cloud.rate[2].x)));
+    const auto mottled = [&] {
+        constexpr float deviation = 0.5F;
+        const auto axes = metal::transpose(metal::float3x3(crystal.frame[0] * stretch.x, crystal.frame[1], crystal.frame[2]));
+        const Surface_location within{crystal.local * stretch, axes * at.dx, axes * at.dy};
+        return rough_volume<tone_octaves>(within, grain.pitch, grain.hurst, crystal.key).without_unresolved_variance().pulled_back(axes) * deviation;
+    };
+    const Dual<3> mottle = grain.pitch > 0.0F && distinct ? mottled() : Dual<3>();
     const float band = metal::max(metal::max(pixel * metal::length(mottle.slope), grain.width), FLT_MIN);
     const float strung =
         metal::mix(grain.width, metal::smoothstep(-0.5F, 0.5F, (0.5F * grain.width - metal::abs(mottle.value)) / band), distinct ? frequency_clamp(pixel / metal::max(grain.pitch, FLT_MIN)) : 0.0F);
@@ -202,10 +206,10 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
     };
     const auto beneath = [&] {
         const Crystal_section rock = grown_at(place.stock);
-        const Overlay above = place.above;
+        const Constituent_stack above = place.above;
         const Dual<2> shown = above.exposed;
-        const float veiled = 1.0F - above.transmittance;
-        const auto walls = metal::any(above.kept < 1.0F) ? recolored(rock.surface, rock.surface.base.rgb * above.kept) : rock.surface;
+        const float veiled = 1.0F - above.shown();
+        const auto walls = metal::any(above.stain < 1.0F) ? recolored(rock.surface, rock.surface.base.rgb * above.stain) : rock.surface;
         const auto surface = veiled > 0.0F ? phase_mixed(walls, above.constituent().surface(sawn.surface), veiled) : walls;
         const bool vein = veiled > 0.5F;
         const Dual<2> resistance(rock.hardness.x, 0.0F, metal::float2x2(0.0F), metal::fdim(rock.hardness.y, rock.hardness.x * rock.hardness.x));

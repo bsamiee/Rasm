@@ -3,6 +3,7 @@ internal import Fixtures
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -29,10 +30,12 @@ private let radiances = [4, 6].map { levels in
         answer: changes(light: 0.05...8, detail: 0...1.5, balance: 0.02...8))
 }
 
+private let growth = EffectCase(ReactionDiffusion(cells: 1_080), at: .running, answer: changes(light: 0.1...2, detail: 0.1...1.5, touched: 0.3...1, balance: nil))
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal func registerSimulation() {
-    registerEffects(fields + radiances)
+    registerEffects(fields + radiances + [growth])
 
     [FieldSimulation.Fluid().pressureIterations, 80].forEach { pressureIterations in
         registerMetalWorkload("FieldSimulation.fluid", tags: ["iterations": "\(pressureIterations)"], at: fieldResolution) { resolution async throws(RenderingError) in
@@ -52,35 +55,27 @@ internal func registerSimulation() {
         }
     }
 
-    [160, 640].forEach { pixelsPerSecond in
-        registerMetalWorkload("Waves.field", tags: ["pixelsPerSecond": "\(pixelsPerSecond)"], at: fieldResolution) { resolution async throws(RenderingError) in
-            let output = try resolution.output()
-            let elevations = try resolution.textures(on: output.device, scalarR16Texture)
-            let session = ComputeEffectSession(device: output.device)
-            let waves = Waves(
-                speed: Float(pixelsPerSecond) / Float(resolution.height), damping: 0.15, raised: .picture(.texture(elevations[0])), pushed: .picture(.texture(elevations[1])),
-                space: SimulationSpace(cells: resolution.width))
-            return Workload(into: output) { step, graph throws(RenderingError) in
-                let frame = EffectFrame(covering: output, context: EffectContext(time: Double(step) / 60))
-                let slope = try waves.field(.slope, of: EffectTextures(destination: output, session: session), in: frame, into: &graph)
-                try graph.encode(Pass.fields([FieldTarget(slope, into: output)], over: FieldBox(SIMD2(Float(output.width), Float(output.height)))).passes)
-            } answer: { _, picture in
-                let steepness = picture.mean { texel in simd_abs(texel) } / Float(resolution.height)
-                return [Claim("mean slope across, in heights a cell", steepness.x, in: 1e-5...0.02), Claim("mean slope down, in heights a cell", steepness.y, in: 1e-5...0.02)]
+    [Float(0.25), 1].forEach { speed in
+        registerMetalWorkload("Waves.field", tags: ["speed": "\(speed)"], at: fieldResolution) { resolution async throws(RenderingError) in
+            let output = try resolution.output(.r32)
+            let mode = try sampledTexture(device: output.device, width: resolution.width, height: resolution.height, texels: .r32) { x, _ in
+                0.1 * cos((Float(x) + 0.5) / Float(resolution.width) * .pi)
             }
-        }
-    }
-
-    registerMetalWorkload("ReactionDiffusion.encode") { resolution async throws(RenderingError) in
-        let output = try resolution.output()
-        let pictures = try resolution.sources(on: output.device)
-        let session = ComputeEffectSession(device: output.device)
-        let pattern = ReactionDiffusion(cells: min(resolution.width, resolution.height))
-        return Workload(into: output) { step, graph throws(RenderingError) in
-            try pattern.encode(
-                EffectTextures(source: pictures[cycling: step], destination: output, session: session), in: EffectFrame(covering: output, context: EffectContext(time: Double(step) / 60)), into: &graph)
-        } answer: { _, picture in
-            [Claim("light", picture.light, in: 0.001...2), Claim("detail", picture.detail, in: 1e-5...0.5)]
+            let raised = Field.picture(.texture(mode), extent: SIMD3(1, 1, 0), unit: parameter_unit_meter, lanes: 0..<1)
+            let waves = Waves(speed: speed, damping: 0, raised: raised)
+            let textures = EffectTextures(destination: output, session: ComputeEffectSession(device: output.device))
+            let frame = EffectFrame(covering: output)
+            return Workload(into: output) { step, graph throws(RenderingError) in
+                let height = try waves.field(.height, of: textures, in: frame.at(Double(step) / 60), into: &graph)
+                try graph.encode(Pass.fields([FieldTarget(height, into: output)], over: FieldBox(SIMD2(1, 1))).passes)
+            } answer: { step, picture in
+                let turned = Float(cos(Double.pi * Double(speed) * Double(step) / 60))
+                let right = picture.texels.values.indices.count { index in
+                    let place = (Float(index % resolution.width) + 0.5) / Float(resolution.width)
+                    return abs(picture.texels.values[index].x - 0.1 * cos(place * .pi) * turned) < 0.005
+                }
+                return [Claim("share of the surface where a standing wave has it", Float(right) / Float(picture.texels.values.count), in: 0.999...1)]
+            }
         }
     }
 
@@ -92,9 +87,7 @@ internal func registerSimulation() {
             let side = Float(min(surfaces.output.width, surfaces.output.height))
             let liquid = LiquidParticles(count: row.particles, spawn: SIMD4(400, 200, 800, 400) / side, cellSize: Float(row.cellSize) / side, seed: 7)
             return Workload(from: surfaces.natural, into: surfaces.output, answer: changes(light: 0.5...1.1, detail: 0.5...1.2, touched: 0.0005...0.6)) { source, _, graph throws(RenderingError) in
-                try liquid.encode(
-                    source: source, container: containers[0], destination: surfaces.output, deltaTime: 1 / 60, tint: SIMD4(0.25, 0.72, 0.95, 0.85), refraction: 12 / side, session: session,
-                    into: &graph)
+                try liquid.encode(source: source, container: containers[0], destination: surfaces.output, deltaTime: 1 / 60, session: session, into: &graph)
             }
         }
     }

@@ -37,8 +37,8 @@ private struct Stage {
             at: SIMD2(0.5 + x / Self.height, 0.5 - y / Self.height), from: pose(around: center), width: Self.pixels, height: Self.pixels, through: style)
     }
 
-    func pictures(of scenes: [ModelScene], as style: ModelStyle, across sizes: [Int] = [Self.pixels]) async throws -> [any MTLTexture] {
-        let (session, ring, pose) = (ComputeEffectSession(device: device), try FrameRing(device: device, depth: .double), try pose())
+    func pictures(of scenes: [ModelScene], as style: ModelStyle, from eye: CameraPose? = nil, across sizes: [Int] = [Self.pixels]) async throws -> [any MTLTexture] {
+        let (session, ring, pose) = (ComputeEffectSession(device: device), try FrameRing(device: device, depth: .double), try eye ?? pose())
         let frames = try await scenes.enumerated().map { index, scene in (scene: scene, size: sizes[index % sizes.count]) }.concurrentMap(maxConcurrent: 1) { scene, size in
             let output = try device.output(.rgba32, size, size)
             let ticket = try await ring.submit { graph throws(RenderingError) in
@@ -207,6 +207,49 @@ private let paints: IdentifiedArrayOf<ModelMaterial> = [ModelMaterial(id: 50, co
         let scene = ModelScene([ModelObject(id: 1, mesh: box, materials: [50]), ModelObject(id: 2, mesh: box, transform: .moved(0, 0, 2), materials: [60])], materials: paints)
         let picture = try #require(try await stage.pictures(of: [scene], as: ModelStyle(surface: .plain, layers: layers)).first)
         #expect(simd_distance(try stage.color(picture, at: 0.56), expected) < 0.002)
+    }
+
+    @Test(arguments: [(1, SIMD3(0, 0, -4)), (2, SIMD3(4, 0, 0.6)), (3, SIMD3(-3, 3, -3)), (1, SIMD3(0, -4, 0.4))] as [(Int, SIMD3<Double>)])
+    func aWideLensShowsAndNamesWhatStandsBesideAndBehindTheEye(object: Int, center: SIMD3<Double>) async throws {
+        let stage = try Stage()
+        let box = try await stage.boxes([SIMD3(repeating: -0.5)])
+        let pose = try #require(CameraPose(eye: .zero, target: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0), lens: .fisheye(height: 1.3 * .pi)))
+        let scene = ModelScene([ModelObject(id: object, mesh: box, transform: .moved(center.x, center.y, center.z), materials: [60])], materials: paints)
+        let place = try #require(Camera(pose, aspect: 1)?.place(of: center))
+        let picture = try #require(try await stage.pictures(of: [scene], as: ModelStyle(surface: .plain), from: pose, across: [128]).first)
+        let hit = try #require(try await scene.hits(at: place, from: pose, width: 128, height: 128).first)
+        let shown = simd_make_float3(try picture.raster(.rgba32)[Int(128 * place.x), Int(128 * place.y)])
+        #expect(simd_distance(shown, SIMD3(0, 0, 1)) < 0.01)
+        #expect(hit.object == object)
+        #expect(simd_distance(simd_normalize(hit.position), simd_normalize(center)) < 1e-3)
+        #expect(simd_reduce_max(simd_abs(hit.position - center)) < 0.5001)
+    }
+
+    @Test func aParallelViewWithABendingLensIsRefused() async throws {
+        let stage = try Stage()
+        let scene = ModelScene([ModelObject(id: 1, mesh: try await stage.boxes([.zero]))])
+        var pose = try stage.pose()
+        pose.lens.projection.distortion.k1 = 0.1
+        let bent = pose
+        let refused = await Result { () async throws(RenderingError) in try await scene.hits(at: SIMD2(0.5, 0.5), from: bent, width: 64, height: 64) }
+        #expect(throws: RenderingError.self) { try refused.get() }
+    }
+
+    @Test func twoCamerasInOneFrameEachShowTheirOwnView() async throws {
+        let stage = try Stage()
+        let scene = ModelScene([ModelObject(id: 1, mesh: try await stage.boxes([.zero]), materials: [50])], materials: paints)
+        let (session, ring) = (ComputeEffectSession(device: stage.device), try FrameRing(device: stage.device, depth: .double))
+        let views = try [SIMD3<Double>.zero, SIMD3(2, 0, 0)].map { center in (pose: try stage.pose(around: center), output: try stage.device.output(.rgba32, Stage.pixels, Stage.pixels)) }
+        let ticket = try await ring.submit { graph throws(RenderingError) in
+            _ = try views.map { pose, output throws(RenderingError) in
+                let frame = EffectFrame(covering: output, context: EffectContext(time: 0, destination: .extendedLinearSRGB))
+                try scene.encode(ModelStyle(surface: .plain), from: pose, into: EffectTextures(destination: output, session: session), in: frame, graph: &graph)
+            }
+        }
+        _ = try await ticket.completion()
+        #expect(simd_distance(try stage.color(views[0].output, at: 0.56), SIMD3(1, 0, 0)) < 0.01)
+        #expect(simd_distance(try stage.color(views[1].output, at: -1.44), SIMD3(1, 0, 0)) < 0.01)
+        #expect(simd_distance(try stage.color(views[1].output, at: 0.56), .zero) < 0.01)
     }
 
     @Test func aResizedViewFollowsAnObjectThatMovesChangesItsMaterialAndHides() async throws {

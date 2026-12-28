@@ -152,12 +152,12 @@ ROWS(material_tool_marks);
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"
+#include "graphics/shading/fields/shapes.h"
 
 struct Drawn_way {
     Dual<2> edge MEANING("Meters past the edge of what is drawn, below 0 inside it") = INFINITY;
@@ -176,6 +176,7 @@ struct Tool_path {
     int2 cuts MEANING("Cuts of either set that differ before the tile comes round, 0 where they never do") = 0;
     float last MEANING("Number of the last cut toward the edge of what is drawn") = INFINITY;
     float breadth MEANING("Meters across what is drawn there") = 0.0F;
+    float steepness MEANING("Height of the marks over that of the edge, below 1 for a line drawn wider than it is") = 1.0F;
     Dual<2> weight MEANING("Share of its load the tool rests on this place, easing off toward the end of a stroke") = 1.0F;
     float turned MEANING("Radians the marks here are turned from their mean direction") = 0.0F;
     float fan MEANING("Farthest marks of one spot or lane turn from it") = 0.0F;
@@ -292,7 +293,7 @@ static inline auto hidden_across(const Strand_guide guide, const float power) ->
 
 static inline auto undulating(const Strand_guide lay, const float wavelength, const float stretch, const uint field) -> Dual<2> {
     const Dual_vector<2, 2> point{{{lay.along / (wavelength * stretch), lay.across / wavelength}}};
-    return gradient_noise(field)(placed(float2(0.0F), 1.0F).moved(point));
+    return perlin_noise(field)(placed(float2(0.0F), 1.0F).moved(point));
 }
 
 [[gnu::always_inline]] static inline auto undulating(const Surface_location at, const float direction, const float wavelength, const float stretch, const uint field, const Pattern_period period)
@@ -303,7 +304,7 @@ static inline auto undulating(const Strand_guide lay, const float wavelength, co
     const int area = metal::abs(tile.steps[0].x * tile.steps[1].y - tile.steps[0].y * tile.steps[1].x);
     const int2 alone = metal::any(taken == 0) ? taken : int2(0);
     const Dual_vector<2, 2> point{{{plane_axis(at, axes[0]), plane_axis(at, axes[1])}}};
-    return gradient_noise(field)(placed(float2(0.0F), 1.0F).tiled(area > 0 ? area / int2(tile.rows(), tile.columns()) : alone).moved(point));
+    return perlin_noise(field)(placed(float2(0.0F), 1.0F).tiled(area > 0 ? area / int2(tile.rows(), tile.columns()) : alone).moved(point));
 }
 
 [[gnu::always_inline]] static inline auto undulating(const Surface_location at, const float direction, const material_waviness wave, const uint field, const Pattern_period period) -> Dual<2> {
@@ -424,14 +425,14 @@ inline auto material_tool_marks::steps() const -> Pattern_steps {
 }
 
 [[gnu::always_inline]] static inline auto drawn_way(const material_lay lay, const material_cut cut, const float deepest, const Surface_location at, const float within) -> Drawn_way {
-    const float reach = within + cut.opened(Dual<2>(deepest)).value;
+    const bool enclosed = lay.enclosed != 0U;
+    const float reach = enclosed ? INFINITY : within + cut.opened(Dual<2>(deepest)).value;
     const Path_tree tree = lay.path.tree();
-    const Stroke_place seen = lay.path.nearest(tree, at.point, at.normal(), reach);
+    const Stroke_place seen = lay.path.nearest(tree, at.point, float3(0.0F), reach);
     const auto found = [&]() -> Drawn_way {
         const field_nearest line = tree.answer(seen.point, seen.place);
         const float2 change = tree.swelling(seen.place);
         const float2 run = at.differential(float3(line.heading));
-        const bool enclosed = lay.enclosed != 0U;
         const bool wide = lay.path.width * (line.width + metal::abs(change.x)) > 0.0F;
         const Dual<2> across(line.distance, at.differential(float3(line.direction)));
         const Dual<2> load = 1.0F - lay.easing * (1.0F - Dual<2>(line.pressure, change.y * run));
@@ -451,19 +452,20 @@ drawn_path(const Drawn_way way, const material_cut cut, const float deepest, con
     const float across = 2.0F * (lined ? way.breadth.value : metal::max(-way.edge.value, 0.0F));
     const auto edged = [&]() -> Tool_path {
         const float thin = lined ? metal::saturate(safe_div(way.breadth.value, pixel, 1.0F)) : 1.0F;
-        const Dual<2> full = way.load * (deepest * thin);
-        const Dual<2> sink = lined ? min(full, cut.edge(way.breadth * thin)) : full;
+        const Dual<2> full = way.load * deepest;
+        const Dual<2> sink = lined ? min(full, cut.edge(way.breadth)) : full;
         const Dual<2> opened = cut.opened(sink);
         const Dual<2> past = lined ? way.edge + way.breadth - max(way.breadth, pixel) : way.edge;
-        const float steep = safe_div(sink.value, way.breadth.value * thin);
-        const Strand_guide guide{way.along, past * (past.value < 0.0F ? thin * thin : 1.0F) + opened + 0.5F * cut.feed, false};
+        const float steep = lined ? safe_div(sink.value, way.breadth.value) : 0.0F;
+        const Strand_guide guide{way.along, past * (past.value < 0.0F ? thin : 1.0F) + opened + 0.5F * cut.feed, false};
         return {
             .guide = guide,
             .trailing = guide,
-            .level = deepest - sink + hidden(way.edge, steep * steep * thin * (1.0F - thin * thin * thin)),
+            .level = deepest - sink * thin + hidden(way.edge, steep * steep * thin * (1.0F - thin * thin * thin)),
             .key = key,
             .last = 0.0F,
             .breadth = metal::max(across, 2.0F * opened.value),
+            .steepness = thin,
             .weight = thin
         };
     };
@@ -765,10 +767,10 @@ template <uint Visits>
     const Dual<2> proud = leveling ? Dual<2>() : max((met.relief.height - met.relief.crest).without_unresolved_variance(), 0.0F);
     const Worked_relief resting = with<&Worked_relief::height>(met.relief, met.relief.height - proud);
     const Dual<2> lowest = sunk - path.level;
-    const Edge_marks edge = cutting ? cut_by(cut, path, resting.standing(bridging) + lowest) : Edge_marks{};
+    const Edge_marks edge = cutting ? cut_by(cut, path, (resting.standing(bridging) + lowest) * safe_div(1.0F, path.steepness)) : Edge_marks{};
     return {
-        .plane = resting.planed(bridging, cutting ? lowest - path.gathered(edge.height, at) : lowest),
-        .burr = edge.burr,
+        .plane = resting.planed(bridging, cutting ? lowest - path.gathered(edge.height, at) * path.steepness : lowest),
+        .burr = edge.burr * path.steepness,
         .proud = proud,
         .lowered = lowered,
         .planed = path.ruled() ? Dual<2>() : max(lowered - ridge(), 0.0F),

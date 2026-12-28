@@ -11,11 +11,11 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct potential_problem {
-    packed_float4 load PARAMETER("1/m2", -__FLT_MAX__, __FLT_MAX__, "Curvature asked of each channel everywhere. A negative one raises a dome");
-    float pitch PARAMETER("m", 0.0F, __FLT_MAX__, "Side of a pixel. 1 states every length in pixels");
-    float screening PARAMETER("1/m2", 0.0F, __FLT_MAX__, "Pull toward the held picture inside the mask, one over the square of the distance over which a change fades");
+    packed_float4 load PARAMETER(parameter_unit_per_square_meter, -__FLT_MAX__, __FLT_MAX__, "Curvature asked of each channel everywhere. A negative one raises a dome");
+    float pitch PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a pixel. 1 states every length in pixels");
+    float screening PARAMETER(parameter_unit_per_square_meter, 0.0F, __FLT_MAX__, "Pull toward the held picture inside the mask, one over the square of the distance over which a change fades");
     simulation_side edge MEANING("Closed lets nothing cross the border, open holds it at the held picture, periodic repeats");
-    uint32_t channels PARAMETER("1", 1, 4, "Channels solved, each by itself");
+    uint32_t channels PARAMETER(parameter_unit_one, 1, 4, "Channels solved, each by itself");
 } potential_problem;
 
 typedef struct potential_step {
@@ -34,7 +34,7 @@ static_assert(sizeof(potential_step) == 44U && alignof(potential_step) == 4U);
 
 typedef struct simulation_potential {
     potential_problem problem;
-    uint32_t cycles PARAMETER("1", 1, simulation_most_cycles, "Multigrid cycles. 8 leave under a thousandth of the error, whatever the mask") USUAL(4.0F, 10.0F);
+    uint32_t cycles PARAMETER(parameter_unit_one, 1, simulation_most_cycles, "Multigrid cycles. 8 leave under a thousandth of the error, whatever the mask") USUAL(4.0F, 10.0F);
     uint32_t reserved;
     METAL_OBJECT(MTLTexture) _Nullable source MEANING("Picture of curvature asked of each channel, in 1/m2");
     METAL_OBJECT(MTLTexture) _Nullable slopes MEANING("Picture of slopes across and down to rise from, as of a normal map");

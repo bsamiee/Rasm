@@ -17,7 +17,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_glaze {
+typedef struct SUBJECT(light) material_glaze {
     material_coating melt MEANING("The glass as a coat: its thickness, oxides and opacifiers, the brush or the dip that laid it, its runs, crazes and blisters, and what has come away since");
     material_roughness pour MEANING("Departure of its thickness from even, as the dip, the jug or a wavering hand left it");
     material_spots spots MEANING("Crystals that gathered where bubbles rose to its face");

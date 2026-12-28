@@ -17,7 +17,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_flakes {
+typedef struct SUBJECT(light) material_flakes {
     packed_float3 color REFLECTANCE("Reflectance of a flake facing the light, linear Rec.709");
     packed_float3 edge REFLECTANCE("Reflectance of a flake seen at 82 degrees, linear Rec.709");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light a flake stops, the rest reaching the paint below");

@@ -213,7 +213,7 @@ template <typename Read, typename Drag>
         const float start = unit_draws(int4(0), field).x;
         return tear * (wave_form(1.0F, 0.0F, 0.0F).averaged(line / bands + start, Blur::of(float2(pixel / bands, 0.0F), 0.0F)).level - 0.5F);
     };
-    const auto drifted = [&] { return drift * gradient_noise(lattice_at(line, 1.0F / bands), branch(field, 0U)); };
+    const auto drifted = [&] { return drift * perlin_noise(lattice_at(line, 1.0F / bands), branch(field, 0U)); };
     const auto apart = [&] {
         constexpr uint stream = 2U;
         const float height = metal::max(strip, pixel);

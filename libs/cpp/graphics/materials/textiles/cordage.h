@@ -19,20 +19,20 @@ typedef enum __attribute__((enum_extensibility(closed))) material_cord_lay : uin
     material_cord_lay_plaited MEANING("Each strand travels across a flat band and back")
 } material_cord_lay;
 
-typedef struct material_cord_core {
+typedef struct SUBJECT(form) material_cord_core {
     float diameter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Diameter the strands close around, 0 where they fill the cord themselves");
     packed_float3 color COLOR("Color where it shows between strands, linear Rec.709");
     material_fiber fiber MEANING("Fibers it is spun from. A core of solid strands is of the substance they are");
 } material_cord_core;
 
-typedef struct material_strand_break {
+typedef struct SUBJECT(age) material_strand_break {
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its thickness a strand loses before it parts, 0 for one that never does") USUAL(0.4F, 0.9F);
     float recoil PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance each parted end draws back") USUAL(0.0F, 0.005F);
     float fray PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of a parted end that comes loose, torn uneven") USUAL(0.0F, 0.02F);
     float spring PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height a parted end stands off its place") USUAL(0.0F, 0.003F);
 } material_strand_break;
 
-typedef struct material_strand_wear {
+typedef struct SUBJECT(age) material_strand_wear {
     material_guide depth PARAMETER(
         parameter_unit_meter, 0.0F, 0.1F, "Depth rubbed off the highest places, by the value of a field, as a rail or a pulley does. One value everywhere where it follows no field");
     material_guide breaks PARAMETER(parameter_unit_per_meter, 0.0F, 1000.0F, "Breaks in a meter of strand beside those of rubbing, by the value of a field");
@@ -44,7 +44,7 @@ typedef struct material_strand_wear {
 #endif
 } material_strand_wear;
 
-typedef struct material_strand_stretch {
+typedef struct SUBJECT(variation) material_strand_stretch {
     packed_float2 at PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of the stretch. The strand lying there is the one it belongs to");
     float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length cut out or laid anew, 0 for the strand from end to end") USUAL(0.002F, 0.5F);
     uint32_t cord ENTRY("cords", "Cord laid in its place, none leaving it open");
@@ -53,7 +53,7 @@ typedef struct material_strand_stretch {
 
 ROWS(material_strand_stretch);
 
-typedef struct material_cord {
+typedef struct SUBJECT(form) material_cord {
     material_yarn strand MEANING("Yarn, wire, rod or peel of one strand, solid wire of the substance before this stage. A cord of one strand is that yarn");
     material_yarn_dye_rows dyes MEANING("Colors the order names");
     material_yarn_order order MEANING("Colors of the strands in their order round the cord or across the band");
@@ -87,7 +87,7 @@ private:
 
 ROWS(material_cord);
 
-typedef struct material_course_point {
+typedef struct SUBJECT(pattern) material_course_point {
     packed_float3 at PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Place along, across and up");
 } material_course_point;
 

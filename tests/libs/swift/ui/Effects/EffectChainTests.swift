@@ -8,9 +8,9 @@ internal import Testing
 
 struct EffectChainTests {
     @EffectChain private static func layeredBackdrop(withRelief: Bool) -> EffectChain {
-        EffectChain(BlurEffect.Backdrop(radius: 14), id: "background")
+        EffectChain(.backdropBlur(radius: 14), id: "background")
         withRelief ? EffectChain.buildExpression(Emboss()) : EffectChain.buildBlock()
-        EffectChain(BlurEffect.Backdrop(radius: 14), id: "foreground")
+        EffectChain(.backdropBlur(radius: 14), id: "foreground")
     }
 
     @Test func effectsKeepTheirIdentityWhenTheOneBetweenThemOrTransparencyChanges() {
@@ -18,10 +18,12 @@ struct EffectChainTests {
         let withRelief = Self.layeredBackdrop(withRelief: true)
         let backdrops = withoutRelief.resolvedPasses(context: .idle, budget: .full).map(\.id)
         let layers = withRelief.resolvedPasses(context: .idle, budget: .full).map(\.id)
-        let opaque = withRelief.resolvedPasses(context: EffectContext(reduceTransparency: true), budget: .full).map(\.id)
+        let reduced = EffectContext(reduceTransparency: true)
+        let opaque = withRelief.settled(in: reduced).resolvedPasses(context: reduced, budget: .full).map(\.id)
 
-        expectNoDifference(Set(backdrops).count, 2)
+        expectNoDifference(Set(backdrops).count, backdrops.count)
         expectNoDifference(layers.filter { backdrops.contains($0) }, backdrops)
-        expectNoDifference(opaque, layers)
+        expectNoDifference(layers.filter { opaque.contains($0) }, opaque)
+        expectNoDifference(opaque.count, 3)
     }
 }

@@ -26,9 +26,9 @@ typedef struct material_pulp {
 
 typedef struct material_mold {
     material_interlacing wires MEANING("Wires the water drained through, as laid wires under the chain wires that hold them, or a woven mesh");
-    material_interlacing ribs MEANING(
-        "Wooden ribs beneath, whose section states the further pulp they draw to themselves, seen as a shadow beside each chain line. The seed and the place in the list of "
-        "the wires they follow keep the two together");
+    material_interlacing ribs
+        MEANING("Wooden ribs beneath, whose section states the further pulp they draw to themselves, seen as a shadow beside each chain line. The seed and the place in the list of "
+                "the wires they follow keep the two together");
     float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief of the wires the wet sheet keeps") USUAL(0.0F, 0.1F);
     float watermark PARAMETER(
         parameter_unit_meter, -0.001F, 0.001F, "Height the mold stands out here, thinning the pulp over it, below 0 for a hollow that gathers it. A picture or stroke draws the figure")
@@ -72,12 +72,27 @@ typedef struct ROLE(substance, 0.1F) material_paper {
     STAGE
 } material_paper;
 
+typedef struct ROLE(finish, 0.05F) material_paper_coating {
+    packed_float3 color COLOR("Color of a thick layer of the coating, linear Rec.709");
+    float weight PARAMETER(parameter_unit_kilogram_per_square_meter, 0.0F, 0.2F, "Mean mass laid on a square meter of one side, 0 for an uncoated sheet") USUAL(0.005F, 0.03F);
+    float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 300.0F, 5000.0F, "Mass over volume of the dried coating") USUAL(1100.0F, 1700.0F);
+    float scattering PARAMETER(parameter_unit_square_meter_per_kilogram, 0.0F, 1000.0F, "Light a kilogram over a square meter turns back") USUAL(80.0F, 250.0F);
+    float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Curtain that follows the sheet at 0, blade that scrapes it level at 1, filling hollows with what it takes off the crests");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the widest hollow it fills, broader waves of the sheet keeping their height, 0 for a sheet brought to one level")
+        USUAL(0.0005F, 0.005F);
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the coating") USUAL(0.15F, 0.6F);
+    float brightener PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ultraviolet the coating takes in that a brightener gives back as blue light") USUAL(0.0F, 0.6F);
+    uint32_t sides PARAMETER(parameter_unit_one, 1, 2, "Sides coated");
+    STAGE
+} material_paper_coating;
+
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/coatings/films.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -148,10 +163,10 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
         const auto laid = [&]() -> Strewn_sheet {
             const Strand_sample found = strands.sampled<4U * material_strand_visits>(run);
             const float covered = found.coverage();
-            const shading::Sheet matter = shading::layer_light(Pigment::from(float3(own.color), own.scattering) * (cellulose_density * metal::abs(strands.depth)));
+            const Pigment matter = Pigment::from(float3(own.color), own.scattering) * (cellulose_density * metal::abs(strands.depth));
             const auto veiled = [&](const uint side) {
-                const shading::Sheet above = laid_over(shading::layer_light(pulps[side] * own.cover), matter);
-                return before.light[side] * (1.0F - covered) + laid_over(above, shading::layer_light(pulps[side] * (1.0F - own.cover))) * covered;
+                const auto stack = shading::Stacked_light{}.under(pulps[side] * (1.0F - own.cover)).under(matter).under(pulps[side] * own.cover);
+                return before.light[side] * (1.0F - covered) + stack.sheet() * covered;
             };
             return {.light = {{veiled(0U), veiled(1U)}}, .rise = before.rise + found.height * own.lift, .element = covered > 0.5F ? found.element : before.element};
         };
@@ -172,6 +187,38 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
         .with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::edge, &Surface_state::boundary_distance, &Surface_state::element>(
             open * (1.0F - sizing), mass * caliper, max(held.edge, rim), metal::min(held.boundary_distance, metal::max(-rim.value, 0.0F)), strewn.element)
         .raised(gathered * (0.5F * caliper) + tooth(at, branch(seed, 1U)) - thinned + web.height * pulp.lift + strewn.rise);
+}
+
+// --- [COATING]
+
+inline auto material_paper_coating::operator()(const Surface_state held) const -> Surface_state {
+    constexpr float farthest = 32.0F;
+    const auto coated = [&] {
+        const float depth = weight / density;
+        const auto bridged = [&] {
+            const Dual<2> fill = laid_over(held, material_film{.thickness = depth, .filling = reach}).level.without_unresolved_variance() - held.coat.without_unresolved_variance();
+            return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(-fill, held.height.variance, held.height.slope_covariance);
+        };
+        const Dual<2> standing = reach * held.surroundings.finest > 0.0F ? bridged() : held.height;
+        const float share = 1.0F / (1.0F + metal::exp(metal::clamp(2.0F * leveling * standing.value / depth, -farthest, farthest)));
+        const float taken = 4.0F * leveling * share * (1.0F - share);
+        const float laid = 2.0F * depth * share;
+        const Dual<2> face = added(held.height, standing.mapped(laid, -taken, 2.0F * leveling * taken * (1.0F - 2.0F * share) / depth), -1.0F);
+        const float covered = metal::saturate(2.0F * laid / depth);
+        const shading::Sheet layer = shading::layer_light(Pigment::from(float3(color), scattering) * (density * laid));
+        const shading::Sheet front = laid_over(layer, shading::sheet_light(held.surface));
+        const float4 beneath = held.surface.fluorescence;
+        const float2 given(brightener * covered, beneath.a * layer.transmitted.b * layer.transmitted.b);
+        const float glow = given.x + given.y;
+        const auto finished = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::fluorescence, &metal_surface_properties::thickness>(
+            shading::lit_through(held.surface, sides > 1U ? laid_over(front, layer) : front),
+            metal::mix(held.surface.roughness, roughness, covered),
+            held.surface.anisotropy * (1.0F - covered),
+            float4(safe_div(shading::brightener_light * given.x + beneath.rgb * given.y, float3(glow), beneath.rgb), metal::min(glow, 1.0F)),
+            held.surface.thickness + laid * float(sides));
+        return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::pores>(finished, face, face, held.pores * (1.0F - covered));
+    };
+    return weight > 0.0F ? coated() : held;
 }
 
 #endif

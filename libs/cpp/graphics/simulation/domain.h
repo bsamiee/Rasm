@@ -180,6 +180,19 @@ static inline auto dithered(const float4 value, const uint4 place, const uint tu
     return float4(half4(value + float(HALF_EPSILON) * magnitude * (draws - 0.5F)));
 }
 
+// --- [PICTURES]
+
+static inline auto is_open(const Grid_cells openness, const uint3 cell) -> bool { return metal::is_null_texture(openness) || openness.read(cell).w > 0.5F; }
+
+static inline auto pictured(const Grid_field picture, const Grid grid, const float3 place, const float4 otherwise) -> float4 {
+    const auto read = [&] {
+        const float3 margin = 0.5F / float3(metal::min(uint3(grid.cells), Grid::extent(picture)));
+        const float3 share = place / float3(grid.cells);
+        return picture.sample(grid_linear, metal::select(metal::clamp(share, margin, 1.0F - margin), share, grid.joined));
+    };
+    return metal::is_null_texture(picture) ? otherwise : read();
+}
+
 // --- [DERIVATIVES]
 
 static inline auto axis_unit(const uint axis) -> int3 { return int3(axis == 0U, axis == 1U, axis == 2U); }
@@ -207,7 +220,7 @@ static inline auto laplacian(const Grid grid, const Read read) {
 // --- [SHAPES]
 
 static inline auto occupied(const simulation_shape shape, const float3 point, const float width, const float4 followed = float4(1.0F)) -> float {
-    const float3 local = inverse_rotated(float4(shape.turn), point - float3(shape.center));
+    const float3 local = shading::inverse_rotated(float4(shape.turn), point - float3(shape.center));
     const float3 beyond = metal::abs(local) - (float3(shape.extent) - shape.radius);
     const float box = metal::length(metal::max(beyond, 0.0F)) + metal::min(metal::max3(beyond.x, beyond.y, beyond.z), 0.0F) - shape.radius;
     const float given = shape.field != 0U ? Field_sample(followed).lane(shape.lane).value : 1.0F;

@@ -27,7 +27,7 @@ enum { match_bins = 256U, imaging_match_regions = 8U, imaging_match_references =
 
 typedef struct Color_match_round {
     uint32_t round MEANING("Directions matched so far. The first starts from the picture as it is");
-    uint32_t seed MEANING("Set of directions and sample places");
+    uint32_t seed SEED("Set of directions and sample places");
     float adaptation MEANING("Share of the difference closed along each direction, 0 to 1");
     float span MEANING("Oklab distance from gray the histograms reach");
     float clipping MEANING("Light at which a channel stops recording. Clipped pixels are left out, as their color is unknown");

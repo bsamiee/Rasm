@@ -5,7 +5,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Plasma: ColorEffect {
+@MemberwiseInit(.public) public struct Plasma: DrawnEffect {
     public var frequency: CGFloat = 6
     public var speed: CGFloat = 1.4
     public var intensity: CGFloat = 0.65
@@ -17,13 +17,13 @@ public import SwiftUI
     public var drivers: EffectDriver { speed != 0 ? .clock : [] }
     public var authoredColors: Set<Color> { .stated(primaryColor, secondaryColor) }
 
-    public func drawing(in frame: EffectFrame) -> ColorDrawing {
+    public func draw(in frame: EffectFrame) -> EffectDraw {
         let colors = [frame.context.resolveColor(secondaryColor, fallback: \.selection), frame.context.resolveColor(primaryColor, fallback: \.accent)].map(EffectContext.color(inLinearDisplayP3:))
         let cell = 1 / max(1, frequency)
         return NoiseField(
             noise: .init(basis: .magic(depth: min(max(depth, 1), 10)), distortion: distortion, evolution: speed), cell: CGSize(width: cell, height: cell), opacity: intensity, colors: colors,
             matter: .init(absorption: 0)
-        ).drawing(in: frame)
+        ).draw(in: frame)
     }
 }
 

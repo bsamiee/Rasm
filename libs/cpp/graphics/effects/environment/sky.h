@@ -21,24 +21,24 @@ enum { shader_sky_most_samples = 256 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_sky_medium {
-    simd_float3 ground PARAMETER("1", 0.0F, 1.0F, "Share of light the ground sends back");
-    simd_float3 rayleigh PARAMETER("1/m", 0.0F, INFINITY, "Light the air scatters along a meter at sea level. 5.8e-6, 13.6e-6 and 33.1e-6 on Earth");
-    simd_float3 ozone PARAMETER("1/m", 0.0F, INFINITY, "Light ozone takes along a meter where it is densest");
-    simd_float2 scale_heights PARAMETER("m", 1.0F, INFINITY, "Rise that divides air and haze by e. 8000 and 1200 on Earth");
-    simd_float2 ozone_layer PARAMETER("m", 1.0F, INFINITY, "Height of the densest ozone, and the distance over which it ends");
-    simd_float2 aerosol PARAMETER("1/m", 0.0F, INFINITY, "Light haze scatters and light it removes along a meter at sea level");
-    float planet_radius PARAMETER("m", 1.0F, INFINITY, "Distance from the center to sea level. 6.36e6 on Earth");
-    float atmosphere_height PARAMETER("m", 1.0F, INFINITY, "Height where the air ends") USUAL(60000.0F, 100000.0F);
-    float aerosol_asymmetry PARAMETER("1", -0.99F, 0.99F, "Lean of light scattered by haze") USUAL(0.7F, 0.9F);
+    simd_float3 ground PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light the ground sends back");
+    simd_float3 rayleigh PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Light the air scatters along a meter at sea level. 5.8e-6, 13.6e-6 and 33.1e-6 on Earth");
+    simd_float3 ozone PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Light ozone takes along a meter where it is densest");
+    simd_float2 scale_heights PARAMETER(parameter_unit_meter, 1.0F, INFINITY, "Rise that divides air and haze by e. 8000 and 1200 on Earth");
+    simd_float2 ozone_layer PARAMETER(parameter_unit_meter, 1.0F, INFINITY, "Height of the densest ozone, and the distance over which it ends");
+    simd_float2 aerosol PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Light haze scatters and light it removes along a meter at sea level");
+    float planet_radius PARAMETER(parameter_unit_meter, 1.0F, INFINITY, "Distance from the center to sea level. 6.36e6 on Earth");
+    float atmosphere_height PARAMETER(parameter_unit_meter, 1.0F, INFINITY, "Height where the air ends") USUAL(60000.0F, 100000.0F);
+    float aerosol_asymmetry PARAMETER(parameter_unit_one, -0.99F, 0.99F, "Lean of light scattered by haze") USUAL(0.7F, 0.9F);
 } shader_sky_medium;
 
 typedef struct shader_sky_air {
     shader_sky_medium medium;
-    simd_float3 irradiance PARAMETER("W/m2", 0.0F, INFINITY, "Light of the sun above the air");
+    simd_float3 irradiance PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, INFINITY, "Light of the sun above the air");
     simd_float3 sun MEANING("Unit direction toward the sun, y up");
-    float altitude PARAMETER("m", 0.0F, INFINITY, "Height of the eye above sea level");
-    float solar_radius PARAMETER("rad", 0.0F, 0.8F, "Half the angle the sun covers. 0.00465 from Earth");
-    uint32_t samples PARAMETER("1", 1, shader_sky_most_samples, "Steps along a ray through the air") USUAL(16, 48);
+    float altitude PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Height of the eye above sea level");
+    float solar_radius PARAMETER(parameter_unit_radian, 0.0F, 0.8F, "Half the angle the sun covers. 0.00465 from Earth");
+    uint32_t samples PARAMETER(parameter_unit_one, 1, shader_sky_most_samples, "Steps along a ray through the air") USUAL(16, 48);
 } shader_sky_air;
 
 typedef struct shader_clear_sky {

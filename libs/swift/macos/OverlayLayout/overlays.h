@@ -3,8 +3,7 @@
 #include "graphics/effects/illumination.h"
 #include "graphics/effects/material.h"
 #include "graphics/effects/transitions/scene.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 

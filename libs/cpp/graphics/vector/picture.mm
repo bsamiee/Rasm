@@ -517,7 +517,11 @@ auto vector_picture_draw(
         const auto record = [&](std::span<const Operation> operations) {
             return valid({{.holds = retained != nullptr || [commands->current conformsToProtocol:@protocol(MTLCommandBuffer)],
                              .reason = "commands other than a Metal 3 command buffer need a place for what they retain"}})
-                .and_then([&] { return executor.record(operations, *commands, held); });
+                .and_then([&] {
+                    const auto written = executor.record(operations, *commands);
+                    held = written.retained;
+                    return written.outcome;
+                });
         };
         const auto outcome = commands == nullptr ? draw(*picture, *results, run) : draw(*picture, *results, record);
         hand(retained, held);

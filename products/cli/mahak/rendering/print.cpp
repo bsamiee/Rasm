@@ -23,10 +23,10 @@
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"
+#include "graphics/emulation/groups.h"
 #include "graphics/emulation/image.hpp"
 #include "graphics/emulation/plans.hpp"
 #include "graphics/emulation/raster.hpp"
-#include "graphics/emulation/rows.h"
 #include "graphics/emulation/surface.h"
 #include "graphics/imaging/print/proof.h"
 #include "graphics/materials/texel.h"

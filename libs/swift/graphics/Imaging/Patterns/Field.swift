@@ -138,24 +138,6 @@ public struct ImageDistanceProgram: Sendable {
         let data = try target.device.buffer(copying: program.bytes.span)
         return [ImageGPU.kernel("focus", into: target, buffers: [.buffer(data)])]
     }
-
-    public func copies(
-        _ elements: metal_scatter_parameters, colors: ImageColorTable, style: Shape_layer, radius: Float, into target: any MTLTexture, turn: Float = 0, sizeSpread: Float = 0, thinness: Float = 0.04,
-        density: (any MTLTexture)? = nil, size: (any MTLTexture)? = nil, gain: (any MTLTexture)? = nil
-    ) throws(RenderingError) -> [Pass] {
-        let reads = [density, size, gain].compactMap(\.self)
-        try RenderingError.requireDisjoint(reads, from: target)
-        let numbers = [elements.density, elements.size, elements.gain]
-        try RenderingError.require(
-            (1...2).contains(colors.count) && colors.texture.height == 1 && radius.isFinite && radius > 0 && (0...1).contains(sizeSpread) && turn.isFinite && style.band > 0
-                && elements.spacing.isFinite && elements.spacing > 0 && (1...32).contains(elements.levels) && (0...1).contains(elements.evenness)
-                && numbers.allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
-        let program = ImageRecord(
-            Shape_copies(elements: elements, style: style, program: layout, radius: radius, turn: turn, size_spread: sizeSpread, thinness: min(max(thinness, 0), 1), reserved: 0),
-            attaching: [(\.elements.density.coverage, density), (\.elements.size.coverage, size), (\.elements.gain.coverage, gain)], prefixed: false, followedBy: steps)
-        let data = try target.device.buffer(copying: program.bytes.span)
-        return [ImageGPU.kernel("shape_copies", into: target, reading: [colors.texture], buffers: [.buffer(data)], indirectReads: reads)]
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -214,19 +196,6 @@ extension imaging_density_picture {
     }
 }
 
-extension Embers: ImageKernel {
-    public static let function = "embers"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(
-            sparks.spacing.isFinite && sparks.spacing > 0 && (1...32).contains(sparks.levels) && [width, height, streak, halo, halo_reach, reflected].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters
-        )
-    }
-
-    public func passes(glow: ImageColorTable, attaching coverage: [(WritableKeyPath<Self, metal_table_texture>, (any MTLTexture)?)] = [], into target: any MTLTexture) throws(RenderingError) -> [Pass]
-    { [try ImageGPU.pass(self, into: target, attaching: [(\.glow, glow.texture)] + coverage)] }
-}
-
 extension Color_field_layer: ImageKernel {
     public static let function = "color_field_layer"
 
@@ -255,18 +224,4 @@ extension Signal_color: ImageKernel {
     public static let function = "signal_color"
 
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
-}
-
-extension metal_scatter_coverage_parameters: ImageKernel {
-    public static let function = "scatter_coverage"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(
-            scatter.spacing.isFinite && scatter.spacing > 0 && scatter.levels > 0 && softness.isFinite && softness >= 0
-                && [scatter.density, scatter.size, scatter.gain].allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
-    }
-
-    public func passes(attaching coverage: [(WritableKeyPath<Self, metal_table_texture>, (any MTLTexture)?)] = [], into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try ImageGPU.pass(self, into: target, attaching: coverage)]
-    }
 }

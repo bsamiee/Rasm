@@ -121,6 +121,7 @@ private:
     bool losing_{};
     bool sampled_{};
     std::vector<float> sunk_{};
+    std::vector<float> spans_{};
     id<MTLBuffer> _Nullable depths_{};
     std::unordered_map<std::string, id<MTLBuffer>> scratch_{};
     std::vector<Surface_cut> kept_{};

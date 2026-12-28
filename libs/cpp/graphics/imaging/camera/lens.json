@@ -11,9 +11,9 @@
         "triplet": { "title": "Triplet at f/5", "source": "The size of the prescription of that name", "focal_length": 0.05, "f_number": 5, "sensor_height": 0.024, "distance": 1.0e9 }
     },
     "Lens_pupil": {
-        "seven_blades": { "title": "Seven blades", "source": "Estimated", "iris": { "blades": 7, "roundness": 0.35, "squeeze": 1, "circumradius": 1.0461085 }, "barrel": 0.35 },
-        "round": { "title": "Round", "source": "No blades", "iris": { "blades": 6, "roundness": 1, "squeeze": 1, "circumradius": 1 } },
-        "anamorphic": { "title": "Anamorphic", "source": "Estimated", "iris": { "blades": 15, "roundness": 0.85, "squeeze": 2, "circumradius": 1.0022271 }, "barrel": 0.45 }
+        "seven_blades": { "title": "Seven blades", "source": "Estimated", "iris": "seven_blades", "barrel": 0.35 },
+        "round": { "title": "Round", "source": "No blades", "iris": "round" },
+        "anamorphic": { "title": "Anamorphic", "source": "Estimated", "iris": { "base": "glow", "squeeze": 2 }, "barrel": 0.45 }
     },
     "Lens_prescription": {
         "double_gauss": {

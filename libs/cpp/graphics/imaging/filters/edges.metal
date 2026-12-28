@@ -7,7 +7,7 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -24,6 +24,7 @@ constexpr constant float surround_reach = 2.5F * surround_deviation;
 constexpr constant float line_response_gain = 1.0F / 0.177F;
 constexpr constant float bilinear_variance = 1.0F / 6.0F;
 constexpr constant float farthest_partner = 1.5F;
+constexpr constant float step_gain = 2.50662827F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -65,6 +66,18 @@ inline auto ended(const metal::texture2d<float, metal::access::read> surface, co
     };
 }
 
+template <typename Read>
+[[gnu::always_inline]] inline auto step_profile(const float deviation, const Read read) -> float2 {
+    const uint reach = uint(metal::ceil(3.0F * deviation));
+    const auto gathered = [&](const uint index, const float3 sum) {
+        const float offset = float(index) - float(reach);
+        const float2 value = read(int(index) - int(reach));
+        return metal::fma(gaussian_weight(offset * offset, deviation), float3(value.x, offset * value.y, 1.0F), sum);
+    };
+    const float3 sum = fold(Steps<uint(2 * edge_trace_reach + 1)>(2U * reach + 1U), float3(0.0F), gathered);
+    return float2(sum.x, sum.y * step_gain / deviation) / sum.z;
+}
+
 inline auto stroke_coverage(const float2 across, const float distance, const float width) -> float {
     const float length = metal::length(across);
     const float2 pixel = length > 0.0F ? metal::abs(across / length) : float2(1.0F, 0.0F);
@@ -87,6 +100,79 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
         return float3(measured(strength, source.light, color) / math_tau * point, 0.0F);
     };
     return float4(!present(level) ? float3(0.0F) : circular(source.measure) ? turned() : float3(level), color.a);
+}
+
+[[kernel]] void imaging_edge_rows(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant imaging_edge_trace& record [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const float2 profile = step_profile(record.deviation, [&](const int offset) {
+        const float level = measured(record.source.measure, record.source.light, clamped(picture, int2(position) + int2(offset, 0)));
+        return float2(present(level) ? level : 0.0F);
+    });
+    output.write(float4(profile, 0.0F, 0.0F), position);
+}
+
+[[kernel]] void imaging_edge_columns(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> rows [[texture(1)]], constant imaging_edge_trace& record [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const float2 steps = step_profile(record.deviation, [&](const int offset) { return clamped(rows, int2(position) + int2(0, offset)).yx; });
+    output.write(float4(steps, 0.0F, 0.0F), position);
+}
+
+[[kernel]] void imaging_edge_crests(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> steps [[texture(1)]], constant imaging_edge_trace& record [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const float2 step = steps.read(position).xy;
+    const float2 size = metal::abs(step);
+    const float height = metal::length(step);
+    const int2 corner = metal::select(int2(-1), int2(1), step >= 0.0F);
+    const int2 side = size.x >= size.y ? int2(corner.x, 0) : int2(0, corner.y);
+    const float turn = safe_div(metal::min(size.x, size.y), metal::max(size.x, size.y));
+    const auto beside = [&](const int way) {
+        const auto tall = [&](const int2 offset) { return metal::length(clamped(steps, int2(position) + way * offset).xy); };
+        return metal::mix(tall(side), tall(corner), turn);
+    };
+    const bool crest = height > beside(1) && height >= beside(-1) && height >= record.low;
+    output.write(float4(!crest ? 0.0F : height >= record.high ? 1.0F : 0.5F), position);
+}
+
+[[kernel, required_threads_per_threadgroup(edge_trace_tile, edge_trace_tile, 1)]] void imaging_edge_links(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> crests [[texture(1)]],
+    const uint2 group [[threadgroup_position_in_grid]],
+    const uint2 local [[thread_position_in_threadgroup]],
+    const uint lane [[thread_index_in_threadgroup]]) {
+    constexpr uint tile = uint(edge_trace_tile);
+    constexpr uint side = tile + 2U;
+    constexpr uchar faint = 1U;
+    constexpr uchar sure = 2U;
+    threadgroup uchar held[2U][side * side];
+    const uint2 extent = texture_extent(crests);
+    const uint2 first = tile * grid_group(group, uint2(tile));
+    each(Steps<(side * side - 1U) / (tile * tile) + 1U>(), [&](const uint turn) {
+        const uint cell = lane + turn * tile * tile;
+        const auto taken = [&] {
+            const uint2 at = first + uint2(cell % side, cell / side) - 1U;
+            const uchar state = metal::all(at < extent) ? uchar(metal::rint(float(sure) * crests.read(at).r)) : uchar(0U);
+            held[0][cell] = state;
+            held[1][cell] = state;
+        };
+        cell < side* side ? taken() : static_cast<void>(0);
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const uint own = (local.y + 1U) * side + local.x + 1U;
+    each(Steps<tile>(), [&](const uint turn) {
+        const threadgroup uchar* const before = held[turn % 2U];
+        const auto begun = [&](const uint row) { return before[row - 1U] == sure || before[row] == sure || before[row + 1U] == sure; };
+        held[(turn + 1U) % 2U][own] = before[own] == faint && (begun(own - side) || begun(own) || begun(own + side)) ? sure : before[own];
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    });
+    const uint2 position = first + local;
+    metal::all(position < extent) ? output.write(float4(float(held[tile % 2U][own]) / float(sure)), position) : static_cast<void>(0);
+}
+
+[[kernel]] void imaging_edge_traced(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> crests [[texture(1)]]) {
+    const uint2 position = grid_position();
+    output.write(float4(float3(crests.read(position).r > 0.75F), 1.0F), position);
 }
 
 [[host_name("imaging_edge_response")]] [[kernel]] void edge_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -230,7 +316,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     const float2 pixel = float2(position);
     const auto wandering = [&] {
         const float2 site = pixel / parameters.spacing;
-        return pixel + parameters.wobble * float2(gradient_noise(site, branch(seed, 0U)), gradient_noise(site, branch(seed, 1U)));
+        return pixel + parameters.wobble * float2(perlin_noise(site, branch(seed, 0U)), perlin_noise(site, branch(seed, 1U)));
     };
     const float2 at = parameters.wobble > 0.0F ? wandering() : pixel;
     const float4 held = read_or(layer, position, float4(0.0F));
@@ -260,7 +346,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
             const float aligned = 0.5F * (reach.x + reach.y) + (behind ? -0.5F : 0.5F) * parameters.alignment * width;
             const float coverage = stroke_coverage(across, metal::abs(paired ? aligned : metal::min(reach.x, reach.y)), width);
             const auto unbroken = [&] {
-                const float shade = normal_survival(-gradient_noise(float2(site) / parameters.spacing, branch(seed, 2U)) / noise_deviation);
+                const float shade = normal_survival(-gradient_noise(float2(site) / parameters.spacing, branch(seed, 2U)));
                 const float feather = metal::min(1.0F / parameters.spacing, 0.25F);
                 return metal::smoothstep(parameters.breaks - feather, parameters.breaks + feather, shade);
             };

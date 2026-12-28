@@ -20,7 +20,10 @@ public struct ErrorDiffusion: Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Code_curve { public static let linear = Self(kind: .code_curve_code_power, exponent: 1, offset: 0) }
+extension Code_curve {
+    public static let linear = Self(kind: .code_curve_code_power, exponent: 1, offset: 0)
+    public static let sRGB = Self(kind: .code_curve_code_power, exponent: 2.4, offset: 0.055)
+}
 
 extension Dither_parameters {
     public init(_ source: Threshold_code, period: UInt32 = 0, frames: UInt32 = 1, doublings: UInt32 = 3, cell: Float = 1) {

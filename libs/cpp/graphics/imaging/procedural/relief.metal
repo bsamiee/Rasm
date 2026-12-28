@@ -79,6 +79,6 @@
         return metal::mix(seen, glass.mean, metal::smoothstep(0.5F, 1.0F, span));
     };
     const float cells = glass.pressed > 0.0F ? (span < 1.0F ? averaged() : glass.mean) : 0.0F;
-    const float rough = glass.roughness > 0.0F ? glass.roughness * fbm(place, glass.octaves, branch(seeded(glass.seed), 2U), span) : 0.0F;
+    const float rough = glass.roughness > 0.0F ? glass.roughness * perlin_noise(branch(seeded(glass.seed), 2U), glass.octaves)(placed(place, span)).value : 0.0F;
     output.write(float4(0.0F, 0.0F, metal::mix(0.5F, cells, glass.pressed) + 0.5F * rough, 1.0F), position);
 }

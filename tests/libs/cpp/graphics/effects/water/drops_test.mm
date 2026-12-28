@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
@@ -30,10 +31,11 @@ constexpr std::uint32_t side = 64;
 
 auto still_pane(packed_float3 facing) -> effect_drops_scene {
     return {
+        .time = 1,
+        .strokes = nullptr,
+        .storm = {.spells = {{.wind = {.velocity = {0, 0, 0}, .roughness = 0.03F, .gustiness = 0, .gust_length = 20, .gust_life = 10, .seed = 1}}}, .count = 1},
         .drops =
-            {.wind = {.velocity = {0, 0, 0}, .roughness = 0.03F, .gustiness = 0, .gust_length = 20, .gust_life = 10, .seed = 1},
-                .fall = {.rate = 0, .frozen = 0, .temperature = 280, .mist = 0, .seed = 1},
-                .facing = facing,
+            {.facing = facing,
                 .size = {0.2F, 0.2F},
                 .contact = {0.5F, 1.15F},
                 .retention = 1,
@@ -42,14 +44,12 @@ auto still_pane(packed_float3 facing) -> effect_drops_scene {
                 .width = 1,
                 .start = 0.4F,
                 .condensing = 0,
-                .drying = 0,
                 .angle = 0.8F,
                 .capacity = 4096,
                 .seed = 7},
-        .time = 1,
-        .elapsed = 0.0166667F,
+        .part = {},
         .stroke_count = 0,
-        .strokes = nullptr,
+        .elapsed = 0.0166667F,
         .encoding = {}
     };
 }
@@ -96,12 +96,37 @@ auto water(std::span<const effect_drop> drops) -> double {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Drops that touch on a level pane become fewer and keep all of their water", "[gpu][drops]") {
+    struct Crowd {
+        float side;
+        float start;
+        float retention;
+        std::uint32_t capacity;
+    };
+
+    const auto [across, start, retention, capacity] = GENERATE(Crowd{0.2F, 0.4F, 1, 4096}, Crowd{0.012F, 0.8F, 1e-6F, effect_drops_most});
+    CAPTURE(across, start, retention, capacity);
     @autoreleasepool {
-        const auto scene = still_pane({0, 1, 0});
+        auto scene = still_pane({0, 1, 0});
+        scene.drops.size = {across, across};
+        scene.drops.start = start;
+        scene.drops.retention = retention;
+        scene.drops.capacity = capacity;
         const auto first = Pane{}.after(scene, 1);
         const auto later = Pane{}.after(scene, 12);
         CHECK(later.size() < first.size());
         CHECK_THAT(water(later), Catch::Matchers::WithinRel(water(first), 1e-4));
+    }
+}
+
+TEST_CASE("A pane drawn again at the same moment holds the same drops", "[gpu][drops]") {
+    @autoreleasepool {
+        const Pane pane{};
+        auto scene = still_pane({0, 0, -1});
+        const auto stepped = pane.after(scene, 3);
+        scene.elapsed = 0;
+        const auto again = pane.after(scene, 2);
+        CHECK(std::ranges::equal(
+            stepped, again, [](const effect_drop& before, const effect_drop& after) static { return before.at.x == after.at.x && before.at.y == after.at.y && before.volume == after.volume; }));
     }
 }
 

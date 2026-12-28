@@ -24,8 +24,6 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/scheduling/plan.hpp"
-#include "graphics/session/session.h"
 #include "metal/buffer.hpp"
 #include "metal/operation.hpp"
 
@@ -39,6 +37,7 @@ extern "C" {
 namespace imaging {
 
 using test::metal::Operation_stage;
+using test::metal::Supplied;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -277,42 +276,23 @@ auto drawn(const Study& study) -> Drawn {
         return made;
     };
     const auto depth = [&] { return stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{study.depth(x), 0.0F, 0.0F, 0.0F}; }); };
-    std::array<graphics_resource, viewport_drawing_role_counts + 1U> resources{};
-    resources[viewport_drawing_role_bodies].object = each_body(body);
-    resources[viewport_drawing_role_topologies].object = each_body(topology);
-    resources[viewport_surface_role_depths].object = study.depth ? depth() : nil;
-    resources[viewport_surface_role_identities].object = study.identity ? identities() : nil;
-    resources[viewport_drawing_role_segments].object = room_for(viewport_segment{}, room);
-    resources[viewport_drawing_role_joints].object = room_for(vector_joint{}, room);
-    resources[viewport_drawing_role_distances].object = room_for(0.0F, room);
-    resources[viewport_drawing_role_paths].object = room_for(vector_ribbon_path{}, room);
-    resources[viewport_drawing_role_ribbons].object = room_for(vector_ribbon{}, room);
-    resources[viewport_drawing_role_counts].object = room_for(viewport_line_counts{}, 1U);
-    const auto bit = [](std::uint32_t role) static { return 1ULL << role; };
-    const graphics_operation operation{
-        .planner = graphics::scheduling::planner_of(viewport_drawing_plan),
-        .record = &drawing,
-        .request =
-            {.width = side,
-                .height = side,
-                .held = bit(viewport_drawing_role_bodies)
-                        | bit(viewport_drawing_role_topologies)
-                        | (study.depth ? bit(viewport_surface_role_depths) : 0U)
-                        | (study.identity ? bit(viewport_surface_role_identities) : 0U),
-                .wanted = bit(viewport_drawing_role_segments)
-                          | bit(viewport_drawing_role_joints)
-                          | bit(viewport_drawing_role_distances)
-                          | bit(viewport_drawing_role_paths)
-                          | bit(viewport_drawing_role_ribbons)
-                          | bit(viewport_drawing_role_counts)},
-        .resources = resources.data(),
-        .resource_count = resources.size(),
-        .reached = reached.data(),
-        .reached_count = reached.size()
+    const std::array results{
+        Supplied{.role = viewport_drawing_role_segments, .object = room_for(viewport_segment{}, room)},
+        Supplied{.role = viewport_drawing_role_joints, .object = room_for(vector_joint{}, room)},
+        Supplied{.role = viewport_drawing_role_distances, .object = room_for(0.0F, room)},
+        Supplied{.role = viewport_drawing_role_paths, .object = room_for(vector_ribbon_path{}, room)},
+        Supplied{.role = viewport_drawing_role_ribbons, .object = room_for(vector_ribbon{}, room)},
+        Supplied{.role = viewport_drawing_role_counts, .object = room_for(viewport_line_counts{}, 1U)}
     };
-    REQUIRE(graphics_session_run(stage.session.get(), &operation, 1U, nullptr, nullptr) == scheduling_status_done);
+    std::vector supplied{Supplied{.role = viewport_drawing_role_bodies, .object = each_body(body)}, Supplied{.role = viewport_drawing_role_topologies, .object = each_body(topology)}};
+    const auto where = [](bool stated, std::uint32_t role, auto make) static {
+        return std::views::indices(stated ? 1U : 0U) | std::views::transform([=](std::uint32_t) { return Supplied{.role = role, .object = make()}; }) | std::ranges::to<std::vector>();
+    };
+    supplied.append_range(where(study.depth != nullptr, viewport_surface_role_depths, depth));
+    supplied.append_range(where(study.identity != nullptr, viewport_surface_role_identities, identities));
+    stage.run(viewport_drawing_plan, drawing, results, supplied, reached);
     const auto read = [&]<typename Row>(viewport_drawing_role role, const Row&, std::size_t count) {
-        const auto rows = test::metal::buffer_span<const Row>(static_cast<id<MTLBuffer>>(resources[role].object)).first(count);
+        const auto rows = test::metal::buffer_span<const Row>(static_cast<id<MTLBuffer>>(std::ranges::find(results, role, &Supplied::role)->object)).first(count);
         return std::vector<Row>(rows.begin(), rows.end());
     };
     const auto counts = read(viewport_drawing_role_counts, viewport_line_counts{}, 1U).front();

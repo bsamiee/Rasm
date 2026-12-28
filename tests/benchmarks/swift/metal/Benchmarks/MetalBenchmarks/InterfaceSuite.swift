@@ -16,22 +16,20 @@ private struct LumaProbe: Sendable {
 
 private let samplings: KeyValuePairs<String, (sampling: SurfaceLumaSensor.Sampling, tolerance: Float)> = ["bounded": (.bounded, 0.03), "exact": (.exact, 0.002)]
 
-private let extent = CGSize(width: Resolution.fullHD.width, height: Resolution.fullHD.height)
-private let center = CGPoint(x: extent.width / 2, y: extent.height / 2)
-private let marker = Image(size: CGSize(width: 1, height: 1)) { _ in }
+private let center = CGPoint(x: Resolution.fullHD.width / 2, y: Resolution.fullHD.height / 2)
 
 private let interfaceEffects = [
     EffectCase(Limited<LayerBody>.pointerLight(at: .center), ["variant": "pointerLight"], answer: changes(light: 1.00001...1.2, detail: 0.95...1.05, touched: 0.002...0.2)),
     EffectCase(Scrim(text: .white), answer: changes(light: 0.05...0.999, detail: 0.05...1.1, touched: 0.05...1, balance: 0.02...1.3)),
     EffectCase(
-        Spotlight(outline: .region(SurfaceRegion(CGRect(x: 0.3 * extent.width, y: 0.3 * extent.height, width: 0.4 * extent.width, height: 0.4 * extent.height), radius: 12))),
+        Spotlight(outline: .region(SurfaceRegion(Resolution.fullHD.part(from: 0.3, spanning: 0.4), radius: 12))),
         answer: changes(light: 0.15...0.7, detail: 0.1...0.8, touched: 0.7...0.95, balance: 0.05...0.9)),
     EffectCase(VoiceOrb(activity: VoiceActivity(state: .speaking, level: 0.6)), answer: changes(light: 0.5...2, detail: 0.3...1.1, touched: 0.05...0.98, balance: 0.2...1.6)),
     EffectCase(PixelLoupe(lenses: [.init(center: .at(center), zoom: 8)]), answer: changes(light: 0.8...1.2, detail: 0.7...1.1, touched: 0.0005...0.5)),
     EffectCase(LiquidLevel(level: 0.55), answer: changes(light: 0.4...1.6, detail: 0.3...1.1, touched: 0.4...0.75, balance: 0.2...1.4)),
     EffectCase(FrontMark.holdFill(0.6, from: .at(center)), ["variant": "holdFill"], answer: changes(light: 0.4...1.8, detail: 0.2...1.1, touched: 0.05...0.98, balance: 0.1...1.4)),
     EffectCase(
-        FrontMark.scanReveal(0.5, over: marker), ["variant": "scanReveal"],
+        FrontMark.scanReveal(0.5, over: blankImage), ["variant": "scanReveal"],
         reading: { surfaces throws(RenderingError) in
             try distanceTexture(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0) { distance in SIMD4(Float16(max(0, 1 - abs(distance))), distance < 0 ? 1 : 0, 0, 1) }
         }, answer: changes(light: 0.3...2, detail: 0.3...1.5, touched: 0.001...1, balance: nil))

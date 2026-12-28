@@ -9,13 +9,18 @@
                 "frosts": { "stage": "material_setting", "base": "frosts" },
                 "dust": { "stage": "material_setting", "base": "dust" },
                 "light": { "stage": "material_setting", "base": "light" },
-                "season": { "stage": "material_setting", "base": "drying_season" }
+                "season": { "stage": "material_setting", "base": "drying_season" },
+                "drying": { "stage": "material_setting", "base": "drying" },
+                "drying_behind": { "stage": "material_setting", "base": "drying_behind" },
+                "since_damp": { "stage": "material_setting", "base": "past" },
+                "rains": { "stage": "material_setting", "base": "rains" },
+                "washed": { "stage": "material_setting", "base": "washed" }
             },
             "stages": [
                 { "stage": "material_weathering", "base": "wall_rain" },
-                { "stage": "material_rising_damp", "base": "old_wall", "wall": { "season": { "field": "season" } }, "years": { "field": "damp_years" } },
+                { "stage": "material_rising_damp", "base": "old_wall", "wall": { "evaporation": [{ "field": "drying" }, { "field": "drying_behind" }], "season": { "field": "season" } }, "dry": { "field": "since_damp" }, "years": { "field": "damp_years" } },
                 { "stage": "material_frost_damage", "base": "soft_brick", "frosts": { "field": "frosts" } },
-                { "stage": "material_dust", "base": "city_sill", "fall": { "field": "dust" }, "years": { "field": "years" } },
+                { "stage": "material_dust", "base": "open_ledge", "fall": { "field": "dust" }, "rains": { "field": "rains" }, "washed": { "field": "washed" }, "years": { "field": "years" } },
                 { "stage": "material_fading", "base": "sunlit", "brightness": { "field": "light" }, "sun": 0.0, "years": { "field": "years" } }
             ]
         }

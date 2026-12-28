@@ -112,6 +112,7 @@ struct CameraTests {
         let place = try #require(camera.place(of: corner))
         #expect(simd_distance(place, SIMD2(0.5 + reach / lens.height / 2, 0.5)) < 1e-5)
         #expect(camera.clipFromScene == nil)
+        #expect(throws: RenderingError.self) { try camera.matrix }
     }
 
     @Test(arguments: wideLenses, [0, 0.2]) func aFittedModelStaysInsideAWideLens(_ centered: CameraLens, _ rise: Double) throws {

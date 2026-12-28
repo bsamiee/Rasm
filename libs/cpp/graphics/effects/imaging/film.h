@@ -75,13 +75,13 @@ static inline auto film_scaled(const Film_frame frame, const float points) -> Fi
 [[gnu::always_inline]] static inline auto film_worn(const float4 light, const float2 place, const float blur, const thread effect_film_strip& strip, const Site at) -> float4 {
     const auto exposed = [&]() __attribute__((always_inline)) {
         Film_damage wear = strip.wear;
-        const bool positive = film_stock(wear.stock, nullptr)->image == film_image_code_unexposed;
+        const Film_curve stock{film_stock(wear.stock, nullptr), film_development_published};
         const Film_frame scaled = film_scaled(wear.marking.frame, at.pixel);
-        const Film_frame frame = with<&Film_frame::stage>(scaled, positive ? film_stage_code_print : scaled.stage);
+        const Film_frame frame = with<&Film_frame::stage>(scaled, stock.unexposed() ? film_stage_code_print : scaled.stage);
         wear.marking.frame = frame;
         const auto grained = [&]() __attribute__((always_inline)) {
             const float kept = metal::rsqrt(1.0F + M_PI_F * blur * blur / (frame.pixel * frame.pixel));
-            return apply_picture_grain(light, place - 0.5F, Picture_grain{{}, {frame, packed_float3(kept * float3(strip.grain))}, wear.stock, strip.chroma});
+            return apply_picture_grain(light, place - 0.5F, Film_crystals::of(stock), {frame, packed_float3(kept * float3(strip.grain))}, strip.chroma);
         };
         const float4 developed = metal::any(float3(strip.grain) > 0.0F) ? grained() : light;
         const auto damaged_here = [&]() __attribute__((always_inline)) {

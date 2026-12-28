@@ -195,7 +195,7 @@ template <typename Read>
         };
         return (*this)(way(field_lane_x), way(field_lane_y), read.rows(corners));
     };
-    return beyond_slope(path != 0U ? followed() : (*this)(at.location(), Pattern_period(at.period.xy), read.rows(corners)));
+    return beyond_slope(path != 0U ? followed() : (*this)(at.location(), Pattern_period(at.period().xy), read.rows(corners)));
 }
 
 #endif

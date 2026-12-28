@@ -34,9 +34,11 @@ public struct ViewportLineSegment: BitwiseCopyable, Sendable {
         case projected(camera: Camera, pixels: SIMD2<Float>)
 
         fileprivate var projection: (clipFromScene: simd_float4x4, pixels: SIMD2<Float>)? {
-            switch self {
-            case .world: nil
-            case .projected(let camera, let pixels): camera.clipFromScene.map { clipFromScene in (clipFromScene, pixels) }
+            get throws(RenderingError) {
+                switch self {
+                case .world: nil
+                case .projected(let camera, let pixels): (try camera.matrix, pixels)
+                }
             }
         }
     }
@@ -48,9 +50,9 @@ public struct ViewportLineSegment: BitwiseCopyable, Sendable {
             start: packed_float3(start), start_arc: arc.lowerBound, end: packed_float3(end), end_arc: arc.upperBound, length: simd_distance(start, end), edge: edgeID, projected: projectedArc ? 1 : 0)
     }
 
-    public static func segments(of points: [SIMD3<Float>], arc: ArcCoordinates, edgeID: UInt32) -> [Self] {
+    public static func segments(of points: [SIMD3<Float>], arc: ArcCoordinates, edgeID: UInt32) throws(RenderingError) -> [Self] {
         let (projected, length): (Bool, (SIMD3<Float>, SIMD3<Float>) -> Float) =
-            switch arc.projection {
+            switch try arc.projection {
             case nil: (false, { a, b in simd_distance(a, b) })
             case (let clipFromScene, let pixels)?:
                 (

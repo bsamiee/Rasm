@@ -12,11 +12,17 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/random/hash.h"
+#else
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { line_profile_taps = 64, line_trace_taps = 32 };
+enum { line_profile_taps = 64, line_trace_taps = 32, edge_trace_tile = 16, edge_trace_reach = 192 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,6 +30,19 @@ typedef struct imaging_edge_source {
     imaging_measure measure MEANING("Quantity whose changes count as edges. A hue is a point on a circle as wide as the color is strong, so a gray lies in its middle and red stays beside magenta");
     Light_weights light MEANING("Shares of the channels in light, for the measures that read it");
 } imaging_edge_source;
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_edge_trace_role : uint32_t {
+    imaging_edge_trace_role_scene,
+    imaging_edge_trace_role_edges MEANING("White along every edge, one pixel wide, and black elsewhere")
+} imaging_edge_trace_role;
+
+typedef struct imaging_edge_trace {
+    imaging_edge_source source MEANING("Quantity whose steps are edges, any but a hue");
+    float deviation PARAMETER(parameter_unit_pixel, 0.5F, 64.0F, "Standard deviation of the softening under which finer detail shows no edge") USUAL(1.0F, 3.0F);
+    float low PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Height of a step, in the unit of the measure, that carries on an edge already begun") USUAL(0.02F, 0.2F);
+    float high PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Height of a step that begins an edge") USUAL(0.05F, 0.4F);
+    uint32_t rounds PARAMETER(parameter_unit_one, 0U, 64U, "Times faint edges are followed on from those that began one, each time across a tile of 16 pixels. 0 for the latter alone") USUAL(1U, 8U);
+} imaging_edge_trace;
 
 typedef struct imaging_edge_filters {
     Convolution window MEANING("Window all the filters share. A smaller filter lies in it with taps of 0 around its own");
@@ -70,6 +89,7 @@ typedef struct Edge_matte {
 } Edge_matte;
 
 static_assert(sizeof(imaging_edge_source) == 16U && alignof(imaging_edge_source) == 4U);
+static_assert(sizeof(imaging_edge_trace) == 32U && alignof(imaging_edge_trace) == 4U);
 static_assert(sizeof(imaging_edge_filters) == 36U && alignof(imaging_edge_filters) == 4U);
 static_assert(sizeof(imaging_outline_marks) == 12U && alignof(imaging_outline_marks) == 4U);
 static_assert(sizeof(imaging_outlines) == 192U && alignof(imaging_outlines) == 8U);
@@ -78,6 +98,15 @@ static_assert(sizeof(Coherent_lines) == 64U && alignof(Coherent_lines) == 4U);
 static_assert(sizeof(Edge_matte) == 56U && alignof(Edge_matte) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+[[gnu::nothrow]] MEANING("Passes that trace the edges of a picture one pixel wide, and carry the sure ones on along the faint") size_t imaging_edge_trace_plan(
+    const imaging_edge_trace* _Nonnull trace, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
 
 #ifdef __METAL_VERSION__
 template <typename Read>

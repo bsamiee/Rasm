@@ -4,9 +4,7 @@ module Meshes {
     exclude header "interface_digest.h"
     exclude header "atlas.hpp"
     exclude header "lines.hpp"
-    exclude header "refinement.hpp"
     exclude header "scene.hpp"
     exclude header "topology.hpp"
-    exclude header "walks.hpp"
     export *
 }

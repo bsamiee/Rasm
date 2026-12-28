@@ -392,8 +392,7 @@ MEANING("Pixel in which the lens shows a point of view space, or a direction of 
 #ifndef __METAL_VERSION__
 
 MEANING("The view of a part of a picture, drawn this many pixels wide and high. The part is its first pixel and its size in pixels of the view, all 0 for the whole. Every pixel keeps its ray, so "
-        "parts "
-        "drawn apart meet") static inline shading_camera_view shading_camera_part(const shading_camera_view view, const packed_float4 part, const uint32_t width, const uint32_t height) {
+        "parts drawn apart meet") static inline shading_camera_view shading_camera_part(const shading_camera_view view, const packed_float4 part, const uint32_t width, const uint32_t height) {
     const shading_camera_lens lens = view.camera.lens;
     const float across = part.z > 0.0F && part.w > 0.0F ? part.z : (float)lens.width;
     const float down = part.z > 0.0F && part.w > 0.0F ? part.w : (float)lens.height;
@@ -467,7 +466,7 @@ shading_camera_straightened(const shading_camera_lens lens, const float whole) {
     const shading_camera_border border = shading_camera_border_within(lens, 0U, 260U);
     const packed_float2 low = {border.low.x + whole * (border.lowest.x - border.low.x), border.low.y + whole * (border.lowest.y - border.low.y)};
     const packed_float2 high = {border.high.x + whole * (border.highest.x - border.high.x), border.high.y + whole * (border.highest.y - border.high.y)};
-    const shading_camera_distortion none = {0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F};
+    const shading_camera_distortion none = {};
     shading_camera_lens straight = lens;
     straight.distortion = none;
     straight.center.x = 0.5F * (low.x + high.x);
@@ -518,11 +517,7 @@ MEANING("Matrices of a view for a system that takes no other camera") static inl
     const float offset = states ? view.depth.offset * scale : 0.0F;
     const float across = 2.0F / lens.size.x;
     const float over = 2.0F / lens.size.y;
-    const shading_camera_matrices none = {
-        {{{0.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 0.0F}}},
-        {{{0.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 0.0F}}},
-        0U
-    };
+    const shading_camera_matrices none = {};
     const shading_camera_matrices matrices = {
         {{{right.x, up.x, back.x, 0.0F},
             {right.y, up.y, back.y, 0.0F},

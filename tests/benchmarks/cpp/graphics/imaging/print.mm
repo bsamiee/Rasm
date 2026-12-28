@@ -22,9 +22,7 @@
 extern "C" {
 #include "graphics/imaging/print/inks.h"
 #include "graphics/imaging/print/paper.h"
-#include "graphics/imaging/print/plates.h"
 #include "graphics/imaging/print/processes.h"
-#include "graphics/imaging/print/separations.h"
 }
 
 namespace bench::imaging {

@@ -156,7 +156,8 @@ auto grading(const Compute_harness& harness, const benchmark::State& state) -> s
                 .fields = 0U,
                 .canvas = {},
                 .light = {.rgb = rec709_luminance},
-                .style = default_style()
+                .style = default_style(),
+                .outside = 0.0F
             };
             return stitched_of(harness,
                 extent_of(state),

@@ -10,11 +10,11 @@
 #include "graphics/shading/parameter.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/aggregates/packing.h"
+#include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -23,8 +23,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_earth_mix {
-    material_matrix soil MEANING(
-        "Clay, silt and sand packed in a form, its porosity that of the loose layer, its hardness that under the rammer and its skin the fines the form pressed over the face, which rain takes first");
+    material_matrix soil MEANING("Clay, silt and sand packed in a form, its porosity that of the loose layer, its hardness that under the rammer and its skin the fines the form pressed over the "
+                                 "face, which rain takes first");
     material_stones stones MEANING("Gravel in it, its recess the depth left open between stones where nothing was packed");
     float compaction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the loose soil's pores closed right under the rammer, less where it was rammed too dry or too wet") USUAL(0.4F, 0.65F);
     float share SHARE("Lifts rammed from it, where no mix states courses");
@@ -44,7 +44,8 @@ ROWS(material_earth_mix);
 typedef struct ROLE(substance, 1.0F) material_rammed_earth {
     material_earth_mix_rows mixes MEANING("Earths the lifts are rammed from, in the order they go up where they state courses. No wall without one");
     material_lifts lifts MEANING("Layers rammed one on the other, their slump the dish the rammer left");
-    material_formwork form MEANING("Boards or sheets the earth was rammed against, a joint where each climb of the form ended. Their grain and marks lie in the skin and go with it");
+    material_formwork form MEANING("Contact with the boards or sheets the earth was rammed against, which are the surface beneath, a joint where each climb of the form ended. Their marks lie in the "
+                                   "skin and go with it");
     material_roughness swell MEANING("Bow of the form between its props, which the wall keeps");
     material_ties ties MEANING("Holes of the rods that held the form");
     material_fractures settlement MEANING("Cracks opened as the earth settled and dried");
@@ -90,7 +91,8 @@ inline auto material_rammed_earth::operator()(const Surface_state substrate) con
 
     const Steps<field_rows_limit> choices(mixes.count);
     const uint order = sequence();
-    const float pitch = Lattice_repeat::fitted(substrate.period, float2(0.0F, lifts.height), float2(1.0F, float(metal::max(order, 1U)))).pitch.y;
+    const Pattern_period period = wall_period(substrate);
+    const float pitch = Lattice_repeat::fitted(period, float2(0.0F, lifts.height), float2(1.0F, float(metal::max(order, 1U)))).pitch.y;
     const material_lifts layers = with<&material_lifts::height>(lifts, pitch);
     const bool layered = pitch > 0.0F;
 
@@ -122,7 +124,7 @@ inline auto material_rammed_earth::operator()(const Surface_state substrate) con
     };
 
     const auto rammed = [&](const Surface_state wall) {
-        const Lift lift = layered ? layers.laid(wall.site, wall.period) : Lift{};
+        const Lift lift = layered ? layers.laid(wall.site, period) : Lift{};
         const Dual<2> seen = layered ? lift.visibility(wall.site) : Dual<2>();
         const uint row = layered ? row_of(lift) : 0U;
         const float line = mixes.first[row].line;
@@ -141,18 +143,18 @@ inline auto material_rammed_earth::operator()(const Surface_state substrate) con
         const Dual<2> firm = through(closing);
         const Dual<2> openness = 1.0F - earth.compaction * firm;
         const Dual<2> washed = openness * earth.stones.exposure.recess;
-        const Formed_face cast = form.pressed(wall.raised(swell(wall.stock, branch(seed, bowing)) + within * mixes.first[row].proud));
-        const Dual<2> gone = saturate(max(wall.surroundings.worn, 0.0F) / (earth.soil.skin.thickness + finest_relief));
-        const Surface_state front = cast.state.raised((cast.datum - cast.state.height) * gone);
+        const Surface_state cast = form.pressed(wall).state;
+        const Surface_state front = cast.raised(swell(cast.stock, branch(seed, bowing)) + within * mixes.first[row].proud);
         const Particle_bed packed =
             earth.soil.colored(color).formed(front, {.diameter = earth.stones.aggregate.packing.grading.diameter(), .lost = washed, .pressed = firm, .openness = openness, .standing = openness});
         const Particle_bed ground = with<&Particle_bed::state>(packed, packed.state.with<&Surface_state::hardness, &Surface_state::lot>(earth.soil.body.hardness * through(1.0F), earth.name));
         const Surface_state exposed =
             earth.stones.aggregate.packing.volume > 0.0F ? earth.stones.settled(ground, washed * (1.0F - packed.covered), earth.stones.exposure.hold * openness) : ground.surface();
-        return with<&Formed_face::kind>(cast, 3U + uint(material_particle_kinds) + cast.kind).finished(exposed, packed.covered) >> layers >> ties;
+        return form.marked(exposed, wall, packed.covered) >> layers >> ties;
     };
-    const auto cracked = [&] { return fractured(settlement, substrate, rammed); };
-    return mixes.count == 0U ? substrate : settlement.network.aperture > 0.0F && settlement.network.active() ? cracked() : rammed(substrate);
+    const Surface_state ground = form.transfer > 0.0F ? substrate.with<&Surface_state::stock, &Surface_state::period>(site_in_view(substrate), period) : substrate;
+    const auto cracked = [&] { return fractured(settlement, ground, rammed); };
+    return mixes.count == 0U ? substrate : settlement.network.aperture > 0.0F && settlement.network.active() ? cracked() : rammed(ground);
 }
 
 #endif

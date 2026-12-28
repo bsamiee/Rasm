@@ -210,7 +210,7 @@ auto checked_sea(const simulation_ocean_sea& sea) -> std::expected<void, schedul
 
 auto checked(const simulation_ocean_frame& frame) -> std::expected<void, scheduling_refusal> {
     const auto power = static_cast<double>(std::bit_floor(frame.side));
-    return every(within("side", frame.side, ocean_radix, ocean_longest_side), within("side", frame.side, power, power), within("time", frame.time, -1.0e9, 1.0e9))
+    return every(within("side", frame.side, simulation_ocean_radix, simulation_ocean_longest_side), within("side", frame.side, power, power), within("time", frame.time, -1.0e9, 1.0e9))
         .and_then([&] { return checked_sea(frame.sea); })
         .and_then([&] { return checked_bands(frame.bands); });
 }
@@ -241,7 +241,7 @@ auto moment_of(const simulation_ocean_frame& frame, const effect_water_bands& ba
 
 auto raise(Plan& plan, simulation_ocean_role role, std::uint32_t side, std::uint32_t planes, Resource spectrum, const simulation_ocean_moment& moment) -> void {
     constexpr auto threads = 32U;
-    const auto lanes = side / ocean_radix;
+    const auto lanes = side / simulation_ocean_radix;
     const auto lines = std::clamp(threads / lanes, 1U, side);
     const auto maps = plan.result(role, {.kind = scheduling_resource_kind_planes, .format = scheduling_format_rgba16_float, .extent = {side, side, planes}});
     const std::array constants{

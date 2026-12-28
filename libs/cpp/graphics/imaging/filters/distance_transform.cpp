@@ -6,7 +6,9 @@
 #include <limits>
 #include <utility>
 
-#include "distance_plan.h"
+#include "distance_transform.h"
+#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
 
 namespace graphics::imaging {
 

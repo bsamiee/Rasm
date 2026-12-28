@@ -6,11 +6,11 @@
 
 #ifdef __METAL_VERSION__
 #include "constituents.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -198,7 +198,7 @@ inline auto material_crests::reached(const float supply) const -> float {
         const float2 across = kept.value();
         const Dual<2> beyond = (side.trough + side.run - sure) * safe_div(1.0F, metal::length_squared(across));
         const auto brink = Dual_vector<2, 2>::made([&](const int axis) { return local.at[axis] + beyond * across[axis]; });
-        const Dual<2> lobes = gradient_noise(branch(seed, impulses))(local.moved(brink).scaled(cell.pitch / tongue)) * (flows / noise_deviation);
+        const Dual<2> lobes = gradient_noise(branch(seed, impulses))(local.moved(brink).scaled(cell.pitch / tongue)) * flows;
         const Dual<2> middle = (up + ridge.top - 1.0F) * safe_div(1.0F, ridge.top);
         const Dual<2> shown = side.run < 0.0F && side.climb > 0.0F ? lobes.without_unresolved_variance() * (4.0F * middle * (1.0F - middle)) : Dual<2>();
         const float share = carried * ridge.feature();
@@ -230,12 +230,14 @@ inline auto material_crests::reached(const float supply) const -> float {
         const float tallest = metal::max(height(), lowest);
         const Crest_sample crest = formed(held.site, held.period, (positive_part(moved + low) - positive_part(low - moved)).without_unresolved_variance() * (1.0F / tallest));
         const Dual<2> laid = crest.laid * tallest;
+        const Dual<2> top = under + laid;
         const float covered = left.value > 0.0F ? 1.0F : crest.covered.value;
         const bool shown = hiding > 0.0F;
         const auto grains = shown ? with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(around.matter), 1.0F), 1.0F) : held.surface;
         const float hidden = shown ? -expm1(-safe_div((left + laid).value, covered) * hiding) : 1.0F;
         return held.replaced(recolored(grains, grains.base.rgb * metal::exp(sorting * crest.level.value)), covered * hidden, held.constituent + uint(shown))
-            .with<&Surface_state::surroundings, &Surface_state::coat>(with<&Surface_surroundings::loose>(around, left + laid), under + laid);
+            .with<&Surface_state::surroundings, &Surface_state::height, &Surface_state::coat>(
+                with<&Surface_surroundings::loose>(around, left + laid), mix(held.height, top, Dual<2>(covered * hidden)), top);
     };
     return wavelength > 0.0F && around.loose.value > 0.0F ? drifted() : held;
 }

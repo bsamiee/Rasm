@@ -16,4 +16,4 @@ static inline auto particle_flow_step(const Point position, const float travel, 
     return metal::all(metal::isfinite(middle)) ? position + field(middle) * travel : Point(NAN);
 }
 
-static inline auto particle_curl(const float2 position, const float scale, const uint seed) -> float2 { return gradient_noise<float4>(position / scale, seed).yx * float2(1.0F, -1.0F); }
+static inline auto particle_curl(const float2 position, const float scale, const uint seed) -> float2 { return perlin_noise<float4>(position / scale, seed).yx * float2(1.0F, -1.0F); }

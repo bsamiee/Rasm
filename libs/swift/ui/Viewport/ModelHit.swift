@@ -22,6 +22,27 @@ public import simd
     public let normal: SIMD3<Double>
 }
 
+private struct Look {
+    let pose: CameraPose
+    let width: Int
+    let height: Int
+    let corner: SIMD2<Double>
+    let share: SIMD2<Double>
+
+    init?(at place: SIMD2<Double>, from pose: CameraPose, across pixels: Int, width: Int, height: Int) throws(RenderingError) {
+        switch try pose.lens.isRound {
+        case false:
+            let share = Double(pixels) / SIMD2(Double(width), Double(height))
+            (self.pose, self.width, self.height, corner, self.share) = (pose, width, height, place - share / 2, share)
+        case true:
+            switch pose.looking(at: place, across: pixels, width: width, height: height) {
+            case let look?: (self.pose, self.width, self.height, corner, share) = (look, 1, 1, .zero, .one)
+            case nil: return nil
+            }
+        }
+    }
+}
+
 struct PickedSamples {
     struct Sample {
         let depth: Double
@@ -110,25 +131,30 @@ extension ModelScene {
     @concurrent public func hits(
         at place: SIMD2<Double>, from pose: CameraPose, width: Int, height: Int, through style: ModelStyle = ModelStyle(), reach: Int = 2
     ) async throws(RenderingError) -> [ModelHit] {
-        let size = SIMD2(Double(width), Double(height))
         let pixels = 2 * max(0, reach) + 3
-        let side = pixels * PickedSamples.density
-        let share = Double(pixels) / size
-        let corner = place - share / 2
-        let region = VisibleRegion(pose, aspect: size.x / size.y, window: (corner, corner + share), cut: style.section)
+        let isInside = (0..<1).contains(place.x) && (0..<1).contains(place.y)
+        return switch try isInside ? Look(at: place, from: pose, across: pixels, width: width, height: height) : nil {
+        case let look?: try await hits(in: look, side: pixels * PickedSamples.density, through: style)
+        case nil: []
+        }
+    }
+
+    private func hits(in look: Look, side: Int, through style: ModelStyle) async throws(RenderingError) -> [ModelHit] {
+        let pose = look.pose
+        let region = VisibleRegion(pose, aspect: Double(look.width) / Double(look.height), window: (look.corner, look.corner + look.share), cut: style.section)
         let found = objects.elements.filter { object in
             let bounds = object.bounds
             return !object.isHidden && (region.shows(bounds) || object.fill != .empty && region.cuts(bounds))
         }
         let seen = ModelScene(IdentifiedArray(uniqueElements: found), materials: materials)
         switch seen.device {
-        case let device? where (0..<1).contains(place.x) && (0..<1).contains(place.y):
+        case let device?:
             let clear = SurfaceLayers.Subject(
                 objects: Set(found.lazy.map(\.id).filter { id in style.layers.contains { layer in !layer.keepsSurfaces && layer.subject.holds(id) } }), keepsSurfaces: false)
             let bodies = try ModelBodies(seen, from: pose.origin(), naming: .slots, on: device)
             let draws = ModelDraws(bodies, shared: ModelShares(of: bodies, among: [clear]), in: region)
             let buffer = try device.buffer(copying: bodies.rows.span, label: "Viewport.PickedBodies")
-            switch try Camera(pose, width: width, height: height, from: bodies, showing: draws).cropped(to: corner, size: share) {
+            switch try Camera(pose, width: look.width, height: look.height, from: bodies, showing: draws).cropped(to: look.corner, size: look.share) {
             case nil: throw .unmet(.parameters)
             case let camera?:
                 let planes = try [0, 1].map { _ throws(RenderingError) in
@@ -136,6 +162,7 @@ extension ModelScene {
                     return try SurfacePlanes(textures, on: device)
                 }
                 let submission = try await Self.ring(on: device).submit(label: "Viewport.Picking") { graph throws(RenderingError) in
+                    bodies.numbering.reside(in: &graph)
                     let drawing = try ModelDrawing(draws, of: bodies, in: buffer, from: camera, cut: style.section, width: side, height: side, graph: &graph)
                     try graph.encode([drawing.surfaces(into: planes[0], on: device), drawing.layer(0, into: planes[1], on: device)], label: "Viewport.Picking")
                 }
@@ -146,7 +173,7 @@ extension ModelScene {
                     bodies.object(holding: sample.identity.object).map { object, part in Self.hit(object, part: part, sample.identity, at: camera.world(sample.position), facing: sample.normal) }
                 }
             }
-        case nil, .some: return []
+        case nil: return []
         }
     }
 

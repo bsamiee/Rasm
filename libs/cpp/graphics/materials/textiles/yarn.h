@@ -13,7 +13,7 @@ enum { material_yarn_plies = 24 };
 
 // --- [SPINNING]
 
-typedef struct material_melange {
+typedef struct SUBJECT(color) material_melange {
     packed_float3 color COLOR("Color of these fibers, linear Rec.709");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the yarn spun from them");
     uint32_t plies PARAMETER(parameter_unit_one, 0, material_yarn_plies, "Whole plies spun from them, 0 where they mix through every ply");
@@ -21,7 +21,7 @@ typedef struct material_melange {
 
 ROWS(material_melange);
 
-typedef struct material_slub {
+typedef struct SUBJECT(variation) material_slub {
     packed_float3 color COLOR("Color of the fibers it is spun from, linear Rec.709");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those fibers in its middle, 0 for a thick place of the yarn's own color and near 1 for a fleck");
     float frequency PARAMETER(parameter_unit_per_meter, 0.0F, 1000.0F, "Places per meter of yarn") USUAL(0.0F, 30.0F);
@@ -33,7 +33,7 @@ ROWS(material_slub);
 
 // --- [DYEING]
 
-typedef struct material_dye_stretch {
+typedef struct SUBJECT(color) material_dye_stretch {
     packed_float3 color COLOR("Color of the stretch, linear Rec.709");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of that color over the yarn's own, 0 where the yarn was tied off");
     float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of yarn it covers") USUAL(0.005F, 0.5F);
@@ -41,7 +41,7 @@ typedef struct material_dye_stretch {
 
 ROWS(material_dye_stretch);
 
-typedef struct material_dyeing {
+typedef struct SUBJECT(color) material_dyeing {
     material_dye_stretch_rows stretches MEANING("Colors along the yarn in order, laid before it is woven or knitted, as ikat and space dye are. None leaves one color");
     uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 where the stretches turn back at their ends");
     uint32_t bundle PARAMETER(parameter_unit_one, 0, 4096, "Yarns tied and dyed as one, each for itself below 2");
@@ -53,7 +53,7 @@ typedef struct material_dyeing {
 
 // --- [YARN]
 
-typedef struct material_yarn {
+typedef struct SUBJECT(form) material_yarn {
     packed_float3 color COLOR("Color of a mass of the fibers, linear Rec.709");
     material_melange_rows melange MEANING("Fibers of other colors spun among them");
     float streaks PARAMETER(parameter_unit_one, 0.0F, 0.95F, "How far one color keeps together where the fibers were mixed poorly, an even melange at 0") USUAL(0.0F, 0.7F);
@@ -305,7 +305,7 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
         const auto strayed = [&] {
             const Fiber_cells cells = fibers.cells(tuft.x, tuft.y);
             const auto at = placed(float2(0.0F), footprint).moved({{{cells.across, cells.along}}}).tiled(cells.count);
-            return (parted * metal::rsqrt(20.0F) / noise_deviation) * gradient_noise(key)(at).without_unresolved_variance();
+            return (parted * metal::rsqrt(20.0F)) * gradient_noise(key)(at).without_unresolved_variance();
         };
         const Dual<2> stray = parted.value > 0.0F ? strayed() : Dual<2>();
         const Dual<2> coverage = smoothstep(-0.5F, 0.5F, (gap + stray) / sqrt(1.0F - squared(parted)));
@@ -566,17 +566,15 @@ static inline auto dye_length(const material_dyeing dyeing) -> float {
     return sides * fold(Steps<field_rows_limit>(dyeing.stretches.count), 0.0F, [&](const uint index, const float sum) { return sum + dyeing.stretches.first[index].length; });
 }
 
-MEANING("Pattern the dyes draw on yarns laid side by side, x along them or y where they run down")
-
-static inline auto dye_steps(const material_dyeing dyeing, const float pitch, const bool down = false, const float angle = 0.0F) -> Pattern_steps {
+MEANING("Pattern the dyes draw on yarns laid side by side, x along them or y where they run down") static inline auto dye_steps(
+    const material_dyeing dyeing, const float pitch, const bool down = false, const float angle = 0.0F) -> Pattern_steps {
     const float2 along(dye_length(dyeing), 0.0F);
     const float2 beside(-dyeing.step, pitch * float(metal::max(dyeing.bundle, 1U)));
     return {down ? along.yx : along, down ? beside.yx : beside, angle};
 }
 
-MEANING("Color of a yarn where its middle passes a place on the tile, with the lattice its dye_steps repeat on")
-
-static inline auto dyed_along(const material_dyeing dyeing, const float3 own, const Repeating_lattice laid, const float2 place, const float span, const uint yarn, const uint seed) -> float3 {
+MEANING("Color of a yarn where its middle passes a place on the tile, with the lattice its dye_steps repeat on") static inline auto dyed_along(
+    const material_dyeing dyeing, const float3 own, const Repeating_lattice laid, const float2 place, const float span, const uint yarn, const uint seed) -> float3 {
     const auto stretched = [&] {
         const float2 turns = laid.inverse * place;
         const float bundle = metal::floor(turns.y);

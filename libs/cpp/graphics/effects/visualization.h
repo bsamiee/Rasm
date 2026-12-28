@@ -12,7 +12,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { shader_most_extrusion_steps = 256U, shader_most_tube_breaks = 64U, shader_most_bevel_heights = 256U };
+enum : uint32_t { shader_most_extrusion_steps = 256U, shader_most_bevel_heights = 256U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,8 +28,6 @@ typedef struct shader_glyph_halo {
     float falloff MEANING("Times the glow halves over that radius");
     float shoulder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius after which it fades to nothing");
 } shader_glyph_halo;
-
-typedef enum __attribute__((enum_extensibility(closed))) shader_glyph_look : uint32_t { shader_glyph_look_solid, shader_glyph_look_neon, shader_glyph_look_ink } shader_glyph_look;
 
 typedef struct shader_glyph_solid {
     simd_float4 face;
@@ -51,54 +49,6 @@ typedef struct shader_glyph_solid {
     uint32_t steps PARAMETER(parameter_unit_one, 1U, shader_most_extrusion_steps, "Steps along the extrusion");
     uint32_t profile PARAMETER(parameter_unit_one, 0U, shader_most_bevel_heights, "Heights from 0 to 1 across the bevel, bound behind the lamps. 0 for a round edge, 2 for a straight cut");
 } shader_glyph_solid;
-
-typedef struct shader_glyph_neon {
-    simd_float4 core;
-    simd_float4 gas;
-    simd_float4 bloom;
-    simd_float4 wall;
-    simd_float2 wall_offset MEANING("Texels from the tube to its light on the wall");
-    shader_glyph_tile tile;
-    shader_glyph_halo bloom_halo;
-    shader_glyph_halo wall_halo;
-    float radius MEANING("Texels from the middle of the tube to its glass");
-    float power;
-    float flicker PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that flickers");
-    float turns MEANING("Flickers since the start");
-    float core_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of the hot core over that of the tube");
-    float core_gain;
-    float gas_gain;
-    float gas_falloff MEANING("Power of the path of a ray through the gas. 1 for clear gas, more for a narrower glow");
-    float gas_opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the lit gas");
-    float bloom_gain;
-    float bloom_at_break PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Bloom left where the tube is broken");
-    float wall_light PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light the wall returns");
-    float luminous_opacity MEANING("Opacity a unit of light takes on, as an optical depth");
-    uint32_t breaks PARAMETER(parameter_unit_one, 0U, shader_most_tube_breaks, "Breaks bound");
-    uint32_t seed;
-} shader_glyph_neon;
-
-typedef struct shader_glyph_ink {
-    simd_float4 color;
-    simd_float2 fiber_stretch;
-    shader_glyph_tile tile;
-    float fiber_scale;
-    float spread MEANING("Texels ink runs along the fibers");
-    float stroke_width;
-    float bleed_share MEANING("Longest run over the width of the stroke");
-    float density PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Ink laid down");
-    float paper_height PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Response of the ink to the paper");
-    float settled_deposit;
-    float paper_grain;
-    float center_depletion;
-    uint32_t seed;
-} shader_glyph_ink;
-
-typedef struct shader_tube_break {
-    simd_float2 center MEANING("Share of the tile");
-    float radius;
-    float reserved;
-} shader_tube_break;
 
 // --- [REVEALS]
 
@@ -221,9 +171,6 @@ typedef struct shader_trail_style {
 static_assert(sizeof(shader_glyph_tile) == 20U && alignof(shader_glyph_tile) == 4U);
 static_assert(sizeof(shader_glyph_halo) == 12U && alignof(shader_glyph_halo) == 4U);
 static_assert(sizeof(shader_glyph_solid) == 256U && alignof(shader_glyph_solid) == 16U);
-static_assert(sizeof(shader_glyph_neon) == 176U && alignof(shader_glyph_neon) == 16U);
-static_assert(sizeof(shader_glyph_ink) == 96U && alignof(shader_glyph_ink) == 16U);
-static_assert(sizeof(shader_tube_break) == 16U && alignof(shader_tube_break) == 8U);
 static_assert(sizeof(shader_reveal_line) == 16U && alignof(shader_reveal_line) == 4U);
 static_assert(sizeof(shader_reveal_slot) == 12U && alignof(shader_reveal_slot) == 4U);
 static_assert(sizeof(shader_glyph_reveal) == 36U && alignof(shader_glyph_reveal) == 4U);

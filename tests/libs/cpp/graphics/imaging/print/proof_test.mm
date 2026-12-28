@@ -49,8 +49,7 @@ auto proof_of(std::span<const Print_plate> plates) -> Print_proof {
                         .density = 1250.0F,
                         .scattering = 70.0F,
                         .spread = 4.0e-5F,
-                        .tooth_size = 6.0e-5F,
-                        .fiber_aspect = 3.0F,
+                        .tooth = {.size = {1.8e-4F, 6.0e-5F}},
                         .formation_size = 3.0e-3F,
                         .roughness = 0.35F,
                         .relaxation = 0.02F,
@@ -58,7 +57,6 @@ auto proof_of(std::span<const Print_plate> plates) -> Print_proof {
         .plates = {.first = plates.data(), .count = static_cast<std::uint32_t>(plates.size())},
         .columns = side,
         .rows = side,
-        .rounds = 1U,
         .sheet = {
             .paper = {.size = {side * 1.0e-3F, side * 1.0e-3F}, .contact = 1.0F, .age = {.color = {1.0F, 1.0F, 1.0F}, .edge_reach = 0.01F}, .light = {.toward = {0.0F, 0.0F, 1.0F}, .ambient = 1.0F}}
         }
@@ -142,9 +140,9 @@ TEST_CASE("An ink refused by wet ink prints nothing over it and prints in full o
         constexpr std::size_t cyan_alone = 1U;
         constexpr std::size_t both = 3U;
         const auto charted = [](float refusal, std::uint32_t run) {
-            const std::array plates{
-                Print_plate{.ink = ink_offset_cyan, .press = {.film = 1.0e-6F}}, Print_plate{.ink = ink_offset_magenta, .press = {.film = 1.0e-6F, .refusal = refusal}, .run = run}
-            };
+            auto beneath = ink_offset_cyan;
+            beneath.refusal = refusal;
+            const std::array plates{Print_plate{.ink = beneath, .press = {.film = 1.0e-6F}}, Print_plate{.ink = ink_offset_magenta, .press = {.film = 1.0e-6F}, .run = run}};
             const auto proof = proof_of(plates);
             return test::metal::Operation_stage{2U, 2U}.picture(imaging_print_plan, proof, print_role_chart);
         };

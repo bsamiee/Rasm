@@ -16,14 +16,14 @@ typedef struct ROLE(join, 0.3F) material_mounting {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height of the sheet over what it lies on, 0 for the thickness it was made with") USUAL(0.0F, 0.002F);
     float roll PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of the edge turned under, 0 for a cut one") USUAL(0.0F, 0.006F);
     float raggedness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of a cut edge from its line") USUAL(0.0F, 0.0005F);
-    uint32_t seed MEANING("Draw of the blisters and the edge");
+    uint32_t seed SEED("Draw of the blisters and the edge");
     JOIN
 } material_mounting;
 
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/composition.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/properties.h"

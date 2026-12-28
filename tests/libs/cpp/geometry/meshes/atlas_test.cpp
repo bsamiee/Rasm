@@ -31,18 +31,18 @@ auto cut_strip() -> Solid {
         .triangles = {0U, 1U, 2U, 0U, 2U, 3U, 1U, 4U, 5U, 1U, 5U, 2U},
         .normals = {},
         .coordinates =
-            {{.x = 0.0625F, .y = 0.25F},
-                {.x = 0.3125F, .y = 0.25F},
-                {.x = 0.3125F, .y = 0.5F},
-                {.x = 0.0625F, .y = 0.25F},
-                {.x = 0.3125F, .y = 0.5F},
-                {.x = 0.0625F, .y = 0.5F},
-                {.x = 0.875F, .y = 0.25F},
-                {.x = 0.875F, .y = 0.5F},
-                {.x = 0.625F, .y = 0.5F},
-                {.x = 0.875F, .y = 0.25F},
-                {.x = 0.625F, .y = 0.5F},
-                {.x = 0.625F, .y = 0.25F}},
+            {{0.0625F, 0.25F},
+                {0.3125F, 0.25F},
+                {0.3125F, 0.5F},
+                {0.0625F, 0.25F},
+                {0.3125F, 0.5F},
+                {0.0625F, 0.5F},
+                {0.875F, 0.25F},
+                {0.875F, 0.5F},
+                {0.625F, 0.5F},
+                {0.875F, 0.25F},
+                {0.625F, 0.5F},
+                {0.625F, 0.25F}},
         .frame = {}
     };
 }
@@ -71,6 +71,21 @@ TEST_CASE("windows of an atlas join into the whole, and coverage sums to the are
     }));
 }
 
+TEST_CASE("a half folded back over its seam is a chart of its own, and its number says that it lies mirrored") {
+    auto folded = cut_strip();
+    folded.coordinates = {
+        {0.25F, 0.25F}, {0.5F, 0.25F}, {0.5F, 0.5F}, {0.25F, 0.25F}, {0.5F, 0.5F}, {0.25F, 0.5F}, {0.5F, 0.25F}, {0.0F, 0.25F}, {0.0F, 0.5F}, {0.5F, 0.25F}, {0.0F, 0.5F}, {0.5F, 0.5F}
+    };
+    const auto stage = required(staged(std::array{folded}));
+    const auto atlas = required(charted(*stage.shapes.front(), 64U, 64U)).atlas;
+    const mesh_window row{.x = 0U, .y = 40U, .width = 64U, .height = 1U};
+    std::vector<mesh_site> sites(64UZ);
+    std::vector<std::uint32_t> charts(64UZ);
+    REQUIRE(mesh_atlas_sites_read(atlas.get(), &row, 0U, sites.data(), charts.data()) == mesh_status_done);
+    CHECK(charts[24] == 1U);
+    CHECK(charts[8] == 0x8000'0002U);
+}
+
 TEST_CASE("a texel past the border goes on in the turned chart, in this tile paired both ways and in the next one counted from here") {
     const auto tile = GENERATE(0U, 1U);
     CAPTURE(tile);
@@ -81,7 +96,7 @@ TEST_CASE("a texel past the border goes on in the turned chart, in this tile pai
     std::size_t covered{};
     REQUIRE(mesh_shape_tiles_read(stage.shapes.front().get(), none, tiles.data(), tiles.size(), &covered) == mesh_status_done);
     CHECK(covered == 1UZ + tile);
-    CHECK_THAT(tiles[tile].x, Catch::Matchers::WithinAbs(tile, 0.0));
+    CHECK_THAT(float{tiles[tile].x}, Catch::Matchers::WithinAbs(tile, 0.0));
 
     const auto atlas = required(charted(*stage.shapes.front(), 64U, 64U, 3U)).atlas;
     const mesh_window all{.x = 0U, .y = 0U, .width = 64U, .height = 64U};
@@ -93,20 +108,23 @@ TEST_CASE("a texel past the border goes on in the turned chart, in this tile pai
     const auto at = [&](std::uint32_t column, std::uint32_t row) { return std::ranges::find_if(rows, [&](const mesh_continuation& held) { return held.column == column && held.row == row; }); };
     const auto next = at(20U, 40U);
     REQUIRE(next != rows.end());
-    CHECK_THAT(next->texel.x, Catch::Matchers::WithinAbs(48.5 + 64.0 * tile, 0.01));
-    CHECK_THAT(next->texel.y, Catch::Matchers::WithinAbs(47.5, 0.01));
-    CHECK_THAT(next->right.y, Catch::Matchers::WithinAbs(-1.0, 1.0e-3));
-    CHECK_THAT(next->down.x, Catch::Matchers::WithinAbs(1.0, 1.0e-3));
+    CHECK_THAT(float{next->texel.x}, Catch::Matchers::WithinAbs(48.5 + 64.0 * tile, 0.01));
+    CHECK_THAT(float{next->texel.y}, Catch::Matchers::WithinAbs(47.5, 0.01));
+    CHECK_THAT(float{next->right.y}, Catch::Matchers::WithinAbs(-1.0, 1.0e-3));
+    CHECK_THAT(float{next->down.x}, Catch::Matchers::WithinAbs(1.0, 1.0e-3));
     constexpr auto left = 1U << 3U;
     CHECK(((mutual[static_cast<std::size_t>(std::ranges::distance(rows.begin(), next))] & left) != 0U) == (tile == 0U));
     CHECK(at(30U, 40U) == rows.end());
 
     std::vector<mesh_site> sites(4096UZ);
-    REQUIRE(mesh_atlas_sites_read(atlas.get(), &all, 0U, sites.data(), nullptr) == mesh_status_done);
+    std::vector<std::uint32_t> charts(4096UZ);
+    REQUIRE(mesh_atlas_sites_read(atlas.get(), &all, 0U, sites.data(), charts.data()) == mesh_status_done);
+    CHECK(charts[40UZ * 64UZ + 20UZ] == 1U);
+    CHECK(charts[40UZ * 64UZ + 30UZ] == 0U);
     packed_float4 place{};
     REQUIRE(mesh_sites_read(stage.scene.get(), &sites[40UZ * 64UZ + 20UZ], 1UZ, mesh_space_scene, &place, nullptr, nullptr, nullptr) == mesh_status_done);
-    CHECK_THAT(place.x, Catch::Matchers::WithinAbs(1.03125, 1.0e-4));
-    CHECK_THAT(place.y, Catch::Matchers::WithinAbs(0.46875, 1.0e-4));
+    CHECK_THAT(float{place.x}, Catch::Matchers::WithinAbs(1.03125, 1.0e-4));
+    CHECK_THAT(float{place.y}, Catch::Matchers::WithinAbs(0.46875, 1.0e-4));
     CHECK(place.w < 0.0F);
 }
 

@@ -106,7 +106,7 @@
             "base": "crackle",
             "melt": {
                 "cracks": {
-                    "pattern": { "network": { "sheets": 1, "ratio": 0.45, "segment": 5.0, "step": 0.105, "branches": 2, "branch_angle": 0.48, "branch_length": 0.28 }, "filling": { "base": "calcified_stain", "open": 0.3 }, "chips": { "base": "crumbled_lip", "size": 0.0015, "gathering": 0.0005 } },
+                    "pattern": { "network": { "sheets": 1, "ratio": 0.45, "segment": 5.0, "step": 0.1, "branches": 2, "branch_angle": 0.48, "branch_length": 0.28 }, "filling": { "base": "calcified_stain", "open": 0.3 }, "chips": { "base": "crumbled_lip", "size": 0.0015, "gathering": 0.0005 } },
                     "curl": 0.3,
                     "loosened": 1.7
                 },

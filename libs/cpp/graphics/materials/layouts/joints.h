@@ -6,10 +6,10 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
@@ -55,7 +55,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
         10.0F,
         "Strength of the mortar over that of the units, read once for a whole unit. A crack goes round a unit the weaker its mortar is, and cuts straight through from 1, as where it follows nothing")
         USUAL(0.1F, 1.0F);
-    uint32_t seed MEANING("Draw of the hand that pointed it");
+    uint32_t seed SEED("Draw of the hand that pointed it");
 #ifdef __METAL_VERSION__
     auto bonded(const Surface_state held, const Surface_state wall) const -> Surface_state;
 #endif
@@ -153,7 +153,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
             const Dual<2> x = plane_axis(held.site, float2(1.0F, 0.0F)) / run;
             const Dual<2> y = plane_axis(held.site, float2(0.0F, 1.0F)) / run;
             const Place<3, 2, true> path{.at = {{{x, y, held.edge / width}}}, .pixel = metal::float2x2(1.0F)};
-            return gradient_noise(branch(seed, 3U))(path) * pressure * (mortar.exposure.recess * mortar.aggregate.packing.volume / noise_deviation);
+            return gradient_noise(branch(seed, 3U))(path) * pressure * (mortar.exposure.recess * mortar.aggregate.packing.volume);
         };
         const Dual<2> drag = pressure.value * mortar.exposure.recess * mortar.aggregate.packing.volume * grain > 0.0F ? tooled() : Dual<2>();
         const Surface_state filling = mortar.formed(recessed, {.pressed = pressure, .openness = 1.0F - pressure, .standing = 1.0F - pressure}).raised(drag);

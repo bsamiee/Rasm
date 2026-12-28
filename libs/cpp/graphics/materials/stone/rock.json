@@ -1,0 +1,2340 @@
+{
+    "material_grain": {
+        "spar": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 },
+        "sugar": { "size": 0.0008, "spread": 0.35, "raggedness": 0.15, "elongation": 1.0, "shade": 0.14, "polish": 0.06, "relief": 3e-6 },
+        "sutured": { "size": 0.001, "spread": 0.45, "raggedness": 0.4, "elongation": 1.0, "shade": 0.2, "polish": 0.05 },
+        "sand": { "size": 0.0003, "spread": 0.35, "elongation": 0.9, "shade": 0.4, "relief": 0.00016 },
+        "feather": { "size": 5e-5, "spread": 0.3, "elongation": 6.0, "shade": 0.1, "polish": 0.05 },
+        "peloid": { "size": 0.00025, "spread": 0.3, "elongation": 1.0, "shade": 0.16, "polish": 0.04 },
+        "micrite": { "size": 0.0005, "elongation": 1.0, "shade": 0.12 }
+    },
+    "material_constituent": { "residue": { "base": "dense", "roughness": 0.14 }, "soot": { "base": "clouded_calcite", "roughness": 0.14 } },
+    "material_fracture_filling": {
+        "streaked_calcite": { "body": { "base": "clouded_calcite" }, "opacity": 0.95, "batter": 0.4, "core": { "base": "clouded_calcite" }, "margin": "residue", "core_share": 0.45, "band": 0.002, "banding": 0.6, "margin_width": 0.0015, "margin_spread": 0.5, "feathering": 0.5, "bead": 0.02, "beading": 0.5 },
+        "red_paste": {
+            "body": { "base": "clouded_calcite", "color": [0.15, 0.065, 0.068] },
+            "opacity": 0.95,
+            "batter": 0.15,
+            "core": { "base": "clouded_calcite", "color": [0.38, 0.22, 0.21] },
+            "margin": { "color": [0.08, 0.032, 0.036] },
+            "core_share": 0.45,
+            "band": 0.002,
+            "banding": 1.2,
+            "margin_width": 0.0015,
+            "margin_spread": 0.5,
+            "feathering": 0.5,
+            "bead": 0.006,
+            "beading": 0.5,
+            "alteration": [0.72, 0.6, 0.52],
+            "alteration_strength": 0.6,
+            "alteration_reach": 0.004,
+            "alteration_spread": 0.4
+        },
+        "black_seam": {
+            "body": { "base": "dense", "color": [0.009, 0.0085, 0.005] },
+            "opacity": 0.95,
+            "batter": 0.4,
+            "core": { "base": "dense", "color": [0.03, 0.018, 0.008] },
+            "margin": { "color": [0.005, 0.007, 0.004] },
+            "core_share": 0.3,
+            "band": 0.002,
+            "banding": 0.6,
+            "margin_width": 0.0015,
+            "margin_spread": 0.5,
+            "feathering": 0.5,
+            "bead": 0.02,
+            "beading": 0.5,
+            "alteration": [0.32, 0.33, 0.27],
+            "alteration_strength": 0.9,
+            "alteration_reach": 0.015,
+            "alteration_spread": 0.5
+        },
+        "copper_calcite": {
+            "body": { "base": "clouded_calcite", "color": [0.4, 0.165, 0.05] },
+            "opacity": 0.95,
+            "batter": 0.4,
+            "core": { "base": "clouded_calcite", "color": [0.7, 0.42, 0.18] },
+            "margin": { "color": [0.05, 0.022, 0.012] },
+            "core_share": 0.45,
+            "band": 0.001,
+            "banding": 0.6,
+            "margin_width": 0.0005,
+            "margin_spread": 0.5,
+            "feathering": 0.5,
+            "bead": 0.01,
+            "beading": 0.8
+        },
+        "smoky_calcite": { "body": { "base": "clouded_calcite" }, "margin": "soot", "opacity": 0.6, "alteration_strength": 0.6, "band": 0.001, "banding": 0.4, "alteration_reach": 0.004, "alteration_spread": 0.7, "batter": 1.0, "bead": 0.02, "beading": 0.6 }
+    },
+    "material_flow": { "rolling": { "folds": [{ "name": "major", "amplitude": 0.05, "wavelength": 1.0, "hinge": 1.5, "persistence": 1.0, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.9, "width": 0.3, "spread": 0.4, "strain": 1.0, "scatter": 0.8 }, "attitude": { "lean": 0.3 }, "seed": 1 } },
+    "material_vein": {
+        "hairlines": {
+            "fractures": {
+                "network": {
+                    "walls": { "amplitude": 0.00575, "wavelength": 0.12, "hurst": 0.8, "ductility": 0.3 },
+                    "attitude": { "lean": 0.2 },
+                    "spacing": 0.09,
+                    "length": 0.3,
+                    "depth": 0.255,
+                    "turn": 0.3,
+                    "spread": 0.9,
+                    "bend": 0.1,
+                    "share": 0.65,
+                    "aperture": 0.0015,
+                    "aperture_spread": 0.7,
+                    "scaling": 0.6,
+                    "zone": 0.6,
+                    "zoning": 0.4,
+                    "sheets": 1,
+                    "ratio": 0.55,
+                    "taper": 0.35,
+                    "branches": 1,
+                    "branch_angle": 0.3,
+                    "branch_length": 0.4
+                },
+                "filling": { "body": { "base": "clouded_calcite" }, "opacity": 0.85, "batter": 0.6 }
+            }
+        },
+        "breccia": {
+            "base": "hairlines",
+            "fractures": {
+                "network": { "walls": { "amplitude": 0.0123, "wavelength": 0.18 }, "spacing": 0.5, "length": 0.9, "depth": 0.765, "turn": 0.8, "bend": 0.35, "aperture": 0.012, "scaling": 0.8, "finest": 0.2, "division": 0.9, "taper": 0.5, "sheets": 0, "branches": 0 },
+                "filling": { "opacity": 0.95, "batter": 0.4 }
+            }
+        },
+        "banded_breccia": { "base": "breccia", "fractures": { "filling": "streaked_calcite" } },
+        "banded_sheets": { "base": "hairlines", "fractures": { "network": { "spacing": 0.6, "length": 1.8, "depth": 1.53, "aperture": 0.02 }, "filling": "streaked_calcite" } },
+        "healed": {
+            "base": "breccia",
+            "fractures": {
+                "network": { "walls": { "amplitude": 0.00321, "wavelength": 0.1 }, "attitude": { "strike": 1.4 }, "spacing": 0.22, "length": 0.5, "depth": 0.4, "share": 0.3, "aperture": 0.0003, "zoning": 1.0, "finest": 0.022, "seed": 51 },
+                "filling": { "body": { "base": "calcite", "color": [0.8, 0.8, 0.78], "roughness": 0.14 } }
+            },
+            "after": 1
+        }
+    },
+    "material_cloud": { "buff": { "size": 0.05, "stretch": 6.0, "contrast": 0.2, "hurst": 0.62 } },
+    "material_grading": {
+        "tivoli": {
+            "sieves": [
+                { "opening": 0.005, "passing": 1.0 },
+                { "opening": 0.0005, "passing": 0.0 }
+            ]
+        }
+    },
+    "material_layering": {
+        "schist": {
+            "folds": [
+                { "name": "major", "amplitude": 0.006, "wavelength": 0.03, "hinge": 0.2, "persistence": 0.03, "vergence": 0.5, "roughness": 0.45, "calm": 0.3, "octaves": 4 },
+                { "name": "minor", "amplitude": 0.1, "wavelength": 0.17, "hinge": 0.6, "persistence": 0.2, "vergence": 0.35, "cuspation": 0.2, "roughness": 0.35, "octaves": 2 },
+                { "name": "crenulation", "amplitude": 0.08, "wavelength": 0.45, "hinge": 1.5, "persistence": 0.6, "bearing": 0.6, "octaves": 1 }
+            ],
+            "beds": { "thickness": 1.0, "extent": 10.0 },
+            "laminae": { "thickness": 0.0012, "variation": 1.0, "correlation": 0.25, "extent": 26.0, "pinching": 1.0, "gradation": 0.4, "fading": 0.7, "doublings": 7, "seed": 1 },
+            "attitude": { "lean": 0.1208 },
+            "seed": 4
+        },
+        "nodular": {
+            "folds": [
+                { "name": "major", "amplitude": 0.0008, "wavelength": 0.012, "hinge": 0.012, "persistence": 0.02, "cuspation": 0.6, "roughness": 0.4, "calm": 0.5, "octaves": 2 },
+                { "name": "minor", "amplitude": 0.07, "wavelength": 0.16, "hinge": 0.16, "persistence": 0.16, "cuspation": 0.3, "roughness": 0.35, "octaves": 3 }
+            ],
+            "beds": { "thickness": 1.0, "extent": 10.0 },
+            "laminae": { "thickness": 0.0008, "variation": 1.0, "correlation": 0.35, "extent": 50.0, "pinching": 0.5, "gradation": 0.8, "fading": 0.4, "doublings": 6, "seed": 13 },
+            "attitude": { "strike": -1.1708, "lean": 0.9708 },
+            "seed": 37
+        },
+        "dune": {
+            "folds": [
+                { "name": "major", "amplitude": 0.0008, "wavelength": 0.03, "hinge": 0.06, "persistence": 0.03, "roughness": 0.5, "calm": 0.4, "octaves": 3 },
+                { "name": "minor", "amplitude": 0.02, "wavelength": 0.45, "hinge": 0.6, "persistence": 0.18, "roughness": 0.3, "octaves": 2 }
+            ],
+            "beds": { "thickness": 0.1, "variation": 0.88, "correlation": 0.2, "extent": 5.0, "pinching": 1.2, "doublings": 4, "seed": 1 },
+            "laminae": { "thickness": 0.004, "variation": 0.8, "correlation": 0.25, "extent": 60.0, "pinching": 0.6, "gradation": 0.9, "fading": 0.9, "doublings": 5, "seed": 5 },
+            "attitude": { "lean": 0.0708 },
+            "foreset": 0.44,
+            "tangency": 0.45,
+            "wander": 0.8,
+            "seed": 83
+        },
+        "marl": {
+            "folds": [{ "name": "major", "amplitude": 0.003, "wavelength": 0.06, "hinge": 0.08, "persistence": 0.04, "roughness": 0.5, "octaves": 3 }],
+            "beds": { "thickness": 0.06, "variation": 1.0, "correlation": 0.3, "extent": 9.0, "pinching": 1.0, "doublings": 4, "seed": 7 },
+            "laminae": { "thickness": 0.006, "variation": 1.0, "correlation": 0.3, "extent": 14.0, "pinching": 1.0, "gradation": 1.0, "fading": 0.5, "doublings": 5, "seed": 8 },
+            "attitude": { "lean": 0.0708 },
+            "seed": 57
+        },
+        "cleavage": {
+            "folds": [
+                { "name": "major", "amplitude": 0.0004, "wavelength": 0.02, "hinge": 0.05, "persistence": 0.02, "roughness": 0.6, "octaves": 4 },
+                { "name": "minor", "amplitude": 0.003, "wavelength": 0.3, "hinge": 0.4, "persistence": 0.5, "roughness": 0.3, "octaves": 2 }
+            ],
+            "beds": { "thickness": 1.0, "extent": 10.0 },
+            "laminae": { "thickness": 0.0014, "variation": 1.0, "correlation": 0.3, "extent": 200.0, "pinching": 1.0, "doublings": 5, "seed": 5 },
+            "attitude": { "strike": -0.9708, "lean": 1.5588 },
+            "seed": 91
+        }
+    },
+    "material_inclusion": {
+        "valve": {
+            "bodies": { "grading": { "sieves": [{ "opening": 0.0136, "passing": 1.0 }] }, "shape": { "flatness": 0.45, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0066, "alignment": 0.24, "patch": 0.19, "segregation": 1.0 },
+            "outline": { "amplitude": 6.9e-5, "wavelength": 0.0062, "hurst": 0.8, "ductility": 0.5 },
+            "wall": 0.1,
+            "broken": 0.5,
+            "ribs": 18,
+            "rib_depth": 0.055,
+            "concentration": 0.95
+        },
+        "crinoid": {
+            "bodies": { "grading": { "sieves": [{ "opening": 0.0064, "passing": 1.0 }] }, "shape": { "flatness": 1.0, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0017, "alignment": 0.045, "patch": 0.16, "segregation": 0.69 },
+            "outline": { "amplitude": 7.2e-5, "wavelength": 0.0064, "hurst": 0.8, "ductility": 0.5 },
+            "wall": 0.3,
+            "concentration": 0.8
+        },
+        "hash": { "bodies": { "grading": { "sieves": [{ "opening": 0.0051, "passing": 1.0 }] }, "shape": { "flatness": 0.59, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.013, "alignment": 0.24 }, "outline": { "amplitude": 0.00034, "wavelength": 0.003, "hurst": 0.8, "ductility": 0.5 }, "concentration": 0.6 },
+        "ooid": { "bodies": { "grading": { "sieves": [{ "opening": 0.00104, "passing": 1.0 }] }, "shape": { "flatness": 1.0, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.6, "alignment": 0.62 }, "outline": { "amplitude": 8.8e-6, "wavelength": 0.001, "hurst": 0.8, "ductility": 0.5 }, "concentration": 0.8 },
+        "lens": {
+            "bodies": { "grading": { "sieves": [{ "opening": 0.0336, "passing": 1.0 }] }, "shape": { "flatness": 0.36, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0013, "film": 0.006, "alignment": 1.0, "patch": 0.67, "segregation": 1.0 },
+            "outline": { "amplitude": 0.00067, "wavelength": 0.012, "hurst": 0.8, "ductility": 0.5 },
+            "concentration": 0.8,
+            "draping": 1.0
+        },
+        "fleck": { "bodies": { "shape": { "flatness": 1.0, "elongation": 0.5, "roundness": 1.0 } }, "outline": { "amplitude": 0.0008, "wavelength": 0.007, "hurst": 0.7, "ductility": 0.7 }, "concentration": 0.65, "fading": 0.4 }
+    },
+    "material_slabs": {
+        "single": { "feed": 0.024, "kerf": 0.004 },
+        "bookmatched": { "extent": [1.6, 3.2], "match": "book", "feed": 0.024, "kerf": 0.004 },
+        "quadmatched": { "extent": [1.5, 1.5], "match": "box", "feed": 0.024, "kerf": 0.004 },
+        "running": { "extent": [1.6, 3.2], "match": "slip", "feed": 0.024, "kerf": 0.004 },
+        "tiles": { "extent": [0.6, 0.6], "match": "random", "feed": 0.024, "kerf": 0.004 }
+    },
+    "material_rock": {
+        "white_marble": {
+            "source": "Plain white calcite marble, the ground the white marbles share. Free path by Jensen 2001. Its crystals lie between the 0.20 to 0.35 mm of annealed Carrara and the 1 to 2 mm of Wombeyan, studies/evidence/masonry/stone.md. Colors and clouds are estimates",
+            "layering": { "laminae": { "thickness": 0.006, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "attitude": { "strike": -1.1, "lean": 0.3008 }, "seed": 2 },
+            "minerals": [
+                { "name": "calcite", "body": { "base": "calcite", "color": [0.86, 0.855, 0.83] } },
+                { "name": "impurity", "body": { "base": "clouded_calcite", "color": [0.5, 0.5, 0.46] }, "laminae": { "contrast": 0.4, "coherence": 0.3 }, "gathering": 1.0 }
+            ],
+            "mottle": { "size": 0.6, "stretch": 3.0, "contrast": 0.8, "hurst": 1.0 },
+            "straining": 0.8,
+            "strata": [{ "name": "marble", "share": 1.0, "content": [0.0198, 0.0, 0.0], "grain": { "size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1 }, "lamination": 1.0 }]
+        },
+        "thassos": {
+            "base": "white_marble",
+            "source": "Dolomite marble with crystals of about 2 mm, studies/evidence/masonry/stone.md, Grain size, minerals and fabric by rock. Colors and free path are estimates",
+            "layering": { "attitude": "along_face", "seed": 2 },
+            "minerals": { "calcite": { "body": { "color": [0.92, 0.925, 0.925], "free_path": [0.0012, 0.0011, 0.001], "ior": 1.6, "hardness": 0.38 } }, "impurity": { "body": { "color": [0.6, 0.63, 0.65], "free_path": [0.0003, 0.0003, 0.0003], "roughness": 0.03, "ior": 1.6 } } },
+            "mottle": { "size": 0.3, "stretch": 1.5, "contrast": 0.8, "hurst": 1.0 },
+            "straining": 0.0,
+            "strata": { "marble": { "content": [0.0149, 0.0, 0.0], "grain": { "size": 0.0028, "elongation": 1.0, "shade": 0.09, "polish": 0.1 } } }
+        },
+        "carrara": {
+            "base": "white_marble",
+            "source": "Directions, widths and spacings of its veins were read off a photograph with a printed scale, studies/evidence/marble/verdict.md. Colors are estimates",
+            "motions": [{ "base": "rolling", "folds": [{ "name": "major", "amplitude": 0.009, "wavelength": 0.16, "hinge": 0.24, "persistence": 0.16 }], "shear": { "spacing": 0.09, "width": 0.03, "strain": 1.7 }, "attitude": { "strike": 0.7 } }],
+            "veins": [
+                {
+                    "name": "smoke",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00286, "wavelength": 0.06, "ductility": 0.9 }, "attitude": { "strike": 0.7 }, "share": 0.85, "aperture": 0.0009, "zone": 0.12, "zoning": 1.4, "sheets": 3, "seed": 5 },
+                        "filling": { "base": "smoky_calcite", "body": { "color": [0.2, 0.21, 0.23] }, "opacity": 0.2, "margin": { "color": [0.2, 0.21, 0.23] }, "alteration": [0.5, 0.525, 0.575], "alteration_reach": 0.009 }
+                    }
+                },
+                {
+                    "name": "threads",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00191, "wavelength": 0.04, "ductility": 0.9 }, "attitude": { "strike": 1.05 }, "spacing": 0.022, "length": 0.075, "aperture": 0.0008, "zone": 0.1, "zoning": 1.8, "sheets": 3, "seed": 6, "depth": 0.06375 },
+                        "filling": { "base": "smoky_calcite", "body": { "color": [0.3, 0.31, 0.34] }, "margin": { "color": [0.2, 0.21, 0.23] }, "alteration": [0.55, 0.575, 0.62], "alteration_reach": 0.0022 }
+                    }
+                },
+                {
+                    "name": "late_threads",
+                    "base": "hairlines",
+                    "after": 1,
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00238, "wavelength": 0.08, "ductility": 0.9 }, "attitude": { "strike": 0.49 }, "turn": 0.12, "share": 0.45, "aperture": 0.0006, "zone": 0.3, "sheets": 2, "seed": 7 },
+                        "filling": { "base": "smoky_calcite", "body": { "color": [0.42, 0.43, 0.45] }, "alteration": [0.75, 0.76, 0.79], "alteration_reach": 0.0012, "margin_width": 0.0 }
+                    }
+                },
+                { "name": "healed", "base": "healed" }
+            ],
+            "layering": { "laminae": { "thickness": 0.002 }, "attitude": { "strike": 0.7 } },
+            "minerals": { "calcite": { "body": { "color": [0.85, 0.848, 0.835] } }, "impurity": { "body": { "color": [0.2, 0.21, 0.23] } }, "[2]": { "name": "graphite", "body": { "base": "clouded_calcite", "color": [0.2, 0.21, 0.23] } } },
+            "mottle": { "size": 0.25, "stretch": 2.5, "contrast": 0.6 },
+            "straining": 0.7,
+            "strata": { "marble": { "content": [0.0676, 0.0, 0.0], "grain": { "shade": 0.04 } } },
+            "inclusions": [{ "name": "graphite", "base": "fleck", "bodies": { "grading": { "sieves": [{ "opening": 0.0033, "passing": 1.0 }] }, "volume": 0.003 }, "mineral": "graphite", "fading": 0.8 }]
+        },
+        "statuario": {
+            "base": "white_marble",
+            "source": "Directions, widths and spacings of its veins were read off a photograph, studies/evidence/marble/verdict.md. Its size is assumed. Colors are estimates",
+            "motions": [{ "base": "rolling", "folds": [{ "name": "major", "amplitude": 0.03 }], "shear": { "spacing": 0.7, "width": 0.15, "strain": 1.2 }, "attitude": { "strike": -1.1 } }],
+            "veins": [
+                {
+                    "name": "strokes",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "wavelength": 0.3, "ductility": 0.9 }, "attitude": { "strike": -1.1 }, "spacing": 0.16, "length": 0.6, "turn": 0.07, "share": 0.4, "aperture": 0.0045, "zoning": 0.9, "sheets": 2, "seed": 8 },
+                        "filling": { "base": "smoky_calcite", "body": { "color": [0.45, 0.5, 0.52] }, "margin": { "color": [0.2, 0.24, 0.25] }, "alteration": [0.85, 0.88, 0.9], "bead": 0.04 }
+                    }
+                },
+                {
+                    "name": "hooks",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00616 }, "attitude": { "strike": -0.7 }, "turn": 0.3, "share": 0.28, "aperture": 0.004, "bias": 0.7, "zoning": 1.6, "seed": 18 },
+                        "filling": { "base": "smoky_calcite", "body": { "color": [0.42, 0.48, 0.5] }, "margin": { "color": [0.16, 0.2, 0.21] } }
+                    }
+                },
+                {
+                    "name": "river",
+                    "base": "banded_breccia",
+                    "after": 1,
+                    "fractures": {
+                        "network": {
+                            "walls": { "amplitude": 0.0334, "wavelength": 0.6, "ductility": 0.9 },
+                            "attitude": { "strike": 0.85 },
+                            "spacing": 2.1,
+                            "length": 4.5,
+                            "turn": 0.3,
+                            "aperture": 0.15,
+                            "aperture_spread": 0.4,
+                            "bias": 0.95,
+                            "zone": 1.5,
+                            "zoning": 0.2,
+                            "finest": 2.1,
+                            "division": 0.6,
+                            "rounding": 0.1,
+                            "seed": 9,
+                            "depth": 3.825
+                        },
+                        "filling": {
+                            "body": { "color": [0.27, 0.33, 0.35] },
+                            "core": { "color": [0.42, 0.49, 0.5] },
+                            "margin": { "color": [0.03, 0.045, 0.05] },
+                            "alteration": [0.8, 0.84, 0.86],
+                            "alteration_strength": 0.6,
+                            "core_share": 0.6,
+                            "band": 0.01,
+                            "margin_width": 0.005,
+                            "alteration_reach": 0.02,
+                            "alteration_spread": 0.4,
+                            "batter": 0.1,
+                            "asymmetry": 1.0,
+                            "fade": 0.022,
+                            "bead": 0.12
+                        }
+                    },
+                    "grain": "spar"
+                },
+                { "name": "healed", "base": "healed", "fractures": { "network": { "seed": 53 } } }
+            ],
+            "minerals": { "calcite": { "body": { "color": [0.93, 0.935, 0.93] } }, "impurity": { "body": { "color": [0.4, 0.44, 0.46] } }, "[2]": { "name": "graphite", "body": { "base": "clouded_calcite", "color": [0.2, 0.24, 0.25] } } },
+            "mottle": { "size": 0.8, "contrast": 1.1 },
+            "inclusions": [{ "name": "graphite", "base": "fleck", "bodies": { "grading": { "sieves": [{ "opening": 0.006, "passing": 1.0 }] }, "volume": 0.0005 }, "mineral": "graphite" }]
+        },
+        "calacatta_gold": {
+            "base": "white_marble",
+            "source": "Directions, widths and spacings of its veins were read off a scan sold as a texture, studies/evidence/marble/verdict.md, so they are no measurement of a quarry. Its gold seams, 2 to 6 mm wide and straight for about a meter, follow a slab of 2.00 by 1.33 m. Colors are estimates",
+            "motions": [{ "base": "rolling", "shear": { "width": 0.24, "strain": 1.8 }, "attitude": { "strike": 0.52 } }],
+            "veins": [
+                { "name": "sheets", "fractures": "calacatta_gold", "grain": "spar" },
+                {
+                    "name": "gray_sheets",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "ductility": 0.9 }, "attitude": { "strike": 0.55 }, "length": 1.8, "turn": 0.3, "aperture": 0.04, "bias": 0.8, "finest": 0.36, "maturity": 0.3, "rounding": 0.12, "seed": 15 },
+                        "filling": { "body": { "color": [0.46, 0.47, 0.42] }, "core": { "color": [0.62, 0.62, 0.57] }, "margin": { "color": [0.07, 0.06, 0.05] }, "opacity": 0.75, "asymmetry": 0.8, "fade": 0.008, "beading": 0.8 }
+                    }
+                },
+                {
+                    "name": "gold_seams",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.004, "wavelength": 0.4 }, "attitude": { "strike": 0.52 }, "spacing": 0.3, "length": 1.0, "turn": 0.1, "aperture": 0.0035, "aperture_spread": 0.35, "zoning": 0.8, "sheets": 2, "branches": 0, "seed": 25 },
+                        "filling": {
+                            "body": { "color": [0.55, 0.4, 0.2] },
+                            "margin": { "base": "residue", "color": [0.09, 0.065, 0.045] },
+                            "alteration": [0.92, 0.86, 0.74],
+                            "alteration_strength": 0.4,
+                            "margin_width": 0.0003,
+                            "margin_spread": 0.8,
+                            "alteration_reach": 0.004,
+                            "alteration_spread": 0.6,
+                            "asymmetry": 0.8,
+                            "fade": 0.003,
+                            "bead": 0.03,
+                            "beading": 0.7
+                        }
+                    }
+                },
+                {
+                    "name": "cross_ties",
+                    "base": "hairlines",
+                    "fractures": { "network": { "walls": { "amplitude": 0.00246, "wavelength": 0.08 }, "attitude": { "strike": 1.13 }, "spacing": 0.3, "length": 0.18, "share": 0.5, "zoning": 0.8, "sheets": 2, "seed": 35, "arrest": 1.0 }, "filling": { "body": { "color": [0.2, 0.17, 0.13] } } }
+                },
+                { "name": "healed", "base": "healed", "fractures": { "network": { "seed": 55 } } }
+            ],
+            "layering": { "laminae": { "thickness": 0.004 }, "attitude": { "strike": 0.52 } },
+            "minerals": { "impurity": { "laminae": { "contrast": 0.3 } }, "[2]": { "name": "flecks", "body": { "base": "dense", "color": [0.2, 0.14, 0.08] } } },
+            "mottle": { "size": 0.03, "stretch": 2.5, "contrast": 0.5 },
+            "straining": 0.5,
+            "variety": 0.4,
+            "strata": { "marble": { "content": [0.0392, 0.0, 0.0] } },
+            "inclusions": [{ "name": "flecks", "base": "fleck", "bodies": { "grading": { "sieves": [{ "opening": 0.0028, "passing": 1.0 }] }, "volume": 0.00049 }, "mineral": "flecks" }]
+        },
+        "calacatta_viola": {
+            "base": "white_marble",
+            "source": "Directions, widths and spacings of its veins were read off a scan sold as a texture, studies/evidence/marble/verdict.md, so they are no measurement of a quarry. Colors are estimates",
+            "motions": [{ "base": "rolling", "shear": { "spacing": 1.3 }, "attitude": { "strike": -1.05 } }],
+            "veins": [
+                {
+                    "name": "red_pockets",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00821 }, "attitude": { "strike": -1.0 }, "turn": 0.6, "share": 0.3, "zoning": 2.6, "finest": 0.11, "rounding": 0.1, "seed": 12 },
+                        "filling": { "body": { "color": [0.42, 0.13, 0.17] }, "core": { "color": [0.78, 0.58, 0.6] }, "margin": { "color": [0.13, 0.02, 0.035] }, "alteration": [0.85, 0.55, 0.58], "alteration_strength": 0.6, "alteration_reach": 0.01, "alteration_spread": 0.8, "bead": 0.01 }
+                    }
+                },
+                {
+                    "name": "sheets",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.0191, "wavelength": 0.3, "ductility": 0.9 }, "attitude": { "strike": -1.05 }, "spacing": 0.75, "length": 1.5, "turn": 0.4, "share": 0.8, "aperture": 0.05, "bias": 0.75, "finest": 0.45, "maturity": 0.3, "rounding": 0.15, "seed": 5 },
+                        "filling": {
+                            "body": { "color": [0.4, 0.385, 0.4] },
+                            "core": { "color": [0.6, 0.59, 0.6] },
+                            "margin": { "color": [0.035, 0.02, 0.025] },
+                            "alteration": [0.82, 0.72, 0.75],
+                            "alteration_strength": 0.5,
+                            "margin_width": 0.0035,
+                            "alteration_reach": 0.012,
+                            "alteration_spread": 0.5,
+                            "batter": 0.1,
+                            "asymmetry": 0.7,
+                            "fade": 0.008,
+                            "bead": 0.01
+                        }
+                    },
+                    "grain": "spar"
+                }
+            ],
+            "layering": { "attitude": { "strike": -1.05 } },
+            "minerals": { "calcite": { "body": { "color": [0.84, 0.835, 0.83] } }, "impurity": { "body": { "color": [0.6, 0.45, 0.47] } }, "[2]": { "name": "dashes", "body": { "base": "clouded_calcite", "color": [0.35, 0.34, 0.36] } } },
+            "mottle": { "stretch": 1.6 },
+            "straining": 0.6,
+            "variety": 0.5,
+            "strata": { "marble": { "content": [0.0247, 0.0, 0.0] } },
+            "inclusions": [{ "name": "dashes", "base": "fleck", "bodies": { "grading": { "sieves": [{ "opening": 0.0035, "passing": 1.0 }] }, "volume": 0.00037, "shape": { "elongation": 0.25 } }, "mineral": "dashes" }]
+        },
+        "arabescato": {
+            "base": "white_marble",
+            "source": "Directions, widths and spacings of its veins were read off a photograph, studies/evidence/marble/verdict.md. Its size is assumed. Colors are estimates",
+            "motions": [{ "base": "rolling", "folds": [{ "name": "major", "amplitude": 0.03 }], "shear": { "strain": 0.8 }, "attitude": { "strike": 1.05 } }],
+            "veins": [
+                {
+                    "name": "lanes",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": {
+                            "walls": { "amplitude": 0.0037, "wavelength": 0.05 },
+                            "attitude": { "strike": 1.05 },
+                            "spacing": 0.045,
+                            "length": 0.11,
+                            "turn": 0.6,
+                            "share": 0.45,
+                            "aperture": 0.0048,
+                            "bias": 0.5,
+                            "zone": 0.28,
+                            "zoning": 3.0,
+                            "finest": 0.031,
+                            "maturity": 0.4,
+                            "rounding": 0.14,
+                            "seed": 6,
+                            "depth": 0.0935
+                        },
+                        "filling": { "body": { "base": "dense", "color": [0.09, 0.1, 0.105] }, "margin": { "color": [0.06, 0.065, 0.07] }, "feathering": 1.0, "core": { "color": [0.3, 0.305, 0.29] }, "margin_width": 0, "margin_spread": 0, "bead": 0, "beading": 0 }
+                    }
+                },
+                {
+                    "name": "seams",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "ductility": 0.9 }, "attitude": { "strike": 1.05 }, "turn": 0.35, "share": 0.95, "aperture": 0.018, "bias": 0.6, "finest": 0.33, "maturity": 0.6, "rounding": 0.2, "seed": 5 },
+                        "motion": { "rotation": 0.05 },
+                        "filling": { "body": { "color": [0.36, 0.36, 0.3] }, "core": { "color": [0.6, 0.58, 0.5] }, "margin": { "color": [0.06, 0.065, 0.07] }, "margin_width": 0.003 }
+                    },
+                    "grain": "spar"
+                }
+            ],
+            "layering": { "attitude": { "strike": 1.05 } },
+            "minerals": { "calcite": { "body": { "color": [0.87, 0.86, 0.81] } }, "impurity": { "body": { "color": [0.55, 0.5, 0.4] }, "laminae": { "contrast": 0.3 } } },
+            "mottle": { "size": 0.4, "stretch": 2.0, "contrast": 0.6 },
+            "straining": 0.4,
+            "variety": 0.5
+        },
+        "bardiglio": {
+            "base": "white_marble",
+            "source": "Gray marble with pale sheets folded into it. Sizes and colors are estimates",
+            "motions": [{ "base": "rolling", "folds": [{ "name": "major", "amplitude": 0.06, "wavelength": 0.8, "hinge": 1.2, "persistence": 0.8 }], "shear": { "spacing": 0.5, "width": 0.16, "strain": 2.4 }, "attitude": { "strike": 0.2 } }],
+            "veins": [
+                {
+                    "name": "pale_sheets",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.0238, "wavelength": 0.4, "ductility": 0.9 }, "attitude": { "strike": 0.15 }, "length": 1.6, "turn": 0.3, "aperture": 0.075, "bias": 0.9, "finest": 0.51, "rounding": 0.12, "seed": 6 },
+                        "filling": { "body": { "color": [0.42, 0.43, 0.46] }, "core": { "color": [0.55, 0.56, 0.59] }, "margin": { "color": [0.05, 0.05, 0.055] }, "opacity": 0.8, "band": 0.004, "asymmetry": 0.8, "fade": 0.03, "bead": 0.05 }
+                    },
+                    "grain": "spar"
+                },
+                {
+                    "name": "dark_sheets",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.0238, "wavelength": 0.35, "ductility": 0.9 }, "attitude": { "strike": 0.25 }, "spacing": 0.35, "length": 1.7, "turn": 0.25, "aperture": 0.035, "bias": 0.9, "finest": 0.38, "rounding": 0.06, "seed": 5 },
+                        "filling": { "body": { "base": "dense", "color": [0.035, 0.036, 0.04] }, "core": { "base": "dense", "color": [0.07, 0.071, 0.077] }, "margin": { "color": [0.02, 0.02, 0.023] }, "feathering": 1.0, "asymmetry": 0.8, "fade": 0.02, "bead": 0.04 }
+                    }
+                },
+                { "name": "rising_hairlines", "base": "hairlines", "after": 1, "fractures": { "network": { "attitude": { "strike": -0.6 }, "spacing": 0.12, "turn": 0.5, "zone": 0.35, "zoning": 1.4, "sheets": 3, "seed": 15 }, "filling": { "body": { "color": [0.5, 0.51, 0.53] }, "bead": 0.012, "beading": 0.6 } } },
+                { "name": "steep_hairlines", "base": "hairlines", "after": 1, "fractures": { "network": { "attitude": { "strike": 1.4 }, "turn": 0.5, "zone": 0.35, "zoning": 1.4, "sheets": 3, "seed": 25 }, "filling": { "body": { "color": [0.55, 0.56, 0.58] }, "bead": 0.012, "beading": 0.6 } } }
+            ],
+            "layering": { "laminae": { "thickness": 0.008 }, "attitude": { "strike": 0.2 } },
+            "minerals": { "calcite": { "body": { "base": "clouded_calcite", "color": [0.27, 0.275, 0.295] } }, "impurity": { "body": { "base": "dense", "color": [0.04, 0.041, 0.045] }, "laminae": { "contrast": 1.1 } } },
+            "mottle": { "stretch": 4.0, "contrast": 1.1 },
+            "straining": 1.0,
+            "variety": 0.5,
+            "strata": { "marble": { "content": [0.423, 0.0, 0.0] } }
+        },
+        "skyros": {
+            "base": "white_marble",
+            "source": "Pale marble with ochre clouds, creases and violet seams. Sizes and colors are estimates",
+            "veins": [
+                {
+                    "name": "pale_creases",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00572, "wavelength": 0.1, "ductility": 0.9 }, "attitude": { "strike": 1.1 }, "spacing": 0.12, "length": 0.2, "aperture": 0.0022, "zone": 0.3, "finest": 0.063, "rounding": 0.05, "seed": 11, "depth": 0.17 },
+                        "filling": { "body": { "color": [0.88, 0.85, 0.82] }, "opacity": 0.7, "batter": 1.0, "feathering": 0.6, "asymmetry": 1.0, "fade": 0.012 }
+                    }
+                },
+                {
+                    "name": "dark_seams",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00575, "wavelength": 0.08 }, "attitude": { "strike": 0.12 }, "spacing": 0.085, "length": 0.24, "aperture": 0.0028, "bias": 0.6, "zone": 0.3, "zoning": 1.4, "finest": 0.045, "rounding": 0.05, "seed": 5, "depth": 0.289 },
+                        "filling": { "base": "smoky_calcite", "body": { "color": [0.13, 0.1, 0.14] }, "opacity": 0.95, "margin": { "base": "residue", "color": [0.045, 0.035, 0.055] }, "alteration": [0.52, 0.42, 0.52], "margin_width": 0.0006, "margin_spread": 1.0, "alteration_reach": 0.006, "feathering": 0.8 }
+                    }
+                },
+                {
+                    "name": "violet_hairlines",
+                    "base": "hairlines",
+                    "fractures": { "network": { "attitude": { "strike": -0.55 }, "spacing": 0.14, "length": 0.45, "turn": 0.45, "share": 0.85, "zone": 0.3, "zoning": 0.8, "sheets": 2, "seed": 21 }, "filling": { "body": { "color": [0.35, 0.2, 0.28] }, "opacity": 0.7, "batter": 0.9, "bead": 0.01, "beading": 0.9 } }
+                }
+            ],
+            "layering": { "attitude": { "strike": 0.1 } },
+            "minerals": { "calcite": { "body": { "color": [0.86, 0.82, 0.78] } }, "impurity": { "body": { "color": [0.78, 0.48, 0.22] }, "laminae": { "contrast": 0.6 } }, "[2]": { "name": "specks", "body": { "base": "dense", "color": [0.05, 0.04, 0.06] } } },
+            "mottle": { "size": 0.16, "stretch": 1.3, "contrast": 1.2 },
+            "straining": 0,
+            "variety": 0.9,
+            "strata": { "marble": { "content": [0.573, 0.0, 0.0] } },
+            "inclusions": [{ "name": "specks", "base": "fleck", "bodies": { "grading": { "sieves": [{ "opening": 0.002, "passing": 1.0 }] }, "volume": 0.002 }, "mineral": "specks" }]
+        },
+        "greco_scritto": {
+            "base": "white_marble",
+            "source": "Gray marble written over by dark folded lamellae. Sizes and colors are estimates",
+            "motions": [{ "base": "rolling", "folds": [{ "name": "major", "wavelength": 0.17, "hinge": 0.22, "persistence": 0.1, "roughness": 0.45, "octaves": 3 }], "shear": { "spacing": 0.12, "width": 0.04, "spread": 0.5, "strain": 1.2 }, "attitude": { "strike": 1.5 } }],
+            "veins": [
+                {
+                    "name": "lamellae",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00286, "wavelength": 0.06, "ductility": 0.9 }, "attitude": { "strike": 1.5 }, "spacing": 0.024, "length": 0.24, "turn": 0.18, "aperture": 0.0085, "bias": 0.95, "zone": 0.25, "zoning": 1.0, "finest": 0.053, "rounding": 0.04, "seed": 5, "depth": 0.204 },
+                        "filling": { "base": "smoky_calcite", "body": { "base": "dense", "color": [0.06, 0.063, 0.055] }, "opacity": 0.95, "margin": { "base": "residue", "color": [0.04, 0.042, 0.037] }, "alteration": [0.62, 0.63, 0.6], "band": 0.002, "feathering": 0.4, "bead": 0.05 }
+                    }
+                }
+            ],
+            "layering": { "laminae": { "thickness": 0.01 }, "attitude": { "strike": 1.5 } },
+            "minerals": { "calcite": { "body": { "color": [0.4, 0.4, 0.345] } }, "impurity": { "body": { "color": [0.14, 0.145, 0.125] }, "laminae": { "contrast": 0.6 } } },
+            "mottle": { "size": 0.09, "stretch": 2.0, "contrast": 1.1 },
+            "straining": 0.4,
+            "variety": 0.5,
+            "strata": { "marble": { "content": [0.259, 0.0, 0.0], "grain": { "size": 0.0012, "shade": 0.16 } } }
+        },
+        "nuvolato": {
+            "base": "white_marble",
+            "source": "https://ambientcg.com/view?id=Marble012",
+            "veins": [
+                {
+                    "name": "clouds",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "walls": { "wavelength": 0.1 }, "attitude": { "strike": 0.12 }, "spacing": 0.28, "length": 0.6, "share": 0.45, "aperture": 0.007, "aperture_spread": 1.1, "zoning": 1.2, "finest": 0.14, "rounding": 0.06, "seed": 5 },
+                        "filling": { "base": "smoky_calcite", "body": { "color": [0.23, 0.23, 0.265] }, "opacity": 0.75, "margin": { "color": [0.16, 0.16, 0.185] }, "alteration": [0.72, 0.72, 0.75], "band": 0.002, "alteration_reach": 0.006, "feathering": 1.2 }
+                    }
+                }
+            ],
+            "layering": { "attitude": { "strike": 0.15 } },
+            "minerals": { "calcite": { "body": { "base": "clouded_calcite", "color": [0.52, 0.525, 0.6] } }, "impurity": { "body": { "color": [0.22, 0.22, 0.255] }, "laminae": { "contrast": 0.5 } } },
+            "mottle": { "size": 0.05, "stretch": 1.4, "contrast": 1.4 },
+            "straining": 0,
+            "strata": { "marble": { "content": [0.259, 0.0, 0.0], "grain": { "size": 0.0014 } } }
+        },
+        "dolomite": {
+            "base": "white_marble",
+            "source": "https://ambientcg.com/view?id=Marble021",
+            "veins": [
+                {
+                    "name": "gray_hairlines",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00493, "wavelength": 0.05 }, "attitude": { "strike": 0.3 }, "spacing": 0.1, "length": 0.2, "share": 0.4, "aperture": 0.0012, "zone": 0.25, "zoning": 1.2, "finest": 0.06, "seed": 7, "depth": 0.17 },
+                        "filling": { "body": { "color": [0.55, 0.54, 0.52] }, "opacity": 0.35, "batter": 1.0, "bead": 0.012, "beading": 1.0 }
+                    }
+                },
+                {
+                    "name": "rust_hairlines",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00821, "wavelength": 0.08 }, "attitude": { "strike": 0.25 }, "spacing": 0.3, "length": 0.5, "share": 0.28, "aperture": 0.0018, "aperture_spread": 1.0, "zone": 0.35, "zoning": 1.4, "finest": 0.13, "seed": 5 },
+                        "filling": { "body": { "color": [0.36, 0.26, 0.18] }, "alteration": [0.9, 0.84, 0.78], "alteration_strength": 0.5, "opacity": 0.6, "alteration_reach": 0.004, "alteration_spread": 0.9, "batter": 1.0, "feathering": 0.6, "bead": 0.01, "beading": 1.0 }
+                    }
+                }
+            ],
+            "layering": { "attitude": { "strike": 0.3 } },
+            "minerals": { "calcite": { "body": { "color": [0.93, 0.925, 0.91], "hardness": 0.38 } }, "impurity": { "body": { "color": [0.6, 0.52, 0.45] } } },
+            "mottle": { "size": 0.3, "stretch": 1.5, "contrast": 1.2 },
+            "straining": 0,
+            "strata": { "marble": { "content": [0.0119, 0.0, 0.0] } }
+        },
+        "crema_marfil": {
+            "base": "white_marble",
+            "source": "Cream limestone with shell hash and rust hairlines. Sizes and colors are estimates",
+            "veins": [
+                {
+                    "name": "rust_hairlines",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00575, "wavelength": 0.12 }, "attitude": { "strike": 0.4 }, "spacing": 0.3, "length": 0.7, "share": 0.22, "aperture": 0.0011, "zoning": 1.2, "finest": 0.039, "rounding": 0.03, "seed": 12 },
+                        "filling": { "body": { "color": [0.46, 0.31, 0.17], "free_path": [0.0001, 7e-5, 4e-5], "roughness": 0.06, "ior": 1.58 }, "opacity": 0.75, "bead": 0.012, "beading": 0.6 }
+                    }
+                },
+                {
+                    "name": "white",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00493 }, "attitude": { "strike": 1.9 }, "spacing": 0.35, "length": 1.2, "turn": 0.4, "bend": 0.15, "share": 0.2, "aperture": 0.0014, "sheets": 2, "ratio": 0.55, "step": 0.004, "segment": 0.15, "seed": 14, "finest": 0, "division": 0 },
+                        "filling": { "body": { "base": "calcite", "color": [0.8, 0.75, 0.66] } }
+                    }
+                }
+            ],
+            "layering": { "attitude": "along_face", "seed": 6 },
+            "minerals": {
+                "calcite": { "body": { "color": [0.68, 0.58, 0.445], "free_path": [0.0003, 0.00024, 0.00017], "roughness": 0.03, "ior": 1.58 } },
+                "impurity": { "body": { "color": [0.5, 0.39, 0.265], "free_path": [0.00015, 0.00012, 8e-5], "roughness": 0.04, "ior": 1.58 } },
+                "[2]": { "name": "shells", "body": { "color": [0.76, 0.68, 0.55], "free_path": [0.0004, 0.00032, 0.00025], "roughness": 0.03, "ior": 1.6 } }
+            },
+            "mottle": { "size": 0.12, "stretch": 1.4, "contrast": 0.9, "hurst": 1.0 },
+            "straining": 0.0,
+            "variety": 0.35,
+            "strata": { "marble": { "content": [0.181, 0.0, 0.0], "grain": { "size": 0.0003, "elongation": 1.0, "shade": 0.04, "polish": 0.1 } } },
+            "inclusions": [
+                {
+                    "name": "shells",
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.006, "passing": 1.0 },
+                                { "opening": 0.00015, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": { "flatness": 1.0, "elongation": 0.5, "roundness": 1.0 },
+                        "volume": 0.081
+                    },
+                    "wall": 0.6,
+                    "outline": { "amplitude": 0.0012, "wavelength": 0.012, "hurst": 0.6, "ductility": 0.6 },
+                    "mineral": "shells",
+                    "concentration": 0.6,
+                    "fading": 0.25
+                }
+            ]
+        },
+        "breccia": {
+            "base": "white_marble",
+            "source": "Pieces of three sizes, turned as they fell, in red paste. Sizes and colors are estimates",
+            "veins": [
+                {
+                    "name": "hairlines",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00246, "wavelength": 0.08 }, "attitude": { "strike": -0.4 }, "spacing": 0.12, "turn": 0.6, "share": 0.45, "aperture": 0.0009, "aperture_spread": 0.4, "seed": 23 },
+                        "filling": { "body": { "color": [0.26, 0.16, 0.1] }, "opacity": 0.7, "bead": 0.02, "beading": 0.6 }
+                    }
+                },
+                {
+                    "name": "crumbs",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00246, "wavelength": 0.03 }, "attitude": { "strike": -0.7 }, "spacing": 0.04, "length": 0.06, "aperture": 0.0075, "zone": 0.3, "zoning": 2.0, "finest": 0.031, "rounding": 0.2, "seed": 9, "depth": 0.051 },
+                        "motion": { "rotation": 1.6 },
+                        "filling": "red_paste"
+                    },
+                    "grain": { "size": 0.0018, "elongation": 1.0, "shade": 0.32, "polish": 0.14 }
+                },
+                {
+                    "name": "pieces",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00616, "wavelength": 0.07 }, "attitude": { "strike": -0.7 }, "spacing": 0.16, "length": 0.26, "share": 0.75, "zone": 0.35, "zoning": 1.4, "finest": 0.13, "rounding": 0.2, "seed": 13, "depth": 0.221 },
+                        "motion": { "rotation": 1.0 },
+                        "filling": "red_paste"
+                    },
+                    "grain": { "size": 0.0018, "elongation": 1.0, "shade": 0.32, "polish": 0.14 }
+                },
+                {
+                    "name": "giants",
+                    "base": "banded_breccia",
+                    "fractures": { "network": { "walls": { "amplitude": 0.0205 }, "attitude": { "strike": -0.7 }, "share": 0.9, "aperture": 0.022, "finest": 0.49, "division": 0.7, "rounding": 0.2, "seed": 5 }, "motion": { "rotation": 0.9 }, "filling": "red_paste" },
+                    "grain": { "size": 0.0018, "elongation": 1.0, "shade": 0.32, "polish": 0.14 }
+                }
+            ],
+            "layering": { "attitude": { "strike": -0.7 }, "seed": 3 },
+            "minerals": { "calcite": { "body": { "color": [0.6, 0.52, 0.41] } }, "impurity": { "body": { "color": [0.33, 0.21, 0.16] } }, "[2]": { "name": "flecks", "body": { "base": "dense", "color": [0.14, 0.09, 0.06] } } },
+            "mottle": { "size": 0.12, "stretch": 1.6, "contrast": 0.6 },
+            "straining": 0,
+            "variety": 0.8,
+            "strata": { "marble": { "content": [0.113, 0.0, 0.0] } },
+            "inclusions": [{ "name": "flecks", "base": "fleck", "bodies": { "grading": { "sieves": [{ "opening": 0.0056, "passing": 1.0 }] }, "volume": 0.0078, "shape": { "elongation": 0.7 } }, "mineral": "flecks" }]
+        },
+        "black_limestone": {
+            "source": "Plain black limestone without veins, the ground the black marbles share. Colors, clouds and grain are estimates",
+            "layering": { "laminae": { "thickness": 0.01, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "attitude": { "lean": 0.3008 }, "seed": 3 },
+            "minerals": [
+                { "name": "calcite", "body": { "base": "dense", "color": [0.016, 0.016, 0.017] } },
+                { "name": "impurity", "body": { "base": "dense", "color": [0.06, 0.06, 0.06] }, "laminae": { "contrast": 0.2, "coherence": 0.3 }, "gathering": 1.0 }
+            ],
+            "mottle": { "size": 0.15, "stretch": 1.5, "contrast": 0.8, "hurst": 1.0 },
+            "strata": [{ "name": "marble", "share": 1.0, "content": [0.197, 0.0, 0.0], "grain": { "size": 0.0004, "elongation": 1.0, "shade": 0.05, "polish": 0.1 }, "lamination": 1.0 }]
+        },
+        "nero_marquina": {
+            "base": "black_limestone",
+            "source": "Directions, widths and spacings of its veins were read off a scan sold as a texture, studies/evidence/marble/verdict.md, so they are no measurement of a quarry. Colors are estimates",
+            "veins": [
+                { "name": "steep_hairlines", "base": "hairlines", "fractures": { "network": { "attitude": { "strike": -1.48 }, "spacing": 0.055, "turn": 0.45, "sheets": 3, "seed": 5 }, "filling": { "body": { "color": [0.3, 0.3, 0.305] }, "bead": 0.02, "beading": 0.6 } } },
+                { "name": "shallow_hairlines", "base": "hairlines", "fractures": { "network": { "attitude": { "strike": -0.3 }, "length": 0.45, "turn": 0.5, "aperture": 0.0022, "sheets": 3, "seed": 25 }, "motion": { "slip": 1.0 }, "filling": { "body": { "color": [0.4, 0.4, 0.405] }, "bead": 0.02, "beading": 0.6 } } },
+                {
+                    "name": "rust_hairlines",
+                    "base": "hairlines",
+                    "fractures": { "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.75 }, "spacing": 0.4, "length": 0.6, "share": 0.35, "aperture": 0.001, "zoning": 0.8, "seed": 35 }, "filling": { "body": { "color": [0.4, 0.165, 0.05] }, "bead": 0.01, "beading": 0.8 } }
+                },
+                {
+                    "name": "main",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "attitude": { "strike": 0.15 }, "spacing": 0.8, "length": 1.7, "share": 0.3, "finest": 0.5, "seed": 45 },
+                        "motion": { "slip": 1.0 },
+                        "filling": { "body": { "color": [0.55, 0.55, 0.55] }, "core": { "base": "calcite", "color": [0.8, 0.8, 0.79] }, "margin": { "base": "soot", "color": [0.3, 0.3, 0.3] }, "core_share": 0.75, "band": 0.002, "banding": 0.5, "feathering": 0.3, "bead": 0.012, "beading": 0.35 }
+                    },
+                    "grain": "spar"
+                }
+            ],
+            "layering": { "attitude": { "strike": 0.2 }, "seed": 2 },
+            "minerals": { "impurity": { "body": { "color": [0.09, 0.09, 0.092] } }, "[2]": { "name": "shells", "body": { "base": "clouded_calcite", "color": [0.46, 0.455, 0.44] } }, "[3]": { "name": "ghosts", "body": { "base": "dense", "color": [0.045, 0.045, 0.046] } } },
+            "mottle": { "size": 0.08, "contrast": 1.2 },
+            "strata": { "marble": { "grain": { "size": 0.0012, "shade": 0.15 } } },
+            "inclusions": [
+                {
+                    "name": "shells",
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0375, "passing": 1.0 },
+                                { "opening": 0.00234, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": { "flatness": 1.0, "elongation": 0.75, "roundness": 1.0 },
+                        "volume": 0.022
+                    },
+                    "wall": 0.16,
+                    "outline": { "amplitude": 0.0053, "wavelength": 0.05, "hurst": 0.7, "ductility": 0.7 },
+                    "mineral": "shells",
+                    "concentration": 0.75,
+                    "fading": 0.06
+                },
+                {
+                    "name": "ghosts",
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.015, "passing": 1.0 },
+                                { "opening": 0.00112, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": { "flatness": 1.0, "elongation": 0.5, "roundness": 1.0 },
+                        "volume": 0.23
+                    },
+                    "wall": 0.7,
+                    "outline": { "amplitude": 0.003, "wavelength": 0.03, "hurst": 0.7, "ductility": 0.7 },
+                    "mineral": "ghosts",
+                    "concentration": 0.75,
+                    "fading": 0.35
+                }
+            ]
+        },
+        "nero_saint_laurent": {
+            "base": "black_limestone",
+            "source": "Directions, widths and spacings of its veins were read off a scan sold as a texture, studies/evidence/marble/verdict.md, so they are no measurement of a quarry. Colors are estimates",
+            "veins": [
+                {
+                    "name": "rust_clouds",
+                    "base": "banded_sheets",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.0123 }, "attitude": { "strike": -0.65 }, "length": 0.9, "aperture": 0.065, "seed": 41 },
+                        "filling": {
+                            "body": { "color": [0.2, 0.085, 0.035] },
+                            "core": { "color": [0.4, 0.165, 0.05] },
+                            "margin": { "color": [0.05, 0.022, 0.012] },
+                            "band": 0.004,
+                            "banding": 1.0,
+                            "batter": 1.0,
+                            "feathering": 1.2,
+                            "asymmetry": 0.8,
+                            "fade": 0.03,
+                            "bead": 0.004,
+                            "beading": 0.8,
+                            "margin_width": 0,
+                            "margin_spread": 0
+                        }
+                    }
+                },
+                { "name": "falling_net", "base": "banded_breccia", "fractures": { "network": { "attitude": { "strike": 0.82 }, "length": 1.2, "aperture": 0.0042, "finest": 0.36, "seed": 11 }, "filling": "copper_calcite" } },
+                { "name": "rising_net", "base": "banded_breccia", "fractures": { "network": { "attitude": { "strike": -0.75 }, "length": 1.1, "aperture": 0.0042, "finest": 0.33, "seed": 21 }, "filling": "copper_calcite" } },
+                { "name": "steep_hairlines", "base": "banded_sheets", "fractures": { "network": { "walls": { "wavelength": 0.2 }, "attitude": { "strike": 1.57 }, "spacing": 0.35, "length": 0.6, "turn": 0.17, "share": 0.5, "aperture": 0.0014, "seed": 51, "depth": 0.51 }, "filling": "copper_calcite" } },
+                {
+                    "name": "main",
+                    "base": "banded_sheets",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.0123, "wavelength": 0.35 }, "attitude": { "strike": -0.95 }, "length": 3.2, "share": 0.9, "aperture": 0.014, "seed": 31 },
+                        "filling": { "base": "copper_calcite", "core": { "base": "clouded_calcite", "color": [0.74, 0.48, 0.24] }, "band": 0.002, "margin_width": 0.0015, "bead": 0.004, "beading": 0.5, "asymmetry": 0.3, "fade": 0.004 }
+                    },
+                    "grain": "spar"
+                }
+            ],
+            "layering": { "attitude": { "strike": 0.4 } },
+            "minerals": { "calcite": { "body": { "color": [0.027, 0.027, 0.033] } }, "impurity": { "body": { "color": [0.06, 0.052, 0.05] } } },
+            "strata": { "marble": { "grain": { "size": 0.0006 } } }
+        },
+        "portoro": {
+            "base": "black_limestone",
+            "source": "Gold threads and pools between pads, then steep white veins that cross them, studies/evidence/masonry/stone.md, Veins: which generation cuts which. Colors are estimates, and the slide is judged",
+            "motions": [{ "base": "rolling", "folds": [{ "name": "major", "amplitude": 0.02, "wavelength": 0.8, "hinge": 1.2, "persistence": 0.8 }], "shear": { "width": 0.25, "strain": 0.5 } }],
+            "veins": [
+                {
+                    "name": "gold",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00667, "wavelength": 0.1, "ductility": 0.9 }, "spacing": 0.2, "length": 0.42, "turn": 0.3, "aperture_spread": 1.0, "bias": 0.4, "zoning": 1.5, "maturity": 0.7, "rounding": 0.24, "seed": 5 },
+                        "filling": { "body": { "color": [0.48, 0.24, 0.075] }, "core": { "base": "calcite", "color": [0.42, 0.38, 0.34] }, "margin": { "base": "soot", "color": [0.42, 0.25, 0.08] }, "band": 0.004, "beading": 0.2 }
+                    },
+                    "grain": "spar"
+                },
+                {
+                    "name": "gray_hairlines",
+                    "base": "hairlines",
+                    "after": 1,
+                    "fractures": { "network": { "walls": { "wavelength": 0.2 }, "attitude": { "strike": -0.1 }, "spacing": 0.16, "length": 0.7, "turn": 0.5, "aperture": 0.0012, "aperture_spread": 0.4, "seed": 19 }, "filling": { "body": { "color": [0.07, 0.07, 0.07] }, "opacity": 0.7 } }
+                },
+                {
+                    "name": "white",
+                    "base": "hairlines",
+                    "after": 1,
+                    "fractures": {
+                        "network": { "attitude": { "strike": -1.27 }, "spacing": 0.42, "length": 1.5, "turn": 0.13, "aperture": 0.005, "seed": 9, "depth": 1.275 },
+                        "motion": { "slip": 1.0, "offset": 0.01 },
+                        "filling": { "body": { "base": "calcite", "color": [0.5, 0.5, 0.48] }, "feathering": 0.3, "bead": 0.02, "beading": 0.5 }
+                    }
+                }
+            ],
+            "layering": { "attitude": { "strike": 0.0 } },
+            "minerals": { "calcite": { "body": { "color": [0.004, 0.006, 0.008] } }, "impurity": { "body": { "color": [0.045, 0.04, 0.036] }, "laminae": { "contrast": 0.6 } } },
+            "mottle": { "size": 0.08 },
+            "variety": 0.5,
+            "strata": { "marble": { "grain": { "size": 0.0006 } } }
+        },
+        "belvedere": {
+            "base": "black_limestone",
+            "source": "https://ambientcg.com/view?id=Marble006",
+            "veins": [
+                {
+                    "name": "smoke",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "wavelength": 0.1 }, "attitude": { "strike": -0.12 }, "spacing": 0.16, "length": 0.42, "turn": 0.6, "aperture": 0.009, "aperture_spread": 1.0, "bias": 0.6, "zone": 0.35, "zoning": 1.2, "finest": 0.11, "rounding": 0.05, "seed": 5 },
+                        "filling": { "body": { "color": [0.1, 0.1, 0.088] }, "core": { "color": [0.2, 0.2, 0.18] }, "margin": { "color": [0.03, 0.03, 0.027] }, "opacity": 0.6, "batter": 0.8, "feathering": 1.6, "beading": 1.0, "margin_width": 0, "margin_spread": 0 }
+                    }
+                }
+            ],
+            "layering": { "laminae": { "thickness": 0.008 }, "attitude": { "strike": -0.1 }, "seed": 2 },
+            "minerals": { "calcite": { "body": { "color": [0.0025, 0.0025, 0.0025] } }, "impurity": { "body": { "color": [0.06, 0.062, 0.055] }, "laminae": { "contrast": 0.6 } } },
+            "mottle": { "size": 0.03, "contrast": 1.5 },
+            "strata": { "marble": { "content": [0.274, 0.0, 0.0], "grain": { "size": 0.0006 } } }
+        },
+        "grigio_carnico": {
+            "base": "black_limestone",
+            "source": "https://ambientcg.com/view?id=Marble016",
+            "veins": [
+                {
+                    "name": "web",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00493, "wavelength": 0.04 }, "attitude": { "strike": 0.3 }, "spacing": 0.06, "length": 0.1, "aperture": 0.002, "zone": 0.2, "zoning": 1.4, "finest": 0.032, "seed": 7, "depth": 0.085 },
+                        "filling": { "body": { "color": [0.2, 0.215, 0.2] }, "opacity": 0.7, "batter": 0.8, "bead": 0.008, "beading": 1.0 }
+                    }
+                },
+                {
+                    "name": "main",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "wavelength": 0.07 }, "attitude": { "strike": -0.6 }, "spacing": 0.32, "length": 0.5, "turn": 1.0, "share": 0.42, "aperture": 0.0034, "finest": 0.16, "rounding": 0.04, "seed": 5 },
+                        "filling": { "body": { "color": [0.3, 0.37, 0.34] }, "core": { "color": [0.5, 0.6, 0.56] }, "margin": { "color": [0.08, 0.095, 0.088] }, "band": 0.001, "feathering": 1.3, "bead": 0.01, "beading": 0.8, "margin_width": 0, "margin_spread": 0 }
+                    }
+                }
+            ],
+            "layering": { "laminae": { "thickness": 0.008 }, "attitude": { "strike": 0.3 }, "seed": 2 },
+            "minerals": { "calcite": { "body": { "color": [0.02, 0.021, 0.02] } }, "impurity": { "body": { "color": [0.12, 0.125, 0.12] }, "laminae": { "contrast": 0.4 } } },
+            "mottle": { "size": 0.018, "contrast": 1.5 },
+            "strata": { "marble": { "content": [0.229, 0.0, 0.0], "grain": { "size": 0.0008, "shade": 0.1 } } }
+        },
+        "emperador": {
+            "base": "black_limestone",
+            "source": "Crinkled seams, then white cracks, then gold veins that cut everything, studies/evidence/masonry/stone.md, Veins: which generation cuts which. Sizes and colors are estimates",
+            "veins": [
+                {
+                    "name": "crushed_belts",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00411, "wavelength": 0.05 }, "attitude": { "strike": 0.5 }, "spacing": 0.11, "length": 0.18, "share": 0.35, "aperture": 0.006, "zoning": 2.6, "finest": 0.036, "rounding": 0.14, "seed": 33, "depth": 0.153 },
+                        "motion": { "rotation": 0.4 },
+                        "filling": { "body": { "color": [0.36, 0.26, 0.14] }, "core": { "color": [0.55, 0.45, 0.32] }, "margin": { "color": [0.11, 0.065, 0.03] }, "margin_width": 0, "margin_spread": 0, "bead": 0, "beading": 0 }
+                    }
+                },
+                {
+                    "name": "rising_cracks",
+                    "base": "hairlines",
+                    "fractures": { "network": { "walls": { "amplitude": 0.00205, "wavelength": 0.08 }, "attitude": { "strike": -0.78 }, "spacing": 0.045, "turn": 0.12, "sheets": 2, "seed": 5 }, "filling": { "body": { "color": [0.27, 0.23, 0.18] }, "bead": 0.02, "beading": 0.5 } }
+                },
+                {
+                    "name": "falling_cracks",
+                    "base": "hairlines",
+                    "fractures": { "network": { "walls": { "amplitude": 0.00205, "wavelength": 0.08 }, "attitude": { "strike": 0.75 }, "spacing": 0.055, "turn": 0.13, "sheets": 2, "seed": 21 }, "motion": { "slip": 1.0 }, "filling": { "body": { "color": [0.32, 0.27, 0.21] }, "bead": 0.02, "beading": 0.5 } }
+                },
+                {
+                    "name": "gold",
+                    "base": "banded_sheets",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.0123, "wavelength": 0.25 }, "attitude": { "strike": 0.6 }, "aperture": 0.009, "seed": 43 },
+                        "motion": { "slip": 2.0 },
+                        "filling": { "body": { "color": [0.42, 0.31, 0.18] }, "core": { "base": "calcite", "color": [0.62, 0.54, 0.43] }, "margin": { "color": [0.14, 0.08, 0.04] }, "margin_width": 0.0008, "bead": 0.004 }
+                    },
+                    "grain": "spar"
+                }
+            ],
+            "layering": { "attitude": { "strike": 0.5 } },
+            "minerals": { "calcite": { "body": { "color": [0.028, 0.017, 0.0095] } }, "impurity": { "body": { "color": [0.12, 0.076, 0.042] } }, "[2]": { "name": "pale_spots", "body": { "base": "clouded_calcite", "color": [0.2, 0.14, 0.085] } } },
+            "mottle": { "size": 0.35, "stretch": 1.2, "contrast": 1.1 },
+            "variety": 0.6,
+            "strata": { "marble": { "grain": { "size": 0.001, "shade": 0.12 } } },
+            "inclusions": [{ "name": "pale_spots", "base": "fleck", "bodies": { "grading": { "sieves": [{ "opening": 0.0048, "passing": 1.0 }] }, "volume": 0.0077, "shape": { "elongation": 0.8 } }, "mineral": "pale_spots" }]
+        },
+        "verde_guatemala": {
+            "base": "black_limestone",
+            "source": "Directions, widths and spacings of its veins were read off a scan sold as a texture, studies/evidence/marble/verdict.md, so they are no measurement of a quarry. Colors are estimates, and the slide of the seams is judged",
+            "veins": [
+                {
+                    "name": "creases",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "attitude": { "strike": 1.2, "lean": 0.4 }, "spacing": 0.21, "length": 0.6, "turn": 0.6, "share": 0.42, "aperture": 0.0021, "aperture_spread": 1.1, "bias": 0.5, "seed": 5 },
+                        "filling": {
+                            "body": { "color": [0.075, 0.15, 0.065] },
+                            "margin": { "base": "soot", "color": [0.2, 0.31, 0.14] },
+                            "opacity": 0.75,
+                            "band": 0.002,
+                            "banding": 0.4,
+                            "margin_width": 0.001,
+                            "margin_spread": 0.8,
+                            "batter": 1.0,
+                            "feathering": 0.5,
+                            "asymmetry": 1.0,
+                            "fade": 0.024,
+                            "bead": 0.06,
+                            "beading": 0.5
+                        }
+                    }
+                },
+                { "name": "shallow_seams", "base": "banded_sheets", "fractures": { "network": { "walls": { "wavelength": 0.2 }, "attitude": { "strike": 0.48 }, "spacing": 0.3, "aperture": 0.0035, "seed": 25 }, "filling": "black_seam" } },
+                {
+                    "name": "falling_seams",
+                    "base": "banded_sheets",
+                    "fractures": {
+                        "network": { "walls": { "wavelength": 0.25 }, "attitude": { "strike": 1.16 }, "spacing": 0.22, "length": 2.4, "turn": 0.16, "share": 0.85, "aperture": 0.006, "seed": 35 },
+                        "motion": { "offset": 0.015 },
+                        "filling": { "base": "black_seam", "core": { "base": "dense", "color": [0.1, 0.06, 0.025] } }
+                    }
+                },
+                {
+                    "name": "rising_seams",
+                    "base": "banded_sheets",
+                    "fractures": {
+                        "network": { "walls": { "wavelength": 0.25 }, "attitude": { "strike": -1.04 }, "spacing": 0.2, "length": 2.4, "turn": 0.13, "share": 0.85, "aperture": 0.007, "seed": 45 },
+                        "filling": { "base": "black_seam", "core": { "base": "clouded_calcite", "color": [0.3, 0.22, 0.1] }, "bead": 0.009 }
+                    }
+                }
+            ],
+            "layering": { "laminae": { "thickness": 0.02 }, "attitude": { "strike": 1.2 }, "seed": 2 },
+            "minerals": { "calcite": { "name": "serpentine", "body": { "color": [0.02, 0.06, 0.032], "free_path": [4e-5, 8e-5, 4e-5], "ior": 1.56, "hardness": 0.35 } }, "impurity": { "body": { "color": [0.007, 0.021, 0.012] }, "laminae": { "contrast": 0.3 } } },
+            "mottle": { "size": 0.2 },
+            "variety": 0.5,
+            "strata": { "marble": { "content": [0.295, 0.0, 0.0], "grain": { "size": 0.0009 } } }
+        },
+        "ming": {
+            "base": "black_limestone",
+            "source": "Pale green layered marble with gray and white sheets. Sizes and colors are estimates",
+            "veins": [
+                {
+                    "name": "pale_hairlines",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "wavelength": 0.2 }, "attitude": { "strike": 0.2 }, "spacing": 0.12, "length": 0.9, "sheets": 2, "seed": 11 },
+                        "filling": { "body": { "color": [0.27, 0.31, 0.25] }, "opacity": 0.6, "feathering": 0.6, "asymmetry": 1.0, "fade": 0.008, "bead": 0.03, "beading": 0.6 }
+                    }
+                },
+                {
+                    "name": "gray_sheets",
+                    "base": "banded_sheets",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.0143, "wavelength": 0.35, "ductility": 0.9 }, "attitude": { "strike": 0.42 }, "length": 2.6, "share": 0.85, "sheets": 2, "seed": 5 },
+                        "motion": { "slip": 1.5 },
+                        "filling": { "body": { "color": [0.2, 0.2, 0.235] }, "core": { "color": [0.34, 0.34, 0.38] }, "margin": { "color": [0.06, 0.065, 0.07] }, "feathering": 1.2 }
+                    }
+                },
+                {
+                    "name": "white",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.0205 }, "attitude": { "strike": -0.85 }, "spacing": 1.0, "length": 1.8, "turn": 0.5, "share": 0.45, "aperture": 0.008, "bias": 0.4, "finest": 0.56, "rounding": 0.03, "seed": 25 },
+                        "filling": { "body": { "base": "calcite", "color": [0.46, 0.52, 0.45] }, "core": { "base": "calcite", "color": [0.7, 0.74, 0.69] }, "core_share": 0.5, "feathering": 0.6, "bead": 0.04, "beading": 0.7 }
+                    }
+                }
+            ],
+            "layering": { "laminae": { "thickness": 0.0025 }, "attitude": { "strike": 1.5 }, "seed": 2 },
+            "minerals": { "calcite": { "body": { "color": [0.17, 0.19, 0.15] } }, "impurity": { "body": { "color": [0.05, 0.066, 0.048] }, "laminae": { "contrast": 0.55 } }, "[2]": { "name": "specks", "body": { "base": "dense", "color": [0.012, 0.014, 0.012] } } },
+            "mottle": { "size": 0.035, "stretch": 6.0, "contrast": 1.0 },
+            "variety": 0.3,
+            "strata": { "marble": { "content": [0.33, 0.0, 0.0], "grain": { "size": 0.0018, "shade": 0.16 } } },
+            "inclusions": [{ "name": "specks", "base": "fleck", "bodies": { "grading": { "sieves": [{ "opening": 0.0024, "passing": 1.0 }] }, "volume": 0.0043 }, "mineral": "specks", "concentration": 0.85, "fading": 0.15 }]
+        },
+        "rosso_levanto": {
+            "base": "black_limestone",
+            "source": "Pieces of serpentinite held by white calcite veins and calcite paste, studies/evidence/masonry/stone.md, Grain size, minerals and fabric by rock. Sizes and colors are estimates, and the slide is judged",
+            "veins": [
+                {
+                    "name": "crumbs",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00164, "wavelength": 0.03 }, "attitude": { "strike": 0.4 }, "spacing": 0.04, "length": 0.06, "share": 0.45, "aperture": 0.006, "zone": 0.3, "zoning": 2.2, "finest": 0.025, "rounding": 0.14, "seed": 15, "depth": 0.051 },
+                        "motion": { "rotation": 0.8 },
+                        "filling": { "body": { "color": [0.13, 0.075, 0.065] }, "core": { "color": [0.3, 0.22, 0.19] }, "margin": { "color": [0.02, 0.011, 0.01] }, "core_share": 0.3, "margin_width": 0, "margin_spread": 0, "bead": 0, "beading": 0 }
+                    }
+                },
+                {
+                    "name": "fragments",
+                    "base": "banded_breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00821, "wavelength": 0.12 }, "attitude": { "strike": -0.7 }, "spacing": 0.28, "length": 0.42, "share": 0.85, "aperture": 0.022, "rounding": 0.16, "seed": 5 },
+                        "motion": { "rotation": 0.5 },
+                        "filling": { "body": { "color": [0.12, 0.065, 0.058] }, "core": { "color": [0.27, 0.19, 0.17] }, "margin": { "color": [0.02, 0.011, 0.01] }, "banding": 1.2, "batter": 0.15, "bead": 0.008, "beading": 0.2 }
+                    }
+                },
+                {
+                    "name": "corner_veins",
+                    "base": "breccia",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00328, "wavelength": 0.1 }, "attitude": { "strike": 0.6 }, "spacing": 0.35, "length": 0.55, "share": 0.35, "aperture": 0.007, "finest": 0.14, "rounding": 0.05, "seed": 17 },
+                        "filling": { "body": { "color": [0.5, 0.46, 0.42] }, "core": { "base": "calcite", "color": [0.72, 0.72, 0.68] }, "core_share": 0.45, "feathering": 0.3, "bead": 0.025, "beading": 0.5 }
+                    }
+                },
+                {
+                    "name": "white",
+                    "base": "banded_sheets",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.0123, "wavelength": 0.2 }, "attitude": { "strike": -0.7 }, "aperture": 0.015, "seed": 27 },
+                        "motion": { "offset": 0.012 },
+                        "filling": { "body": { "color": [0.55, 0.52, 0.46] }, "core": { "base": "calcite", "color": [0.78, 0.79, 0.75] }, "margin": { "base": "soot", "color": [0.25, 0.2, 0.17] }, "asymmetry": 0.5, "fade": 0.005, "bead": 0.05, "margin_width": 0, "margin_spread": 0 }
+                    },
+                    "grain": "spar"
+                },
+                {
+                    "name": "green_belts",
+                    "base": "banded_sheets",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.0191, "wavelength": 0.4, "ductility": 0.9 }, "attitude": { "strike": 0.72 }, "spacing": 0.95, "length": 2.8, "turn": 0.15, "aperture": 0.04, "aperture_spread": 0.4, "seed": 37 },
+                        "motion": { "slip": 2.0 },
+                        "filling": { "body": { "color": [0.14, 0.17, 0.145], "hardness": 0.35 }, "core": { "color": [0.27, 0.3, 0.26], "hardness": 0.35 }, "margin": { "color": [0.025, 0.045, 0.045], "hardness": 0.35 }, "feathering": 1.0, "bead": 0.05 }
+                    }
+                }
+            ],
+            "layering": { "attitude": { "strike": 0.9 } },
+            "minerals": { "calcite": { "body": { "color": [0.021, 0.0075, 0.0085] } }, "impurity": { "body": { "color": [0.1, 0.045, 0.03] }, "laminae": { "contrast": 0.3 } }, "[2]": { "name": "clast", "body": { "base": "dense", "color": [0.012, 0.014, 0.02] } } },
+            "mottle": { "size": 0.6, "contrast": 0.6 },
+            "variety": 1.1,
+            "strata": { "marble": { "content": [0.113, 0.0, 0.0], "grain": { "size": 0.001, "shade": 0.15 }, "share": 0.9 }, "[1]": { "name": "clast", "share": 0.1, "content": [0.0, 1.0, 0.0], "lamination": 1.0, "grain": { "size": 0.001, "elongation": 1.0, "shade": 0.15, "polish": 0.1 } } }
+        },
+        "pietra_gray": {
+            "base": "black_limestone",
+            "source": "Black marble with long, nearly parallel white veins (jamstoneco.com). Its ground was read off a seller's photograph without a color chart, good to about 10 L*. Vein widths, lengths and the slide are judged",
+            "veins": [
+                {
+                    "name": "gashes",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.42 }, "spacing": 0.028, "length": 0.09, "aperture": 0.0022, "sheets": 2, "taper": 0.6, "branches": 0, "gathered": 0.2, "band": [0.7, 0.05], "fraying": 0.4, "seed": 12, "depth": 0.0765 },
+                        "filling": { "body": { "color": [0.6, 0.59, 0.56] } }
+                    }
+                },
+                {
+                    "name": "fine_threads",
+                    "base": "hairlines",
+                    "fractures": { "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": 0.95 }, "spacing": 0.07, "length": 0.5, "aperture": 0.0006, "sheets": 2, "seed": 13 }, "filling": { "body": { "color": [0.42, 0.41, 0.39] }, "bead": 0.02, "beading": 0.5 } }
+                },
+                {
+                    "name": "long_veins",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": 0.9 }, "spacing": 0.38, "length": 2.4, "turn": 0.12, "share": 0.8, "aperture": 0.0032, "seed": 14, "depth": 2.04 },
+                        "motion": { "offset": 0.006 },
+                        "filling": { "body": { "color": [0.72, 0.71, 0.69] }, "bead": 0.03, "beading": 0.3 }
+                    }
+                }
+            ],
+            "layering": { "attitude": { "strike": 0.2292 }, "seed": 11 },
+            "minerals": { "calcite": { "body": { "color": [0.06, 0.056, 0.052] } }, "impurity": { "body": { "color": [0.12, 0.115, 0.108] } } }
+        },
+        "persepolis_gray": {
+            "base": "pietra_gray",
+            "source": "Gray limestone of the terrace at Persepolis (iranicaonline.org, Persepolis). Its color is judged",
+            "veins": [{ "name": "long_veins", "fractures": { "network": { "share": 0.4, "aperture": 0.0022, "seed": 62 }, "filling": { "body": { "color": [0.56, 0.545, 0.51] } } } }],
+            "layering": { "seed": 61 },
+            "minerals": { "calcite": { "body": { "color": [0.2, 0.194, 0.182] } }, "impurity": { "body": { "color": [0.29, 0.28, 0.26] } } }
+        },
+        "najafabad_black": {
+            "base": "black_limestone",
+            "source": "Black marble with short, irregular pale veins over 8.4 % of the face (vazinstone.com). Colors were read off a seller's photograph without a color chart, good to about 10 L*",
+            "veins": [
+                {
+                    "name": "gashes",
+                    "base": "hairlines",
+                    "fractures": { "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.2 }, "spacing": 0.05, "length": 0.07, "taper": 0.6, "branches": 0, "gathered": 0.3, "band": [0.35, 0.09], "fraying": 0.6, "seed": 22, "depth": 0.0595 }, "filling": { "body": { "color": [0.4, 0.35, 0.26] } } }
+                },
+                {
+                    "name": "fine_threads",
+                    "base": "hairlines",
+                    "fractures": { "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": 0.95 }, "spacing": 0.03, "turn": 0.16, "aperture": 0.0007, "sheets": 3, "seed": 23 }, "filling": { "body": { "color": [0.34, 0.29, 0.21] }, "bead": 0.015, "beading": 0.6 } }
+                },
+                {
+                    "name": "threads",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": 0.98 }, "spacing": 0.16, "length": 1.3, "turn": 0.14, "share": 0.8, "aperture": 0.0024, "sheets": 2, "branches": 2, "seed": 24, "depth": 1.105 },
+                        "filling": { "body": { "color": [0.5, 0.42, 0.3] }, "bead": 0.02, "beading": 0.5 }
+                    }
+                }
+            ],
+            "layering": { "attitude": { "strike": 0.8292 }, "seed": 21 },
+            "minerals": { "calcite": { "body": { "color": [0.011, 0.01, 0.009] } }, "impurity": { "body": { "color": [0.035, 0.033, 0.03] } } }
+        },
+        "dehbid_cream": {
+            "base": "black_limestone",
+            "source": "Cream marble of Dehbid, open porosity 0.41 % (sangevazin.com). Its ground was read off a seller's photograph without a color chart, good to about 10 L*. Veins are judged",
+            "veins": [
+                {
+                    "name": "brown_hairlines",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": 0.5 }, "spacing": 0.35, "length": 0.8, "turn": 0.5, "share": 0.5, "aperture": 0.0006, "sheets": 2, "seed": 42 },
+                        "filling": { "body": { "color": [0.27, 0.15, 0.07] }, "opacity": 0.6, "bead": 0.01, "beading": 0.7 }
+                    }
+                },
+                { "name": "white", "base": "hairlines", "fractures": { "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.6 }, "spacing": 0.9, "length": 1.3, "seed": 43, "depth": 1.105 }, "filling": { "body": { "base": "calcite", "color": [0.72, 0.62, 0.48] } } } }
+            ],
+            "layering": { "laminae": { "thickness": 0.012, "correlation": 0.4, "extent": 12.0, "pinching": 1.3, "gradation": 0.6, "doublings": 4 }, "attitude": { "strike": 1.0292 }, "seed": 41 },
+            "minerals": {
+                "calcite": { "body": { "color": [0.64, 0.49, 0.34], "free_path": [0.0003, 0.00024, 0.00017], "roughness": 0.03, "ior": 1.58 } },
+                "impurity": { "body": { "color": [0.45, 0.3, 0.17], "free_path": [0.00015, 0.00012, 8e-5], "roughness": 0.04, "ior": 1.58 }, "laminae": { "contrast": 0.5, "coherence": 0.4 } }
+            },
+            "mottle": { "size": 0.09, "stretch": 4.0, "hurst": 0.74 },
+            "strata": { "marble": { "content": [0.131, 0.0, 0.0], "grain": { "size": 0.0002, "shade": 0.03 } } }
+        },
+        "cipollino": {
+            "source": "Marble with chlorite and mica in folded layers. Colors, layer and crystal sizes are estimates",
+            "layering": "schist",
+            "minerals": [
+                { "name": "calcite", "body": { "color": [0.72, 0.74, 0.69], "free_path": [0.00046, 0.000368, 0.000322], "roughness": 0.1, "ior": 1.6, "hardness": 0.3 } },
+                { "name": "chlorite", "body": { "color": [0.065, 0.115, 0.08], "free_path": [7e-5, 5.6e-5, 4.9e-5], "roughness": 0.17, "ior": 1.6, "hardness": 0.3 }, "laminae": { "contrast": 1.6, "coherence": 0.16 }, "gathering": 0.778 },
+                { "name": "ochre", "body": { "color": [0.27, 0.25, 0.055], "free_path": [8e-5, 6.4e-5, 5.6e-5], "roughness": 0.12, "ior": 1.6, "hardness": 0.3 }, "laminae": { "contrast": 3.0, "coherence": 0.2 }, "gathering": -1.0 },
+                { "name": "mica", "body": { "color": [0.34, 0.45, 0.47], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.12, "ior": 1.6, "hardness": 0.3 }, "laminae": { "contrast": 1.6, "coherence": 0.3 }, "gathering": -0.667, "flake": 0.0008 }
+            ],
+            "mottle": { "size": 0.012, "stretch": 5.0, "contrast": 0.522, "hurst": 0.42 },
+            "porosity": { "laminae": { "contrast": 0.5, "coherence": 0.3 } },
+            "strata": [{ "name": "schist", "share": 1.0, "content": [0.27, 0.09, 0.3], "lamination": 1.0, "grain": { "base": "sutured", "size": 0.0011, "elongation": 0.9, "shade": 0.3 }, "purity": 1.0 }]
+        },
+        "palissandro": {
+            "source": "studies/evidence/masonry/stone.md, Palissandro Bronzo: parts of the real slab. Colors, bed shares, lenses, knots and the fault are measured there. Grain and flake sizes are not published for this quarry and are estimates",
+            "slabs": { "place": [3.0, 1.0, 6.0] },
+            "veins": [
+                {
+                    "name": "fault",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00154, "wavelength": 0.4 }, "attitude": { "strike": 0.9 }, "spacing": 2.4, "length": 4.0, "turn": 0.12, "share": 0.8, "aperture": 0.001, "aperture_spread": 0.3, "seed": 5, "branches": 0, "depth": 2.0 },
+                        "motion": { "offset": 0.02 },
+                        "filling": { "base": "sealed", "body": { "base": "calcite", "color": [0.4163, 0.4068, 0.3888] }, "opacity": 0.7 }
+                    }
+                }
+            ],
+            "layering": {
+                "folds": [
+                    { "name": "tight", "amplitude": 0.05, "wavelength": 0.16, "hinge": 1.2, "persistence": 0.05, "vergence": 0.6, "roughness": 0.35, "calm": 0.93, "octaves": 2 },
+                    { "name": "broad", "amplitude": 0.05, "wavelength": 1.6, "hinge": 3.0, "persistence": 0.9, "octaves": 1 }
+                ],
+                "beds": { "thickness": 0.0165, "variation": 1.3, "correlation": 0.35, "extent": 60.0, "pinching": 0.9, "gradation": 0.35, "fading": 0.5, "doublings": 5, "seed": 3 },
+                "laminae": { "thickness": 0.0012, "variation": 0.9, "correlation": 0.3, "extent": 60.0, "pinching": 0.8, "gradation": 0.5, "doublings": 5, "seed": 2 },
+                "attitude": { "strike": 0.1292, "lean": 0.1208 },
+                "seed": 9
+            },
+            "minerals": [
+                { "name": "dolomite", "body": { "color": [0.7678, 0.7145, 0.6429], "free_path": [0.00046, 0.000368, 0.000322], "roughness": 0.1, "ior": 1.6, "hardness": 0.35 } },
+                { "name": "phlogopite", "body": { "color": [0.1091, 0.0742, 0.0531], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.2, "ior": 1.6, "hardness": 0.25 }, "rise": -1e-6, "gathering": 0.9, "laminae": { "contrast": 1.6, "coherence": 0.3 }, "flake": 0.0009 },
+                { "name": "ankerite", "body": { "color": [0.3438, 0.2701, 0.2068], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.12, "ior": 1.6, "hardness": 0.37 }, "gathering": -0.6, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
+                { "name": "graphite", "body": { "color": [0.0786, 0.0802, 0.0833], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.13, "ior": 1.6, "hardness": 0.3 }, "gathering": 0.4, "laminae": { "contrast": 0.7, "coherence": 0.3 } }
+            ],
+            "mottle": { "size": 0.02, "stretch": 12.0, "contrast": 0.7, "hurst": 0.74 },
+            "porosity": { "laminae": { "contrast": 0.8, "coherence": 0.3 } },
+            "strata": [
+                { "name": "cream", "share": 24, "thickness": 0.08, "content": [0.01, 0.05, 0.01], "lamination": 0.7, "grain": { "base": "sugar" }, "purity": 0.8, "porosity": 0.004 },
+                { "name": "tan", "share": 27, "thickness": 0.02, "content": [0.1, 0.45, 0.03], "lamination": 1.0, "grain": { "base": "sugar", "size": 0.0006 }, "purity": 0.5, "porosity": 0.01 },
+                { "name": "brown", "share": 21, "thickness": 0.03, "content": [0.62, 0.2, 0.05], "lamination": 1.4, "grain": { "base": "sugar", "size": 0.0005, "elongation": 0.4 }, "purity": 0.7, "porosity": 0.02 },
+                { "name": "blue", "share": 28, "thickness": 0.08, "content": [0.04, 0.03, 0.72], "lamination": 0.6, "grain": { "base": "sugar", "size": 0.0004 }, "purity": 0.35, "porosity": 0.008 }
+            ],
+            "partings": [
+                { "name": "lenses", "seam": { "thickness": 0.012, "occupancy": 0.03, "reach": 0.35, "swelling": 0.3, "necking": 0.95, "gradation": 0.001, "contact": "bed" }, "mineral": "phlogopite" },
+                { "name": "films", "seam": { "thickness": 0.0005, "occupancy": 0.12, "reach": 0.09, "swelling": 2.5, "gradation": 0.0008 }, "mineral": "dolomite" }
+            ],
+            "inclusions": [
+                {
+                    "name": "knots",
+                    "bodies": { "grading": { "sieves": [{ "opening": 0.0396, "passing": 1.0 }] }, "shape": { "flatness": 0.45, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0016, "film": 0.009, "alignment": 1.0, "patch": 0.59, "segregation": 1.0 },
+                    "outline": { "amplitude": 0.0013, "wavelength": 0.018, "hurst": 0.8, "ductility": 0.5 },
+                    "mineral": "dolomite",
+                    "concentration": 0.95,
+                    "draping": 1.0
+                }
+            ]
+        },
+        "travertine_classico": {
+            "source": "studies/evidence/masonry/stone.md, Travertine, bed by bed (Della Porta et al. 2017, Tivoli cores): kinds of bed, their middle share of a core, thickness within the range of each, laminae, crystals, bubble holes and stems of 0.5 to 5 mm, voids that lie flat under crusts and stand upright between shrubs, up to a centimeter, and mean porosity, about half of it in voids large enough to see. The stone within 1 mm of a void is darker and yellower, as measured on two faces. Colors, roughness, folds and the clustering of voids are estimates",
+            "slabs": { "place": [19.0, 4.0, 0.0] },
+            "layering": {
+                "folds": [
+                    { "name": "ripple", "amplitude": 0.0025, "wavelength": 0.03, "hinge": 0.03, "persistence": 0.012, "cuspation": 0.5, "roughness": 0.5, "calm": 0.4, "octaves": 3 },
+                    { "name": "terrace", "amplitude": 0.018, "wavelength": 0.35, "hinge": 0.3, "persistence": 0.14, "cuspation": 0.2, "roughness": 0.4, "calm": 0.4, "octaves": 2 }
+                ],
+                "beds": { "thickness": 0.022, "variation": 1.3, "correlation": 0.25, "extent": 12.0, "pinching": 1.3, "gradation": 0.12, "fading": 0.8, "doublings": 5, "seed": 4 },
+                "laminae": { "thickness": 0.001, "variation": 0.9, "correlation": 0.35, "extent": 24.0, "pinching": 1.0, "gradation": 0.8, "fading": 0.8, "doublings": 4, "seed": 3 },
+                "attitude": { "lean": 0.0708 },
+                "seed": 21
+            },
+            "minerals": [
+                { "name": "calcite", "body": { "color": [0.4837, 0.4113, 0.3443], "free_path": [0.0006, 0.00048, 0.00042], "roughness": 0.3, "ior": 1.6, "hardness": 0.3 } },
+                { "name": "ochre", "body": { "color": [0.3627, 0.2419, 0.1309], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.35, "ior": 1.6, "hardness": 0.3 }, "gathering": 0.9, "beds": { "contrast": 0.9, "coherence": 0.3 }, "laminae": { "contrast": 0.9, "coherence": 0.3 } },
+                { "name": "clay", "body": { "color": [0.3436, 0.2978, 0.2489], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.36, "ior": 1.6, "hardness": 0.27 }, "gathering": -0.7, "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
+                { "name": "spar", "body": { "color": [0.6839, 0.6347, 0.5725], "free_path": [0.0008, 0.00064, 0.00056], "roughness": 0.25, "ior": 1.6, "hardness": 0.3 }, "gathering": 0.4, "laminae": { "contrast": 0.9, "coherence": 0.3 } }
+            ],
+            "mottle": { "size": 0.03, "stretch": 3.5, "contrast": 0.6, "hurst": 0.74 },
+            "porosity": { "gathering": 1.0, "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
+            "strata": [
+                { "name": "crust", "share": 5.0, "thickness": 0.035, "content": [0.04, 0.03, 0.55], "lamination": 0.8, "grain": "feather", "purity": 0.3, "porosity": 0.025 },
+                { "name": "shrub", "share": 5.0, "thickness": 0.015, "content": [0.18, 0.12, 0.12], "lamination": 0.9, "growth": { "nuclei": [0.007, 0.007], "relief": 0.007 }, "grain": "peloid", "purity": 0.3, "porosity": 0.028 },
+                { "name": "micrite", "share": 1.5, "thickness": 0.005, "content": [0.06, 0.05, 0.2], "lamination": 1.2, "grain": "feather", "purity": 0.2, "porosity": 0.02 },
+                { "name": "bubble", "share": 4.5, "thickness": 0.015, "content": [0.2, 0.25, 0.05], "lamination": 0.4, "grain": "peloid", "purity": 0.25, "porosity": 0.05 },
+                { "name": "wavy", "share": 3.5, "thickness": 0.04, "content": [0.12, 0.2, 0.15], "lamination": 1.5, "grain": "peloid", "purity": 0.25, "porosity": 0.05 },
+                { "name": "radial", "share": 14.0, "thickness": 0.04, "content": [0.16, 0.2, 0.1], "lamination": 0.4, "grain": { "size": 0.003, "spread": 0.6, "shade": 0.18, "polish": 0.05 }, "purity": 0.3, "porosity": 0.04 },
+                { "name": "reed", "share": 5.0, "thickness": 0.05, "content": [0.1, 0.1, 0.15], "lamination": 0.5, "grain": "peloid", "purity": 0.25, "porosity": 0.02 },
+                { "name": "algae", "share": 6.0, "thickness": 0.1, "content": [0.55, 0.15, 0.03], "lamination": 0.5, "grain": "peloid", "purity": 0.25, "porosity": 0.02 },
+                { "name": "mud", "share": 9.0, "thickness": 0.03, "content": [0.3, 0.3, 0.02], "lamination": 0.7, "grain": "peloid", "purity": 0.25, "porosity": 0.02 }
+            ],
+            "partings": [{ "name": "slit", "seam": { "thickness": 0.0014, "occupancy": 0.1, "reach": 0.02, "swelling": 0.8, "necking": 0.9, "contact": "bed" }, "openness": 1.0 }],
+            "inclusions": [
+                {
+                    "name": "fenestrae",
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.00945, "passing": 1.0 },
+                                { "opening": 0.000591, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": { "flatness": 0.33, "elongation": 1.0, "roundness": 1.0 },
+                        "volume": 0.011,
+                        "alignment": 0.11,
+                        "patch": 0.11,
+                        "segregation": 0.83
+                    },
+                    "outline": { "amplitude": 0.0002, "wavelength": 0.0031, "hurst": 0.8, "ductility": 0.5 },
+                    "mineral": "ochre",
+                    "concentration": 0.5,
+                    "openness": 1.0,
+                    "roughness": 0.85,
+                    "hosts": [
+                        { "stratum": "crust", "content": 0.3 },
+                        { "stratum": "shrub", "content": 1.6 },
+                        { "stratum": "bubble", "content": 0.3 },
+                        { "stratum": "wavy", "content": 1.4 },
+                        { "stratum": "radial", "content": 1.5 },
+                        { "stratum": "reed", "content": 0.4 },
+                        { "stratum": "algae", "content": 0.6 },
+                        { "stratum": "mud", "content": 0.7 }
+                    ],
+                    "lining": 0.0006
+                },
+                {
+                    "name": "bubbles",
+                    "bodies": { "grading": "tivoli", "shape": { "flatness": 1.0, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.1, "alignment": 0.81 },
+                    "stretch": 1.4,
+                    "mineral": "spar",
+                    "concentration": 0.6,
+                    "openness": 1.0,
+                    "roughness": 0.7,
+                    "lining": 0.0002,
+                    "hosts": [{ "stratum": "bubble", "content": 1.0 }]
+                },
+                {
+                    "name": "reeds",
+                    "bodies": { "grading": "tivoli", "shape": { "flatness": 1.0, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.16, "alignment": 0.68, "patch": 0.18, "segregation": 0.69 },
+                    "stretch": 20.0,
+                    "mineral": "spar",
+                    "concentration": 0.7,
+                    "openness": 1.0,
+                    "roughness": 0.8,
+                    "lining": 0.0005,
+                    "hosts": [
+                        { "stratum": "reed", "content": 0.3 },
+                        { "stratum": "algae", "content": 0.2 }
+                    ]
+                }
+            ]
+        },
+        "travertine_navona": { "base": "travertine_classico", "source": "The classico cut along its beds, the cross cut of the trade", "slabs": { "dip": 1.48 } },
+        "travertine_noce": {
+            "base": "travertine_classico",
+            "source": "The classico with more iron and organic matter, and concretions that grew in nests before the layers over them settled. Colors and the size of the concretions are estimates",
+            "slabs": { "place": [5.0, 2.0, 1.0] },
+            "minerals": { "calcite": { "body": { "color": [0.42, 0.27, 0.19] } }, "ochre": { "body": { "color": [0.13, 0.05, 0.035] } }, "clay": { "body": { "color": [0.21, 0.165, 0.16] } }, "spar": { "body": { "color": [0.62, 0.48, 0.36] } } },
+            "inclusions": {
+                "bubbles": null,
+                "[2]": {
+                    "name": "concretions",
+                    "bodies": { "grading": { "sieves": [{ "opening": 0.148, "passing": 1.0 }] }, "shape": { "flatness": 0.59, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.01, "film": 0.043, "alignment": 0.81, "patch": 1.4, "segregation": 1.0 },
+                    "outline": { "amplitude": 0.0043, "wavelength": 0.087, "hurst": 0.8, "ductility": 0.5 },
+                    "mineral": "spar",
+                    "concentration": 0.45,
+                    "draping": 0.95,
+                    "hosts": [{ "stratum": "bubble", "content": 1.0 }]
+                }
+            }
+        },
+        "travertine_giallo": {
+            "base": "travertine_classico",
+            "source": "The classico with iron that changes from bed to bed, so rose, olive and orange lie side by side. Colors are estimates",
+            "slabs": { "place": [7.0, 0.0, 3.0] },
+            "minerals": {
+                "calcite": { "body": { "color": [0.72, 0.47, 0.25] } },
+                "ochre": { "body": { "color": [0.46, 0.17, 0.07] }, "beds": { "contrast": 1.2, "coherence": 0.3 } },
+                "clay": { "body": { "color": [0.44, 0.33, 0.12] }, "beds": { "contrast": 1.2, "coherence": 0.3 } },
+                "spar": { "body": { "color": [0.8, 0.6, 0.42] } }
+            }
+        },
+        "travertine_azarshahr": {
+            "base": "travertine_classico",
+            "source": "Red travertine of Azarshahr, East Azerbaijan. Bands of brown and light-brown calcite alternate with porous layers, and its open porosity is above that of the gray kind (Durability assessment of Gerdoi and red travertines from Azarshahr, researchgate 323612058, read in a search excerpt). Iron raises it from the classico. Colors are estimates",
+            "slabs": { "place": [43.0, 8.0, 2.0] },
+            "layering": { "beds": { "thickness": 0.016, "extent": 26.0 }, "laminae": { "thickness": 0.0014 } },
+            "minerals": {
+                "calcite": { "body": { "color": [0.5, 0.2, 0.12] } },
+                "ochre": { "body": { "color": [0.24, 0.045, 0.02] }, "beds": { "contrast": 1.3, "coherence": 0.3 } },
+                "clay": { "body": { "color": [0.34, 0.15, 0.09] }, "beds": { "contrast": 1.2, "coherence": 0.3 } },
+                "spar": { "body": { "color": [0.68, 0.47, 0.36] } }
+            },
+            "strata": { "crust": { "share": 9.0 }, "wavy": { "share": 9.0 }, "radial": { "share": 5.0 }, "reed": { "share": 0.5 }, "algae": { "share": 1.0 } }
+        },
+        "travertine_abbasabad": {
+            "base": "travertine_classico",
+            "source": "Pale dense travertine of Abbasabad, Mahallat. Sellers give 1 to 3 % porosity, below the classico, and no measured fabric was found, so shares and colors are estimates",
+            "slabs": { "place": [57.0, 1.0, 4.0] },
+            "minerals": { "calcite": { "body": { "color": [0.7, 0.62, 0.5] } }, "ochre": { "body": { "color": [0.5, 0.38, 0.24] } }, "clay": { "body": { "color": [0.56, 0.49, 0.39] } }, "spar": { "body": { "color": [0.84, 0.79, 0.7] } } },
+            "strata": { "crust": { "share": 12.0 }, "shrub": { "share": 2.0 }, "micrite": { "share": 6.0 }, "bubble": { "share": 0.5 }, "radial": { "share": 5.0 }, "reed": { "share": 0.2 }, "algae": { "share": 0.5 } },
+            "inclusions": { "fenestrae": { "bodies": { "volume": 0.005 } } }
+        },
+        "tufa": {
+            "base": "travertine_classico",
+            "source": "Reed and moss tufa. Stems 0.5 to 5 mm across and to 100 mm long, studies/evidence/masonry/stone.md, beds T8 and T9 of the Tivoli cores. Relief and color are estimates",
+            "slabs": { "place": [43.0, 2.0, 8.0] },
+            "minerals": { "calcite": { "body": { "color": [0.52, 0.43, 0.31], "roughness": 0.8 } }, "ochre": { "body": { "color": [0.27, 0.18, 0.1], "roughness": 0.85 } }, "clay": { "body": { "color": [0.36, 0.32, 0.25], "roughness": 0.85 } }, "spar": { "body": { "color": [0.62, 0.55, 0.44], "roughness": 0.75 } } },
+            "strata": {
+                "crust": { "share": 0.5 },
+                "shrub": { "share": 4.0 },
+                "bubble": { "share": 1.0 },
+                "wavy": { "share": 1.0 },
+                "radial": { "share": 0.5 },
+                "mud": { "share": 1.0 },
+                "algae": { "share": 5.0, "porosity": 0.15 },
+                "reed": { "share": 12.0, "porosity": 0.2, "grain": { "size": 0.0009, "relief": 0.00025 } }
+            },
+            "inclusions": {
+                "fenestrae": {
+                    "hosts": [
+                        { "stratum": "crust", "content": 0.3 },
+                        { "stratum": "shrub", "content": 1.6 },
+                        { "stratum": "bubble", "content": 0.3 },
+                        { "stratum": "wavy", "content": 1.4 },
+                        { "stratum": "radial", "content": 1.5 },
+                        { "stratum": "reed", "content": 2.0 },
+                        { "stratum": "algae", "content": 2.0 },
+                        { "stratum": "mud", "content": 0.7 }
+                    ]
+                },
+                "reeds": {
+                    "hosts": [
+                        { "stratum": "reed", "content": 1.6 },
+                        { "stratum": "algae", "content": 0.8 }
+                    ]
+                }
+            },
+            "splitting": { "walls": { "amplitude": 0.00319, "wavelength": 0.12, "hurst": 0.7 }, "riser": 0.8 }
+        },
+        "limestone_shell": {
+            "source": "Shell beds between beds of lime mud. Sizes and colors are estimates",
+            "layering": { "base": "marl", "beds": { "thickness": 0.12, "extent": 14.0 } },
+            "minerals": [
+                { "name": "micrite", "body": { "color": [0.45, 0.4, 0.35], "free_path": [0.0005, 0.0004, 0.00035], "roughness": 0.45, "ior": 1.6, "hardness": 0.3 } },
+                { "name": "clay", "body": { "color": [0.29, 0.25, 0.21], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.5, "ior": 1.6, "hardness": 0.3 }, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": 0.583 },
+                { "name": "bitumen", "body": { "color": [0.2, 0.18, 0.16], "free_path": [0.0001, 8e-5, 7e-5], "roughness": 0.5, "ior": 1.6, "hardness": 0.3 }, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": 0.417 },
+                { "name": "spar", "body": { "color": [0.62, 0.58, 0.52], "free_path": [0.0009, 0.00072, 0.00063], "roughness": 0.35, "ior": 1.6, "hardness": 0.3 }, "beds": { "contrast": 0.3, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": -0.667 }
+            ],
+            "mottle": { "size": 0.05, "stretch": 1.4, "contrast": 0.348, "hurst": 0.47 },
+            "porosity": { "gathering": 1.0, "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 0.6, "coherence": 0.3 } },
+            "strata": [
+                { "name": "shelly", "share": 1.0, "content": [0.22, 0.1, 0.06], "lamination": 1.0, "grain": "micrite", "purity": 0.3, "porosity": 0.05 },
+                { "name": "lime mud", "share": 2.0, "content": [0.22, 0.1, 0.06], "lamination": 0.7, "grain": "micrite", "purity": 0.3, "porosity": 0.03 }
+            ],
+            "inclusions": [
+                {
+                    "name": "valve",
+                    "base": "valve",
+                    "bodies": { "volume": 0.012, "segregation": 0.69 },
+                    "mineral": "spar",
+                    "hosts": [
+                        { "stratum": "shelly", "content": 2.4 },
+                        { "stratum": "lime mud", "content": 0.35 }
+                    ]
+                },
+                {
+                    "name": "crinoid",
+                    "base": "crinoid",
+                    "bodies": { "volume": 0.0051 },
+                    "mineral": "clay",
+                    "hosts": [
+                        { "stratum": "shelly", "content": 1.6 },
+                        { "stratum": "lime mud", "content": 0.3 }
+                    ]
+                },
+                {
+                    "name": "hash",
+                    "base": "hash",
+                    "bodies": { "volume": 0.024 },
+                    "mineral": "clay",
+                    "hosts": [
+                        { "stratum": "shelly", "content": 1.8 },
+                        { "stratum": "lime mud", "content": 0.5 }
+                    ]
+                }
+            ]
+        },
+        "limestone_stylolite": {
+            "source": "studies/evidence/masonry/stone.md, Stylolites: teeth a few mm to 10 mm high, irregularly spaced seams that hold the clay, iron and organic matter the rock lost (Toussaint et al. 2018, Koehn et al. 2016). Colors are estimates",
+            "slabs": { "place": [13.0, 5.0, 0.0] },
+            "veins": [
+                {
+                    "name": "healed",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.0023 }, "attitude": { "strike": 1.3 }, "spacing": 0.25, "turn": 0.7, "aperture": 0.0008, "zone": 1.0, "sheets": 2, "segment": 0.2, "seed": 8, "branches": 0 },
+                        "motion": { "curl_reach": 0.01 },
+                        "filling": { "base": "sealed", "body": { "base": "calcite", "color": [0.62, 0.57, 0.5] }, "margin": { "base": "residue", "color": [0.248, 0.171, 0.1] }, "margin_width": 0.00016 }
+                    }
+                }
+            ],
+            "layering": "marl",
+            "minerals": [
+                { "name": "micrite", "body": { "color": [0.5, 0.44, 0.36], "free_path": [0.0006, 0.00048, 0.00042], "roughness": 0.1, "ior": 1.6, "hardness": 0.3 } },
+                { "name": "ochre", "body": { "color": [0.36, 0.3, 0.23], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.12, "ior": 1.6, "hardness": 0.3 }, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": 1.0 },
+                { "name": "residue", "body": { "color": [0.11, 0.085, 0.07], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.2, "ior": 1.6, "hardness": 0.3 }, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": 0.625 },
+                { "name": "spar", "body": { "color": [0.64, 0.59, 0.52], "free_path": [0.001, 0.0008, 0.0007], "roughness": 0.08, "ior": 1.6, "hardness": 0.3 }, "beds": { "contrast": 0.3, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": -0.5 }
+            ],
+            "mottle": { "size": 0.05, "stretch": 2.0, "contrast": 0.464, "hurst": 0.47 },
+            "porosity": { "gathering": 0.75, "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 0.6, "coherence": 0.3 } },
+            "strata": [{ "name": "lime mud", "share": 1.0, "content": [0.22, 0.1, 0.06], "lamination": 1.0, "grain": "micrite", "purity": 0.3 }],
+            "partings": [{ "name": "stylolite", "seam": { "thickness": 0.0011, "occupancy": 0.8, "reach": 0.06, "swelling": 1.2, "suture": 0.007, "tooth": 0.005, "contact": "bed" }, "mineral": "residue" }],
+            "inclusions": [
+                { "name": "valve", "base": "valve", "mineral": "spar" },
+                { "name": "hash", "base": "hash", "mineral": "ochre" }
+            ]
+        },
+        "limestone_oolitic": {
+            "source": "Ooids under 2 mm by definition, packed to touching. Color and pore share are estimates",
+            "slabs": { "place": [17.0, 3.0, 9.0] },
+            "layering": "marl",
+            "minerals": [
+                { "name": "spar", "body": { "color": [0.52, 0.475, 0.4], "free_path": [0.0009, 0.00072, 0.00063], "roughness": 0.5, "ior": 1.6, "hardness": 0.3 } },
+                { "name": "ooid", "body": { "color": [0.7, 0.665, 0.59], "free_path": [0.0004, 0.00032, 0.00028], "roughness": 0.62, "ior": 1.6, "hardness": 0.3 }, "beds": { "contrast": 0.3, "coherence": 0.3 }, "laminae": { "contrast": 0.3, "coherence": 0.3 }, "gathering": 0.333 },
+                { "name": "ochre", "body": { "color": [0.4, 0.33, 0.24], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.6, "ior": 1.6, "hardness": 0.3 }, "beds": { "contrast": 0.5, "coherence": 0.3 }, "laminae": { "contrast": 0.4, "coherence": 0.3 }, "gathering": 1.0 },
+                { "name": "sparite", "body": { "color": [0.74, 0.71, 0.65], "free_path": [0.0009, 0.00072, 0.00063], "roughness": 0.4, "ior": 1.6, "hardness": 0.3 }, "gathering": -0.5 }
+            ],
+            "mottle": { "size": 0.08, "stretch": 2.5, "contrast": 0.348, "hurst": 0.51 },
+            "porosity": { "gathering": 0.667, "beds": { "contrast": 0.6, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 } },
+            "strata": [{ "name": "oolite", "share": 1.0, "content": [0.12, 0.08, 0.05], "lamination": 1.0, "grain": { "size": 0.0004, "elongation": 1.0, "shade": 0.08, "relief": 5e-5 }, "purity": 0.2, "porosity": 0.12 }],
+            "inclusions": [
+                { "name": "ooid", "base": "ooid", "mineral": "ooid" },
+                { "name": "valve", "base": "valve", "mineral": "sparite" }
+            ]
+        },
+        "limestone_gohareh": {
+            "base": "limestone_stylolite",
+            "source": "Cream limestone of Gohareh, Khorramabad, sold for its even ground, small fossils and thin brown seams. No measured fabric was found, so every number departing from its base is an estimate",
+            "slabs": { "place": [71.0, 3.0, 2.0] },
+            "minerals": { "micrite": { "body": { "color": [0.68, 0.57, 0.43] } }, "ochre": { "body": { "color": [0.52, 0.39, 0.25] } }, "residue": { "body": { "color": [0.24, 0.13, 0.07] } }, "spar": { "body": { "color": [0.78, 0.69, 0.56] } } },
+            "partings": { "stylolite": { "seam": { "thickness": 0.0005, "suture": 0.004, "tooth": 0.003, "occupancy": 0.45 } } }
+        },
+        "onyx": {
+            "source": "Calcite bands grown from a rough floor, folds of 300 to 600 mm across and beds swelling to 60 mm in hollows, studies/materials.md. No measured band width, crystal length or free path was found for onyx, so those are estimates, the paths chosen to let 8 mm glow and 30 mm dim",
+            "layering": {
+                "folds": [
+                    { "name": "swirl", "amplitude": 0.012, "wavelength": 0.09, "hinge": 0.14, "persistence": 0.06, "cuspation": 0.3, "roughness": 0.5, "calm": 0.45, "octaves": 3 },
+                    { "name": "sweep", "amplitude": 0.11, "wavelength": 0.45, "hinge": 0.6, "persistence": 0.4, "vergence": 0.4, "roughness": 0.35, "octaves": 2 }
+                ],
+                "beds": { "thickness": 0.02, "variation": 1.0, "correlation": 0.3, "extent": 10.0, "pinching": 1.6, "gradation": 0.4, "fading": 0.7, "doublings": 5, "seed": 6 },
+                "laminae": { "thickness": 0.0014, "variation": 1.0, "correlation": 0.4, "extent": 24.0, "pinching": 1.2, "gradation": 0.8, "fading": 0.7, "doublings": 5, "seed": 3 },
+                "attitude": { "strike": -0.4708, "lean": 0.1208 },
+                "seed": 27
+            },
+            "growth": { "nuclei": [0.24, 0.14], "relief": 0.045, "leveling": 0.42 },
+            "minerals": [
+                { "name": "clear", "body": { "color": [0.62, 0.61, 0.59], "free_path": [0.009, 0.0078, 0.007], "roughness": 0.05, "ior": 1.6, "hardness": 0.3 } },
+                { "name": "gray", "body": { "color": [0.4, 0.385, 0.37], "free_path": [0.016, 0.0136, 0.012], "roughness": 0.04, "ior": 1.6, "hardness": 0.3 }, "gathering": 0.6, "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 0.9, "coherence": 0.3 } },
+                { "name": "blue", "body": { "color": [0.42, 0.47, 0.52], "free_path": [0.012, 0.011, 0.0105], "roughness": 0.04, "ior": 1.6, "hardness": 0.3 }, "gathering": -0.4, "beds": { "contrast": 1.2, "coherence": 0.3 }, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
+                { "name": "milk", "body": { "color": [0.9, 0.89, 0.87], "free_path": [0.0022, 0.0019, 0.0017], "roughness": 0.06, "ior": 1.6, "hardness": 0.3 }, "gathering": -1.0, "beds": { "contrast": 1.1, "coherence": 0.3 }, "laminae": { "contrast": 1.4, "coherence": 0.3 } }
+            ],
+            "mottle": { "size": 0.05, "stretch": 3.0, "contrast": 0.6, "hurst": 0.86 },
+            "porosity": { "gathering": 0.5, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
+            "strata": [
+                { "name": "fringe", "share": 3.0, "thickness": 0.04, "content": [0.25, 0.1, 0.12], "lamination": 0.5, "grain": { "size": 0.006, "spread": 0.5, "elongation": 5.0, "raggedness": 0.12, "shade": 0.22, "polish": 0.02 }, "purity": 0.25 },
+                { "name": "banded", "share": 5.0, "thickness": 0.015, "content": [0.35, 0.08, 0.22], "lamination": 1.3, "grain": { "size": 0.0006, "spread": 0.4, "elongation": 3.0, "shade": 0.06 }, "purity": 0.1, "porosity": 0.004 },
+                { "name": "milky", "share": 2.5, "thickness": 0.008, "content": [0.08, 0.02, 0.75], "lamination": 0.8, "grain": { "size": 0.0004, "spread": 0.4, "elongation": 1.5, "shade": 0.05 }, "purity": 0.1, "porosity": 0.012 },
+                { "name": "botryoidal", "share": 1.5, "thickness": 0.025, "content": [0.3, 0.1, 0.25], "lamination": 1.2, "growth": { "nuclei": [0.03, 0.03], "relief": 0.013 }, "grain": { "size": 0.001, "spread": 0.4, "elongation": 4.0, "shade": 0.1 }, "purity": 0.15 }
+            ],
+            "partings": [{ "name": "break in growth", "seam": { "thickness": 0.0007, "occupancy": 0.3, "reach": 0.12, "swelling": 1.8, "gradation": 0.0014, "contact": "bed" }, "mineral": "milk" }],
+            "inclusions": [
+                {
+                    "name": "cavity",
+                    "bodies": { "grading": { "sieves": [{ "opening": 0.042, "passing": 1.0 }] }, "shape": { "flatness": 0.42, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.00054, "alignment": 0.81, "patch": 0.72, "segregation": 1.0 },
+                    "outline": { "amplitude": 0.00098, "wavelength": 0.017, "hurst": 0.8, "ductility": 0.5 },
+                    "mineral": "milk",
+                    "concentration": 0.7,
+                    "openness": 0.7,
+                    "roughness": 0.4,
+                    "lining": 0.0015,
+                    "hosts": [
+                        { "stratum": "fringe", "content": 1.0 },
+                        { "stratum": "banded", "content": 0.3 }
+                    ]
+                }
+            ],
+            "thickness": 0.02
+        },
+        "onyx_amber": {
+            "base": "onyx",
+            "source": "The onyx with iron, gathered at a few contacts beside white and clear bands, and healed cracks that step the bands and stain the stone beside them. Colors, crack spacing and the step are estimates",
+            "slabs": { "place": [5.0, 8.0, 2.0] },
+            "veins": [
+                {
+                    "name": "healed",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "wavelength": 0.3 }, "attitude": { "strike": 2.24 }, "spacing": 0.24, "length": 1.6, "share": 0.8, "aperture": 0.0011, "sheets": 3, "step": 0.002, "segment": 0.12, "seed": 6, "depth": 1.2 },
+                        "motion": { "offset": 0.009 },
+                        "filling": {
+                            "base": "sealed",
+                            "body": { "base": "calcite", "color": [0.72, 0.5, 0.3] },
+                            "margin": { "base": "residue", "color": [0.3, 0.12, 0.035] },
+                            "alteration": [0.86, 0.6, 0.38],
+                            "alteration_strength": 0.5,
+                            "alteration_reach": 0.007,
+                            "margin_width": 0.0004,
+                            "banding": 0.45,
+                            "clarity": 0.006
+                        }
+                    }
+                }
+            ],
+            "minerals": {
+                "clear": { "body": { "color": [0.5, 0.3, 0.17], "free_path": [0.014, 0.009, 0.0055], "roughness": 0.12 } },
+                "gray": { "name": "amber", "body": { "color": [0.4, 0.11, 0.022], "free_path": [0.01, 0.0045, 0.002], "roughness": 0.13 }, "beds": { "contrast": 0.8, "coherence": 0.3 } },
+                "blue": { "name": "iron", "body": { "color": [0.13, 0.02, 0.007], "free_path": [0.003, 0.0014, 0.0008], "roughness": 0.16 }, "beds": { "contrast": 1.4, "coherence": 0.3 }, "laminae": { "contrast": 1.3, "coherence": 0.3 } },
+                "milk": { "body": { "color": [0.76, 0.68, 0.56], "free_path": [0.003, 0.0026, 0.0022], "roughness": 0.12 } }
+            },
+            "partings": [
+                { "name": "break in growth", "mineral": "iron" },
+                { "name": "white", "seam": { "thickness": 0.0025, "occupancy": 0.12, "reach": 0.1, "swelling": 2.0, "gradation": 0.004, "contact": "bed" }, "mineral": "milk" }
+            ]
+        },
+        "onyx_green": {
+            "base": "onyx",
+            "source": "Green onyx of Turan Posht, Yazd (trade name and place alone, no measured fabric found). Colors and band widths are estimates",
+            "slabs": { "place": [83.0, 2.0, 5.0] },
+            "veins": [
+                {
+                    "name": "healed",
+                    "base": "hairlines",
+                    "fractures": { "network": { "walls": { "wavelength": 0.3 }, "attitude": { "strike": 1.9, "lean": 0.4 }, "spacing": 0.5, "length": 1.4, "turn": 0.5, "aperture": 0.0005, "sheets": 2, "segment": 0.15, "seed": 31, "branches": 0, "depth": 1.2 }, "filling": { "base": "iron_stain" } }
+                }
+            ],
+            "layering": { "folds": { "sweep": { "amplitude": 0.05, "wavelength": 0.7 }, "swirl": { "calm": 0.7 } } },
+            "growth": { "nuclei": [0.5, 0.3], "relief": 0.03 },
+            "minerals": {
+                "clear": { "body": { "color": [0.5, 0.62, 0.42], "free_path": [0.009, 0.013, 0.0075] } },
+                "gray": { "name": "green", "body": { "color": [0.26, 0.42, 0.22], "free_path": [0.006, 0.011, 0.005] } },
+                "blue": { "name": "iron", "body": { "color": [0.42, 0.2, 0.06], "free_path": [0.004, 0.002, 0.0009] }, "beds": { "contrast": 1.8, "coherence": 0.3 } },
+                "milk": { "body": { "color": [0.8, 0.85, 0.74] } }
+            },
+            "partings": [{ "name": "break in growth", "seam": { "thickness": 0.0009, "occupancy": 0.4 }, "mineral": "iron" }]
+        },
+        "onyx_gold_veined": {
+            "base": "onyx",
+            "source": "Ivory onyx crossed by gold seams, some of them wide and banded in steps from both walls. No measured fabric was found, so colors, widths and spacing are estimates",
+            "slabs": { "place": [97.0, 5.0, 1.0] },
+            "veins": [
+                {
+                    "name": "sheets",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.012, "wavelength": 0.4, "ductility": 0.7 }, "attitude": { "strike": -0.8 }, "spacing": 1.6, "length": 3.0, "spread": 0.7, "share": 0.8, "aperture": 0.02, "taper": 0.6, "seed": 61, "branches": 0, "depth": 2.4 },
+                        "filling": { "base": "golden_calcite", "band": 0.004, "banding": 1.0, "core_share": 0.4 }
+                    },
+                    "grain": { "size": 0.0015, "elongation": 4.0, "shade": 0.12 }
+                },
+                { "name": "threads", "base": "hairlines", "fractures": { "network": { "walls": { "wavelength": 0.2 }, "attitude": { "strike": -1.0 }, "spacing": 0.45, "length": 1.2, "turn": 0.45, "sheets": 2, "taper": 0.6, "seed": 67, "depth": 1.0 }, "filling": { "base": "iron_stain" } } }
+            ],
+            "minerals": {
+                "clear": { "body": { "color": [0.66, 0.6, 0.52], "free_path": [0.007, 0.0055, 0.0038] } },
+                "gray": { "body": { "color": [0.55, 0.47, 0.37], "free_path": [0.01, 0.0072, 0.0045] } },
+                "blue": { "name": "ochre", "body": { "color": [0.46, 0.27, 0.1], "free_path": [0.004, 0.002, 0.0009] }, "beds": { "contrast": 1.6, "coherence": 0.3 } },
+                "milk": { "body": { "color": [0.86, 0.82, 0.74] } }
+            },
+            "partings": [{ "name": "break in growth", "mineral": "ochre" }]
+        },
+        "agate": {
+            "source": "Chalcedony bands under 1 mm that follow the wall of a cavity. Cavity and band sizes are estimates",
+            "layering": { "base": "nodular", "folds": [{ "name": "swell", "amplitude": 0.012, "wavelength": 0.16, "hinge": 0.16, "persistence": 0.16, "roughness": 0.35, "octaves": 2 }], "attitude": { "lean": 0.9708 } },
+            "growth": { "nuclei": [0.05, 0.045], "relief": 0.02, "leveling": 0.07 },
+            "minerals": [
+                { "name": "chalcedony", "body": { "color": [0.36, 0.345, 0.34], "free_path": [0.006, 0.0054, 0.005], "roughness": 0.04, "ior": 1.54, "hardness": 0.68 } },
+                { "name": "white", "body": { "color": [0.78, 0.77, 0.75], "free_path": [0.0008, 0.00076, 0.00072], "roughness": 0.05, "ior": 1.54, "hardness": 0.68 }, "laminae": { "contrast": 2.0, "coherence": 0.3 }, "gathering": -0.667 },
+                { "name": "carnelian", "body": { "color": [0.3, 0.07, 0.02], "free_path": [0.0024, 0.0009, 0.0004], "roughness": 0.04, "ior": 1.54, "hardness": 0.68 }, "laminae": { "contrast": 2.6, "coherence": 0.36 }, "gathering": 1.0 },
+                { "name": "gray", "body": { "color": [0.13, 0.16, 0.2], "free_path": [0.004, 0.0044, 0.005], "roughness": 0.04, "ior": 1.54, "hardness": 0.68 }, "laminae": { "contrast": 1.8, "coherence": 0.34 }, "gathering": 0.333 }
+            ],
+            "mottle": { "size": 0.05, "stretch": 3.0, "contrast": 0.522, "hurst": 0.74 },
+            "strata": [{ "name": "banded", "share": 1.0, "content": [0.24, 0.2, 0.22], "lamination": 1.0, "grain": { "size": 0.0006, "elongation": 2.0, "shade": 0.06 }, "purity": 0.1 }],
+            "thickness": 0.006
+        },
+        "malachite": {
+            "source": "Domes that grew side by side and meet in cusps. Dome and band sizes are estimates",
+            "layering": {
+                "beds": { "thickness": 1.0, "extent": 10.0 },
+                "laminae": { "thickness": 0.0007, "variation": 1.0, "correlation": 0.3, "extent": 40.0, "pinching": 1.0, "gradation": 0.9, "fading": 0.6, "doublings": 6, "seed": 11 },
+                "folds": [{ "name": "swell", "amplitude": 0.01, "wavelength": 0.2, "hinge": 0.2, "persistence": 0.2, "octaves": 1 }],
+                "attitude": { "strike": -0.6708, "lean": 1.0708 },
+                "seed": 71
+            },
+            "growth": { "nuclei": [0.032, 0.032], "relief": 0.015, "leveling": 0.045 },
+            "minerals": [
+                { "name": "green", "body": { "color": [0.052, 0.27, 0.14], "free_path": [9e-5, 0.00016, 0.00012], "roughness": 0.07, "ior": 1.78, "hardness": 0.38 } },
+                { "name": "deep", "body": { "color": [0.006, 0.075, 0.04], "free_path": [4e-5, 7e-5, 5e-5], "roughness": 0.06, "ior": 1.78, "hardness": 0.38 }, "laminae": { "contrast": 1.8, "coherence": 0.26 }, "gathering": 0.625 },
+                { "name": "pale", "body": { "color": [0.24, 0.55, 0.36], "free_path": [0.0002, 0.00034, 0.00026], "roughness": 0.1, "ior": 1.72, "hardness": 0.38 }, "laminae": { "contrast": 1.8, "coherence": 0.28 }, "gathering": -0.75 },
+                { "name": "black", "body": { "color": [0.0025, 0.016, 0.011], "free_path": [3e-5, 4e-5, 4e-5], "roughness": 0.06, "ior": 1.8, "hardness": 0.38 }, "laminae": { "contrast": 2.8, "coherence": 0.2 }, "gathering": 1.0 }
+            ],
+            "mottle": { "size": 0.03, "stretch": 4.0, "contrast": 0.464, "hurst": 0.62 },
+            "strata": [{ "name": "banded", "share": 1.0, "content": [0.36, 0.22, 0.06], "lamination": 1.0, "grain": { "size": 0.0005, "elongation": 4.0, "shade": 0.18 }, "purity": 0.15 }]
+        },
+        "sandstone": {
+            "source": "studies/evidence/masonry/stone.md, Nine building sandstones, Blaxter: mean grain 0.166 mm with a spread of 0.093, quartz 69 %, feldspar and mica 6.6, iron oxide 0.7, clay and cement 5.7, porosity 18, color 63.8 / 4.4 / 21.8 (Graham 2016). Bed thickness, dip of the foresets and the split of color between minerals are estimates",
+            "layering": "dune",
+            "minerals": [
+                { "name": "quartz", "body": { "color": [0.4517, 0.3229, 0.1866], "free_path": [0.0003, 0.00024, 0.00021], "roughness": 0.72, "ior": 1.6, "hardness": 0.7 } },
+                { "name": "iron", "body": { "color": [0.1113, 0.0576, 0.0228], "free_path": [0.0001, 8e-5, 7e-5], "roughness": 0.7999999999999999, "ior": 1.6, "hardness": 0.5 }, "gathering": 1.0, "beds": { "contrast": 0.5, "coherence": 0.3 }, "laminae": { "contrast": 0.9, "coherence": 0.2 } },
+                { "name": "clay", "body": { "color": [0.306, 0.2052, 0.1099], "free_path": [0.0001, 8e-5, 7e-5], "roughness": 0.75, "ior": 1.6, "hardness": 0.25 }, "gathering": 0.6, "beds": { "contrast": 0.5, "coherence": 0.3 }, "laminae": { "contrast": 0.9, "coherence": 0.3 } },
+                { "name": "feldspar", "body": { "color": [0.5386, 0.4397, 0.314], "free_path": [0.0006, 0.00048, 0.00042], "roughness": 0.62, "ior": 1.6, "hardness": 0.6 }, "gathering": -0.4, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.8, "coherence": 0.3 } }
+            ],
+            "mottle": { "base": "buff", "contrast": 0.3 },
+            "porosity": { "beds": { "contrast": 0.3, "coherence": 0.3 }, "laminae": { "contrast": 0.3, "coherence": 0.3 } },
+            "strata": [{ "name": "sand", "share": 1.0, "content": [0.009, 0.07, 0.08], "lamination": 1.0, "grain": { "base": "sand", "size": 0.000145, "spread": 0.52, "relief": 8e-5 }, "purity": 0.8, "porosity": 0.18 }]
+        },
+        "sandstone_red": {
+            "base": "sandstone",
+            "source": "studies/evidence/masonry/stone.md, Nine building sandstones, Locharbriggs: mean grain 0.191 mm with a spread of 0.109, quartz 70.5 %, iron oxide 3.5, clay 2, porosity 21, color 50.8 / 13.9 / 18.1 (Graham 2016). The split of color between minerals is an estimate",
+            "slabs": { "place": [23.0, 6.0, 0.0] },
+            "minerals": { "quartz": { "body": { "color": [0.3342, 0.171, 0.1117] } }, "iron": { "body": { "color": [0.194, 0.029, 0.0159] } }, "clay": { "body": { "color": [0.2404, 0.1237, 0.0812] } }, "feldspar": { "body": { "color": [0.3985, 0.2556, 0.1894] } } },
+            "strata": { "sand": { "content": [0.044, 0.025, 0.038], "grain": { "size": 0.000166, "spread": 0.53, "relief": 9e-5 }, "porosity": 0.21 } }
+        },
+        "sandstone_picture": {
+            "base": "sandstone",
+            "source": "Iron settled in rings behind the joints that let the water in, across the bedding, studies/materials.md. Ring spacing is an estimate",
+            "slabs": { "place": [29.0, 1.0, 4.0] },
+            "veins": [
+                {
+                    "name": "joints",
+                    "base": "hairlines",
+                    "fractures": { "network": { "walls": { "wavelength": 0.5 }, "attitude": { "strike": 1.35 }, "spacing": 0.6, "length": 3.0, "spread": 0.7, "share": 1.0, "aperture": 0.0006, "aperture_spread": 0.4, "seed": 12, "branches": 0, "depth": 2.0 }, "filling": { "base": "iron_stain" } }
+                }
+            ],
+            "stain": { "rings": { "spacing": 0.006, "growth": 0.16, "gathering": 2.5 }, "reach": 0.4, "share": 0.75, "vein": "joints", "mineral": "iron" }
+        },
+        "sandstone_split": { "base": "sandstone", "source": "The sandstone parted by a wedge along its beds. Facet sizes are estimates", "slabs": { "place": [2.0, 0.7, 1.0] }, "splitting": { "walls": { "amplitude": 0.0036, "wavelength": 0.12, "hurst": 0.75, "ductility": 0.1 }, "riser": 0.5 } },
+        "sandstone_weathered": {
+            "base": "sandstone_split",
+            "source": "The split face after weather, with hard beds standing out and soft ones hollowed. The depth is an estimate",
+            "slabs": { "place": [2.0, 3.3, 1.0] },
+            "splitting": { "walls": { "amplitude": 0.00539, "wavelength": 0.25, "ductility": 0.6 }, "riser": 1.0 },
+            "recession": 0.035
+        },
+        "sandstone_cliff": {
+            "base": "sandstone_weathered",
+            "source": "Beds of half a meter in a cliff, the soft ones hollowed. Bed thickness, hollows and the shape of the face are estimates",
+            "slabs": { "place": [31.0, 7.0, 11.0] },
+            "layering": { "base": "dune", "beds": { "thickness": 0.5, "extent": 14.0 }, "laminae": { "thickness": 0.02 } },
+            "splitting": { "walls": { "amplitude": 0.2, "wavelength": 5.0, "hurst": 0.75, "ductility": 0.5 } },
+            "recession": 0.3
+        },
+        "ironstone": {
+            "source": "studies/evidence/masonry/stone.md, Color by mineral: hues of siderite, goethite and hematite (USGS splib06a). Shares, bed and grain sizes and the split face are estimates",
+            "veins": [
+                { "name": "joints", "base": "hairlines", "fractures": { "network": { "walls": { "amplitude": 0.004, "wavelength": 0.3 }, "attitude": { "strike": 1.5 }, "spacing": 0.3, "length": 0.8, "share": 0.8, "aperture": 0.0008, "sheets": 2, "seed": 71, "branches": 0 }, "filling": { "base": "iron_stain" } } }
+            ],
+            "layering": { "base": "marl", "beds": { "thickness": 0.05 }, "laminae": { "thickness": 0.004 } },
+            "minerals": [
+                { "name": "siderite", "body": { "color": [0.129, 0.073, 0.042], "free_path": [0.0001, 8e-5, 7e-5], "roughness": 0.75, "ior": 1.75, "hardness": 0.4 } },
+                { "name": "goethite", "body": { "color": [0.149, 0.096, 0.055], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.8, "ior": 2.2, "hardness": 0.52 }, "gathering": 1.0, "beds": { "contrast": 0.9, "coherence": 0.3 }, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
+                { "name": "hematite", "body": { "color": [0.193, 0.029, 0.016], "free_path": [3e-5, 2.4e-5, 2.1e-5], "roughness": 0.7, "ior": 2.6, "hardness": 0.55 }, "gathering": 0.6, "beds": { "contrast": 1.4, "coherence": 0.3 }, "laminae": { "contrast": 1.2, "coherence": 0.3 } },
+                { "name": "quartz", "body": { "color": [0.36, 0.31, 0.25], "free_path": [0.0004, 0.00032, 0.00028], "roughness": 0.6, "ior": 1.544, "hardness": 0.7 }, "gathering": -0.6, "laminae": { "contrast": 0.8, "coherence": 0.3 } }
+            ],
+            "mottle": { "size": 0.06, "stretch": 3.0, "contrast": 0.6, "hurst": 0.62 },
+            "porosity": { "beds": { "contrast": 0.5, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 } },
+            "strata": [{ "name": "ironstone", "share": 1.0, "content": [0.3, 0.06, 0.16], "lamination": 1.0, "grain": { "base": "sand", "size": 0.0001, "relief": 5e-5 }, "purity": 0.5, "porosity": 0.12 }],
+            "splitting": { "walls": { "amplitude": 0.02, "wavelength": 1.1, "hurst": 0.72, "ductility": 0.3 }, "riser": 0.7 },
+            "recession": 0.012
+        },
+        "slate": {
+            "source": "studies/evidence/masonry/stone.md, Grain size, minerals and fabric by rock: roofing slate of 0.03 to 0.075 mm grain, white mica 22 to 47 % (Cárdenes et al. 2014). Colors, cleavage spacing and the relief of the split face are estimates",
+            "veins": [
+                {
+                    "name": "healed",
+                    "base": "hairlines",
+                    "fractures": {
+                        "network": { "walls": { "wavelength": 0.3 }, "attitude": { "strike": 1.2 }, "spacing": 0.5, "length": 0.8, "turn": 0.5, "zone": 1.0, "sheets": 2, "segment": 0.2, "seed": 15, "branches": 0 },
+                        "motion": { "slip": 2.0, "curl_reach": 0.01 },
+                        "filling": { "base": "sealed", "body": { "base": "calcite", "color": [0.42, 0.39, 0.33] }, "margin": { "base": "residue", "color": [0.168, 0.117, 0.066] }, "margin_width": 0.00026 }
+                    }
+                }
+            ],
+            "layering": "cleavage",
+            "minerals": [
+                { "name": "mica", "body": { "color": [0.108, 0.1, 0.093], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.46, "ior": 1.6, "hardness": 0.25 }, "flake": 0.0004 },
+                { "name": "graphite", "body": { "color": [0.058, 0.06, 0.064], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.42, "ior": 1.6, "hardness": 0.15 }, "laminae": { "contrast": 0.9, "coherence": 0.2 }, "gathering": -0.462 },
+                { "name": "iron", "body": { "color": [0.24, 0.125, 0.055], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.7, "ior": 1.6, "hardness": 0.5 }, "laminae": { "contrast": 1.8, "coherence": 0.2 }, "gathering": 1.0 },
+                { "name": "quartz", "body": { "color": [0.23, 0.215, 0.19], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.36, "ior": 1.6, "hardness": 0.7 }, "laminae": { "contrast": 1.2, "coherence": 0.2 }, "gathering": 0.615 }
+            ],
+            "mottle": { "size": 0.05, "stretch": 9.0, "contrast": 0.754, "hurst": 0.42 },
+            "strata": [{ "name": "slate", "share": 1.0, "content": [0.45, 0.02, 0.12], "lamination": 1.0, "grain": { "size": 5e-5, "elongation": 0.2, "shade": 0.35, "relief": 7.5e-6 }, "purity": 0.8, "porosity": 0.006 }],
+            "inclusions": [
+                {
+                    "name": "nodules",
+                    "bodies": { "grading": { "sieves": [{ "opening": 0.021, "passing": 1.0 }] }, "shape": { "flatness": 0.33, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0081, "alignment": 1.0, "patch": 0.48, "segregation": 0.69 },
+                    "outline": { "amplitude": 0.00078, "wavelength": 0.007, "hurst": 0.8, "ductility": 0.5 },
+                    "mineral": "quartz",
+                    "concentration": 0.8
+                }
+            ],
+            "splitting": { "walls": { "amplitude": 0.000938, "wavelength": 0.3, "hurst": 1.0, "ductility": 0.15 }, "riser": 0.1 }
+        },
+        "quartzite_banded": {
+            "source": "Laminae that part round lenses of a second mineral. No published grain size was found, so sizes and colors are estimates",
+            "layering": "marl",
+            "minerals": [
+                { "name": "quartz", "body": { "color": [0.52, 0.45, 0.35], "free_path": [0.0012, 0.00096, 0.00084], "roughness": 0.3, "ior": 1.6, "hardness": 0.7 } },
+                { "name": "mica", "body": { "color": [0.15, 0.15, 0.11], "free_path": [0.0001, 8e-5, 7e-5], "roughness": 0.38, "ior": 1.6, "hardness": 0.27 }, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": 1.0 },
+                { "name": "ochre", "body": { "color": [0.42, 0.31, 0.19], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.34, "ior": 1.6, "hardness": 0.6 }, "beds": { "contrast": 0.4, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": -0.385 },
+                { "name": "milk", "body": { "color": [0.66, 0.63, 0.56], "free_path": [0.002, 0.0016, 0.0014], "roughness": 0.26, "ior": 1.6, "hardness": 0.7 }, "beds": { "contrast": 0.3, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 }, "gathering": 0.615 }
+            ],
+            "mottle": { "size": 0.016, "stretch": 2.5, "contrast": 0.754, "hurst": 0.42 },
+            "porosity": { "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 0.6, "coherence": 0.3 } },
+            "strata": [{ "name": "sugar", "share": 1.0, "content": [0.08, 0.2, 0.25], "lamination": 1.0, "grain": { "base": "sutured", "size": 0.0012, "shade": 0.12 }, "purity": 0.4 }],
+            "inclusions": [{ "name": "lens", "base": "lens", "mineral": "mica" }]
+        }
+    },
+    "material_cell": {
+        "snecked": {
+            "corners": [
+                { "reach": [0, 0, 0, -1] },
+                { "reach": [4, 0, 0, 1] },
+                { "reach": [4, 0, 0, -2] },
+                { "reach": [8, 0, 0, 1] },
+                { "reach": [8, 0, 0, 0] },
+                { "reach": [9, 0, 0, 1] },
+                { "reach": [9, 0, 0, 0] },
+                { "reach": [12, 0, 0, 3] },
+                { "reach": [0, 0, 0, 1] },
+                { "reach": [5, 0, 0, 4] },
+                { "reach": [5, 0, 0, 1] },
+                { "reach": [9, 0, 0, 3] },
+                { "reach": [5, 0, 0, 3] },
+                { "reach": [6, 0, 0, 4] },
+                { "reach": [6, 0, 0, 3] },
+                { "reach": [11, 0, 0, 5] },
+                { "reach": [11, 0, 0, 3] },
+                { "reach": [12, 0, 0, 4] },
+                { "reach": [3, 0, 0, 4] },
+                { "reach": [6, 0, 0, 6] },
+                { "reach": [6, 0, 0, 5] },
+                { "reach": [7, 0, 0, 6] }
+            ],
+            "parts": [{ "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }],
+            "along": [12, 0, 0, 0],
+            "up": [7, 0, 0, 6]
+        },
+        "coursed_rubble": {
+            "corners": [
+                {},
+                { "reach": [1.3, 0, 0, 1.3] },
+                { "reach": [1.3, 0, 0, 0] },
+                { "reach": [2.2, 0, 0, 1.3] },
+                { "reach": [0.5, 0, 0, 1.3] },
+                { "reach": [1.65, 0, 0, 2.2] },
+                { "reach": [1.65, 0, 0, 1.3] },
+                { "reach": [2.45, 0, 0, 2.2] },
+                { "reach": [0.2, 0, 0, 2.2] },
+                { "reach": [1.15, 0, 0, 2.9] },
+                { "reach": [1.15, 0, 0, 2.2] },
+                { "reach": [1.85, 0, 0, 2.9] },
+                { "reach": [0.7, 0, 0, 2.9] },
+                { "reach": [1.7, 0, 0, 4.1] },
+                { "reach": [1.7, 0, 0, 2.9] },
+                { "reach": [3.15, 0, 0, 4.1] },
+                { "reach": [0.3, 0, 0, 4.1] },
+                { "reach": [1.15, 0, 0, 4.7] },
+                { "reach": [1.15, 0, 0, 4.1] },
+                { "reach": [1.8, 0, 0, 4.7] },
+                { "reach": [0.9, 0, 0, 4.7] },
+                { "reach": [2.2, 0, 0, 5.7] },
+                { "reach": [2.2, 0, 0, 4.7] },
+                { "reach": [3.15, 0, 0, 5.7] },
+                { "reach": [0.1, 0, 0, 5.7] },
+                { "reach": [0.85, 0, 0, 6.5] },
+                { "reach": [0.85, 0, 0, 5.7] },
+                { "reach": [1.95, 0, 0, 6.5] },
+                { "reach": [0.6, 0, 0, 6.5] },
+                { "reach": [2.2, 0, 0, 8] },
+                { "reach": [2.2, 0, 0, 6.5] },
+                { "reach": [3.3, 0, 0, 8] }
+            ],
+            "parts": [
+                { "sides": 2, "pitch": [2.2, 0] },
+                { "sides": 2, "pitch": [2.2, 0] },
+                { "sides": 2, "pitch": [1.95, 0] },
+                { "sides": 2, "pitch": [1.95, 0] },
+                { "sides": 2, "pitch": [1.65, 0] },
+                { "sides": 2, "pitch": [1.65, 0] },
+                { "sides": 2, "pitch": [2.45, 0] },
+                { "sides": 2, "pitch": [2.45, 0] },
+                { "sides": 2, "pitch": [1.5, 0] },
+                { "sides": 2, "pitch": [1.5, 0] },
+                { "sides": 2, "pitch": [2.25, 0] },
+                { "sides": 2, "pitch": [2.25, 0] },
+                { "sides": 2, "pitch": [1.85, 0] },
+                { "sides": 2, "pitch": [1.85, 0] },
+                { "sides": 2, "pitch": [2.7, 0] },
+                { "sides": 2, "pitch": [2.7, 0] }
+            ],
+            "along": [2.2, 0, 0, 0],
+            "up": [0, 0, 0, 8]
+        },
+        "rubble_to_courses": {
+            "corners": [
+                { "reach": [0, 0, 0, 3] },
+                { "reach": [3, 0, 0, 5] },
+                { "reach": [0, 0, 0, 5] },
+                { "reach": [7, 0, 0, 8] },
+                { "reach": [3, 0, 0, 2] },
+                { "reach": [7, 0, 0, 5] },
+                { "reach": [3, 0, 0, 0] },
+                { "reach": [9, 0, 0, 2] },
+                { "reach": [7, 0, 0, 2] },
+                { "reach": [9, 0, 0, 4] },
+                { "reach": [7, 0, 0, 4] },
+                { "reach": [12, 0, 0, 8] },
+                { "reach": [9, 0, 0, 0] },
+                { "reach": [15, 0, 0, 4] },
+                { "reach": [12, 0, 0, 4] },
+                { "reach": [15, 0, 0, 6] },
+                { "reach": [12, 0, 0, 6] },
+                { "reach": [18, 0, 0, 8] },
+                { "reach": [15, 0, 0, 3] },
+                { "reach": [18, 0, 0, 6] },
+                { "reach": [15, 0, 0, 0] },
+                { "reach": [21, 0, 0, 3] }
+            ],
+            "parts": [{ "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }],
+            "along": [18, 0, 0, 0],
+            "up": [7, 0, 0, 8]
+        },
+        "random_rubble": {
+            "corners": [
+                { "reach": [2.4375, 0, 0, 0.34375] },
+                { "reach": [2.4375, 0, 0, 0.78125] },
+                { "reach": [1.90625, 0, 0, 0.96875] },
+                { "reach": [1.25, 0, 0, 0.90625] },
+                { "reach": [1.25, 0, 0, 0.15625] },
+                { "reach": [1.625, 0, 0, -0.03125] },
+                { "reach": [0.09375, 0, 0, 0.78125] },
+                { "reach": [0.09375, 0, 0, 0.34375] },
+                { "reach": [0.21875, 0, 0, -0.09375] },
+                { "reach": [1, 0, 0, -0.15625] },
+                { "reach": [1.25, 0, 0, 0.15625] },
+                { "reach": [1.25, 0, 0, 0.90625] },
+                { "reach": [0.4375, 0, 0, 1.0625] },
+                { "reach": [1.90625, 0, 0, 0.96875] },
+                { "reach": [2.4375, 0, 0, 0.78125] },
+                { "reach": [2.78125, 0, 0, 1.0625] },
+                { "reach": [2.90625, 0, 0, 2.03125] },
+                { "reach": [2.78125, 0, 0, 2.46875] },
+                { "reach": [1.96875, 0, 0, 2.09375] },
+                { "reach": [1.71875, 0, 0, 1.6875] },
+                { "reach": [1.71875, 0, 0, 1.6875] },
+                { "reach": [1.96875, 0, 0, 2.09375] },
+                { "reach": [1.59375, 0, 0, 2.28125] },
+                { "reach": [1.34375, 0, 0, 1.96875] },
+                { "reach": [0.4375, 0, 0, 1.0625] },
+                { "reach": [1.25, 0, 0, 0.90625] },
+                { "reach": [1.90625, 0, 0, 0.96875] },
+                { "reach": [1.71875, 0, 0, 1.6875] },
+                { "reach": [1.34375, 0, 0, 1.96875] },
+                { "reach": [0.5625, 0, 0, 2.03125] }
+            ],
+            "parts": [{ "sides": 6 }, { "sides": 7 }, { "sides": 7 }, { "sides": 4 }, { "sides": 6 }],
+            "along": [2.34375, 0, 0, 0],
+            "up": [0.34375, 0, 0, 2.125]
+        },
+        "polygonal": {
+            "corners": [
+                { "reach": [2.84375, 0, 0, 0.5625] },
+                { "reach": [2.96875, 0, 0, 1.125] },
+                { "reach": [2.6875, 0, 0, 1.78125] },
+                { "reach": [1.96875, 0, 0, 1.5625] },
+                { "reach": [1.59375, 0, 0, 1.15625] },
+                { "reach": [2.15625, 0, 0, 0.5] },
+                { "reach": [1.09375, 0, 0, 1.21875] },
+                { "reach": [1.59375, 0, 0, 1.15625] },
+                { "reach": [1.96875, 0, 0, 1.5625] },
+                { "reach": [1.53125, 0, 0, 1.875] },
+                { "reach": [0.625, 0, 0, 1.125] },
+                { "reach": [0.5, 0, 0, 0.5625] },
+                { "reach": [0.71875, 0, 0, 0.125] },
+                { "reach": [1.78125, 0, 0, 0.21875] },
+                { "reach": [2.15625, 0, 0, 0.5] },
+                { "reach": [1.59375, 0, 0, 1.15625] },
+                { "reach": [1.09375, 0, 0, 1.21875] },
+                { "reach": [1.96875, 0, 0, 1.5625] },
+                { "reach": [2.6875, 0, 0, 1.78125] },
+                { "reach": [2.75, 0, 0, 2.25] },
+                { "reach": [2.53125, 0, 0, 2.6875] },
+                { "reach": [1.84375, 0, 0, 2.625] },
+                { "reach": [1.46875, 0, 0, 2.34375] },
+                { "reach": [1.53125, 0, 0, 1.875] },
+                { "reach": [0.34375, 0, 0, 1.78125] },
+                { "reach": [0.625, 0, 0, 1.125] },
+                { "reach": [1.09375, 0, 0, 1.21875] },
+                { "reach": [1.53125, 0, 0, 1.875] },
+                { "reach": [1.46875, 0, 0, 2.34375] },
+                { "reach": [0.40625, 0, 0, 2.25] }
+            ],
+            "parts": [{ "sides": 6 }, { "sides": 4 }, { "sides": 7 }, { "sides": 7 }, { "sides": 6 }],
+            "along": [2.34375, 0, 0, 0],
+            "up": [2.03125, 0, 0, 2.125]
+        },
+        "cyclopean": {
+            "corners": [
+                { "reach": [1.25, 0, 0, 1.5] },
+                { "reach": [1.84375, 0, 0, 1.375] },
+                { "reach": [2.15625, 0, 0, 1.53125] },
+                { "reach": [2.15625, 0, 0, 2.0625] },
+                { "reach": [1.21875, 0, 0, 2.3125] },
+                { "reach": [0.71875, 0, 0, 0.0625] },
+                { "reach": [1.65625, 0, 0, -0.1875] },
+                { "reach": [2.0625, 0, 0, 0.71875] },
+                { "reach": [1.96875, 0, 0, 1.25] },
+                { "reach": [1.84375, 0, 0, 1.375] },
+                { "reach": [1.25, 0, 0, 1.5] },
+                { "reach": [0.09375, 0, 0, 1.34375] },
+                { "reach": [-0.03125, 0, 0, 0.78125] },
+                { "reach": [-0.09375, 0, 0, 2.0625] },
+                { "reach": [-0.09375, 0, 0, 1.53125] },
+                { "reach": [-0.03125, 0, 0, 1.40625] },
+                { "reach": [0.09375, 0, 0, 1.34375] },
+                { "reach": [1.25, 0, 0, 1.5] },
+                { "reach": [1.21875, 0, 0, 2.3125] },
+                { "reach": [0.46875, 0, 0, 3.03125] },
+                { "reach": [0.3125, 0, 0, 2.96875] },
+                { "reach": [2.15625, 0, 0, 1.53125] },
+                { "reach": [1.84375, 0, 0, 1.375] },
+                { "reach": [1.96875, 0, 0, 1.25] },
+                { "reach": [2.21875, 0, 0, 1.40625] },
+                { "reach": [1.96875, 0, 0, 1.25] },
+                { "reach": [2.0625, 0, 0, 0.71875] },
+                { "reach": [2.21875, 0, 0, 0.78125] },
+                { "reach": [2.34375, 0, 0, 1.34375] },
+                { "reach": [2.21875, 0, 0, 1.40625] }
+            ],
+            "parts": [{ "sides": 5 }, { "sides": 8 }, { "sides": 8 }, { "sides": 4 }, { "sides": 5 }],
+            "along": [2.25, 0, 0, 0],
+            "up": [0.5, 0, 0, 2.25]
+        },
+        "dry_stone": {
+            "corners": [
+                {},
+                { "reach": [1.7, 0, 0, 1.3] },
+                { "reach": [1.7, 0, 0, 0] },
+                { "reach": [2.9, 0, 0, 1.3] },
+                { "reach": [0.6, 0, 0, 1.3] },
+                { "reach": [1.9, 0, 0, 2.2] },
+                { "reach": [1.9, 0, 0, 1.3] },
+                { "reach": [3.65, 0, 0, 2.2] },
+                { "reach": [0.25, 0, 0, 2.2] },
+                { "reach": [1.7, 0, 0, 3.3] },
+                { "reach": [1.7, 0, 0, 2.2] },
+                { "reach": [2.7, 0, 0, 3.3] },
+                { "reach": [0.9, 0, 0, 3.3] },
+                { "reach": [2.8, 0, 0, 4.05] },
+                { "reach": [2.8, 0, 0, 3.3] },
+                { "reach": [4.1, 0, 0, 4.05] },
+                { "reach": [0.4, 0, 0, 4.05] },
+                { "reach": [1.55, 0, 0, 5.3] },
+                { "reach": [1.55, 0, 0, 4.05] },
+                { "reach": [3.15, 0, 0, 5.3] },
+                { "reach": [1.1, 0, 0, 5.3] },
+                { "reach": [2.6, 0, 0, 6.1] },
+                { "reach": [2.6, 0, 0, 5.3] },
+                { "reach": [3.75, 0, 0, 6.1] },
+                { "reach": [0.15, 0, 0, 6.1] },
+                { "reach": [1.5, 0, 0, 7] },
+                { "reach": [1.5, 0, 0, 6.1] },
+                { "reach": [3.35, 0, 0, 7] }
+            ],
+            "parts": [
+                { "sides": 2, "pitch": [2.9, 0] },
+                { "sides": 2, "pitch": [2.9, 0] },
+                { "sides": 2, "pitch": [3.05, 0] },
+                { "sides": 2, "pitch": [3.05, 0] },
+                { "sides": 2, "pitch": [2.45, 0], "rise": 0.06 },
+                { "sides": 2, "pitch": [2.45, 0] },
+                { "sides": 2, "pitch": [3.2, 0] },
+                { "sides": 2, "pitch": [3.2, 0] },
+                { "sides": 2, "pitch": [2.75, 0] },
+                { "sides": 2, "pitch": [2.75, 0] },
+                { "sides": 2, "pitch": [2.65, 0], "rise": 0.06 },
+                { "sides": 2, "pitch": [2.65, 0] },
+                { "sides": 2, "pitch": [3.2, 0] },
+                { "sides": 2, "pitch": [3.2, 0] }
+            ],
+            "along": [2.9, 0, 0, 0],
+            "up": [0, 0, 0, 7]
+        },
+        "jogged": {
+            "corners": [
+                { "reach": [0, 0, 0, -2] },
+                { "reach": [1, 0, 0, -2] },
+                { "reach": [4, 0, 0, -2] },
+                { "reach": [6, 0, 0, -2] },
+                { "reach": [6, 0, 0, 0] },
+                { "reach": [6, 0, 0, 1] },
+                { "reach": [5, 0, 0, 1] },
+                { "reach": [2, 0, 0, 1] },
+                { "reach": [0, 0, 0, 1] },
+                {},
+                { "reach": [6, 0, 0, 0] },
+                { "reach": [9, 0, 0, 0] },
+                { "reach": [9, 0, 0, 1] },
+                { "reach": [9, 0, 0, 2] },
+                { "reach": [6, 0, 0, 2] },
+                { "reach": [6, 0, 0, 1] },
+                { "reach": [0, 0, 0, 1] },
+                { "reach": [2, 0, 0, 1] },
+                { "reach": [2, 0, 0, 2] },
+                { "reach": [0, 0, 0, 2] },
+                { "reach": [2, 0, 0, 1] },
+                { "reach": [5, 0, 0, 1] },
+                { "reach": [5, 0, 0, 2] },
+                { "reach": [5, 0, 0, 4] },
+                { "reach": [2, 0, 0, 4] },
+                { "reach": [2, 0, 0, 2] },
+                { "reach": [5, 0, 0, 1] },
+                { "reach": [6, 0, 0, 1] },
+                { "reach": [6, 0, 0, 2] },
+                { "reach": [5, 0, 0, 2] }
+            ],
+            "parts": [{ "sides": 10 }, { "sides": 6 }, { "sides": 4 }, { "sides": 6 }, { "sides": 4 }],
+            "along": [9, 0, 0, 0],
+            "up": [5, 0, 0, 4]
+        }
+    },
+    "material_tolerance": {
+        "ashlar": { "shift": [0.0004, 0.0002], "size": [0.0003, 0.0003], "tilt": [0.0015, 0.0015], "turn": 0.0005, "thickness": 0.0008, "wander": 0.0002, "reach": 0.1, "raggedness": 0.5 },
+        "squared": { "shift": [0.002, 0.0015], "size": [0.003, 0.002], "tilt": [0.015, 0.015], "turn": 0.005, "thickness": 0.005, "wander": 0.0018, "reach": 0.12, "raggedness": 0.55, "drift": 0.002, "span": 1.5 },
+        "rubble": { "shift": [0.004, 0.004], "size": [0.007, 0.006], "tilt": [0.035, 0.035], "turn": 0.022, "thickness": 0.008, "wander": 0.005, "reach": 0.14, "raggedness": 0.57, "drift": 0.005, "span": 1.2 }
+    },
+    "material_edge_section": {
+        "arrised": { "chips": { "share": 0.03, "size": 0.006, "slope": 0.4, "jag": 0.2, "hurst": 0.86, "halvings": 2 }, "width": 0.0012, "depth": 0.0007, "fullness": 2.0 },
+        "hammer_dressed": { "chips": { "share": 0.35, "size": 0.05, "slope": 0.3, "jag": 0.25, "hurst": 0.74, "halvings": 3 }, "width": 0.016, "depth": 0.008, "fullness": 1.8, "corner": 0.01 },
+        "boulder": { "base": "hammer_dressed", "chips": { "share": 0.5, "size": 0.16 }, "width": 0.08, "depth": 0.06, "corner": 0.09 }
+    },
+    "material_units": {
+        "ashlar": { "source": "https://law.resource.org/pub/in/bis/S03/is.1597.2.1992.pdf", "cell": "running", "tolerance": "ashlar", "edge": "arrised", "size": [0.897, 0.297], "joint": [0.003, 0.003], "depth": 0.02, "cut": [4.0, 4.0, 4.0], "turns": 2, "seed": 17 },
+        "chamfered_ashlar": { "base": "ashlar", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.2.1992.pdf", "edge": { "width": 0.025, "depth": 0.025, "fullness": 1.0 }, "depth": 0.03 },
+        "paving": { "base": "ashlar", "size": [0.463, 0.368], "joint": [0.002, 0.002], "depth": 0.004, "scatter": [0.145, 0.0] },
+        "random_ashlar": { "base": "ashlar", "tessellation": "ashlar", "divisions": 3, "size": [0.594, 0.394], "joint": [0.006, 0.006], "scatter": [0.3, 0.3], "seed": 23 },
+        "snecked": { "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "cell": "snecked", "tolerance": "squared", "edge": "hammer_dressed", "size": [0.09, 0.09], "joint": [0.01, 0.01], "depth": 0.03, "cut": [4.0, 4.0, 4.0], "turns": 2, "seed": 31 },
+        "coursed_rubble": { "base": "snecked", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "cell": "coursed_rubble", "size": [0.39, 0.19], "seed": 37 },
+        "rubble_to_courses": { "base": "snecked", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "cell": "rubble_to_courses", "tolerance": "rubble", "size": [0.057, 0.057], "joint": [0.018, 0.018], "depth": 0.05, "seed": 41 },
+        "random_rubble": { "base": "rubble_to_courses", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "cell": "random_rubble", "size": [0.32, 0.21], "joint": [0.02, 0.02], "scatter": [0.11, 0.11], "seed": 43 },
+        "polygonal_rubble": { "base": "random_rubble", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "cell": "polygonal", "tolerance": "squared", "size": [0.35, 0.29], "joint": [0.01, 0.01], "seed": 47 },
+        "malun": { "source": "https://www.bartarsang.ir/c-4025/a-2570012", "base": "snecked", "cell": "running", "size": [0.3, 0.28], "joint": [0.03, 0.03], "scatter": [0.15, 0.0], "seed": 53 },
+        "dry_stone": { "base": "random_rubble", "source": "http://www.dswales.org.uk/files/StoneworkPDF24.pdf", "cell": "dry_stone", "scatter": [0.0, 0.0], "size": [0.27, 0.092], "joint": [0.01, 0.008], "depth": 0.15, "seed": 59 },
+        "cyclopean": {
+            "base": "random_rubble",
+            "source": "https://etheses.durham.ac.uk/id/eprint/5374/1/5374_2812-vol1.PDF",
+            "cell": "cyclopean",
+            "tolerance": { "base": "rubble", "tilt": [0.05, 0.05], "thickness": 0.04, "wander": 0.014, "reach": 0.35 },
+            "edge": "boulder",
+            "crown": { "rise": [0.06, 0.05], "fullness": 2.6, "share": 1.0, "rolls": 1 },
+            "size": [1.02, 0.77],
+            "joint": [0.03, 0.03],
+            "scatter": [0.03, 0.03],
+            "depth": 0.25,
+            "cut": [8.0, 8.0, 8.0],
+            "seed": 61
+        },
+        "persepolis_terrace": { "base": "ashlar", "source": "https://www.iranicaonline.org/articles/persepolis/", "cell": "jogged", "size": [1.198, 0.828], "joint": [0.002, 0.002], "scatter": [0.08, 0.1], "cut": [12.0, 12.0, 12.0], "seed": 67 },
+        "pasargadae_terrace": { "base": "ashlar", "source": "https://pasargadae.info/en/tourism/182-tall-e-takht-fortification", "size": [2.399, 0.749], "joint": [0.001, 0.001], "scatter": [0.16, 0.0], "cut": [12.0, 12.0, 12.0], "seed": 71 }
+    },
+    "chains": {
+        "ashlar_wall": {
+            "width": 2.7,
+            "source": "https://law.resource.org/pub/in/bis/S03/is.1597.2.1992.pdf",
+            "synonyms": ["plain ashlar", "coursed ashlar", "fine ashlar"],
+            "stages": [
+                { "stage": "material_units", "base": "ashlar" },
+                { "stage": "material_rock", "base": "limestone_oolitic" },
+                { "stage": "material_dressing", "base": "tooled" },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.05, 0.05, 0.05] } } },
+                { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.42, 0.39, 0.33] } } }, "joint": { "recess": 0.0, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0, "missing": 0.0 }
+            ]
+        },
+        "chamfered_ashlar_wall": {
+            "width": 2.7,
+            "source": "https://law.resource.org/pub/in/bis/S03/is.1597.2.1992.pdf",
+            "synonyms": ["V-jointed ashlar", "rusticated ashlar", "channelled ashlar"],
+            "stages": [
+                { "stage": "material_units", "base": "chamfered_ashlar" },
+                { "stage": "material_rock", "base": "limestone_shell" },
+                { "stage": "material_dressing", "base": "boasted" },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.05, 0.05, 0.05] } } },
+                { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.4, 0.36, 0.3] } } }, "joint": { "recess": 0.026, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0, "missing": 0.0 }
+            ]
+        },
+        "rock_faced_ashlar_wall": {
+            "width": 2.7,
+            "source": "https://law.resource.org/pub/in/bis/S03/is.1597.2.1992.pdf",
+            "synonyms": ["quarry-faced ashlar", "pitch-faced ashlar", "drafted rock face", "bossage"],
+            "stages": [
+                { "stage": "material_units", "base": "ashlar" },
+                { "stage": "material_granite", "base": "rosa_porrino" },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.016, "wavelength": 0.3 }, "margin": { "blades": [{ "base": "boaster", "lay": { "direction": 1.5708 } }], "width": 0.025, "depth": 0.035, "shoulder": 0.02 } },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.06, 0.06, 0.06] } } },
+                { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.27, 0.25, 0.22] } } }, "joint": { "recess": 0.036, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0 }
+            ]
+        },
+        "random_ashlar_wall": {
+            "width": 2.4,
+            "source": "https://law.resource.org/pub/in/bis/S03/is.1597.2.1992.pdf",
+            "synonyms": ["broken ashlar", "random range ashlar", "square rubble, close jointed"],
+            "stages": [
+                { "stage": "material_units", "base": "random_ashlar" },
+                { "stage": "material_rock", "base": "sandstone" },
+                { "stage": "material_dressing", "base": "boasted" },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.1, 0.1, 0.1] } } },
+                { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.33, 0.29, 0.22] } } }, "joint": { "recess": 0.002, "splay": 0.0, "hollow": 0.0 }, "smear": 0.02 }
+            ]
+        },
+        "snecked_rubble_wall": {
+            "width": 2.4,
+            "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf",
+            "synonyms": ["squared rubble, snecked", "squared uncoursed rubble", "risers, stretchers and snecks"],
+            "stages": [
+                { "stage": "material_units", "base": "snecked", "crown": { "rise": [0.03, 0.025], "fullness": 3.0, "share": 1.0, "rolls": 1 } },
+                { "stage": "material_rock", "base": "sandstone_red" },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.007, "wavelength": 0.2 } },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.12, 0.12, 0.12] } } },
+                { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.33, 0.28, 0.21] } } }, "joint": { "recess": 0.006, "splay": 0.0, "hollow": 0.0 }, "smear": 0.03 }
+            ]
+        },
+        "coursed_rubble_wall": {
+            "width": 2.6,
+            "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf",
+            "synonyms": ["squared rubble, coursed", "regular coursed rubble", "range work"],
+            "stages": [
+                { "stage": "material_units", "base": "coursed_rubble", "crown": { "rise": [0.025, 0.02], "fullness": 3.0, "share": 1.0, "rolls": 1 } },
+                { "stage": "material_rock", "base": "sandstone" },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.006, "wavelength": 0.2 } },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.13, 0.13, 0.13] } } },
+                { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.31, 0.27, 0.2] } } }, "joint": { "recess": 0.006, "splay": 0.0, "hollow": 0.0 }, "smear": 0.04 }
+            ]
+        },
+        "rubble_wall_to_courses": {
+            "width": 2.4,
+            "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf",
+            "synonyms": ["random rubble brought to courses", "rubble levelled to courses"],
+            "stages": [
+                { "stage": "material_units", "base": "rubble_to_courses" },
+                { "stage": "material_rock", "base": "limestone_shell" },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.009, "wavelength": 0.14 } },
+                { "stage": "material_rind", "base": "patina", "tint": [0.72, 0.76, 0.82], "thickness": 0.0006, "loss": { "torn": { "share": 0.6, "size": 0.12, "seed": 7 } } },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.14, 0.14, 0.14] } } },
+                { "stage": "material_pointing", "base": "lime", "mortar": { "base": "brushed_lime_mortar", "matrix": { "body": { "color": [0.3, 0.25, 0.18] } } }, "joint": { "recess": 0.005, "splay": 0.0, "hollow": 0.0 }, "smear": 0.08 }
+            ]
+        },
+        "random_rubble_wall": {
+            "width": 2.4,
+            "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf",
+            "synonyms": ["uncoursed rubble", "fieldstone wall", "hammer-dressed rubble"],
+            "stages": [
+                { "stage": "material_units", "base": "random_rubble" },
+                { "stage": "material_rock", "base": "sandstone_weathered" },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.01, "wavelength": 0.18 } },
+                { "stage": "material_rind", "base": "patina", "tint": [1.2, 1.4, 1.7], "thickness": 0.0009, "loss": { "torn": { "share": 0.72, "size": 0.12, "seed": 11 } } },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.2, 0.2, 0.2] } } },
+                { "stage": "material_pointing", "base": "lime", "mortar": { "base": "wintered_lime_mortar", "matrix": { "body": { "color": [0.27, 0.22, 0.15] } } }, "joint": { "recess": 0.007, "splay": 0.0, "hollow": -0.003 }, "smear": 0.1 }
+            ]
+        },
+        "polygonal_rubble_wall": {
+            "width": 2.4,
+            "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf",
+            "synonyms": ["polygonal walling", "rustic work", "Kentish rag", "opus incertum"],
+            "stages": [
+                { "stage": "material_units", "base": "polygonal_rubble" },
+                { "stage": "material_granite", "base": "charcoal_gneiss" },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.008, "wavelength": 0.2 } },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.15, 0.15, 0.15] } } },
+                { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.3, 0.28, 0.25] } } }, "joint": { "recess": 0.007, "splay": 0.0, "hollow": 0.0 }, "smear": 0.02 }
+            ]
+        },
+        "cyclopean_wall": {
+            "width": 6.0,
+            "source": "https://etheses.durham.ac.uk/id/eprint/5374/1/5374_2812-vol1.PDF",
+            "synonyms": ["cyclopean masonry", "Mycenaean wall", "megalithic wall"],
+            "stages": [
+                { "stage": "material_units", "base": "cyclopean" },
+                { "stage": "material_rock", "base": "persepolis_gray" },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.03, "wavelength": 0.6 }, "seed": 8 },
+                { "stage": "material_rind", "base": "patina", "tint": [1.35, 1.32, 1.2], "thickness": 0.001, "loss": { "torn": { "share": 0.4, "size": 0.12, "seed": 13 } } },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.14, 0.14, 0.14] } } }
+            ]
+        },
+        "dry_stone_wall": {
+            "width": 1.6,
+            "source": "http://www.dswales.org.uk/files/StoneworkPDF24.pdf",
+            "synonyms": ["drystane dyke", "drystone wall", "field wall", "through-stones"],
+            "stages": [
+                { "stage": "material_units", "base": "dry_stone" },
+                { "stage": "material_rock", "base": "sandstone_weathered" },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.006, "wavelength": 0.12 } },
+                { "stage": "material_rind", "base": "patina", "tint": [0.62, 0.66, 0.68], "thickness": 0.0006, "loss": { "torn": { "share": 0.45, "size": 0.12, "seed": 15 } } },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.22, 0.22, 0.22], "roughness": 0.05 } } }
+            ]
+        },
+        "persepolis_terrace_wall": {
+            "width": 10.8,
+            "source": "https://www.iranicaonline.org/articles/persepolis/",
+            "synonyms": ["Takht-e Jamshid terrace", "Achaemenid polygonal wall", "jogged ashlar", "سنگ‌چین تخت جمشید"],
+            "stages": [
+                { "stage": "material_units", "base": "persepolis_terrace" },
+                { "stage": "material_rock", "base": "persepolis_gray" },
+                { "stage": "material_dressing", "base": "pointed", "blows": [{ "share": 3.0, "size": 0.03, "least": 1.0, "depth": 0.12, "spread": 0.6, "easing": 0.8, "stretch": 1.0, "turn": 0.35, "seed": 7 }] },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.09, 0.09, 0.09] } } }
+            ]
+        },
+        "pasargadae_terrace_wall": {
+            "width": 9.6,
+            "source": "https://www.iranicaonline.org/articles/pasargadae/",
+            "synonyms": ["Tall-e Takht", "Takht-e Madar-e Soleyman", "drafted ashlar", "تل تخت"],
+            "stages": [
+                { "stage": "material_units", "base": "pasargadae_terrace" },
+                { "stage": "material_rock", "base": "dehbid_cream" },
+                { "stage": "material_dressing", "base": "drafted", "margin": { "width": 0.05, "depth": 0.005 } },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.07, 0.07, 0.07] } } }
+            ]
+        },
+        "malun_wall": {
+            "width": 2.6,
+            "source": "https://www.bartarsang.ir/c-4025/a-2570012",
+            "synonyms": ["sang-e malun", "سنگ مالون", "squared coursed walling"],
+            "stages": [
+                { "stage": "material_units", "base": "malun", "crown": { "rise": [0.03, 0.03], "fullness": 3.0, "share": 1.0, "rolls": 1 } },
+                { "stage": "material_rock", "base": "najafabad_black" },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.01, "wavelength": 0.16 } },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.12, 0.12, 0.12] } } },
+                { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.24, 0.23, 0.21] } } }, "joint": { "recess": 0.01, "splay": 0.0, "hollow": 0.0 }, "smear": 0.03 }
+            ]
+        },
+        "lasheh_wall": {
+            "width": 2.4,
+            "source": "https://golfuzh.ir/malone-stone-wall/",
+            "synonyms": ["sang-e lasheh", "سنگ لاشه", "uncoursed quarry rubble"],
+            "stages": [
+                { "stage": "material_units", "base": "random_rubble", "size": [0.3, 0.22], "joint": [0.036, 0.034], "seed": 73 },
+                { "stage": "material_rock", "base": "dehbid_cream" },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.012, "wavelength": 0.16 } },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.16, 0.16, 0.16] } } },
+                { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.29, 0.27, 0.24] } } }, "joint": { "recess": 0.004, "splay": 0.0, "hollow": -0.004 }, "smear": 0.12 }
+            ]
+        }
+    }
+}

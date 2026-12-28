@@ -25,7 +25,6 @@
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/vectors.h"
-#include "groups.h"
 #include "lines.h"
 #include "regions.h"
 #include "styles.h"

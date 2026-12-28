@@ -14,9 +14,9 @@
 #include "graphics/materials/structure/impressions.h"
 #include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/weathering/liquids.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -138,7 +138,7 @@ inline auto material_lapping::wound(const Surface_location at, const Pattern_per
 // --- [SHEETING]
 
 static inline auto stacked_index(const float ior, const float sheets) -> float {
-    const float face = normal_reflectance(ior);
+    const float face = surface_index_reflect(ior);
     const float returned = metal::sqrt(sheets * face / (1.0F + (sheets - 1.0F) * face));
     return (1.0F + returned) / (1.0F - returned);
 }

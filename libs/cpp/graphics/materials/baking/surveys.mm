@@ -4,6 +4,8 @@
 
 #include <bit>
 #include <cmath>
+#include <cstddef>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <utility>
@@ -11,11 +13,13 @@
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/relief/measurement.h"
 #include "graphics/materials/fields/surroundings.h"
+#include "graphics/scheduling/plan.h"
 
 using graphics::scheduling::bytes;
 using graphics::scheduling::filled;
 using graphics::scheduling::Range;
 using graphics::scheduling::required;
+using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 
@@ -53,16 +57,23 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto erosion_bytes(const Domain& domain, const Relief_erosion& stated) -> Held_bytes {
-    constexpr auto pyramid_share = 4.0 / 3.0;
-    constexpr auto half4 = 4.0 * sizeof(std::uint16_t);
+    const auto bit = [](imaging_erosion_role role) static { return std::uint64_t{1U} << role; };
     const imaging_erosion asked{.domain = domain.relief, .process = stated};
-    const auto levels = imaging_erosion_levels_of(&asked, static_cast<std::uint32_t>(domain.raster.width), static_cast<std::uint32_t>(domain.raster.height));
-    const auto coarse = std::ldexp(1.0, -2 * static_cast<int>(levels.finest));
-    const auto crust = simd_reduce_max(simd_make_float2(stated.ground.dissolving.x, stated.ground.dissolving.y)) > 0.0F ? 1.0 : 0.0;
-    return {
-        .kept = sizeof(simd_float4) + coarse * (half4 + sizeof(std::uint32_t) + crust * sizeof(simd_float2)),
-        .working = pyramid_share * (half4 + coarse * (2.0 * (sizeof(simd_float4) + half4 + crust * sizeof(simd_float4)) + half4))
+    const scheduling_request request{
+        .width = static_cast<std::uint32_t>(domain.raster.width),
+        .height = static_cast<std::uint32_t>(domain.raster.height),
+        .wanted = bit(imaging_erosion_role_ground) | bit(imaging_erosion_role_runoff) | bit(imaging_erosion_role_soil)
     };
+    std::vector<std::max_align_t> storage(imaging_erosion_plan(&asked, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
+    const auto size = imaging_erosion_plan(&asked, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr);
+    const auto planned = size > 0U ? *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))) : scheduling_plan{};
+    const auto held = [&](scheduling_source source) {
+        const auto taken = [&](const scheduling_resource& plane) {
+            return plane.source == source ? static_cast<double>(plane.extent[0]) * plane.extent[1] * static_cast<double>(texel_bytes(static_cast<MTLPixelFormat>(plane.format))) : 0.0;
+        };
+        return std::ranges::fold_left(viewed(planned.resources, planned.resource_count) | std::views::transform(taken), 0.0, std::plus{}) / (static_cast<double>(request.width) * request.height);
+    };
+    return {.kept = held(scheduling_source_caller), .working = held(scheduling_source_scratch)};
 }
 
 auto reads_heights(const Relief_requests& requests, const Relief_survey& survey) -> bool {

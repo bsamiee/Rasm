@@ -34,7 +34,7 @@
 #include "graphics/shading/fields/repeats.h"
 #include "library.hpp"
 #include "records.hpp"
-#include "stated_steps.h"
+#include "stage.h"
 
 using data::outcomes::each;
 using graphics::scheduling::contain;

@@ -277,7 +277,7 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
                 const float steepness = metal::length(from.slope);
                 const Dual<2> crest = length(from, Dual<2>(metal::max(breadth * steepness, FLT_EPSILON * span)));
                 const auto patches = [&] {
-                    const Dual<2> standard = gradient_noise(branch(field, 1U)).repeating(period.length, crushing.patch)(place, pixel) * (1.0F / noise_deviation);
+                    const Dual<2> standard = gradient_noise(branch(field, 1U)).repeating(period.length, crushing.patch)(place, pixel);
                     return smoothstep(-border, border, standard.without_unresolved_variance() + normal_quantile(reached));
                 };
                 const Dual<2> share = (reached < 1.0F ? patches() : Dual<2>(1.0F)) * seen;

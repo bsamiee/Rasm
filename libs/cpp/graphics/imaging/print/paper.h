@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/paper.h"
 #include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -48,9 +49,7 @@ typedef struct Paper_stock {
     float scattering PARAMETER(parameter_unit_square_meter_per_kilogram, 1.0F, 200.0F, "Light its fibers and fillers turn back, as ISO 9416 measures it") USUAL(20.0F, 80.0F);
     float spread PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Mean distance light travels sideways inside the sheet") USUAL(3.0e-5F, 1.5e-4F);
     float grain PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the machine laid the fibers in, which rips and waves follow");
-    float tooth PARAMETER(parameter_unit_meter, 0.0F, 0.0005F, "Standard deviation of the surface's height");
-    float tooth_size PARAMETER(parameter_unit_meter, 1.0e-5F, 0.01F, "Distance between fibers, crests or wires");
-    float fiber_aspect PARAMETER(parameter_unit_one, 1.0F, 32.0F, "Length of a fiber at the surface over its width");
+    paper_tooth tooth MEANING("Height of the bare face, laid along the grain. A picture handed over without a repeat is that height in meters over the whole sheet");
     float formation PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Standard deviation of the weight from the clumping of fibers, seen against light");
     float formation_size PARAMETER(parameter_unit_meter, 1.0e-4F, 0.1F, "Size of one clump");
     float roughness PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Roughness of the bare sheet");
@@ -175,7 +174,7 @@ typedef struct Imaging_sheet_light {
 
 typedef enum Sheet_scatter_constant { sheet_scatter_constant_down MEANING("1 to average down the sheet, 0 across it") } Sheet_scatter_constant;
 
-static_assert(sizeof(Paper_marks) == 88U && sizeof(Paper_stock) == 228U && alignof(Paper_stock) == 4U);
+static_assert(sizeof(Paper_marks) == 88U && sizeof(Paper_stock) == 264U && alignof(Paper_stock) == 4U);
 static_assert(sizeof(Paper_curl) == 28U && sizeof(Paper_waves) == 20U && sizeof(Paper_plate_mark) == 36U && sizeof(Paper_rubbing) == 16U);
 static_assert(sizeof(Paper_burn) == 68U && sizeof(Paper_age) == 24U && sizeof(Paper_punches) == 16U);
 static_assert(sizeof(Paper_sheet) == 304U && alignof(Paper_sheet) == 4U && sizeof(Imaging_sheet_light) == 36U);
@@ -287,23 +286,17 @@ static inline auto sheet_body(const Stock& stock) -> Paper_body {
     return {stack.mapped([](const float4 seen) { return kubelka_munk_ratio(metal::clamp(seen, 0.0F, 1.0F)); }) * scattering, scattering};
 }
 
-static inline auto tooth_of(const thread Paper_stock& stock, const float2 point, const float texel, const uint field) -> Dual<2> {
-    constexpr uint directions = 3U;
-    const float seen = frequency_clamp(texel / stock.tooth_size);
-    const auto strand = [&](const uint index, const Dual<2> held) {
-        const metal::float2x2 frame = rotation(M_PI_F * float(index) / float(directions) - stock.grain);
-        const float2 size(stock.tooth_size * stock.fiber_aspect, stock.tooth_size);
-        const float4 noise = gradient_noise<float4>(float2(frame * point / size), branch(field, index));
-        return held + Dual<2>(noise.w, metal::transpose(frame) * (noise.xy / size));
-    };
-    return seen > 0.0F ? fold(Steps<directions>(), Dual<2>(0.0F), strand) * Dual<2>(seen / (noise_deviation * metal::sqrt(float(directions)))) : Dual<2>(0.0F);
+static inline auto tooth_of(const Paper_stock stock, const metal::texture2d<float> heights, const float2 point, const float texel, const uint field) -> Paper_relief {
+    const metal::float2x2 along = rotation(-stock.grain);
+    const Paper_relief laid = stock.tooth(along * point, along * texel, heights, field);
+    return {laid.seen.pulled_back(along), laid.whole.pulled_back(along)};
 }
 
 // --- [WAVES]
 
 static inline auto swell(const float2 point, const float2 size, const float angle, const uint field) -> Dual<2> {
     const metal::float2x2 frame = rotation(-angle);
-    const float4 noise = gradient_noise<float4>(float2(frame * point / size), field) / noise_deviation;
+    const float4 noise = gradient_noise<float4>(float2(frame * point / size), field);
     return {noise.w, metal::transpose(frame) * (noise.xy / size)};
 }
 
@@ -509,9 +502,9 @@ template <typename Paths>
 [[gnu::always_inline]] static inline auto sheet_form(const Paper_rows rows, const Paths paths, const thread Paper_stock& stock, const float2 pixel, const float texel) -> Sheet_form {
     const device Paper_sheet& sheet = *rows.sheet;
     const uint field = seeded(sheet.seed);
-    const float tooth_size = stock.tooth_size;
+    const float tooth_size = float2(stock.tooth.size).y;
     const float2 grain = bearing(stock.grain);
-    const auto fibers_at = [&](const float2 point) { return gradient_noise(point / tooth_size, branch(field, 0U)) / noise_deviation * frequency_clamp(texel / tooth_size); };
+    const auto fibers_at = [&](const float2 point) { return gradient_noise(branch(field, 0U))(point / tooth_size, texel / tooth_size).value; };
     const auto strands_at = [&](const float2 point) { return roughened(point, 12.0F * tooth_size, texel, branch(field, 1U)); };
     const auto cut_at = [&](const float2 point) { return sheet_cut(rows, paths, grain, point, fibers_at(point), strands_at(point), tooth_size, texel, branch(field, 2U)); };
 
@@ -546,14 +539,14 @@ template <typename Paths>
         const float fallen = burn.charring * metal::exp(-behind / burn.char_reach * (1.0F + 0.3F * strands));
         const auto toothed = [&] {
             const float2 along(metal::dot(point, grain), wedge(grain, point));
-            const float line = burn.plateau_reach + burn.tooth * gradient_noise(along / float2(metal::max(burn.tooth, tooth_size), 2.0F * tooth_size), branch(field, 6U)) / noise_deviation;
+            const float line = burn.plateau_reach + burn.tooth * gradient_noise(along / float2(metal::max(burn.tooth, tooth_size), 2.0F * tooth_size), branch(field, 6U));
             return burn.plateau * (shape_coverage(behind - line, metal::max(texel, tooth_size)) + 1.2F * tide_mark(behind - line, tooth_size));
         };
         return float2(fallen, burn.tar * metal::exp(-behind / burn.tar_reach) + (burn.plateau > 0.0F ? toothed() : 0.0F));
     };
     const float2 fire = burns ? charred() : float2(0.0F);
     const auto flaked = [&] {
-        const float turn = cut.along / burn.flake + 0.35F * gradient_noise(float2(cut.along / burn.flake, 0.5F), branch(field, 7U)) / noise_deviation;
+        const float turn = cut.along / burn.flake + 0.35F * gradient_noise(float2(cut.along / burn.flake, 0.5F), branch(field, 7U));
         const float split = metal::fract(turn) - 0.5F;
         const float deep = metal::exp(-metal::max(cut.front, 0.0F) / (2.0F * burn.char_reach));
         return float3(4.0F * split * split * deep, 8.0F * split / burn.flake * deep, (0.5F - metal::abs(split)) * burn.flake - 0.12F * burn.flake * deep * deep);

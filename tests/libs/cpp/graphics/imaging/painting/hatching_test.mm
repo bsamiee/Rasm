@@ -73,6 +73,27 @@ TEST_CASE("Toned layers lay as much ink as the picture is dark, crossed lines, l
     });
 }
 
+TEST_CASE("White lines cut out of solid ink, or out of the lines of other layers, leave as much ink as the picture is dark", "[gpu][painting]") {
+    const float darkness = GENERATE(0.1F, 0.3F, 0.5F, 0.7F, 0.9F);
+    with_image(240, 240, [&](const Image& image) {
+        const auto ink = [&](const auto& layers) {
+            const auto light = drawn_light(image, darkness, layers, 1.0F);
+            return 1.0F - (std::ranges::fold_left(light, 0.0F, std::plus{}) / static_cast<float>(light.size()));
+        };
+        const std::array parted{hatch_layer_engraved, std::invoke([] static {
+                                    Hatch_layer dash = hatch_layer_cut;
+                                    dash.marks.breaking = 0.7F;
+                                    dash.counted = 1U;
+                                    return dash;
+                                })};
+        CAPTURE(darkness);
+        CHECK_THAT(ink(std::array{hatch_layer_cut}), Catch::Matchers::WithinAbs(darkness, 0.01));
+        CHECK_THAT(ink(std::array{hatch_layer_engraved, hatch_layer_cut}), Catch::Matchers::WithinAbs(darkness, 0.01));
+        CHECK_THAT(ink(std::array{hatch_layer_cut, hatch_layer_engraved}), Catch::Matchers::WithinAbs(darkness, 0.01));
+        CHECK_THAT(ink(parted), Catch::Matchers::WithinAbs(darkness, 0.02));
+    });
+}
+
 TEST_CASE("Lines as wide as their spacing leave no paper between them", "[gpu][painting]") {
     with_image(48, 48, [](const Image& image) static {
         Hatch_layer solid = hatch_layer_engraved;

@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/effects/scene.hpp"
+#include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/weather.h"
@@ -43,29 +45,38 @@ struct Load {
 
 // --- [GROWTH]
 
-auto load_of(const effect_ground_weather& weather) -> Load {
+auto load_of(std::span<const shading_weather_spell> spells, const effect_ground_snow& snow) -> Load {
     constexpr auto hour = 3600.0F;
     constexpr auto most_water = 0.6F;
     constexpr auto most_snow = 6.0F;
-    const auto rained = weather.fall.rate * (1.0F - weather.fall.frozen) * weather.duration / hour;
-    const auto fallen = weather.fall.rate * weather.fall.frozen * weather.duration / hour;
-    return {.water = std::max(std::min(rained, most_water) - weather.drying * weather.since / hour, 0.0F), .snow = std::min(fallen, most_snow)};
+    constexpr auto upright = 0.5F;
+    const auto kept = upright * (1.0F - ((snow.color.x + snow.color.y + snow.color.z) / 3.0F));
+    return std::ranges::fold_left(spells, Load{}, [&](const Load& held, const shading_weather_spell& spell) {
+        const auto fallen = spell.fall.rate * spell.seconds / hour;
+        const auto melted = water_density * shading_weather_thaw(spell.air, kept * spell.sunshine) * spell.seconds;
+        const auto dried = spell.fall.rate > 0.0F ? 0.0F : spell.drying * spell.seconds / hour;
+        const auto lying = held.snow + (spell.fall.frozen * fallen);
+        return Load{.water = std::clamp(held.water + ((1.0F - spell.fall.frozen) * fallen) + std::min(melted, lying) - dried, 0.0F, most_water), .snow = std::clamp(lying - melted, 0.0F, most_snow)};
+    });
 }
 
-auto reach_of(const effect_ground_cover& cover, const effect_ground_plant& plant, float load) -> float {
+auto reach_of(const effect_ground_cover& cover, const effect_storm_wind& wind, const effect_ground_plant& plant, float load) -> float {
     constexpr auto stated_wind = 10.0F;
     constexpr auto strongest = 3.0F;
-    const auto& wind = cover.weather.wind;
-    const auto blown = std::hypot(wind.velocity.x, wind.velocity.y, wind.velocity.z) * (1.0F + strongest * wind.gustiness) / stated_wind;
-    const auto bent = plant.flexibility * blown + std::max(std::abs(plant.lean.x), std::abs(plant.lean.y)) + plant.yielding * load;
-    return plant.height.y * (1.0F + (1.0F + plant.droop) * bent) + std::max(plant.half_width, plant.head_width) * cover.widening;
+    const auto blown = std::ranges::max(std::array{wind.before, wind.wind} | std::views::transform([](const shading_weather_wind& each) static {
+        return std::hypot(each.velocity.x, each.velocity.y, each.velocity.z) * (1.0F + (strongest * each.gustiness)) / stated_wind;
+    }));
+    const auto bent = (plant.flexibility * blown) + std::max(std::abs(plant.lean.x), std::abs(plant.lean.y)) + (plant.yielding * load);
+    return (plant.height.y * (1.0F + ((1.0F + plant.droop) * bent))) + (std::max(plant.half_width, plant.head_width) * cover.widening);
 }
 
 auto grown(const effect_ground_cover_scene& scene, std::span<const effect_ground_plant> plants) -> effect_ground_cover_frame {
     constexpr auto covering_snow = 0.4F;
     constexpr auto covering_water = 0.3F;
     const auto& cover = scene.cover;
-    const auto load = load_of(cover.weather);
+    const auto spells = lived(scene.storm, scene.time);
+    const auto wind = wind_of(spells);
+    const auto load = load_of(spells, scene.snow);
     const auto total = std::max(cover.density * cover.area.x * cover.area.y, 1.0F);
     const auto patches = std::ceil(total / static_cast<float>(effect_ground_cover_group));
     const auto across = std::max(std::ceil(std::sqrt(patches * cover.area.x / cover.area.y)), 1.0F);
@@ -75,13 +86,15 @@ auto grown(const effect_ground_cover_scene& scene, std::span<const effect_ground
     return {
         .clip = scene.clip,
         .cover = cover,
+        .wind = wind,
         .light = scene.light,
+        .snow = scene.snow.color,
         .eye = scene.eye,
         .load = load.total(),
         .snowed = 1.0F - std::exp(-load.snow / covering_snow),
         .wet = std::min(load.water / covering_water, 1.0F),
-        .moment = static_cast<float>(scene.time),
-        .reach = std::ranges::fold_left(plants, 0.0F, [&](float held, const effect_ground_plant& plant) { return std::max(held, reach_of(cover, plant, load.total())); }),
+        .moment = wrapped(scene.time, effect_ground_cover_cycle),
+        .reach = std::ranges::fold_left(plants, 0.0F, [&](float held, const effect_ground_plant& plant) { return std::max(held, reach_of(cover, wind, plant, load.total())); }),
         .across = static_cast<std::uint32_t>(across),
         .down = static_cast<std::uint32_t>(down),
         .blades = static_cast<std::uint32_t>(blades),
@@ -105,31 +118,27 @@ auto by_running_share(std::span<const effect_ground_plant> plants) -> std::vecto
 
 // --- [REFUSALS]
 
-auto plantable(const effect_ground_plant& plant) -> std::expected<void, scheduling_refusal> {
-    return every(within("plants.height.x", plant.height.x, least_normal, greatest_finite),
-        within("plants.height.y", plant.height.y, plant.height.x, greatest_finite),
-        within("plants.half_width", plant.half_width, least_normal, greatest_finite),
-        within("plants.head", plant.head, 0.0, 0.9),
-        within("plants.share", plant.share, 0.0, greatest_finite));
+auto plantable(const effect_ground_plant& plant, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
+    return every(within("plants.height.x", plant.height.x, least_normal, greatest_finite, row),
+        within("plants.height.y", plant.height.y, plant.height.x, greatest_finite, row),
+        within("plants.half_width", plant.half_width, least_normal, greatest_finite, row),
+        within("plants.head", plant.head, 0.0, 0.9, row),
+        within("plants.share", plant.share, 0.0, greatest_finite, row));
 }
 
 auto plantable(const effect_ground_cover_scene& scene, std::span<const effect_ground_plant> plants) -> std::expected<void, scheduling_refusal> {
     constexpr auto most = double{effect_ground_cover_most_patches} * double{effect_ground_cover_group};
     const auto& cover = scene.cover;
     const auto shares = std::ranges::fold_left(plants, 0.0, [](double held, const effect_ground_plant& plant) static { return held + double{plant.share}; });
-    return every(within("plant_count", scene.plant_count, 1.0, effect_ground_cover_most_plants),
+    return every(accepted(scene.storm),
+        within("plant_count", plants.size(), 1U, effect_ground_cover_most_plants),
         within("cover.area.x", cover.area.x, least_normal, greatest_finite),
         within("cover.area.y", cover.area.y, least_normal, greatest_finite),
         within("cover.density", cover.density, 0.0, 0.9 * most / (double{cover.area.x} * double{cover.area.y})),
         within("cover.distance", cover.distance, least_normal, unlimited),
-        within("cover.weather.wind.roughness", cover.weather.wind.roughness, least_normal, greatest_finite),
-        within("cover.weather.snow.density", cover.weather.snow.density, 1.0, greatest_finite),
-        within("time", scene.time, -greatest_finite, greatest_finite))
-        .and_then([&] {
-            return std::ranges::fold_left(
-                plants, std::expected<void, scheduling_refusal>{}, [](const auto& held, const effect_ground_plant& plant) static { return held.and_then([&] { return plantable(plant); }); });
-        })
-        .and_then([&] { return within("plants.share", shares, least_normal, greatest_finite); });
+        within("time", scene.time, -greatest_finite, greatest_finite),
+        within("plants.share", shares, least_normal, greatest_finite))
+        .and_then([&] { return scheduling::each_row(plants, [](const effect_ground_plant& plant, std::uint32_t row) static { return plantable(plant, row); }); });
 }
 
 // --- [PASSES]
@@ -144,6 +153,7 @@ auto planned(const effect_ground_cover_scene& scene, const scheduling_request& r
         const auto kinds = by_running_share(plants);
         const auto terrain = plan.supplied(effect_ground_cover_role_terrain);
         const auto density = plan.supplied(effect_ground_cover_role_density);
+        const auto sunlight = plan.supplied(effect_ground_cover_role_sunlight);
         const auto held_depth = plan.supplied(effect_ground_cover_role_depth);
         const bool tested = held_depth != Resource::none;
         const auto depth = tested ? held_depth : plan.scratch(plan.picture(scheduling_format_depth32_float));
@@ -177,7 +187,7 @@ auto planned(const effect_ground_cover_scene& scene, const scheduling_request& r
                          .grid = {(part.end - part.first + effect_ground_cover_group - 1U) / effect_ground_cover_group, 1U, 1U},
                          .unit = scheduling_unit_groups,
                          .weight = static_cast<float>(part.end - part.first)},
-                {read(0U, terrain, scheduling_stage_object), read(0U, terrain, scheduling_stage_vertex), read(1U, density, scheduling_stage_vertex)},
+                {read(0U, terrain, scheduling_stage_object), read(0U, terrain, scheduling_stage_vertex), read(1U, density, scheduling_stage_vertex), read(0U, sunlight, scheduling_stage_main)},
                 {.records = {Record{part}.read_by(scheduling_stage_object, scheduling_stage_vertex, scheduling_stage_main), Record{kinds}.read_by(scheduling_stage_vertex)}});
         });
         return plan;

@@ -24,7 +24,7 @@ TEST_CASE("A matte tells a white sky from a white wall of the same color", "[gpu
         const auto profile = checked(image.gpu.texture(MTLSizeMake(4, 1, 1), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite));
         const Step fitted = test::metal::Dispatch{
             .entry = "sky_profile",
-            .buffers = {{.index = 0, .buffer = image.uniform(Sky_profile{.band = 0.14F})}},
+            .buffers = {{.index = 0, .buffer = image.uniform(imaging_sky{.band = 0.14F, .retention = 1})}},
             .textures = {{.index = 0, .texture = profile}, {.index = 1, .texture = frame}, {.index = 2, .texture = matte}},
             .threadgroup = MTLSizeMake(sky_profile_threads, 1, 1),
             .threadgroups = MTLSizeMake(1, 1, 1)

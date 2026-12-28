@@ -14,9 +14,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_clay_mark {
+typedef struct SUBJECT(relief) material_clay_mark {
     material_strands strands MEANING("Lines of a wire, a die, a comb or a drawn grain of grit, or the folds of a thrown clot");
-    uint32_t faces PARAMETER(parameter_unit_one, 0, 7, "Sides it was made on, 1 the laid face, 2 the ends and 4 the beds added together, 0 for all");
+    uint32_t sides PARAMETER(parameter_unit_one, 0, 7, "Sides of the piece it was made on, 1 the long face, 2 the ends and 4 the beds added together, 0 for all");
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Standard deviation of a line from its path as the clay tears") USUAL(0.0F, 0.004F);
     float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of that path, 1 for one long bend and 0.4 for a line that tears at every grain") USUAL(0.4F, 1.0F);
     float pressure PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the natural logarithm of its depth, along a line and between pieces") USUAL(0.0F, 0.8F);
@@ -24,7 +24,7 @@ typedef struct material_clay_mark {
 
 ROWS(material_clay_mark);
 
-typedef struct material_clay_crack {
+typedef struct SUBJECT(relief) material_clay_crack {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of pieces that cracked as they dried") USUAL(0.0F, 0.05F);
     float gape PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of a crack at the edge it starts from") USUAL(0.0002F, 0.001F);
     float run PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance it runs in from that edge, 0 to cross the whole piece") USUAL(0.01F, 0.1F);
@@ -35,11 +35,9 @@ typedef struct material_clay_crack {
 #endif
 } material_clay_crack;
 
-typedef struct material_forming {
+typedef struct SUBJECT(form) material_forming {
     uint32_t name WORD("Name a lot finds it by");
     material_clay_mark_rows marks MEANING("Marks of the tools and the hand, in any number");
-    material_guide press MEANING("Relief of the mold, a roller or a stamp in the frame of each piece, in meters proud of the face");
-    uint32_t pressed PARAMETER(parameter_unit_one, 0, 7, "Sides that relief is on, 1 the laid face, 2 the ends and 4 the beds added together, 0 for all");
     material_spots sand MEANING("Sand of the mold or the table bonded to the face");
     material_patches bare MEANING("Places that came away without their sand");
     material_spots pores MEANING("Pits left where grains fell or burned out");
@@ -58,18 +56,19 @@ ROWS(material_forming);
 #ifdef __METAL_VERSION__
 
 struct Opened_body {
-    Dual<2> worn MEANING("Meters wear took off the whole face");
+    Dual<2> worn MEANING("Meters gone from the whole face");
     Dual<2> broken MEANING("Share of the texel broken or cut open");
-    Dual<2> depth MEANING("Meters from there to the nearest side the piece was fired with");
+    Dual<2> depth MEANING("Meters from the open part to the nearest side the piece was made with");
 
-    static auto of(const Surface_state held) -> Opened_body;
+    [[gnu::always_inline]] static auto of(const Surface_state held) -> Opened_body {
+        const Dual<2> broken = held.unit.broken.field();
+        return {max(held.surroundings.worn, 0.0F), broken, safe_div(held.unit.break_depth.field(), broken)};
+    }
 
     auto deeper(const float from, const float to) const -> Dual<2> { return mix(smoothstep(from, to, worn), smoothstep(from, to, max(depth, worn)), broken); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [PIECES]
 
 template <typename Entry, typename Rows>
 [[gnu::always_inline]] static inline auto entry_named(const Rows rows, const uint name) -> Entry {
@@ -80,27 +79,11 @@ template <typename Entry, typename Rows>
     return rows.count > 0U ? held() : Entry{};
 }
 
-static inline auto cut_through(const Surface_unit unit) -> bool { return unit.face != 0U && unit.sawn != 0U; }
+[[gnu::always_inline]] static inline auto on_side(const Surface_unit unit, const uint sides) -> bool { return sides == 0U || ((sides >> unit.face) & 1U) != 0U; }
 
-static inline auto on_side(const Surface_unit unit, const uint sides) -> bool { return sides == 0U || ((sides >> unit.face) & 1U) != 0U; }
-
-inline auto Opened_body::of(const Surface_state held) -> Opened_body {
-    const Surface_unit unit = held.unit;
-    const auto buried = [&] {
-        const Surface_location at = unit.within;
-        const auto beside = [&](const int axis, const float2 heading) { return unit.half_extent[axis] - abs(plane_axis(at, heading)); };
-        return min(Dual<2>(-at.point.z, -float2(at.dx.z, at.dy.z)), min(beside(0, float2(1.0F, 0.0F)), beside(1, float2(0.0F, 1.0F))));
-    };
-    const Dual<2> worn = max(held.surroundings.worn, 0.0F);
-    const Dual<2> broken = unit.broken.field();
-    return cut_through(unit) ? Opened_body{worn, 1.0F, buried()} : Opened_body{worn, broken, safe_div(unit.break_depth.field(), broken)};
-}
-
-// --- [FORMING]
-
-inline auto material_clay_crack::opened(const Surface_state held, const float cracked) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_clay_crack::opened(const Surface_state held, const float cracked) const -> Dual<2> {
     const float4 draw = unit_draws(int2(as_type<int>(held.element), 0), seed);
-    const float2 half_extent(held.unit.half_extent[0], held.unit.half_extent[1]);
+    const float2 half_extent = float3(held.unit.half_extent).xy;
     const auto split = [&] {
         constexpr float farthest_turn = M_PI_4_F;
         constexpr float torn = 0.7F;
@@ -113,12 +96,9 @@ inline auto material_clay_crack::opened(const Surface_state held, const float cr
 }
 
 [[gnu::always_inline]] inline auto material_forming::shaped(const Surface_state held, const float skin, const float cracked) const -> Surface_state {
-    const Surface_unit unit = held.unit;
-    const Dual<2> worn = held.surroundings.worn;
-    const Dual<2> left = worn.value > 0.0F ? unit_coverage(worn - metal::max(skin, finest_relief)) : Dual<2>(1.0F);
-    const Dual<2> face = cut_through(unit) ? Dual<2>() : (1.0F - unit.broken.field()) * left;
-    const auto touched = [&](const uint sides) { return face.value > 0.0F && on_side(unit, sides); };
-    const Dual<2> struck = fold(Steps<field_rows_limit>(marks.count), Dual<2>(), [&](const uint index, const Dual<2> before) {
+    const Opened_body body = Opened_body::of(held);
+    const Dual<2> face = 1.0F - body.deeper(0.0F, metal::max(skin, finest_relief));
+    const Dual<2> struck = fold(Steps<field_rows_limit>(face.value > 0.0F ? marks.count : 0U), Dual<2>(), [&](const uint index, const Dual<2> before) {
         const material_clay_mark mark = marks.first[index];
         const float run = mark.strands.length;
         const auto drawn = [&] {
@@ -130,22 +110,19 @@ inline auto material_clay_crack::opened(const Surface_state held, const float cr
             };
             return before + mark.strands.relief(straight_guide(held.stock, 0.0F, held.period).steered(path)) * (mark.pressure > 0.0F ? weighed() : face);
         };
-        return touched(mark.faces) ? drawn() : before;
+        return on_side(held.unit, mark.sides) ? drawn() : before;
     });
     const Dual<2> cut = struck + crack.opened(held, cracked);
     const Dual<2> torn = skin > 0.0F ? unit_coverage(cut + skin) * face : Dual<2>();
-    const Dual<2> relief = touched(pressed) ? press(unit.within * float3(1.0F, -1.0F, 1.0F)) * face : Dual<2>();
-    const Dual<2> broken = unit.broken.field();
     const auto stepped = [&] {
         constexpr float riser = 0.15F;
-        const Dual<2> layers = safe_div(unit.break_depth.field(), broken) * (1.0F / lamination) + rough(held.stock, 32.0F * lamination, 0.8F, branch(seed, 3U)) * 0.25F;
+        const Dual<2> layers = body.depth * (1.0F / lamination) + rough(held.stock, 32.0F * lamination, 0.8F, branch(seed, 3U)) * 0.25F;
         const float whole = metal::floor(layers.value);
         const float seen = frequency_clamp(metal::length(layers.slope));
-        return (layers - whole - smoothstep(0.5F - riser, 0.5F + riser, layers - whole)) * (lamination * seen) * broken;
+        return (layers - whole - smoothstep(0.5F - riser, 0.5F + riser, layers - whole)) * (lamination * seen) * body.broken;
     };
-    const Dual<2> ledges = lamination > 0.0F && broken.value > 0.0F ? stepped() : Dual<2>();
-    const Surface_state open = broken_off(held, Chipped{-cut * torn, torn});
-    const Surface_state worked = open.raised(cut * (1.0F - torn) + relief + ledges + swell(held.stock, seed));
+    const Dual<2> ledges = lamination > 0.0F && body.broken.value > 0.0F ? stepped() : Dual<2>();
+    const Surface_state worked = broken_off(held, Chipped{-cut * torn, torn}).raised(cut * (1.0F - torn) + ledges + swell(held.stock, seed));
     return pores.settled(sand.settled(worked, face * (1.0F - torn) * (1.0F - bare(held.stock))), 1.0F);
 }
 

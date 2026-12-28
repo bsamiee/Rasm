@@ -31,22 +31,6 @@ public protocol DrawnEffect: InlineSurfaceEffect, ComputeEffect {
 
 public protocol RenderedEffect: DrawnEffect {}
 
-internal protocol KernelEffect: RenderedEffect {
-    associatedtype Kernel: BitwiseCopyable, SingleImageKernel
-
-    func kernel(in size: CGSize) -> Kernel
-}
-
-extension KernelEffect {
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let kernel = kernel(in: CGSize(width: source.width, height: source.height))
-        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in try kernel.passes(from: input, into: output)
-        }
-    }
-}
-
 extension DrawnEffect {
     public var appliesLimit: Bool { true }
 
@@ -83,12 +67,6 @@ public struct EffectDraw: Sendable {
         public init(_ name: String, library: Pass.Library) { (self.name, self.library) = (name, library) }
     }
 
-    private enum Unchanged: String, EffectFunction {
-        case unchanged
-
-        var usage: Shader.UsageType { .colorEffect }
-    }
-
     private struct Stated: EffectFunction {
         static let allCases: [Self] = []
 
@@ -97,8 +75,8 @@ public struct EffectDraw: Sendable {
         let dithersColor: Bool
     }
 
-    internal static let unchanged = Self(Unchanged.unchanged, UInt32.zero)
-    internal static let plain = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: Unchanged.unchanged.name), arguments: [])
+    internal static let unchanged = Self(PictureFunction.picture, effect_image())
+    internal static let plain = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: PictureFunction.picture.name), arguments: [])
     internal static let blank =
         unsafe CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))?.makeImage()
         .map { image in Image(decorative: image, scale: 1) } ?? Image(systemName: "square")
@@ -107,7 +85,7 @@ public struct EffectDraw: Sendable {
     private let library: ShaderLibrary
     private let textureFunction: TextureFunction?
     internal let function: any EffectFunction
-    private let authored: AuthoredRecord
+    private var authored: AuthoredRecord
     private let colors: [SIMD4<Float>]
     private let images: [Image]
     private let reach: CGSize
@@ -115,7 +93,7 @@ public struct EffectDraw: Sendable {
     private let reads: [any MTLTexture]
     private let time: Double?
     private var limit: EffectLimit.Stated?
-    private let inlineFailure: InlinePass.Requirement?
+    private var inlineFailure: InlinePass.Requirement?
 
     internal var record: Data { authored.bytes }
 }
@@ -161,6 +139,18 @@ extension EffectDraw {
         return mix > 0 ? copy : .unchanged
     }
 
+    internal func holds(_ record: String) -> Bool { authored.name == record }
+
+    internal func driven(by control: FieldControl, of record: String) -> Self {
+        var copy = self
+        switch (holds(record), function.name == Self.unchanged.function.name) {
+        case (true, _): copy.authored = authored.driven(by: control)
+        case (false, true): ()
+        case (false, false): copy.inlineFailure = .refused(.refused(.init(.unknown, at: record, stating: "This effect draws \(authored.name) in place of the record named")))
+        }
+        return copy
+    }
+
     // --- [LOWERING]
 
     private struct Placed {
@@ -183,7 +173,7 @@ extension EffectDraw {
             pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0)
         let heading = AuthoredRecord(stated, following.map { following in [.varying(\.mix, following: following)] } ?? [])
         let conditions = FieldConditions(extent: frame.bounds.size.extent, time: now)
-        let lowered = try Result { () throws(FieldRefusal) in try authored.lowered(behind: heading, under: conditions) }.mapError { refusal in RenderingError(refusal) }.get()
+        let lowered = try Result { () throws(FieldRefusal) in try authored.lowered(behind: heading, under: conditions, types: .keys) }.mapError { refusal in RenderingError(refusal) }.get()
         let pictures = lowered.pictures + [image].compactMap(\.self).filter { image in !lowered.pictures.contains(image) }
         var placement = lowered.heading(as: effect_placement.self)
         placement.image = image.flatMap { image in pictures.firstIndex(of: image) }.map { index in UInt32(index + 1) } ?? 0

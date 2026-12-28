@@ -54,21 +54,28 @@ struct Plate {
     }
 };
 
-auto lines_over(const Plate& plate, const vector_hatch& hatch) -> std::vector<std::array<simd_double2, 2>> {
-    const auto area = plate.outline();
-    const auto size = vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_evenodd, nullptr, 0U, nullptr);
-    REQUIRE(size > 0U);
-    std::vector<std::max_align_t> storage(size / sizeof(std::max_align_t) + 1U);
-    REQUIRE(vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_evenodd, storage.data(), size, nullptr) == size);
-    const auto& made = *reinterpret_cast<const vector_paths*>(storage.data());
-    const auto needs = vector_paths_outline(made, nullptr, nullptr, nullptr);
-    REQUIRE(needs.curve_count == made.verb_count / 2U);
-    std::vector<vector_curve> curves(needs.curve_count);
-    vector_paths_outline(made, curves.data(), nullptr, nullptr);
-    return curves
-           | std::views::transform([](const vector_curve& curve) static { return std::array{simd_double(simd_float2(curve.start)), simd_double(simd_float2(curve.end))}; })
-           | std::ranges::to<std::vector>();
-}
+struct Hatched_plate {
+    std::vector<std::max_align_t> storage;
+
+    static auto of(const Plate& plate, const vector_hatch& hatch) -> Hatched_plate {
+        const auto area = plate.outline();
+        const auto size = vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_evenodd, nullptr, 0U, nullptr);
+        REQUIRE(size > 0U);
+        Hatched_plate made{.storage = std::vector<std::max_align_t>(size / sizeof(std::max_align_t) + 1U)};
+        REQUIRE(vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_evenodd, made.storage.data(), size, nullptr) == size);
+        return made;
+    }
+
+    auto paths() const -> const vector_paths& { return *reinterpret_cast<const vector_paths*>(storage.data()); }
+
+    auto lines() const -> std::vector<std::array<simd_double2, 2>> {
+        std::vector<vector_curve> curves(vector_paths_outline(paths(), nullptr, nullptr, nullptr).curve_count);
+        vector_paths_outline(paths(), curves.data(), nullptr, nullptr);
+        return curves
+               | std::views::transform([](const vector_curve& curve) static { return std::array{simd_double(simd_float2(curve.start)), simd_double(simd_float2(curve.end))}; })
+               | std::ranges::to<std::vector>();
+    }
+};
 
 auto on_outline(simd_double2 at) -> bool {
     const auto edge = std::min({std::abs(at.x), std::abs(at.y), std::abs(at.x - static_cast<double>(side)), std::abs(at.y - static_cast<double>(side))});
@@ -81,7 +88,7 @@ auto on_outline(simd_double2 at) -> bool {
 
 TEST_CASE("A solid family covers a plate with a hole and stops on both outlines", "[vector]") {
     const vector_hatch hatch{.family = {.angle = 0.4F, .origin = {3, 7}, .spacing = 0.25F}};
-    const auto lines = lines_over(Plate{}, hatch);
+    const auto lines = Hatched_plate::of(Plate{}, hatch).lines();
     CHECK(std::ranges::all_of(lines, [](const auto& line) static { return on_outline(line[0]) && on_outline(line[1]); }));
     const auto drawn = std::ranges::fold_left(lines, 0.0, [](double sum, const auto& line) static { return sum + simd_distance(line[0], line[1]); });
     const auto area = static_cast<double>(side * side) - std::numbers::pi * static_cast<double>(radius * radius);
@@ -123,7 +130,7 @@ TEST_CASE("Dashes and dots keep the places a drafting pattern gives them on ever
     const auto& family = hatch.family;
     const auto angle = static_cast<double>(family.angle);
     const simd_double2 heading{std::cos(angle), std::sin(angle)};
-    const auto lines = lines_over(Plate{}, hatch);
+    const auto lines = Hatched_plate::of(Plate{}, hatch).lines();
     REQUIRE(!lines.empty());
     std::ranges::for_each(lines, [&](const auto& line) {
         const auto place = [&](simd_double2 at) {
@@ -162,4 +169,18 @@ TEST_CASE("Loose lines press and taper as the marks of their family do where the
         CAPTURE(place);
         CHECK_THAT(drawn, Catch::Matchers::WithinAbs(want, 0.02));
     });
+}
+
+TEST_CASE("A pen that never lifts fills each stretch of a plate with one zigzag that turns on the outline", "[vector]") {
+    vector_hatch hatch{.family = {.angle = 0.4F, .origin = {3, 7}, .spacing = 3}};
+    const auto lifted = Hatched_plate::of(Plate{}, hatch).lines();
+    hatch.joined = 1;
+    hatch.rounding = 1;
+    const auto joined = Hatched_plate::of(Plate{}, hatch);
+    const auto lines = joined.lines();
+    constexpr std::size_t stretches = 4;
+    CHECK(joined.paths().path_count == stretches);
+    CHECK(vector_paths_outline(joined.paths(), nullptr, nullptr, nullptr).contour_count == stretches);
+    CHECK(lines.size() == 2U * lifted.size() - stretches);
+    CHECK(std::ranges::all_of(lines, [](const auto& line) static { return on_outline(line[0]) && on_outline(line[1]); }));
 }

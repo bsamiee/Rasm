@@ -8,7 +8,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #endif
@@ -51,13 +51,14 @@ inline auto material_paint::over(const Surface_state bare, const Film_laying lay
             const Layer_loss own = with<&material_detachment::age>(loss, years).lost(bare);
             return with<&Layer_loss::share>(own.joined(edge), max(own.share, edge.share));
         };
-        return metal::max(years, loss.share) > 0.0F ? failing() : edge;
+        return loss.active() ? failing() : edge;
     };
     const auto coated = [&](const uint index, const Painted below) -> Painted {
         const material_coating coat = coats.first[index];
         const auto applied = [&]() -> Painted {
             const Layer_loss torn = torn_at(laid.count - 1U - index);
-            const Film_laying flowed = index > 0U ? laid_over(below.sealed, coat.film) : laying;
+            const Film_laying flowed =
+                index > 0U ? laid_over(below.sealed.with<&Surface_state::surroundings>(with<&Surface_surroundings::spanned>(below.sealed.surroundings, 0.0F)), coat.film) : laying;
             const Film_laying here = with<&Film_laying::worn>(flowed, max(laying.worn - covering(index), 0.0F));
             const Coating_sample laid_coat = coat.applied(
                 below.sealed,
