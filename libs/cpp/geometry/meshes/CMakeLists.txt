@@ -5,7 +5,6 @@ project(rasm-meshes VERSION 0.1.0 DESCRIPTION "Curvature, shelter, thickness, ed
 find_package(Eigen3 CONFIG REQUIRED GLOBAL)
 find_package(embree CONFIG REQUIRED GLOBAL)
 find_package(TBB CONFIG REQUIRED GLOBAL)
-include("${CMAKE_CURRENT_LIST_DIR}/../../graphics/shading/listing/listing.cmake")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
