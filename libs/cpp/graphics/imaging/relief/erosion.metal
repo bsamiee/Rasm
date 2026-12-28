@@ -172,6 +172,29 @@ struct Level {
         });
     }
 
+    MEANING("Covered texels that take what runs off a chart into this texel past it, as far in as a step of the next chart reaches, less what four texels smear") auto landing(const uint2 pixel) const
+        -> metal::array<Covered_texels, 2> {
+        constexpr float smeared = 0.25F;
+        const Covered_texels under = borders.around(pixel);
+        const imaging_continuation there = borders.place(pixel);
+        const uint next = borders.chart(under.closest());
+        const float2 toward = fold_neighbors(pixel, float2(0.0F), [&](const Neighbor neighbor, const float2 sum) { return borders.covers(neighbor.at) ? sum + safe_normalize(neighbor.reach) : sum; });
+        const float2 back = safe_normalize(toward) * step_length() / float2(domain->texel_size);
+        const auto met = [&](const float way, const float aside) {
+            const float2 off = back * way + float2(-back.y, back.x) * aside;
+            const float2 point = float2(there.texel) - 0.5F + off.x * float2(there.right) + off.y * float2(there.down);
+            return Covered_texels::around(point, borders.extent, [&](const uint2 at) { return borders.covers(at) && borders.chart(at) == next; });
+        };
+        const float border = fold(Steps<4U>(), 0.0F, [&](const uint index, const float before) {
+            const float way = 0.25F * float(index + 1U);
+            return met(way, 0.0F).total() >= 0.5F ? way : before;
+        });
+        const float ratio = held[plane_stance].read(under.closest()).w / held[plane_stance].read(pixel).w;
+        const float pulled = border * metal::saturate(1.0F + smeared - ratio);
+        const metal::array<Covered_texels, 2> spread{{met(pulled, -smeared), met(pulled, smeared)}};
+        return spread[0].total() + spread[1].total() > 0.0F ? spread : metal::array<Covered_texels, 2>{{under, under}};
+    }
+
     auto exchanged(const uint2 pixel, const imaging_relief_crossing arrived) const -> Exchange {
         const float water = held[plane_state].read(pixel).z;
         const float4 share = held[plane_share].read(pixel);
@@ -230,16 +253,20 @@ struct Level {
     const uint2 entry = grid_position();
     const Chart_borders borders{charts, texture_extent(held[plane_state])};
     const uint2 pixel = borders.beside(entry);
-    const bool stands_for = metal::all(pixel < borders.extent) && borders.row(pixel) == 1U + entry.x;
-    const Covered_texels there = stands_for ? borders.around(pixel) : Covered_texels{};
-    const imaging_relief_crossing gain = there.total() > 0.0F ? Level{held, borders}.exchanged(pixel, {}).gain : imaging_relief_crossing{};
-    each(Steps<4U * lanes>(), [&](const uint index) {
+    const bool stands_for = metal::all(pixel < borders.extent) && borders.row(pixel) == 1U + entry.x && borders.around(pixel).total() > 0.0F;
+    const Level level{held, borders};
+    const auto there = stands_for ? level.landing(pixel) : metal::array<Covered_texels, 2>{};
+    const float whole = there[0].total() + there[1].total();
+    const imaging_relief_crossing gain = whole > 0.0F ? level.exchanged(pixel, {}).gain : imaging_relief_crossing{};
+    each(Steps<8U * lanes>(), [&](const uint index) {
         const uint lane = index % lanes;
-        const float part = there.weights()[index / lanes];
+        const uint corner = index / lanes % 4U;
+        const Covered_texels beside = there[index / lanes / 4U];
+        const float part = beside.weights()[corner];
         const auto landed = [&] {
-            const uint2 at = uint2(there.corner(int(index / lanes)));
+            const uint2 at = uint2(beside.corner(int(corner)));
             const float ratio = held[plane_stance].read(pixel).w / held[plane_stance].read(at).w;
-            const float brought = part / there.total() * ratio * (lane < 5U ? ratio : 1.0F) * reinterpret_cast<const thread float*>(&gain)[lane];
+            const float brought = part / whole * ratio * (lane < 5U ? ratio : 1.0F) * reinterpret_cast<const thread float*>(&gain)[lane];
             metal::atomic_fetch_add_explicit(&arrived[(at.y * borders.extent.x + at.x) * lanes + lane], brought, metal::memory_order_relaxed);
         };
         part > 0.0F ? landed() : void();
