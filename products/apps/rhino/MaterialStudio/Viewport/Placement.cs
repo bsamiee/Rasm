@@ -138,7 +138,7 @@ internal static class Placement {
                     [] when ObjectSelection.Of(owner).On => [ComponentIndex.Unset],
                     _ => parts.Filter(Face),
                 };
-                return selected.MapM(part => MaterialLink.Assignments(owner, part)
+                return selected.MapM(part => ObjectMaterial.Assignments(owner, part)
                     .Map(slots => new SurfaceTarget(owner.Id, part) { Assignments = slots }));
             })).Map(static selected => selected.Flatten().Distinct().Strict()).OnMainThread;
 

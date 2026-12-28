@@ -125,7 +125,7 @@ internal static class GradeCommands {
             (Name: nameof(CoverageSource.Objects), Then: Find("Command.Objects").Map(static selected => (Coverage)new CoverageSource.Objects(selected.Map(static item => item.ObjectId).Distinct()))),
             (Name: nameof(CoverageSource.Materials), Then:
                 from selected in Find("Command.Materials", Some(SelectionScope.SubObjects))
-                from assignments in selected.MapM(static item => Calls.Of(item.Object).Bind(owner => MaterialLink.Assignments(owner, item.GeometryComponentIndex)))
+                from assignments in selected.MapM(static item => Calls.Of(item.Object).Bind(owner => ObjectMaterial.Assignments(owner, item.GeometryComponentIndex)))
                 let ids = assignments.Bind(static slots => toSeq(slots.Values)).Distinct().Strict()
                 from present in IO.lift(Fault.Unless(!ids.IsEmpty, RhinoReason.Missing, nameof(CoverageSource.Materials)))
                 select (Coverage)new CoverageSource.Materials(ids)),

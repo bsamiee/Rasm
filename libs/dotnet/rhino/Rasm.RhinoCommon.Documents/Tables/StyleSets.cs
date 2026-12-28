@@ -111,7 +111,7 @@ public sealed record StyleSpec {
             ? Option<Step<SectionStyle>>.None
             : style.BoundaryLinetypeIndex is < 0 and not RhinoMath.UnsetIntIndex
                 ? LinetypeRef.FromHost(style.BoundaryLinetypeIndex).Map(builtIn => Tables.SectionStyles.SetBoundary(doc, builtIn))
-                : Reference<Linetype>(style, style.BoundaryLinetypeIndex, strokes).Map(found => found.Map(line => Tables.SectionStyles.SetBoundary(doc, new LinetypeRef.Row(line))));
+                : Reference<Linetype>(style, style.BoundaryLinetypeIndex, strokes).Map(found => found.Map(line => Tables.SectionStyles.SetBoundary(doc, line)));
     }
 
     private static Fin<Option<ComponentRef<T>>> Reference<T>(SectionStyle style, int index, HashMap<int, string> names) where T : ModelComponent
