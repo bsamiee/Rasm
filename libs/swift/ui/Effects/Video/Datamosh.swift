@@ -21,8 +21,10 @@ internal import ShadingLayout
 
     public var drivers: EffectDriver { .clock }
 
-    public func varying(_ member: KeyPath<imaging_codec_stream, some FieldNumber>, following: Following) -> Self {
-        with { mosh in mosh.controls.append(FieldControl(member, following: following)) }
+    public func varying(_ member: KeyPath<imaging_codec_stream, some FieldNumber>, following: Following) -> Self { with { mosh in mosh.controls.append(FieldControl(member, following: following)) } }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        with { [changes] mosh in changes?(&mosh, frame.context.looped(frame.context.time)) }.stream.refusals + controls.flatMap(\.following.field.refusals)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -31,7 +33,8 @@ internal import ShadingLayout
         let fields = motions.compactMapValues(\.drawn)
         let roles = Array(fields.keys)
         let stated = {
-            @Sendable (read: [any MTLTexture], step: SimulationStep, stream: Pass.Plan.Stream, made: (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> Pass.Plan in
+            @Sendable (read: [any MTLTexture], step: SimulationStep, stream: Pass.Plan.Stream, made: (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> Pass.Plan
+            in
             let time = frame.context.looped(step.time)
             let drawn = Dictionary(uniqueKeysWithValues: zip(roles, read))
             let moving = Dictionary(uniqueKeysWithValues: motions.map { role, motion in (role, motion.read(drawn[role], over: picture)) })
@@ -53,7 +56,7 @@ internal import ShadingLayout
         let opens = since(openings) == 0
         let sinceStart = pictures(in: context.loop.map { loop in step.time < loop ? step.time : loop + time } ?? step.time)
         let draw = (time * (drawLength > 0 ? 1 / drawLength : clock.stepsPerSecond) + 1e-6).rounded(.down)
-        var coded = self.stream
+        var coded = self.stream.held
         coded.damage.seed.draw &+= UInt32(truncatingIfNeeded: Int(draw))
         (coded.interval, coded.time) = (Float(1 / clock.stepsPerSecond), Float(time))
         coded.frame = UInt32(clamping: Int(since(cuts + openings) ?? sinceStart))
