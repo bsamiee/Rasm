@@ -395,12 +395,12 @@
           "Rasm.RhinoCommon": "[0.1.0, )",
           "Rasm.RhinoCommon.Display": "[0.1.0, )",
           "Rasm.RhinoCommon.Documents": "[0.1.0, )",
+          "Rasm.RhinoCommon.Eto": "[0.1.0, )",
           "Rasm.RhinoCommon.Modeling": "[0.1.0, )",
           "Rasm.RhinoCommon.PlugIns": "[0.1.0, )",
           "Rasm.RhinoCommon.Render": "[0.1.0, )",
           "Rasm.RhinoCommon.Widgets": "[0.1.0, )",
           "Rasm.Skia": "[0.1.0, )",
-          "Rasm.Skia.Eto": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.Typography": "[0.1.0, )",
@@ -499,6 +499,27 @@
           "UUIDNext": "[4.2.4, )",
           "UltimateOrb.Private.IgnoresAccessChecksTo": "[1.0.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
+          "Wacton.Unicolour": "[8.0.0, )"
+        }
+      },
+      "rasm.rhinocommon.eto": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
+          "Microsoft.Win32.SystemEvents": "[10.0.16, )",
+          "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
+          "NodaTime": "[3.3.7, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Editing": "[0.1.0, )",
+          "Rasm.Skia": "[0.1.0, )",
+          "Rasm.Skia.AppKit": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "Rasm.Typography": "[0.1.0, )",
+          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
+          "SkiaSharp": "[4.159.0, )",
+          "Vortice.DXGI": "[4.0.0-beta, )",
+          "Vortice.Direct3D12": "[4.0.0-beta, )",
+          "Vortice.DirectX": "[4.0.0-beta, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
@@ -672,27 +693,6 @@
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
-      "rasm.skia.eto": {
-        "type": "Project",
-        "dependencies": {
-          "Eto.Forms": "[2.13.0, )",
-          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
-          "Microsoft.Win32.SystemEvents": "[10.0.16, )",
-          "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
-          "NodaTime": "[3.3.7, )",
-          "Rasm.Diagnostics": "[0.1.0, )",
-          "Rasm.Editing": "[0.1.0, )",
-          "Rasm.Skia": "[0.1.0, )",
-          "Rasm.Skia.AppKit": "[0.1.0, )",
-          "Rasm.Traversals": "[0.1.0, )",
-          "Rasm.Typography": "[0.1.0, )",
-          "SkiaSharp": "[4.159.0, )",
-          "Vortice.DXGI": "[4.0.0-beta, )",
-          "Vortice.Direct3D12": "[4.0.0-beta, )",
-          "Vortice.DirectX": "[4.0.0-beta, )",
-          "Wacton.Unicolour": "[8.0.0, )"
-        }
-      },
       "rasm.storage": {
         "type": "Project",
         "dependencies": {
@@ -779,12 +779,6 @@
         "requested": "[8.4.2, )",
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
-      },
-      "Eto.Forms": {
-        "type": "CentralTransitive",
-        "requested": "[2.13.0, )",
-        "resolved": "2.13.0",
-        "contentHash": "JOGt2DmQ3EqPEpayIBNmd5wE4gbVdLDCPZ0zAjl0BhsZw6OCIIs8MvWVNyRzGi92+8jVNDHTj251GBonrtRlvw=="
       },
       "GraphShape": {
         "type": "CentralTransitive",
@@ -1951,12 +1945,12 @@
           "Rasm.RhinoCommon": "[0.1.0, )",
           "Rasm.RhinoCommon.Display": "[0.1.0, )",
           "Rasm.RhinoCommon.Documents": "[0.1.0, )",
+          "Rasm.RhinoCommon.Eto": "[0.1.0, )",
           "Rasm.RhinoCommon.Modeling": "[0.1.0, )",
           "Rasm.RhinoCommon.PlugIns": "[0.1.0, )",
           "Rasm.RhinoCommon.Render": "[0.1.0, )",
           "Rasm.RhinoCommon.Widgets": "[0.1.0, )",
           "Rasm.Skia": "[0.1.0, )",
-          "Rasm.Skia.Eto": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.Typography": "[0.1.0, )",
@@ -2055,6 +2049,27 @@
           "UUIDNext": "[4.2.4, )",
           "UltimateOrb.Private.IgnoresAccessChecksTo": "[1.0.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
+          "Wacton.Unicolour": "[8.0.0, )"
+        }
+      },
+      "rasm.rhinocommon.eto": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
+          "Microsoft.Win32.SystemEvents": "[10.0.16, )",
+          "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
+          "NodaTime": "[3.3.7, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Editing": "[0.1.0, )",
+          "Rasm.Skia": "[0.1.0, )",
+          "Rasm.Skia.AppKit": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "Rasm.Typography": "[0.1.0, )",
+          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
+          "SkiaSharp": "[4.159.0, )",
+          "Vortice.DXGI": "[4.0.0-beta, )",
+          "Vortice.Direct3D12": "[4.0.0-beta, )",
+          "Vortice.DirectX": "[4.0.0-beta, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
@@ -2228,27 +2243,6 @@
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
-      "rasm.skia.eto": {
-        "type": "Project",
-        "dependencies": {
-          "Eto.Forms": "[2.13.0, )",
-          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
-          "Microsoft.Win32.SystemEvents": "[10.0.16, )",
-          "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
-          "NodaTime": "[3.3.7, )",
-          "Rasm.Diagnostics": "[0.1.0, )",
-          "Rasm.Editing": "[0.1.0, )",
-          "Rasm.Skia": "[0.1.0, )",
-          "Rasm.Skia.AppKit": "[0.1.0, )",
-          "Rasm.Traversals": "[0.1.0, )",
-          "Rasm.Typography": "[0.1.0, )",
-          "SkiaSharp": "[4.159.0, )",
-          "Vortice.DXGI": "[4.0.0-beta, )",
-          "Vortice.Direct3D12": "[4.0.0-beta, )",
-          "Vortice.DirectX": "[4.0.0-beta, )",
-          "Wacton.Unicolour": "[8.0.0, )"
-        }
-      },
       "rasm.storage": {
         "type": "Project",
         "dependencies": {
@@ -2335,12 +2329,6 @@
         "requested": "[8.4.2, )",
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
-      },
-      "Eto.Forms": {
-        "type": "CentralTransitive",
-        "requested": "[2.13.0, )",
-        "resolved": "2.13.0",
-        "contentHash": "JOGt2DmQ3EqPEpayIBNmd5wE4gbVdLDCPZ0zAjl0BhsZw6OCIIs8MvWVNyRzGi92+8jVNDHTj251GBonrtRlvw=="
       },
       "GraphShape": {
         "type": "CentralTransitive",

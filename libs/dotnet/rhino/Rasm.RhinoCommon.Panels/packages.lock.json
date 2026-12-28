@@ -8,12 +8,6 @@
         "resolved": "0.9.0-beta.4",
         "contentHash": "YTYfAB8r5VuAJLuQF/sgTy+iRVM5AW0vXyVWp+BRNqNBjddLZdxc1rBFa2E4EM92uSxa8FraDw6pRw4tf5/qwA=="
       },
-      "Eto.Forms": {
-        "type": "Direct",
-        "requested": "[2.13.0, )",
-        "resolved": "2.13.0",
-        "contentHash": "JOGt2DmQ3EqPEpayIBNmd5wE4gbVdLDCPZ0zAjl0BhsZw6OCIIs8MvWVNyRzGi92+8jVNDHTj251GBonrtRlvw=="
-      },
       "LanguageExt.Core": {
         "type": "Direct",
         "requested": "[5.0.0-beta-78.p1adbc611, )",
@@ -309,6 +303,27 @@
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
+      "rasm.rhinocommon.eto": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
+          "Microsoft.Win32.SystemEvents": "[10.0.16, )",
+          "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
+          "NodaTime": "[3.3.7, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Editing": "[0.1.0, )",
+          "Rasm.Skia": "[0.1.0, )",
+          "Rasm.Skia.AppKit": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "Rasm.Typography": "[0.1.0, )",
+          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
+          "SkiaSharp": "[4.159.0, )",
+          "Vortice.DXGI": "[4.0.0-beta, )",
+          "Vortice.Direct3D12": "[4.0.0-beta, )",
+          "Vortice.DirectX": "[4.0.0-beta, )",
+          "Wacton.Unicolour": "[8.0.0, )"
+        }
+      },
       "rasm.rhinocommon.plugins": {
         "type": "Project",
         "dependencies": {
@@ -418,27 +433,6 @@
           "Rasm.Typography": "[0.1.0, )",
           "Rasm.Unicode": "[0.1.0, )",
           "SkiaSharp": "[4.159.0, )",
-          "Wacton.Unicolour": "[8.0.0, )"
-        }
-      },
-      "rasm.skia.eto": {
-        "type": "Project",
-        "dependencies": {
-          "Eto.Forms": "[2.13.0, )",
-          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
-          "Microsoft.Win32.SystemEvents": "[10.0.16, )",
-          "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
-          "NodaTime": "[3.3.7, )",
-          "Rasm.Diagnostics": "[0.1.0, )",
-          "Rasm.Editing": "[0.1.0, )",
-          "Rasm.Skia": "[0.1.0, )",
-          "Rasm.Skia.AppKit": "[0.1.0, )",
-          "Rasm.Traversals": "[0.1.0, )",
-          "Rasm.Typography": "[0.1.0, )",
-          "SkiaSharp": "[4.159.0, )",
-          "Vortice.DXGI": "[4.0.0-beta, )",
-          "Vortice.Direct3D12": "[4.0.0-beta, )",
-          "Vortice.DirectX": "[4.0.0-beta, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
