@@ -60,6 +60,115 @@
                 { "chain": "aged_face", "fields": { "span": "span", "damp": "damp", "foot": "foot", "thickness": "thickness", "lightfastness": "lightfastness" } }
             ]
         },
+        "greenhouse_pane_in_march": {
+            "synonyms": ["greenhouse pane", "late frost on glass"],
+            "source": "Old watering marks, a pass of a cloth through dust and a cold night. Bentley 1907 No. 44 shows barbs of 1 to 2 mm on lines of frost. The scratch, dirt and condensation are estimates",
+            "width": 0.18,
+            "fields": { "cloth": { "stage": "field_stroke", "waypoints": "M-.11 .035Q-.015 -.055 .11 .006", "reach": 0.09 }, "scratch": { "stage": "field_stroke", "waypoints": "M-.036 .014L.043 .002", "reach": 0.02 } },
+            "stages": [
+                { "stage": "material_glass", "base": "float", "sheet": { "thickness": 0.004 } },
+                { "stage": "material_stain", "base": "hard_water", "spacing": 0.028, "size": 0.009, "rim": 0.00046, "inset": 0.00004 },
+                { "stage": "material_dust", "base": "city_sill", "years": 0.08, "settling": 0.18, "fall": 55.0 },
+                { "stage": "material_wiping", "base": "cloth", "path": "cloth", "width": 0.064, "margin": 0.005 },
+                { "stage": "material_condensation", "base": "breath", "coverage": 0.12 },
+                { "stage": "material_frost", "base": "fern", "growth": { "sites": { "spacing": 0.0, "raggedness": 0.08 }, "grain": 0.006, "line": { "distance": { "field": "scratch" } } }, "hours": 1.4, "curl": 0.0, "stems": 4.0 }
+            ]
+        },
+        "garage_floor": {
+            "synonyms": ["winter garage slab"],
+            "source": "A trowelled slab with old motor oil, grit, a salt ring left by melting snow and fresh road salt. Loading, spacing and wear are estimates",
+            "width": 1.8,
+            "stages": [
+                { "chain": "trowelled_concrete_floor" },
+                { "stage": "material_stain", "base": "old_oil" },
+                { "stage": "material_dust", "name": "grit", "base": "city_sill", "years": 0.16, "up": [0.0, 0.0, 1.0], "preference": { "moisture": 1.5 } },
+                { "stage": "material_stain", "base": "salt_rim", "spacing": 0.8, "rewettings": 1, "shrinking": 0.76, "seed": 15 },
+                { "stage": "material_dust", "name": "tracked_salt", "base": "road_salt", "up": [0.0, 0.0, 1.0] }
+            ]
+        },
+        "dry_fountain": {
+            "synonyms": ["fountain run dry", "empty stone basin"],
+            "source": "An oolitic limestone basin. A shaded wet bottom grew algae, then hard water stood at four falling levels. Dimensions, weather, age and lime left per level are estimates",
+            "width": 1.2,
+            "fields": { "basin": { "stage": "field_ramp", "shape": "radial", "end": [0.5, 0.0, 0.0] } },
+            "stages": [
+                { "stage": "material_rock", "base": "limestone_oolitic" },
+                { "stage": "material_abrasion", "base": "honed" },
+                {
+                    "stage": "material_growth",
+                    "base": "algae",
+                    "years": {
+                        "age": {
+                            "field": "basin",
+                            "knots": [
+                                [0.0, 6.0],
+                                [0.39, 3.0],
+                                [0.5, 0.0]
+                            ]
+                        },
+                        "damp": 0.72,
+                        "rain": 0.52,
+                        "rains": 108.0,
+                        "drying": 0.35,
+                        "light": 0.26,
+                        "damp_season": -0.08,
+                        "rain_season": -0.18,
+                        "drying_season": 0.45,
+                        "light_season": 0.62
+                    }
+                },
+                {
+                    "stage": "material_stain",
+                    "base": "hard_water",
+                    "spacing": 0.0,
+                    "size": 0.5,
+                    "front": {
+                        "field": "basin",
+                        "knots": [
+                            [0.0, 0.5],
+                            [0.5, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "rim": 0.007,
+                    "raggedness": 0.009,
+                    "rewettings": 3,
+                    "shrinking": 0.81,
+                    "thickness": 0.000019
+                }
+            ]
+        },
+        "bench_under_lime_tree": {
+            "synonyms": ["bench under a lime tree", "linden honeydew on oak"],
+            "source": "Oak slats faded in broken shade, with drops of aphid honeydew, sooty mold and dust caught on them. All amounts, times, weather and colors are estimates",
+            "width": 0.62,
+            "stages": [
+                { "chain": "oak_boards" },
+                { "stage": "material_fading", "base": "sunlit", "years": 8.0, "brightness": 0.42, "patch": 0.15, "unevenness": 0.65 },
+                {
+                    "stage": "material_stain",
+                    "name": "honeydew",
+                    "color": [0.85, 0.66, 0.32],
+                    "spacing": 0.007,
+                    "size": 0.0028,
+                    "strength": 0.27,
+                    "tide": 0.16,
+                    "rim": 0.0002,
+                    "wet": 0.62,
+                    "ior": 1.44,
+                    "thickness": 0.000045,
+                    "matter": { "fresh": { "color": [0.82, 0.58, 0.19], "roughness": 0.18 }, "scattering": 3100.0, "ior": 1.44 },
+                    "seed": 18
+                },
+                {
+                    "stage": "material_growth",
+                    "base": "mold",
+                    "cover": { "fronts": { "preference": { "moisture": 5.0, "least": 2.0, "cluster": 0.06 }, "sites": { "spacing": 0.008, "delay": 0.46 } } },
+                    "years": { "age": 0.24, "damp": 0.42, "rain": 0.28, "rains": 82.0, "drying": 0.38, "light": 0.32, "damp_season": -0.28, "rain_season": -0.12, "drying_season": 0.5, "light_season": 0.55 }
+                },
+                { "stage": "material_dust", "base": "open_ledge", "years": 0.03, "preference": { "moisture": 2.4, "soil": 1.2 }, "up": [0.0, 0.0, 1.0] }
+            ]
+        },
         "brick_lichen": {
             "synonyms": ["lichen on the bricks alone", "white crust that stops at the joint", "lichen on clay and none on lime"],
             "source": "Colonies of 3 to 40 mm over 0.28 to 0.47 of the upper bricks of a wall in York and 0 to 0.03 of its bed joints, ending at the arris in a straight line, from a CC0 photograph. Waits and speed are fitted to that cover at 60 years, the color is an estimate",
