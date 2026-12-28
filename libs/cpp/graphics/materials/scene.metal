@@ -73,7 +73,7 @@ constexpr constant uint covariance_row = material_property_slope_covariance / 4U
 constexpr constant uint opacity_row = material_property_geometry_opacity / 4U;
 constexpr constant uint opacity_lane = material_property_geometry_opacity % 4U;
 constexpr constant uint relief_row = material_property_coat_height / 4U;
-constexpr constant uint relief_most_steps = 512U;
+constexpr constant uint relief_most_steps = 2048U;
 constexpr constant uint relief_halvings = 5U;
 constexpr constant uint relief_most_pieces = 8U;
 constexpr constant uint relief_most_walks = 16U;
@@ -129,6 +129,7 @@ struct Patch {
     float2 place;
     float extent;
     float radius = 0.0F;
+    float grain MEANING("Breadth of the smallest facet of its relief in meters, 0 for a smooth surface") = 0.0F;
 };
 
 struct Relief_read {
@@ -257,16 +258,25 @@ Scattering_response(Response) -> Scattering_response<Response>;
 // --- [CAMERA]
 
 auto pixel_footprint(const shading_camera_pose camera, const float2 pixel, const Patch patch) -> metal::float2x2 {
-    const float3 outward = patch.plane.outward;
-    const auto axes = patch.plane.dual_basis(patch.plane.geometric_normal());
-    const auto met = [&](const float2 step) {
-        const Ray ray = world_ray(camera, pixel + step);
-        const float cosine = metal::dot(ray.direction, outward);
-        const float reach = metal::dot(patch.point - ray.origin, outward) / metal::copysign(metal::max(metal::abs(cosine), Mirror_lobe::narrowest), cosine);
-        return ray.origin + reach * ray.direction;
+    const float3 normal = patch.plane.geometric_normal();
+    const auto axes = patch.plane.dual_basis(normal);
+    const auto covered = [&](const float3 outward) {
+        const auto met = [&](const float2 step) {
+            const Ray ray = world_ray(camera, pixel + step);
+            const float cosine = metal::dot(ray.direction, outward);
+            const float reach = metal::dot(patch.point - ray.origin, outward) / metal::copysign(metal::max(metal::abs(cosine), Mirror_lobe::narrowest), cosine);
+            return ray.origin + reach * ray.direction;
+        };
+        const float3 middle = met(float2(0.0F));
+        return metal::float2x2((met(float2(1.0F, 0.0F)) - middle) * axes, (met(float2(0.0F, 1.0F)) - middle) * axes);
     };
-    const float3 middle = met(float2(0.0F));
-    return metal::float2x2((met(float2(1.0F, 0.0F)) - middle) * axes, (met(float2(0.0F, 1.0F)) - middle) * axes);
+    const metal::float2x2 facet = covered(patch.plane.outward);
+    const auto leveled = [&] {
+        const metal::float2x2 whole = covered(normal);
+        const float share = metal::saturate(metal::max(metal::length(whole[0]), metal::length(whole[1])) / patch.grain - 1.0F);
+        return share * whole + (1.0F - share) * facet;
+    };
+    return patch.grain > 0.0F ? leveled() : facet;
 }
 
 // --- [TRIANGLES]
@@ -420,25 +430,29 @@ auto level_crossing(const float4 start, const float4 way, const float from, cons
 }
 
 auto relief_crossing(const device material_part& part, const float4 start, const float4 way, const float from, const float length, const float sense) -> Crossing<Relief_read> {
-    constexpr float nudge = 0x1p-9F;
     const uint2 size = texture_extent(part.rows);
+    const float2 nudge = metal::copysign(metal::max(float2(0x1p-9F), 0x1p-21F * metal::max(metal::abs(start.xy), metal::abs(start.xy + length * way.xy))), way.xy);
     const uint coarsest = part.ranges.get_num_mip_levels();
     const float2 spread = (length - from) * metal::abs(way.xy);
     const uint opening = metal::min(uint(metal::ceil(metal::log2(metal::max3(spread.x, spread.y, 1.0F)))), coarsest);
+    const auto ahead = [&](const float distance) { return start.xy + distance * way.xy + nudge; };
     const auto gap = [&](const float distance, const Relief_read held) {
         const auto reached = [&] {
             const float4 point = start + distance * way;
-            return Relief_read{sense * (point.z - point.w * relief_at(part, point.xy).x), distance, metal::min(held.level + 1U, coarsest)};
+            const uint coarser = metal::min(held.level + 1U, coarsest);
+            const float share = metal::ldexp(1.0F, -int(coarser));
+            const bool leaves = metal::any(metal::floor(share * ahead(distance)) != metal::floor(share * ahead(held.at)));
+            return Relief_read{sense * (point.z - point.w * relief_at(part, point.xy).x), distance, leaves ? coarser : held.level};
         };
         return distance == held.at ? Relief_read{held.gap, distance, metal::subsat(held.level, 1U)} : reached();
     };
     const auto next = [&](const uint, const Crossing<Relief_read> held) {
         const uint level = held.read.level;
         const float4 point = start + held.at * way;
-        const float2 ahead = point.xy + metal::copysign(float2(nudge), way.xy);
-        const float2 tile = metal::floor(ahead / float2(size)) * float2(size);
+        const float2 place = ahead(held.at);
+        const float2 tile = metal::floor(place / float2(size)) * float2(size);
         const viewport::Mip_grid grid{size, level};
-        const uint2 cell = grid.cell(metal::min(uint2(metal::max(ahead - tile, 0.0F)), size - 1U));
+        const uint2 cell = grid.cell(metal::min(uint2(metal::max(place - tile, 0.0F)), size - 1U));
         const float2 walls = safe_div(tile + grid.walls(cell, way.xy >= 0.0F) - start.xy, way.xy, float2(INFINITY));
         const float leaves = metal::max(metal::min3(walls.x, walls.y, length), metal::nextafter(held.at, INFINITY));
         const auto clears = [&] {
@@ -471,7 +485,10 @@ template <typename Stops>
         const float2 pitch = level ? float2(0.0F) : relief_pitch(part);
         const float2 tile = metal::floor(shell.place(path.first.xy) / float2(part.extent)) * float2(part.extent);
         const auto located = [&](const float distance) { return shell.located(origin + distance * direction); };
-        const auto mapped = [&](const float3 at) { return float4((shell.place(at.xy) - tile) * pitch - 0.5F, at.z, shell.risen(at.xy)); };
+        const auto mapped = [&](const float3 at) {
+            const float risen = shell.risen(at.xy);
+            return float4((shell.place(at.xy) - tile) * pitch - 0.5F, at.z - float(level) * risen * part.heights.x, risen);
+        };
         const float4 first = mapped(path.first);
         const float length = path.span.last - path.span.first;
         const auto strayed = [&] {
@@ -544,8 +561,12 @@ auto triangle_patch(const device material_shape_instance& shape, const device ma
         return metal::copysign(1.0F, metal::dot(normal, corner(hit.side) - corner(hit.side + 2U))) * normal;
     };
     const auto face = [&] { return shape.outward * safe_normalize(metal::cross(axes * shell.points[1], axes * shell.points[2])); };
-    const bool raised = hit.raised && !metal::is_null_texture(part.ranges) && shell.risen(share) > 0.0F;
+    const bool raised = hit.raised && part.heights.y > part.heights.x && shell.risen(share) > 0.0F;
     const auto reach = [&](const uint index) { return metal::length(corner(index) + float3(shape.frame.origin)); };
+    const auto grain = [&] {
+        const float2 pitch = relief_pitch(part);
+        return 1.0F / metal::min(pitch.x, pitch.y);
+    };
     return {
         .plane =
             {smooth.across,
@@ -557,6 +578,7 @@ auto triangle_patch(const device material_shape_instance& shape, const device ma
         .local = local,
         .place = shell.place(share),
         .extent = metal::max3(reach(0U), reach(1U), reach(2U)),
+        .grain = raised && hit.side == 0U ? grain() : 0.0F,
     };
 }
 
@@ -701,7 +723,8 @@ auto shown_point(const Formed_rows formed, const device material_tables& tables,
     const device material_part& part = tables.parts[index];
     const auto here = [&] {
         const material_texel texel = formed.texel(part, pixel);
-        return flashing(flakes_of(texel), camera, sample_position(pixel), {lit_surface(texel, patch.plane, toward), patch});
+        const Tangent_plane plane = patch.grain > 0.0F ? with<&Tangent_plane::outward>(patch.plane, patch.plane.tilted(float2(texel.coat_slope))) : patch.plane;
+        return flashing(flakes_of(texel), camera, sample_position(pixel), {lit_surface(texel, plane, toward), patch});
     };
     const auto mapped = [&] {
         const Shading_point met = make_shading_point<covariance_row>(part, patch, toward, false);
