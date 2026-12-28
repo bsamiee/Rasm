@@ -41,9 +41,9 @@ public sealed partial record Clip([property: Description("The movie, or any one 
         double pace = Clock.Hold.IsSome ? 0d : Clock.Pace;
         return (place >= 0d && place < count, Ending) switch {
             (true, _) => Showing(place, pace),
-            (_, var ending) when ending == WrapMode.TransparentBlack => None,
-            (_, var ending) when ending == WrapMode.Periodic => Showing(place - count * double.Floor(place / count), pace),
-            (_, var ending) when ending == WrapMode.Mirror && place - 2d * count * double.Floor(place / (2d * count)) is var turn
+            (_, WrapMode.TransparentBlack) => None,
+            (_, WrapMode.Periodic) => Showing(place - count * double.Floor(place / count), pace),
+            (_, WrapMode.Mirror) when place - 2d * count * double.Floor(place / (2d * count)) is var turn
                 => turn < count ? Showing(turn, pace) : Showing(double.BitDecrement(2d * count - turn), -pace),
             _ => Showing(place < 0d ? 0d : count - 1d, pace: 0d),
         };
