@@ -5,8 +5,6 @@ using MathNet.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
-using UnitsNet;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Color.Views;
 
@@ -49,45 +47,9 @@ public closed record ToneCurveShape {
                 && float.IsFinite(curve.E / curve.F) && Positive(curve.F) && ValidWhite(curve.White),
         }, ImagingReason.Range, this);
 
-    public static Fin<ToneCurveShape> Fitted(float contrast, float skew, float black, Luminance peak) {
-        double white = WhiteTarget(peak);
-        double paperPower = double.Pow(5d, -skew);
-        double grayResponse = double.Pow(Metering.MiddleGray / white, 1d / paperPower);
-        double blackResponse = double.Pow(black / white, 1d / paperPower);
-        double slope = contrast * (1d - Metering.MiddleGray) / (1d - grayResponse);
-        double filmPower = slope / paperPower;
-        double delta = black is 0f ? 0d
-            : double.Log(Metering.MiddleGray / black) / slope + (SpecialFunctions.Log1p(-blackResponse) - SpecialFunctions.Log1p(-grayResponse)) / filmPower;
-        double filmFog = black is 0f ? 0d : Metering.MiddleGray / SpecialFunctions.Expm1(delta);
-        Sigmoid curve = new((float)white, (float)filmFog, (float)filmPower, (float)paperPower);
-        return Fault.Unless(black is >= 0f and < Metering.MiddleGray, ImagingReason.Range, black)
-            .Bind(_ => curve.Validated()).Map(ToneCurveShape (_) => curve);
-    }
-
-    [Description("Curve that keeps middle gray and the contrast around it whatever the peak of the display, a multiple of paper white")]
-    public static ToneCurveShape Held(float contrast, float peak, float shownGray = Metering.MiddleGray)
-        => new Sigmoid(peak, 0f, contrast * peak / (peak - shownGray), 1f) { ShownGray = shownGray };
-
-    public static ToneCurveShape Piecewise(float toeStrength, float toeLength, float shoulderAngle, float gamma, float shoulderStrength, float shoulderLength) {
-        double toeX = 0.5d * double.Pow(double.Clamp(toeLength, 0d, 1d), 2.2d);
-        double toeY = (1d - double.Clamp(toeStrength, 0d, 1d)) * toeX;
-        double shoulderX = toeX + (1d - double.Clamp(shoulderLength, 1e-5d, 1d - 1e-5d)) * (1d - toeY);
-        double stops = double.Max(shoulderStrength, 0d);
-        double white = toeX - toeY + double.Exp2(stops);
-        double overshoot = double.Clamp(shoulderAngle, 0d, 1d) * stops;
-        return new Segmented(new Vector2((float)toeX, (float)toeY), (float)shoulderX, (float)(white * (1d + 2d * overshoot)), (float)(1d + 0.5d * overshoot), gamma, (float)white);
-    }
-
-    public static Fin<ToneCurveShape> Biased(float bias, WhiteLevel white, Luminance peak) {
-        Drago curve = new(bias, white, (float)WhiteTarget(peak));
-        return curve.Validated().Map(ToneCurveShape (_) => curve);
-    }
-
     private static bool ValidWhite(WhiteLevel level) => level is not float white || Positive(white);
 
     private static bool Positive(float value) => value is > 0f and < float.PositiveInfinity;
-
-    private static double WhiteTarget(Luminance peak) => peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance;
 }
 
 public sealed record CurveControls(
@@ -99,7 +61,20 @@ public sealed record CurveControls(
     public static Seq<DomainRule<CurveControls>> Domains { get; } = [DomainRule.Of(static (CurveControls state) => state.Basis, static _ => Gamut.Known)];
 }
 
+[Description("How scene light becomes a picture. A view that takes no settings stands here by its name")]
 public closed record ToneMapping {
+    [Display(Name = "ACES Output")]
+    public static ToneMapping AcesOutput { get; } = new Fixed(nameof(AcesOutput), static (_, display) => ViewTransform.Aces(display));
+    [Display(Name = "ACES Fitted")]
+    public static ToneMapping AcesFitted { get; } = new Fixed(nameof(AcesFitted), static (_, _) => ViewTransform.AcesFitted);
+    [Display(Name = "Tony McMapface")]
+    public static ToneMapping TonyMcMapface { get; } = new Fixed(nameof(TonyMcMapface), static (_, _) => ViewTransform.TonyMcMapface());
+    public static ToneMapping Reinhard { get; } = new Fixed(nameof(Reinhard), static (working, _) => ViewTransform.Curve(working, ToneCurveShape.Reinhard.Unbounded));
+    [Display(Name = "PBR Neutral")]
+    public static ToneMapping PbrNeutral { get; } = new Fixed(nameof(PbrNeutral), static (_, _) => ViewTransform.PbrNeutral);
+
+    private sealed record Fixed(string Name, Func<Gamut, DisplayDevice, Fin<ViewTransform>> Formed) : ToneMapping;
+
     [Display(Name = "AgX")]
     public sealed record AgXView(Option<AgXLook> Look = default) : ToneMapping, IDomains<AgXView> {
         public static Seq<DomainRule<AgXView>> Domains { get; } = [DomainRule.Of(static (AgXView state) => state.Look, static _ => toSeq(AgXLook.Items))];
@@ -110,12 +85,6 @@ public closed record ToneMapping {
         public static Seq<DomainRule<AgXFalseColor>> Domains { get; } = [DomainRule.Of(static (AgXFalseColor state) => state.Look, static _ => toSeq(AgXLook.Items))];
     }
 
-    [Display(Name = "ACES Output")]
-    public sealed record AcesOutput : ToneMapping;
-
-    [Display(Name = "ACES Fitted")]
-    public sealed record AcesFitted : ToneMapping;
-
     [Display(Name = "Filmic")]
     public sealed record FilmicView(FilmicLook Look) : ToneMapping {
         public static FilmicView Default { get; } = new(FilmicLook.MediumContrast);
@@ -125,22 +94,33 @@ public closed record ToneMapping {
         public static FilmPrint Default { get; } = new(FilmProcess.Default);
     }
 
-    [Display(Name = "Tony McMapface")]
-    public sealed record TonyMcMapface : ToneMapping;
-
     public sealed record Sigmoid(
         [property: Range(0.1f, 4f)] float Contrast,
         [property: Range(-1f, 1f)] float Skew,
         [property: Description("Scene light that maps to black")][property: Range(0f, 0.01f)] float Black,
         CurveControls Controls) : ToneMapping {
         public static Sigmoid Default { get; } = new(1.5f, 0f, 0.000152f, new CurveControls());
+
+        internal ToneCurveShape Shape(double headroom) {
+            double paperPower = double.Pow(5d, -Skew);
+            double grayResponse = double.Pow(Metering.MiddleGray / headroom, 1d / paperPower);
+            double blackResponse = double.Pow(Black / headroom, 1d / paperPower);
+            double slope = Contrast * (1d - Metering.MiddleGray) / (1d - grayResponse);
+            double filmPower = slope / paperPower;
+            double delta = Black is 0f ? 0d
+                : double.Log(Metering.MiddleGray / Black) / slope + (SpecialFunctions.Log1p(-blackResponse) - SpecialFunctions.Log1p(-grayResponse)) / filmPower;
+            double filmFog = Black is 0f ? 0d : Metering.MiddleGray / SpecialFunctions.Expm1(delta);
+            return new ToneCurveShape.Sigmoid((float)headroom, (float)filmFog, (float)filmPower, (float)paperPower);
+        }
     }
 
-    [Display(Name = "Display Peak")]
+    [Display(Name = "Display Peak"), Description("Keeps middle gray and the contrast around it whatever the peak of the display")]
     public sealed record DisplayPeak(
         [property: Description("Stops shown for each stop of scene light at middle gray")][property: Range(0.1f, 4f)] float Contrast,
         CurveControls Controls) : ToneMapping {
         public static DisplayPeak Default { get; } = new(1.2f, new CurveControls(PreserveHue: 0.4f));
+
+        [Description("Light middle gray is shown at")][Range(0.01f, 0.9f), Usual(0.1d, 0.3d)] public float ShownGray { get; init; } = Metering.MiddleGray;
     }
 
     public sealed record HablePiecewise(
@@ -152,6 +132,16 @@ public closed record ToneMapping {
         [property: Range(0.00001f, 1f)] float ShoulderLength,
         CurveControls Controls) : ToneMapping {
         public static HablePiecewise Default { get; } = new(0.5f, 0.5f, 1f, 1f, 2f, 0.5f, new CurveControls());
+
+        internal ToneCurveShape Shape() {
+            double toeX = 0.5d * double.Pow(double.Clamp(ToeLength, 0d, 1d), 2.2d);
+            double toeY = (1d - double.Clamp(ToeStrength, 0d, 1d)) * toeX;
+            double shoulderX = toeX + (1d - double.Clamp(ShoulderLength, 1e-5d, 1d - 1e-5d)) * (1d - toeY);
+            double stops = double.Max(ShoulderStrength, 0d);
+            double white = toeX - toeY + double.Exp2(stops);
+            double overshoot = double.Clamp(ShoulderAngle, 0d, 1d) * stops;
+            return new ToneCurveShape.Segmented(new Vector2((float)toeX, (float)toeY), (float)shoulderX, (float)(white * (1d + 2d * overshoot)), (float)(1d + 0.5d * overshoot), Gamma, (float)white);
+        }
     }
 
     public sealed record Logarithmic(
@@ -167,8 +157,6 @@ public closed record ToneMapping {
         [property: Range(0f, 1f)] float LightAdaptation = 0f,
         [property: Range(0f, 1f)] float ChromaticAdaptation = 0f) : ToneMapping;
 
-    public sealed record Reinhard : ToneMapping;
-
     public sealed record ReinhardExtended([property: Range(0f, 16f)] Option<float> White = default) : ToneMapping;
 
     public sealed record Hable(
@@ -182,48 +170,35 @@ public closed record ToneMapping {
         public static Hable Default { get; } = new(0.15f, 0.5f, 0.1f, 0.2f, 0.02f, 0.3f, float.Log2(11.2f));
     }
 
-    [Display(Name = "PBR Neutral")]
-    public sealed record PbrNeutral : ToneMapping;
-
     public Fin<ViewTransform> Transform(Gamut working, DisplayDevice display)
         => this switch {
             AgXView { Look: var look } => ViewTransform.AgX(display, look),
             AgXFalseColor { Look: var look } => ViewTransform.AgXFalseColor(look),
-            AcesOutput => ViewTransform.Aces(display),
-            AcesFitted => ViewTransform.AcesFitted,
             FilmicView { Look: var look } => look.View(),
             FilmPrint { Process: var process } => process.Developed(),
-            TonyMcMapface => ViewTransform.TonyMcMapface(),
-            Sigmoid curve => ToneCurveShape.Fitted(curve.Contrast, curve.Skew, curve.Black, display.Peak).Bind(shape => ViewTransform.Curve(working, shape, curve.Controls)),
-            DisplayPeak curve => ViewTransform.Curve(
-                working, ToneCurveShape.Held(curve.Contrast, (float)(display.Peak.Nits.ToDouble() / DisplayDevice.Srgb.Peak.Nits.ToDouble())), curve.Controls),
-            HablePiecewise curve => ViewTransform.Curve(
-                working, ToneCurveShape.Piecewise(curve.ToeStrength, curve.ToeLength, curve.ShoulderAngle, curve.Gamma, curve.ShoulderStrength, curve.ShoulderLength), curve.Controls),
-            Logarithmic curve => ToneCurveShape.Biased(curve.Bias, Whitened(curve.White), display.Peak).Bind(shape => ViewTransform.Curve(working, shape, curve.Controls)),
+            Sigmoid curve => ViewTransform.Curve(working, curve.Shape(display.Headroom), curve.Controls),
+            DisplayPeak curve => ViewTransform.Curve(working, new ToneCurveShape.Sigmoid(
+                display.Headroom, 0f, curve.Contrast * display.Headroom / (display.Headroom - curve.ShownGray), 1f) { ShownGray = curve.ShownGray }, curve.Controls),
+            HablePiecewise curve => ViewTransform.Curve(working, curve.Shape(), curve.Controls),
+            Logarithmic curve => ViewTransform.Curve(working, new ToneCurveShape.Drago(curve.Bias, Whitened(curve.White), display.Headroom), curve.Controls),
             Photoreceptor eye => ViewTransform.Photoreceptor(working, eye.Intensity, eye.Contrast, eye.LightAdaptation, eye.ChromaticAdaptation),
-            Reinhard => ViewTransform.Curve(working, ToneCurveShape.Reinhard.Unbounded),
             ReinhardExtended curve => ViewTransform.Curve(working, new ToneCurveShape.Reinhard(Whitened(curve.White))),
             Hable curve => ViewTransform.Curve(working, new ToneCurveShape.Hable(curve.A, curve.B, curve.C, curve.D, curve.E, curve.F, Whitened(curve.White))),
-            PbrNeutral => ViewTransform.PbrNeutral,
+            Fixed view => view.Formed(working, display),
         };
 
     public AgXFalseColor FalseColored()
         => new(this switch {
             AgXView { Look: var look } => look,
             AgXFalseColor { Look: var look } => look,
-            AcesOutput or AcesFitted or FilmicView or FilmPrint or TonyMcMapface or Sigmoid or DisplayPeak or HablePiecewise
-                or Logarithmic or Photoreceptor or Reinhard or ReinhardExtended or Hable or PbrNeutral
-                => Option<AgXLook>.None,
+            FilmicView or FilmPrint or Sigmoid or DisplayPeak or HablePiecewise or Logarithmic or Photoreceptor or ReinhardExtended or Hable or Fixed => Option<AgXLook>.None,
         });
 
     private static WhiteLevel Whitened(Option<float> stops) => stops.Map<WhiteLevel>(static chosen => float.Exp2(chosen)).IfNone(static () => FrameStatistic.White);
 }
 
-public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Device = default) : IEffect<ImageFormation>, IDomains<ImageFormation> {
+public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Device = default) : IEffect<ImageFormation> {
     public static ImageFormation Default { get; } = new(new ToneMapping.AgXView());
-
-    public static Seq<DomainRule<ImageFormation>> Domains { get; } =
-        [DomainRule.Of(static (ImageFormation state) => state.Device, static _ => DisplayDevice.Items)];
 
     public static Seq<EffectLook<ImageFormation>> Looks { get; } = [
         .. AgXLook.Items.Select(static look => new EffectLook<ImageFormation>($"AgX {look.Key}", new ImageFormation(new ToneMapping.AgXView(look)))),
