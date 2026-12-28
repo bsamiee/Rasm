@@ -23,8 +23,7 @@
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/textures.h"
 #include "graphics/viewport/view.h"
-#include "lit_texel.h"
-#include "scene_records.h"
+#include "scene.hpp"
 #include "texel.h"
 
 namespace {

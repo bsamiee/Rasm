@@ -575,9 +575,13 @@ struct Base {
 
     auto fleshy() const -> float { return (1.0F - surface.transmission.a) * surface.subsurface.a; }
 
-    auto flash() const -> float { return surface.haze.a * surface.haze_within; }
+    MEANING("Light from inside the body that keeps its way as it leaves into this index. A rough face scatters the more of it the more it bends it, so a film of like index gives it back") auto flash(
+        const float outside) const -> float {
+        constexpr float scattered = 7.5F;
+        return surface.haze.a * surface.haze_within * metal::exp(-scattered * surface.roughness * surface.roughness * metal::abs(surface.ior / outside - 1.0F));
+    }
 
-    auto entered(const Passage passage) const -> float { return float(passage.walked) * (1.0F - surface.thin_wall) * fleshy() * (1.0F - flash()); }
+    auto entered(const Passage passage) const -> float { return float(passage.walked) * (1.0F - surface.thin_wall) * fleshy() * (1.0F - flash(passage.ior)); }
 
     [[gnu::always_inline]] auto substance(const Passage passage) const -> Substance {
         const float thin = surface.thin_wall;
@@ -598,11 +602,12 @@ struct Base {
         const Medium medium = glass();
         const Sheet cloud = thickness > 0.0F && surface.transmission.a > 0.0F && metal::any(medium.scattering > 0.0F) ? medium.cloud(surface.scattering.a, thickness) : Sheet{};
         const float3 opaque = surface.base.rgb * (surface.base.a * (1.0F - surface.transmission.a - fleshy()));
-        const float kept = 1.0F - flash();
+        const float flashed = flash(passage.ior);
+        const float kept = 1.0F - flashed;
         return {
             .tint = surface.specular.rgb,
             .buried = kept * body.reflected * float(passage.walked),
-            .hazed = flash() * surface.haze.rgb * (opaque + leaf.reflected + body.reflected),
+            .hazed = flashed * surface.haze.rgb * (opaque + leaf.reflected + body.reflected),
             .depth = surface.transmission_depth > 0.0F ? medium.extinction() * thickness : tint_depth() * metal::mix(0.5F, 1.0F, walled),
             .indices = metal::select(indices, 1.0F / indices, bool4(within)),
             .conductor = {surface.conductor.rgb, float3(surface.edge)},
@@ -613,7 +618,7 @@ struct Base {
                 {
                     .core = Microfacets::rough(surface.roughness, surface.anisotropy, detail),
                     .broad = Microfacets::rough(surface.haze_roughness, surface.haze_anisotropy, detail),
-                    .haze = surface.haze.rgb * (surface.haze.a - flash()),
+                    .haze = surface.haze.rgb * (surface.haze.a * (1.0F - surface.haze_within)),
                 },
             .interface = interface,
             .inner = with<&Inner_wall::normal>(passage.inner, passage.inner.normal * frame),

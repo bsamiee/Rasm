@@ -800,7 +800,7 @@
             },
             "stages": [
                 { "chain": "grit_blasted_steel" },
-                { "stage": "material_engraving", "tools": [{ "name": "scriber", "cut": { "feed": 0.0005, "flat": 0.0004, "flank": 1.5, "nose": 2e-5, "runout": 5e-6, "burr": 1.5e-5, "burr_width": 8e-5 }, "share": 1.0, "removal": 5e-5 }], "figure": { "field": "scribe" }, "roughness": 0.35, "seed": 401 },
+                { "stage": "material_engraving", "tools": [{ "name": "scriber", "cut": { "feed": 0.0005, "flat": 0.0004, "flank": 1.5, "nose": 2e-5, "runout": 5e-6, "burr": 1.5e-5, "burr_width": 8e-5 }, "share": 1.0, "removal": 5e-5 }], "figure": { "outline": { "field": "scribe" } }, "roughness": 0.35, "seed": 401 },
                 {
                     "stage": "material_protective_paint",
                     "base": "salt_fogged_gray",

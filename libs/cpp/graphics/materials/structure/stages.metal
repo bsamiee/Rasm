@@ -14,10 +14,12 @@
 #include "shrinkage.h"
 #include "solids.h"
 #include "tension.h"
+#include "tool_marks.h"
 #include "treads.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+MATERIAL_LOSS(material_abrasion);
 MATERIAL_STAGE(material_application);
 MATERIAL_LOSS(material_chipping);
 MATERIAL_STAGE(material_crests);
@@ -33,6 +35,7 @@ MATERIAL_LOSS(material_rind);
 MATERIAL_STAGE(material_nap);
 MATERIAL_STAGE(material_oiling);
 MATERIAL_STAGE(material_pressing);
+MATERIAL_LOSS(material_scratches);
 MATERIAL_LOSS(material_shrinkage);
 MATERIAL_STAGE(material_stamping);
 MATERIAL_STAGE(material_tracks, &material_tracks::breaking);

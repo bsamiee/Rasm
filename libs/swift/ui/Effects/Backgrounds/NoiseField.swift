@@ -46,6 +46,7 @@ internal import simd
 
     public var noise: Noise = .init()
     public var cell: CGSize = CGSize(width: 0.2, height: 0.2)
+    public var span: EffectLength = .share(1)
     public var opacity: CGFloat = 0.5
     public var colors: [LayerColor] = [.stated(.clear), .stated(Color(.sRGBLinear, white: 0.5, opacity: 0.25)), .stated(.white)]
     public var glow: [LayerColor] = []
@@ -68,7 +69,7 @@ internal import simd
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let palette = colors.isEmpty ? [.zero, frame.context.resolveLinearSRGB(.primary)] : colors.map { color in color.linear(in: frame.context) }
         let pixels = SIMD2(Float(frame.bounds.size.width), Float(frame.bounds.size.height)) / Float(frame.context.pixelLength)
-        let side = max(1, min(pixels.x, pixels.y))
+        let side = Float(max(frame.points(span) / Double(frame.context.pixelLength), 0x1p-10))
         let (cosine, sine) = (Float(cos(angle.radians)) / side, Float(sin(angle.radians)) / side)
         let middle = SIMD2(Float(center.x), Float(center.y)) * pixels
         let placed = metal_packed_float3x2(rows: (SIMD2(cosine, -sine), SIMD2(sine, cosine) * -1, SIMD2(-(cosine * middle.x) + sine * middle.y, sine * middle.x + cosine * middle.y)))

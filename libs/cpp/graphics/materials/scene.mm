@@ -44,7 +44,7 @@
 #include "graphics/scheduling/transients.hpp"
 #include "library.hpp"
 #include "sampler.hpp"
-#include "scene_records.h"
+#include "scene.hpp"
 
 #pragma clang assume_nonnull begin
 

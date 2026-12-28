@@ -1,32 +1,24 @@
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum ResourceAccess: Sendable {
-    case read(stages: MTLStages)
-    case write(stages: MTLStages)
-    case readWrite(stages: MTLStages)
+@MemberwiseInit(.public) public struct ResourceAccess: Equatable, Sendable {
+    public var reads: MTLStages = []
+    public var writes: MTLStages = []
 
-    var readStages: MTLStages {
-        switch self {
-        case .read(let stages), .readWrite(let stages): stages
-        case .write: []
-        }
-    }
+    public static func read(stages: MTLStages) -> Self { Self(reads: stages) }
+    public static func write(stages: MTLStages) -> Self { Self(writes: stages) }
+    public static func readWrite(stages: MTLStages) -> Self { Self(reads: stages, writes: stages) }
 
-    var writeStages: MTLStages {
-        switch self {
-        case .write(let stages), .readWrite(let stages): stages
-        case .read: []
-        }
-    }
+    var stages: MTLStages { reads.union(writes) }
+    var textureUsage: MTLTextureUsage { [reads.isEmpty ? [] : .shaderRead, writes.isEmpty ? [] : .shaderWrite] }
 
-    func staged(in stages: MTLStages) -> Self {
-        switch self {
-        case .read: .read(stages: stages)
-        case .write: .write(stages: stages)
-        case .readWrite: .readWrite(stages: stages)
-        }
+    func staged(in stages: MTLStages) -> Self { Self(reads: reads.isEmpty ? [] : stages, writes: writes.isEmpty ? [] : stages) }
+
+    mutating func formUnion(_ other: Self) {
+        reads.formUnion(other.reads)
+        writes.formUnion(other.writes)
     }
 }
 
@@ -34,8 +26,6 @@ public struct PassResourceUsage: Sendable {
     public let resource: any MTLAllocation
     public let access: ResourceAccess
     let storageRegions: [StorageIdentity.Region]
-
-    var stages: MTLStages { access.readStages.union(access.writeStages) }
 }
 
 extension PassResourceUsage {
@@ -77,12 +67,12 @@ extension PassResourceUsage {
     func staged(in stages: MTLStages) -> Self { Self(resource: resource, access: access.staged(in: stages), storageRegions: storageRegions) }
 
     static func validate(_ usages: [Self], stages: MTLStages) throws(RenderingError) {
-        try RenderingError.require(usages.allSatisfy { usage in stages.isSuperset(of: usage.stages) }, .encoderStages(stages))
+        try RenderingError.require(usages.allSatisfy { usage in stages.isSuperset(of: usage.access.stages) }, .encoderStages(stages))
     }
 
     package static func validateTextureBindings(_ usages: [Self]) throws(RenderingError) {
         let conflicts = usages.indices.contains { index in
-            usages[index].resource is any MTLTexture && !usages[index].access.writeStages.isEmpty
+            usages[index].resource is any MTLTexture && !usages[index].access.writes.isEmpty
                 && usages.indices.contains { other in other != index && StorageIdentity.overlaps(usages[index].storageRegions, usages[other].storageRegions) }
         }
         try RenderingError.require(!conflicts, .disjointStorage)

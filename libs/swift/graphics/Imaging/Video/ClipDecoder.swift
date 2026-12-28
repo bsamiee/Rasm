@@ -44,6 +44,11 @@ public actor ClipDecoder {
         func advanced(onto sample: Sample, before next: Sample?) -> Self { Self(reader: reader, samples: samples, start: sample.time, shown: sample, next: next) }
     }
 
+    private enum Position: Hashable, Sendable {
+        case live
+        case exact
+    }
+
     private struct Live: Sendable {
         var latest: Result<Frame, RenderingError>?
         var wanted: Duration?
@@ -61,34 +66,39 @@ public actor ClipDecoder {
     }
 
     public nonisolated let length: Duration
+    public nonisolated let width: Int
+    public nonisolated let height: Int
+    public nonisolated let framesPerSecond: Double
+    private nonisolated let ending: Ending
+    private nonisolated let url: URL
     private let asset: AVURLAsset
     private let track: AVAssetTrack
     private let format: OSType
     private let size: CGSize
     private let turn: CGAffineTransform
-    private let ending: Ending
     private let longestSide: Int?
     private let queue: ImagingQueue
-    private let order = AsyncLock()
+    private let order = AsyncLock(keyedBy: Position.self)
     private nonisolated let live = Mutex(Live())
-    private var run: Run?
-    private var drawn: (sample: Duration, picture: ImageTexture)?
+    private var runs: [Position: Run] = [:]
+    private var drawn: [Position: (sample: Duration, picture: ImageTexture)] = [:]
 
     public init(_ url: URL, ending: Ending = .loop, longestSide: Int? = nil, using queue: ImagingQueue, within memory: PixelBudget = .memory) async throws(RenderingError) {
         let asset = AVURLAsset(url: url)
         let refusal: (NSError) -> RenderingError = { _ in Task.isCancelled ? .cancelled : .unreadable(url, as: "a clip") }
-        let (track, range, size, turn, description) = try await RenderingError.bridging(as: refusal) {
+        let (track, range, size, turn, description, rate) = try await RenderingError.bridging(as: refusal) {
             let track =
                 switch try await asset.shownVideoTrack() {
                 case let track?: track
                 case nil: throw RenderingError.unreadable(url, as: "a clip")
                 }
-            let (range, size, turn, descriptions) = try await track.load(.timeRange, .naturalSize, .preferredTransform, .formatDescriptions)
-            return (track, range, size, turn, descriptions.first)
+            let (range, size, turn, descriptions, rate) = try await track.load(.timeRange, .naturalSize, .preferredTransform, .formatDescriptions, .nominalFrameRate)
+            return (track, range, size, turn, descriptions.first, Double(rate))
         }
         try RenderingError.require(range.end.isNumeric && range.end > .zero && size.width > 0 && size.height > 0, .region)
-        let (width, height) = try size.fittedPixels(longestSide: longestSide ?? .max)
+        let (width, height) = try CGRect(origin: .zero, size: size).applying(turn).size.fittedPixels(longestSide: longestSide ?? .max)
         try memory.admit(width: width, height: height, bytesPerPixel: MemoryLayout<SIMD4<Float16>>.stride)
+        self.url = url
         self.asset = asset
         self.track = track
         self.size = size
@@ -96,9 +106,15 @@ public actor ClipDecoder {
         self.ending = ending
         self.longestSide = longestSide
         self.queue = queue
+        (self.width, self.height) = (width, height)
+        framesPerSecond = rate > 0 ? rate : 30
         length = .seconds(range.end.seconds)
         format = description?.holdsBytes == true ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_64RGBAHalf
     }
+
+    public nonisolated var timeline: ImageTimeline { .range(.zero..<length, framesPerSecond: framesPerSecond) }
+
+    public nonisolated var sound: ClipSound { ClipSound(url, loop: ending == .loop ? length : nil) }
 
     // --- [FRAMES]
 
@@ -111,37 +127,39 @@ public actor ClipDecoder {
         return try latest?.get()
     }
 
-    public func exactFrame(at time: Duration) async throws(RenderingError) -> Frame {
-        try await order.withLock { () async throws(RenderingError) in
+    public func exactFrame(at time: Duration) async throws(RenderingError) -> Frame { try await frame(at: time, from: .exact) }
+
+    private func frame(at time: Duration, from position: Position) async throws(RenderingError) -> Frame {
+        try await order.withLock(for: position) { () async throws(RenderingError) in
             let moment = max(time, .zero) + rounding
             let place =
                 switch ending {
                 case .hold: moment
                 case .loop: Duration(attoseconds: moment.attoseconds % length.attoseconds)
                 }
-            let sample = try await sample(at: place)
-            let picture = try await picture(of: sample)
+            let sample = try await sample(at: place, from: position)
+            let picture = try await picture(of: sample, for: position)
             return Frame(picture: picture, time: moment - place + sample.time)
         }
     }
 
     private func follow() async {
         while let time = live.withLock({ held in held.next() }) {
-            let read = await Result { () async throws(RenderingError) in try await exactFrame(at: time) }
+            let read = await Result { () async throws(RenderingError) in try await frame(at: time, from: .live) }
             live.withLock { held in held.latest = read }
         }
     }
 
     // --- [READING]
 
-    private func sample(at place: Duration) async throws(RenderingError) -> Sample {
+    private func sample(at place: Duration, from position: Position) async throws(RenderingError) -> Sample {
         let start =
-            switch run.take() {
+            switch runs.removeValue(forKey: position) {
             case let held? where held.reaches(place): held
             default: try await opened(at: place)
             }
         let reached = try await advanced(start, to: place)
-        run = reached
+        runs[position] = reached
         return reached.shown
     }
 
@@ -157,14 +175,14 @@ public actor ClipDecoder {
         let (reader, samples) = try RenderingError.bridging(as: refusal) {
             let reader = try AVAssetReader(asset: asset)
             reader.timeRange = CMTimeRange(start: CMTime(start), duration: .positiveInfinity)
-            let settings: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: format, kCVPixelBufferMetalCompatibilityKey as String: true]
+            let settings: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: format, kCVPixelBufferMetalCompatibilityKey as String: true, AVVideoAllowWideColorKey: true]
             let samples = reader.outputProvider(for: AVAssetReaderTrackOutput(track: track, outputSettings: settings))
             try reader.start()
             return (reader, samples)
         }
         return switch try await read(samples) {
         case let first?: Run(reader: reader, samples: samples, start: start, shown: first, next: try await read(samples))
-        case nil: throw .unreadable(asset.url, as: "a clip")
+        case nil: throw .unreadable(url, as: "a clip")
         }
     }
 
@@ -177,12 +195,12 @@ public actor ClipDecoder {
         }
     }
 
-    private func refusal(_: NSError) -> RenderingError { Task.isCancelled ? .cancelled : .unreadable(asset.url, as: "a clip") }
+    private func refusal(_: NSError) -> RenderingError { Task.isCancelled ? .cancelled : .unreadable(url, as: "a clip") }
 
     // --- [DRAWING]
 
-    private func picture(of sample: Sample) async throws(RenderingError) -> ImageTexture {
-        switch drawn {
+    private func picture(of sample: Sample, for position: Position) async throws(RenderingError) -> ImageTexture {
+        switch drawn[position] {
         case let drawn? where drawn.sample == sample.time: return drawn.picture
         default:
             let coded = sample.image.withUnsafeBuffer { buffer in CIImage(cvPixelBuffer: buffer) }
@@ -192,7 +210,7 @@ public actor ClipDecoder {
             let texture = try queue.makeTexture(width: width, height: height)
             try await queue.render(image, to: texture)
             let picture = try queue.picture(rendered: texture)
-            drawn = (sample.time, picture)
+            drawn[position] = (sample.time, picture)
             return picture
         }
     }

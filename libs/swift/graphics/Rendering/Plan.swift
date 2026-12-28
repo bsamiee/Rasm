@@ -370,16 +370,14 @@ extension TransientPool {
                 command.allowsSpareArguments = true
                 return command
             }
-            var pass = Pass.render(descriptor: draw.descriptor(in: places, isEnding: isEnding), label: group[0].function) { commands }
-            pass.weight = group.reduce(0) { total, step in total + step.weight }
-            return pass
+            return Pass.render(descriptor: draw.descriptor(in: places, isEnding: isEnding), label: group[0].function, weight: group.reduce(0) { total, step in total + step.weight }) { commands }
         case nil:
             let step = group[0]
             let origin: [Pass.Binding: Pass.Argument] = step.origin == .zero ? [:] : [.buffer(Int(grid_origin_slot)): .value(step.origin)]
             var pass = Pass(
                 step.function, bindings: try arguments(of: step, at: .main, in: places).merging(origin) { _, origin in origin }, library: library, constants: step.constants, linkage: step.linkage,
-                grid: try step.grid(in: places))
-            (pass.allowsSpareArguments, pass.weight, pass.cut) = (true, step.weight, step.cut)
+                grid: try step.grid(in: places), cut: step.cut, weight: step.weight)
+            pass.allowsSpareArguments = true
             return pass
         }
     }

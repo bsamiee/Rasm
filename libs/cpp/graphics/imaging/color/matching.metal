@@ -70,8 +70,7 @@ static inline auto correction(const uint bin, const uint bins, const Cumulative 
 static inline auto limited(const float3 lab, const float3 displacement, const Color_match settings) -> float3 {
     const float chroma = metal::length(lab.yz) / settings.neutral_reach;
     const float gray = settings.neutral_protection / (1.0F + chroma * chroma);
-    const float3 offset = (lab - float3(settings.protected_color)) / settings.protected_reach;
-    const float held = settings.protection * metal::exp(-0.5F * metal::length_squared(offset));
+    const float held = settings.protection * gaussian_weight(metal::distance_squared(lab, float3(settings.protected_color)), settings.protected_reach);
     const float3 change = displacement * (settings.strength * (1.0F - held)) * float2(settings.tone, settings.color * (1.0F - gray)).xyy;
     const float excess = metal::length(change) / settings.limit;
     return change / metal::sqrt(1.0F + excess * excess);

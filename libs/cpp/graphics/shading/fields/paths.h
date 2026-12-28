@@ -60,6 +60,14 @@ typedef struct SUBJECT(form) field_branch_bends {
     metal_seed_parameters seed;
 } field_branch_bends;
 
+typedef struct SUBJECT(form) field_branch_girth {
+    float tip PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Radius of a growing tip");
+    float widest PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Radius no branch grows beyond");
+    float power PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Radii raised to this power add up at a fork. 2 keeps the area of the cut, as trees do, and 3 the effort of the flow, as vessels do")
+        USUAL(1.8F, 3.0F);
+    float thickening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius gained for each meter back from the tip") USUAL(0.0F, 0.01F);
+} field_branch_girth;
+
 // --- [TREE]
 
 typedef struct field_tree {
@@ -110,6 +118,7 @@ typedef struct field_nearest {
 static_assert(sizeof(field_waypoint) == 40U && alignof(field_waypoint) == 4U);
 static_assert(sizeof(field_branch_station) == 32U && alignof(field_branch_station) == 4U && __builtin_offsetof(field_branch_station, parent) == 24U);
 static_assert(sizeof(field_branch_bends) == 40U && alignof(field_branch_bends) == 4U && __builtin_offsetof(field_branch_bends, seed) == 28U);
+static_assert(sizeof(field_branch_girth) == 16U && alignof(field_branch_girth) == 4U);
 static_assert(sizeof(field_tree) == 68U && alignof(field_tree) == 4U && __builtin_offsetof(field_tree, first_node) == 20U);
 static_assert(sizeof(field_tree_node) == 112U && alignof(field_tree_node) == 4U);
 static_assert(sizeof(field_tree_leaf) == 68U && alignof(field_tree_leaf) == 4U && __builtin_offsetof(field_tree_leaf, widths) == 48U);
@@ -323,12 +332,8 @@ struct Path_tree {
     }
 
     MEANING("Whether a piece was drawn on another side of the body than the one that looks out this way") auto turned_away(const field_tree_leaf leaf, const float3 outward) const -> bool {
-        constexpr float upright = 0x1p-10F;
-        const auto beyond = [&] {
-            const float3 up = facing(leaf, 0.5F * (leaf.shares.x + leaf.shares.y));
-            return metal::any(up != 0.0F) && metal::dot(up, outward) <= upright;
-        };
-        return metal::any(outward != 0.0F) && beyond();
+        const float3 up = facing(leaf, 0.5F * (leaf.shares.x + leaf.shares.y));
+        return metal::any(up != 0.0F) && metal::dot(up, outward) <= 0x1p-10F;
     }
 
     auto nearer(const float3 point, const Path_search search, const field_tree_leaf leaf, const uint index, const Path_place best) const -> Path_place {
@@ -349,7 +354,7 @@ struct Path_tree {
             };
             return gap <= seam ? compared() : best;
         };
-        return leaf.source == field_none || turned_away(leaf, search.facing) ? best : met();
+        return leaf.source == field_none || (metal::any(search.facing != 0.0F) && turned_away(leaf, search.facing)) ? best : met();
     }
 
     auto nearest(const float3 point, const Path_search search, const Path_place start) const -> Path_place {
@@ -435,28 +440,25 @@ typedef struct SUBJECT(form) field_stroke {
 #ifdef __METAL_VERSION__
     auto tree() const -> Path_tree { return {reinterpret_cast<const device field_tree*>(waypoints.first)}; }
 
-    [[gnu::always_inline]] auto nearest(const Path_tree drawn, const float3 from, const float3 facing, const float within) const -> Stroke_place {
+    [[gnu::always_inline]] auto drawn(const Path_tree tree, const Surface_location at, const float within) const -> Drawn_stroke {
+        const bool enclosing = enclosed != 0U;
         const float2 repeat(period);
         const bool2 repeated = repeat > 0.0F;
-        const float2 cell = metal::select(from.xy, from.xy - repeat * metal::floor(from.xy / repeat), repeated);
-        const Path_search search{within, width, facing};
-        return fold(
-            Steps<9U>(metal::any(repeated) ? 9U : 1U), Stroke_place{float3(cell, from.z), Path_place::beyond(within)}, [&](const uint index, const Stroke_place held) __attribute__((always_inline)) {
+        const float2 cell = metal::select(at.point.xy, at.point.xy - repeat * metal::floor(at.point.xy / repeat), repeated);
+        const float3 outward = at.normal();
+        const Path_search search{enclosing ? INFINITY : within, width, outward};
+        const Stroke_place seen = fold(Steps<9U>(metal::any(repeated) ? 9U : 1U),
+            Stroke_place{float3(cell, at.point.z), Path_place::beyond(search.reach)},
+            [&](const uint index, const Stroke_place held) __attribute__((always_inline)) {
                 const uint middle = (index + 4U) % 9U;
                 const int2 step = int2(uint2(middle % 3U, middle / 3U)) - 1;
                 const auto image = [&]() __attribute__((always_inline)) {
-                    const float3 point(cell + float2(step) * repeat, from.z);
-                    const Path_place place = drawn.nearest(point, search, Path_place::beyond(held.place.distance));
+                    const float3 point(cell + float2(step) * repeat, at.point.z);
+                    const Path_place place = tree.nearest(point, search, Path_place::beyond(held.place.distance));
                     return place.found() ? Stroke_place{point, place} : held;
                 };
                 return metal::any(step != 0 && !repeated) ? held : image();
             });
-    }
-
-    [[gnu::always_inline]] auto drawn(const Path_tree tree, const Surface_location at, const float within) const -> Drawn_stroke {
-        const bool enclosing = enclosed != 0U;
-        const float3 outward = at.normal();
-        const Stroke_place seen = nearest(tree, at.point, outward, enclosing ? INFINITY : within);
         const auto found = [&]() __attribute__((always_inline)) -> Drawn_stroke {
             const field_nearest line = tree.answer(seen.point, seen.place);
             const float2 change = tree.swelling(seen.place);
@@ -481,8 +483,8 @@ typedef struct SUBJECT(form) field_stroke {
     template <typename Read>
     [[gnu::always_inline]] auto operator()(const Field_site at, const Read read) const -> Field_sample {
         const Path_tree tree{reinterpret_cast<const device field_tree*>(read.rows(waypoints))};
-        const bool hidden = enclosed == 0U && width <= 0.0F && tree.widest() > 0.0F;
-        const Drawn_stroke stroke = hidden ? Drawn_stroke{.seen = {at.point, Path_place::beyond(reach)}} : drawn(tree, at.location(), reach);
+        const Drawn_stroke stroke = drawn(tree, at.location(), reach);
+        const bool shown = enclosed != 0U || width > 0.0F || tree.widest() <= 0.0F;
         const auto placed = [&] {
             const Dual<2> beside = safe_div(stroke.across, stroke.breadth);
             return Field_sample(min(stroke.edge, reach), stroke.along, stroke.pressure, max(min(beside, 1.0F), -1.0F));
@@ -508,7 +510,7 @@ typedef struct SUBJECT(form) field_stroke {
                 return Field_sample(float4(float3(stroke.line.heading), float(stroke.line.contour)));
             }
         };
-        return stroke.seen.place.found() ? answered() : Field_sample(float4(reading == field_stroke_reading_place ? reach : 0.0F, 0.0F, 0.0F, 0.0F));
+        return shown && stroke.seen.place.found() ? answered() : Field_sample(float4(reading == field_stroke_reading_place ? reach : 0.0F, 0.0F, 0.0F, 0.0F));
     }
 #endif
 } field_stroke;
@@ -537,6 +539,11 @@ field_branch_turned(const field_branch_bends* _Nonnull bends, packed_float3 head
 
 [[gnu::nothrow]] MEANING("Puts the bends of every piece between its two ends, which stay where they are. Gives the rows that takes, and writes them where capacity holds that many") size_t
 field_branches_bend(const field_branch_station* _Nullable stations, size_t count, const field_branch_bends* _Nonnull bends, field_branch_station* _Nullable bent, size_t capacity);
+
+[[gnu::nothrow]] MEANING("Trims trees back to a moment. A piece its tip was on ends where the tip was, and what came later goes. A girth gives each place the radius it has by then, without one it "
+                         "keeps its own. Gives "
+                         "the rows that takes, never more than there were, and writes them where capacity holds that many") size_t
+field_branches_trim(const field_branch_station* _Nullable stations, size_t count, float time, const field_branch_girth* _Nullable girth, field_branch_station* _Nullable trimmed, size_t capacity);
 
 [[gnu::nothrow]] MEANING("Bytes of the tree over these waypoints, 0 where they need more than field_tree_leaf_limit leaves") size_t field_tree_size(
     const field_waypoint* _Nullable waypoints, uint32_t count);

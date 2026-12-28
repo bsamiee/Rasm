@@ -30,16 +30,6 @@ static inline auto quadratic_roots(const Quadratic_equation equation, const floa
     return metal::copysign(1.0F, equation.half_linear) > 0.0F ? float2(root, conjugate) : float2(conjugate, root);
 }
 
-template <typename Speed>
-[[gnu::always_inline]] static inline auto traveled_length(const float2 range, const Speed speed) -> float {
-    constexpr float2 nodes(0.3399810436F, 0.8611363116F);
-    constexpr float2 node_shares(0.6521451549F, 0.3478548451F);
-    const float half_width = 0.5F * (range.y - range.x);
-    const float middle = 0.5F * (range.x + range.y);
-    const auto speeds = [&](const float node) { return speed(middle - half_width * node) + speed(middle + half_width * node); };
-    return half_width * metal::dot(node_shares, float2(speeds(nodes.x), speeds(nodes.y)));
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [QUADRATICS]
@@ -113,10 +103,6 @@ struct Quadratic_arc {
     auto at(const float t) const -> float2 { return sampled(float2(t), start, control, end).position; }
 
     auto velocity(const float t) const -> float2 { return 2.0F * sampled(float2(t), start, control, end).tangent; }
-
-    auto length(const float2 range) const -> float {
-        return traveled_length(range, [&](const float t) { return metal::length(velocity(t)); });
-    }
 
     auto between(const float2 range) const -> Quadratic_arc { return {at(range.x), metal::mix(metal::mix(start, control, range.x), metal::mix(control, end, range.x), range.y), at(range.y)}; }
 
@@ -329,7 +315,12 @@ struct Cubic_curve {
     }
 
     auto length(const float2 range) const -> float {
-        return traveled_length(range, [&](const float t) { return metal::length(velocity(t)); });
+        constexpr float2 nodes(0.3399810436F, 0.8611363116F);
+        constexpr float2 node_shares(0.6521451549F, 0.3478548451F);
+        const float half_width = 0.5F * (range.y - range.x);
+        const float middle = 0.5F * (range.x + range.y);
+        const auto speeds = [&](const float node) { return metal::length(velocity(middle - half_width * node)) + metal::length(velocity(middle + half_width * node)); };
+        return half_width * metal::dot(node_shares, float2(speeds(nodes.x), speeds(nodes.y)));
     }
 };
 

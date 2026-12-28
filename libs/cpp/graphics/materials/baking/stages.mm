@@ -139,7 +139,7 @@ struct Stages::Tile_run {
 
     auto losses() const -> id<MTLBuffer> _Nullable { return held.losses != nil ? held.losses : scratch("losses", stages.most(&Forming_plan::losses), sizeof(Stored_loss)); }
 
-    auto worn() const -> id<MTLBuffer> _Nullable { return scratch("worn", stages.most(&Forming_plan::rows), depth_size); }
+    auto worn() const -> id<MTLBuffer> _Nullable { return scratch("worn", stages.most(&Forming_plan::rows), sizeof(Stored_wear)); }
 
     auto reached() const -> id<MTLBuffer> _Nullable { return scratch("reached", stages.most(&Forming_plan::rows) != 0U ? 1U : 0U, 1U); }
 
@@ -189,7 +189,7 @@ struct Stages::Tile_run {
             .kept = 0U,
             .top = 0U,
             .base = 0U,
-            .worn = address(worn(), step.worn, depth_size),
+            .worn = address(worn(), step.worn, sizeof(Stored_wear)),
             .taken = 0U,
             .found = 0U,
             .reached = address(reached(), step.worn != 0U ? 1U : 0U, 1U),
@@ -216,12 +216,11 @@ struct Stages::Tile_run {
             auto settings = standing(step, stages.region_within(tile, continued, found));
             settings.finest = maps.finest;
             settings.lane = maps.lane;
-            settings.windowed = maps.windowed;
-            recorder.enqueue(stages.at_points(Recorder::pass({.name = "material_surrounded"},
+            recorder.enqueue(stages.environment.supply(stages.at_points(Recorder::pass({.name = "material_surrounded"},
                 tile,
-                {maps.sky, maps.curvature, maps.ground, maps.runoff, maps.regions, maps.heights, maps.washed, borrowed(stages.environment.given.mesh), maps.soil, maps.unworn},
+                {maps.sky, maps.ground, maps.runoff, maps.regions, maps.heights, maps.washed, maps.soil, maps.unworn},
                 {{3U, before}, {4U, after}, {5U, step.worn != 0U ? reached() : nil}},
-                settings)));
+                settings))));
         });
     }
 
@@ -276,11 +275,12 @@ struct Stages::Tile_run {
     auto start(const Forming_step& step) const -> void {
         const auto& bounds = recorder.domain.bounds;
         const auto maps = stages.placement.value_or(Placement_maps{});
-        auto placing = stages.at_points(Recorder::pass({.name = "material_placed"},
+        const auto& environment = stages.environment;
+        auto placing = environment.supply(stages.at_points(Recorder::pass({.name = "material_placed"},
             tile,
-            {borrowed(bounds.positions), borrowed(bounds.charts), maps.relief, maps.distances, maps.units, borrowed(stages.environment.given.mesh)},
+            {borrowed(bounds.positions), borrowed(bounds.charts), maps.relief, maps.distances, maps.units, environment.supplied(material_property_region)},
             {{3U, maps.stock}, {4U, state(step.after)}, {5U, maps.rows}, {6U, maps.outlines}},
-            standing(step, region())));
+            standing(step, region()))));
         bind(placing, 7U, range(places(), step.place, stages.place_size_));
         recorder.enqueue(placing);
         surround(step, surveyed(&Stage_surveys::output, 0U), nil, state(step.after));
@@ -418,7 +418,7 @@ auto Stages::tile_bytes() const -> std::size_t {
     const auto states = most(&Forming_plan::states) * library.state_size;
     const auto copies = recorder.domain.bounds.overlap > 0.0F ? 3U * states / parts : 0U;
     const auto exposure = std::ranges::contains(program->surfaces.nodes, weathering_stage, &Node::stage) ? library.state_size : 0U;
-    const auto history = most(&Forming_plan::rows) * depth_size + most(&Forming_plan::depths) * depth_size + most(&Forming_plan::losses) * sizeof(Stored_loss)
+    const auto history = most(&Forming_plan::rows) * sizeof(Stored_wear) + most(&Forming_plan::depths) * depth_size + most(&Forming_plan::losses) * sizeof(Stored_loss)
                          + most(&Forming_plan::places) * place_size_ + (losing_ ? 1U : 0U);
     const auto samples =
         std::ranges::fold_left(std::views::indices(evaluations.plan.evaluations.size()) | std::views::transform([this](std::size_t each) { return evaluations.texel_bytes(each); }), 0UZ, std::plus{});

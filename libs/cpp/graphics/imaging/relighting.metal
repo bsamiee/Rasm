@@ -82,8 +82,7 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
             const uint2 at = beside(step * float(spacing));
             const float other = metal::log2(metal::max(input.read(at).r, darkest_share));
             const bool joined = metal::abs(read_depth(shading::sample_position(at)) - center) < gap;
-            const float difference = (other - level) / span;
-            return joined ? held + metal::exp(-0.25F * metal::length_squared(step) - 0.5F * difference * difference) * float2(other, 1.0F) : held;
+            return joined ? held + gaussian_weight(metal::length_squared(step), M_SQRT2_F) * gaussian_weight((other - level) * (other - level), span) * float2(other, 1.0F) : held;
         });
         return metal::exp2(safe_div(sum.x, sum.y, level));
     };

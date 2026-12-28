@@ -27,6 +27,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "geometry/meshes/interface_digest.h"
 #include "graphics/shading/primitives.h"
 #include "scene.hpp"
 #include "topology.hpp"
@@ -603,7 +604,9 @@ auto Scene::nearest(const Eigen::Vector3f& point, std::uint32_t body, std::uint3
     return found.site.body != absent ? std::optional{found} : std::nullopt;
 }
 
-// --- [FAILURES]
+// --- [INTERFACE]
+
+extern "C" mesh_status mesh_interface_verify(uint64_t digest) noexcept { return digest == meshes_interface_digest ? mesh_status_done : mesh_status_unsupported; }
 
 extern "C" const char* mesh_status_describe(mesh_status status) noexcept {
     switch (status) {
@@ -619,6 +622,8 @@ extern "C" const char* mesh_status_describe(mesh_status status) noexcept {
         return "The caller abandoned the work";
     case mesh_status_failed:
         return "The ray tracing library failed";
+    case mesh_status_unsupported:
+        return "The library was built from other headers than its caller";
     }
 }
 

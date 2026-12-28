@@ -40,16 +40,16 @@ typedef struct SUBJECT(tone) Video_raster {
     float picture PARAMETER(parameter_unit_second, 1e-6F, 1e-3F, "Part of a line that holds picture");
     float lead PARAMETER(parameter_unit_second, 0.0F, 1e-3F, "Time from the sync edge, where a line starts, to the picture");
     float sync PARAMETER(parameter_unit_second, 0.0F, 1e-3F, "Length of the sync pulse");
-    uint32_t lines MEANING("Lines of a frame, blanked ones among them, the height of every signal texture");
-    uint32_t active MEANING("Lines of a frame that hold picture, the last ones of each field");
-    uint32_t field_sync MEANING("Lines of long sync pulses that open a field");
+    uint32_t lines PARAMETER(parameter_unit_one, 0U, video_line_limit, "Lines of a frame, blanked ones among them, the height of every signal texture");
+    uint32_t active PARAMETER(parameter_unit_one, 0U, video_line_limit, "Lines of a frame that hold picture, the last ones of each field");
+    uint32_t field_sync PARAMETER(parameter_unit_one, 0U, 64U, "Lines of long sync pulses that open a field");
     Video_scan_mode scan MEANING("Progressive scan or the order of interlaced fields");
 } Video_raster;
 
 typedef struct Video_carrier {
     Video_color_system system MEANING("How color rides on the carrier");
-    uint32_t cycles MEANING("Whole carrier cycles in a run of lines");
-    uint32_t run MEANING("Lines in that run");
+    uint32_t cycles PARAMETER(parameter_unit_one, 0U, 0x7FFFFFFFU, "Whole carrier cycles in a run of lines");
+    uint32_t run PARAMETER(parameter_unit_one, 0U, 0x7FFFFFFFU, "Lines in that run");
 } Video_carrier;
 
 typedef struct SUBJECT(tone) Video_band {
@@ -105,7 +105,7 @@ typedef struct SUBJECT(tone) Video_patch {
     float key PARAMETER(parameter_unit_one, -1.0F, 2.0F, "Level of the driving signal it takes the place of this one above");
     float key_width PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Range of levels the change takes, 0 without a key") USUAL(0.0F, 0.2F);
     float pull PARAMETER(parameter_unit_second, -1e-3F, 1e-3F, "Time a line is moved by where the driving signal is white") USUAL(-1e-5F, 1e-5F);
-    uint32_t kept_sync MEANING("1 where sync and burst pass untouched, as through a mixer that puts them back");
+    uint32_t kept_sync PARAMETER(parameter_unit_one, 0U, 1U, "Whether sync and burst pass untouched, as through a mixer that puts them back");
 } Video_patch;
 
 // --- [CHANNEL]
@@ -132,7 +132,7 @@ typedef struct SUBJECT(tone) Video_decoder {
     float comb PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of color averaged with neighboring lines");
     float comb_luma PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the carrier the comb takes from luma, a trap taking the rest");
     float comb_caution PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Weight the comb gives up for each step of luma between lines, 0 combing always");
-    uint32_t comb_lines MEANING("Lines of a field between taps of the comb, 0 or 1 for the next line and 2 for PAL");
+    uint32_t comb_lines PARAMETER(parameter_unit_one, 0U, video_line_limit, "Lines of a field between taps of the comb, 0 or 1 for the next line and 2 for PAL");
     float peaking PARAMETER(parameter_unit_one, -1.0F, 8.0F, "Boost of fine luma, the sharpness control");
 } Video_decoder;
 

@@ -121,6 +121,7 @@ typedef enum parameter_unit : uint32_t {
     parameter_unit_watt_per_square_meter_steradian UCUM("W.m-2.sr-1"),
     parameter_unit_watt_per_cubic_meter_steradian UCUM("W.m-3.sr-1"),
     parameter_unit_candela_per_square_meter UCUM("cd.m-2"),
+    parameter_unit_lux UCUM("lx"),
     parameter_unit_stop UCUM("{stop}") MEANING("Doublings of light"),
     parameter_unit_short_side UCUM("{short_side}") MEANING("Share of the whole picture's shorter side"),
     parameter_unit_drawing UCUM("{drawing}") MEANING("Length in the units of the page or the points supplied, until a host places them"),
