@@ -187,7 +187,6 @@ extension MaterialBake {
     }
 }
 
-
 // --- [GEOMETRY] ------------------------------------------------------------------------
 
 struct ShapeVertices: Sendable {
