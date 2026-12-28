@@ -24,28 +24,28 @@ enum { material_strand_grades = 7, material_strand_visits = 640, material_strand
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(pattern) material_strands {
-    float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Median length of a strand") USUAL(0.001F, 0.3F);
-    float length_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Halvings and doublings the lengths reach either side of the median");
-    float width PARAMETER(parameter_unit_meter, 0.000001F, 1.0F, "Median width of a strand, shoulders included") USUAL(0.00001F, 0.001F);
-    float width_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Halvings and doublings the widths reach either side of the median");
+    float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Median length of a strand") USUAL(0.001F, 0.3F) PER_PIECE;
+    float length_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Halvings and doublings the lengths reach either side of the median") PER_PIECE;
+    float width PARAMETER(parameter_unit_meter, 0.000001F, 1.0F, "Median width of a strand, shoulders included") USUAL(0.00001F, 0.001F) PER_PIECE;
+    float width_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Halvings and doublings the widths reach either side of the median") PER_PIECE;
     float depth PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Median rise of a strand's middle line, negative where a tool cut it") USUAL(-0.00001F, 0.0001F);
     float depth_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Halvings and doublings the depths reach, a wide strand being the deep one");
-    float curvature PARAMETER(parameter_unit_per_meter, -10000.0F, 10000.0F, "Mean curvature of a strand against its guide");
-    float curvature_spread PARAMETER(parameter_unit_per_meter, 0.0F, 10000.0F, "Farthest a strand's curvature departs from the mean") USUAL(0.0F, 200.0F);
-    float orientation PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Mean angle between a strand and its guide, spiraling about a round one");
-    float orientation_spread PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Farthest a strand's angle departs from the mean, every direction being equal at half a turn");
-    float crossing PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Angle between the 2 directions strands alternate between, 0 keeping one");
-    float density PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Mean number of strands over a point, 0 for none") USUAL(0.01F, 4.0F);
-    float density_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Halvings and doublings the density reaches between bundles");
+    float curvature PARAMETER(parameter_unit_per_meter, -10000.0F, 10000.0F, "Mean curvature of a strand against its guide") PER_PIECE;
+    float curvature_spread PARAMETER(parameter_unit_per_meter, 0.0F, 10000.0F, "Farthest a strand's curvature departs from the mean") USUAL(0.0F, 200.0F) PER_PIECE;
+    float orientation PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Mean angle between a strand and its guide, spiraling about a round one") PER_PIECE;
+    float orientation_spread PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Farthest a strand's angle departs from the mean, every direction being equal at half a turn") PER_PIECE;
+    float crossing PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Angle between the 2 directions strands alternate between, 0 keeping one") PER_PIECE;
+    float density PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Mean number of strands over a point, 0 for none") USUAL(0.01F, 4.0F) PER_PIECE;
+    float density_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Halvings and doublings the density reaches between bundles") PER_PIECE;
     float pitch PARAMETER(
         parameter_unit_meter, 0.0F, 100.0F, "Distance between the lines strands follow one another along, the density then the share of places that hold one, 0 for strands strewn at random")
-        USUAL(0.0F, 0.05F);
-    float wander PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a line lies from its place over the pitch") USUAL(0.0F, 0.4F);
+        USUAL(0.0F, 0.05F) PER_PIECE;
+    float wander PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a line lies from its place over the pitch") USUAL(0.0F, 0.4F) PER_PIECE;
     float gap PARAMETER(parameter_unit_meter,
         0.0F,
         100.0F,
-        "Least distance along a line from the end of one strand to the start of the next. Places stand one longest strand apart, so lengths that vary leave longer ones");
-    float repeat PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance along the guide after which the strands return, as marks of a roll do, 0 for ones that never do") USUAL(0.0F, 2.5F);
+        "Least distance along a line from the end of one strand to the start of the next. Places stand one longest strand apart, so lengths that vary leave longer ones") PER_PIECE;
+    float repeat PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance along the guide after which the strands return, as marks of a roll do, 0 for ones that never do") USUAL(0.0F, 2.5F) PER_PIECE;
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a strand over which its ends narrow and shallow, blunt at 0 and a spindle at 1");
     float blunt PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Which end stays whole, the far one at 1, as where a dragged stone tears out, and the near one at -1. Both narrow alike at 0");
     float thinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its width and depth a strand has lost by its far end, as a hair does toward its tip") USUAL(0.0F, 0.8F);
@@ -564,6 +564,7 @@ inline auto material_strands::lanes(const bool looped, const uint most) const ->
 template <uint Visits, typename Finish>
 [[gnu::always_inline]] inline auto material_strands::strewn(const Strand_guide guide, const Finish finish) const -> Strand_sample {
     constexpr float sparing = 0.8F;
+    constexpr float steady = 8.0F;
     const bool looped = guide.closed || repeat > 0.0F;
     const Shape shape = Shape::of(*this);
     const uint halves = metal::max(Steps<(material_strand_grades + 1U) / 2U>(metal::ceil(2.0F * length_spread)).count, 1U);
@@ -580,7 +581,7 @@ template <uint Visits, typename Finish>
     const float widest_pixel = metal::min(4.0F * metal::max(widest(), extent().y * filling() / density), shortest);
     const uint most = Visits / (8U * grades.count);
     const float3 asked = fold(grades, float3(0.0F), [&](const uint grade, const float3 held) { return held + graded(grade).lanes(looped, most).asked(widest_pixel); });
-    const float searched = metal::saturate((float(Visits) - asked.y) / asked.x);
+    const float searched = metal::exp2(metal::floor(steady * metal::log2(metal::saturate((float(Visits) - asked.y) / asked.x))) / steady);
     const float slack = (float(Visits) - asked.y - asked.x * searched) / (asked.z * searched);
     const auto footprint = guide.footprint();
     const Dual<2> seen = frequency_clamp(max(footprint[1] / widest_pixel, footprint[0] / (widest_pixel + slack)));
@@ -679,7 +680,8 @@ template <uint Visits, typename Finish>
         const float position = among.place.x * sites;
         const float2 site = metal::floor(position - 0.5F) + float2(0.0F, 1.0F);
         const int2 columns = int2(looped ? site - sites * metal::floor(site / sites) : site);
-        const int bundle = density_spread > 0.0F ? int(metal::floor((line + 0.5F) * spacing / (bundle_span * among.reach))) : 0;
+        const float gathered = bundle_span * (spacing + longest * (0.5F * among.arc.y + 0.125F * curvature_limit * longest));
+        const int bundle = density_spread > 0.0F ? int(metal::floor((line + 0.5F) * spacing / gathered)) : 0;
         const auto bundled = [&] { return float2(richness(among.key, columns.x, bundle), richness(among.key, columns.y, bundle)); };
         const float2 odds = density_spread > 0.0F && (looped || row == 0U || bundle != laid.bundle) ? bundled() : laid.odds;
         const auto column_words = [&](const int column) { return pcg(uint4(as_type<uint2>(int2(column, int(line))), among.key, 0U)); };
