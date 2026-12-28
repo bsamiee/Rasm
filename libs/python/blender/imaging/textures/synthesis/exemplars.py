@@ -1,6 +1,7 @@
 """Photographs and scans a synthesis takes its patches from, where a patch of one lies, and what patches of them show at any texel."""
 
 from collections.abc import Iterable, Mapping, Sequence
+from itertools import starmap
 import math
 from typing import Self
 
@@ -212,7 +213,7 @@ def _splined(plane: Plane, at: NDArray[numpy.float64], periodic: tuple[bool, boo
     if order == 1:
         return numpy.stack([map_coordinates(plane[..., lane], at, numpy.float32, order=1, mode="nearest") for lane in range(plane.shape[2])], axis=1)
     low, high = numpy.floor(at.min(axis=1)).astype(numpy.intp) - 8, numpy.ceil(at.max(axis=1)).astype(numpy.intp) + 9
-    spans = (numpy.arange(first, last) for first, last in zip(low, high, strict=True))
+    spans = starmap(numpy.arange, zip(low, high, strict=True))
     near = plane[numpy.ix_(*(span % size if wraps else span.clip(0, size - 1) for span, size, wraps in zip(spans, plane.shape, periodic, strict=False)))]
     values = numpy.stack([map_coordinates(near[..., lane], at - low[:, None], numpy.float32, order=order, mode="mirror") for lane in range(plane.shape[2])], axis=1)
     return values.clip(near.min(axis=(0, 1)), near.max(axis=(0, 1)))

@@ -308,7 +308,9 @@ def _taken(shifts: Plane, parts: NDArray[numpy.intp], shares: Plane, /) -> Plane
     return numpy.einsum("ct,ctl->tl", shares, shifts[parts])
 
 
-def _mixture(owners: NDArray[numpy.int32], feather: float, inner: "tuple[slice[int, int, None], slice[int, int, None]]", /) -> tuple[NDArray[numpy.intp], NDArray[numpy.intp], NDArray[numpy.int32], Plane]:
+def _mixture(
+    owners: NDArray[numpy.int32], feather: float, inner: "tuple[slice[int, int, None], slice[int, int, None]]", /
+) -> tuple[NDArray[numpy.intp], NDArray[numpy.intp], NDArray[numpy.int32], Plane]:
     """Texels of the inner part of a window close to a seam, the texel of the window at which each meets the patch beyond it, and that patch with its share."""
     beyond = numpy.full(owners.shape, -1, numpy.int32)
     for first, second in ((numpy.s_[:-1], numpy.s_[1:]), (numpy.s_[:, :-1], numpy.s_[:, 1:])):
