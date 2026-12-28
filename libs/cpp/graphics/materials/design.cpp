@@ -577,7 +577,11 @@ struct Builder {
             return each(document.get().fields | std::views::keys, [&](const std::string& name) { return named(name, root, joined("fields", name)).transform([](std::uint32_t) static {}); });
         };
         const auto unlaid = [&] {
-            return each(document.get().chains | std::views::keys, [&](const std::string& name) {
+            const auto plain = [](const Step& step) static { return step.handed.empty() && step.repeat.field.empty(); };
+            const auto laid =
+                std::views::concat(document.get().formed, document.get().weathered) | std::views::filter(plain) | std::views::transform(&Step::chain) | std::ranges::to<std::set<std::string>>();
+            const auto rests = [&](const std::string& name) { return !laid.contains(name); };
+            return each(document.get().chains | std::views::keys | std::views::filter(rests), [&](const std::string& name) {
                 Builder scratch{.catalog = catalog, .document = document};
                 Laying bare{.fields = &document.get().fields};
                 return scratch.lay({.chain = name}, bare, 0U, joined("chains", name)).transform([](std::uint32_t) static {});
