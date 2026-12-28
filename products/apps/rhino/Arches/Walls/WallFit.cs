@@ -3,7 +3,6 @@ using Arches.Modeling;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
-using Rasm.Geometry.Sections;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -107,7 +106,7 @@ internal static class WallFit {
         double inset = tolerances.Absolute / bay.Length;
         double left = double.Max(first, bound.Min.X / bay.Length);
         double right = double.Min(last, bound.Max.X / bay.Length);
-        Seq<SectionSegment> edges = roof.Zip(roof.Tail, static (first, last) => new SectionSegment(first, last)).Strict();
+        Seq<(Complex Start, Complex End)> edges = roof.Zip(roof.Tail, static (start, end) => (Start: start, End: end)).Strict();
         Seq<double> spans = toSeq(wall.Brep.Vertices
             .Select(vertex => (vertex.Location - frame.Origin) * frame.XAxis / bay.Length)
             .Where(along => along > left + inset && along < right - inset).Distinct()).Strict();
@@ -120,9 +119,10 @@ internal static class WallFit {
             : Seq<Contact>();
     }
 
-    private static Fin<Seq<Leaf>> Leaves(Interior.Solid wall, Arch bay, Seq<SectionSegment> edges,
+    private static Fin<Seq<Leaf>> Leaves(Interior.Solid wall, Arch bay, Seq<(Complex Start, Complex End)> edges,
         double across, double floor, BoundingBox bound, Interval depths, Tolerances tolerances) {
-        double roof = edges.Choose(edge => edge.At(across)).DefaultIfEmpty(floor).Max();
+        double roof = edges.Choose(edge => (across - edge.Start.Real) / (edge.End.Real - edge.Start.Real) is >= 0d and <= 1d and var share
+            ? Some(double.Lerp(edge.Start.Imaginary, edge.End.Imaginary, share)) : None).DefaultIfEmpty(floor).Max();
         double low = double.Max(floor, bound.Min.Y / bay.Length);
         double high = double.Min(roof, bound.Max.Y / bay.Length);
         return high > low

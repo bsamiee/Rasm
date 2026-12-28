@@ -28,16 +28,17 @@ internal static class HostValues {
             static value => Decomposition.Of(value, RhinoMath.ZeroTolerance),
             static value => Matrix(value.Composed)),
         new Wire<Cage>().Map(
-            static cage => BezierVolume.Validated(cage.UCount - 1, cage.VCount - 1, cage.WCount - 1, toSeq(
+            static cage => ControlNet.Bezier([cage.UCount - 1, cage.VCount - 1, cage.WCount - 1], toSeq(
                 from w in Enumerable.Range(0, cage.WCount)
                 from v in Enumerable.Range(0, cage.VCount)
                 from u in Enumerable.Range(0, cage.UCount)
                 select cage[u, v, w].ToVector3D()).Strict()),
-            static volume => new Cage(volume.UDegree + 1, volume.VDegree + 1, volume.WDegree + 1, [
-                .. from u in Enumerable.Range(0, volume.UDegree + 1)
-                   from v in Enumerable.Range(0, volume.VDegree + 1)
-                   select Enumerable.Range(0, volume.WDegree + 1).Select(w => volume[u, v, w].ToPoint3d()).ToArray(),
-            ])),
+            static net => Fault.Unless(net.Axes.Count is 3 && !net.IsRational && net.Axes.ForAll(static axis => axis.IsBezier), RhinoReason.Unsupported, (net.Axes.Count, net.IsRational))
+                .Map(_ => new Cage(net.Axes[0].Count, net.Axes[1].Count, net.Axes[2].Count, [
+                    .. from u in Enumerable.Range(0, net.Axes[0].Count)
+                       from v in Enumerable.Range(0, net.Axes[1].Count)
+                       select Enumerable.Range(0, net.Axes[2].Count).Select(w => net[u, v, w].ToPoint3d()).ToArray(),
+                ]))),
         new Wire<Grasshopper2.Types.Numeric.Angle>().Map<UnitsNet.Angle>(
             static angle => UnitsNet.Angle.FromRadians(Quantities.Exact(angle.Radians)),
             static angle => Grasshopper2.Types.Numeric.Angle.FromRadians(angle.Radians.ToDouble())),
@@ -61,7 +62,7 @@ internal static class HostValues {
         new Wire<Field>().ReadAs(static field => Capable(field, FieldType.Scalar).Map(static held => new Func<Point3d, double>(held.ScalarAt))),
         new Wire<Field>().ReadAs(static field => Capable(field, FieldType.Vector).Map(static held => new Func<Point3d, Vector3d>(held.VectorAt))),
         new Wire<Field>().ReadAs(static field => Capable(field, FieldType.Scalar)
-            .Map(static Geometry.Fields.ScalarField (held) => new Geometry.Fields.ScalarField.Measured(point => held.ScalarAt(point.ToPoint3d()), None))),
+            .Map(static Geometry.ScalarField (held) => new Geometry.ScalarField.Function(point => held.ScalarAt(point.ToPoint3d()), None))),
         new Wire<Deform>().ReadAs(static deform => Morphed(deform)),
         new Wire<Deform>().ReadAs(static deform => Morphed(deform).Map(static morph => new Func<Point3d, Point3d>(morph.MorphPoint))),
         new Wire<Deform>().ReadAs(static deform => Morphed(deform)

@@ -3,6 +3,7 @@ using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
+using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Statics;
 
@@ -196,7 +197,7 @@ public sealed class RingSection {
             ? struck.Whole.Bind(chain => chain.Offset(height, corner).ToOption() || chain.Offset(height, ArcCorner.ByCurvature).ToOption())
             : None;
         return exact.Match<(Option<ArcChain>, Func<double, Complex>, double, Seq<double>)>(
-            Some: chain => (exact, along => chain.At(along / 2d).Point, 2d,
+            Some: chain => (exact, along => chain.Locate(along / 2d).Point, 2d,
                 toSeq(chain.Stations.Init.Map(static at => 2d * at).Filter(static at => double.Abs(at - 1d) > ArchProfile.Tolerance).Add(1d).Order()).Strict()),
             None: () => TracedRim(raised, height, corner));
     }
@@ -222,7 +223,7 @@ public sealed class RingSection {
                 : None;
             Complex center = crownPair.Filter(static chain => int.IsEvenInteger(chain.Arcs.Count))
                 .Map(static chain => chain.Arcs[chain.Arcs.Count / 2 - 1].Center).IfNone(crown);
-            Complex apex = crownPair.Map(static chain => chain.At(0.5).Point).IfNone(crown + Complex.ImaginaryOne * height);
+            Complex apex = crownPair.Map(static chain => chain.Locate(0.5).Point).IfNone(crown + Complex.ImaginaryOne * height);
             CircularArc cap = new(center, eave, ((apex - center) / (eave - center)).Phase);
             return Reflected(2d, along => along <= 1d ? Edge(along) : cap.At(along - 1d), joins.Add(1d));
         }

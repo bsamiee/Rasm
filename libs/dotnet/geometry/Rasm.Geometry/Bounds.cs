@@ -1,6 +1,4 @@
-using Rasm.Geometry.Curves;
-
-namespace Rasm.Geometry.Fields;
+namespace Rasm.Geometry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -67,8 +65,8 @@ public sealed record Bounds {
     }
 
     public static Fin<Bounds> Enclosing(Seq<Vector3D<double>> points)
-        => (guard<Error>(!points.IsEmpty, () => new GeometryReason.Cardinality<int>(points.Count)).ToFin(),
-            guard<Error>(points.ForAll(static point => point.IsFinite), () => new GeometryReason.Range<Seq<Vector3D<double>>>(points)).ToFin())
+        => (Fault.Unless(!points.IsEmpty, GeometryReason.Count, points.Count),
+            Fault.Unless(points.ForAll(static point => point.IsFinite), GeometryReason.OutOfRange, points))
             .Apply((_, _) => FiniteExtent(points)).As();
 
     internal static Bounds FiniteExtent(Seq<Vector3D<double>> points)
@@ -78,7 +76,7 @@ public sealed record Bounds {
 
     [MethodShape]
     public static Fin<Bounds> Validated(Vector3D<double> min, Vector3D<double> max)
-        => (guard<Error>(min.IsFinite && max.IsFinite, () => new GeometryReason.Range<(Vector3D<double>, Vector3D<double>)>((min, max))).ToFin(),
-            guard<Error>(min.X <= max.X && min.Y <= max.Y && min.Z <= max.Z, () => new GeometryReason.Order<Vector3D<double>>(min, max)).ToFin())
+        => (Fault.Unless(min.IsFinite && max.IsFinite, GeometryReason.OutOfRange, (min, max)),
+            Fault.Unless(min.X <= max.X && min.Y <= max.Y && min.Z <= max.Z, GeometryReason.Order, (min, max)))
             .Apply((_, _) => new Bounds(min, max)).As();
 }

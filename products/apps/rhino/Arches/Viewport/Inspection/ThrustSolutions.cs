@@ -156,7 +156,7 @@ internal static class ThrustSolutions {
         => arch.Ring.IsNone ? "Add stones to calculate thrust"
             : Complex.Abs(Gravity(arch)) <= ArchProfile.Tolerance ? MasonryReason.GravityOutsideSection.Message
             : UnsupportedWall(arch) ? MasonryReason.WallGravityOutsideSection.Message
-            : error.IsType<GeometryReason.Unstable<int>>() ? "No compression-only line at the beds"
+            : error.HasReason(GeometryReason.Unstable) ? "No compression-only line at the beds"
             : "Joint forces unavailable";
 
     public static string Sentence(Arch arch, Option<RingStability> standing)

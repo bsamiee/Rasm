@@ -4,12 +4,12 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Geometry as pure mathematics, independent of any CAD host</Description>
+        <Description>Trace curves by length, evaluate splines and signed distance fields, and find the line of thrust through a ring of blocks</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup>
+    <ItemGroup Label="Packages">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="Highs.Native" />
         <PackageReference Include="HyperJet" />
@@ -19,5 +19,9 @@
         <PackageReference Include="PolyType" />
         <PackageReference Include="System.Numerics.Tensors" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
     </ItemGroup>
 </Project>

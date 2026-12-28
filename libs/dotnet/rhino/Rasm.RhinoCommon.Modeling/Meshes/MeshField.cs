@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using Rasm.Geometry.Fields;
+using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;

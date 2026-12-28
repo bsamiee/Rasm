@@ -1,10 +1,107 @@
 using System.Numerics;
+using MathNet.Numerics;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Strtree;
 
 namespace Rasm.Geometry.Curves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public closed record ArcTurn {
+    public sealed record To(Complex Center, Complex End) : ArcTurn {
+        public int Sense { get; init; }
+    }
+
+    public sealed record Tangent(Complex Center) : ArcTurn {
+        public bool Reverse { get; init; }
+    }
+
+    public abstract Complex Center { get; init; }
+
+    internal Fin<Option<CircularArc>> Resolve(Option<CircularArc> incoming, Complex start, Option<ArcTurn> next, double tolerance, int index) {
+        Complex at = incoming.Map(static arc => arc.End).IfNone(start);
+        Complex radial = at - Center;
+        double radius = Complex.Abs(radial);
+        return this switch {
+            To to when to.Sense is < -1 or > 1 => Fault.Of(GeometryReason.OutOfRange, to.Sense, index),
+            To to when !(double.Abs((radial / 2d + (to.End - Center) / 2d)
+                .Dot((to.End - at) / (radius / 2d + Complex.Abs(to.End - Center) / 2d))) <= tolerance)
+                => Fault.Of(GeometryReason.Shape, (at, to), index),
+            To to when Complex.Abs(to.End - at) <= tolerance => Option<CircularArc>.None,
+            To to => Some(new CircularArc(Center, at,
+                double.Atan2((radial / radius).Cross(to.End - at), (radial / radius).Dot(to.End - Center)) switch {
+                    var sweep when sweep * to.Sense < 0d => sweep + to.Sense * double.Tau,
+                    var sweep => sweep,
+                })),
+            Tangent { Reverse: var reverse } =>
+                from prior in incoming.ToFin(Fault.Of(GeometryReason.Degenerate, Center, index))
+                from following in next.ToFin(Fault.Of(GeometryReason.Count, Center, index))
+                let axis = following.Center - Center
+                let reach = Complex.Abs(axis)
+                let cross = radial.Cross(prior.Tangent(1d))
+                from apart in Fault.Unless(reach > tolerance && double.IsFinite(reach) && double.IsFinite(cross) && cross is not 0d,
+                    GeometryReason.Degenerate, (Center, following.Center), index)
+                let travel = double.Sign(cross)
+                let candidates = (reverse, radius.CompareTo(reach)) switch {
+                    (true, < 0) => Seq(radius),
+                    (true, _) => [],
+                    (false, > 0) => Seq(radius, -radius),
+                    (false, _) => Seq(-radius),
+                }
+                from turn in toSeq(candidates.Map(along => travel * Euclid.Modulus((axis / reach * along / radial).Phase * travel, double.Tau))
+                        .OrderBy(static sweep => double.Abs(sweep)))
+                    .Head.ToFin(Fault.Of(GeometryReason.Degenerate, (Center, following.Center), index))
+                select Some(new CircularArc(Center, at, turn)),
+        };
+    }
+}
+
+[SmartEnum<string>]
+[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
+[KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
+public sealed partial class ArcCorner {
+    public static readonly ArcCorner Round = new(nameof(Round), static (_, _, _) => true);
+    public static readonly ArcCorner Extended = new(nameof(Extended), static (_, _, _) => false);
+    public static readonly ArcCorner ByCurvature = new(nameof(ByCurvature), static (before, after, distance) => before.Sweep * distance >= 0d || after.Sweep * distance >= 0d);
+
+    [UseDelegateFromConstructor]
+    internal partial bool Fillet(CircularArc before, CircularArc after, double distance);
+
+    internal Fin<Seq<CircularArc>> Join(CircularArc before, CircularArc after, double distance, double tolerance) {
+        Complex end = before.End;
+        Complex incoming = before.Heading(end);
+        Complex turn = Complex.Conjugate(incoming) * after.Heading(after.Start);
+        double beforeRadius = before.Radius;
+        double afterRadius = after.Radius;
+        double cuspCurvature = double.Sign(before.Sweep) / beforeRadius + double.Sign(after.Sweep) / afterRadius;
+        bool open = turn.Real < 0d && double.Abs(turn.Imaginary * distance) <= tolerance
+            ? cuspCurvature * distance >= 0d
+            : turn.Imaginary * distance < 0d;
+        Complex filletCenter = end - Complex.ImaginaryOne * incoming * distance;
+        double beforeSpan = tolerance / beforeRadius;
+        double afterSpan = tolerance / afterRadius;
+        return (Complex.Abs(end - after.Start) <= tolerance, open && Fillet(before, after, distance)) switch {
+            (true, _) => Seq(before, after),
+            (false, true) => Seq(before, new CircularArc(filletCenter, end, double.CopySign(double.Abs(((after.Start - filletCenter) / (end - filletCenter)).Phase), -distance)), after),
+            (false, false) => toSeq(before.Circle.Crossings(after.Circle, tolerance)
+                .Map(at => {
+                    double first = ((at - before.Center) / (end - before.Center)).Phase;
+                    double second = ((at - after.Center) / (after.Start - after.Center)).Phase;
+                    bool consistent = open
+                        ? first * double.Sign(before.Sweep) >= -beforeSpan && second * double.Sign(after.Sweep) <= afterSpan
+                        : first * double.Sign(before.Sweep) <= beforeSpan && second * double.Sign(after.Sweep) >= -afterSpan;
+                    return (Point: at, First: first, Second: second, Consistent: consistent, Travel: double.Abs(first) * beforeRadius + double.Abs(second) * afterRadius);
+                })
+                .Filter(candidate => (before.Sweep + candidate.First) * before.Sweep > 0d && (after.Sweep - candidate.Second) * after.Sweep > 0d)
+                .OrderByDescending(static row => row.Consistent)
+                .ThenBy(static row => row.Travel)).Head
+                .ToFin(Fault.Of(GeometryReason.Degenerate, (before, after)))
+                .Map(chosen => Seq(
+                    before with { Sweep = before.Sweep + chosen.First },
+                    new CircularArc(after.Center, chosen.Point, after.Sweep - chosen.Second))),
+        };
+    }
+}
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class ArcChain {
@@ -26,14 +123,6 @@ public sealed partial class ArcChain {
 
     public bool IsClosed => Complex.Abs(End - Start) <= Tolerance && Length > Tolerance;
 
-    public (Complex Min, Complex Max) Bounds
-        => Arcs.Tail.Fold(Arcs[0].Bounds, static (box, arc) => {
-            (Complex min, Complex max) = arc.Bounds;
-            return (
-                new(double.Min(box.Min.Real, min.Real), double.Min(box.Min.Imaginary, min.Imaginary)),
-                new(double.Max(box.Max.Real, max.Real), double.Max(box.Max.Imaginary, max.Imaginary)));
-        });
-
     public Option<double> SignedArea
         => IsClosed
             ? Some(Arcs.Sum(static arc => 0.5d * arc.Start.Cross(arc.End) + arc.SignedSegmentArea))
@@ -45,13 +134,12 @@ public sealed partial class ArcChain {
 
     [MethodShape]
     public static Fin<ArcChain> Validated(Seq<CircularArc> arcs, double tolerance)
-        => from valid in (guard<Error>(!arcs.IsEmpty, () => new GeometryReason.Cardinality<int>(arcs.Count)).ToFin(),
-                guard<Error>(tolerance is > 0d and < double.PositiveInfinity, () => new GeometryReason.Range<double>(tolerance)).ToFin(),
-                arcs.Map(static (arc, index) => guard<Error>(arc.Length is > 0d and < double.PositiveInfinity && Complex.IsFinite(arc.End),
-                    () => new GeometryReason.Degenerate<CircularArc>(arc, index)).ToFin()).Traverse(identity).As(),
-                arcs.Zip(arcs.Tail).Map((pair, index) =>
-                    guard<Error>(Complex.Abs(pair.First.End - pair.Second.Start) <= tolerance,
-                        () => new GeometryReason.Shape<(CircularArc, CircularArc)>(pair, index + 1)).ToFin()).Traverse(identity).As())
+        => from valid in (Fault.Unless(!arcs.IsEmpty, GeometryReason.Count, arcs.Count),
+                Fault.Unless(tolerance is > 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, tolerance),
+                arcs.Map(static (arc, index) => Fault.Unless(arc.Length is > 0d and < double.PositiveInfinity && Complex.IsFinite(arc.End),
+                    GeometryReason.Degenerate, arc, index)).Traverse(identity).As(),
+                arcs.Zip(arcs.Tail).Map((pair, index) => Fault.Unless(Complex.Abs(pair.First.End - pair.Second.Start) <= tolerance,
+                    GeometryReason.Shape, pair, index + 1)).Traverse(identity).As())
                .Apply(static (_, _, _, _) => unit).As()
            let merged = arcs.Tail.Fold(Seq(arcs[0]), (held, arc) =>
                Complex.Abs(held[^1].Center - arc.Center) <= tolerance
@@ -60,8 +148,8 @@ public sealed partial class ArcChain {
                    ? held.Init.Add(held[^1] with { Sweep = held[^1].Sweep + arc.Sweep })
                    : held.Add(arc))
            let chain = new ArcChain(merged, tolerance)
-           from measured in guard<Error>(double.IsFinite(chain.Length) && chain.Reached.Zip(chain.Reached.Skip(1)).All(static pair => pair.First < pair.Second),
-               () => new GeometryReason.Range<double>(chain.Length)).ToFin()
+           from measured in Fault.Unless(double.IsFinite(chain.Length) && chain.Reached.Zip(chain.Reached.Skip(1)).All(static pair => pair.First < pair.Second),
+               GeometryReason.OutOfRange, chain.Length)
            select chain;
 
     public static Fin<ArcChain> About(Complex start, Seq<ArcTurn> turns, double tolerance)
@@ -72,14 +160,14 @@ public sealed partial class ArcChain {
 
     // --- [STATIONS]
 
-    public (Complex Point, Complex Tangent, int Index) At(double along) {
-        (int index, double t) = Locate(along);
+    public (Complex Point, Complex Tangent, int Index) Locate(double along) {
+        (int index, double t) = Found(along);
         CircularArc arc = Arcs[index];
         Complex point = arc.At(t);
         return (point, arc.Heading(point), index);
     }
 
-    private (int Index, double Local) Locate(double along) {
+    private (int Index, double Local) Found(double along) {
         double reach = along * Length;
         int found = Reached.AsSpan(1).BinarySearch(reach);
         int index = int.Min(found < 0 ? ~found : found, Arcs.Count - 1);
@@ -106,12 +194,6 @@ public sealed partial class ArcChain {
                 return (Along: Station(index, local), Point: hit, Distance: distance, Index: index);
             }).MinBy(static row => row.Distance))
             : None;
-
-    public Fin<Seq<(double Along, Complex Point, Complex Tangent, int Index)>> Sample(double chordTolerance, int minimumPerArc = 1)
-        => CircularArc.Sampling(chordTolerance, minimumPerArc).Bind(_ => Arcs.Map((arc, index) => arc.Sampled(chordTolerance, minimumPerArc)
-                .Map(samples => (index > 0 ? samples.Tail : samples).Map(sample =>
-                    (Station(index, sample.Parameter), sample.Point, sample.Tangent, index))))
-            .Traverse(identity).As().Map(static groups => groups.Flatten().Strict()));
 
     // --- [CROSSINGS]
 
@@ -169,12 +251,14 @@ public sealed partial class ArcChain {
 
     public Fin<ArcChain> Joined(ArcChain next) => Validated(Arcs + next.Arcs, double.Max(Tolerance, next.Tolerance));
 
+    public Fin<ArcChain> Symmetric(Complex through, Complex direction) => Mirrored(through, direction).Bind(mirror => Joined(mirror.Reversed()));
+
     public Fin<ArcChain> SubChain(double from, double to)
         => (from, to) switch {
-            (not (>= 0d and <= 1d), _) or (_, not (>= 0d and <= 1d)) => new GeometryReason.Range<(double, double)>((from, to)),
-            _ when from == to => new GeometryReason.Degenerate<(double, double)>((from, to)),
+            (not (>= 0d and <= 1d), _) or (_, not (>= 0d and <= 1d)) => Fault.Of(GeometryReason.OutOfRange, (from, to)),
+            _ when from == to => Fault.Of(GeometryReason.Degenerate, (from, to)),
             _ when from > to => SubChain(to, from).Map(static chain => chain.Reversed()),
-            _ => Slice(Locate(from), Locate(to)),
+            _ => Slice(Found(from), Found(to)),
         };
 
     private Fin<ArcChain> Slice((int Index, double Local) start, (int Index, double Local) end)
@@ -186,8 +270,7 @@ public sealed partial class ArcChain {
 
     public Fin<ArcChain> Transformed(Complex origin, Complex scaleRotation) {
         double scale = Complex.Abs(scaleRotation);
-        return guard<Error>(Complex.IsFinite(origin) && scale is > 0d and < double.PositiveInfinity,
-            () => new GeometryReason.Degenerate<(Complex, Complex)>((origin, scaleRotation))).ToFin()
+        return Fault.Unless(Complex.IsFinite(origin) && scale is > 0d and < double.PositiveInfinity, GeometryReason.Degenerate, (origin, scaleRotation))
             .Bind(_ => Validated(Arcs.Map(arc => new CircularArc(origin + scaleRotation * arc.Center, origin + scaleRotation * arc.Start, arc.Sweep)), Tolerance * scale));
     }
 
@@ -196,15 +279,15 @@ public sealed partial class ArcChain {
         Complex axis = direction / length;
         Complex rotation = axis * axis;
         Complex Reflect(Complex point) => at + rotation * Complex.Conjugate(point - at);
-        return guard<Error>(Complex.IsFinite(at) && length is > 0d and < double.PositiveInfinity, () => new GeometryReason.Degenerate<(Complex, Complex)>((at, direction))).ToFin()
+        return Fault.Unless(Complex.IsFinite(at) && length is > 0d and < double.PositiveInfinity, GeometryReason.Degenerate, (at, direction))
             .Bind(_ => Validated(Arcs.Map(arc => new CircularArc(Reflect(arc.Center), Reflect(arc.Start), -arc.Sweep)), Tolerance));
     }
 
     public Fin<ArcChain> Offset(double distance, ArcCorner corner) {
         Seq<(CircularArc Arc, int Index)> kept = Arcs.Map((arc, index) => arc.Offset(distance).Map(moved => (Arc: moved, Index: index))).Somes().Strict();
-        return from ends in guard<Error>(
+        return from ends in Fault.Unless(
                    IsClosed ? !kept.IsEmpty : kept.Head.Exists(static first => first.Index is 0) && kept.Last.Exists(last => last.Index == Arcs.Count - 1),
-                       () => new GeometryReason.Range<(double, double, double)>((distance, Arcs[0].Radius, Arcs[^1].Radius))).ToFin()
+                   GeometryReason.OutOfRange, (distance, Arcs[0].Radius, Arcs[^1].Radius))
                from joined in kept.Zip(kept.Tail).FoldM(Seq(kept[0].Arc), (made, pair) =>
                    (pair.Second.Index == pair.First.Index + 1 ? corner : ArcCorner.Extended)
                        .Join(made[^1], pair.Second.Arc, distance, Tolerance).Map(closed => made.Init + closed)).As()

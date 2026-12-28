@@ -11,7 +11,7 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly union CurveShape(Circle, Ellipse, Rectangle3d, ArcChain, AnalyticCurve, RationalQuadratic, HermiteSpline);
+public readonly union CurveShape(Circle, Ellipse, Rectangle3d, ArcChain, ParametricCurve);
 
 public closed record RectangleCorner {
     public sealed record Round(double Radius) : RectangleCorner;
@@ -67,16 +67,9 @@ public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
                      from valid in Calls.Many<Curve>(() => [joined])
                      select valid).BracketFail(),
             },
-            Placed { Shape: AnalyticCurve analytic, Scale: var scale } =>
-                Traced(conditions, t => (analytic.At(t) * scale).ToPoint3d(frame), analytic.Joins).Map(static traced => Seq<Curve>(traced)),
-            Placed { Shape: RationalQuadratic segment, Scale: var scale } => Lowered(() => new BezierCurve([
-                    new Point4d((segment.Start * scale).ToPoint3d(frame)), new Point4d((segment.Apex * scale).ToPoint3d(frame)) * segment.Weight,
-                    new Point4d((segment.End * scale).ToPoint3d(frame))]))
-                .Map(static lowered => Seq<Curve>(lowered)),
-            Placed { Shape: HermiteSpline { Spans: var spans }, Scale: var scale } => Appended(spans.Map(span => Lowered(() => new BezierCurve([
-                    (span.Start * scale).ToPoint3d(frame), (span.StartControl * scale).ToPoint3d(frame),
-                    (span.EndControl * scale).ToPoint3d(frame), (span.End * scale).ToPoint3d(frame)]))))
-                .Map(static lowered => Seq<Curve>(lowered)),
+            Placed { Shape: ParametricCurve.Spline { Net: var net }, Scale: var scale } => Moved(frame, scale, () => Lowered(net)),
+            Placed { Shape: ParametricCurve curve, Scale: var scale } =>
+                Traced(conditions, t => (curve.At(t) * scale).ToPoint3d(frame), curve.Joins).Map(static traced => Seq<Curve>(traced)),
             Placed { Shape: null } => IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Missing, nameof(CurveShape))),
             EllipticArc { First: var first, Second: var second, Angles: var sweep } =>
                 (from arc in Scopes.Acquired(Calls.Of(() => NurbsCurve.CreateFromArc(new Arc(new Circle(frame, 1d), sweep))))
@@ -122,7 +115,16 @@ public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
                 return span.ToNurbsCurve();
             }), trace.Edited)))).Bracket();
 
-    private static IO<NurbsCurve> Lowered(Func<BezierCurve> make) => use(make).Bind(static bezier => Calls.Of(bezier.ToNurbsCurve)).Bracket();
+    private static NurbsCurve Lowered(ControlNet net) {
+        KnotVector axis = net.Axes[0];
+        NurbsCurve curve = new(dimension: 3, net.IsRational, axis.Degree + 1, axis.Count);
+        Seq<double> knots = axis.HostKnots;
+        for (int index = 0; index < knots.Count; index++)
+            curve.Knots[index] = knots[index];
+        for (int index = 0; index < net.Controls.Count; index++)
+            _ = curve.Points.SetPoint(index, net.Controls[index].ToPoint4d());
+        return curve;
+    }
 
     private static IO<NurbsCurve> Appended(Seq<IO<NurbsCurve>> pieces)
         => pieces switch {

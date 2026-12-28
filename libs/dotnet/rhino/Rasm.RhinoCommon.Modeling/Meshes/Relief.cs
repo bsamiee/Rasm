@@ -1,4 +1,4 @@
-using Rasm.Geometry.Fields;
+using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Geometry.Collections;

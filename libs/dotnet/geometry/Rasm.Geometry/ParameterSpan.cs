@@ -1,6 +1,6 @@
 using MathNet.Numerics;
 
-namespace Rasm.Geometry.Curves;
+namespace Rasm.Geometry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,15 +28,17 @@ public sealed partial class ParameterSpan {
     public Fin<ParameterSpan> SubSpan(double fromNormalized, double toNormalized) => Validated(At(fromNormalized), At(toNormalized));
 
     public Fin<Seq<ParameterSpan>> Subdivide(int panels)
-        => guard<Error>(panels >= 1 && panels < System.Array.MaxLength, () => new GeometryReason.Cardinality<int>(panels)).ToFin()
+        => Fault.Unless(panels >= 1 && panels < System.Array.MaxLength, GeometryReason.Count, panels)
             .Bind(_ => {
                 Seq<double> knots = toSeq(Generate.LinearSpaced(panels + 1, Start, End)).Strict();
                 return knots.Zip(knots.Tail).Traverse(static pair => Validated(pair.First, pair.Second)).As();
             });
 
+    internal static ParameterSpan Of(double start, double end) => new(start, end);
+
     [MethodShape]
     public static Fin<ParameterSpan> Validated(double start, double end)
-        => (guard<Error>(double.IsFinite(start) && double.IsFinite(end) && double.IsFinite(end - start), () => new GeometryReason.Range<(double, double)>((start, end))).ToFin(),
-            guard<Error>(start < end, () => new GeometryReason.Order<double>(start, end)).ToFin())
+        => (Fault.Unless(double.IsFinite(start) && double.IsFinite(end) && double.IsFinite(end - start), GeometryReason.OutOfRange, (start, end)),
+            Fault.Unless(start < end, GeometryReason.Order, (start, end)))
             .Apply((_, _) => new ParameterSpan(start, end)).As();
 }

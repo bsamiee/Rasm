@@ -62,7 +62,7 @@ public closed class ProfileLine {
         private readonly double _straight = tangentEnd.Map(end => Complex.Abs(end - half.End)).IfNone(0d);
 
         private readonly Lazy<Option<ArcChain>> _whole = new(() => tangentEnd.IsNone
-            ? half.Mirrored(Complex.Zero, Complex.ImaginaryOne).Bind(mirror => half.Joined(mirror.Reversed())).ToOption() : None);
+            ? half.Symmetric(Complex.Zero, Complex.ImaginaryOne).ToOption() : None);
 
         public ArcChain Half { get; } = half;
 
@@ -83,7 +83,7 @@ public closed class ProfileLine {
             return (share > arcShare ? TangentEnd : None).Match<(Complex Point, Complex Tangent, Option<int> Arc)>(
                 Some: end => (end + (Half.End - end) * ((1d - share) / (1d - arcShare)), (end - Half.End) / _straight, None),
                 None: () => {
-                    (Complex point, Complex tangent, int arc) = Half.At(share / arcShare);
+                    (Complex point, Complex tangent, int arc) = Half.Locate(share / arcShare);
                     return (point, tangent, Some(arc));
                 });
         }

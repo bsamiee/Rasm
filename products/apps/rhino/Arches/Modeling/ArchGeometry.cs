@@ -1,6 +1,5 @@
 using System.Numerics;
 using Rasm.Geometry.Curves;
-using Rasm.Geometry.Splines;
 using Rasm.Masonry;
 using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents.Host;
@@ -51,9 +50,9 @@ internal static class ArchGeometry {
                              from joined in new CurveCombination.Chained { PreserveDirection = true }.Single(conditions, [near, far])
                              select joined).Bracket()),
             ProfileLine.Level => Calls.Of<Curve>(() => new LineCurve(At(ArchProfile.Foot), At(-ArchProfile.Foot))),
-            ProfileLine.Camber { Rise: var rise } => IO.lift(RationalQuadratic.Validated(
+            ProfileLine.Camber { Rise: var rise } => IO.lift(ParametricCurve.Spline.Conic(
                     new(ArchProfile.Foot.Real * span, 0d, 0d), new(0d, 2d * rise / (1d - 4d * rise * rise) * span, 0d), new(-ArchProfile.Foot.Real * span, 0d, 0d),
-                    (1d - 4d * rise * rise) / (1d + 4d * rise * rise)))
+                    (1d - 4d * rise * rise) / 2d))
                 .Bind(segment => new CurveForm.Placed(segment).Single(conditions, frame)),
             ProfileLine.Catenary { Rise: var rise } => new Catenary(frame.YAxis, new CatenaryShape.Through(At(new(0d, rise))))
                 .Single(conditions, (At(ArchProfile.Foot), At(-ArchProfile.Foot))),

@@ -1,4 +1,3 @@
-using Rasm.Geometry.Fields;
 using CsCheck;
 using Rasm.Testing;
 using Xunit;
@@ -28,13 +27,13 @@ public sealed class AffineMapTests {
     [InlineData(0d, 0d)]
     [InlineData(1e-300, 1e100)]
     public void ACollapsedAxisOrOverflowingInverseCannotDefineAPlacement(double scale, double offset)
-        => AffineMap.Validated(new(scale, 0, 0), new(0, 1, 0), new(0, 0, 1), new(offset, 0, 0)).RequireFailure().Single<GeometryReason.Singular>();
+        => Expect.FailedReason(AffineMap.Validated(new(scale, 0, 0), new(0, 1, 0), new(0, 0, 1), new(offset, 0, 0)), GeometryReason.Singular);
 
     [Fact]
     public void OverflowDuringCompositionIsReportedBeforeAPlacementCanBeUsed() {
         AffineMap magnify = AffineMap.Validated(new(1e200, 0, 0), new(0, 1, 0), new(0, 0, 1), default).ThrowIfFail();
 
-        magnify.Then(magnify).RequireFailure().Single<GeometryReason.Range<(Vector3D<double>, Vector3D<double>, Vector3D<double>, Vector3D<double>)>>();
+        Expect.FailedReason(magnify.Then(magnify), GeometryReason.OutOfRange);
     }
 
     // --- [DISTANCES]
@@ -59,8 +58,8 @@ public sealed class AffineMapTests {
     [Fact]
     public void EqualAxisLengthsCannotHideShearFromADistanceField() {
         AffineMap skew = AffineMap.Validated(new(5, 0, 0), new(3, 4, 0), new(0, 0, 5), default).ThrowIfFail();
-        ScalarField ball = ScalarField.Ball.Validated(default, 1d).ThrowIfFail();
+        ScalarField ball = ScalarField.Sphere.Validated(default, 1d).ThrowIfFail();
 
-        ScalarField.Moved.Of(ball, skew, 0.01d).RequireFailure().Single<GeometryReason.Distortion>();
+        Expect.FailedReason(ScalarField.Transformed.Validated(ball, skew, 0.01d), GeometryReason.Distorted);
     }
 }

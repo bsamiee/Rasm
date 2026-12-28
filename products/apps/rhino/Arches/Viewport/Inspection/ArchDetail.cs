@@ -10,6 +10,7 @@ using Rasm.Geometry.Statics;
 using Rasm.Masonry.Arches;
 using Rasm.Masonry.Stability;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Details;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -469,32 +470,33 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
     }
 
     private static Seq<DetailMark> EdgeDimension(WidgetState<ArchState> widget, Seq<Point2d> edge, double offset, Readout caption, ColorBinding ink) {
-        return (from path in StationedPolyline.Validated(edge.Map(static point => new Complex(point.X, point.Y))).ToOption()
+        return (from path in ParametricCurve.Spline.Polyline(edge.Map(static point => new Point3d(point.X, point.Y, 0d).ToVector3D())).ToOption()
                 from theme in widget.Theme
                 select MeasuredEdge(path, theme)).IfNone([]);
 
-        Seq<DetailMark> MeasuredEdge(StationedPolyline path, SolvedTheme theme) {
-            double middle = path.Length / 2d;
+        Seq<DetailMark> MeasuredEdge(ParametricCurve path, SolvedTheme theme) {
+            double length = path.Domain.End;
+            double middle = length / 2d;
             Vector2d Normal(double at) {
-                Complex tangent = path.TangentAt(at);
-                return new Vector2d(-tangent.Imaginary, tangent.Real);
+                CurvePoint place = path.Evaluate(at);
+                return new Vector2d(-place.Velocity.Y, place.Velocity.X);
             }
 
             Point2d At(double at, double distance) {
-                Complex point = path.At(at);
-                return new Point2d(point.Real, point.Imaginary) + distance * Normal(at);
+                CurvePoint place = path.Evaluate(at);
+                return new Point2d(place.Position.X, place.Position.Y) + distance * Normal(at);
             }
 
-            Seq<Point2d> dimension = path.Stations.Map(at => At(at, offset)).Strict();
+            Seq<Point2d> dimension = path.Joins.Map(at => At(at, offset)).Strict();
             DetailMark.Label label = new(At(middle, offset), caption, ink, 10.5d);
             SKRect bounds = Readout.ContentBounds(caption.Measure(theme, new WidgetStyle { FontSize = Some<Scalar>(label.Size) }));
             Vector2d normal = double.CopySign(1d, offset) * Normal(middle);
             Vector2d along = new(normal.Y, -normal.X);
             double clear = bounds.Height / 2d + 2d * theme.Stem;
-            double shift = double.Max(0d, (path.Length - bounds.Width) / 2d);
+            double shift = double.Max(0d, (length - bounds.Width) / 2d);
             return [
                 new DetailMark.Path(dimension, ink, 1.2d),
-                .. Seq(0d, path.Length).Map<DetailMark>(index => new DetailMark.Path(
+                .. Seq(0d, length).Map<DetailMark>(index => new DetailMark.Path(
                     [At(index, 0d), At(index, offset + double.CopySign(3d, offset))], GuideDrawing.Faded(ink, 0.65d), 0.85d)),
                 label with {
                     Center = label.Center + clear * normal,

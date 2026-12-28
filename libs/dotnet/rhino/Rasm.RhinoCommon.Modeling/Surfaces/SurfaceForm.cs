@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using Rasm.Geometry.Curves;
 using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -46,7 +45,14 @@ public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
 
     public sealed record Hyperboloid([property: Range(double.Epsilon, double.MaxValue)] double Waist, double Axial, Interval Span) : SurfaceForm;
 
-    public sealed record Polynomial(HomogeneousGrid Power, ParameterSpan U, ParameterSpan V) : SurfaceForm;
+    public sealed record Spline : SurfaceForm {
+        public ControlNet Net { get; }
+
+        private Spline(ControlNet net) => Net = net;
+
+        [MethodShape]
+        public static Fin<Spline> Validated(ControlNet net) => Fault.Unless(net.Axes.Count is 2, RhinoReason.Mismatched, (nameof(ControlNet.Axes), net.Axes.Count)).Map(_ => new Spline(net));
+    }
 
     public sealed record Hermite(HermiteGrid Grid) : SurfaceForm;
 
@@ -70,21 +76,7 @@ public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
                     { IsValid: true } ruling => Calls.Of<Surface>(() => RevSurface.Create(ruling, new Line(frame.Origin, frame.ZAxis, 1d))),
                     var ruling => IO.fail<Surface>(Fault.Of(RhinoReason.Invalid, ruling)),
                 },
-            Polynomial patch => Placed(frame,
-                (from net in IO.lift(() => patch.Power.Bernstein(patch.U, patch.V))
-                 let cells = toSeq(Range(0, net.Rows))
-                     .Bind(u => toSeq(Range(0, net.Columns)).Map(v => (U: u, V: v, Cell: net[u, v])))
-                     .Strict()
-                 from surface in Scopes.Acquired(IO.lift(() => Conversions.Required(NurbsSurface.Create(
-                     dimension: 3, isRational: cells.Exists(static cell => cell.Cell[3] is not 1d), net.Rows, net.Columns, net.Rows, net.Columns))))
-                 let points = surface.Points
-                 from shaped in Calls.Accepted(() =>
-                     cells.ForAll(cell => points.SetPoint(cell.U, cell.V, new Point4d(cell.Cell[0], cell.Cell[1], cell.Cell[2], cell.Cell[3])))
-                     && surface.KnotsU.CreateUniformKnots(1d) && surface.KnotsV.CreateUniformKnots(1d)
-                     && surface.SetDomain(SurfaceDirection.U.Index, patch.U.ToInterval())
-                     && surface.SetDomain(SurfaceDirection.V.Index, patch.V.ToInterval()))
-                 from valid in Calls.Of(() => surface)
-                 select valid).BracketFail()),
+            Spline { Net: var net } => Placed(frame, Calls.Of(() => Lowered(net))),
             Hermite { Grid: var grid } => Placed(frame,
                 (from hermite in use(() => new HermiteSurface(grid.U.Count, grid.V.Count))
                  from spannedU in IO.lift(() => grid.U.ForEach((parameter, index) => hermite.SetUParameterAt(index, parameter)))
@@ -118,6 +110,15 @@ public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
                      select (Surface)traced).BracketFail()
                  select surface).Bracket(),
         });
+
+    private static NurbsSurface Lowered(ControlNet net) {
+        (KnotVector u, KnotVector v) = (net.Axes[0], net.Axes[1]);
+        NurbsSurface surface = NurbsSurface.Create(dimension: 3, net.IsRational, u.Degree + 1, v.Degree + 1, u.Count, v.Count);
+        u.HostKnots.ForEach((knot, index) => surface.KnotsU[index] = knot);
+        v.HostKnots.ForEach((knot, index) => surface.KnotsV[index] = knot);
+        net.Controls.ForEach((control, index) => surface.Points.SetPoint(index % u.Count, index / u.Count, control.ToPoint4d()));
+        return surface;
+    }
 
     private static IO<Surface> Placed(Plane frame, IO<NurbsSurface> made)
         => (from surface in Scopes.Acquired(made)

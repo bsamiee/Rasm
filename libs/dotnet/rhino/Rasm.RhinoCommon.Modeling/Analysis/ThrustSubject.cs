@@ -13,7 +13,7 @@ namespace Rasm.RhinoCommon.Modeling.Analysis;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ThrustSection(Plane Frame, MasonryRing Ring) {
+public sealed record ThrustSection(Plane Frame, RigidBlockRing Ring) {
     public Point3d PointAt(System.Numerics.Complex at) => Frame.PointAt(at.Real, at.Imaginary);
 
     public Vector3d VectorAt(System.Numerics.Complex force) => Frame.XAxis * force.Real + Frame.YAxis * force.Imaginary;
@@ -103,7 +103,7 @@ public closed record ThrustSubject {
                    && double.Abs(load.Force * frame.ZAxis) <= conditions.Tolerances.Relative * load.Force.Length, RhinoReason.Mismatched, load, index)
                select load)
            let applied = placed.ToLookup(static load => load.Block, load => new Load(Planar(frame, load.At), Planar(frame, load.Force)))
-           from ring in MasonryRing.Validated(joints, weights.Map((weight, block) => weight.Cons(toSeq(applied[block]))), conditions.Tolerances.Absolute)
+           from ring in RigidBlockRing.Validated(joints, weights.Map((weight, block) => weight.Cons(toSeq(applied[block]))), conditions.Tolerances.Absolute)
                .MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, joints))
            select new ThrustSection(frame, ring);
 

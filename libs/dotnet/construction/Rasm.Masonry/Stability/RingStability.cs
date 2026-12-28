@@ -1,5 +1,5 @@
 using System.Numerics;
-using Rasm.Geometry.Curves;
+using Rasm.Geometry;
 using Rasm.Geometry.Statics;
 using Rasm.Masonry.Arches;
 using SuperLinq;
@@ -46,7 +46,7 @@ public sealed class RingStability {
 
     public Seq<BedThrust> Beds { get; }
 
-    private RingStability(ThrustAssessment assessment, MasonryRing ring, RingSection section, Option<WallLoad> wall, Complex gravity) {
+    private RingStability(ThrustAssessment assessment, RigidBlockRing ring, RingSection section, Option<WallLoad> wall, Complex gravity) {
         Weight = Complex.Abs(ring.Resultant) / Complex.Abs(gravity);
         (Line, LeastWithin, PushRange) = assessment switch {
             ThrustAssessment.Compression held => (held.Line, Some(held.Band), Some((held.Least.Thrust / Weight, held.Greatest.Map(high => high.Thrust / Weight)))),
@@ -96,21 +96,21 @@ public sealed class RingStability {
 
     public static Fin<RingStability> Assess(RingSection section, Option<WallLoad> wall, Complex gravity, CancellationToken token)
         => from ring in Loaded(section, wall, gravity, token)
-           from assessment in ring.Assess(s_pressure.Map(static row => row.Band).Strict(), token)
+           from assessment in ring.Assess(s_pressure.Map(static row => row.Band).Strict(), token: token)
            select new RingStability(assessment, ring, section, wall, gravity);
 
-    public static Fin<MasonryRing> Loaded(RingSection section, Option<WallLoad> wall, Complex gravity, CancellationToken token)
+    public static Fin<RigidBlockRing> Loaded(RingSection section, Option<WallLoad> wall, Complex gravity, CancellationToken token)
         => from projected in Fault.Unless(Complex.Abs(gravity) > ArchProfile.Tolerance && Complex.IsFinite(gravity), MasonryReason.GravityOutsideSection, gravity)
            from count in Fault.Unless(!section.Stones.IsEmpty, MasonryReason.StonesThin, section.Ring.Count)
            from gaps in Fault.Unless(section.JointsFit, MasonryReason.JointsWide, section.Ring.Joint)
            from supported in Fault.Unless(wall.ForAll(static load => load.Valid), MasonryReason.LoadBroken, wall)
            from active in guard<Error>(!token.IsCancellationRequested, static () => Errors.Cancelled).ToFin()
            let rise = Complex.ImaginaryOne * gravity / Complex.Abs(gravity)
-           let above = wall.Filter(_ => rise.Real > ArchProfile.Tolerance).Map(load => load.Over(section, rise)).IfNone(HashMap<int, Load>())
+           from above in wall.Filter(_ => rise.Real > ArchProfile.Tolerance).Map(load => load.Over(section, rise)).IfNone(Fin.Succ(Seq<Option<Load>>()))
            from blocks in section.Faces.Map((face, index) =>
                from ready in guard<Error>(!token.IsCancellationRequested, static () => Errors.Cancelled).ToFin()
                from stone in Load.Region(face, 1d)
-               let loads = above.Find(index).ToSeq().Add(stone)
+               let loads = above.At(index).Flatten().ToSeq().Add(stone)
                select toSeq(loads.OrderBy(load => (Complex.Conjugate(rise) * load.At).Real))
                    .Map(load => load with { Force = -load.Force.Imaginary * gravity }).Strict()).Traverse(identity).As()
            let beds = section.Beds.Map(section.Across).Strict()
@@ -119,19 +119,19 @@ public sealed class RingStability {
            let right = ends.Map(static stone => Some(stone.Start)).Add(None)
            let faces = beds.Zip(left.Zip(right), static (bed, sides) => (sides.First.ToSeq() + sides.Second.ToSeq())
                .Filter(face => face != bed).Distinct().Strict()).Strict()
-           from ring in MasonryRing.Validated(beds, blocks, ArchProfile.Tolerance, faces)
+           from ring in RigidBlockRing.Validated(beds, blocks, ArchProfile.Tolerance, faces)
            select ring;
 
     public static (Option<double> Standing, Option<double> Central) LeastCrowns(ArchShape shape, ArchRing ring, Option<WallLoad> wall, Complex gravity, CancellationToken token) {
         double least = shape.Type.HasSkewback ? double.Max(0.004d, shape.Profile.Rise + 2d * ArchProfile.Tolerance) : 0.004d;
         double most = double.Min(0.6d, shape.Profile.Thickest / double.Max(1d, ring.Taper));
-        Func<double, Fin<MasonryRing>> section = memoUnsafe((double size) => Loaded(new RingSection(shape, ring with { Crown = size }), wall, gravity, token));
+        Func<double, Fin<RigidBlockRing>> section = memoUnsafe((double size) => Loaded(new RingSection(shape, ring with { Crown = size }), wall, gravity, token));
         Option<double> standing = ParameterSpan.Validated(least, most).ToOption()
-            .Bind(span => MasonryRing.Critical(section, span, ThrustBand.Ring, 1e-5, token).ToOption());
+            .Bind(span => RigidBlockRing.Critical(section, span, ThrustBand.Ring, 1e-5, token).ToOption());
         Option<double> third =
             from low in standing.Filter(static crown => crown < 0.45d)
             from narrow in ParameterSpan.Validated(low, double.Min(most, 0.45d)).ToOption()
-            from crown in MasonryRing.Critical(section, narrow, ThrustBand.MiddleThird, 1e-5, token).ToOption()
+            from crown in RigidBlockRing.Critical(section, narrow, ThrustBand.MiddleThird, 1e-5, token).ToOption()
             where crown < 0.45d
             select crown;
         return (standing.Filter(static crown => crown < 0.5d), third);

@@ -1,8 +1,8 @@
-using Rasm.Geometry.Statics;
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using MathNet.Numerics;
 using Rasm.Benchmarking;
+using Rasm.Geometry.Statics;
 
 namespace Rasm.Geometry.Benchmarks.Statics;
 
@@ -15,9 +15,9 @@ public enum RingLoading {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Masonry")]
-public class MasonryRingBenchmarks {
-    private MasonryRing? _ring;
+[BenchmarkCategory("Statics")]
+public class RigidBlockRingBenchmarks {
+    private RigidBlockRing? _ring;
 
     [Params(24, 72, 216)]
     public int Blocks { get; init; }
@@ -40,7 +40,7 @@ public class MasonryRingBenchmarks {
                 ? Seq(weight, Load.Weight(measure * Blocks / 8d, Complex.FromPolarCoordinates(Outer, angle), 1d).ThrowIfFail())
                 : Seq(weight);
         }).Strict();
-        _ring = MasonryRing.Validated(angles.Map(static angle => new Joint(Complex.FromPolarCoordinates(Inner, angle), Complex.FromPolarCoordinates(Outer, angle))),
+        _ring = RigidBlockRing.Validated(angles.Map(static angle => new Joint(Complex.FromPolarCoordinates(Inner, angle), Complex.FromPolarCoordinates(Outer, angle))),
             weights, 1e-9d).ThrowIfFail();
         (Option<ThrustLine> least, Option<ThrustLine> greatest) = Solve();
         Seq<Load> allLoads = weights.Flatten().Strict();
@@ -56,7 +56,7 @@ public class MasonryRingBenchmarks {
     }
 
     [Benchmark]
-    public (Option<ThrustLine> Least, Option<ThrustLine> Greatest) Solve() => DigestValidator.Required(_ring).Range(CancellationToken.None, ThrustBand.Ring).ThrowIfFail();
+    public (Option<ThrustLine> Least, Option<ThrustLine> Greatest) Solve() => DigestValidator.Required(_ring).Range().ThrowIfFail();
 
     private static double Moment(Complex at, Complex force) => (Complex.Conjugate(at) * force).Imaginary;
 }

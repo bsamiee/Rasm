@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Types.Shapes;
+using Rasm.Geometry;
 using Rasm.Geometry.Splines;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Solutions;
@@ -18,10 +19,9 @@ namespace Rasm.Grasshopper.Tests.Parameters;
 internal sealed class Sampling : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x33eac3e4, 0x7341, 0x4366, 0x95, 0x79, 0x1e, 0x9c, 0xfa, 0x49, 0x2d, 0x51),
-        static (BezierVolume volume) => {
-            Vector3D<double> point = volume.At(new(0.25, 0.5, 0.75));
-            return (Sample: new Point3d(point.X, point.Y, point.Z), Doubled: BezierVolume.Validated(
-                volume.UDegree, volume.VDegree, volume.WDegree, volume.Controls.Map(static control => control * 2d)).ThrowIfFail());
+        static (ControlNet net) => {
+            Vector3D<double> point = net.At(new(0.25, 0.5, 0.75));
+            return (Sample: new Point3d(point.X, point.Y, point.Z), Doubled: net.Transformed(AffineMap.FromScale(new(2d, 2d, 2d)).ThrowIfFail()));
         });
 }
 

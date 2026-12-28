@@ -44,7 +44,7 @@ public sealed class CurveFormTests {
     [Fact]
     public Task OneHarmonicTracesOneEllipseRegardlessOfItsFrequency()
         => Gen.Int[2, 8].Select(Gen.Int[5, 12], Gen.Int[2, 4], ModelGrid.Frame).SampleAsync(static async (frequency, major, minor, frame) => {
-            AnalyticCurve.Harmonic wave = AnalyticCurve.Harmonic.Validated([(frequency, new(major, 0, 0), new(0, minor, 0))]).ThrowIfFail();
+            ParametricCurve.Harmonic wave = ParametricCurve.Harmonic.Validated([(frequency, new(major, 0, 0), new(0, minor, 0))]).ThrowIfFail();
             using Curve path = await RhinoHost.RunAsync(new CurveForm.Placed(wave).Single(ModelGrid.Model, frame));
             Assert.True(path.IsClosed);
             using NurbsCurve? ellipse = new Ellipse(frame, major, minor).ToNurbsCurve();

@@ -1,15 +1,15 @@
-using Rasm.Geometry.Curves;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.Geometry.Curves;
 
 namespace Rasm.Geometry.Benchmarks.Curves;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Curves")]
-public class AnalyticCurveBenchmarks {
+public class ParametricCurveBenchmarks {
     private const int Samples = 256;
-    private AnalyticCurve.Harmonic? _curve;
+    private ParametricCurve? _curve;
     private ImmutableArray<double> _parameters = [];
 
     [Params(4, 16, 64)]
@@ -22,7 +22,7 @@ public class AnalyticCurveBenchmarks {
             (Vector3D<double> cosine, DeterministicLcg next) = rng.NextTriple(-1d, 1d, static (x, y, z) => new Vector3D<double>(x, y, z));
             return ((frequency, cosine / frequency, cosine.Cross(new Vector3D<double>(0d, 0d, 1d)) / frequency), next);
         }).Items);
-        AnalyticCurve.Harmonic curve = AnalyticCurve.Harmonic.Validated(terms).ThrowIfFail();
+        ParametricCurve curve = ParametricCurve.Harmonic.Validated(terms).ThrowIfFail();
         _curve = curve;
         _parameters = new DeterministicLcg(54u).Generate(Samples, static (rng, index) => {
             (double offset, DeterministicLcg next) = rng.NextRange(0d, 1d);
@@ -37,4 +37,30 @@ public class AnalyticCurveBenchmarks {
 
     [Benchmark(OperationsPerInvoke = Samples)]
     public Vector3D<double> Evaluate() => _parameters.Aggregate(default(Vector3D<double>), (total, parameter) => total + DigestValidator.Required(_curve).At(parameter));
+}
+
+[BenchmarkCategory("Curves")]
+public class CurveCrossingBenchmarks {
+    private const double Tolerance = 1e-4d;
+    private ParametricCurve? _sine;
+    private ParametricCurve? _cosine;
+
+    [Params(4, 16, 64)]
+    public int Waves { get; init; }
+
+    [GlobalSetup]
+    public void Prepare() {
+        ParameterSpan domain = ParameterSpan.Validated(0d, double.Tau * Waves).ThrowIfFail();
+        Seq<double> breaks = toSeq(Enumerable.Range(1, Waves - 1)).Map(static wave => double.Tau * wave).Strict();
+        _sine = new ParametricCurve.Function(static at => new(at, DDScalar1<double>.Sin(at), DDScalar1<double>.Zero), domain, breaks);
+        _cosine = new ParametricCurve.Function(static at => new(at, DDScalar1<double>.Cos(at), DDScalar1<double>.Zero), domain, breaks);
+        Seq<(CurvePoint First, CurvePoint Second)> crossings = Cross();
+        DigestValidator.RequireEqual(nameof(Cross), 2 * Waves, crossings.Count);
+        crossings.Map(static (crossing, index) => double.Abs(crossing.First.Parameter - double.Pi * (index + 0.25d)))
+            .Iter(static error => DigestValidator.RequireFiniteInRange(nameof(Cross), error, 0d, 1e-9d));
+    }
+
+    [Benchmark]
+    public Seq<(CurvePoint First, CurvePoint Second)> Cross()
+        => DigestValidator.Required(_sine).Crossings(DigestValidator.Required(_cosine), Tolerance).ThrowIfFail();
 }

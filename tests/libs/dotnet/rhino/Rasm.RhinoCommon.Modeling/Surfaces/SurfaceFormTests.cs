@@ -1,6 +1,6 @@
+using System.Runtime.Intrinsics;
 using CsCheck;
-using MathNet.Numerics.LinearAlgebra;
-using Rasm.Geometry.Curves;
+using Rasm.Geometry;
 using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Surfaces;
@@ -59,12 +59,13 @@ public sealed class SurfaceFormTests {
     [Fact]
     public Task RationalCoefficientsPreserveThePatchOnItsOriginalParameterDomains()
         => ModelGrid.Fraction.Select(ModelGrid.Fraction).SampleAsync(static async (alongU, alongV) => {
-            Matrix<double> x = Matrix<double>.Build.DenseOfRowArrays([0d, 0d], [2d, 1d], [0d, 0d]);
-            Matrix<double> y = Matrix<double>.Build.DenseOfRowArrays([0d, 3d], [0d, 0d], [0d, 0d]);
-            Matrix<double> z = Matrix<double>.Build.DenseOfRowArrays([0d, 1d], [0d, 0d], [1d, 0d]);
-            Matrix<double> w = Matrix<double>.Build.DenseOfRowArrays([1d, 0.1], [0.25, 0d], [0d, 0d]);
-            SurfaceForm.Polynomial patch = new(
-                HomogeneousGrid.Validated(x, y, z, w).ThrowIfFail(), ParameterSpan.Validated(-1d, 2d).ThrowIfFail(), ParameterSpan.Validated(1d, 5d).ThrowIfFail());
+            ControlNet net = ControlNet.Power(
+                [(2, ParameterSpan.Validated(-1d, 2d).ThrowIfFail()), (1, ParameterSpan.Validated(1d, 5d).ThrowIfFail())],
+                [
+                    Vector256.Create(0d, 0d, 0d, 1d), Vector256.Create(2d, 0d, 0d, 0.25d), Vector256.Create(0d, 0d, 1d, 0d),
+                    Vector256.Create(0d, 3d, 1d, 0.1d), Vector256.Create(1d, 0d, 0d, 0d), Vector256<double>.Zero,
+                ]).ThrowIfFail();
+            SurfaceForm.Spline patch = SurfaceForm.Spline.Validated(net).ThrowIfFail();
             Plane frame = new(new Point3d(3d, 7d, -2d), Vector3d.YAxis, Vector3d.ZAxis);
 
             using Surface surface = await RhinoHost.RunAsync(patch.Run(ModelGrid.Model, frame));
@@ -77,6 +78,10 @@ public sealed class SurfaceFormTests {
             Assert.Equal(new Interval(-1d, 2d), surface.Domain(0));
             Assert.Equal(new Interval(1d, 5d), surface.Domain(1));
         }, iter: 16);
+
+    [Fact]
+    public void ACurveNetIsNoSurface()
+        => Expect.FailedReason(SurfaceForm.Spline.Validated(ControlNet.Bezier([1], [new(0d, 0d, 0d), new(1d, 0d, 0d)]).ThrowIfFail()), RhinoReason.Mismatched);
 
     [Fact]
     public async Task AFlatRevolutionCannotRepresentAHyperboloid() {

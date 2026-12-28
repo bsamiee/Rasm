@@ -13,10 +13,10 @@ public sealed class FunicularTests {
     // --- [LOADS]
 
     [Fact]
-    public void AClosedOutlineOfTwoPointsCannotSupplyTheWeightOfAVoussoir() => Load.Region([new(1, 2), new(4, 6), new(1, 2)], 1d).RequireFailure().Single<GeometryReason.Cardinality<int>>();
+    public void AClosedOutlineOfTwoPointsCannotSupplyTheWeightOfAVoussoir() => Expect.FailedReason(Load.Region([new(1, 2), new(4, 6), new(1, 2)], 1d), GeometryReason.Count);
 
     [Fact]
-    public void AFiniteAreaAndDensityCannotAuthorizeAnInfiniteForce() => Load.Weight(double.MaxValue, Complex.Zero, 2).RequireFailure().Single<GeometryReason.Range<(double, Complex, double)>>();
+    public void AFiniteAreaAndDensityCannotAuthorizeAnInfiniteForce() => Expect.FailedReason(Load.Weight(double.MaxValue, Complex.Zero, 2), GeometryReason.OutOfRange);
 
     [Fact]
     public void ReversingATriangularVoussoirLeavesItsWeightAtTheIntersectionOfItsMedians()
@@ -27,6 +27,21 @@ public sealed class FunicularTests {
             Assert.Equal(new Complex(0, -(double)width * height), load.Force);
             Expect.Close(new Complex(-4 + width / 3d, 5 + height / 3d), load.At, 1e-12);
         });
+
+    [Fact]
+    public void FillRestsOnTheHigherOfTwoOverlappingBlocksAndStopsWhereASurfaceMeetsItsCrest() {
+        Seq<Seq<Complex>> surfaces = [[new(0, 0), new(2, 0)], [new(4, 1), new(1, 1)], [new(4, 3), new(6, 3)]];
+
+        Seq<Option<Load>> loads = Load.Fill(surfaces, [(0d, 2d, 0.5d), (6d, 2d, 0.5d)], 10d).ThrowIfFail();
+
+        Load low = loads[0].ToFin().ThrowIfFail();
+        Load high = loads[1].ToFin().ThrowIfFail();
+        Assert.True(loads[2].IsNone);
+        Expect.Close(new Complex(0.5, 1), low.At, 1e-12);
+        Expect.Close(new Complex(0, -10), low.Force, 1e-12);
+        Expect.Close(new Complex(2.5, 1.5), high.At, 1e-12);
+        Expect.Close(new Complex(0, -15), high.Force, 1e-12);
+    }
 
     // --- [EQUILIBRIUM]
 
@@ -62,6 +77,6 @@ public sealed class FunicularTests {
     public void ALoadParallelToTheIncomingForceIdentifiesTheIndeterminateKink() {
         Fin<Funicular> line = Funicular.Through([new(new(2, 0), Complex.One)], Complex.Zero, new(5, 0), 3);
 
-        Assert.Equal(Some(0), line.RequireFailure().Single<GeometryReason.Degenerate<Complex>>().Index);
+        Assert.Equal(Some(0), Expect.FailedReason(line, GeometryReason.Degenerate).Index);
     }
 }

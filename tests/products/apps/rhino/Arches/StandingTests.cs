@@ -50,8 +50,8 @@ public sealed class StandingTests {
         ArchSpan span = Span.Reaching(4d / metres).ThrowIfFail();
         Arch arch = new(shape, span) { Ring = RingProportions.Of(shape.Type).Sized(span.Length, metres) };
         CancellationToken token = TestContext.Current.CancellationToken;
-        MasonryRing ring = arch.Section.ToFin().Bind(section => RingStability.Loaded(section, None, new Complex(0d, -1d), token)).ThrowIfFail();
-        (Option<ThrustLine> least, Option<ThrustLine> greatest) = ring.Range(token, ThrustBand.MiddleThird).ThrowIfFail();
+        RigidBlockRing ring = arch.Section.ToFin().Bind(section => RingStability.Loaded(section, None, new Complex(0d, -1d), token)).ThrowIfFail();
+        (Option<ThrustLine> least, Option<ThrustLine> greatest) = ring.Range(ThrustBand.MiddleThird, token).ThrowIfFail();
         RingStability standing = (await SolvedAsync(arch)).ThrowIfFail();
 
         Assert.True(greatest.IsNone);

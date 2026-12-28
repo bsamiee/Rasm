@@ -1,5 +1,4 @@
 using System.Numerics;
-using Rasm.Geometry.Sections;
 using Rasm.Geometry.Statics;
 using Rasm.Masonry.Arches;
 
@@ -20,23 +19,17 @@ public closed record WallLoad {
             && stations.Zip(stations.Tail).ForAll(static pair => pair.First.At < pair.Second.At),
     };
 
-    internal HashMap<int, Load> Over(RingSection section, Complex rise) {
-        Complex horizontal = Complex.Conjugate(rise);
+    internal Fin<Seq<Option<Load>>> Over(RingSection section, Complex rise) {
         Seq<(double From, double To, double Raised)> parts = section.RoofParts;
         Seq<Seq<Complex>> edges = section.Beds.Zip(section.Beds.Tail, (start, end) => section.RoofBetween(parts, start, end)).Strict();
         Seq<Option<Complex>> joints = edges.Zip(edges.Skip(1), static (left, right) =>
             from end in left.Last from start in right.Head select (end + start) / 2d).Strict();
-        Seq<(int Owner, SectionSegment Edge)> roofs = edges.Zip(Option<Complex>.None.Cons(joints).Zip(joints.Add(None))).Map((row, stone) => {
-            Seq<Complex> roof = row.Second.First.ToSeq() + row.First + row.Second.Second.ToSeq();
-            return roof.Zip(roof.Tail, (first, last) => (Owner: stone, Edge: new SectionSegment(horizontal * first, horizontal * last)));
-        }).Flatten().Strict();
-        Seq<(int Owner, SectionSegment Edge)> exposed = SectionLoads.UpperEnvelope(roofs);
-        Seq<SectionCover> cover = this switch {
-            Uniform uniform => exposed.Head.Bind(first => exposed.Last.Map(last =>
-                new SectionCover((first.Edge.Start.Real, uniform.Height, uniform.Depth), (last.Edge.End.Real, uniform.Height, uniform.Depth)))).ToSeq(),
-            Profile profile => profile.Stations.Zip(profile.Stations.Tail, static (start, end) => new SectionCover(start, end)).Strict(),
-        };
-        return toHashMap(SectionLoads.Covered(exposed, cover).Map(row =>
-            (row.Owner, new Load(rise * row.FirstMoment / row.Volume, new Complex(0d, -row.Volume)))));
+        Seq<Seq<Complex>> roofs = edges.Zip(Option<Complex>.None.Cons(joints).Zip(joints.Add(None)), (edge, ends) =>
+            (ends.First.ToSeq() + edge + ends.Second.ToSeq()).Map(at => Complex.Conjugate(rise) * at).Strict()).Strict();
+        Seq<double> along = roofs.Flatten().Map(static at => at.Real).Strict();
+        return Load.Fill(roofs, this switch {
+            Uniform uniform => Seq(along.Min(double.PositiveInfinity), along.Max(double.NegativeInfinity)).Map(at => (At: at, uniform.Height, uniform.Depth)),
+            Profile profile => profile.Stations,
+        }, 1d).Map(loads => loads.Map(load => load.Map(held => held with { At = rise * held.At })).Strict());
     }
 }
