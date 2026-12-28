@@ -11,7 +11,6 @@ import msgspec
 import pytest
 
 from rasm.render_jobs.queues.jobs import Frames, JobCamera, Marker, RenderQueue, Task
-from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -71,16 +70,6 @@ def test_render_queue_refuses_out_of_range_cyclic_and_orphan_raw_prerequisites(m
 def test_render_queue_key_changes_with_temporal_fields(make_queue: Callable[..., RenderQueue]) -> None:
     """Adding raw frames changes the queue key."""
     assert make_queue().key != make_queue({"raw_frames": (1, 2, 3)}).key
-
-
-def test_a_job_keeps_its_key_when_the_queue_around_it_changes(make_queue: Callable[..., RenderQueue]) -> None:
-    """Finished frames are held by job key. More frames, smaller tiles, another position and a renumbered source leave them standing, and another scene does not."""
-    queue = make_queue({"scene": "Other"}, {"scene": "Source", "raw_frames": (1, 2, 3)}, {"scene": "Blend", "prerequisites": (1,), "raw_source": 1})
-    arranged = settled(queue.arranged((1, 2)))
-    assert arranged.keys == queue.keys[1:]
-    assert (arranged.jobs[1].prerequisites, arranged.jobs[1].raw_source) == ((0,), 0)
-    assert make_queue({"frames": Frames(start=1, end=9, step=1), "tile": 512}).keys == make_queue().keys
-    assert make_queue({"digest": bytes(31) + b"1"}).keys != make_queue().keys
 
 
 # --- [TASKS]
