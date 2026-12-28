@@ -76,56 +76,62 @@ struct Lattice_repeat {
 
 struct Repeating_lattice {
     metal::float2x2 cell;
+    metal::float2x2 inverse;
     metal::array<int2, 2> steps;
 
-    auto finer(const int generation) const -> Repeating_lattice { return {cell * metal::ldexp(1.0F, -generation), {{steps[0] * (1 << generation), steps[1] * (1 << generation)}}}; }
-
-    auto wrapped(const int2 site) const -> int2 {
-        const auto wedge = [](const int2 a, const int2 b) { return long(a.x) * long(b.y) - long(a.y) * long(b.x); };
-        const int2 right = metal::any(steps[0] != 0) ? steps[0] : int2(steps[1].y, -steps[1].x);
-        const int2 down = metal::any(steps[1] != 0) ? steps[1] : int2(-steps[0].y, steps[0].x);
-        const long area = wedge(right, down);
+    auto wrapped(const int2 site, const int halvings = 0) const -> int2 {
+        const auto crossed = [](const int2 a, const int2 b) { return long(a.x) * long(b.y) - long(a.y) * long(b.x); };
+        const int2 across = steps[0] * (1 << halvings);
+        const int2 down = steps[1] * (1 << halvings);
+        const int2 first = metal::any(across != 0) ? across : int2(down.y, -down.x);
+        const int2 second = metal::any(down != 0) ? down : int2(-across.y, across.x);
+        const long area = crossed(first, second);
         const auto turns = [&](const long share) {
             const long whole = share / area;
             const bool past = share != whole * area && (share < 0) != (area < 0);
             return int(whole) - int(past);
         };
-        return area != 0 ? site - steps[0] * turns(wedge(site, down)) - steps[1] * turns(wedge(right, site)) : site;
+        return area != 0 ? site - across * turns(crossed(site, second)) - down * turns(crossed(first, site)) : site;
     }
 };
 
 static inline auto repeating(const metal::float2x2 cell, const float2 period) -> Repeating_lattice {
     struct Fit {
+        metal::float2x2 change;
         metal::float2x2 steps;
-        metal::float2x2 strain;
-        float change;
+        float size;
     };
 
-    const auto inverse = [](const metal::float2x2 held) { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); };
-    const bool2 closes = period > 0.0F;
-    const auto fitted = [&] {
-        const metal::float2x2 places = inverse(cell);
-        const metal::float2x2 wanted(places[0] * period.x, places[1] * period.y);
-        return fold(Steps<16U>(), Fit{metal::float2x2(1.0F), metal::float2x2(0.0F), INFINITY}, [&](const uint index, const Fit best) {
-            const auto whole = [&](const int axis) {
-                const float2 low = metal::floor(wanted[axis]);
-                const uint2 above = (uint2(index) >> (2U * uint(axis) + uint2(0U, 1U))) & 1U;
-                return low + metal::select(float2(0.0F), float2(above), wanted[axis] > low);
-            };
-            const float2 right = whole(0);
-            const float2 down = whole(1);
-            const metal::float2x2 steps(closes.x ? right : float2(down.y, -down.x), closes.y ? down : float2(-right.y, right.x));
-            const metal::float2x2 rest(closes.x ? wanted[0] - right : float2(0.0F), closes.y ? wanted[1] - down : float2(0.0F));
-            const metal::float2x2 strain = rest * inverse(steps);
-            const float change = metal::length_squared(strain[0]) + metal::length_squared(strain[1]);
-            return change < best.change ? Fit{steps, strain, change} : best;
+    const auto inverted = [](const metal::float2x2 held) { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); };
+    const metal::float2x2 places = inverted(cell);
+    const metal::float2x2 wanted(places[0] * period.x, places[1] * period.y);
+    const auto whole = [&](const int axis, const uint corner) {
+        const float2 low = metal::floor(wanted[axis]);
+        return low + metal::select(float2(0.0F), float2((uint2(corner) >> uint2(0U, 1U)) & 1U), wanted[axis] > low);
+    };
+    const auto nearest = [](const Fit best, const Fit next) { return next.size < best.size ? next : best; };
+    const Fit none{metal::float2x2(0.0F), metal::float2x2(0.0F), INFINITY};
+    const auto joined = [&](const metal::float2x2 fitted, const metal::float2x2 steps) -> Repeating_lattice { return {fitted, inverted(fitted), {{int2(steps[0]), int2(steps[1])}}}; };
+    const auto both = [&] {
+        const Fit found = fold(Steps<16U>(), none, [&](const uint index, const Fit best) {
+            const metal::float2x2 steps(whole(0, index), whole(1, index >> 2U));
+            const metal::float2x2 change = (wanted - steps) * inverted(steps);
+            return nearest(best, Fit{change, steps, metal::length_squared(change[0]) + metal::length_squared(change[1])});
         });
+        return joined(cell + cell * found.change, found.steps);
     };
-    const auto joined = [&]() -> Repeating_lattice {
-        const Fit best = fitted();
-        return {cell + cell * best.strain, {{closes.x ? int2(best.steps[0]) : int2(0), closes.y ? int2(best.steps[1]) : int2(0)}}};
+    const auto single = [&](const int axis) {
+        const float2 target = axis == 0 ? float2(period.x, 0.0F) : float2(0.0F, period.y);
+        const Fit found = fold(Steps<4U>(), none, [&](const uint index, const Fit best) {
+            const float2 taken = whole(axis, index);
+            const float2 reached = cell * taken;
+            const float2 turn = float2(metal::dot(reached, target), wedge(reached, target)) / metal::length_squared(reached);
+            const metal::float2x2 steps(axis == 0 ? taken : float2(0.0F), axis == 0 ? float2(0.0F) : taken);
+            return nearest(best, Fit{rotation(turn), steps, metal::length_squared(turn - float2(1.0F, 0.0F))});
+        });
+        return joined(found.change * cell, found.steps);
     };
-    return metal::any(closes) ? joined() : Repeating_lattice{cell, {{int2(0), int2(0)}}};
+    return metal::all(period > 0.0F) ? both() : period.x > 0.0F ? single(0) : period.y > 0.0F ? single(1) : Repeating_lattice{cell, places, {{int2(0), int2(0)}}};
 }
 
 #endif
