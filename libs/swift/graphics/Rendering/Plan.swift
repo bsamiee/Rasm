@@ -279,7 +279,13 @@ extension TransientPool {
                 kept[resource.pair] = next
                 return next.held?.resource
             case (_, .next), (_, .caller):
-                let bound = use.isWritten ? [filled, plan.writing, plan.reading] : [filled, plan.reading, plan.writing]
+                let needsContent = use.needsContent && !resource.isZeroed
+                let bound =
+                    switch (needsContent, use.isWritten) {
+                    case (false, _): [filled, plan.writing]
+                    case (true, true): [filled, plan.writing, plan.reading]
+                    case (true, false): [filled, plan.reading, plan.writing]
+                    }
                 switch bound.firstNonNil({ $0[resource.role] }) {
                 case .bytes(let bytes, let version, let accesses)?:
                     try RenderingError.require(!use.isWritten && resource.content.kind == .buffer && bytes.count >= resource.content.bytes, .matchingExtent)
@@ -289,14 +295,14 @@ extension TransientPool {
                     return given
                 case nil where resource.source == .next && !plan.making.contains(resource.role): return nil
                 case nil:
-                    try RenderingError.require(use.isWritten, .requiredInput)
+                    try RenderingError.require(!needsContent, .requiredInput)
                     return try resource.content.made(on: device)
                 }
             }
         }
         let isLent = zip(stated.resources, places).map { resource, place in place == nil && resource.source != .previous }
         let passes = try stated.groups.enumerated().map { number, group throws(RenderingError) in
-            let entering = stated.resources.indices.filter { uses[$0].first == number }
+            let entering = stated.resources.indices.filter { uses[$0].first?.group == number }
             _ = try entering.filter { isLent[$0] }.map { index throws(RenderingError) in
                 places[index] = try lend(stated.resources[index].content, uses[index].usage, storage: uses[index].staysInTile ? .memoryless : .private)
             }
