@@ -520,7 +520,7 @@ def _cut(mesh: bpy.types.Mesh, placement: Matrix, box: Box, /) -> tuple[NDArray[
         return points, numpy.asarray([[vertex.index for vertex in face.verts] for face in held.faces], dtype=numpy.uint32).reshape(-1, 3)
 
 
-def _three(values: Color | Vector | NDArray[numpy.float64] | bpy.types.bpy_prop_array[float], /) -> tuple[float, float, float]:
+def _three(values: "Color | Vector | NDArray[numpy.float64] | bpy.types.bpy_prop_array[float]", /) -> tuple[float, float, float]:
     return float(values[0]), float(values[1]), float(values[2])
 
 
