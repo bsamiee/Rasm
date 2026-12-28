@@ -23,7 +23,6 @@ from rasm.datablocks.animation import copy_animation
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor, portable
 from rasm.datablocks.rna.structs import bpy_type, struct_at
 from rasm.datablocks.rna.values import Value
@@ -44,7 +43,7 @@ from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.compositor_effects import add_effect, COLOR_INPUT, Enabled, move_effect, remove_effect
 from rasm.render.files.nodes import output_ports, OutputPorts, render_layer, render_layers
-from rasm.render.view_layers.passes import enable_passes, PassFlags, PassRequest
+from rasm.render.view_layers.passes import add_used_lightgroups, enable_passes, PassFlags, PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -365,13 +364,8 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
                 case Recombined(layer=name, recombination=LightGroups() as groups) as source:
                     found = present(self.scene.view_layers, name, self.scene.view_layers.get(name))
 
-                    def registered(view_layer: bpy.types.ViewLayer) -> Outcome[StackLayer]:
-                        with bpy.context.temp_override(scene=self.scene, view_layer=view_layer):
-                            return call_operator(bpy.ops.scene.view_layer_add_used_lightgroups, {}).map(
-                                lambda _: msgspec.structs.replace(layer, source=msgspec.structs.replace(source, recombination=groups.synced(tuple(view_layer.lightgroups.keys()))))
-                            )
-
-                    return found.bind(registered)
+                    names = found.bind(partial(add_used_lightgroups, self.scene))
+                    return names.map(lambda held: msgspec.structs.replace(layer, source=msgspec.structs.replace(source, recombination=groups.synced(held))))
                 case NestedStack(stack=inner) as source:
                     return self._synced(inner).map(lambda held: msgspec.structs.replace(layer, source=msgspec.structs.replace(source, stack=held)))
                 case _:
