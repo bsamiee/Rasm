@@ -66,13 +66,12 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_hatching_role :
     imaging_hatching_role_form MEANING("Direction of form as a structure tensor, for rows that follow another form than these show"),
     imaging_hatching_role_grounds
     MEANING("Ground of the first layer. Each of the first eleven takes two roles: the form its own rows follow in place of the shared one, then its share of the tone in red and of its "
-            "widths in green"),
-    imaging_hatching_role_rows MEANING("Rows of the first layer, kept from frame to frame. Each layer takes two roles, as imaging_stripes_plan solves them: its rows, then their waves") = 32
+            "widths in green")
 } imaging_hatching_role;
 
 static_assert(sizeof(Hatch_layer) == 100U && alignof(Hatch_layer) == 4U);
 static_assert(sizeof(Hatching) == 72U && alignof(Hatching) == 4U);
-static_assert(imaging_hatching_role_grounds + 2U * hatch_most_grounds <= imaging_hatching_role_rows && imaging_hatching_role_rows + 2U * hatch_most_layers <= 64U);
+static_assert(imaging_hatching_role_grounds + 2U * hatch_most_grounds + 2U * hatch_most_layers <= 64U);
 
 // --- [LAYERS]
 

@@ -152,6 +152,25 @@ TEST_CASE("An ink refused by wet ink prints nothing over it and prints in full o
     }
 }
 
+TEST_CASE("A poster takes every ruling whose solved rows fit in one picture, turned plates by the rows they share", "[print]") {
+    const auto bytes = [](std::int32_t run, float ruling) {
+        const std::array plates{Print_plate{
+            .ink = ink_carbon_black, .screen = {.ruling = ruling, .layout = screen_layout_form, .lattice = screen_lattice_square, .mark = screen_mark_euclidean, .run = run}, .press = {.film = 1.0e-6F}
+        }};
+        auto proof = proof_of(plates);
+        proof.process.size = {0.841F, 1.189F};
+        proof.sheet.paper.size = {0.841F, 1.189F};
+        const scheduling_request request{
+            .width = side, .height = side, .held = std::uint64_t{1} << std::to_underlying(print_role_picture), .wanted = std::uint64_t{1} << std::to_underlying(print_role_edges)
+        };
+        scheduling_refusal refusal{};
+        return imaging_print_plan(&proof, &request, nullptr, 0U, &refusal);
+    };
+    CHECK(bytes(0, 85.0F) > 0U);
+    CHECK(bytes(0, 200.0F) == 0U);
+    CHECK(bytes(3, 200.0F) > 0U);
+}
+
 TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu][print]") {
     with_image(1U, 1U, [](const Image& image) static {
         constexpr float pitch = 1.0e-3F;

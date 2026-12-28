@@ -91,7 +91,7 @@ auto planned(const imaging_hatching_work& work, const scheduling_request& reques
             const auto rows = ruled(work, layers[index]);
             const auto own = ground(index, 0U);
             const auto directions = own != Resource::none ? own : shared;
-            const auto pairs = imaging_hatching_role_rows + (2U * index);
+            const auto pairs = imaging_hatching_role_grounds + (2U * (hatch_most_grounds + index));
             const bool crowds = rows.crowding.x != 0.0F || rows.crowding.y != 0.0F;
             const Stripe_frame frame{.outlines = outlines, .motion = motion, .field = work.motion, .pairs = Stripe_pairs{.stripes = pairs, .waves = pairs + 1U}};
             return follows || crowds ? stripes(plan, rows, Stripe_grid::over(request.width, request.height, rows), follows ? directions : Resource::none, crowds ? picture : Resource::none, frame)
