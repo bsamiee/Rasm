@@ -73,8 +73,11 @@ typedef struct imaging_defocus_level {
 
 #ifdef __METAL_VERSION__
     auto extent(const uint at) const -> float2 { return float2((uint2(whole.x, whole.y) + (1U << at) - 1U) >> at); }
+
     auto first(const uint at) const -> float2 { return at < standing ? float2(uint2(origin.x, origin.y) >> at) : float2(0.0F); }
+
     auto place(const uint2 position) const -> float2 { return (first(uint(level)) + shading::sample_position(position)) / extent(uint(level)); }
+
     auto texel(const float2 uv, const uint at) const -> float2 { return uv * extent(at) - first(at); }
 #endif
 } imaging_defocus_level;

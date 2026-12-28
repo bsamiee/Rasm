@@ -68,9 +68,7 @@ struct Scene {
     std::uint32_t halvings;
     std::uint32_t levels;
 
-    auto image(std::uint32_t at) const -> scheduling_resource {
-        return halved(at < level.standing ? finest.image : standing_whole(plane(finest.image.format, level.whole.x, level.whole.y)), at);
-    }
+    auto image(std::uint32_t at) const -> scheduling_resource { return halved(at < level.standing ? finest.image : standing_whole(plane(finest.image.format, level.whole.x, level.whole.y)), at); }
 
     auto stretch() const -> std::uint16_t {
         const auto coarsest = 1U << (std::min(level.standing, levels + 1U) - 1U);

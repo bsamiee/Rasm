@@ -144,9 +144,7 @@ struct Blurred_levels {
         return metal::any(nearer.share < 1.0F) && reached() ? joined() : nearer;
     }
 
-    static auto enlarged(const metal::texture2d<float, metal::access::sample> image, const float2 at) -> float4 {
-        return metal::is_null_texture(image) ? float4(0.0F) : cubic_bspline(image, at);
-    }
+    static auto enlarged(const metal::texture2d<float, metal::access::sample> image, const float2 at) -> float4 { return metal::is_null_texture(image) ? float4(0.0F) : cubic_bspline(image, at); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -176,9 +174,8 @@ template <typename Opening>
     const bool stands = plane.level.hidden > 0.0F && plane.level.side > 0.0F && plane.level.level == plane.level.last;
     const int2 reach = plane.reach(stands ? metal::max(arriving, wide) : arriving);
     const uint2 span = uint2(2 * reach + 1);
-    const auto shares = collected<level_count>([&](const uint at) {
-        return arriving > plane.parting() ? Blur_level::widest_of(Blurred_levels::enlarged(coarser[at], plane.level.texel(place, at))) : 0.0F;
-    });
+    const auto shares =
+        collected<level_count>([&](const uint at) { return arriving > plane.parting() ? Blur_level::widest_of(Blurred_levels::enlarged(coarser[at], plane.level.texel(place, at))) : 0.0F; });
     const auto taken_before = [&](const float octave) {
         return fold(Steps<level_count>(), 0.0F, [&](const uint at, const float held) { return held + shares[at] * metal::saturate(plane.level.side * (octave - float(at))); });
     };
@@ -258,17 +255,16 @@ template <typename Opening>
     const uint finer = uint(plane.level.level);
     const float2 scale = plane.level.extent(finer) / plane.level.extent(finer + 1U);
     const float2 center = (plane.level.first(finer + 1U) + shading::sample_position(position)) * scale - plane.level.first(finer);
-    const metal::float2x4 sum =
-        fold_footprint(Footprint(center, scale), texture_extent(light), metal::float2x4(0.0F), [&](const uint2 at, const float area, const metal::float2x4 held) {
-            const Blurred_texel found = plane.at(int2(at));
-            const auto passed = [&] {
-                const Pupil_light lit = plane.lit(int2(at), found);
-                const float4 weight = area * plane.passing(found.radius, lit.light).own;
-                const float share = Blur_level::widest_of(weight * lit.share);
-                return held + metal::float2x4(weight * lit.light, float4(share * found.radius, share, 0.0F, 0.0F));
-            };
-            return found.share > 0.0F ? passed() : held;
-        });
+    const metal::float2x4 sum = fold_footprint(Footprint(center, scale), texture_extent(light), metal::float2x4(0.0F), [&](const uint2 at, const float area, const metal::float2x4 held) {
+        const Blurred_texel found = plane.at(int2(at));
+        const auto passed = [&] {
+            const Pupil_light lit = plane.lit(int2(at), found);
+            const float4 weight = area * plane.passing(found.radius, lit.light).own;
+            const float share = Blur_level::widest_of(weight * lit.share);
+            return held + metal::float2x4(weight * lit.light, float4(share * found.radius, share, 0.0F, 0.0F));
+        };
+        return found.share > 0.0F ? passed() : held;
+    });
     output.write(sum[0], position);
     output_blur.write(float4(plane.level.side * safe_div(sum[1].x, sum[1].y), sum[1].y, 0.0F, 1.0F), position);
 }
@@ -330,8 +326,7 @@ template <typename Opening>
     const Blur_level plane = Blur_level::of(light, blur, record, level);
     const float2 place = plane.level.place(position);
     const float2 wider = plane.level.texel(place, uint(plane.level.level) + 1U);
-    const Level_light arrived =
-        arriving_light(plane, position, place, reaches.read(position / tile_side).r, float4(record.channel_scale), coarser, opening_at(record, glass, plane.level, place));
+    const Level_light arrived = arriving_light(plane, position, place, reaches.read(position / tile_side).r, float4(record.channel_scale), coarser, opening_at(record, glass, plane.level, place));
     const float3 open = plane.level.side < 0.0F ? float3(1.0F) : left_open(arrived.own.share.rgb);
     own_light.write(arrived.own.light, position);
     own_share.write(arrived.own.share, position);
@@ -362,8 +357,7 @@ template <typename Opening>
     const Blurred_levels front{front_reaches, front_light, front_share, level, place};
     const Blurred_levels back{back_reaches, back_light, back_share, level, place};
     const auto finest = [&](const float side, const Blurred_levels levels) __attribute__((always_inline)) {
-        const Blur_level plane =
-            Blur_level::of(scene, blur, record, with<&imaging_defocus_level::side, &imaging_defocus_level::hidden>(level, side, side < 0.0F ? 0.0F : level.hidden));
+        const Blur_level plane = Blur_level::of(scene, blur, record, with<&imaging_defocus_level::side, &imaging_defocus_level::hidden>(level, side, side < 0.0F ? 0.0F : level.hidden));
         const float arriving = read_or(levels.reaches[0U], position / tile_side, float4(0.0F)).r;
         return arriving_light(plane, position, place, arriving, float4(record.channel_scale), levels.share, opening);
     };
