@@ -1781,7 +1781,6 @@ dependencies = [
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
-    { name = "openimageio" },
     { name = "pytest" },
     { name = "rasm-blender-addons" },
     { name = "rasm-blender-compositing" },
@@ -1791,6 +1790,7 @@ dependencies = [
     { name = "rasm-blender-render" },
     { name = "rasm-blender-review" },
     { name = "rasm-rasters" },
+    { name = "rasm-records" },
     { name = "rasm-render-jobs", extra = ["supervision"] },
     { name = "rasm-testing", extra = ["ocio"] },
 ]

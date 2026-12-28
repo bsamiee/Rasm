@@ -10,16 +10,20 @@ from numpy.typing import NDArray
 import OpenImageIO
 import pytest
 
+from rasm.addons.operators.operator import Operator
+from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.scenes import emission_plane, use_cycles
 from rasm.compositing.effects.catalog import EffectCatalog, Phase, SceneEffects
 from rasm.compositing.effects.color.tone import Curve, tone_curve, ToneCurve
 from rasm.compositing.effects.declaration import CompositorEffect, Entry, Prepared, Stage, StagedEffect
+from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.compositing.preparation.render import StagedRender
+from rasm.datablocks.operators import call_operator
 from rasm.rasters.files.buffers import pixels
-from rasm.records.faults import Outcome
+from rasm.records.faults import Outcome, Reason
 from rasm.render.execution.render import RenderCall
-from rasm.testing.outcomes import settled
+from rasm.testing.outcomes import refused, settled
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -79,3 +83,16 @@ def test_a_scene_white_no_frame_can_give_stops_no_render(camera_scene: bpy.types
     settled(SceneEffects(camera_scene, catalog, STUDIO).place(Entry(ToneCurve(curve=curve, measure_white=True))))
     (written,) = settled(StagedRender(catalog=catalog).render(camera_scene, RenderCall(write=True), namespace=STUDIO))
     assert Path(written.path).is_file()
+
+
+def test_no_scene_white_is_measured_in_a_black_frame(registered: Registered, camera_scene: bpy.types.Scene) -> None:
+    """The command that takes it from the picture entering the curve refuses, and the curve keeps the one it states."""
+    use_cycles(camera_scene, resolution=(8, 8), film_transparent=False)
+    commands = EffectCommands(catalog=EffectCatalog(phases=(Phase(key="display", members=(tone_curve,)),)))
+    addon = registered((commands,))
+    placed = settled(commands.on(addon, camera_scene).place(Entry(ToneCurve(curve=Curve.REINHARD))))
+    before, (command,) = settled(placed.read()), tone_curve.registers
+    assert isinstance(command, Operator)
+    fault, *_ = refused(call_operator(addon.name(bpy.types.Operator, command.key), {"name": placed.owner.name}), Reason.FAILED, cause=RuntimeError)
+    assert "a picture that holds light" in str(fault.cause)
+    assert settled(placed.read()) == before

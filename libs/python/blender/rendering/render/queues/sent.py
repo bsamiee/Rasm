@@ -356,4 +356,4 @@ QUEUES: Final = Resource[SentQueues](made=lambda addon: nullcontext(SentQueues(a
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SentQueue"]
+__all__ = ["RunCommand", "SentQueue"]

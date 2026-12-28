@@ -266,4 +266,4 @@ def _with_versions(plan: Plan, versions: Mapping[int, int], /) -> Plan:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["JobScope", "Plan"]
+__all__ = ["JobScope", "Plan", "RenderScope"]

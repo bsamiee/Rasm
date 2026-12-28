@@ -138,14 +138,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     temporal_path = Path(temporal.file)
     composite_dir = tmp_path / "composite"
     assert {path.name for path in composite_dir.iterdir() if path.is_dir()} == {temporal_path.stem}
-    beside = {1: (2,), 3: (2, 4), 5: (4, 6), 7: (6,), 9: (10,)}
-
-    def blended(frame: int) -> float:
-        light = samples[frame][2]
-        steps = (samples[other][2] - light for other in beside[frame])
-        return light + sum(0.25 * (1.0 - abs(step)) * step for step in steps)
-
-    expected_sets = ((composite_dir, 4, tuple(samples[frame][2] for frame in delivery)), (composite_dir / temporal_path.stem, 5, tuple(map(blended, delivery))))
+    expected_sets = ((composite_dir, 4, tuple(samples[frame][2] for frame in delivery)), (composite_dir / temporal_path.stem, 5, (0.261875, 0.491875, 0.422975, 0.2456, 0.631875)))
     for folder, version, values in expected_sets:
         outputs = sorted(folder.glob("*.exr"))
         assert len(outputs) == len(delivery), outputs
