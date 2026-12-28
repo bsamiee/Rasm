@@ -25,6 +25,7 @@ using scheduling::greatest_finite;
 using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
@@ -35,7 +36,9 @@ using scheduling::within;
 
 auto over_cells(const char* function) -> scheduling_pass { return {.function = function, .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {32U, 32U, 1U}}; }
 
-auto quieted(Plan& plan, const imaging_noise& settings, Resource noisy, const scheduling_resource& content) -> Resource {
+auto quieted(Plan& plan, const imaging_noise& settings, Resource noisy, const scheduling_resource& content, Resource measured, Resource profile) -> Resource {
+    constexpr Reach beside{.across = 1U, .down = 1U};
+    constexpr Reach patches{.across = 3U, .down = 3U};
     const auto count = std::min(settings.levels, most_levels(content));
     const auto levels = std::views::indices(count) | std::views::transform([&](std::uint32_t level) { return level_of(content, level); }) | std::ranges::to<std::vector>();
     const auto coarser = std::views::iota(1U, count)
@@ -44,24 +47,29 @@ auto quieted(Plan& plan, const imaging_noise& settings, Resource noisy, const sc
     fill_levels(plan, noisy, content, coarser, {.reduction = pyramid_reduction_mean});
     std::vector noisier{noisy};
     noisier.append_range(coarser | std::views::transform(&Pyramid_level::target));
-    const auto smoothed = [&](Resource seen, const scheduling_resource& level) {
-        const auto deviations = plan.run(over_cells("imaging_noise_deviations"), plane(scheduling_format_rgba32_float, 2U, 1U), {.resources = {seen}, .records = {Record{settings.measurement}}});
-        return plan.run({.function = "imaging_noise_filtered", .weight = 49.0F}, level, {.resources = {seen, deviations}, .records = {Record{settings.reduction}}});
+    std::ranges::for_each(std::views::zip(std::views::iota(0U), noisier), [&](const auto& row) {
+        const auto& [grain, seen] = row;
+        plan.update(over_cells("imaging_noise_deviations"), measured, {.resources = {seen}, .records = {Record{settings.measurement}, Record{grain}}});
+    });
+    const auto smoothed = [&](std::uint32_t grain, Resource seen, const scheduling_resource& level) {
+        return plan.run(
+            {.function = "imaging_noise_filtered", .weight = 49.0F}, level, {.resources = {seen, profile}, .records = {Record{settings.reduction}, Record{grain}}, .reach = {patches, Reach{}}});
     };
-    const auto filtered = std::views::zip_transform(smoothed, noisier, levels) | std::ranges::to<std::vector>();
+    const auto filtered = std::views::zip_transform(smoothed, std::views::iota(0U), noisier, levels) | std::ranges::to<std::vector>();
     return std::ranges::fold_left(std::views::iota(1UZ, levels.size()) | std::views::reverse, filtered.back(), [&](Resource quieter, std::size_t coarse) {
         const auto finer = filtered[coarse - 1U];
-        return plan.run(
-            {.function = "imaging_noise_merged"}, levels[coarse - 1U], {.resources = {finer, quieter, reduced(plan, finer, levels[coarse - 1U], 1U, {.reduction = pyramid_reduction_mean})}});
+        return plan.run({.function = "imaging_noise_merged"},
+            levels[coarse - 1U],
+            {.resources = {finer, quieter, reduced(plan, finer, levels[coarse - 1U], 1U, {.reduction = pyramid_reduction_mean})}, .reach = {Reach{}, beside, beside}});
     });
 }
 
 auto planned(const imaging_noise& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [reduction, measurement, levels] = settings;
-    const bool measured = reduction.measured != 0U;
+    const bool unknown = reduction.measured != 0U;
     return every(within("reduction.luminance", double{reduction.luminance}, 0.0, greatest_finite),
         within("reduction.chroma", double{reduction.chroma}, 0.0, greatest_finite),
-        within("reduction.noise.shot", measured ? 1.0 : double{reduction.noise.shot}, least_normal, greatest_finite),
+        within("reduction.noise.shot", unknown ? 1.0 : double{reduction.noise.shot}, least_normal, greatest_finite),
         within("measurement.share", double{measurement.share}, 0.0, 1.0),
         within("levels", levels, 1.0, 12.0))
         .transform([&] {
@@ -70,12 +78,14 @@ auto planned(const imaging_noise& settings, const scheduling_request& request) -
             const auto light = plan.picture(scheduling_format_rgba32_float);
             const auto picture = plan.required(imaging_noise_role_picture, any);
             const Record record{reduction};
-            const auto profile = measured ? plan.run(over_cells("imaging_noise_measurement"),
-                                                as_role(imaging_noise_role_profile, plane(scheduling_format_rgba32_float, 1U, 1U)),
-                                                {.resources = {picture}, .records = {Record{measurement}}})
-                                          : Resource::none;
-            const auto noisy = plan.run({.function = "imaging_noise_stabilized"}, light, {.resources = {picture, profile}, .records = {record}});
-            plan.output({.function = "imaging_noise_restored"}, as_role(imaging_noise_role_quiet, any), {.resources = {quieted(plan, settings, noisy, light), profile, picture}, .records = {record}});
+            const auto measured = plan.scratch(plane(scheduling_format_rgba32_float, 1U + levels, 1U));
+            const auto profile = plan.delivered(imaging_noise_role_profile, measured);
+            std::ranges::for_each(std::views::repeat(Record{measurement}, unknown ? 1 : 0),
+                [&](const Record& asked) { plan.update(over_cells("imaging_noise_measurement"), measured, {.resources = {picture}, .records = {asked}}); });
+            const auto noisy = plan.run({.function = "imaging_noise_stabilized"}, light, {.resources = {picture, profile}, .records = {record}, .reach = {Reach{}, Reach{}}});
+            plan.output({.function = "imaging_noise_restored"},
+                as_role(imaging_noise_role_quiet, any),
+                {.resources = {quieted(plan, settings, noisy, light, measured, profile), profile, picture}, .records = {record}, .reach = {Reach{}, Reach{}, Reach{}}});
             return plan;
         });
 }
