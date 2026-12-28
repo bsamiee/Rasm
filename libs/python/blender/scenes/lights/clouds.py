@@ -11,8 +11,8 @@ import numpy
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.objects.creation import acquire_object
-from rasm.datablocks.objects.meshes import write_mesh
+from rasm.datablocks.meshes import write_mesh
+from rasm.datablocks.objects import acquire_object
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math

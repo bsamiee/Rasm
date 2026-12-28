@@ -58,7 +58,7 @@ from rasm.compositing.effects.halftone import Dot, Halftone, halftone
 from rasm.compositing.effects.warping.transform import CornerPin, Perspective, Transform, transform
 from rasm.compositing.operations.blending import Blend
 from rasm.compositing.operations.optics import Iris
-from rasm.datablocks.animation.curves import sample
+from rasm.datablocks.animation import sample
 from rasm.datablocks.ids.references import IdName
 from rasm.image_data.color import display_view
 from rasm.nodes.geometry.evaluation import evaluate_fields

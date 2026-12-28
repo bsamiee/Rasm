@@ -15,7 +15,6 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.datablocks.animation import animated_paths
 
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import needs_preparation, Prepared, Stage, StagedEffect, Stateful
@@ -23,6 +22,7 @@ from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
 from rasm.compositing.preparation.graph import Authored, evaluated_scene, Owner, Preparation, stack_stages, StagedScene
 from rasm.compositing.stacks.store import SceneStacks
+from rasm.datablocks.animation import animated_paths
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import OwnershipTag, Persistence
 from rasm.datablocks.ids.references import IdName

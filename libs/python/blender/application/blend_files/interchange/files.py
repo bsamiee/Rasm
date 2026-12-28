@@ -24,7 +24,7 @@ from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.operators import call_operator, operator_idname, operator_type, OperatorFunction, OperatorValue
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id, rna_definition
-from rasm.datablocks.rna.values import storable_text, Value
+from rasm.datablocks.rna.values import storable, Value
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, completed, Fault, Faults, Outcome, present, Reason
 from rasm.records.files import atomic_write, make_folder
@@ -171,7 +171,7 @@ def configure_exporters(collection: bpy.types.Collection, exporters: Mapping[str
         def requested(_: str) -> Outcome[object]:
             return call_operator(bpy.ops.collection.exporter_add, {"name": settings.handler}, override=bpy.context.temp_override(collection=collection), accept=frozenset({"FINISHED"}))
 
-        made = storable_text(name_field, name).bind(requested).map(lambda _: held[-1])
+        made = storable(name_field, name).bind(requested).map(lambda _: held[-1])
         return remove_on_exit(rollback, held.remove, made).bind(lambda row: _configured(row, settings).map(lambda _: row))
 
     def replaced(rows: tuple[bpy.types.CollectionExport, ...]) -> None:

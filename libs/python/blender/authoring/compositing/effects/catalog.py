@@ -18,13 +18,13 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.entries import Pinned, place_group, PlacedEffect, tagged, Toward
 from rasm.compositing.effects.scene_settings import hold_settings
 from rasm.compositing.operations.blending import Blend
-from rasm.datablocks.animation.curves import clear_animation, copy_animation
+from rasm.datablocks.animation import clear_animation, copy_animation
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.values import storable_text
+from rasm.datablocks.rna.values import storable
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 from rasm.nodes.trees.keys import GroupUser
 from rasm.nodes.trees.links import nested
@@ -447,7 +447,7 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
                 return Ok(False)
             named = Descriptor.of(bpy.types.SceneCompositorEffect, "name", bpy.types.StringProperty).prop
             names = accumulated(
-                storable_text(named, name).bind(
+                storable(named, name).bind(
                     lambda _: Error(Fault.of(BlenderReason.TAKEN, name, member=self.scene.compositor_effects)) if name not in current and name in self.scene.compositor_effects else Ok(None)
                 )
                 for name in requested

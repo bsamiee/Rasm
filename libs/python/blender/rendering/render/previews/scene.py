@@ -98,7 +98,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             def environment(scene: bpy.types.Scene) -> Outcome[None]:
                 match staging.lighting.ambient:
                     case IdName() as named:
-                        world = present(bpy.data.worlds, named.name, named.resolve(bpy.types.World))
+                        world = named.resolve(bpy.types.World)
                     case _:
                         held = self.world.acquire(addon.manifest.id, lambda: bpy_call("Preview World", bpy.data.worlds.new, "Preview World"))
                         world = combined(held, staging.lighting.graph()).bind(lambda block, graph: reconcile_tree(graph, block, addon.manifest.id).map(lambda _: block))

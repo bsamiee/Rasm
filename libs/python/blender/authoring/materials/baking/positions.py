@@ -13,7 +13,8 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.evaluation.geometry import evaluated_mesh, member_values
+from rasm.datablocks.evaluation.geometry import evaluated_mesh
+from rasm.datablocks.rna.descriptors import member_values
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.materials.surfaces.fields import primaries

@@ -1,6 +1,6 @@
-"""An object brought to a stated condition: its members, material slots, visibility and ordered stacks."""
+"""Objects: made with their data and found again by what a namespace tagged, and brought to a stated condition."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial
 from itertools import accumulate, chain
@@ -8,20 +8,23 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 from mathutils import Matrix
 import msgspec
 
-from rasm.datablocks.animation.curves import clear_animation
+from rasm.datablocks.animation import clear_animation
 from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import build_id
+from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna import paths
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import write
-from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
+from rasm.datablocks.rna.writes import StackEntry, write
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason, typed
 from rasm.records.iterables import reachable
+from rasm.records.transactions import commit
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -29,13 +32,6 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Step = Callable[[], Outcome[object]]
-
-
-class StackEntry[K: str](msgspec.Struct, frozen=True, kw_only=True):
-    """A modifier, constraint or shader effect of a type, with the members to set on it by data path."""
-
-    kind: K
-    values: Mapping[str, Value | BpyStruct] = MappingProxyType({})
 
 
 class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
@@ -97,19 +93,12 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
 
             return (partial(bpy_call, item, resize),) if len(materials) != count else ()
 
-        return (
-            option
-            .of_optional(stated if isinstance(stated, bpy.types.ID) else item.data)
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, item, member="data.materials"))
-            .bind(lambda block: Descriptor.resolve(block, "materials", bpy.types.CollectionProperty).map(lambda member: sized(getattr(block, member.prop.identifier)))),
-        )
+        data = stated if isinstance(stated, bpy.types.ID) else item.data
+        return (present(item, "data", data).bind(lambda block: Descriptor.resolve(block, "materials", bpy.types.CollectionProperty).map(lambda member: sized(getattr(block, member.identifier)))),)
 
     def _layered(self, item: bpy.types.Object, layers: tuple[bpy.types.ViewLayer, ...], /) -> tuple[Step, ...]:
-        def changed(change: Callable[[], None], /) -> Step:
-            return lambda: bpy_call(item, change)
-
         return tuple(
-            changed(partial(change, wanted, view_layer=layer))
+            partial(bpy_call, item, partial(change, wanted, view_layer=layer))
             for layer in layers
             for wanted, read, change in ((self.hidden, item.hide_get, item.hide_set), (self.selected, item.select_get, item.select_set))
             if wanted is not None and read(view_layer=layer) != wanted
@@ -137,32 +126,77 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
 
     def _entries(self) -> dict[str, Value | BpyStruct]:
         """Lists what is left to write once the slots and stacks stand, by data path from the object, with the placement in the parent's space."""
-        stacks: dict[str, Mapping[str, Mapping[str, Value | BpyStruct]]] = {
-            "vertex_groups": self.vertex_groups or {},
-            "modifiers": _values(self.modifiers),
-            "constraints": _values(self.constraints),
-            "shader_effects": _values(self.shader_effects),
-        }
+        typed_stacks = (("modifiers", self.modifiers), ("constraints", self.constraints), ("shader_effects", self.shader_effects))
+        stacks: tuple[tuple[str, Iterable[tuple[str | int, Mapping[str, Value | BpyStruct]]]], ...] = (
+            ("material_slots", enumerate(self.material_slots or ())),
+            ("vertex_groups", (self.vertex_groups or {}).items()),
+            *((stack, tuple((name, entry.values) for name, entry in (held or {}).items())) for stack, held in typed_stacks),
+        )
         frames = {} if self.placement is None else {"matrix_parent_inverse": Matrix.Identity(4), "matrix_basis": self.placement}
         return {
-            **{name: tuple(component for row in matrix.transposed() for component in row) for name, matrix in frames.items()},
-            **{paths.joined(f"material_slots{paths.item(index)}", path): value for index, values in enumerate(self.material_slots or ()) for path, value in values.items()},
-            **{paths.joined(f"{stack}{paths.item(name)}", path): value for stack, entries in stacks.items() for name, values in entries.items() for path, value in values.items()},
+            **{name: tuple(chain.from_iterable(matrix.transposed())) for name, matrix in frames.items()},
+            **{paths.joined(f"{stack}{paths.item(key)}", path): value for stack, entries in stacks for key, values in entries for path, value in values.items()},
         }
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [CREATION]
 
-def _values[K: str](entries: Mapping[str, StackEntry[K]] | None, /) -> dict[str, Mapping[str, Value | BpyStruct]]:
-    return {name: entry.values for name, entry in (entries or {}).items()}
+
+def create_object(
+    name: str, data: bpy.types.ID | None, collection: bpy.types.Collection, *, configure: Callable[[bpy.types.Object], Outcome[object]] = Ok, scope: ExitStack | None = None
+) -> Outcome[bpy.types.Object]:
+    """Makes an object, configures it, then links it into the collection. A fault or the scope removes it."""
+
+    def placed(item: bpy.types.Object) -> Outcome[bpy.types.Object]:
+        return configure(item).bind(lambda _: bpy_call(collection, collection.objects.link, item)).map(lambda _: item)
+
+    return build_id(bpy_call(name, bpy.data.objects.new, name, data), placed, scope)
+
+
+def acquire_object[D: bpy.types.ID](
+    owners: tuple[Ownership[bpy.types.Object], Ownership[D]],
+    name: str,
+    new: Callable[[], D],
+    collection: bpy.types.Collection,
+    namespace: str,
+    /,
+    *,
+    source: bpy.types.ID | None = None,
+    slot: int | None = None,
+    fill: Callable[[D], Outcome[D]] = Ok,
+    scope: ExitStack | None = None,
+) -> Outcome[tuple[bpy.types.Object, D]]:
+    """Returns the object held under the first ownership with its data, or makes both and tags the data under the second.
+
+    A held object that was unlinked everywhere goes back into the collection, and one that was moved to another stays there. `fill` writes new data alone.
+
+    Returns:
+        The object and its data, a fault where someone gave the object data of another type.
+    """
+    objects, blocks = owners
+
+    with ExitStack() as rollback:
+
+        def linked(item: bpy.types.Object) -> Outcome[bpy.types.Object]:
+            if item.users_collection:
+                return Ok(item)
+            return bpy_call(collection, collection.objects.link, item).map(lambda _: rollback.callback(collection.objects.unlink, item)).map(lambda _: item)
+
+        def built() -> Outcome[bpy.types.Object]:
+            made = bpy_call(name, new).bind(lambda block: blocks.adopt(namespace, block, source=source, fill=fill, scope=rollback))
+            return made.bind(lambda block: create_object(name, block, collection))
+
+        found = objects.acquire(namespace, built, source=source, slot=slot, fill=linked, scope=rollback)
+        return commit(found.bind(lambda item: typed(blocks.kind, f"{item!r}.data", item.data).map(lambda block: (item, block))), rollback, scope)
+
+
+# --- [STACKS]
 
 
 def _kinds[K: str](entries: Mapping[str, StackEntry[K]] | None, /) -> dict[str, K] | None:
     return None if entries is None else {name: entry.kind for name, entry in entries.items()}
-
-
-# --- [STACKS]
 
 
 def _restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constraint | bpy.types.ShaderFx, K: str | None](
@@ -191,7 +225,7 @@ def _restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constra
         return clear_animation(row, shared=False).bind(lambda _: bpy_call(stack, remove, row))
 
     def added(name: str) -> Outcome[object]:
-        return bpy_call(stack, create, name, wanted[name]).filter_with(lambda made: made is not None, lambda _: Fault.of(Reason.ABSENT, stack, member=name))
+        return bpy_call(stack, create, name, wanted[name]).bind(lambda made: present(stack, name, made))
 
     kinds = accumulated(
         Ok(kind).filter_with(makes.__contains__, partial(Fault.of, Reason.OUTSIDE, stack, member=", ".join(sorted(makes)))) for kind in map(wanted.__getitem__, adding) if kind is not None
@@ -228,4 +262,4 @@ def _move_modifier(stack: bpy.types.ObjectModifiers, name: str, index: int) -> O
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ObjectState", "StackEntry"]
+__all__ = ["ObjectState", "acquire_object", "create_object"]

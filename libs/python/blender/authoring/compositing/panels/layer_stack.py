@@ -37,7 +37,7 @@ from rasm.compositing.stacks.layers import LayerStack, OWNERSHIP, StackLayer, St
 from rasm.compositing.stacks.looks import Look
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.rna.enums import EnumItem, IconedItem
+from rasm.datablocks.rna.enums import EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.color import display_view
@@ -157,7 +157,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Gallery of the looks, then the strength of the one picked."""
         return Layout(Property(DataPath(self.looking, "look"), draw=icon_view), Property(DataPath(self.looking, "strength"), slider=True))
 
-    def _offered(self, addon: Addon, owner: StackLook, _context: bpy.types.Context | None) -> tuple[EnumItem | IconedItem, ...]:
+    def _offered(self, addon: Addon, owner: StackLook, _context: bpy.types.Context | None) -> tuple[EnumItem | EnumItem[int], ...]:
         scene = owning_id(owner, bpy.types.Scene).to_optional()
 
         def icon(stem: str, read: Outcome[Look[LayerStack]]) -> int:

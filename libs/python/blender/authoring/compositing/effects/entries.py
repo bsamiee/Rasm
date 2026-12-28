@@ -14,11 +14,11 @@ from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
-from rasm.datablocks.animation.curves import animate, Animation, clear_animation, copy_animation
 
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
 from rasm.compositing.operations.blending import Blend
+from rasm.datablocks.animation import animate, animated_paths, Animation, clear_animation, copy_animation
 from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag
 from rasm.datablocks.rna.conditions import Condition
@@ -181,7 +181,8 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
         def settled(wrote: bool) -> Outcome[bool]:  # ruff: ignore[boolean-annotated-positional-parameter]
             if scope is not None or isinstance(self.owner, bpy.types.CompositorNodeGroup):
                 return Ok(wrote)
-            return clear_animation(self.owner, lambda path: catch(self.owner.path_resolve, exception=ValueError)(path).is_error(), shared=False).map(lambda _: wrote)
+            gone = animated_paths(self.owner).map(lambda paths: [path for path in paths if catch(self.owner.path_resolve, exception=ValueError)(path).is_error()])
+            return gone.bind(lambda paths: clear_animation(self.owner, paths, shared=False)).map(lambda _: wrote)
 
         return self.structure().bind(lambda prior: combined(self.values(prior), self._planned(wanted, prior)).bind(partial(revised, prior)))
 

@@ -16,7 +16,7 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.objects.creation import acquire_object
+from rasm.datablocks.objects import acquire_object
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write

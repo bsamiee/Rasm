@@ -16,9 +16,9 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.ids.scopes import Scope
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.structs import addon_preferences, context_member, rna_definition
+from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import combined, converted_value, Outcome
+from rasm.records.faults import combined, converted_value, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.structs import Case
 
@@ -144,7 +144,7 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
             def kept(preferences: bpy.types.Preferences, _written: object) -> None:
                 preferences.is_dirty = True
 
-            cleared = addon_preferences(context, body.addon.package, bpy.types.AddonPreferences).bind(lambda held: write(held, {flag: False}))
+            cleared = present(body.addon.package, flag, _declared(body.addon, flag)).bind(lambda held: write(held, {flag: False}))
             return combined(context_member(context, bpy.types.Preferences), cleared).map(kept)
 
         def answered(operator: _Suppressing, context: bpy.types.Context, result: OperatorResult) -> OperatorResult:

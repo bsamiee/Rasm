@@ -4,21 +4,18 @@ from collections.abc import Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import partial
 from types import MappingProxyType
-from typing import overload, Self, TYPE_CHECKING
+from typing import Self, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Option, option, Some
-from expression.extra.result import catch
+from expression import NOTHING, Option, Some
 from mathutils import Vector
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.structs import BpyStruct, rna_definition
-from rasm.datablocks.rna.values import DTYPES
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.datablocks.rna.descriptors import member_values
+from rasm.records.faults import Outcome, present
 from rasm.records.structs import ArrayRecord
 
 if TYPE_CHECKING:
@@ -151,33 +148,6 @@ class Geometry(ArrayRecord, frozen=True, kw_only=True, eq=False):
 # --- [COPIES]
 
 
-@overload
-def member_values(owner: BpyStruct, collection: str, member: str | None = None, /) -> NDArray[numpy.float32 | numpy.int32 | numpy.bool_]: ...
-@overload
-def member_values[T: numpy.generic](owner: BpyStruct, collection: str, member: str, dtype: type[T], /) -> NDArray[T]: ...
-def member_values(owner: BpyStruct, collection: str, member: str | None = None, dtype: type[numpy.generic] | None = None, /) -> NDArray[numpy.generic]:
-    """Copies one numeric member of every item in a struct's collection at once.
-
-    `mesh, "vertices", "co", numpy.float32` reads vertices, and `attribute, "data"` the values of an attribute in the type Blender keeps them in.
-
-    Returns:
-        A row for each item, `(vertices, 3)` for coordinates, a matrix with its rows first, and an enum as the number of its item.
-
-    Raises:
-        TypeError: The items have no such member that is a number.
-    """
-    held = rna_definition(owner).properties[collection]
-    item = held.fixed_type if isinstance(held, bpy.types.CollectionProperty) else None
-    prop = held if item is None else next((found for found in item.properties if type(found) in DTYPES), None) if member is None else item.properties[member]
-    if prop is None or type(prop) not in DTYPES:
-        raise TypeError(owner, collection, member)
-    items, shape = getattr(owner, collection), Descriptor.dimensions(prop)
-    values = numpy.empty((len(items), *shape), dtype=DTYPES[type(prop)])
-    flat = values.reshape(-1)
-    items.foreach_get(prop.identifier, flat.view(numpy.uint32) if isinstance(prop, bpy.types.IntProperty) and prop.subtype == "UNSIGNED" else flat)
-    return (values.swapaxes(-1, -2) if len(shape) == 2 else values).astype(dtype or values.dtype, copy=False)
-
-
 def _materials(slots: bpy.types.IDMaterials, /) -> tuple[IdReference[bpy.types.Material] | None, ...]:
     return tuple(IdReference.of(material) if material is not None else None for material in slots)
 
@@ -190,11 +160,8 @@ def evaluated_mesh(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, *, 
     """Yields evaluated mesh, cleared at scope exit."""
     copy = source.evaluated_get(depsgraph)
     try:
-        yield (
-            catch(copy.to_mesh, exception=RuntimeError)(preserve_all_data_layers=preserve_all_data_layers, depsgraph=depsgraph)
-            .map_error(partial(Fault.of, BlenderReason.REFUSED, source))
-            .bind(lambda mesh: option.of_optional(mesh).to_result_with(partial(Fault.of, Reason.ABSENT, source, member="to_mesh")))
-        )
+        made = bpy_call(source, copy.to_mesh, preserve_all_data_layers=preserve_all_data_layers, depsgraph=depsgraph)
+        yield made.bind(lambda mesh: present(source, "evaluated mesh", mesh))
     finally:
         copy.to_mesh_clear()
 
@@ -205,13 +172,8 @@ def surface_hit(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, origin
     Returns:
         Location, normal and face in object space, or Nothing within the distance.
     """
-
-    def surface(found: tuple[bool, Vector, Vector, int], /) -> Option[tuple[Vector, Vector, int]]:
-        struck, location, normal, face = found
-        return Some((location, normal, face)) if struck else NOTHING
-
-    query = partial(source.ray_cast, origin, direction) if direction is not None else partial(source.closest_point_on_mesh, origin)
-    return catch(query, exception=RuntimeError)(distance=distance, depsgraph=depsgraph).map(surface).map_error(partial(Fault.of, BlenderReason.REFUSED, source))
+    query = partial(source.closest_point_on_mesh, origin) if direction is None else partial(source.ray_cast, origin, direction)
+    return bpy_call(source, query, distance=distance, depsgraph=depsgraph).map(lambda found: Some(found[1:]) if found[0] else NOTHING)
 
 
 # --- [BOUNDS]
@@ -264,4 +226,4 @@ def _has_points(item: bpy.types.Object, /) -> bool:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AttributeColumn", "Geometry", "GeometryComponent", "bound_corners", "evaluated_mesh", "member_values", "surface_hit"]
+__all__ = ["AttributeColumn", "Geometry", "GeometryComponent", "bound_corners", "evaluated_mesh", "surface_hit"]

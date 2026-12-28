@@ -19,7 +19,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Startup
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declarations
-from rasm.datablocks.animation.curves import animate, Animation, Keyframes, sample
+from rasm.datablocks.animation import animate, Animation, Keyframes, sample
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.snapshots.storage import RecordProperty

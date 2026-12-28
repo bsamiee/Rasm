@@ -12,12 +12,12 @@ from expression import Error, Ok, Option
 import msgspec
 import OpenImageIO
 import PyOpenColorIO
-from rasm.datablocks.animation import Keyframes, sample
 
 from rasm.addons.layout.items import Content
 from rasm.addons.registration.declarations import Declaration
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.operations.blending import Blend, BlendMask
+from rasm.datablocks.animation import Keyframes, sample
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value

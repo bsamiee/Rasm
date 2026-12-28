@@ -2,16 +2,14 @@
 
 from collections import defaultdict
 from collections.abc import Mapping
-from functools import partial
 from types import MappingProxyType
 from typing import ClassVar, Protocol
 
 import bpy
-from expression import Ok, option
-from expression.extra.result import catch
+from expression import Ok
 
 from rasm.datablocks.rna.structs import BpyStruct, context_member
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -41,12 +39,10 @@ class Scenes(Case, frozen=True, kw_only=True):
 
     def owners(self, _context: bpy.types.Context) -> Outcome[tuple[bpy.types.Scene, ...]]:
         """Returns scenes, absent fault per missing name."""
-        return (
-            option
-            .of_optional(self.names)
-            .map(lambda names: accumulated(catch(lambda: bpy.data.scenes[name], exception=KeyError)().map_error(partial(Fault.of, Reason.ABSENT, bpy.data.scenes, member=name)) for name in names))
-            .default_with(lambda: Ok(tuple(scene for scene in bpy.data.scenes if not scene.is_runtime_data)))
-        )
+        scenes = bpy.data.scenes
+        if self.names is None:
+            return Ok(tuple(scene for scene in scenes if not scene.is_runtime_data))
+        return accumulated(present(scenes, name, scenes.get(name)) for name in self.names)
 
 
 class ViewLayers(Case, frozen=True, kw_only=True):
@@ -79,11 +75,8 @@ class Objects(Case, frozen=True, kw_only=True):
 
     def owners(self, _context: bpy.types.Context) -> Outcome[tuple[bpy.types.Object, ...]]:
         """Returns collection objects."""
-        return (
-            catch(lambda: bpy.data.collections[self.collection], exception=KeyError)()
-            .map_error(partial(Fault.of, Reason.ABSENT, bpy.data.collections, member=self.collection))
-            .map(lambda collection: tuple(collection.all_objects))
-        )
+        collections = bpy.data.collections
+        return present(collections, self.collection, collections.get(self.collection)).map(lambda held: tuple(held.all_objects))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -91,8 +84,7 @@ class Objects(Case, frozen=True, kw_only=True):
 
 def active_object(view_layer: bpy.types.ViewLayer, /) -> Outcome[bpy.types.Object]:
     """Returns the active object of a view layer, an absent fault when none is active."""
-    objects = view_layer.objects
-    return option.of_optional(objects.active).to_result_with(lambda: Fault.of(Reason.ABSENT, objects, member="active"))
+    return present(view_layer.objects, "active", view_layer.objects.active)
 
 
 def descendants(item: bpy.types.Object, view_layer: bpy.types.ViewLayer, /) -> tuple[bpy.types.Object, ...]:

@@ -20,7 +20,7 @@ from rasm.addons.layout.presets import PresetList
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.presets import Preset
-from rasm.datablocks.objects.collections import layer_collections
+from rasm.datablocks.collections import layer_collections
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member, owning_id

@@ -25,7 +25,7 @@ from rasm.compositing.effects.catalog import EffectCatalog, EffectSequence, Offe
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.entries import place_group, PlacedEffect
 from rasm.compositing.effects.graphs import effect_group, GroupContext
-from rasm.datablocks.animation.curves import clear_animation, copy_animation
+from rasm.datablocks.animation import clear_animation, copy_animation
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.operators import call_operator, OperatorFunction

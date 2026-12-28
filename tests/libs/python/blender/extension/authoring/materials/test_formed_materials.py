@@ -19,7 +19,8 @@ from rasm.addons.operators.operator import Operator
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import passthrough_sockets, use_cycles
-from rasm.datablocks.evaluation.geometry import evaluated_mesh, member_values
+from rasm.datablocks.evaluation.geometry import evaluated_mesh
+from rasm.datablocks.rna.descriptors import member_values
 from rasm.datablocks.rna.writes import write
 from rasm.materials.forming.fields import Length
 from rasm.materials.forming.menus import ProcessMenu

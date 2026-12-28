@@ -11,12 +11,12 @@ from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.blender_host.addons import Registered
-from rasm.datablocks.animation.curves import animate, Animation, clear_animation, copy_animation, Driver, FModifier, Keyframes, sample
-from rasm.datablocks.animation.nla import place_nla_strips
+from rasm.datablocks.animation import animate, Animation, clear_animation, copy_animation, Driver, Keyframes, place_nla_strips, sample
 from rasm.datablocks.ids.scopes import Scenes, ViewLayers
 from rasm.datablocks.rna.conditions import Equals, JobRunning, Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.writes import StackEntry
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -68,7 +68,7 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
     group = active.identifier(attachment.key)
     settled(attachment.read(active, scene)).amount = 2.0
 
-    keyed = Animation(path=f"{group}.amount", source=Keyframes(frames=(1.0, 5.0), values=(10.0, 50.0)), modifiers=(FModifier(kind="LIMITS", values={"use_max_y": True, "max_y": 35.0}),))
+    keyed = Animation(path=f"{group}.amount", source=Keyframes(frames=(1.0, 5.0), values=(10.0, 50.0)), modifiers=(StackEntry(kind="LIMITS", values={"use_max_y": True, "max_y": 35.0}),))
     assert settled(animate(((scene, keyed),))) is True
 
     updated: set[int] = set()

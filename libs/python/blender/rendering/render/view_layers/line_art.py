@@ -11,15 +11,15 @@ from expression import Ok, Option
 import msgspec
 import numpy
 
-from rasm.datablocks.animation.curves import animate, Animation, Driver
+from rasm.datablocks.animation import animate, Animation, Driver
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.objects.state import ObjectState, StackEntry
+from rasm.datablocks.objects import ObjectState
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import write
+from rasm.datablocks.rna.writes import StackEntry, write
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.values import combine_transform, Expr, Input, invert_matrix, separate_matrix
 from rasm.nodes.geometry.fields import named_attribute, POSITION, self_object_transform

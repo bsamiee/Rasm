@@ -1,25 +1,25 @@
 """Collections: their members in Outliner order, the layer tree over them, and copies and removals of whole hierarchies."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
-from itertools import chain, starmap, takewhile
+from itertools import chain, takewhile
 from types import MappingProxyType
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, Some
 from expression.collections import Block
-from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
 
-from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id, copy_id, hierarchy_members, remove_ids
+from rasm.datablocks.ids.references import embedded_ids
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, is_collection, RnaOwner
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, completed, Outcome, present
 from rasm.records.iterables import reachable
 from rasm.records.transactions import commit
 
@@ -55,53 +55,42 @@ def change_members(
     Returns:
         The members it linked and unlinked, without those already as asked.
     """
-    present, wanted = collection_entries(collection), dict.fromkeys(link)
-    leaving = tuple(item for item in dict.fromkeys(unlink) if item in present and item not in wanted)
-    joining = tuple(item for item in wanted if item not in present)
+    members, wanted = collection_entries(collection), dict.fromkeys(link)
+    leaving = tuple(item for item in dict.fromkeys(unlink) if item in members and item not in wanted)
+    joining = tuple(item for item in wanted if item not in members)
 
-    def restore(item: CollectionMember, entry: Snapshot, /) -> None:
-        _link(collection, item)
-        entry.apply(collection_entries(collection)[item])
+    def linking(item: CollectionMember) -> tuple[Callable[[], None], Callable[[], None]]:
+        match item:
+            case bpy.types.Object():
+                return partial(collection.objects.link, item), partial(collection.objects.unlink, item)
+            case bpy.types.Collection():
+                return partial(collection.children.link, item), partial(collection.children.unlink, item)
 
     def changed(places: tuple[Snapshot, ...]) -> Outcome[tuple[CollectionMember, ...]]:
         with ExitStack() as rollback:
 
-            def leave(item: CollectionMember, entry: Snapshot, /) -> Outcome[None]:
-                return bpy_call(collection, _unlink, collection, item).map(lambda _: rollback.callback(restore, item, entry)).map(lambda _: None)
+            def leave(item: CollectionMember, entry: Snapshot) -> None:
+                def restore() -> None:
+                    link()
+                    entry.apply(collection_entries(collection)[item])
 
-            def join(item: CollectionMember, /) -> Outcome[None]:
-                return bpy_call(collection, _link, collection, item).map(lambda _: rollback.callback(_unlink, collection, item)).map(lambda _: None)
+                link, unlink = linking(item)
+                unlink()
+                rollback.callback(restore)
+
+            def join(item: CollectionMember) -> None:
+                link, unlink = linking(item)
+                link()
+                rollback.callback(unlink)
 
             def state(_: object) -> Outcome[object]:
                 held = collection_entries(collection) if entries else {}
-                return completed(
-                    option
-                    .of_optional(held.get(item))
-                    .to_result_with(partial(Fault.of, Reason.ABSENT, collection, member=item.name))
-                    .bind(lambda entry, values=values: write(entry, values, scope=rollback))
-                    for item, values in entries.items()
-                )
+                return completed(present(collection, item.name, held.get(item)).bind(lambda entry, values=values: write(entry, values, scope=rollback)) for item, values in entries.items())
 
-            steps = chain(starmap(leave, zip(leaving, places, strict=True)), map(join, joining))
+            steps = chain((bpy_call(collection, leave, *row) for row in zip(leaving, places, strict=True)), (bpy_call(collection, join, item) for item in joining))
             return commit(completed(steps).bind(state).map(lambda _: (*leaving, *joining)), rollback, scope)
 
-    return accumulated(Snapshot.capture(present[item]) for item in leaving).bind(changed)
-
-
-def _link(collection: bpy.types.Collection, item: CollectionMember, /) -> None:
-    match item:
-        case bpy.types.Object():
-            collection.objects.link(item)
-        case bpy.types.Collection():
-            collection.children.link(item)
-
-
-def _unlink(collection: bpy.types.Collection, item: CollectionMember, /) -> None:
-    match item:
-        case bpy.types.Object():
-            collection.objects.unlink(item)
-        case bpy.types.Collection():
-            collection.children.unlink(item)
+    return accumulated(Snapshot.capture(members[item]) for item in leaving).bind(changed)
 
 
 # --- [LAYERS]
@@ -122,9 +111,7 @@ def active_collection(view_layer: bpy.types.ViewLayer, /) -> Outcome[bpy.types.C
     active = view_layer.active_layer_collection
     path = next(((*ancestors, node) for node, ancestors in layer_collections(view_layer.layer_collection) if node == active), ())
     included = tuple(takewhile(lambda layer: not layer.exclude, path))
-    return option.of_optional(next((layer.collection for layer in reversed(included) if _editable(layer.collection)), None)).to_result_with(
-        lambda: Fault.of(Reason.ABSENT, view_layer, member="active_layer_collection")
-    )
+    return present(view_layer, "editable active collection", next((layer.collection for layer in reversed(included) if _editable(layer.collection)), None))
 
 
 def _editable(collection: bpy.types.Collection, /) -> bool:
@@ -134,30 +121,20 @@ def _editable(collection: bpy.types.Collection, /) -> bool:
 # --- [CREATION]
 
 
-def create_collection(name: str, /, *, parent: bpy.types.Collection | None = None) -> Outcome[bpy.types.Collection]:
-    """Makes a collection below a parent, or one nothing holds without it."""
-    return build_id(catch(bpy.data.collections.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), partial(_placed, parent))
+def create_collection(name: str, /, *, parent: bpy.types.Collection | None = None, members: Iterable[CollectionMember] = ()) -> Outcome[bpy.types.Collection]:
+    """Makes a collection of some members, below each editable collection from the parent down that holds one of them, or below the parent where none does.
 
+    Returns:
+        The collection, which nothing holds without a parent.
+    """
+    linked = tuple(members)
+    holders = frozenset(chain.from_iterable(item.users_collection for item in linked if isinstance(item, bpy.types.Object)))
+    places = () if parent is None else tuple(held for held in (parent, *parent.children_recursive) if held in holders and _editable(held)) or (parent,)
 
-def _placed(parent: bpy.types.Collection | None, collection: bpy.types.Collection, first: bpy.types.Collection | None = None, /) -> Outcome[bpy.types.Collection]:
-    """Links a collection into a parent, a copy behind the first one with the state the entry of that one holds."""
-    if parent is None:
-        return Ok(collection)
-    rows = collection_entries(parent)
-    if first is None or first not in rows:
-        return change_members(parent, link=(collection,)).map(lambda _: collection)
-    ordered = sorted(rows, key=lambda item: ((index := rows[item].sort_index) < 0, max(index, -1)))
-    at = ordered.index(first) + 1
-    order = {item: {"sort_index": index} for index, item in enumerate((*ordered[:at], collection, *ordered[at:])) if item == collection or rows[item].sort_index != index}
-    placed = Snapshot.capture(rows[first]).bind(lambda held: change_members(parent, link=(collection,), entries={**order, collection: {**held.values, **order[collection]}}))
-    return placed.map(lambda _: collection)
+    def placed(made: bpy.types.Collection) -> Outcome[bpy.types.Collection]:
+        return change_members(made, link=linked).bind(lambda _: accumulated(change_members(held, link=(made,)) for held in places)).map(lambda _: made)
 
-
-def group_objects(items: tuple[bpy.types.Object, ...], scene: bpy.types.Scene, name: str, /) -> Outcome[bpy.types.Collection]:
-    """Links objects into a new collection, placed below each editable collection of the scene that holds one of them, or below the scene's own."""
-    linking = frozenset(chain.from_iterable(item.users_collection for item in items))
-    holders = tuple(held for held in (scene.collection, *scene.collection.children_recursive) if held in linking and _editable(held)) or (scene.collection,)
-    return build_id(create_collection(name), lambda made: change_members(made, link=items).bind(lambda _: accumulated(change_members(held, link=(made,)) for held in holders)).map(lambda _: made))
+    return build_id(bpy_call(name, bpy.data.collections.new, name), placed)
 
 
 # --- [HIERARCHIES]
@@ -205,25 +182,27 @@ def copy_collection(
                 for original, made in objects.items():
                     made.matrix_parent_inverse = original.matrix_parent_inverse.copy()
 
-            return _repointed({**collections, **objects, **data}).map(parented).bind(lambda _: accumulated(map(rebuilt, tree))).bind(lambda _: _placed(parent, collections[collection], collection))
+            made = collections[collection]
+            placed = _repointed({**collections, **objects, **data}).map(parented).bind(lambda _: accumulated(map(rebuilt, tree))).bind(lambda _: _placed_behind(parent, collection, made))
+            return placed.map(lambda _: made)
 
         return commit(combined(copied(tree), copied(sources), copied(blocks)).bind(finished), rollback)
 
 
+def _placed_behind(parent: bpy.types.Collection | None, first: bpy.types.Collection, copy: bpy.types.Collection, /) -> Outcome[object]:
+    """Links a copy into a parent behind the first one, with the state the entry of that one holds."""
+    rows = {} if parent is None else collection_entries(parent)
+    if parent is None or first not in rows:
+        return Ok(None) if parent is None else change_members(parent, link=(copy,))
+    ordered = sorted(rows, key=lambda item: ((index := rows[item].sort_index) < 0, max(index, -1)))
+    at = ordered.index(first) + 1
+    order = {item: {"sort_index": index} for index, item in enumerate((*ordered[:at], copy, *ordered[at:])) if item == copy or rows[item].sort_index != index}
+    return Snapshot.capture(rows[first]).bind(lambda held: change_members(parent, link=(copy,), entries={**order, copy: {**held.values, **order[copy]}}))
+
+
 def _repointed(copies: Mapping[bpy.types.ID, bpy.types.ID], /) -> Outcome[None]:
     """Turns every pointer and custom property of the copies, their embedded data-blocks included, from a copied data-block to its copy."""
-
-    def embedded(pair: tuple[bpy.types.ID, bpy.types.ID]) -> tuple[tuple[bpy.types.ID, bpy.types.ID], ...]:
-        original, made = pair
-        return tuple(
-            (source, target)
-            for prop in original.bl_rna.properties
-            if isinstance(prop, bpy.types.PointerProperty) and prop.is_readonly
-            for source, target in ((getattr(original, prop.identifier), getattr(made, prop.identifier)),)
-            if isinstance(source, bpy.types.ID) and isinstance(target, bpy.types.ID) and source != target
-        )
-
-    mapping = dict(reachable(copies.items(), embedded))
+    mapping = dict(reachable(copies.items(), lambda pair: zip(*(embedded_ids(block, bpy.types.ID) for block in pair), strict=True)))
     owned = frozenset(mapping.values())
 
     def remapped(value: object) -> Option[object]:
@@ -296,4 +275,4 @@ def _dissolved(collection: bpy.types.Collection, /) -> Outcome[int]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["active_collection", "change_members", "collection_entries", "copy_collection", "create_collection", "group_objects", "layer_collections", "remove_collection"]
+__all__ = ["active_collection", "change_members", "collection_entries", "copy_collection", "create_collection", "layer_collections", "remove_collection"]

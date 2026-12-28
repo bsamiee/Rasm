@@ -14,9 +14,8 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.evaluation.geometry import member_values
-from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.values import storable_floats
+from rasm.datablocks.rna.descriptors import Descriptor, member_values
+from rasm.datablocks.rna.values import storable
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.transactions import commit
 
@@ -84,8 +83,7 @@ class MeshSelection(msgspec.Struct, frozen=True, kw_only=True):
             if held is not None and (held.data_type != "BOOLEAN" or held.domain != self.domain or held.is_internal):
                 return Error(Fault.of(Reason.OUTSIDE, self.name, (mesh.name, held.data_type, held.domain), member=f"a Boolean attribute of the {self.domain} domain"))
             grid = bmesh.from_edit_mesh(mesh)
-            elements: BMVertSeq | BMEdgeSeq | BMFaceSeq = grid.verts if self.domain == "POINT" else grid.edges if self.domain == "EDGE" else grid.faces
-            return Ok((mesh, grid, elements))
+            return Ok((mesh, grid, grid.verts if self.domain == "POINT" else grid.edges if self.domain == "EDGE" else grid.faces))
 
         return accumulated(edited(mesh) for item in context.objects_in_mode_unique_data if item.mode == "EDIT" and isinstance(mesh := item.data, bpy.types.Mesh))
 
@@ -145,7 +143,7 @@ def write_mesh(
     indices = numpy.concatenate((corners, loose.reshape(-1)))
     return (
         combined(
-            storable_floats(Descriptor.of(bpy.types.MeshVertex, "co", bpy.types.FloatProperty).prop, numpy.asarray(vertices, dtype=numpy.float64).reshape(-1, 3)),
+            storable(Descriptor.of(bpy.types.MeshVertex, "co", bpy.types.FloatProperty).prop, numpy.asarray(vertices, dtype=numpy.float64).reshape(-1, 3)),
             Error(Fault.of(Reason.UNMET, mesh, member="Object Mode")) if mesh.is_editmode else Ok(None),
             Ok(None) if (sizes >= 3).all() else Error(Fault.of(Reason.OUTSIDE, mesh, int(sizes.min()), member="faces of three or more corners")),
             Ok(None) if ((indices >= 0) & (indices < count)).all() else Error(Fault.of(Reason.OUTSIDE, mesh, (int(indices.min()), int(indices.max())), member=f"vertex indices below {count}")),
