@@ -8,18 +8,23 @@ set(package_dependencies rasm-outcomes rasm-scheduling)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 file(GLOB libraries CONFIGURE_DEPENDS metal_* simd/*.h)
+file(GLOB_RECURSE stand_ins CONFIGURE_DEPENDS host/*.h)
+string(TOLOWER "${CMAKE_SYSTEM_NAME}" system)
 add_library(
     ${PROJECT_NAME}
     STATIC
+    formats.cpp
     groups.cpp
     kernel.cpp
+    memory/${system}.cpp
+    memory/bytes.cpp
     plans.cpp
     raster.cpp
     rows.cpp
 )
 target_sources(
     ${PROJECT_NAME}
-    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES groups.h image.hpp kernel.hpp plans.hpp raster.hpp rows.h surface.h
+    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES formats.hpp groups.h image.hpp kernel.hpp memory/bytes.hpp plans.hpp raster.hpp rows.h surface.h
     INTERFACE
         FILE_SET metal
             TYPE SOURCES
@@ -27,3 +32,12 @@ target_sources(
             FILES MetalPerformancePrimitives/MetalPerformancePrimitives.h SwiftUI/SwiftUI_Metal.h dispatch.hpp kernels.awk language.rsp lower.cmake lower.sed lower.sh ${libraries}
 )
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi PRIVATE rasm-outcomes)
+
+# --- [METAL_HOST_CODE]
+
+add_library(${PROJECT_NAME}-scheduling STATIC ../scheduling/timing.mm host/objects.cpp host/scheduling.cpp)
+set_source_files_properties(../scheduling/timing.mm PROPERTIES LANGUAGE CXX SKIP_LINTING ON)
+target_sources(${PROJECT_NAME}-scheduling INTERFACE FILE_SET stand_ins TYPE SOURCES BASE_DIRS ../.. FILES ${stand_ins})
+target_include_directories(${PROJECT_NAME}-scheduling SYSTEM BEFORE PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/host>")
+target_compile_options(${PROJECT_NAME}-scheduling PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:-fdeclspec>")
+target_link_libraries(${PROJECT_NAME}-scheduling PUBLIC ${PROJECT_NAME} rasm-outcomes rasm-scheduling-abi)
