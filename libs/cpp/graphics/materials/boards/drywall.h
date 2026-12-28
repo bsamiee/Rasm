@@ -8,6 +8,7 @@
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/texel.h"
 #include "graphics/materials/tooling/application.h"
 #include "graphics/shading/fields/field.h"
 
@@ -18,6 +19,7 @@
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #endif
@@ -74,6 +76,7 @@ static_assert(sizeof(material_joint_coat) == 16U && alignof(material_joint_coat)
     struct Joint_filler {
         Dual<2> cover MEANING("Share of the board under filler");
         Dual<2> rise MEANING("Meters the filler stands over the faces");
+        float thickness;
     };
 
     const Surface_state hung = recessed(boards.laid(substrate));
@@ -86,13 +89,13 @@ static_assert(sizeof(material_joint_coat) == 16U && alignof(material_joint_coat)
     const bool butted = inward(0) < inward(1);
     const Dual<2> strayed = taped && wander > 0.0F ? rough(at, float3(coats.first[0].reach), brownian, branch(seed, straying)) * wander : Dual<2>();
     const Dual<2> away = strayed - hung.edge;
-    const Joint_filler joint = fold(Steps<field_rows_limit>(coats.count), Joint_filler{}, [&](const uint index, const Joint_filler below) {
+    const Joint_filler joint = fold(Steps<field_rows_limit>(coats.count), Joint_filler{.thickness = boards.edge.depth}, [&](const uint index, const Joint_filler below) {
         const material_joint_coat coat = coats.first[index];
         const float reach = coat.reach * (butted ? metal::max(butt, 1.0F) : 1.0F);
         const float fade = coat.feather * reach;
         const Dual<2> laid = unit_coverage(away - reach + 0.5F * fade, fade);
         const Dual<2> edged = outline_coverage(away - reach, finest_relief + 0.2F * fade) * coat.ridge;
-        return Joint_filler{max(below.cover, laid), below.rise + laid * (coat.build + (butted && index == 0U ? crown : 0.0F)) + edged};
+        return Joint_filler{max(below.cover, laid), below.rise + laid * (coat.build + (butted && index == 0U ? crown : 0.0F)) + edged, below.thickness + coat.build};
     });
     const Dual<2> taping = taped && print > 0.0F ? shape_coverage(away - 0.5F * tape, 0.1F * tape) * print : Dual<2>();
 
@@ -115,9 +118,8 @@ static_assert(sizeof(material_joint_coat) == 16U && alignof(material_joint_coat)
 
     // --- [FILLER]
 
-    const float usual = fold(Steps<field_rows_limit>(coats.count), boards.edge.depth, [&](const uint index, const float sum) { return sum + coats.first[index].build; });
-    const Dual<2> thicker = depth * safe_div(1.0F, usual);
-    const Dried_layer dry = Dried_layer::of(cracks, papered, at, usual, worn, max(thicker, thinnest));
+    const Dual<2> thicker = depth * safe_div(1.0F, joint.thickness);
+    const Dried_layer dry = Dried_layer::of(cracks, papered, at, joint.thickness, worn, max(thicker, thinnest));
     const Layer_remains remains = dry.left(loss, blisters, papered, depth, {.thickness = thicker}, {}, INFINITY, branch(seed, lifting));
     const bool taken = remains.height.value < depth.value;
     const Dual<2> cover = laid * (taken ? Layer_section::remaining(remains.height).area : Dual<2>(1.0F)) * (1.0F - loss.bared(remains.gone, depth));

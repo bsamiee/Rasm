@@ -1,6 +1,7 @@
 {
     "material_acoustic_tile": {
         "fissured": {
+            "source": "Pressed fiber on a 600 mm grid with 24 mm rails. Grid, rail width, fissures, pinholes, color and relief are estimates",
             "tiles": {
                 "bond": "stack",
                 "tolerance": { "shift": [0.0006, 0.0006], "tilt": [0.0015, 0.0015], "thickness": 0.0004, "reach": 0.05, "span": 1.0 },
@@ -28,17 +29,17 @@
         },
         "punched_round": {
             "base": "fissured",
-            "source": "studies/evidence/masonry/cement.md, Round holes of 8 mm at 18 mm, 15.5% open, 12.6% with a plain rim on a 600 mm tile",
+            "source": "studies/evidence/masonry/cement.md, Round holes of 8 mm at 18 mm, 15.5% open over the perforated field. Thirty rows of thirty holes leave 12.6% open over a 600 mm module",
             "tiles": { "tolerance": { "tilt": [0.0005, 0.0005] }, "edge": { "width": 0.0005, "depth": 0.0004 }, "seed": 11 },
             "body": { "body": { "color": [0.8, 0.8, 0.78], "roughness": 0.75 }, "porosity": 0.1, "relief": 2e-5, "seed": 12 },
             "fissures": { "marks": { "share": 0.0 } },
             "pinholes": { "marks": { "share": 0.0 } },
-            "perforation": { "spacing": [0.018, 0.018], "margin": [0.034, 0.034] },
+            "perforation": { "spacing": [0.018, 0.018], "margin": [0.025, 0.025] },
             "bore": 0.0125,
             "radius": 0.004,
             "corner": 1.0
         },
-        "punched_wide": { "base": "punched_round", "source": "studies/evidence/masonry/cement.md, Round holes of 12 mm at 25 mm, 18.1% open", "perforation": { "spacing": [0.025, 0.025], "margin": [0.044, 0.044] }, "radius": 0.006 },
+        "punched_wide": { "base": "punched_round", "source": "studies/evidence/masonry/cement.md, Round holes of 12 mm at 25 mm, 18.1% open over the perforated field and 12.6% over the module", "perforation": { "spacing": [0.025, 0.025], "margin": [0.044, 0.044] }, "radius": 0.006 },
         "wood_wool": {
             "base": "fissured",
             "source": "studies/evidence/masonry/cement.md, Wood wool in strands of 1.0 mm, panel 600 mm wide. Strand length, curl and color are estimates",
@@ -55,9 +56,13 @@
                 "roughness": 0.8
             }
         },
-        "coarse_wood_wool": { "base": "wood_wool", "source": "studies/evidence/masonry/cement.md, Wood wool in strands of 3.0 mm", "wool": { "strands": { "length": 0.14, "width": 0.003, "depth": 0.0014, "curvature": 8.0, "curvature_spread": 35.0, "density": 2.2, "seed": 24 } } },
-        "needled": { "base": "fissured", "source": "Pressed fiber needled without fissures. Hole size and share are those of the fissured tile, estimates, as no source opened gives them", "fissures": { "marks": { "share": 0.0 } }, "pinholes": { "marks": { "share": 0.05129, "halvings": 2 } } },
+        "coarse_wood_wool": {
+            "base": "wood_wool",
+            "source": "studies/evidence/masonry/cement.md, Coarse wood wool. Strand width of 3.0 mm, length, thickness and curl are estimates",
+            "wool": { "strands": { "length": 0.14, "width": 0.003, "depth": 0.0014, "curvature": 8.0, "curvature_spread": 35.0, "density": 2.2, "seed": 24 } }
+        },
+        "needled": { "base": "fissured", "source": "Pressed fiber needled without fissures. The largest holes match the fissured tile and the holes cover about 5% of the face. Both are estimates", "fissures": { "marks": { "share": 0.0 } }, "pinholes": { "marks": { "share": 0.05129, "halvings": 2 } } },
         "sagging": { "base": "fissured", "source": "A tile that sagged under damp. The sag is an estimate", "tiles": { "crown": { "rise": [-0.006, -0.006], "fullness": 2.0, "share": 1.0, "rolls": 1 } } },
-        "punched_square": { "base": "punched_round", "source": "studies/evidence/masonry/cement.md, Square holes of 8 mm at 18 mm, 19.8% open", "corner": 0.0 }
+        "punched_square": { "base": "punched_round", "source": "studies/evidence/masonry/cement.md, Square holes of 8 mm at 18 mm, 19.8% open over the perforated field and 16% over the module", "corner": 0.0 }
     }
 }

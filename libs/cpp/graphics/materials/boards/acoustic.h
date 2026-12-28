@@ -14,6 +14,9 @@
 #include "graphics/materials/composition.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
