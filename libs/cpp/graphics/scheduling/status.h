@@ -26,7 +26,7 @@
 
 typedef struct graphics_session graphics_session;
 
-typedef enum scheduling_status : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_status : uint32_t {
     scheduling_status_done,
     scheduling_status_failed,
     scheduling_status_invalid,
