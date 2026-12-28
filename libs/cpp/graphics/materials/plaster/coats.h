@@ -139,6 +139,8 @@ struct Plaster_sample {
             return lap > 0.0F ? saturate(border * (-1.0F / lap)) : shape_coverage(border);
         };
         const Dual<2> kept = !mending ? Dual<2>(1.0F) : metal::isfinite(torn.inside.value) ? patched() : Dual<2>();
+        const Dual<2> placed = lap > 0.0F ? positive_share(kept) : kept;
+        const Layer_loss own = placed.value > 0.0F ? gone : Layer_loss{};
         const Dual<2> height = shown.height + dry.lifted(remains);
         const Layer_section section = Layer_section::remaining(lap > 0.0F ? height * kept : height);
 
@@ -164,15 +166,16 @@ struct Plaster_sample {
         };
         const Dual<2> area = section.area * face.cover * (lap > 0.0F ? Dual<2>(1.0F) : kept);
         const Surface_state sealed = area.value > 0.0F ? covering(area, section.thickness) : ground;
-        const Dual<2> opened = loss.bared(gone, whole);
+        const Dual<2> opened = loss.bared(own, whole);
         const auto fallen = [&] {
             const Layer_section keys = Layer_section::remaining(hollow * loss.clinging);
-            const Surface_state bared = keys.area.value > 0.0F ? covering(keys.area * face.cover, keys.thickness) : ground;
-            return covered(sealed, bared.with<&Surface_state::age>(metal::min(ground.age, gone.since)), opened);
+            const Dual<2> stayed = keys.area * face.cover * placed;
+            const Surface_state bared = stayed.value > 0.0F ? covering(stayed, keys.thickness) : ground;
+            return covered(sealed, bared.with<&Surface_state::age>(placed.value > 0.5F ? metal::min(ground.age, own.since) : ground.age), opened);
         };
-        const Surface_state tied = fibers.spanning(opened.value > 0.0F ? fallen() : sealed, lie, gone.inside, 0.5F * standing);
+        const Surface_state tied = fibers.spanning(opened.value > 0.0F ? fallen() : sealed, lie, own.inside, 0.5F * standing);
         const Dual<2> plane = (faced ? ground.bed : ground.coat).without_unresolved_variance() + (mending ? 0.0F : thickness);
-        return Plaster_sample{tied.with<&Surface_state::bed>(plane), mending ? torn.joined(gone) : gone};
+        return Plaster_sample{tied.with<&Surface_state::bed>(plane), mending ? torn.joined(own) : own};
     };
     return thickness > 0.0F ? plastered() : Plaster_sample{ground, torn};
 }
