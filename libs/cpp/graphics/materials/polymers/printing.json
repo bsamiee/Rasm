@@ -16,6 +16,6 @@
         "slope": { "base": "side", "source": "Stair step from the layer and the angle", "incline": 0.42, "width": 0.00045, "crown": 0.1, "seam": 0.0 },
         "top": { "layer": 0.0002, "turn": 0.7854, "width": 0.00042, "crown": 0.12, "wobble": 6e-6, "reach": 0.02, "seed": 2 },
         "cured": { "layer": 5e-5, "incline": 1.1, "bulge": 0.05, "cell": 5e-5, "facing": 0.5, "wobble": 1e-6, "reach": 0.02, "seed": 3 },
-        "sintered": { "layer": 0.0001, "incline": 1.35, "bulge": 0.2, "wobble": 8e-6, "reach": 0.004, "grains": "sintered_grains", "sparkle": 0.25, "seed": 4 }
+        "sintered": { "layer": 0.0001, "incline": 1.35, "bulge": 0.2, "wobble": 8e-6, "reach": 0.004, "seed": 4 }
     }
 }

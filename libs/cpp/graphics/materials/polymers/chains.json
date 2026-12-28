@@ -49,7 +49,14 @@
                 { "stage": "material_composite", "base": "boat_hull" }
             ]
         },
-        "routed_hull": { "source": "A bevel of 17 degrees, as ground back for a scarfed repair", "width": 0.05, "stages": [{ "stage": "material_sawing", "base": "panel_edge", "angle": 0.3 }, { "stage": "material_composite", "base": "boat_hull" }] },
+        "routed_hull": {
+            "source": "A bevel of 17 degrees, as ground back for a scarfed repair",
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_sawing", "base": "panel_edge", "angle": 0.3 },
+                { "stage": "material_composite", "base": "boat_hull" }
+            ]
+        },
         "labeled_carton": {
             "synonyms": ["shipping label", "worn label"],
             "source": "Label of 100 by 150 mm on kraft liner, rubbed through its print and its paper to the board. Layout and wear assumed",
@@ -338,7 +345,10 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "nylon_powder" },
-                { "stage": "material_printing", "base": "sintered" }
+                { "stage": "material_printing", "base": "sintered" },
+                { "stage": "material_marks", "base": "sintered_grains" },
+                { "stage": "material_adjustment", "name": "sparkle", "property": "glint_density", "operation": "over", "value": [1.1e8, 0.0, 0.0, 0.0], "share": 1.0 },
+                { "stage": "material_adjustment", "name": "facets", "property": "glint_roughness", "operation": "over", "value": [0.25, 0.0, 0.0, 0.0], "share": 1.0 }
             ]
         },
         "molded_rubber": {
