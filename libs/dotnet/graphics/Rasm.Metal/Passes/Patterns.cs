@@ -56,7 +56,7 @@ internal static class Patterns {
             },
             cover = 1f,
             matter = new imaging_noise_density {
-                noise = look.Noise.At(layer.Time, layer.Seed), bend = look.Bend.At(layer.Time, layer.Seed), bend_reach = look.Warp, lean = new Vector2(look.Lean, 0f),
+                noise = look.Noise.At(layer.Time, layer.Seed), bend = look.Bend.At(layer.Time, layer.Seed), time = (float)layer.Time, bend_reach = look.Warp, lean = new Vector2(look.Lean, 0f),
                 vortex_radius = vortex.Radius, vortex_twist = (float)vortex.Twist.Revolutions, vortex_tunnel = vortex.Tunnel, vortex_turns = vortex.Turns(layer.Time),
                 vortex_arms = (uint)vortex.Arms, contrast = look.Contrast, bank = look.SourceHeight.Share,
                 envelope = look.Envelope.Map(static envelope => new Vector3(Vector2.One / new Vector2(envelope.Width, envelope.Height), 0f)).IfNone(Vector3.Zero),

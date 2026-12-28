@@ -155,7 +155,7 @@ internal static class WarpMaps {
                         center = pole.Center, strength = pole.Strength, circulation = pole.Circulation, exponent = pole.Exponent, core = pole.Core,
                     })),
                     Turbulence noise => Fault.Unless(double.IsFinite(time), ImagingReason.Range, time)
-                        .Bind(_ => Record(new imaging_warp_turbulence { map = Of(imaging_warp_map_kind.turbulence), noise = noise.Noise.At(time, seed), amount = noise.Amount })),
+                        .Bind(_ => Record(new imaging_warp_turbulence { map = Of(imaging_warp_map_kind.turbulence), noise = noise.Noise.At(time, seed), time = (float)time, amount = noise.Amount })),
                     EdgeCurl edges => Record(new imaging_warp_edges { map = Of(imaging_warp_map_kind.edges), band = edges.Band, curl = edges.Curl, pinch = edges.Pinch }),
                     Liquify { Strokes: var strokes } => strokes.Count <= StrokesInChain
                         ? Listed(imaging_warp_map_kind.strokes, strokes.Map(Stroke))

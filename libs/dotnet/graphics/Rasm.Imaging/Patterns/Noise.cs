@@ -182,9 +182,20 @@ public sealed record NoiseSource(
 
     [Description("The noise at a place of a picture. X is its level, in standard deviations about 0 for Perlin, shard and Gabor noise and from 0 to 1 for the others")]
     public Field Drawn(HashSeed seed, FieldPlacement placement, PixelExtent extent) {
-        field_noise noise = Field(1f, seed);
-        return Patterns.Field.Of(noise with { place = placement.Laid(extent), drift = noise.drift * new Vector3(1f, -1f, 1f) });
+        field_noise noise = Field(1f, seed) with { place = placement.Laid(extent) };
+        Vector3 drift = noise.drift * new Vector3(1f, -1f, 1f);
+        return noise.period > 0f && drift != Vector3.Zero ? Returning() : Patterns.Field.Of(noise with { drift = drift });
+
+        Field Returning() {
+            Vector2 way = Vector2.Transform(new Vector2(drift.X, drift.Y), Matrix3x2.CreateRotation(noise.place.turn.X));
+            Field travel = Patterns.Field.Of(new field_time { pace = 1f, period = noise.period }).Through(at => (float)Travel(at, noise.period), noise.period);
+            return Patterns.Field.Of(noise with { drift = Vector3.Zero })
+                .Following(static (ref field_noise held) => ref held.place.origin.X, travel * way.X + noise.place.origin.X)
+                .Following(static (ref field_noise held) => ref held.place.origin.Y, travel * way.Y + noise.place.origin.Y);
+        }
     }
+
+    private static double Travel(double seconds, double period) => double.SinPi(2d * (seconds % period) / period) * period / double.Tau;
 
     [Description("The level of that noise from 0 to 1 about one half")]
     public Field Share(HashSeed seed, FieldPlacement placement, PixelExtent extent) {
@@ -192,20 +203,21 @@ public sealed record NoiseSource(
         return Swing is > 0f and var swing ? level.Through((-0.5f / swing, 0f), (0.5f / swing, 1f)) : level;
     }
 
-    [Description("The noise as it stands at a moment, for a record that reads no time")]
+    [Description("The noise moved to a moment. A loop leaves its evolution to the clock of the drawing and returns the drift to its start")]
     public field_noise At(double seconds, HashSeed seed) {
         field_noise noise = Field(1f, seed);
+        double travel = noise.period > 0f ? Travel(seconds, noise.period) : seconds;
         double turns = Basis switch {
             WaveNoise => Evolution * seconds % 1d,
             Magic => Evolution * seconds % double.Tau,
             _ => Evolution * seconds,
         };
-        float depth = noise.wavelength is { Z: 0f } && Evolution > 0f ? noise.wavelength.X : noise.wavelength.Z;
+        float depth = noise.period <= 0f && noise.wavelength is { Z: 0f } && Evolution > 0f ? noise.wavelength.X : noise.wavelength.Z;
         return noise with {
             wavelength = noise.wavelength with { Z = depth },
             drift = Vector3.Zero,
-            evolution = 0f,
-            place = new field_placement { origin = new Vector3((float)(DriftX * seconds), (float)(DriftY * seconds), (float)(-turns * depth)) },
+            evolution = noise.period > 0f ? Evolution : 0f,
+            place = new field_placement { origin = new Vector3((float)(DriftX * travel), (float)(DriftY * travel), noise.period > 0f ? 0f : (float)(-turns * depth)) },
         };
     }
 }
