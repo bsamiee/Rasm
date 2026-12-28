@@ -337,9 +337,6 @@ template <typename Parameters>
 static inline auto payload_after(const device uchar* const record) -> const device uchar* {
     return step_after<Parameters>(record + sizeof(metal_step_header));
 }
-
-#include "numerics/iteration.h"
-#include "numerics/special_functions.h"
 #endif
 
 #include "kernel.h" // IWYU pragma: export
