@@ -1,13 +1,13 @@
-internal import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LiquidParticles: Equatable, Sendable {
+@MemberwiseInit(.public) public struct LiquidParticles: Sendable {
+    private static let massUnits: Float = 512
+
     private struct State: Sendable {
         let particles: any MTLBuffer
         let masses: any MTLBuffer
@@ -25,25 +25,20 @@ internal import simd
     public var restitution: Float = 0.24
     public var maximumSpeed: Float = 320.0 / 1080
     public var seed: UInt32 = 0
-    public var lightDirection: SIMD3<Float> = SIMD3(0.25, -0.25, 1)
-    public var roughness: Float = Float(1.0 / 13).squareRoot()
-    public var environment: Float = 0.36
     public var onset: Float = 0.5
-    public var glass: metal_lens_glass = metal_lens_glass(curve: dielectric_water.index, index: 0, spread: 0)
+    public var body: LayerBody = LayerBody(
+        outline: .picture, surface: LayerSurface(profile: LayerProfile(rise: 12, width: 12), material: .glass(dielectric_water, dispersion: 0), backing: LayerBacking(thickness: 12)))
 
     public func encode(
-        source: any MTLTexture, container: any MTLTexture, destination: any MTLTexture, deltaTime: Float, tint: SIMD4<Float>, refraction: Float, session: ComputeEffectSession,
-        into graph: inout PassGraph, highlight: Float = 0.2, substeps: UInt8 = 2
+        source: any MTLTexture, container: any MTLTexture, destination: any MTLTexture, deltaTime: Float, session: ComputeEffectSession, into graph: inout PassGraph, substeps: UInt8 = 2,
+        context: EffectContext = .idle
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         try destination.requireExtent(of: [source, container])
-        let scalar = [
-            spawn.x, spawn.y, spawn.z, spawn.w, gravity.x, gravity.y, restDensity, pressure, viscosity, restitution, maximumSpeed, cellSize, deltaTime, refraction, highlight, lightDirection.x,
-            lightDirection.y, lightDirection.z, roughness
-        ]
+        let scalar = [spawn.x, spawn.y, spawn.z, spawn.w, gravity.x, gravity.y, restDensity, pressure, viscosity, restitution, maximumSpeed, cellSize, deltaTime]
         try RenderingError.require(
-            cellSize > 0 && 1...min(Int(Int32.max) / shader_liquid_mass_units, device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && restDensity > 0 && maximumSpeed > 0
-                && deltaTime >= 0 && pressure >= 0 && spawn.z > 0 && spawn.w > 0 && roughness > 0 && roughness <= 1 && substeps > 0 && scalar.allSatisfy(\.isFinite), .parameters)
+            cellSize > 0 && 1...min(Int(Int32.max) / Int(Self.massUnits), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && restDensity > 0 && maximumSpeed > 0
+                && deltaTime >= 0 && pressure >= 0 && spawn.z > 0 && spawn.w > 0 && substeps > 0 && scalar.allSatisfy(\.isFinite), .parameters)
         try RenderingError.require(substeps <= 64, .capacity(Int(substeps), limit: 64))
         let side = Float(min(destination.width, destination.height))
         let cell = max(1, min(max(destination.width, destination.height), Int(min(cellSize * side, Float(max(destination.width, destination.height))).rounded())))
@@ -60,15 +55,9 @@ internal import simd
                 seeds: try allocator.seedArguments(MTLSize(width: count, height: 1, depth: 1), label: "Liquid.Seeds"))
         }
         let size = SIMD2(UInt32(width), UInt32(height))
-        let scale = SIMD2(Float(cell), maximumSpeed * side)
+        let scale = SIMD3(Float(cell), maximumSpeed * side, Self.massUnits)
         let dt = min(deltaTime / Float(substeps), scale.x / scale.y)
         let solver = SIMD4(dt, pressure * side * side, min(max(0, viscosity), 1), min(max(0, restitution), 1))
-        let lamp = MaterialLighting.Light(direction: lightDirection == .zero ? SIMD3(0, 0, 1) : lightDirection, intensity: max(0, highlight) * .pi)
-        let depth = max(0, refraction) * side
-        let body = MaterialLighting(roughness: roughness, environment: environment, lights: [lamp]).glass(
-            in: .idle, lens: glass.held, transmission: .init(transmittance: simd_mix(.one, SIMD3(tint.x, tint.y, tint.z), SIMD3(repeating: min(max(tint.w, 0), 1))), recessOpacity: 0),
-            thickness: depth, lift: depth)
-        let liquid = shader_liquid_surface(glass: body.record, cell: scale.x, rest_density: restDensity, onset: min(max(onset, 0), 1))
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         let seedPoints = EffectLibrary.seed("liquid_particles_seed", arguments: cache.seeds, buffers: [.buffer(cache.particles), .value(spawn * side), .value(seed)])
         let accumulate = [
@@ -77,7 +66,10 @@ internal import simd
             EffectLibrary.pass("liquid_grid_density", textures: [cache.grid], buffers: [.buffer(cache.masses), .value(scale), .value(restDensity)])
         ]
         let step = EffectLibrary.pass("liquid_particles", textures: [cache.grid, container], buffers: [.buffer(cache.particles), .value(scale), .value(solver), .value(gravity * side)], grid: points)
-        let draw = EffectLibrary.pass("liquid_particles_surface", textures: [destination, cache.grid, source], buffers: [.value(liquid), .bytes(Array(body.lamps), accesses: [])])
-        try EffectLibrary.encode([seedPoints] + Array(repeating: accumulate + [step], count: Int(substeps)).joined() + accumulate + [draw], into: &graph, retiring: cache.seeds)
+        let contour = try graph.effectTexture(like: destination, format: .r16Float, label: "Liquid.Outline")
+        let outline = SIMD3(scale.x, min(max(onset, 0), 1) * restDensity, Float(context.pixelLength))
+        let drawn = EffectLibrary.pass("liquid_particles_outline", textures: [contour, cache.grid], buffers: [.value(outline)])
+        try EffectLibrary.encode([seedPoints] + Array(repeating: accumulate + [step], count: Int(substeps)).joined() + accumulate + [drawn], into: &graph, retiring: cache.seeds)
+        try body.encode(EffectTextures(source: source, picture: contour, destination: destination, session: session), in: EffectFrame(covering: destination, context: context), into: &graph)
     }
 }

@@ -33,6 +33,7 @@ public enum LayerOutline: Equatable, Sendable {
     case content
     case figures([LayerFigure], flow: EffectLength = 0)
     case shape(Image, range: CGFloat)
+    case picture
 
     public static func region(_ region: SurfaceRegion) -> Self { .figures([.region(region)]) }
 
@@ -55,14 +56,14 @@ internal struct LayerEdge {
 extension LayerOutline {
     internal var drivers: EffectDriver {
         switch self {
-        case .bounds, .content, .shape: []
+        case .bounds, .content, .shape, .picture: []
         case .figures(let figures, _): figures.reduce([]) { held, figure in held.union(figure.drivers) }
         }
     }
 
     internal var liesOverPart: Bool {
         switch self {
-        case .bounds, .content, .shape: false
+        case .bounds, .content, .shape, .picture: false
         case .figures(let figures, _):
             figures.contains { figure in
                 switch figure {
@@ -84,6 +85,7 @@ extension LayerOutline {
                 regions: Array(figures.lazy.flatMap { figure in figure.records(in: frame) }.prefix(Int(effect_layer_most_regions))),
                 flow: frame.points(flow))
         case .shape(let image, let range): LayerEdge(source: .shape, regions: [Self.drawn(over: frame.bounds.size, range: range, isRTL: isRTL)], image: image)
+        case .picture: LayerEdge(source: .shape, regions: [Self.drawn(over: frame.bounds.size, range: 0, isRTL: isRTL)])
         }
     }
 

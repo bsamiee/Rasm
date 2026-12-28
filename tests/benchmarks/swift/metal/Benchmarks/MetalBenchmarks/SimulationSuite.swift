@@ -87,9 +87,7 @@ internal func registerSimulation() {
             let side = Float(min(surfaces.output.width, surfaces.output.height))
             let liquid = LiquidParticles(count: row.particles, spawn: SIMD4(400, 200, 800, 400) / side, cellSize: Float(row.cellSize) / side, seed: 7)
             return Workload(from: surfaces.natural, into: surfaces.output, answer: changes(light: 0.5...1.1, detail: 0.5...1.2, touched: 0.0005...0.6)) { source, _, graph throws(RenderingError) in
-                try liquid.encode(
-                    source: source, container: containers[0], destination: surfaces.output, deltaTime: 1 / 60, tint: SIMD4(0.25, 0.72, 0.95, 0.85), refraction: 12 / side, session: session,
-                    into: &graph)
+                try liquid.encode(source: source, container: containers[0], destination: surfaces.output, deltaTime: 1 / 60, session: session, into: &graph)
             }
         }
     }

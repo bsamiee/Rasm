@@ -17,7 +17,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_liquid_mass_units = 1U << 9U, shader_widest_glass_exit = 4 };
+enum { shader_widest_glass_exit = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,15 +49,7 @@ typedef struct shader_glass_drops {
     float softness;
 } shader_glass_drops;
 
-typedef struct shader_liquid_surface {
-    shader_glass glass;
-    float cell MEANING("Pixels a cell of the density grid covers");
-    float rest_density MEANING("Mass of a cell full of liquid");
-    float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that mass at which a surface forms");
-} shader_liquid_surface;
-
 static_assert(sizeof(shader_glass_drops) == 688U && alignof(shader_glass_drops) == 16U);
-static_assert(sizeof(shader_liquid_surface) == 188U && alignof(shader_liquid_surface) == 4U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
