@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/camera/exposure.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -62,6 +63,8 @@ typedef struct Warp_sampling {
     metal_table_texture softened MEANING("Picture seen where the chain bends the first plane, as through frosted glass, over that plane where it covers nothing. Null for the plane alone");
     metal_sampling_code sampling;
     int32_t reach MEANING("Lobes of the Lanczos filter");
+    float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "B of a cubic after Mitchell and Netravali, as an imaging_resampling states it. Numbers that mix always take that of Catmull and Rom");
+    float overshoot PARAMETER(parameter_unit_one, 0.0F, 1.0F, "C of a cubic, by which it runs past an edge and looks sharper") USUAL(0.5F, 0.75F);
     metal_wrap_mode_code across;
     metal_wrap_mode_code down;
     float share MEANING("Strength of the whole chain, 1 for the whole move and below 0 the other way");
@@ -79,8 +82,12 @@ typedef struct Warp_sampling {
     uint32_t frames PARAMETER(parameter_unit_one, 1, warp_most_frames, "Pictures of each plane, the newest first");
     float interval PARAMETER(parameter_unit_second, 0.0F, 1000.0F, "Time from one of them to the next");
     float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time of the picture, which the fields read");
+    metal_grid_origin origin SUPPLIED("First pixel of the result in the whole one, for a part of it. Fields, fringes and the rows of the shutter lie over the whole");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole result, 0 where the result is all of it");
+    Sample_region region SUPPLIED(
+        "Texels of the whole source, all 0 for every one. Where the pictures hold a part of it, as imaging_warp_reach names it, the region is the whole and reaches past the texels at hand");
 #ifdef __METAL_VERSION__
-    auto filter() const -> Texture_filter;
+    auto filter(bool colored = true) const -> Texture_filter;
     auto period(float2 extent) const -> float2;
     auto shows(metal::float2x2 stretch) const -> bool;
     auto knot(float light, float2 place) const -> float;
@@ -91,8 +98,6 @@ typedef struct Warp_sampling {
 // --- [MEASURES]
 
 typedef struct Warp_placement {
-    uint32_t width MEANING("Pixels of the source, 0 for those of the result");
-    uint32_t height;
     uint32_t moment MEANING("Chain whose places are written, counted from 0");
     uint32_t exchanged MEANING("1 writes heights upward, within the edges and with the sides that show, as other programs read an ST map. 0 writes them downward and past the edges, for a "
                                "warp_reading_places map of a later chain");
@@ -100,10 +105,6 @@ typedef struct Warp_placement {
 } Warp_placement;
 
 typedef struct Warp_regions {
-    uint32_t width MEANING("Pixels of the result");
-    uint32_t height;
-    uint32_t source_width MEANING("Pixels of the source");
-    uint32_t source_height;
     uint32_t tile PARAMETER(parameter_unit_pixel, 1, 16384, "Side of the tiles of the result");
     uint32_t cuts PARAMETER(parameter_unit_one, 1, warp_most_cuts, "Cells along the side of a tile, each traced at its middle and its four sides. As many as the tile has pixels leaves nothing out");
 } Warp_regions;
@@ -120,8 +121,8 @@ typedef struct Warp_reach {
 } Warp_reach;
 
 static_assert(sizeof(Warp_frame) == 56U && alignof(Warp_frame) == 8U && __builtin_offsetof(Warp_frame, field) == 16U);
-static_assert(sizeof(Warp_sampling) == 104U && alignof(Warp_sampling) == 8U && __builtin_offsetof(Warp_sampling, shutter) == 64U && __builtin_offsetof(Warp_sampling, time) == 100U);
-static_assert(sizeof(Warp_placement) == 20U && sizeof(Warp_regions) == 24U && sizeof(Warp_reach) == 32U);
+static_assert(sizeof(Warp_sampling) == 144U && alignof(Warp_sampling) == 8U && __builtin_offsetof(Warp_sampling, shutter) == 72U && __builtin_offsetof(Warp_sampling, origin) == 112U);
+static_assert(sizeof(Warp_placement) == 12U && sizeof(Warp_regions) == 8U && sizeof(Warp_reach) == 32U);
 
 // --- [PRESETS]
 
@@ -169,7 +170,7 @@ struct Warp_exposure {
     float covered;
 };
 
-inline auto Warp_sampling::filter() const -> Texture_filter { return {sampling, reach, across, down, true}; }
+inline auto Warp_sampling::filter(const bool colored) const -> Texture_filter { return {sampling, reach, across, down, colored, colored ? float2(softness, overshoot) : float2(catmull_rom_bend)}; }
 
 inline auto Warp_sampling::period(const float2 extent) const -> float2 { return extent * float2(across == metal_wrap_mode_code_periodic, down == metal_wrap_mode_code_periodic); }
 
@@ -222,7 +223,7 @@ struct Warp_path {
             const float2 within = (float2(cell % cells.x, cell / cells.x) + 0.5F) / float2(cells) - 0.5F;
             const Warp_point at = during(still ? 0.5F : spectral ? golden_sequence(index, 0.5F) : (float(index) + 0.5F) / float(count));
             const metal::float2x2 stretch = middle.stretched(within);
-            return at.coverage > 0.0F && sampling.shows(stretch) ? take(at.at + middle.stretch * within + middle.bend * (within * within) + shift, at, stretch) : Warp_exposure{float4(0.0F), 0.0F};
+            return at.coverage > 0.0F && sampling.shows(stretch) ? take(with<&Warp_place::at>(middle, at.at + shift)(within), at, stretch) : Warp_exposure{float4(0.0F), 0.0F};
         };
         const auto lit = [&](const float2 at, const Warp_point point, const metal::float2x2 stretch)
                              __attribute__((always_inline)) { return Warp_exposure{point.coverage * read(at, point.delay, stretch), point.coverage}; };

@@ -21,7 +21,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.rasters.color.processors import interop_space, named_space
+from rasm.rasters.color.processors import interop_space, named_space, space_processor
 from rasm.rasters.files.buffers import applied, by_rows, channel_indices, channel_selection, checked, Depth, pixels, premultiplied, rgba, srgb_curve
 from rasm.rasters.files.formats import Codec, Deflate, Format, Plain, Storage
 from rasm.records.faults import combined, completed, Fault, Outcome, present, Reason
@@ -154,6 +154,10 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         alpha = self.alpha_channel
         values = numpy.ascontiguousarray(self.pixels) if cpu.isNoOp() else applied(cpu, self.pixels, straight=straight, alpha_channel=alpha)
         return msgspec.structs.replace(self, pixels=premultiplied(values, alpha_channel=alpha) if associate else values, colorspace=colorspace)
+
+    def converted(self, config: PyOpenColorIO.Config, space: str, /) -> Outcome[Self]:
+        """Converts selected color channels from its own colorspace to another of the config."""
+        return space_processor(config, self.colorspace, space).map(lambda cpu: self.transformed(cpu, space))
 
     def fitted(self, size: tuple[int, int], /) -> Outcome[Self]:
         """Shrinks the pixel canvas within width and height, recording native fit windows and retaining source metadata."""

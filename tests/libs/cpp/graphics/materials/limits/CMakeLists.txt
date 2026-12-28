@@ -36,3 +36,7 @@ add_executable(
 target_sources(rasm-stage-limits-tests PRIVATE FILE_SET HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}/tests/libs/cpp" FILES answers.hpp stages.hpp)
 target_link_libraries(rasm-stage-limits-tests PRIVATE rasm-materials-processor)
 discover_cases(rasm-stage-limits-tests TIMEOUT 1200)
+
+# --- [PACKAGES] -------------------------------------------------------------------------
+
+test_package(rasm-meshes)

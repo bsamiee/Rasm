@@ -14,12 +14,12 @@ extension Lens_pupil {
         let iris = metal_iris_parameters(
             blades: Int32(clamping: blades), rotation: Float(rotation.radians), roundness: roundness, obstruction: obstruction, squeeze: squeeze, circumradius: 0, skew: Float(skew.radians),
             play: play, seed: seed)
-        self.init(iris: iris, axial_color: axialColor, spherical: spherical, coma: coma, astigmatism: astigmatism, barrel: barrel, swirl: Float(swirl.radians))
+        self.init(iris: iris, axial_color: axialColor, spherical: spherical, coma: coma, astigmatism: astigmatism, barrel: barrel, barrel_radius: 1, swirl: Float(swirl.radians))
     }
 
-    public func closed(to fNumber: Float = 1, as closing: imaging_iris_closing = .init()) -> Self {
+    internal func closed() -> Self {
         var closed = self
-        closed.iris = imaging_iris_closed(iris, closing, fNumber)
+        closed.iris.circumradius = imaging_iris_circumradius(iris.blades, iris.roundness)
         return closed
     }
 }
@@ -37,11 +37,5 @@ extension Lens_focus: @retroactive Animatable {
 }
 
 extension Lens {
-    internal func filming(_ size: CGSize, pixelLength: CGFloat) -> Self {
-        var lens = self
-        let height = focus.sensor_height / focus.focal_length
-        (lens.projection.width, lens.projection.height) = (UInt32(max(1, size.width / pixelLength)), UInt32(max(1, size.height / pixelLength)))
-        lens.projection.size = SIMD2(height * Float(size.width / max(size.height, .leastNormalMagnitude)), height)
-        return projection.width > 0 ? self : lens
-    }
+    internal func stopped(over size: CGSize, pixelLength: CGFloat) -> Self { lens_stopped(self, UInt32(max(1, size.width / pixelLength)), UInt32(max(1, size.height / pixelLength))) }
 }

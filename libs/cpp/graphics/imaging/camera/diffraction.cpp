@@ -8,6 +8,7 @@
 #include <numbers>
 #include <ranges>
 
+#include "aperture.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/kernel.h"
@@ -28,8 +29,6 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
 using scheduling::within;
-
-// --- [VALUES] --------------------------------------------------------------------------
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -83,7 +82,7 @@ auto transformed(Plan& plan, const imaging_diffraction& diffraction, Resource wa
 // --- [PLANS]
 
 auto planned(imaging_diffraction diffraction, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    diffraction.iris = opened(diffraction.iris);
+    diffraction.iris.circumradius = imaging_iris_circumradius(diffraction.iris.blades, diffraction.iris.roundness);
     const auto& bands = diffraction.bands;
     auto beside = diffraction.glass;
     beside.vanes = 0U;

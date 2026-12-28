@@ -378,6 +378,16 @@
                 { "stage": "material_concrete", "base": "cloth_formed" }
             ]
         },
+        "bush_hammered_concrete_wall": {
+            "synonyms": ["bush-hammered concrete", "tooled concrete", "exposed aggregate by hammer"],
+            "source": "studies/evidence/masonry/cement.md, Blasted, hammered and ribbed faces: a bush hammer takes 5 mm off concrete of 20 N/mm² or more, which opens its skin down to the stones. Its teeth are those of the coarse hammer on stone",
+            "width": 1.2,
+            "stages": [
+                { "stage": "material_units", "base": "plywood_form" },
+                { "stage": "material_concrete", "base": "plywood_formed" },
+                { "stage": "material_dressing", "base": "coarse_bush_hammered", "depth": 0.005 }
+            ]
+        },
         "ribbed_concrete_wall": {
             "source": "studies/evidence/masonry/cement.md, Blasted, hammered and ribbed faces: ribs of 25 mm at 51 mm from a liner of rubber",
             "width": 1.2,

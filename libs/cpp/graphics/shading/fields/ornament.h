@@ -19,10 +19,8 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum : uint32_t {
-    shading_ornament_most_bands = 65535U,
-    shading_ornament_most_entries = 1024U,
     shading_ornament_most_cords = 8U,
-    shading_ornament_no_piece = 65535U,
+    shading_ornament_no_piece MEANING("Number no piece has. A design makes fewer bands and pieces than this") = 65535U,
     shading_ornament_farthest_stray MEANING("Standard deviations past which no piece strays") = 2U
 };
 
@@ -115,6 +113,27 @@ typedef struct SUBJECT(pattern) shading_ornament_design {
     uint32_t merged PARAMETER(parameter_unit_one, 0, 1, "1 to leave out the line between two tiles of one kind, so that squares of a drawing run together into letters");
     shading_ornament_courses courses MEANING("Rows of oblongs in place of listed tiles and of both steps");
 } shading_ornament_design;
+
+// --- [BORDERS]
+
+typedef enum __attribute__((enum_extensibility(closed))) shading_border_corner : uint32_t {
+    shading_border_corner_mitered MEANING("Both runs reach the diagonal and meet there as mirror images"),
+    shading_border_corner_squared MEANING("Runs stop at a square with a piece of its own"),
+    shading_border_corner_round MEANING("One run bends around every corner"),
+    shading_border_corner_butted MEANING("One run goes round all sides, each beginning in its own corner and ending against the next, so that script reads on")
+} shading_border_corner;
+
+typedef struct SUBJECT(pattern) shading_border {
+    packed_float2 half_extent PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Half the width and height of the outer edge. An outline with equal sides takes the first, from the middle to a side")
+        SUBJECT(pattern);
+    float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Breadth of the border, inward from its outer edge, 0 for none") SUBJECT(pattern);
+    float radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius of the outer edge at a round corner") SUBJECT(pattern);
+    uint32_t sides PARAMETER(parameter_unit_one, 0, 64, "Sides of the outline: 4 for a rectangle, 3 or 5 and up for equal sides, fewer for a ring") SUBJECT(pattern);
+    shading_border_corner corner SUBJECT(pattern);
+#ifdef __METAL_VERSION__
+    auto operator()(Dual_vector<2, 2> at, float period) const -> struct Border_place;
+#endif
+} shading_border;
 
 // --- [LOOK]
 
@@ -212,6 +231,7 @@ typedef struct shading_ornament_rows {
 
 ROWS(shading_ornament_rows);
 
+static_assert(sizeof(shading_border) == 24U && alignof(shading_border) == 4U);
 static_assert(sizeof(shading_ornament_design) == 184U && alignof(shading_ornament_design) == 8U && __builtin_offsetof(shading_ornament_design, symmetry) == 80U);
 static_assert(sizeof(shading_ornament_courses) == 24U && __builtin_offsetof(shading_ornament_design, courses) == 156U);
 static_assert(sizeof(shading_ornament_strap) == 84U && alignof(shading_ornament_strap) == 4U);
@@ -317,6 +337,15 @@ shading_ornament_cell_build(const shading_ornament_design* design, const shading
 #endif
 
 #ifdef __METAL_VERSION__
+
+struct Border_place {
+    Dual<2> along MEANING("Repeats clockwise along the run, whose top lies outward: from the nearest corner where each side has a run of its own, else from the first corner or the top of a ring");
+    Dual<2> across MEANING("Share of the breadth, 0 at the outer edge and 1 at the inner");
+    float mirrored MEANING("-1 on the half of a side whose figure is a mirror image, 1 elsewhere") = 1.0F;
+    uint side MEANING("Side whose run it lies on, 0 where one run goes round");
+    float count MEANING("Repeats after which that run comes round, 0 where each side has its own");
+    bool corner MEANING("In the square of a corner, whose own place runs from 0 to 1 along both sides") = false;
+};
 
 struct Ornament_place {
     Dual_vector<2, 2> at MEANING("In sides of a tile, y up");
@@ -558,7 +587,7 @@ private:
             const bool drawn = rows.choices <= 1U || chosen(pattern.lattice.wrapped(site + entry.step), strap) == band.choice;
             return drawn ? measured() : held;
         };
-        return fold(Steps<shading_ornament_most_entries>(named.count), Met{}, visited);
+        return fold(Steps<shading_ornament_no_piece>(named.count), Met{}, visited);
     }
 
     [[gnu::always_inline]] auto laid_at(const Entry entry, const View view, const Dual_vector<2, 2> at, const float shift) const -> Laid {
@@ -628,7 +657,7 @@ private:
     [[gnu::always_inline]] auto seen(const View view, const Dual_vector<2, 2> at, const Met met, const float shift, const metal::float2x2 axes, const Dual<2> area, const Copied copied) const
         -> Ornament_sample {
         const shading_ornament_strap strap = view.strap;
-        const float resolved = 1.0F - metal::smoothstep(0.5F, 1.0F, view.footprint * rows.length);
+        const float resolved = 1.0F - metal::smoothstep(1.0F, 2.0F, view.footprint * rows.length);
         const float crossing = metal::saturate(strap.width * strap.width * rows.crossings);
         const float inked = metal::fdim(rows.length + strap.swell * rows.freed, 2.0F * strap.gap * strap.weave * rows.crossings);
         const float widest = rows.overlap > 0.0F ? metal::min(strap.width, 0.5F * inked / rows.overlap) : strap.width;
@@ -682,6 +711,74 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[[gnu::always_inline]] inline auto shading_border::operator()(const Dual_vector<2, 2> at, const float period) const -> Border_place {
+    struct Side {
+        Dual<2> depth;
+        Dual<2> along MEANING("Way from its middle, clockwise");
+        uint number;
+    };
+
+    const float2 half_size(half_extent);
+    const float2 place = at.value();
+    const bool boxed = sides == 4U;
+    const float angle = math_tau / float(metal::max(sides, 3U));
+    const float2 bend = bearing(angle);
+    const float lean = bend.y / (1.0F + bend.x);
+    const auto length_of = [&](const uint side) { return 2.0F * (boxed ? half_size[side & 1U] : half_size.x * lean); };
+    const auto whole = [&](const float length) { return metal::max(Lattice_repeat::fitted(float2(length, 0.0F), float2(period)).count.x, 1.0F); };
+    const auto rectangular = [&] {
+        const int lane = int(half_size.y - metal::abs(place.y) < half_size.x - metal::abs(place.x));
+        const float outward = place[lane] < 0.0F ? -1.0F : 1.0F;
+        return Side{half_size[lane] - at[lane] * outward, at[1 - lane] * (lane == 1 ? outward : -outward), uint(lane == 0) + 2U * uint(outward < 0.0F)};
+    };
+    const auto equal = [&] {
+        const float number = metal::rint(metal::any(place != 0.0F) ? metal::precise::atan2(place.y, place.x) / angle : 0.0F);
+        const float2 heading = bearing(number * angle);
+        return Side{half_size.x - dot(at, heading), dot(at, float2(heading.y, -heading.x)), uint(int(sides) - int(number)) % sides};
+    };
+    const auto mirrored_run = [&](const Side side) {
+        const bool squared = corner == shading_border_corner_squared;
+        const float reach = width * lean;
+        const float length = length_of(side.number);
+        const float run = length - 2.0F * reach;
+        const Dual<2> passed = 0.5F * length - abs(side.along);
+        const float count = whole(squared ? run : length);
+        const float pace = run > 0.0F ? (squared ? count : count - 2.0F * safe_div(reach, period)) / run : safe_div(1.0F, period);
+        const bool near = passed.value < reach;
+        const Dual<2> along = near ? (squared ? passed / reach : passed * safe_div(1.0F, period)) : (passed - reach) * pace + (squared ? 0.0F : safe_div(reach, period));
+        return Border_place{along, side.depth / width, side.along.value > 0.0F ? -1.0F : 1.0F, side.number, 0.0F, squared && near};
+    };
+    const auto one_run = [&](const Side side) {
+        const bool rounded = corner == shading_border_corner_round;
+        const float reach = metal::clamp(radius, 0.0F, boxed ? metal::min(half_size.x, half_size.y) : half_size.x);
+        const Dual<2> ahead = 0.5F * length_of(side.number) - side.along;
+        const auto bent = [&] {
+            const float straight = 0.5F * length_of(side.number) - reach * lean;
+            const Dual<2> past = abs(side.along) - straight;
+            const Dual<2> inner = reach - side.depth;
+            const Dual<2> run = straight + turn(inner, past) * (math_tau * reach);
+            return past.value > 0.0F ? Side{reach - length(inner, past), side.along.value < 0.0F ? -run : run, side.number} : side;
+        };
+        const auto butted = [&] {
+            const uint next = (side.number + 1U) % sides;
+            const Side beyond{ahead * bend.y + side.depth * bend.x, side.depth * bend.y - ahead * bend.x - 0.5F * length_of(next), next};
+            return side.depth.value >= 0.0F && beyond.depth.value < width ? beyond : side;
+        };
+        const Side own = rounded ? bent() : butted();
+        const float lost = rounded ? reach * (2.0F * lean - angle) : width * lean;
+        const float pace = 0.5F * (length_of(0U) + length_of(1U)) - lost;
+        const float count = whole(float(sides) * pace);
+        const Dual<2> run = own.along + (float(own.number) * pace + 0.5F * (length_of(0U) - lost) + (rounded ? 0.0F : 0.5F * width / bend.y));
+        return Border_place{run * (count / (float(sides) * pace)), own.depth / width, 1.0F, 0U, count};
+    };
+    const auto ringed = [&] {
+        const float count = whole(math_tau * (half_size.x - 0.5F * width));
+        return Border_place{metal::any(place != 0.0F) ? turn(at[1], at[0]) * count : Dual<2>(0.0F), (half_size.x - length(at)) / width, 1.0F, 0U, count};
+    };
+    const auto sided = [&](const Side side) { return corner == shading_border_corner_mitered || corner == shading_border_corner_squared ? mirrored_run(side) : one_run(side); };
+    return sides < 3U ? ringed() : sided(boxed ? rectangular() : equal());
+}
+
 [[gnu::noinline]] static inline auto ornament_answer(const thread field_ornament& ornament, const thread Dual_vector<2, 2>& at, const float2 period, const device void* const block) -> Field_sample {
     constexpr float nowhere = 0x1p20F;
     const Ornament drawn = Ornament::in(block);
@@ -689,13 +786,14 @@ private:
     const float scale = safe_div(1.0F, ornament.size);
     const float step = metal::length(float2(rows.along));
     const bool framed = ornament.border.width > 0.0F;
-    const Border_place<2> run = framed ? ornament.border(at, step * ornament.size) : Border_place<2>{};
+    const Border_place run = framed ? ornament.border(at, step * ornament.size) : Border_place{};
     const Dual<2> beside = (0.5F - run.across) * ornament.border.width;
     const auto bordered = [&] {
         const auto axes = rotation(float2(rows.along) / step);
         const float middle = metal::dot(axes[1], float2(rows.up)) * (rows.low.y + 0.5F * rows.span.y);
         const Dual_vector<2, 2> own{{{run.along * step, run.corner ? Dual<2>(nowhere) : beside * scale + middle}}};
-        return Ornament_place{axes * own, {}, run.mirrored, int2(0, int(2U * run.side) + int(run.mirrored < 0.0F))};
+        const Pattern_period round(float2(rows.along.y == 0.0F ? run.count * step : 0.0F, 0.0F));
+        return Ornament_place{axes * own, round, run.mirrored, int2(0, int(2U * run.side) + int(run.mirrored < 0.0F))};
     };
     const auto spread = [&] { return Ornament_place{at * scale, Pattern_period(period * scale)}; };
     const Ornament_sample found = drawn(ornament.strap, framed ? bordered() : spread());

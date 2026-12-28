@@ -211,7 +211,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Outcome[Declarations]]:
-        """Holds deferred edit transfer while registered, with the commands, the rows the panel draws, and the preset menus over the extension's members."""
+        """Holds deferred edit transfer while registered, with the rows the panel draws and the menu, whose buttons register every command and preset."""
         with ExitStack() as stack:
 
             def acquired(members: Members, rows: tuple[Content, ...]) -> Declarations:
@@ -231,16 +231,13 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                 return (
                     OWNERSHIP,
                     SETTING_LOCKS.operator,
-                    *(self.add, self.add_cameras, self.adopt, self.restore, self.share_contents, self.unsync, self.convert, self.remove, self.lock),
-                    *self.syncs,
                     Layout(*rows),
                     Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.Scene,), edited)),
                     Menu(
                         key=self.key,
                         description="Create, sync, restore, and convert render sets",
                         items=(
-                            *map(Button, (self.add, self.add_cameras, self.adopt, self.restore, self.share_contents, *self.syncs, self.unsync)),
-                            Button(self.convert),
+                            *map(Button, (self.add, self.add_cameras, self.adopt, self.restore, self.share_contents, *self.syncs, self.unsync, self.convert)),
                             Button(setup_presets(members, self.capture).menu()),
                             *(Button(self._presets(members, category)) for category in self.categories),
                         ),

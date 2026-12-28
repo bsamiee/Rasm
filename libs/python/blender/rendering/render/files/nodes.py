@@ -144,7 +144,7 @@ def render_layers[T](
 
     def observed(requested: tuple[bpy.types.ViewLayer, ...]) -> Outcome[dict[str, T]]:
         borrowed = {node.layer: node for node in nodes if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene}
-        with ExitStack() as scope, bpy.context.temp_override(scene=scene):
+        with bpy.context.temp_override(scene=scene), ExitStack() as scope:
             seq.iter(lambda layer: layer.update_render_passes())(requested)
 
             @cache

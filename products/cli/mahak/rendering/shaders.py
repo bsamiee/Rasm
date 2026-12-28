@@ -1,8 +1,8 @@
 """Shader source of one revision, resolved into the files a worker compiles to form a design."""
 
 from collections import ChainMap
-from collections.abc import Container, Generator, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Container, Iterator, Mapping, Sequence
+from contextlib import ExitStack
 from difflib import get_close_matches
 from functools import cached_property, partial
 import io
@@ -10,16 +10,16 @@ from itertools import chain
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import tarfile
 import tempfile
 from typing import Final
 
-from expression import Error, Ok
+from expression import Error
+from expression.extra.result import catch
 import msgspec
 
 from rasm.mahak.rendering.drawings import Drawing
-from rasm.mahak.rendering.workers import refusal
+from rasm.mahak.rendering.workers import ran
 from rasm.mahak.subjects.designs import Design
 from rasm.mahak.subjects.sources import Provenance, Route
 from rasm.records.faults import Fault, Outcome, Reason
@@ -28,32 +28,26 @@ from rasm.records.iterables import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-HERE: Final = Path(__file__).parent
 EMULATION: Final = Path("graphics/emulation")
-SYSTEMS: Final = ("darwin", "linux", "windows")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Finished(msgspec.Struct, frozen=True):
-    """A finished material: its stages from the first one laid, the meters it shows itself over and the words people have for it."""
+    """A finished material: its stages from the first one laid, and the words people have for it."""
 
     stages: tuple[Mapping[str, object], ...]
-    width: float | None = None
     synonyms: tuple[str, ...] = ()
 
     @classmethod
-    def named(cls, chains: Mapping[str, object], /) -> "Mapping[str, Finished]":
+    def named(cls, chains: object, /) -> "Mapping[str, Finished]":
         """Reads the chains of a document by name, each stated in full or as its stages alone."""
-        return {name: msgspec.convert(held if isinstance(held, Mapping) else {"stages": held}, cls) for name, held in chains.items()}
-
-
-class _Shipped(msgspec.Struct, frozen=True):
-    chains: Mapping[str, object] = {}
+        held = msgspec.convert(chains, dict[str, Finished | tuple[dict[str, object], ...]])
+        return {name: stated if isinstance(stated, Finished) else cls(stated) for name, stated in held.items()}
 
 
 class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """The shader source of one revision, or of a folder as it stood when the run began, under an include root of its own."""
+    """The shader source of one revision, or as it stood when the run began, in a `folder` of its own that includes start from. `source` is the one it was taken from."""
 
     revision: str
     folder: Path
@@ -64,19 +58,9 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Folder of the material library."""
         return self.folder / "graphics/materials"
 
-    @property
-    def surfaces(self) -> Path:
-        """Folder of the pigments, metals and conversions that materials and their texels name."""
-        return self.folder / "graphics/shading/surfaces"
-
-    @cached_property
-    def lister(self) -> Path:
-        """Script that lists the records of a package."""
-        return next(self.folder.rglob("listing.sh"))
-
     @cached_property
     def units(self) -> Mapping[Path, frozenset[str]]:
-        """Source files containing the pointwise stages of this snapshot."""
+        """Source files with the pointwise stages each holds."""
         return {file: frozenset(re.findall(r"MATERIAL_\w*(?:STAGE|JOIN|LOSS)\((\w+)", file.read_text())) for file in sorted(self.materials.rglob("*.metal"))}
 
     @cached_property
@@ -87,13 +71,13 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def finished(self) -> Mapping[str, Finished]:
         """Finished materials the library ships by name."""
-        documents = (msgspec.json.decode(file.read_bytes(), type=_Shipped) for file in sorted(self.materials.rglob("*.json")))
-        return {name: held for document in documents for name, held in Finished.named(document.chains).items()}
+        documents = (msgspec.json.decode(file.read_bytes(), type=dict[str, object]) for file in sorted(self.materials.rglob("*.json")))
+        return dict(chain.from_iterable(Finished.named(document.get("chains", {})).items() for document in documents))
 
     @cached_property
     def channels(self) -> Outcome[bytes]:
         """Listing of the properties a texel holds."""
-        return self.run("bash", self.lister, "/dev/stdout", ".", self.materials / "texel.h", self.surfaces)
+        return self.listed(Path("/dev/stdout"), self.materials / "texel.h", self.folder / "graphics/shading/surfaces")
 
     @cached_property
     def kernels(self) -> Mapping[str, Path]:
@@ -102,46 +86,46 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return {hit[1] or hit[2]: file for file in sorted(self.folder.rglob("*.metal")) for hit in named.finditer(file.read_text())}
 
     def sources(self, host: Path, /) -> Mapping[str, bytes]:
-        """Reads all of the library a host unit compiles with, by path under the include root: what it includes, the unit behind each header, the shader of each kernel a plan names and the tools that lower those."""
-        emulation = self.folder / EMULATION
+        """Reads all a host unit compiles with, by path from the folder: what it includes, the unit behind each header, the shader of each kernel a plan names and the tools that lower those."""
 
         def reached(file: Path, /) -> Iterator[Path]:
-            text, unit = file.read_text(encoding="utf-8"), file.with_suffix(".cpp")
-            for name in re.findall(r'^\s*#\s*(?:include|import)\s+["<]([^">]+)[">]', text, re.MULTILINE):
-                yield from (path for path in (file.parent / name, self.folder / name, emulation / name) if path.is_file())
-            yield from (self.kernels[name] for name in re.findall(r'"(\w+)"', text) if file.suffix not in {".h", ".metal"} and name in self.kernels)
-            yield from (path for path in (unit, *(file.with_name(f"{system}.cpp") for system in SYSTEMS)) if path.is_file())
+            text, planned = file.read_text(encoding="utf-8"), file.suffix not in {".h", ".metal"}
+            included = (folder / hit[1] for hit in re.finditer(r'^\s*#\s*(?:include|import)\s+["<]([^">]+)[">]', text, re.MULTILINE) for folder in (file.parent, self.folder, self.folder / EMULATION))
+            shaded = (self.kernels[hit[1]] for hit in re.finditer(r'"(\w+)"', text) if planned and hit[1] in self.kernels)
+            behind = (file.with_name(f"{unit}.cpp") for unit in (file.stem, "darwin", "linux", "windows"))
+            return map(Path.resolve, filter(Path.is_file, chain(included, shaded, behind)))
 
-        tools = (file for file in emulation.iterdir() if file.suffix in {".sh", ".awk", ".sed", ".rsp"})
-        files = (file for file in chain(tools, reachable((host.resolve(),), lambda file: map(Path.resolve, reached(file)))) if file.is_relative_to(self.folder))
+        tools = (file for file in (self.folder / EMULATION).iterdir() if file.suffix in {".sh", ".awk", ".sed", ".rsp"})
+        files = (file for file in chain(tools, reachable((host.resolve(),), reached)) if file.is_relative_to(self.folder))
         return {str(file.relative_to(self.folder)): file.read_bytes() for file in sorted(files)}
 
     def run(self, *command: str | Path) -> Outcome[bytes]:
-        """Runs one tool on the source, with the toolchain of its checkout where a development shell supplies one, and returns what it printed or why it refused."""
+        """Runs one tool on the source, with the toolchain of its checkout where a development shell supplies one."""
         enter, place = ((), self.folder) if shutil.which("flakenv") is None else (("flakenv", "exec", "--dev-shell", "default", "--", "env", f"--chdir={self.folder}"), self.source)
-        done = subprocess.run((*enter, *command), cwd=place, capture_output=True, check=False)
-        return Ok(done.stdout) if done.returncode == 0 else Error(Fault.of(Reason.INVALID, "design", refusal(done.stderr)))
+        return ran(*enter, *command, folder=place).map_error(lambda faults: Fault.of(Reason.INVALID, "design", faults[0].cause))
+
+    def listed(self, out: Path, *headers: Path) -> Outcome[bytes]:
+        """Lists the records some headers state, or the presets beside them as constants."""
+        return self.run("bash", self.folder / "graphics/shading/listing/listing.sh", out, ".", *headers)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@contextmanager
-def shaders(source: Path, revision: str = "", /) -> Generator[Shaders]:
-    """Lends the shader source under an include root, as a revision holds it or as it stands."""
+def shaders(scope: ExitStack, source: Path, revision: str = "", /) -> Outcome[Shaders]:
+    """Takes the shader source as a revision holds it, or as it stands, until a scope closes."""
+    folder, git = Path(scope.enter_context(tempfile.TemporaryDirectory())).resolve(), partial(ran, "git", folder=source)
 
-    def git(*words: str, check: bool) -> bytes:
-        return subprocess.run(("git", *words), cwd=source, stdout=subprocess.PIPE, stderr=None if check else subprocess.DEVNULL, check=check).stdout
+    def unpacked(content: bytes, /) -> None:
+        with tarfile.open(fileobj=io.BytesIO(content)) as archive:
+            archive.extractall(folder, filter="data")
 
-    with tempfile.TemporaryDirectory() as scratch:
-        match revision:
-            case "":
-                shutil.copytree(source, scratch, dirs_exist_ok=True)
-            case _:
-                with tarfile.open(fileobj=io.BytesIO(git("archive", revision, check=True))) as archive:
-                    archive.extractall(scratch, filter="data")
-        described = git("describe", "--always", "--exclude=*", *((revision,) if revision else ("--dirty",)), check=False)
-        yield Shaders(revision=described.decode().strip(), folder=Path(scratch).resolve(), source=source)
+    def copied(_: bytes, /) -> Outcome[object]:
+        return catch(shutil.copytree, exception=OSError)(source, folder, dirs_exist_ok=True).map_error(partial(Fault.of, Reason.UNREADABLE, source))
+
+    described = git("describe", "--always", "--abbrev=12", "--exclude=*", revision or "--dirty").default_value(b"")
+    held = git("archive", revision).map(unpacked) if revision else copied(described)
+    return held.map(lambda _: Shaders(revision=described.decode().strip(), folder=folder, source=source))
 
 
 def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawing]:
@@ -161,10 +145,10 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
         case _ if strangers:
             return Error(Fault.of(Reason.ABSENT, "the material library", member=f"stage {', '.join(sorted(strangers))}"))
         case _:
-            folders = sorted({unit.parent for unit, held in listed.items() if held & records.keys()})
+            folders = sorted({source.materials / "fields", *(unit.parent for unit, held in listed.items() if held & records.keys())})
     with tempfile.TemporaryDirectory(dir=source.folder) as scratch:
         own = Path(scratch)
-        shutil.copy(HERE / "plate.cpp", own)
+        shutil.copy(Path(__file__).with_name("plate.cpp"), own)
         own.joinpath("chain.h").write_text(text)
         own.joinpath("design").mkdir()
         own.joinpath("design/design.h").write_text("".join(f'#include "{header.relative_to(source.folder)}"\n' for folder in folders for header in sorted(folder.glob("*.h"))))
@@ -185,18 +169,13 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
                 **emulation,
                 "plate.ii": re.sub(rf"{re.escape(str(source.folder))}/|{re.escape(own.name)}/".encode(), b"", own.joinpath("plate.ii").read_bytes()),
                 "channels.json": channels,
-                "build.sh": (HERE / "draw.sh").read_bytes(),
+                "build.sh": Path(__file__).with_name("draw.sh").read_bytes(),
             }
             name = content_hash(Drawing, files).hex()
             provenance = Provenance(route=Route.CPU, producer="plate.cpp", revision=source.revision or name, specimen=subject, input=msgspec.json.encode(design.document).decode())
             return Drawing(name=name, provenance=provenance, files=files)
 
-        return (
-            source
-            .run("bash", source.lister, own / "presets.h", ".", own / "design/design.h", *folders, source.folder / "graphics/shading")
-            .bind(lowered)
-            .bind(lambda held: source.channels.map(partial(drawing, held)))
-        )
+        return source.listed(own / "presets.h", own / "design/design.h", *folders, source.folder / "graphics/shading").bind(lowered).bind(lambda held: source.channels.map(partial(drawing, held)))
 
 
 def chained(stages: Sequence[Mapping[str, object]], finished: Mapping[str, Finished], losses: Container[str], /) -> tuple[Mapping[str, Mapping[str, object]], str]:

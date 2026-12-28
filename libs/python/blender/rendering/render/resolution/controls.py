@@ -79,19 +79,18 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
     key: ClassVar[Identifier] = "framing"
     attachment: ClassVar[Attachment[Overscan]] = Attachment(key=key, form=Overscan, owner=bpy.types.Scene)
     prerequisites: ClassVar[tuple[Declaration, ...]] = (attachment,)
-    camera_border: ClassVar[Operator] = camera_border
-    selection_border: ClassVar[Operator] = selection_border
 
     @staticmethod
     def framing(addon: Addon, scene: bpy.types.Scene, /) -> Outcome[Framing]:
         """Returns the framing a scene renders with its overscan."""
         return FrameSize.attachment.read(addon, scene).map(lambda held: Framing.of(scene.render, held.overscan))
 
-    def declarations(self, _addon: Addon, /) -> Declarations:
+    @staticmethod
+    def declarations(_addon: Addon, /) -> Declarations:
         """Registers the commands and readings."""
-        return (self.camera_border, self.selection_border, Append(target=RENDER_PT_format, items=(Label(_rendered_size),)), Append(target=RENDER_PT_frame_range, items=(Label(_durations),)))
+        return (camera_border, selection_border, Append(target=RENDER_PT_format, items=(Label(_rendered_size),)), Append(target=RENDER_PT_frame_range, items=(Label(_durations),)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FrameSize"]
+__all__ = ["FrameSize", "camera_border", "selection_border"]

@@ -131,7 +131,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
 
         def observed(prior: LayerStack, passes: dict[str, OutputPorts]) -> Outcome[dict[Identifier, SourceNode]]:
             before = {layer.node: layer.source for layer in prior.layers}
-            with ExitStack() as scratch, bpy.context.temp_override(scene=self.scene):
+            with bpy.context.temp_override(scene=self.scene), ExitStack() as scratch:
 
                 @cache
                 def trial() -> Outcome[bpy.types.CompositorNodeTree]:

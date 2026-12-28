@@ -36,8 +36,8 @@ using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::kept_within;
 using scheduling::least_normal;
-using scheduling::limits_of;
 using scheduling::within;
+using shading::limits_of;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

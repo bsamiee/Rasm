@@ -80,10 +80,6 @@
             ]
         }
     },
-    "Display_primaries": {
-        "rec709": { "title": "Rec. 709", "source": "ITU-R BT.709", "red": [0.64, 0.33], "green": [0.3, 0.6], "blue": [0.15, 0.06], "white": [0.3127, 0.329] },
-        "p3": { "title": "P3", "source": "SMPTE RP 431-2 with the white of BT.709", "red": [0.68, 0.32], "green": [0.265, 0.69], "blue": [0.15, 0.06], "white": [0.3127, 0.329] }
-    },
     "Display_phosphor": {
         "smpte_c": { "title": "SMPTE C", "source": "Colors of SMPTE RP 145 as commonly stated. Decay estimated", "decay": [0.00043, 6e-5, 3e-5], "primaries": { "red": [0.63, 0.34], "green": [0.31, 0.595], "blue": [0.155, 0.07], "white": [0.3127, 0.329] } },
         "ebu": { "title": "EBU", "source": "Colors of EBU Tech 3213 as commonly stated. Decay estimated", "decay": [0.00043, 6e-5, 3e-5], "primaries": { "red": [0.64, 0.33], "green": [0.29, 0.6], "blue": [0.15, 0.06], "white": [0.3127, 0.329] } },

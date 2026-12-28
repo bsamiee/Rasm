@@ -38,7 +38,8 @@ typedef struct Guide_measure {
         const float level = light(rgb);
         const float lifted = metal::max(level, 0.0F) + black;
         const float scale = black > 0.0F ? M_LOG2E_F / lifted : 1.0F;
-        return float3(black > 0.0F ? metal::log2(lifted) : level, color * scale * (rgb.rb - level));
+        const float3 seen(black > 0.0F ? metal::log2(lifted) : level, color * scale * (rgb.rb - level));
+        return present(seen) ? seen : float3(0.0F);
     }
 #endif
 } Guide_measure;
@@ -67,6 +68,10 @@ typedef struct SUBJECT(quality) imaging_guided_filter {
 static_assert(sizeof(Guide_measure) == 20U && alignof(Guide_measure) == 4U);
 static_assert(sizeof(Imaging_guided) == 28U && alignof(Imaging_guided) == 4U);
 static_assert(sizeof(imaging_guided_filter) == 36U && alignof(imaging_guided_filter) == 4U);
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET Guide_measure imaging_light_and_color = {.light = {.rgb = {0.212639006F, 0.715168679F, 0.0721923154F}}, .color = 1.0F, .black = 0.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

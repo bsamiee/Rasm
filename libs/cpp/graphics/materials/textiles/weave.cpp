@@ -24,6 +24,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/materials/catalog.hpp"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/field.h"
 
 #pragma clang assume_nonnull begin
@@ -188,10 +189,6 @@ auto object(std::vector<std::pair<std::string_view, std::optional<glz::generic>>
 
 auto listed(auto&& rows, auto made) -> glz::generic { return std::forward<decltype(rows)>(rows) | std::views::transform(made) | std::ranges::to<glz::generic::array_t>(); }
 
-auto decoded_light(double level) -> double { return level <= 0.04045 ? level / 12.92 : std::pow((level + 0.055) / 1.055, 2.4); }
-
-auto encoded_light(double level) -> double { return level <= 0.0031308 ? level * 12.92 : 1.055 * std::pow(level, 1.0 / 2.4) - 0.055; }
-
 // --- [WRITING]
 
 auto held_number(const glz::generic& of, std::string_view key) -> double {
@@ -347,7 +344,7 @@ auto weave_of(std::string_view text, const std::optional<glz::generic>& standing
         const auto doubled = std::ranges::unique(used);
         used.erase(doubled.begin(), doubled.end());
         return listed(used, [&](std::size_t color) {
-            const auto level = [&](double lane) { return glz::generic(decoded_light(std::clamp((lane - least) / (most - least), 0.0, 1.0))); };
+            const auto level = [&](double lane) { return glz::generic(double{shading_srgb_decoded(static_cast<float>(std::clamp((lane - least) / (most - least), 0.0, 1.0)))}); };
             return object({{"name", glz::generic(dye_name(color))}, {"color", listed(file.numbers("color table", std::to_string(color)), level)}});
         });
     };
@@ -397,7 +394,7 @@ auto weaving_file(const glz::generic& weave, const std::string& place) -> std::e
                 std::views::indices(raised.size()) | std::views::filter([&](std::size_t shaft) { return raised[shaft]; }) | std::views::transform([](std::size_t shaft) static { return shaft + 1U; }));
         };
         const auto triplet = [](const std::array<double, 3U>& color) static {
-            return numbers_text(color | std::views::transform([](double level) static { return static_cast<std::size_t>(std::lround(encoded_light(std::clamp(level, 0.0, 1.0)) * color_range)); }));
+            return numbers_text(color | std::views::transform([](double level) static { return static_cast<std::size_t>(std::lround(double{shading_srgb_encoded(static_cast<float>(std::clamp(level, 0.0, 1.0)))} * color_range)); }));
         };
         const auto lines = [](const std::vector<std::size_t>& held, std::size_t count) {
             return std::views::indices(count) | std::views::transform([&held](std::size_t index) { return held[index % held.size()] + 1U; });

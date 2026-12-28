@@ -28,6 +28,17 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_resampling_filt
     imaging_resampling_filter_lanczos
 } imaging_resampling_filter;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_orientation : uint32_t {
+    imaging_orientation_up MEANING("The first row on top and the first column at the left, as the result has them"),
+    imaging_orientation_up_mirrored MEANING("The first column at the right"),
+    imaging_orientation_down MEANING("Upside down"),
+    imaging_orientation_down_mirrored MEANING("The first row at the bottom"),
+    imaging_orientation_left_mirrored MEANING("The first row at the left and the first column on top, so that the result has the rows and columns exchanged"),
+    imaging_orientation_right MEANING("The first row at the right and the first column on top. The result is turned a quarter clockwise"),
+    imaging_orientation_right_mirrored MEANING("The first row at the right and the first column at the bottom"),
+    imaging_orientation_left MEANING("The first row at the left and the first column at the bottom. The result is turned a quarter counterclockwise")
+} imaging_orientation;
+
 typedef struct imaging_resampling {
     imaging_resampling_filter filter;
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "B of a cubic. 1 with no overshoot is the B-spline, which passes beside the texels it joins");
@@ -47,10 +58,11 @@ typedef struct SUBJECT(quality) imaging_resizing {
     metal_wrap_mode_code down;
     metal_pixel_encoding pixels MEANING("How both pictures hold color. It is averaged as light, and a texel without coverage adds none");
     uint32_t numbers MEANING("1 where the four lanes are numbers of their own, as in a table, a field or a light that covers nothing, so that no encoding or coverage counts");
+    imaging_orientation orientation MEANING("Where the first row and column of the picture given lie in the result, by the eight cases of Exif, which count from 1");
 } imaging_resizing;
 
 static_assert(sizeof(imaging_resampling) == 16U && alignof(imaging_resampling) == 4U);
-static_assert(sizeof(imaging_resizing) == 92U && alignof(imaging_resizing) == 4U && __builtin_offsetof(imaging_resizing, shrinking) == 40U);
+static_assert(sizeof(imaging_resizing) == 96U && alignof(imaging_resizing) == 4U && __builtin_offsetof(imaging_resizing, shrinking) == 40U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

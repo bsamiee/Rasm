@@ -289,7 +289,7 @@ auto Evaluations::follow() -> void {
         const auto& [stated, held] = entry;
         return Field_samples{.address = held.samples.gpuAddress, .stride = sample_size_ * stated.samples(texels_), .each = stated.reach == field_reach_surface ? 0U : 1U};
     }) | std::ranges::to<std::vector>();
-    const auto followers = std::views::zip(stages_, plan_.stages) | std::views::filter([&](const auto& entry) { return prepared_ && texels_ > 0U && !std::get<1>(entry).controls.empty(); });
+    auto followers = std::views::zip(stages_, plan_.stages) | std::views::filter([&](const auto& entry) { return prepared_ && texels_ > 0U && !std::get<1>(entry).controls.empty(); });
     std::ranges::for_each(followers, [&](const auto& entry) {
         auto& [stage, followed] = entry;
         stage.following = recorder_.storing.kept([&] { return uploaded(recorder_.storing.memory, followed_record(followed, samples, measured)); });

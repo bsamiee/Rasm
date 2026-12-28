@@ -4,9 +4,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "groups.h"
 
 namespace graphics::emulation {
@@ -18,14 +21,6 @@ namespace {
 constinit const Kernel* registered = nullptr;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Item, typename Test>
-auto first_linked(const Item* item [[clang::lifetimebound]], Test test) -> const Item* {
-    while (item != nullptr && !test(*item)) {
-        item = item->next;
-    }
-    return item;
-}
 
 // --- [ROWS]
 
@@ -100,11 +95,12 @@ auto dispatch_groups(const Kernel& kernel, const Bindings& bindings, std::uint32
 
 }
 
-Registration::Registration(const char* name, bool grouped, std::array<std::uint32_t, 3U> group, void (*run)(const Bindings& bindings, const Threads& threads))
+Registration::Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*run)(const Bindings& bindings, const Threads& threads))
     : kernel{.name = name, .grouped = grouped, .group = group, .run = run, .next = std::exchange(registered, &kernel)} {}
 
-auto kernel_named(std::string_view name) -> const Kernel* {
-    return first_linked(registered, [name](const Kernel& held) { return held.name == name; });
+auto kernel_named(std::string_view name) -> std::optional<const Kernel&> {
+    const auto found = data::outcomes::iterate(registered, [name](const auto& item) { return item == nullptr || item->name == name ? std::nullopt : std::optional{item->next}; });
+    return data::outcomes::borrowed(found);
 }
 
 auto run(const Kernel& kernel, const Bindings& bindings) -> bool { return kernel.grouped ? dispatch_groups(kernel, bindings, 1U) : (kernel.run(bindings, {.size = bindings.grid}), true); }

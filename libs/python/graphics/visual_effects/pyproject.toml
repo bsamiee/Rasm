@@ -39,7 +39,7 @@ targets.wheel.sources      = { "." = "rasm/visual_effects" }
 [tool.hatch.build.hooks.custom]
 configuration = "xcode"
 exports       = ["chart_", "effect_", "field_", "graphics_", "imaging_", "reconstruction_", "scheduling_", "shading_", "vector_", "viewport_"]
-headers       = ["graphics/charts:graphics/effects:graphics/imaging:graphics/reconstruction:graphics/scheduling:graphics/session:graphics/shading:graphics/vector:graphics/viewport"]
+headers       = ["graphics/charts;graphics/effects;graphics/imaging;graphics/reconstruction;graphics/scheduling;graphics/session;graphics/shading;graphics/vector;graphics/viewport"]
 platforms     = ["darwin-arm64"]
 projects      = ["rasm-graphics"]
 

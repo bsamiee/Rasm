@@ -192,8 +192,9 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
     const Dual<2> density = fibers.core_density + (fibers.face_density - fibers.core_density) * skinned;
     const Dual<2> matted = rough(at, float3(1.0F, 1.0F, 1.0F / fibers.flatness) * fibers.bundle, fibers.hurst, branch(start.element, 5U));
     const Dual<2> solid = saturate(density * (1.0F + fibers.contrast * matted) * (1.0F / wall_density));
-    const float3 toned = reflectance_scaled(float3(fibers.body.solved().color), float3(metal::exp(fibers.contrast * matted.value) * safe_div(density.value, fibers.face_density, 1.0F)));
-    const float3 sawn = toned * (1.0F - end_shade * random * (1.0F - upright) * (1.0F - solid.value));
+    const float endwise = random * (1.0F - upright) * (1.0F - solid.value);
+    const float3 sawn = reflectance_scaled(
+        float3(fibers.body.solved().color), float3(metal::exp(fibers.contrast * matted.value) * safe_div(density.value, fibers.face_density, 1.0F) * (1.0F + end_absorption * endwise)));
     const auto surface = with<&metal_surface_properties::diffuse_roughness>(recolored(fibers.body.surface(), sawn), 1.0F);
     return Wood_sample{solid}.in(start.with<&Surface_state::surface, &Surface_state::constituent>(surface, uint(material_wood_grain))).raised((1.0F - solid) * matted * fibers.fuzz);
 }

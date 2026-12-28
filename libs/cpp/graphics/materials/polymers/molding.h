@@ -66,6 +66,9 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_molding {
     float shrinkage PARAMETER(parameter_unit_one, 0.0F, 0.3F, "Share of the extra plastic over a rib the face sinks by as it freezes, 0.07 for ABS and 0.09 for polystyrene after a short hold")
         USUAL(0.05F, 0.15F);
     float packing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that loss a longer hold fed in, near 0.8 for twice the time");
+    float releasing PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Share of the mold's finish the skin gives up where it sinks clear of the wall, half of it by 20 um, so a sink shines. 0.2 for high impact polystyrene")
+        USUAL(0.0F, 0.3F);
     float warp PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of the part from flat") USUAL(0.0F, 0.002F);
     float span PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance over which it bows") USUAL(0.05F, 0.6F);
     float freezing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Travel over which the cooling front comes to copy 0.37 of the relief of the mold, 0 where pressure pressed it in everywhere")
@@ -115,9 +118,9 @@ struct Melt_fronts {
 
 // --- [FILLING]
 
-[[gnu::always_inline]] static inline auto dulled(const metal_surface_properties surface, const float added, const float share) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto dulled(const metal_surface_properties surface, const float added, const float share = 1.0F, const float kept = 1.0F) -> metal_surface_properties {
     const float bare = share * (1.0F - surface.coat.a);
-    const auto rougher = [&](const float own, const float part) { return mixed_roughness(own, metal::min(own + added, 1.0F), part); };
+    const auto rougher = [&](const float own, const float part) { return mixed_roughness(own, metal::min(own * kept + added, 1.0F), part); };
     return with<&metal_surface_properties::roughness, &metal_surface_properties::haze_roughness, &metal_surface_properties::coat_roughness>(
         surface, rougher(surface.roughness, bare), rougher(surface.haze_roughness, bare), rougher(surface.coat_roughness, share * surface.coat.a));
 }
@@ -145,14 +148,17 @@ struct Melt_fronts {
     const auto sunken = [&] {
         const Repeating_guide standing = straight_guide(at, ribs.turn, float2(ribs.pitch, 0.0F), held.period);
         const float excess = 0.25F * ribs.thickness * ribs.thickness / wall;
-        return Crease_profile{wall + 0.5F * ribs.thickness, standing.step.x}(standing.path.along - 0.5F * standing.step.x) * (-shrinkage * (1.0F - packing) * excess);
+        return Crease_profile{wall + 0.5F * ribs.thickness, standing.step.x}(standing.path.along - 0.5F * standing.step.x) * (shrinkage * (1.0F - packing) * excess);
     };
+    const Dual<2> sink = ribs.pitch * ribs.thickness * wall > 0.0F ? sunken() : Dual<2>();
 
     // --- [SKIN]
 
-    const auto chilled = [&] {
-        const Dual<2> kept = exp(filling.time * (-1.0F / freezing));
-        return held.with<&Surface_state::height, &Surface_state::coat>(held.height * kept, held.coat * kept);
+    const auto copied = [&] {
+        constexpr float clear = 2.8e-5F;
+        const Dual<2> touching = 1.0F + expm1(sink * (-1.0F / clear)) * releasing;
+        const Dual<2> kept = freezing > 0.0F && filling.poured() ? exp(filling.time * (-1.0F / freezing)) * touching : touching;
+        return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(dulled(held.surface, 0.0F, 1.0F, metal::sqrt(touching.value)), held.height * kept, held.coat * kept);
     };
     const auto stalled = [&](const Surface_state so) {
         const Dual<2> front = filling.time / surge + wave(straying * surge, 1U);
@@ -215,13 +221,12 @@ struct Melt_fronts {
                    : face;
     };
 
-    const Dual<2> shape = (ribs.pitch * ribs.thickness * wall > 0.0F ? sunken() : Dual<2>()) + (warp > 0.0F ? wave(span, 4U) * warp : Dual<2>());
-    const Surface_state copied = freezing > 0.0F && filling.poured() ? chilled() : held;
-    const Surface_state flowed = surge > 0.0F && filling.poured() ? stalled(copied) : copied;
+    const Surface_state taken = copied();
+    const Surface_state flowed = surge > 0.0F && filling.poured() ? stalled(taken) : taken;
     const Surface_state met = weld_width > 0.0F && melt.second.poured() ? joined(flowed) : flowed;
     const Surface_state streaked = splay.active() && filling.poured() ? silvered(met) : met;
     const Surface_state filled = jet.length * jet.width > 0.0F && filling.poured() ? jetted(streaked) : streaked;
-    return fold(Steps<field_rows_limit>(components.count), filled.raised(shape), left);
+    return fold(Steps<field_rows_limit>(components.count), filled.raised(warp > 0.0F ? wave(span, 4U) * warp - sink : -sink), left);
 }
 
 // --- [REGISTER]

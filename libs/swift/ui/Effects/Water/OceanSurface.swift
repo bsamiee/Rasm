@@ -2,14 +2,14 @@ internal import CoreGraphics
 public import EffectsLayout
 internal import Encoding
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
 public import SimulationLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct OceanSurface: ComputeEffect, Simulated {
+@DefaultedCodable @MemberwiseInit(.public) public struct OceanSurface: ComputeEffect, Simulated {
     @DefaultedCodable @MemberwiseInit(.public) public struct Ripples: Hashable, Sendable {
         @Init(label: "_") public var heights: Field
         public var corner: SIMD2<Float>
@@ -24,7 +24,7 @@ public import SimulationLayout
     public var ripples: Ripples? = nil
     @Init(label: "in") public var scene: EffectScene = EffectScene()
     public var lamps: [metal_light] = []
-    public var sunlight: (any MTLTexture)? = nil
+    public var sunlight: FieldPicture? = nil
     public var level: Float = 0
     public var resolution: Int = 128
     public var foamResolution: Int = 512
@@ -39,10 +39,11 @@ public import SimulationLayout
         try textures.lit(in: linear, of: frame, label: "Effects.Ocean", into: &graph) { light, target, graph throws(RenderingError) in
             let bands = withUnsafePointer(to: sea) { sea in unsafe simulation_ocean_bands(sea, UInt32(clamping: resolution)) }
             let views = try scene.views(of: target)
+            let seen = try scene.pictures(over: textures, in: frame, into: &graph)
             let foam = try foam.map { foam throws(RenderingError) in try spread(foam, over: bands, to: frame.context.time, session: textures.session, into: &graph) }
             let fields: [effect_water_role: (any MTLTexture)?] = [
-                .scene: light, .depth: scene.depth, .whole: try textures.leveled(scene.whole?.light, into: &graph), .whole_depth: scene.whole?.depth,
-                .waves: try raised(over: bands, at: frame.context.time, into: &graph), .foam: foam?.age, .sunlight: sunlight, .surroundings: scene.surroundings?.radiance
+                .scene: light, .depth: seen.depth, .whole: seen.whole, .whole_depth: seen.wholeDepth, .waves: try raised(over: bands, at: frame.context.time, into: &graph), .foam: foam?.age,
+                .sunlight: try graph.texture(laying: sunlight?.holding(.data), over: textures, in: frame), .surroundings: seen.surroundings
             ]
             let laid = try laid(of: textures, in: frame, into: &graph)
             let given = fields.mapValues { image in image.map { image in Pass.Plan.Resource.texture(image) } }.merging(laid) { _, laid in laid }

@@ -48,7 +48,7 @@ STATED: Final = ("cycles.device", "cycles.samples", "cycles.adaptive_threshold",
 
 
 def laid(surface: Surface, window: Window, /) -> Body:
-    """Lays a window on what its pictures show: an object, or a panel as thick as they state, going on past them unless they show the whole of it."""
+    """Lays a window on the object its pictures show, or on a panel that goes on past them unless they show the whole of it."""
     first, across = window.frames[0], window.across
     if first.form is Form.OBJECT:
         return solid(across[0], first.thickness or 0.2 * across[0])
@@ -58,7 +58,7 @@ def laid(surface: Surface, window: Window, /) -> Body:
 
 
 def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
-    """Hangs a sheet ruled every centimeter behind a surface, which passes the light from behind it."""
+    """Hangs a sheet ruled every centimeter behind a surface, which passes light."""
     place = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Position", socket_type=bpy.types.NodeSocketVector)
     lines = tuple(values.math("LESS_THAN", values.math("PINGPONG", place[axis], 0.5 * RULING), 0.015 * RULING) for axis in ("X", "Y"))
     paper = values.math("SUBTRACT", 1.0, values.math("MAXIMUM", *lines))
@@ -66,14 +66,7 @@ def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
 
 
 def fringed(window: Window, maps: MaterialMaps, inside: Inside, /) -> bool:
-    """Tells whether the red and the blue of a ray part by a pixel on their way through a body to what stands behind it, or as far as the camera is, as in a bead, a wedge or cut glass.
-
-    Every ray carries the color of one wavelength where matter disperses, so where none part it would add their grain
-    and nothing else. Nine tenths of a face slant less than what counts as its slant, which leaves out its scratches.
-
-    Returns:
-        Whether they part in any picture of the window, always for an object.
-    """
+    """Tells whether red and blue part by a pixel behind a body, as in a bead or cut glass, by the slant nine tenths of its face stay under. Where none do, dispersion adds the grain of rays of one color each and nothing else."""
     first, facing = window.frames[0], maps["geometry_coat_normal"]
     index, slant = float(numpy.median(maps["specular_ior"])), float(numpy.quantile(numpy.hypot(facing[..., 0], facing[..., 1]) / facing[..., 2], 0.9))
 
@@ -119,20 +112,14 @@ def layer(body: Body, name: str, maps: MaterialMaps, extent: Extent, /) -> Surfa
 
 
 def divided(surface: Surface, body: Body, maps: MaterialMaps, heights: Plane, camera: Camera, /) -> Iterable[tuple[Box, Box]]:
-    """Divides the picture of a camera so that each part has its cells at full texels, with those around them that relief and light inside the matter reach over."""
+    """Divides the picture of a camera so that each part has at full texels the cells it sees and those relief and light inside reach over."""
     inside = float(maps["subsurface_radius_scale"][..., :3].max()) * (maps["subsurface_color"][..., 3].max() > 0.0)
     across, down = (math.ceil(2.0 * (float(numpy.ptp(heights)) + inside) * CELLS / span) for span in surface.covered)
     return camera.parts(camera.faced(body.points[body.inner]), body.raised(heights), TEXELS * CELLS**2 / math.prod(surface.shape), (across, down))
 
 
 def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
-    """Draws every lit picture of a window through its camera, in parts where the window holds more texels than fit.
-
-    The ground is the whole surface at its own texels, or at one a vertex where those are too many and each part lays its own over it.
-
-    Returns:
-        The pictures it wrote, with what drawing them found and took.
-    """
+    """Draws every lit picture of a window. A surface of more texels than fit lies at one a vertex, and each part of a picture lays the full ones it needs over it."""
     spent, first, scene, every = defaultdict[str, float](float), window.frames[0], staged(NAMESPACE), ((0, CELLS), (0, CELLS))
     body = laid(surface, window)
     with timed(spent, "forming"):
@@ -197,7 +184,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
 
 
 def mapped(surface: Surface, window: Window, out: Path, /) -> Report:
-    """Shows the maps a window asks for as pictures, and saves the plane behind each beside them."""
+    """Shows the maps a window asks for as pictures, the plane behind each beside them."""
     planes = surface.planes()
     for channel, plane in planes.items():
         numpy.save(out / f"{channel}.npy", plane, allow_pickle=False)

@@ -91,8 +91,9 @@ material_exchange_returned(const metal_surface_properties surface) {
     return surface_color(white, none, 0.0F, haze, surface.haze_within);
 }
 
-static inline float material_exchange_density(const float passed, const float cloudiness) {
-    const float share = __builtin_fminf(__builtin_fmaxf(cloudiness, 0.0F), 1.0F);
+MEANING("Optical depth of the share of a body that turns light aside or absorbs it, where the whole of it leaves light the color passed") static inline float material_exchange_density(
+    const float passed, const float taken) {
+    const float share = __builtin_fminf(__builtin_fmaxf(taken, 0.0F), 1.0F);
     return share * -__builtin_logf(__builtin_fmaxf(passed, __FLT_MIN__));
 }
 
@@ -103,10 +104,6 @@ MEANING("Share of the light that crosses a clear body on its way straight on, 1 
                          / 3.0F;
     const float depths = surface.transmission_depth > 0.0F && surface.thin_wall < 1.0F ? surface.thickness / surface.transmission_depth : 0.0F;
     return __builtin_expf((surface.scattering.w - 1.0F) * turned * depths);
-}
-
-static inline float material_exchange_absorbed(const float passed, const float cloudiness) {
-    return __builtin_powf(__builtin_fmaxf(passed, __FLT_MIN__), 1.0F - __builtin_fminf(__builtin_fmaxf(cloudiness, 0.0F), 1.0F));
 }
 
 MEANING("Surface as a file holds it that knows one body, one metal, one highlight and one coat, as glTF and USD Preview Surface do. Light a clear body turns aside is that of the body, as such a file "
@@ -151,9 +148,9 @@ material_exchanged(const material_texel texel) {
                 __builtin_fminf(surface.specular.z * facing, 1.0F) * blue.veil},
         .opacity = surface.opacity,
         .attenuation =
-            {material_exchange_absorbed(surface.transmission.x, surface.scattering.x),
-                material_exchange_absorbed(surface.transmission.y, surface.scattering.y),
-                material_exchange_absorbed(surface.transmission.z, surface.scattering.z)},
+            {__builtin_expf(-material_exchange_density(surface.transmission.x, 1.0F - surface.scattering.x)),
+                __builtin_expf(-material_exchange_density(surface.transmission.y, 1.0F - surface.scattering.y)),
+                __builtin_expf(-material_exchange_density(surface.transmission.z, 1.0F - surface.scattering.z))},
         .transmission = share.transmission,
         .passing = {surface.subsurface.x * filter.x, surface.subsurface.y * filter.y, surface.subsurface.z * filter.z},
         .passed = share.passed,
@@ -214,9 +211,9 @@ material_open_pbr(const material_texel texel, const bool split) {
     const float strongest = __builtin_fmaxf(1.0F, __builtin_fmaxf(density.x, __builtin_fmaxf(density.y, density.z)));
     const float reach = bounded ? 1.0F / strongest : 0.0F;
     const packed_float3 cleared = {
-        __builtin_powf(__builtin_fmaxf(surface.transmission.x, __FLT_MIN__), reach),
-        __builtin_powf(__builtin_fmaxf(surface.transmission.y, __FLT_MIN__), reach),
-        __builtin_powf(__builtin_fmaxf(surface.transmission.z, __FLT_MIN__), reach),
+        __builtin_expf(-material_exchange_density(surface.transmission.x, reach)),
+        __builtin_expf(-material_exchange_density(surface.transmission.y, reach)),
+        __builtin_expf(-material_exchange_density(surface.transmission.z, reach)),
     };
     const simd_float4 passed = {cleared.x, cleared.y, cleared.z, surface.transmission.w};
     const simd_float4 scattered = {density.x * reach, density.y * reach, density.z * reach, surface.scattering.w};

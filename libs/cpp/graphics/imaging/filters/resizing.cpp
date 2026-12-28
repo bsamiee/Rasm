@@ -7,6 +7,7 @@
 #include <expected>
 #include <limits>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 #include "graphics/imaging/analysis/pyramids.hpp"
@@ -36,10 +37,13 @@ using scheduling::within_limits;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto axis_of(const imaging_resizing& resizing, const scheduling_resource& output, std::uint32_t upright) -> Resized_axis {
+    const auto turns = std::to_underlying(resizing.orientation);
+    const auto transposed = turns >> 2U;
     const auto along = [upright](auto across, auto down) { return upright != 0U ? down : across; };
+    const auto stored = [&](auto across, auto down) { return upright != transposed ? down : across; };
     const auto region = region_of(resizing.region, resizing.columns, resizing.rows);
-    const auto first = along(region.left, region.top);
-    const auto count = static_cast<std::uint32_t>(along(region.right, region.bottom) - first);
+    const auto first = stored(region.left, region.top);
+    const auto count = static_cast<std::uint32_t>(stored(region.right, region.bottom) - first);
     const auto whole = along(resizing.whole.x, resizing.whole.y);
     const auto pixels = whole != 0U ? whole : output.extent[upright];
     return {
@@ -47,12 +51,14 @@ auto axis_of(const imaging_resizing& resizing, const scheduling_resource& output
                  : count < pixels ? resizing.growing
                                   : imaging_resampling{.filter = imaging_resampling_filter_box},
         .pixels = {.encoding = {.primaries = shading_color_primaries_rec709, .transfer = resizing.pixels.encoding.transfer}, .alpha = resizing.pixels.alpha},
-        .beyond = along(resizing.across, resizing.down),
+        .beyond = stored(resizing.across, resizing.down),
         .upright = upright,
         .origin = along(resizing.origin.x, resizing.origin.y),
         .whole = pixels,
         .first = first,
-        .texels = count
+        .texels = count,
+        .mirrored = (turns + 1U - upright) >> 1U & 1U,
+        .transposed = upright == 0U ? transposed : 0U
     };
 }
 
@@ -84,17 +90,17 @@ auto planned(const imaging_resizing& resizing, const scheduling_request& request
 }
 
 auto resized(Plan& plan, Resource picture, const imaging_resizing& resizing, const scheduling_resource& output) -> Resource {
-    const auto changes = [&](const Resized_axis& axis) {
-        const auto held = axis.upright != 0U ? resizing.rows : resizing.columns;
-        return axis.texels != axis.whole || held != output.extent[axis.upright] || std::int64_t{axis.first} + axis.origin != 0;
-    };
     const std::array axes{axis_of(resizing, output, 0U), axis_of(resizing, output, 1U)};
+    const auto sides = axes[0].transposed != 0U ? std::array{resizing.rows, resizing.columns} : std::array{resizing.columns, resizing.rows};
+    const auto changes = [&](const Resized_axis& axis) {
+        return axis.texels != axis.whole || sides.at(axis.upright) != output.extent[axis.upright] || std::int64_t{axis.first} + axis.origin != 0 || axis.mirrored + axis.transposed != 0U;
+    };
     const bool same = std::ranges::none_of(axes, changes);
     const auto steps = axes | std::views::take(same ? 1 : 2) | std::views::filter([&](const Resized_axis& axis) {
         return same ? output.source == scheduling_source_caller : changes(axis);
     }) | std::ranges::to<std::vector>();
     const bool colored = resizing.numbers == 0U && !same;
-    const auto rows = plane(format_ceiling(output.format) > 0.0F ? scheduling_format_rgba16_float : scheduling_format_rgba32_float, output.extent[0], resizing.rows);
+    const auto rows = plane(format_ceiling(output.format) > 0.0F ? scheduling_format_rgba16_float : scheduling_format_rgba32_float, output.extent[0], sides[1]);
     const auto between = output.step == scheduling::stands_whole ? scheduling::standing_whole(rows) : rows;
     return std::ranges::fold_left(steps, picture, [&](Resource held, const Resized_axis& axis) {
         const bool last = &axis == &steps.back();
@@ -109,7 +115,7 @@ auto resized(Plan& plan, Resource picture, const imaging_resizing& resizing, con
                     {constant(resizing_constant_filter, axis.shape.filter),
                         constant(resizing_constant_reads_color, colored && &axis == &steps.front()),
                         constant(resizing_constant_writes_color, colored && last)},
-                .reach = {axis.upright != 0U ? Reach{.down = pixels} : Reach{.across = pixels}}});
+                .reach = axis.mirrored + axis.transposed != 0U ? std::vector<Reach>{} : std::vector{axis.upright != 0U ? Reach{.down = pixels} : Reach{.across = pixels}}});
     });
 }
 

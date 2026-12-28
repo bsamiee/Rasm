@@ -13,12 +13,6 @@ public import ShadingLayout
         case motion
     }
 
-    private struct Asked: Hashable, Sendable {
-        let edit: ClipEdit
-        let reading: Reading
-        let time: Duration
-    }
-
     @Init(label: "_") public var edit: ClipEdit
     public var fit: picture_fit = .covering
 
@@ -32,12 +26,11 @@ public import ShadingLayout
         let asked: ClipEdit.Reading = reading == .motion ? .motion : .light
         switch SubmissionWaits.current {
         case let submission?:
-            return try submission.value(for: Asked(edit: edit, reading: reading, time: time)) { [edit] () async throws(RenderingError) in
-                try await edit.shot(asked, at: time).map { shot in [shot] } ?? []
-            }.first
+            return try edit.source(of: asked, at: time).map { source throws(RenderingError) in
+                try submission.value(for: source) { () async throws(RenderingError) in try await source.shot() }
+            }
         case nil:
-            let player = try session.resources(of: ClipPlayer.self, for: edit, in: graph) { _ in ClipPlayer(edit) }
-            let played = try player.shot(asked, at: time)
+            let played = try session.resources(of: ClipPlayer.self, for: edit, in: graph) { _ in ClipPlayer(edit) }.shot(asked, at: time)
             switch played?.isExact {
             case false?: session.requestFrame()
             case true?, nil: ()

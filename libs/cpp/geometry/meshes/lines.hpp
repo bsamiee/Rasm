@@ -22,7 +22,7 @@ namespace geometry::meshes {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Piece {
-    mesh_segment segment;
+    mesh_segment segment{};
     std::array<Eigen::Vector3f, 2> facings;
 };
 

@@ -16,7 +16,7 @@ from rasm.nodes.trees.links import endpoints
 from rasm.records.faults import Outcome, Reason
 from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import OutputPath, ScenePaths
-from rasm.render.view_layers.controls import LayerControls
+from rasm.render.view_layers.controls import collection_state, freestyle_copy, LayerControls, view_layer_rename, view_layer_solo, view_layer_split, view_layer_tint
 from rasm.render.view_layers.passes import enable_passes, Family, PassFlags, PassRequest
 from rasm.testing.outcomes import refused, settled
 
@@ -25,7 +25,7 @@ from rasm.testing.outcomes import refused, settled
 
 def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persists_across_reload(registered: Registered, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """Persist collection isolation without creating duplicates on repeat."""
-    split = registered((LayerControls(),)).name(bpy.types.Operator, LayerControls.split.key)
+    split = registered((LayerControls(),)).name(bpy.types.Operator, view_layer_split.key)
     names = ("Hero", "Props", "Env")
     for name in names:
         scene.collection.children.link(bpy.data.collections.new(name))
@@ -54,11 +54,11 @@ def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restri
     def called(key: str, /, **properties: OperatorValue) -> Outcome[object]:
         return call_operator(addon.name(bpy.types.Operator, key), properties)
 
-    settled(called(controls.rename.key, template="{order:2}_{layer}", scope="SCENE"))
+    settled(called(view_layer_rename.key, template="{order:2}_{layer}", scope="SCENE"))
     assert tuple((layer, layer.name) for layer in scene.view_layers) == ((first, "01_Shot"), (second, "02_Shot"), (third, "03_Shot"))
 
     with bpy.context.temp_override(scene=scene, view_layer=second):
-        settled(called(controls.solo.key))
+        settled(called(view_layer_solo.key))
     assert [layer.use for layer in scene.view_layers] == [False, True, False]
     third.use = True
 
@@ -75,17 +75,17 @@ def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restri
     scene.collection.children.link(parent_col)
     scene.collection.children.link(sibling_col)
 
-    settled(called(controls.tint.key, palette="WONG"))
+    settled(called(view_layer_tint.key, palette="WONG"))
     tagged = settled(controls.attachment.bound(addon))
     assert len({tuple(round(float(channel), 4) for channel in tagged.struct(layer).color) for layer in scene.view_layers}) == 3
 
-    settled(called(controls.restrict.key, layer=first.name, collection=parent_col.session_uid, flag="exclude", value=True, extent="CHILDREN"))
+    settled(called(collection_state.key, layer=first.name, collection=parent_col.session_uid, flag="exclude", value=True, extent="CHILDREN"))
     parent_lc = first.layer_collection.children["ParentCol"]
     assert parent_lc.exclude
     assert parent_lc.children["ChildCol"].exclude
     assert not first.layer_collection.children["SiblingCol"].exclude
 
-    settled(called(controls.restrict.key, layer=first.name, collection=sibling_col.session_uid, flag="holdout", value=True, extent="ISOLATE"))
+    settled(called(collection_state.key, layer=first.name, collection=sibling_col.session_uid, flag="holdout", value=True, extent="ISOLATE"))
     assert first.layer_collection.children["SiblingCol"].holdout
     assert not parent_lc.holdout
 
@@ -162,7 +162,7 @@ def test_freestyle_copy_propagates_settings_linesets_and_style_modifiers(registe
     lineset.linestyle.color_modifiers.new(name="DepthTint", type="DISTANCE_FROM_CAMERA")
 
     with bpy.context.temp_override(scene=scene, view_layer=src):
-        settled(call_operator(addon.name(bpy.types.Operator, LayerControls.copy_freestyle.key), {}))
+        settled(call_operator(addon.name(bpy.types.Operator, freestyle_copy.key), {}))
 
     assert dst.freestyle_settings.crease_angle == pytest.approx(1.25)
     assert tuple(dst.freestyle_settings.linesets.keys()) == tuple(src.freestyle_settings.linesets.keys())

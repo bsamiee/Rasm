@@ -5,7 +5,7 @@ import process, { arch, platform } from 'node:process';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, identity, Option, Path, Record, Result, Schema, String, UndefinedOr } from 'effect';
+import { Array, Effect, Option, Path, Record, Result, Schema, String, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,7 +41,7 @@ class BlenderManifest extends Schema.Class<BlenderManifest, { readonly brand: un
 
     requiredPlatforms(lock: typeof BlenderManifest.Lock.Type | undefined) {
         const environments = Record.fromEntries((lock?.['required-markers'] ?? []).flatMap((marker) => Option.toArray(BlenderManifest.platform(marker)).map((required) => [required, marker] as const)));
-        return { environments, platforms: Array.match(Record.keys(environments), { onEmpty: () => this.platforms ?? [], onNonEmpty: identity }) };
+        return { environments, platforms: this.platforms ?? Record.keys(environments) };
     }
 
     get supportedPlatforms() {

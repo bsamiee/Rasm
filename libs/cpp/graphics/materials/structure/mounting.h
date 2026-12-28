@@ -27,7 +27,7 @@ typedef struct SUBJECT(joints) material_sheet_contact {
 #ifdef __METAL_VERSION__
     auto kind(const uint index, const uint seed) const -> material_patches;
 
-    auto met(const Surface_state held, const Surface_location own, const uint seed, const float tented = 0.0F, const bool stuck = true) const -> struct Sheet_rest;
+    auto met(const Surface_state held, const Surface_location own, const uint seed, const Dual<2> tented = 0.0F, const bool stuck = true) const -> struct Sheet_rest;
 #endif
 } material_sheet_contact;
 
@@ -46,6 +46,7 @@ typedef struct ROLE(join, 0.3F) SUBJECT(joints) material_mounting {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/composition.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -69,18 +70,22 @@ inline auto material_sheet_contact::kind(const uint index, const uint seed) cons
     return with<&material_patches::seed>(stated, branch(branch(seed, 2U), index) + stated.seed);
 }
 
-[[gnu::always_inline]] inline auto material_sheet_contact::met(const Surface_state held, const Surface_location own, const uint seed, const float tented, const bool stuck) const -> Sheet_rest {
+[[gnu::always_inline]] inline auto material_sheet_contact::met(const Surface_state held, const Surface_location own, const uint seed, const Dual<2> tented, const bool stuck) const -> Sheet_rest {
     constexpr float parting = 2.0e-5F;
     constexpr float surest = 4.0F;
     const bool spans = stuck && drawing * held.surroundings.finest > 0.0F;
     const Dual<2> bridge = spans ? max(-local_relief(held, drawing).without_unresolved_variance(), 0.0F) : Dual<2>();
     const float tight = stuck ? metal::saturate(held.shape(drawing).convexity.x * drawing) : 0.0F;
-    const float loosened = surest * (metal::saturate((bridge.value + tented) / parting) - tight) - pressure;
+    const Dual<2> clear = bridge + tented;
+    const float lifted = (positive_part(clear).value - positive_part(clear - parting).value) / parting;
+    const auto open = [&](const uint index) {
+        const auto pockets = [&](const float loosened) { return kind(index, seed)(own, loosened - surest * tight - pressure); };
+        return lifted > 0.0F ? mix(pockets(0.0F), pockets(surest), lifted) : pockets(0.0F);
+    };
     const Impression tents = grains.active() ? grains.landed(held.site) : Impression{};
-    const Dual<2> pocket = air.count > 0U ? kind(0U, seed)(own, loosened) : Dual<2>();
-    const Dual<2> pockets = 1.0F - fold(Steps<field_rows_limit>(metal::subsat(air.count, 1U)), 1.0F - pocket, [&](const uint index, const Dual<2> closed) {
-        return closed * (1.0F - kind(index + 1U, seed)(own, loosened));
-    });
+    const Dual<2> pocket = air.count > 0U ? open(0U) : Dual<2>();
+    const Dual<2> pockets =
+        1.0F - fold(Steps<field_rows_limit>(metal::subsat(air.count, 1U)), 1.0F - pocket, [&](const uint index, const Dual<2> closed) { return closed * (1.0F - open(index + 1U)); });
     return {pockets + (1.0F - pockets) * tents.pressed, pocket * lift + bridge + tents.rise, metal::saturate(2.0F * safe_div(tents.rise.value, -grains.depth * grains.size) - 1.0F)};
 }
 

@@ -231,7 +231,7 @@ def render_scope(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[Outco
         Nothing, or the faults of what the call names and what Blender refused.
     """
     settings = scene.render
-    with ExitStack() as scope, bpy.context.temp_override(scene=scene):
+    with bpy.context.temp_override(scene=scene), ExitStack() as scope:
 
         def layered(chosen: tuple[bpy.types.ViewLayer, ...]) -> Outcome[None]:
             active = bpy.context.view_layer

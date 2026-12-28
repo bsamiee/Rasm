@@ -14,9 +14,8 @@
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
     const float2 samples = float2(texture_extent(chroma));
-    const float2 ratio = float2(texture_extent(luma)) / samples;
-    const float2 place = (float2(position) - float2(planes.site) * (ratio - 1.0F)) / ratio;
-    output.write(float4(planes.joined(luma.read(position).r, chroma.sample(smooth, (place + 0.5F) / samples).rg), 1.0F), position);
+    const float2 place = float2(position) - float2(planes.site) * (float2(texture_extent(luma)) / samples - 1.0F);
+    output.write(float4(planes.joined(luma.read(position).r, chroma.sample(smooth, place / float2(texture_extent(luma)) + 0.5F / samples).rg), 1.0F), position);
 }
 
 [[kernel]] void imaging_color_planes_split(metal::texture2d<float, metal::access::write> luma [[texture(0)]],

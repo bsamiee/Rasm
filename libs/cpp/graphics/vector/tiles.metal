@@ -12,7 +12,7 @@
 #include "graphics/shading/random/hash.h"
 #include "paints.h"
 #include "paths.h"
-#include "strokes.h"
+#include "strokes.hpp"
 
 namespace {
 

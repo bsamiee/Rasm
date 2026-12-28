@@ -98,11 +98,10 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let limit = limit.within(textures.limit)
-        let reads = [source, textures.picture].compactMap(\.self)
         try textures.destination.requireExtent(of: [source])
-        try RenderingError.require(([textures.destination] + reads).allSatisfy { $0.device === textures.session.device } && textures.session.device === graph.commandQueue.device, .sameDevice)
+        try RenderingError.require([textures.destination, source].allSatisfy { $0.device === textures.session.device } && textures.session.device === graph.commandQueue.device, .sameDevice)
         func rendered() throws(RenderingError) -> any MTLTexture {
-            let overlaps = reads.contains { StorageIdentity.overlaps($0, textures.destination) }
+            let overlaps = StorageIdentity.overlaps(source, textures.destination)
             var limited = textures
             limited.limit = limit
             limited.destination = try overlaps ? graph.effectTexture(like: textures.destination, label: "Effects.Limited.Destination") : textures.destination

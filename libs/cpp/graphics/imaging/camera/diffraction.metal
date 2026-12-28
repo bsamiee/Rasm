@@ -97,20 +97,14 @@ template <typename Power>
         const auto disk = [&] {
             const float4 x = across * pupil.horizontal_scale;
             const float4 radius = pupil.boundary.scale * metal::sqrt(x * x + down * down);
-            const auto jinc = [](const float r) { return safe_div(2.0F * bessel<1U>(r), r, 1.0F); };
             const float area = M_PI_F * pupil.boundary.scale * pupil.boundary.scale * pupil.horizontal_scale;
-            return Phasor(area * float4(jinc(radius.x), jinc(radius.y), jinc(radius.z), jinc(radius.w)));
-        };
-        const auto contour = [&](const Aperture_edge edge) {
-            const float4 half_phase_span = 0.5F * (across * edge.segment.x + down * edge.segment.y);
-            const float4 sinc = safe_div(metal::sin(half_phase_span), half_phase_span, float4(1.0F));
-            const float4 phase = -(across * edge.middle.x + down * edge.middle.y);
-            return metal::float2x4(phase, sinc * (across * edge.segment.y - down * edge.segment.x));
+            return Phasor(area * lanes_of<4, float>([&](const int lane) { return safe_div(2.0F * bessel<1U>(radius[lane]), radius[lane], 1.0F); }));
         };
         const auto summed = [&] {
             return fold(Steps<uint(iris_most_blades)>(pupil.count), Phasor(), [&](const uint index, const Phasor held) {
-                const auto edge = contour(edges[index]);
-                return held + Phasor::turned(edge[0] / math_tau) * edge[1];
+                const Aperture_edge edge = edges[index];
+                const float4 span = sinc((across * edge.segment.x + down * edge.segment.y) / math_tau);
+                return held + Phasor::turned(-(across * edge.middle.x + down * edge.middle.y) / math_tau) * (span * (across * edge.segment.y - down * edge.segment.x));
             });
         };
         return pupil.count == 0U ? disk() : summed() * safe_div(float4(1.0F), across * across + down * down);
@@ -148,11 +142,11 @@ template <typename Power>
     const float2 middle = float2(extent / 2U) + 0.5F;
     const auto power = [&](const float4 frequency, const metal::float2x4 axes) {
         const float4 closer = frequency / narrowest;
-        const auto seen = [&](const int lane) {
+        const float4 seen = lanes_of<4, float>([&](const int lane) {
             const float3 wave = waves.sample(linear, (middle + closer[lane] * float2(axes[0][lane], axes[1][lane])) / float2(extent)).xyz;
             return safe_div(metal::length_squared(wave.xy), wave.z);
-        };
-        return float4(seen(0), seen(1), seen(2), seen(3)) * frequency * frequency * (side * side / star.iris.squeeze);
+        });
+        return seen * frequency * frequency * (side * side / star.iris.squeeze);
     };
     return diffracted_energy(star, offset, power);
 }

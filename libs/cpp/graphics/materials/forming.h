@@ -93,7 +93,7 @@ struct Stage_controls {
             const uint entry = control.field - 1U;
             const Field_sample sample = sampled(entry);
             const auto knots = [&](const uint knot) { return control.response.knots.first[knot]; };
-            const bool moves = entry == moved && control.scalar == parameter_scalar_float32;
+            const bool moves = entry == moved && (control.scalar == parameter_scalar_float32 || control.scalar == parameter_scalar_float16);
             control.store(control(sample, knots, moves ? step : 0.0F), bytes);
         });
         return own;
@@ -275,7 +275,7 @@ template <auto... Part, typename Stage>
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template <typename Stage, bool Loses = false, auto... Part>
+template <bool Loses, typename Stage, auto... Part>
 [[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
     constant material_following& following [[buffer(1), function_constant(material_is_varied)]],
     constant Material_region& region [[buffer(2)]],
@@ -370,7 +370,8 @@ template <typename Record>
 
 #define MATERIAL_SPAN(record) INSTANTIATE(#record "_span", kernel, material_stated_span, record)
 
-#define MATERIAL_STAGE(stage, ...) INSTANTIATE(#stage, kernel, material_formed, stage, false __VA_OPT__(, ) __VA_ARGS__)
+#define MATERIAL_STAGE_NAME(stage, ...) #stage
+#define MATERIAL_STAGE(...) INSTANTIATE(MATERIAL_STAGE_NAME(__VA_ARGS__, ), kernel, material_formed, false, __VA_ARGS__)
 
 #if __has_include(<metal_kernels>)
 template <typename Stage>
@@ -378,17 +379,17 @@ template <typename Stage>
     kind = Stage::moves ? material_loss_broken : material_loss_worn;
 }
 
-#define MATERIAL_LOSS_KIND(stage) \
+#define MATERIAL_LOSS_KIND(stage, ...) \
     ; \
     INSTANTIATE(#stage "_loss", kernel, material_loss_kind, stage)
 #else
-#define MATERIAL_LOSS_KIND(stage)
+#define MATERIAL_LOSS_KIND(...)
 #endif
 
-#define MATERIAL_LOSS(stage, ...) \
-    INSTANTIATE(#stage, kernel, material_formed, stage, true __VA_OPT__(, ) __VA_ARGS__); \
-    INSTANTIATE(#stage "_lost", kernel, material_lost, stage __VA_OPT__(, ) __VA_ARGS__) \
-    MATERIAL_LOSS_KIND(stage)
+#define MATERIAL_LOSS(...) \
+    INSTANTIATE(MATERIAL_STAGE_NAME(__VA_ARGS__, ), kernel, material_formed, true, __VA_ARGS__); \
+    INSTANTIATE(MATERIAL_STAGE_NAME(__VA_ARGS__, ) "_lost", kernel, material_lost, __VA_ARGS__) \
+    MATERIAL_LOSS_KIND(__VA_ARGS__, )
 
 #else
 

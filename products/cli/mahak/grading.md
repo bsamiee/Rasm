@@ -330,7 +330,7 @@ Test pairs show as many different samples as both sides hold before one comes ba
 
 [PHOTOGRAPHED_SKIES]: Panoramas light a thing wherever a light is named: `--light kloofendal_43d_clear`, `#kloofendal_43d_clear`, `"light": "noon.exr"`.
 - Names are those of [Poly Haven](https://polyhaven.com/hdris), whose skies are CC0
-- Mahak fetches the list of all skies and each sky it needs once, and looks a typed name up on this machine
+- Mahak fetches each sky once, and looks a typed name up on this machine, in the list of all skies
 - Records in that list state the white balance of a sky and whether its sun is clipped
 - Suns become lamps of their real width, and the picture keeps clouds and surroundings
 - Sun or glow stands behind the thing at the camera's right, 150° round, and `kloofendal_43d_clear:60` turns it to another side

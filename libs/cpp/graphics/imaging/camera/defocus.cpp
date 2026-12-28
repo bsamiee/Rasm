@@ -21,6 +21,7 @@ namespace graphics::imaging {
 
 namespace {
 
+using scheduling::around;
 using scheduling::as_role;
 using scheduling::chain_of;
 using scheduling::every;
@@ -153,8 +154,8 @@ auto landing(const Scene& scene, std::uint32_t level, std::size_t reads) -> std:
     const auto& defocus = scene.defocus;
     const auto enlarging = static_cast<std::uint16_t>(2U + scene.stretch());
     const auto blurred = texels(std::min(scene.level.spread * scene.level.limit * texels_at(scene, level), std::max(defocus.detail, defocus.highlight_detail)));
-    std::vector rows(defocus.border == metal_wrap_mode_code_periodic ? 0UZ : reads, Reach{.across = enlarging, .down = enlarging});
-    std::ranges::fill(rows | std::views::take(2), Reach{.across = blurred, .down = blurred});
+    std::vector rows(defocus.border == metal_wrap_mode_code_periodic ? 0UZ : reads, around(enlarging));
+    std::ranges::fill(rows | std::views::take(2), around(blurred));
     return rows;
 }
 
@@ -308,7 +309,8 @@ auto shaped(const imaging_defocus_shot& shot, const scheduling_request& request)
 }
 
 auto planned(imaging_defocus_shot shot, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    shot.defocus.lens.pupil.iris = opened(shot.defocus.lens.pupil.iris);
+    const auto whole = whole_of(shot, request);
+    shot.defocus.lens = lens_stopped(shot.defocus.lens, whole.x, whole.y);
     return Plan{request, imaging_defocus_role_picture}.wants(imaging_defocus_role_shapes) ? shaped(shot, request) : accepted(shot, request).transform([&] { return defocused(shot, request); });
 }
 

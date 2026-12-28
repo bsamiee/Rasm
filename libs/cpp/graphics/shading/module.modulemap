@@ -1,5 +1,7 @@
 module ShadingLayout {
     umbrella "."
+    exclude header "fields/members.hpp"
     exclude header "fields/visits.hpp"
+    exclude header "limits.hpp"
     export *
 }

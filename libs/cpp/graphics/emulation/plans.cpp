@@ -7,6 +7,7 @@
 #include <deque>
 #include <format>
 #include <functional>
+#include <optional>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -117,17 +118,17 @@ struct Pass_storage {
     }
 };
 
-auto refusal_of(const scheduling_pass& pass, const Kernel* _Nullable kernel) -> std::string {
+auto refusal_of(const scheduling_pass& pass, std::optional<const Kernel&> kernel) -> std::string {
     return pass.draw != nullptr                              ? std::format("{} draws, which needs a GPU", pass.function)
            : pass.chain != nullptr || pass.linked_count > 0U ? std::format("{} is linked from parts, which needs a Metal compiler", pass.function)
-           : kernel == nullptr                               ? std::format("{} is no kernel this library was built with", pass.function)
+           : !kernel                                         ? std::format("{} is no kernel this library was built with", pass.function)
                                                              : std::string{};
 }
 
 auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32_t workers) -> std::expected<void, std::string> {
-    const auto* const kernel = kernel_named(pass.function);
+    const auto kernel = kernel_named(pass.function);
     auto refusal = refusal_of(pass, kernel);
-    const auto run_pass = [&]() -> std::expected<void, std::string> {
+    const auto run_pass = [&](const Kernel& executable) -> std::expected<void, std::string> {
         Pass_storage storage{};
         auto& bindings = storage.bindings;
         const auto arguments = borrowed(pass.arguments, pass.argument_count);
@@ -138,7 +139,7 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         const bool decided = pass.group[0] == 0U;
         const std::array<std::uint32_t, 3U> lanes{pass.unit == scheduling_unit_simdgroups ? bindings.lanes : 1U, 1U, 1U};
         const std::array<std::uint32_t, 3U> stated{pass.group[0], std::max(pass.group[1], 1U), std::max(pass.group[2], 1U)};
-        bindings.group = kernel->group[0] != 0U ? kernel->group : decided ? lanes : stated;
+        bindings.group = executable.group[0] != 0U ? executable.group : decided ? lanes : stated;
         std::ranges::copy(pass.origin, bindings.origin.begin());
         const auto counted = [&] {
             std::array<std::uint32_t, 3U> grid{};
@@ -150,10 +151,10 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         const auto grid = pass.counted > 0U ? counted() : std::to_array(pass.grid);
         const bool groups = pass.unit != scheduling_unit_threads;
         std::ranges::transform(grid, bindings.group, bindings.grid.begin(), [groups](std::uint32_t count, std::uint32_t threads) { return groups ? count * threads : count; });
-        return dispatch(*kernel, bindings, workers) ? std::expected<void, std::string>{}
-                                                    : std::unexpected{std::format("{} ends some threads of a group while the others wait at its threadgroup_barrier", pass.function)};
+        return dispatch(executable, bindings, workers) ? std::expected<void, std::string>{}
+                                                       : std::unexpected{std::format("{} ends some threads of a group while the others wait at its threadgroup_barrier", pass.function)};
     };
-    return refusal.empty() ? run_pass() : std::unexpected{std::move(refusal)};
+    return kernel && refusal.empty() ? run_pass(*kernel) : std::unexpected{std::move(refusal)};
 }
 
 }

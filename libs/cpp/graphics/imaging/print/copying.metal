@@ -188,7 +188,7 @@ static inline auto glass_field(const metal_seed_parameters seed) -> uint { retur
     const Open_page page{photograph.spine * float2(photograph.size).x, photograph.rise, metal::max(photograph.reach, FLT_EPSILON)};
     const Sheet_light light = photograph.light;
     const Page_shadow shade = photograph.shadow;
-    const Lens glass{photograph.projection, photograph.focus, {}, {}, {}};
+    const Lens glass{photograph.projection, photograph.focus, {}, {}, {}, 0.0F, {}};
 
     constexpr float3 downward(1.0F, -1.0F, 1.0F);
     const float2 lean = metal::sin(photograph.tilt) * bearing(photograph.turn);

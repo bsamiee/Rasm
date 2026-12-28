@@ -115,12 +115,12 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
     metal::texture2d<float, metal::access::read> diffuse [[texture(10)]],
     metal::texture2d<float, metal::access::read> specular [[texture(11)]],
     metal::texture2d<float, metal::access::read> reflected [[texture(12)]],
-    constant History_parameters& parameters [[buffer(0)]]) {
+    constant Frame_history& stated [[buffer(0)]]) {
     const uint2 id = grid_position();
     const float2 extent = float2(texture_extent(current));
-    const metal_accumulation settings = parameters.accumulation;
-    const shading_camera_depth meters = parameters.depth;
-    const motion_field field = parameters.motion;
+    const metal_accumulation settings = stated.accumulation;
+    const shading_camera_depth meters = stated.view.current.depth;
+    const motion_field field = stated.motion;
 
     // --- [LIGHT]
 
@@ -168,7 +168,8 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
     metal::texture2d<float, metal::access::read> mean [[texture(2)]],
     metal::texture2d<float, metal::access::read> state [[texture(3)]],
     metal::texture2d<uint, metal::access::read> surface [[texture(4)]],
-    constant History_filter& settings [[buffer(0)]]) {
+    constant Frame_history& settings [[buffer(0)]],
+    constant uint& stride [[buffer(1)]]) {
     struct Neighbor {
         float4 level = float4(0.0F);
         float weight = 0.0F;
@@ -186,7 +187,7 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
     const auto measured = [](const float samples) { return metal::smoothstep(1.0F, 4.0F, samples); };
     const auto neighbor = [&](const uint tap) {
         const int2 step = shading::Neighborhood<9U>::offset(tap).xy;
-        const int2 offset = step * int(settings.stride);
+        const int2 offset = step * int(stride);
         const uint2 at = as_type<uint2>(int2(id) + offset);
         const int2 tent = 2 - int2(metal::abs(step));
         const auto read = [&] {

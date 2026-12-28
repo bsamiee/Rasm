@@ -20,6 +20,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "drawings.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.hpp"
@@ -30,7 +31,6 @@
 using data::outcomes::borrowed;
 using data::outcomes::each;
 using data::outcomes::iterate;
-using data::outcomes::traverse;
 using graphics::scheduling::Bound;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
@@ -42,6 +42,7 @@ using graphics::scheduling::refused;
 using graphics::scheduling::reported;
 using graphics::scheduling::Storing;
 using graphics::scheduling::valid;
+using graphics::vector::Block;
 
 namespace {
 
@@ -49,14 +50,22 @@ namespace {
 
 constexpr auto role_count = std::size_t{vector_picture_role_ramps} + 1UZ;
 constexpr auto result_count = sizeof(vector_results) / sizeof(void*);
+constexpr auto usual_plan_bytes = 64UZ << 10U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Stated_plan {
+    scheduling_request request;
+    bool blended;
+    std::vector<std::byte> bytes;
+};
 
 struct Prepared_views {
     std::vector<vector_view> views;
     std::uint64_t scratch;
     std::vector<std::byte> counts{};
     std::vector<Bound> resources{};
+    std::vector<Stated_plan> plans{};
 
     auto held() const -> std::uint64_t {
         return std::ranges::fold_left(std::views::enumerate(resources), std::uint64_t{}, [](std::uint64_t bits, const auto& row) static {
@@ -98,19 +107,22 @@ constexpr auto role_bit = [](std::size_t role) static { return std::uint64_t{1} 
 
 // --- [DRAWING]
 
+auto block_of(id<MTLBuffer> held) -> Block { return Block{*static_cast<const vector_block*>(held.contents)}; }
+
 auto copied(const Queue& queue, const vector_drawing& stated, id<MTLBuffer> _Nullable before, vector_change* _Nullable changed) -> std::expected<id<MTLBuffer>, Failure> {
+    constexpr auto spare = 8UZ;
     scheduling_refusal refusal{};
-    const auto buffer = [&](std::size_t size) { return graphics::scheduling::buffer(queue.memory(), size, MTLResourceStorageModeShared); };
-    const auto fill = [&](id<MTLBuffer> room) -> std::expected<id<MTLBuffer>, Failure> {
-        const auto size = vector_drawing_write(&stated, before.contents, changed, room.contents, room.length, &refusal);
+    const auto written = [&](id<MTLBuffer> _Nullable room) { return vector_drawing_write(&stated, before.contents, changed, room.contents, room.length, &refusal); };
+    const auto fill = [&](id<MTLBuffer> _Nullable room) -> std::expected<id<MTLBuffer>, Failure> {
+        const auto size = written(room);
         const auto resized = [&] {
-            return buffer(size).and_then([&](id<MTLBuffer> made) {
-                return vector_drawing_write(&stated, before.contents, changed, made.contents, size, &refusal) != 0UZ ? std::expected<id<MTLBuffer>, Failure>{made} : refused(refusal);
+            return graphics::scheduling::buffer(queue.memory(), size + size / spare, MTLResourceStorageModeShared).and_then([&](id<MTLBuffer> made) {
+                return written(made) != 0UZ ? std::expected<id<MTLBuffer>, Failure>{made} : refused(refusal);
             });
         };
-        return size == 0UZ ? refused(refusal) : size == room.length ? std::expected<id<MTLBuffer>, Failure>{room} : resized();
+        return size == 0UZ ? refused(refusal) : size <= room.length ? std::expected<id<MTLBuffer>, Failure>{room} : resized();
     };
-    return before != nil ? buffer(before.length).and_then(fill) : fill(nil);
+    return before != nil ? graphics::scheduling::buffer(queue.memory(), before.length, MTLResourceStorageModeShared).and_then(fill) : fill(nil);
 }
 
 auto images_of(const Queue& queue, const vector_drawing& drawing) -> std::expected<std::vector<id<MTLTexture>>, Failure> {
@@ -145,9 +157,27 @@ auto planned(const vector_picture& picture, const Prepared_views& views, schedul
         .query = query
     };
     scheduling_refusal refusal{};
-    std::vector<std::byte> storage(vector_picture_plan(&viewing, &request, nullptr, 0U, &refusal));
-    const auto written = [&] { return vector_picture_plan(&viewing, &request, storage.data(), storage.size(), &refusal) != 0U; };
-    return !storage.empty() && written() ? std::expected<std::vector<std::byte>, Failure>{std::move(storage)} : refused(refusal);
+    std::vector<std::byte> storage(usual_plan_bytes);
+    const auto written = [&] { return vector_picture_plan(&viewing, &request, storage.data(), storage.size(), &refusal); };
+    const auto size = written();
+    const bool whole = size <= storage.size();
+    storage.resize(size);
+    return size != 0UZ && (whole || written() != 0UZ) ? std::expected<std::vector<std::byte>, Failure>{std::move(storage)} : refused(refusal);
+}
+
+MEANING("Plan of a picture into results of one size, stated once for the views prepared last") auto kept_plan(vector_picture& picture, const scheduling_request& request, bool blended = false)
+    -> std::expected<std::reference_wrapper<const std::vector<std::byte>>, Failure> {
+    auto& views = *picture.prepared;
+    const auto alike = [&](const Stated_plan& held) { return held.blended == blended && held.request.wanted == request.wanted; };
+    const auto found = std::ranges::find_if(views.plans, alike);
+    const auto stated = [&] {
+        return planned(picture, views, request, blended).transform([&](std::vector<std::byte> bytes) {
+            std::erase_if(views.plans, alike);
+            return std::cref(views.plans.emplace_back(request, blended, std::move(bytes)).bytes);
+        });
+    };
+    const bool current = found != views.plans.end() && found->request.width == request.width && found->request.height == request.height;
+    return current ? std::expected<std::reference_wrapper<const std::vector<std::byte>>, Failure>{std::cref(found->bytes)} : stated();
 }
 
 auto operation_of(const vector_picture& picture, std::span<const std::byte> plan, std::span<Bound> resources) -> Operation {
@@ -208,18 +238,19 @@ auto advanced(const Queue& queue, std::span<Preparing> preparing) -> std::expect
 }
 
 auto compiled(const Queue& queue, std::span<const vector_preparation> stated) -> std::expected<void, Failure> {
-    const auto plan = [](const vector_preparation& given) static {
-        const auto& views = *given.picture->prepared;
-        const auto [width, height] = views.page();
-        return planned(*given.picture, views, {.width = width, .height = height, .wanted = given.wanted != 0U ? given.wanted : role_bit(vector_picture_role_color)});
-    };
-    return traverse(stated, plan).and_then([&](const std::vector<std::vector<std::byte>>& plans) {
-        auto resources = stated | std::views::transform([](const vector_preparation& given) static { return given.picture->prepared->resources; }) | std::ranges::to<std::vector>();
-        const auto operations =
-            std::views::zip_transform(
-                [](const vector_preparation& given, std::span<const std::byte> made, std::span<Bound> bound) static { return operation_of(*given.picture, made, bound); }, stated, plans, resources)
-            | std::ranges::to<std::vector>();
-        return queue.prepare(operations).transform([](double) static {});
+    return each(stated, [&](const vector_preparation& given) {
+        auto& picture = *given.picture;
+        const auto wanted = given.wanted != 0U ? std::uint64_t{given.wanted} : role_bit(vector_picture_role_color);
+        const auto lowered = [&] {
+            auto resources = picture.prepared->resources;
+            const auto [width, height] = picture.prepared->page();
+            return kept_plan(picture, {.width = width, .height = height, .wanted = wanted}).and_then([&](const std::vector<std::byte>& plan) {
+                const auto operation = operation_of(picture, plan, resources);
+                return queue.prepare(std::span{&operation, 1UZ}).transform([](double) static {});
+            });
+        };
+        const bool drawn = std::ranges::any_of(picture.prepared->plans, [&](const Stated_plan& held) { return !held.blended && held.request.wanted == wanted; });
+        return drawn ? std::expected<void, Failure>{} : lowered();
     });
 }
 
@@ -286,7 +317,7 @@ auto draw(vector_picture& picture, const vector_results* _Nullable results, std:
         const auto filled = std::ranges::fold_left(
             std::views::indices(targets.size()) | std::views::filter([&](std::size_t role) { return targets[role] != nil; }) | std::views::transform(role_bit), std::uint64_t{}, std::bit_or{});
         const auto wanted = blended ? role_bit(vector_picture_role_color) : filled;
-        return planned(picture, views, {.width = width, .height = height, .wanted = wanted}, blended).and_then([&](const std::vector<std::byte>& plan) {
+        return kept_plan(picture, {.width = width, .height = height, .wanted = wanted}, blended).and_then([&](const std::vector<std::byte>& plan) {
             return std::invoke(perform, operation_of(picture, plan, resources));
         });
     });
@@ -336,8 +367,7 @@ auto vector_picture_update(vector_picture* picture, const vector_drawing* drawin
     return reported(error, [&] {
         return images_of(*picture->queue, *drawing).and_then([&](std::vector<id<MTLTexture>> images) {
             return copied(*picture->queue, *drawing, picture->drawing, changed).transform([&](id<MTLBuffer> block) {
-                const auto bytes = [](id<MTLBuffer> held) static { return borrowed(static_cast<const std::byte*>(held.contents), held.length); };
-                const bool same = std::ranges::equal(bytes(picture->drawing), bytes(block));
+                const bool same = std::ranges::equal(block_of(picture->drawing).bytes, block_of(block).bytes);
                 picture->prepared = same ? std::exchange(picture->prepared, std::nullopt) : std::nullopt;
                 picture->drawing = same ? picture->drawing : block;
                 picture->images = std::move(images);

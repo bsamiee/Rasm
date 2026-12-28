@@ -62,7 +62,7 @@ extension MaterialBake {
         let found = try await findings()
         let varying = found.varying
         let properties = varying.isEmpty ? [.base] : varying
-        let channels = properties.compactMap { property in found.channels[property] }
+        let channels = properties.compactMap { property in library.properties[property] }
         let layers = channels.map { channel in
             OpenEXR.Layer(channel.exchange, channels: Array((channel.isColor ? ["R", "G", "B", "A"] : ["X", "Y", "Z", "W"]).prefix(channel.lanes)))
         }
@@ -91,7 +91,6 @@ extension MaterialBake {
 
     func findings() async throws(RenderingError) -> MaterialFindings {
         let measure = try await measure()
-        let channels = Dictionary(uniqueKeysWithValues: library.channels.values.map { channel in (channel.property, channel) })
         var seen: Set<MaterialDelivery.Condition> = []
         try await bands(of: [.base, .conductor, .conductor_weight, .transmission, .subsurface, .height, .coat_height]) { band in
             func values(_ property: material_property) -> [SIMD4<Float>] { band.values[property] ?? [] }
@@ -108,7 +107,7 @@ extension MaterialBake {
             let met = tests.filter { condition, holds in !seen.contains(condition) && holds() }.keys
             seen.formUnion(met)
         }
-        return MaterialFindings(channels: channels, measure: measure, seen: seen)
+        return MaterialFindings(library: library, measure: measure, seen: seen)
     }
 
     func bands(
@@ -166,7 +165,7 @@ extension MaterialFindings {
     }
 
     func limits(of lane: TextureProfile.Lane, isColor: Bool) -> ClosedRange<Float>? {
-        channels[lane.property].flatMap { channel in
+        library.properties[lane.property].flatMap { channel in
             let isBounded = channel.limits.lowerBound > -.greatestFiniteMagnitude && channel.limits.upperBound < .greatestFiniteMagnitude
             return switch (channel.isColor, isBounded) {
             case (true, true): 0...1
@@ -178,10 +177,7 @@ extension MaterialFindings {
     }
 
     func fields(over domain: MaterialProgram.Domain, white: Float?, where isStated: (material_property) -> Bool = { _ in true }) -> [(String, String)] {
-        let kept = channels.values.filter { channel in channel.isStored && isStated(channel.property) }
-        let stated = kept.sorted { one, other in one.property.rawValue < other.property.rawValue }.map { channel in
-            (channel: channel, lanes: (0..<channel.lanes).map { lane in constant(channel.property, lane: lane) })
-        }
+        let stated = stored.filter { channel in isStated(channel.property) }.map { channel in (channel: channel, lanes: (0..<channel.lanes).map { lane in constant(channel.property, lane: lane) }) }
         let whole = stated.filter { row in !row.lanes.contains(nil) }.map { row in "\"\(row.channel.exchange)\":[\(row.lanes.compactMap(\.self).map(\.json).joined(separator: ","))]" }
         let parts = stated.filter { row in row.lanes.contains(nil) }.flatMap { row in
             row.lanes.enumerated().compactMap { lane, value in value.map { value in "\"\(row.channel.exchange).\(lane)\":\(value.json)" } }
@@ -196,7 +192,7 @@ extension MaterialFindings {
     }
 
     fileprivate func fields(of file: TextureProfile.File, in ranges: [ClosedRange<Float>]) -> [(String, String)] {
-        let names = file.lanes.map { lane in "\(channels[lane.property]?.exchange ?? "").\(lane.index)" }
+        let names = file.lanes.map { lane in "\(library.properties[lane.property]?.exchange ?? "").\(lane.index)" }
         let addresses = zip(file.lanes, names).map { lane, name in "\"\(lane.isInverted ? "-" : "")\(name)\"" }.joined(separator: ",")
         let texture = "{\"suffix\":\"\(file.suffix)\",\"channels\":[\(addresses)],\"color\":\(file.isColor),\"depth\":\"\(file.depth.rawValue)\"}"
         return [("material:texture", texture)] + zip(names, ranges).map { name, range in ("material:\(name)", "[\(range.lowerBound), \(range.upperBound)]") }

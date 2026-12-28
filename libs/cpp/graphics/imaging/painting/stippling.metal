@@ -181,7 +181,7 @@ inline auto pixel_under(const float2 place, const uint2 extent) -> uint2 { retur
             const float carried = sums[number - 1U].total().w;
             const float stated = metal::mix(limits.x, limits.y, metal::sqrt(darkness.read(pixel_under(center, extent)).g));
             const float radius = metal::clamp(metal::mix(stated, metal::sqrt(carried * M_1_PI_F), stipple.carrying), limits.x, limits.y);
-            const Orientation along = metal::is_null_texture(form) ? Orientation{float2(1.0F, 0.0F), 0.0F} : Orientation::of(form.sample(smooth, center / image).xyz);
+            const Orientation along = Orientation::of(sampled_or(form, center / image, float4(0.0F)).xyz);
             const float drawn_out = metal::sqrt(metal::mix(1.0F, stipple.stretch, along.coherence));
             const float2 local = (middle - center) * rotation(along.along) * float2(1.0F / drawn_out, drawn_out);
             const auto stamped = [&] {

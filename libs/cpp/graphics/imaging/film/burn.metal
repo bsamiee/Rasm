@@ -58,9 +58,8 @@ struct Burn_state {
     metal::texture2d<float, metal::access::sample> held;
 
     auto operator()(const float2 cell, const uint plane = 0U) const -> float4 {
-        constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
         const float2 inside = metal::clamp(cell, 0.5F, float(imaging_film_burn_cells) - 0.5F);
-        return held.sample(linear, inside + float2(0.0F, float(plane * uint(imaging_film_burn_cells))));
+        return held.sample(edge_linear, inside + float2(0.0F, float(plane * uint(imaging_film_burn_cells))));
     }
 
     auto smooth(const float2 cell) const -> float4 {
@@ -400,9 +399,8 @@ template <typename Dyes, typename Show>
 
 inline auto dyes_of(const Imaging_film_burn_pass pass, const metal::texture2d<float, metal::access::sample> film) {
     return [=](const float2 texel) {
-        constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
         constexpr float darkest = 1e-4F;
-        const float4 held = film.sample(linear, texel);
+        const float4 held = film.sample(edge_linear, texel);
         return pass.pictured != 0U ? float4(-metal::log10(metal::max(held.rgb + 1.0F - metal::saturate(held.a), darkest)), 0.0F) : held;
     };
 }

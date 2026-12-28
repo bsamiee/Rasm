@@ -289,7 +289,7 @@ class MTL4ComputeCommandEncoder final : public NSObject {};
 
 constexpr auto MTLSizeMake(NSUInteger width, NSUInteger height, NSUInteger depth) -> MTLSize { return {width, height, depth}; }
 
-auto shared_device() -> const id<MTLDevice>&;
+auto MTLCreateSystemDefaultDevice() -> id<MTLDevice>;
 
 auto registered(std::shared_ptr<MTLTexture> made) -> std::shared_ptr<MTLTexture>;
 

@@ -34,7 +34,7 @@ from rasm.textures.materialx.evaluation import graph_samples, SampledImage, Samp
 from rasm.textures.materialx.networks import Network, unwrap
 from rasm.textures.materialx.surfaces import OPENPBR
 
-gf, sdf, sdr, shade, usd = map(import_module, ("pxr.Gf", "pxr.Sdf", "pxr.Sdr", "pxr.UsdShade", "pxr.Usd"))
+sdf, sdr, shade, usd = map(import_module, ("pxr.Sdf", "pxr.Sdr", "pxr.UsdShade", "pxr.Usd"))
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -147,7 +147,7 @@ def _surface(node: Node, read: Read, /) -> dict[str, Samples]:
         whole = _between(under["opacity"], opacity, share)
         part = opacity * share / numpy.maximum(whole, 1e-9)
         names = dict.fromkeys(name for name in (*over, *under) if name not in {"opacity", "useSpecularWorkflow"})
-        blended = {name: _between(under.get(name, _slot(name)[1]), over.get(name, _slot(name)[1]), part) for name in names}
+        blended = {name: _between(under.get(name, _usual(name)), over.get(name, _usual(name)), part) for name in names}
         return blended | {"opacity": whole, "useSpecularWorkflow": numpy.ones(1)}
     value, stated = partial(read, node), {port.getName() for port in node.getInputs()}
     color, inner, outer, cover = value("base_color") * value("base_weight"), value("specular_ior"), value("coat_ior"), value("coat_weight")
@@ -170,15 +170,21 @@ def _surface(node: Node, read: Read, /) -> dict[str, Samples]:
 
 
 @cache
-def _slot(name: str, /) -> tuple[object, Samples]:
-    """Finds the USD type of an input of Preview Surface and the value it has where none is stated."""
-    port = sdr.Registry().GetShaderNodeByIdentifier(_PREVIEW).GetShaderInput(name)
-    return port.GetTypeAsSdfType().GetSdfType(), numpy.atleast_1d(numpy.asarray(port.GetDefaultValue(), dtype=numpy.float64))
+def _type(shader: str, name: str, /) -> object:
+    """Finds the USD type of an input or output of one of USD's own shaders."""
+    held = sdr.Registry().GetShaderNodeByIdentifier(shader)
+    return (held.GetShaderInput(name) or held.GetShaderOutput(name)).GetTypeAsSdfType().GetSdfType()
+
+
+@cache
+def _usual(name: str, /) -> Samples:
+    """Finds the value an input of Preview Surface has where none is stated."""
+    return numpy.atleast_1d(numpy.asarray(sdr.Registry().GetShaderNodeByIdentifier(_PREVIEW).GetShaderInput(name).GetDefaultValue(), dtype=numpy.float64))
 
 
 def _encoding(name: str, /) -> str:
     """Names the color space an input is read in, numbers as data."""
-    return REC709_SCENE if _slot(name)[0] == sdf.ValueTypeNames.Color3f else PyOpenColorIO.ROLE_DATA
+    return REC709_SCENE if _type(_PREVIEW, name) == sdf.ValueTypeNames.Color3f else PyOpenColorIO.ROLE_DATA
 
 
 # --- [FILES]
@@ -328,7 +334,7 @@ class Reduction(Struct, eq=False):
                     return None
 
         trials = self.shown({chart: random.random((len(shares), 2)) for chart in self.charts}, tried)
-        rows = {name: numpy.broadcast_to(value, (len(shares), _slot(name)[1].size)) for name, value in trials.items()}
+        rows = {name: numpy.broadcast_to(value, (len(shares), _usual(name).size)) for name, value in trials.items()}
         shown = {name: fitted(held) for name, held in rows.items()}
         left = tuple(name for name, held in shown.items() if held is None)
         moving = {index for name in left for index in numpy.nonzero(rows[name][1 : 1 + low.size] != rows[name][0])[0] // 4}
@@ -437,28 +443,25 @@ def author_preview(prim: object, document: Document, meshes: BoundMeshes, /) -> 
 
 def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], meshes: BoundMeshes, /) -> None:
     """Writes the shaders of a Preview Surface and connects them to the outputs every program reads."""
-    stage, material, types = usd.Prim.GetStage(prim), shade.Material(prim), sdf.ValueTypeNames
-    folder = usd.Prim.GetPath(prim).AppendChild("Preview")
+    stage, material, folder = usd.Prim.GetStage(prim), shade.Material(prim), usd.Prim.GetPath(prim).AppendChild("Preview")
     shade.NodeGraph.Define(stage, folder)
 
-    def shader(identifier: str, stem: str, /, **inputs: tuple[object, object]) -> object:
+    def shader(identifier: str, stem: str, /, **inputs: object) -> object:
+        """Places one of USD's own shaders under a free name over its values and what feeds it."""
         paths = (folder.AppendChild(f"{stem}_{index}" if index else stem) for index in count())
         built = shade.Shader.Define(stage, next(path for path in paths if not stage.GetPrimAtPath(path)))
         built.CreateIdAttr(identifier)
-        for name, (kind, value) in inputs.items():
-            port = built.CreateInput(name, kind)
-            if isinstance(value, shade.Output):
-                port.ConnectToSource(value)
-            else:
-                port.Set(value)
+        for name, value in inputs.items():
+            port = built.CreateInput(name, _type(identifier, name))
+            (port.ConnectToSource if isinstance(value, shade.Output) else port.Set)(value)
         return built
 
-    def read(built: object, name: str, kind: object, /) -> object:
-        return shade.ConnectableAPI(built).CreateOutput(name, kind)
+    def read(built: object, name: str, /) -> object:
+        return shade.Shader(built).CreateOutput(name, _type(shade.Shader(built).GetShaderId(), name))
 
     @cache
     def chart_reader(chart: str, /) -> object:
-        return read(shader("UsdPrimvarReader_float2", "chart", varname=(types.String, chart)), "result", types.Float2)
+        return read(shader("UsdPrimvarReader_float2", "chart", varname=chart), "result")
 
     @cache
     def placed(placement: Placement, /) -> object:
@@ -466,53 +469,40 @@ def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], m
             case _ if placement == Placement(placement.chart):
                 return chart_reader(placement.chart)
             case (x, y, angle):
-                turn = {"scale": (types.Float2, gf.Vec2f(x, y)), "rotation": (types.Float, angle), "translation": (types.Float2, gf.Vec2f(*placement.offset))}
-                return read(shader("UsdTransform2d", "placement", **{"in": (types.Float2, chart_reader(placement.chart))}, **turn), "result", types.Float2)
+                moved = {"in": chart_reader(placement.chart), "scale": (x, y), "rotation": angle, "translation": placement.offset}
+                return read(shader("UsdTransform2d", "placement", **moved), "result")
             case _:
                 return chart_reader(meshes.author_chart(placement))
 
     def texture(image: Sample, adjustments: Mapping[int, tuple[float, float]], /) -> object:
         scale, bias = zip(*(adjustments.get(channel, (1.0, 0.0)) for channel in range(4)), strict=True)
-        texel = {"fallback": image.border, "scale": scale, "bias": bias}
         modes = {"sourceColorSpace": _ENCODINGS[image.space], "wrapS": image.wrap[0], "wrapT": image.wrap[1]}
-        built = shader(
-            "UsdUVTexture",
-            "image",
-            file=(types.Asset, sdf.AssetPath(image.asset)),
-            st=(types.Float2, placed(image.placement)),
-            **{name: (types.Token, mode) for name, mode in modes.items()},
-            **{name: (types.Float4, gf.Vec4f(*lanes)) for name, lanes in texel.items()},
-        )
+        built = shader("UsdUVTexture", "image", file=image.asset, st=placed(image.placement), **modes, fallback=image.border, scale=scale, bias=bias)
         if image.space:
-            shade.Shader.GetInput(built, "file").GetAttr().SetColorSpace(image.space)
+            shade.Shader(built).GetInput("file").GetAttr().SetColorSpace(image.space)
         return built
 
     samples = {name: value for name, value in values.items() if isinstance(value, Sample)}
     linked = {
-        name: (_slot(name)[0], read(held, output, types.Float3 if output == "rgb" else types.Float))
+        name: read(held, output)
         for alike in grouped((astuple(sample)[:5], (name, sample)) for name, sample in samples.items()).values()
         for adjustments, links in _shared(dict(alike))
         for held in (texture(alike[0][1], adjustments),)
         for name, output in links.items()
     }
-
-    def native(value: tuple[float, ...], kind: object, /) -> object:
-        return gf.Vec3f(*value) if len(value) == 3 else int(value[0]) if kind == types.Int else value[0]
-
-    usual = {name: _slot(name) for name in values}
-    constants = {name: (kind, native(value, kind)) for name, (kind, default) in usual.items() if not isinstance(value := values[name], Sample) and value != tuple(default)}
-    presence = {"opacityMode": (types.Token, "presence")} if "opacity" in constants.keys() | linked.keys() else {}
+    constants = {name: value if len(value) == 3 else value[0] for name, value in values.items() if not isinstance(value, Sample) and value != tuple(_usual(name))}
+    presence = {"opacityMode": "presence"} if "opacity" in constants.keys() | linked.keys() else {}
     surface = shade.Shader(shader(_PREVIEW, "surface", **constants, **linked, **presence))
-    for name, (kind, _) in constants.items():
-        if kind == types.Color3f:
+    for name in constants:
+        if _encoding(name) == REC709_SCENE:
             surface.GetInput(name).GetAttr().SetColorSpace(REC709_SCENE)
     if light := surface.GetInput("emissiveColor"):
         light.GetAttr().SetCustomDataByKey(CANDELA, REFERENCE_WHITE)
     if "normal" in values and meshes.primary:
-        material.CreateInput("frame:stPrimvarName", types.String).Set(meshes.primary)
-    material.CreateSurfaceOutput().ConnectToSource(surface.CreateOutput("surface", types.Token))
+        material.CreateInput("frame:stPrimvarName", sdf.ValueTypeNames.String).Set(meshes.primary)
+    material.CreateSurfaceOutput().ConnectToSource(read(surface, "surface"))
     if "displacement" in values:
-        material.CreateDisplacementOutput().ConnectToSource(surface.CreateOutput("displacement", types.Token))
+        material.CreateDisplacementOutput().ConnectToSource(read(surface, "displacement"))
 
 
 def _shared(samples: Mapping[str, Sample], /) -> tuple[tuple[dict[int, tuple[float, float]], dict[str, str]], ...]:

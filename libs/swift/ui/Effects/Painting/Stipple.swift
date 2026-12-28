@@ -1,23 +1,24 @@
 internal import Color
+internal import Encoding
 public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Stipple: ComputeEffect, Simulated {
+@DefaultedCodable @MemberwiseInit(.public) public struct Stipple: ComputeEffect, Simulated {
     public var drawing: imaging_stipple = .pen
     public var least: EffectLength? = nil
     public var greatest: EffectLength? = nil
     public var uniformity: EffectLength? = nil
     public var ink: EffectColor? = nil
     public var paper: EffectColor? = nil
-    public var form: (any MTLTexture)? = nil
-    public var stamp: (any MTLTexture)? = nil
+    public var form: FieldPicture? = nil
+    public var stamp: FieldPicture? = nil
     public var motion: PictureMotion? = nil
     public var settles: Bool = false
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
@@ -43,23 +44,26 @@ internal import SwiftUI
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let placed = try placed(in: frame, over: frame.context.working(for: textures.content())).held
         let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
-        let shown: any MTLTexture =
-            switch drivers.contains(.clock) {
-            case false: try drawn(placed, over: light, into: &graph)
-            case true:
-                try textures.streamed(
-                    Self.self, for: (light.pixelFormat, placed.dots, placed.jitter, placed.seed), like: light, by: clock, reading: [motion?.drawn].compactMap(\.self), in: frame, into: &graph
-                ) { step, picture, stream, read, _ in
-                    let moved = motion.map { motion in motion.read(read.first, over: light) }.map { moved in (picture: moved.picture, field: moved.field ?? motion_field()) }
-                    return placed.plan(of: light, along: form, stamp: stamp, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: step.index)
-                }.picture
-            }
+        func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> (form: (any MTLTexture)?, stamp: (any MTLTexture)?, moved: (any MTLTexture)?) {
+            (
+                try graph.texture(laying: form?.holding(.data), over: textures, in: frame), try graph.texture(of: stamp?.holding(.data), over: textures, in: frame),
+                try graph.texture(of: motion, over: textures, in: frame)
+            )
+        }
+        let shown: any MTLTexture
+        switch drivers.contains(.clock) {
+        case false:
+            let held = try read(in: frame, &graph)
+            shown = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Stippled")
+            try graph.encode(placed.plan(of: light, along: held.form, stamp: held.stamp, into: shown))
+        case true:
+            shown = try textures.streamed(
+                Self.self, for: (light.pixelFormat, placed.dots, placed.jitter, placed.seed), like: light, by: clock, reading: read(in:_:), in: frame, into: &graph
+            ) { step, picture, stream, read, _ in
+                let moved = motion.map { motion in (picture: read?.moved ?? light, field: motion.reading(over: light) ?? motion_field()) }
+                return placed.plan(of: light, along: read?.form ?? form.map { _ in light }, stamp: read?.stamp ?? stamp.map { _ in light }, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: step.index)
+            }.picture
+        }
         try textures.present(shown, as: encoding, in: frame, into: &graph)
-    }
-
-    private func drawn(_ placed: imaging_stipple, over light: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-        let picture = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Stippled")
-        try graph.encode(placed.plan(of: light, along: form, stamp: stamp, into: picture))
-        return picture
     }
 }

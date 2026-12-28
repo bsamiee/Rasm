@@ -31,6 +31,7 @@
 using data::outcomes::borrowed;
 using graphics::imaging::downsampled;
 using graphics::imaging::level_of;
+using graphics::scheduling::around;
 using graphics::scheduling::as_role;
 using graphics::scheduling::constant;
 using graphics::scheduling::Digest;
@@ -70,12 +71,6 @@ struct Exposed_strip {
     imaging_film_role returned;
     Resource table;
     Supplied_marks marks;
-};
-
-struct Returned_light {
-    Resource light;
-    metal_grid_origin origin;
-    metal_grid_origin whole;
 };
 
 struct Fitted_gate {
@@ -178,18 +173,7 @@ auto gathered_by_base(Plan& plan, const Exposed_strip& film, Resource light) -> 
     const auto texel = pixel * static_cast<float>(film.image.extent[0]) / static_cast<float>(content.extent[0]);
     const Film_halo halo{.shares = shares * std::pow(10.0F, -2.0F * film.stage.backing * antihalation), .thickness = film.stage.halation_size * thickness / texel, .index = index};
     const auto farthest = texels((film_halation_radius(halo.thickness, outermost) + 1.0F) * texel / pixel / static_cast<float>(halvings > 0U ? half.step : 1U));
-    return plan.delivered(
-        film.returned, plan.run({.function = "imaging_film_halation"}, content, {.resources = {reduced}, .records = {Record{halo}}, .reach = {Reach{.across = farthest, .down = farthest}}}));
-}
-
-auto returned_by_base(Plan& plan, const Exposed_strip& film, Resource light) -> Returned_light {
-    const auto& shares = film.stage.stock.halation.shares;
-    const bool returns = std::max({shares.x, shares.y, shares.z, shares.w}) > 0.0F;
-    return plan.holds(film.returned)
-               ? Returned_light{.light = plan.supplied(film.returned, standing_whole(plane(scheduling_format_any, 0U, 0U))), .origin = film.frame.origin, .whole = film.whole}
-               : Returned_light{
-                     .light = returns || plan.wants(film.returned) ? gathered_by_base(plan, film, light) : Resource::none, .origin = {}, .whole = {.x = film.image.extent[0], .y = film.image.extent[1]}
-                 };
+    return plan.delivered(film.returned, plan.run({.function = "imaging_film_halation"}, content, {.resources = {reduced}, .records = {Record{halo}}, .reach = {around(farthest)}}));
 }
 
 // --- [DEVELOPMENT]
@@ -201,10 +185,12 @@ auto developed(Plan& plan, const Exposed_strip& film, Resource light) -> Resourc
     const auto formed = plan.run({.function = "imaging_film_inhibition"}, film.image, {.resources = {soft, film.table}, .records = {frame}, .reach = {Reach{}}});
     const auto stillness = 1.0F - film.stage.development.agitation;
     const auto inhibitor = diffused(plan, film, formed, every_layer(film.stage.stock.inhibitor_reach * (1.0F + 3.0F * stillness)));
-    const auto returned = returned_by_base(plan, film, light);
-    return plan.run({.function = "imaging_film_development"},
-        film.image,
-        {.resources = {soft, returned.light, inhibitor, film.table}, .records = {frame, Record{returned.origin, returned.whole}}, .reach = {Reach{}, Reach{.across = 1U, .down = 1U}}});
+    const auto& shares = film.stage.stock.halation.shares;
+    const bool returns = std::max({shares.x, shares.y, shares.z, shares.w}) > 0.0F || plan.wants(film.returned);
+    const auto held = plan.supplied(film.returned, standing_whole(plane(scheduling_format_any, 0U, 0U)));
+    const auto returned = held == Resource::none && returns ? gathered_by_base(plan, film, light) : held;
+    const auto spanned = held != Resource::none ? Record{film.frame.origin, film.whole} : Record{metal_grid_origin{}, metal_grid_origin{.x = film.image.extent[0], .y = film.image.extent[1]}};
+    return plan.run({.function = "imaging_film_development"}, film.image, {.resources = {soft, returned, inhibitor, film.table}, .records = {frame, spanned}, .reach = {Reach{}, around(1U)}});
 }
 
 auto widest_cloud(const Film_granularity& crystals) -> float {
@@ -394,7 +380,7 @@ auto burned(Plan& plan, const Imaging_film_burning& burning, const scheduling_re
         output,
         {.resources = {film.film, film.table, plan.holds(film.heat) ? plan.supplied(film.heat, state) : heat()},
             .records = {stated_pass(still, now)},
-            .reach = lies_there ? std::vector{Reach{.across = farthest, .down = farthest}, Reach{}, Reach{}} : std::vector<Reach>{}});
+            .reach = lies_there ? std::vector{around(farthest), Reach{}, Reach{}} : std::vector<Reach>{}});
 }
 
 // --- [PHOTOGRAPH]

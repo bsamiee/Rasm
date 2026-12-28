@@ -124,13 +124,13 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(form) material_backing {
 
 typedef struct ROLE(substance, 0.2F) SUBJECT(light) material_solid {
     material_constituent matrix;
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness between the faces") USUAL(0.002F, 0.1F);
     metal_colorant_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
     material_zoning zoning;
     material_inclusions inclusions MEANING("What hangs in it: bubbles, stones, matter it swallowed")[material_solid_inclusions];
     material_clefts clefts MEANING("Cracks seen through it")[material_solid_clefts];
     material_face faces MEANING("Near face and far face")[2];
     material_roughness cords MEANING("Streaks of unequal melt, their height the path they add through the body");
-    float thickness PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness between the faces") USUAL(0.002F, 0.1F);
 #ifdef __METAL_VERSION__
     auto formed(const Surface_state held, const Dual<2> relief = 0.0F) const -> Surface_state;
 
@@ -290,14 +290,9 @@ inline auto material_clefts::operator()(const Surface_state held) const -> Surfa
 // --- [LAYERING]
 
 [[gnu::always_inline]] inline auto material_backing::operator()(const Surface_state held) const -> Surface_state {
-    const auto laid = [&] {
-        const auto& body = held.surface;
-        const float landed = body.transmission.a * share;
-        const float below = depth > 0.0F ? metal::min(depth, body.thickness) : body.thickness;
-        const auto clear = with<&metal_surface_properties::transmission>(body, float4(body.transmission.rgb, safe_div(body.transmission.a - landed, 1.0F - landed)));
-        return immersed(held.with<&Surface_state::surface>(clear), float3(color), Clear_matter::of(body), below, landed, held.constituent);
-    };
-    return share * held.surface.transmission.a * held.surface.thickness > 0.0F ? laid() : held;
+    const auto& body = held.surface;
+    const float below = depth > 0.0F ? metal::min(depth, body.thickness) : body.thickness;
+    return share * body.transmission.a * below > 0.0F ? Embedded_body{}.behind(float3(color), share, below).seen_in(held, held.constituent) : held;
 }
 
 inline auto material_solid::formed(const Surface_state held, const Dual<2> relief) const -> Surface_state {

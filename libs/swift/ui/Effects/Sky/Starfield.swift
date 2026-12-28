@@ -1,5 +1,5 @@
 public import CoreGraphics
-internal import EffectsLayout
+public import EffectsLayout
 internal import Encoding
 public import Interface
 internal import MemberwiseInit

@@ -68,11 +68,12 @@ extension LayerLighting: Codable {
     private enum CodingKeys: CodingKey { case lamps, room, white }
 
     public init(from decoder: any Decoder) throws(any Error) {
-        let (stated, parts, plain) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.of(decoder.userInfo), Self())
-        let lamps: [JSONValue]? = try stated.decode(forKey: .lamps)
-        self.init(
-            lamps: try lamps?.map { lamp throws(RenderingError) -> LayerLamp in try parts.part(lamp) } ?? plain.lamps, room: try stated.decode(forKey: .room, default: plain.room),
-            white: try stated.decode(forKey: .white, default: plain.white))
+        let (stated, parts) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.of(decoder.userInfo))
+        let listed: [JSONValue]? = try stated.decodeIfPresent([JSONValue].self, forKey: .lamps)
+        self.init()
+        lamps = try listed?.map { lamp throws(RenderingError) -> LayerLamp in try parts.part(lamp) } ?? lamps
+        room = try stated.decode(forKey: .room, default: room)
+        white = try stated.decode(forKey: .white, default: white)
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {

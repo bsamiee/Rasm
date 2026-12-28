@@ -19,7 +19,8 @@ internal final class StrokePlanes: Sendable {
         private(set) var place = 0
 
         private func held(beneath strokes: [Warp_stroke]) -> (plane: Int, count: Int)? {
-            [(place, shown), (1 - place, settled)].first { _, held in !held.isEmpty && strokes.starts(with: held, by: identical) }.map { plane, held in (plane, held.count) }
+            let laid: [(plane: Int, strokes: [Warp_stroke])] = [(place, shown), (1 - place, settled)]
+            return laid.first { _, held in !held.isEmpty && strokes.starts(with: held, by: identical) }.map { plane, held in (plane, held.count) }
         }
 
         func laying(_ strokes: [Warp_stroke]) -> (layout: Self, stages: [Stage]) {

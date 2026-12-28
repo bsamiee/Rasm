@@ -586,6 +586,8 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
                 return PortValue(value, unit=port.getUnit() or port.getActiveUnit())
             case str():
                 return PortValue(resolved_filename(port, search) if kind == "filename" else value, encoding=port.getActiveColorSpace())
+            case _ if component_count(kind) == 0:
+                raise MaterialXError(port.getNamePath(), "Blender's shaders hold no value like it", kind)
             case _:
                 channels = float_values(value)
                 space = interchange_space(port.getActiveColorSpace()) if kind.startswith("color") else ""
@@ -626,11 +628,10 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
         )
         if found.kind in CLOSURES:
             return PortValue(closure(found))
-        special = READERS.get(found.category)
-        if special is not None and (value := special(found)) is not None:
-            return value
+        reader = READERS.get(found.category)
         try:
-            value = calculated(found)
+            special = None if reader is None else reader(found)
+            value = calculated(found) if special is None else special
         except MaterialXError:
             if not isinstance(implementation, NodeGraph):
                 raise
@@ -862,8 +863,10 @@ def calculated(node: ReadNode, /) -> PortValue:
             return PortValue(vector_rotate(value, product(clockwise, -pi / 180.0), *axis))
         case "luminance", _:
             return PortValue(Expr.of(bpy.types.ShaderNodeRGBToBW, terms["in"], socket_type=bpy.types.NodeSocketFloat))
-        case (("ifequal" | "ifgreater" | "ifgreatereq"), {"value1": int() | float() as left, "value2": int() | float() as right}):
-            return inputs["in1" if (left == right and category != "ifgreater") or (left > right and category != "ifequal") else "in2"]
+        case "invert", _ if size == 1:
+            return PortValue(arithmetic("SUBTRACT", terms["amount"], terms["in"]))
+        case (("ifequal" | "ifgreater" | "ifgreatereq"), _) if (picked := compared(node)) is not None:
+            return picked
         case "rgbtohsv", _:
             source = Expr.of(bpy.types.ShaderNodeSeparateColor, terms["in"], members={"mode": "HSV"})
             return packed(tuple(source.at(name, bpy.types.NodeSocketFloat) for name in _CHANNELS), color=True)
@@ -871,30 +874,36 @@ def calculated(node: ReadNode, /) -> PortValue:
             return PortValue(Expr.of(bpy.types.ShaderNodeCombineColor, *map(inputs["in"].channel, range(3)), members={"mode": "HSV"}, socket_type=bpy.types.NodeSocketColor))
         case _:
             pass
-    for returns in dict.fromkeys((kind, "vector3" if kind in {"vector2", "color3"} else kind)):
-        rows = (row for row in OPERATIONS if row.category == category and row.returns == returns and (returns == kind or row.kind is bpy.types.ShaderNodeVectorMath))
-        if (row := next((row for row in rows if _answers(row, node)), None)) is not None:
-            given = (terms[name] for name in row.ports if name in terms)
-            operands = (broadcast(term, bpy.types.NodeSocketVector) if isinstance(term, tuple) and returns == "vector3" else term for term in given)
-            return PortValue(Expr.of(row.kind, *operands, *row.constants, members=row.members, socket=row.socket or 0, socket_type=SOCKET_TYPES[returns]))
-    if size > 1:
-        rows = ({name: PortValue(held.channel(index) if node.width(name) > 1 else held.term) for name, held in inputs.items()} for index in range(size))
-        return packed(tuple(calculated(replace(node, kind="float", inputs=row, kinds=dict.fromkeys(row, "float"))).channel(0) for row in rows), color=node.is_colored)
-    match category, tuple(terms.values()):
-        case "invert", (value, amount):
-            return PortValue(arithmetic("SUBTRACT", amount, value))
-        case (("ifequal" | "ifgreater" | "ifgreatereq"), (left, right, held, other)):
-            above = math("COMPARE", left, right, 0.0) if category == "ifequal" else math("GREATER_THAN", left, right) if category == "ifgreater" else 1.0 - math("LESS_THAN", left, right)
-            return PortValue(mix(above, other, held, socket_type=bpy.types.NodeSocketFloat, clamp_factor=False, clamp_result=False))
-        case _:
-            raise MaterialXError(category, kind, "Blender has no node like it")
+    if (row := next((row for row in OPERATIONS if _answers(row, node)), None)) is not None:
+        given = (terms[name] for name in row.ports if name in terms)
+        operands = (broadcast(term, bpy.types.NodeSocketVector) if isinstance(term, tuple) and row.returns == "vector3" else term for term in given)
+        return PortValue(Expr.of(row.kind, *operands, *row.constants, members=row.members, socket=row.socket or 0, socket_type=SOCKET_TYPES[row.returns]))
+    if size < 2:
+        raise MaterialXError(category, kind, "Blender has no node like it")
+    lanes = ({name: PortValue(held.channel(index) if node.width(name) > 1 else held.term) for name, held in inputs.items()} for index in range(size))
+    return packed(tuple(calculated(replace(node, kind="float", inputs=lane, kinds=dict.fromkeys(lane, "float"))).channel(0) for lane in lanes), color=node.is_colored)
 
 
 def _answers(row: Operation, node: ReadNode, /) -> bool:
-    """Whether a row reads the inputs of a node, Vector Math taking two or three channels alike."""
+    """Whether a row computes a node and reads its inputs, Vector Math taking two or three channels alike."""
     loose = {2, 3} if row.kind is bpy.types.ShaderNodeVectorMath else {3}
+    if row.category != node.category or (row.returns != node.kind and not (row.returns == "vector3" and len(loose) > 1 and component_count(node.kind) in loose)):
+        return False
     wanted = {name: loose if kind == "vector3" else {component_count(kind)} for name, _, kind in row.read(tuple(node.terms.get(name) for name in row.ports))}
     return all(node.width(name) in counts for name, counts in wanted.items()) and all(node.terms.get(name) == value for name, value in row.fixed.items())
+
+
+def compared(node: ReadNode, /) -> PortValue | None:
+    """Picks one of two values by how two numbers compare, or answers whether they do where the node holds no values to pick from."""
+    left, right = node.terms["value1"], node.terms["value2"]
+    held, other = node.inputs.get("in1", PortValue(1.0)), node.inputs.get("in2", PortValue(0.0))
+    if isinstance(left, int | float) and isinstance(right, int | float):
+        return held if {"ifequal": left == right, "ifgreater": left > right, "ifgreatereq": left >= right}[node.category] else other
+    if component_count(node.kind) > 1:
+        return None
+    above = {"ifequal": math("COMPARE", left, right, 0.0), "ifgreater": math("GREATER_THAN", left, right), "ifgreatereq": 1.0 - math("LESS_THAN", left, right)}[node.category]
+    plain = held.term == 1.0 and other.term == 0.0
+    return PortValue(above if plain else mix(above, other.term, held.term, socket_type=bpy.types.NodeSocketFloat, clamp_factor=False, clamp_result=False))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

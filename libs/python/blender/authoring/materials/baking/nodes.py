@@ -1,6 +1,6 @@
 """What live shader nodes state over the texels of an object, baked by Cycles window by window on any machine."""
 
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
 from itertools import batched, starmap
@@ -19,9 +19,8 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.pixels import read_pixels
-from rasm.materials.baking.cycles import field_tree, inlet, outlet, prepare_cycles
-from rasm.materials.baking.positions import evaluate_as_rendered, store_chart, SurfaceDomain, unfold
-from rasm.materials.slots import replace_material
+from rasm.materials.baking.cycles import field_tree, inlet, lend_name, outlet, prepare_cycles, private, put_in_place, stand_in
+from rasm.materials.baking.positions import store_chart, SurfaceDomain
 from rasm.materials.surfaces.closures import closure_lanes, closure_openpbr, closures
 from rasm.materials.surfaces.fields import primaries, REFERENCE_WHITE
 from rasm.materials.surfaces.inputs import product
@@ -98,7 +97,7 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     context: bpy.types.Context
     domain: SurfaceDomain
     worn: Mapping[int, _Worn]
-    figure: bpy.types.Object
+    copy: bpy.types.Object
     targets: tuple[bpy.types.ShaderNodeTexImage, ...]
     white_luminance: float
     listing: Listing
@@ -114,7 +113,7 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         covered = numpy.logical_or.reduce(tuple(masks.values()))
         passes = max((len(worn.passes) for worn in texels), default=0)
         with ExitStack() as scope:
-            image = _private(scope, bpy_call(self.domain.receiver, bpy.data.images.new, _WINDOW, slots.shape[1], slots.shape[0], float_buffer=True, is_data=True))
+            image = private(scope, bpy_call(self.domain.receiver, bpy.data.images.new, _WINDOW, slots.shape[1], slots.shape[0], float_buffer=True, is_data=True))
             for index in range(passes):
                 match image.bind(partial(self._sampled, index, grown, reduction)):
                     case Error(faults):
@@ -148,14 +147,12 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         with ExitStack() as state:
             scale = (columns / window.width, rows / window.height, 0.0)
             offset = (-(across + window.left / columns) * scale[0], -(up + 1.0 - (window.top + window.height) / rows) * scale[1], 0.0)
-            unwrap(attach_modifier(_windowed.group, self.figure, _WINDOW, {"uv_map": self.domain.uv_map, "scale": scale, "offset": offset}, scope=state))
-            _name_as(state, self.figure, receiver.name)
-            layer = seen if traces else _layer_of(state, scene, self.figure)
+            unwrap(attach_modifier(_windowed.group, self.copy, _WINDOW, {"uv_map": self.domain.uv_map, "scale": scale, "offset": offset}, scope=state))
             if traces:
-                unwrap(write(receiver, {"hide_render": True}, scope=state))
-                scene.collection.objects.link(self.figure)
-                state.callback(scene.collection.objects.unlink, self.figure)
-            prepare_cycles(state, context, scene, layer, self.figure, samples=max(min(reduction**2, 16), _DRAWS if draws else 1))
+                put_in_place(state, scene, receiver, self.copy)
+            else:
+                lend_name(state, receiver, self.copy)
+            prepare_cycles(state, context, scene, seen if traces else _layer_of(state, scene, self.copy), self.copy, samples=max(min(reduction**2, 16), _DRAWS if draws else 1))
             settings = {"type": "EMIT", "target": "IMAGE_TEXTURES", "save_mode": "INTERNAL", "margin": 0, "use_clear": True, "use_selected_to_active": False, "uv_layer": _WINDOW}
             return call_operator(bpy.ops.object.bake, settings, accept=frozenset({"FINISHED"}))
 
@@ -208,11 +205,14 @@ def node_surface(
         copied = dict(zip(dict.fromkeys(materials.values()), copies, strict=True))
         worn, targets = {slot: copied[material] for slot, material in materials.items()}, (*(copy.target for copy in copies), blank[1])
 
-        def read(figure: bpy.types.Object, /) -> Raster:
-            bake = _Bake(context=context, domain=domain, worn=worn, figure=figure, targets=targets, white_luminance=white_luminance, listing=held)
-            return Raster(listing=held, shape=domain.shape, texel=domain.pitch, uv_map=domain.uv_map, read=bake.read)
+        def read(copy: bpy.types.Object, mesh: bpy.types.Mesh, /) -> Outcome[Raster]:
+            if mesh.uv_layers.new(name=_WINDOW, do_init=False) is None:
+                return Error(Fault.of(Reason.OUTSIDE, domain.receiver, len(mesh.uv_layers), member="at most 7 UV maps, as the bake adds one of its own"))
+            bake = _Bake(context=context, domain=domain, worn=worn, copy=copy, targets=targets, white_luminance=white_luminance, listing=held)
+            return Ok(Raster(listing=held, shape=domain.shape, texel=domain.pitch, uv_map=domain.uv_map, read=bake.read))
 
-        return bpy_call(domain.receiver, _figure, scope, context, domain, lambda slot: worn[slot].material if slot in worn else blank[0]).bind(identity).map(read)
+        made = bpy_call(domain.receiver, stand_in, scope, context, domain.receiver, domain.uv_map, lambda slot, _: worn[slot].material if slot in worn else blank[0])
+        return made.bind(lambda copy: typed(bpy.types.Mesh, domain.receiver, copy.data).bind(partial(read, copy)))
 
     copies = accumulated(_flat(scope, material).bind(partial(_lit, scope, domain.uv_map)) for material in dict.fromkeys(materials.values()))
     return combined(listed(listing), copies, _targeted(scope, _WINDOW)).bind(laid)
@@ -232,11 +232,6 @@ def node_losses(materials: Iterable[bpy.types.Material], /) -> tuple[Fault, ...]
 # --- [MATERIALS]
 
 
-def _private[B: bpy.types.ID](scope: ExitStack, made: Outcome[B], /) -> Outcome[B]:
-    """Keeps a new data-block until the scope closes and out of any file saved meanwhile."""
-    return build_id(made, lambda block: write(block, {"is_runtime_data": True}).map(lambda _: block), scope)
-
-
 def _targeted(scope: ExitStack, name: str, /) -> Outcome[tuple[bpy.types.Material, bpy.types.ShaderNodeTexImage]]:
     """Makes a material that shades nothing, with the node whose image a bake writes into."""
 
@@ -244,7 +239,7 @@ def _targeted(scope: ExitStack, name: str, /) -> Outcome[tuple[bpy.types.Materia
         target.select, tree.nodes.active = True, target
         return material, target
 
-    made = _private(scope, bpy_call(name, bpy.data.materials.new, name)).bind(emptied)
+    made = private(scope, bpy_call(name, bpy.data.materials.new, name)).bind(emptied)
     return made.bind(lambda material: tree_of(material).bind(lambda tree: new_node(tree, bpy.types.ShaderNodeTexImage).map(partial(chosen, material, tree))))
 
 
@@ -261,7 +256,7 @@ def _flat(scope: ExitStack, material: bpy.types.Material, /) -> Outcome[bpy.type
                 tree.nodes.remove(node)
         output.target = "ALL"
         inlined = copied.inline_shader_nodes()
-        return _private(scope, typed(bpy.types.ShaderNodeTree, material, inlined.node_tree).bind(copy_id))
+        return private(scope, typed(bpy.types.ShaderNodeTree, material, inlined.node_tree).bind(copy_id))
 
     with ExitStack() as working:
         return bpy_call(material, lambda: build_id(copy_id(material), opened, working)).bind(identity)
@@ -414,58 +409,10 @@ def _windowed(
     return store_chart(geometry, _WINDOW, vector_math("MULTIPLY_ADD", named_attribute(uv_map, bpy.types.NodeSocketVector), scale, offset))
 
 
-def _figure(scope: ExitStack, context: bpy.types.Context, domain: SurfaceDomain, shown: Callable[[int], bpy.types.Material], /) -> Outcome[bpy.types.Object]:
-    """Copies the object to bake it in its place, so one being edited, hidden, linked or overridden bakes as any other, with a material of the bake in every slot.
-
-    A mesh keeps its modifiers, which Blender evaluates as for a render. A curve, a text, a metaball and a mesh
-    whose faces its modifiers make, which Blender refuses to bake, stand there as the mesh they render as.
-
-    Returns:
-        The copy, linked nowhere, or the fault of an object with too many UV maps.
-    """
-    receiver, data = domain.receiver, domain.receiver.data
-    with ExitStack() as rendered:
-        evaluate_as_rendered(rendered, context, receiver)
-        if isinstance(data, bpy.types.Mesh) and data.polygons and data.override_library is None:
-            mesh, figure = unwrap(_private(scope, copy_id(data))), unwrap(_private(scope, copy_id(receiver)))
-            figure.data = mesh
-            unfold(scope, context, receiver, figure)
-        else:
-            unfold(rendered, context, receiver, receiver)
-            graph = context.evaluated_depsgraph_get()
-            evaluated = receiver.evaluated_get(graph)
-            mesh = unwrap(_private(scope, bpy_call(receiver, bpy.data.meshes.new_from_object, evaluated, preserve_all_data_layers=True, depsgraph=graph)))
-            figure = unwrap(_private(scope, bpy_call(receiver, bpy.data.objects.new, receiver.name, mesh)))
-            figure.matrix_world, figure.color, figure.pass_index = evaluated.matrix_world, receiver.color, receiver.pass_index
-            for name, value in receiver.items():
-                figure[name] = value
-            if isinstance(data, bpy.types.Mesh):
-                unwrap(write(mesh, {"use_auto_texspace": False, "texspace_location": tuple(data.texspace_location), "texspace_size": tuple(data.texspace_size)}))
-    figure.hide_render = figure.hide_viewport = False
-    if not mesh.uv_layers:
-        mesh.uv_layers.new(name=domain.uv_map, do_init=False)
-    if mesh.uv_layers.new(name=_WINDOW, do_init=False) is None:
-        return Error(Fault.of(Reason.OUTSIDE, receiver, len(mesh.uv_layers), member="at most 7 UV maps, as the bake adds one of its own"))
-    if not figure.material_slots:
-        mesh.materials.append(None)
-    own = len(figure.material_slots)
-    slots = completed(write(slot, {"link": "OBJECT", "material": shown(index)}) for index, slot in enumerate(figure.material_slots))
-    added = ((index, material) for index, material in enumerate(domain.materials[own:], own) if material is not None)
-    return slots.bind(lambda _: completed(replace_material(scope, figure, material, shown(index), _WINDOW) for index, material in added)).map(lambda _: figure)
-
-
-def _name_as(state: ExitStack, figure: bpy.types.Object, name: str, /) -> None:
-    """Lends the copy the name of the object until the scope closes, from which Object Info draws its random number."""
-    holder = bpy.data.objects.get((name, None))
-    figure.rename(name, mode="ALWAYS")
-    if holder is not None and holder != figure:
-        state.callback(holder.rename, name, mode="ALWAYS")
-
-
-def _layer_of(state: ExitStack, scene: bpy.types.Scene, figure: bpy.types.Object, /) -> bpy.types.ViewLayer:
+def _layer_of(state: ExitStack, scene: bpy.types.Scene, copy: bpy.types.Object, /) -> bpy.types.ViewLayer:
     """Makes a view layer that leaves out the other collections of the scene, whose meshes every pass would load again."""
-    held = unwrap(_private(state, Ok(bpy.data.collections.new(_WINDOW))))
-    held.objects.link(figure)
+    held = unwrap(private(state, Ok(bpy.data.collections.new(_WINDOW))))
+    held.objects.link(copy)
     scene.collection.children.link(held)
     layer = scene.view_layers.new(_WINDOW)
     state.callback(scene.view_layers.remove, layer)

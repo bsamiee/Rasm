@@ -2,9 +2,9 @@
     "effect_volume": {
         "smoke": {
             "synonyms": ["oil smoke", "stage smoke"],
-            "source": "Drops of glycol and white oil are clear. The power of wavelength is estimated by Mie scattering for drops 0.65 µm wide by mass, and filmed fog agrees (FluidNexus, MIT). Extinction, amount and phase are estimated",
+            "source": "Drops of glycol and white oil are clear. The power of wavelength is estimated by Mie scattering for drops 0.65 µm wide by mass, and filmed fog agrees (FluidNexus, MIT). Extinction of polyethylene glycol fog, 5.37 m2/g at 0.4 to 0.7 µm (COMBIC volume 2, Table B-3, https://archive.org/details/DTIC_ADA383001). Amount and phase are estimated",
             "amount": 0.0002,
-            "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.7 }, "second": { "asymmetry": -0.2 }, "share": 0.15 }, "smoke": { "extinction": 4000.0, "exponent": 0.9, "albedo": [0.999, 0.999, 0.999] } },
+            "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.7 }, "second": { "asymmetry": -0.2 }, "share": 0.15 }, "smoke": { "extinction": 5400.0, "exponent": 0.9, "albedo": [0.999, 0.999, 0.999] } },
             "tint": [1.0, 1.0, 1.0],
             "air": 293.0,
             "fire": "gas"
@@ -22,7 +22,12 @@
             "amount": 0.004,
             "medium": { "phase": { "first": { "asymmetry": 0.85 }, "second": { "asymmetry": -0.1 }, "share": 0.05 }, "smoke": { "extinction": 300.0, "exponent": 0.0, "albedo": [1.0, 1.0, 1.0] } }
         },
-        "dust": { "base": "smoke", "source": "Estimated for dry soil", "amount": 0.001, "medium": { "phase": { "first": { "asymmetry": 0.75 }, "second": { "asymmetry": -0.15 }, "share": 0.1 }, "smoke": { "extinction": 600.0, "exponent": 0.3, "albedo": [0.86, 0.76, 0.6] } } },
+        "dust": {
+            "base": "smoke",
+            "source": "Dust behind vehicles, 0.32 m2/g at 0.4 to 0.7 µm and 0.29 at 1.06 (COMBIC volume 2, Table B-3, https://archive.org/details/DTIC_ADA383001). Color, amount and phase are estimated for dry soil",
+            "amount": 0.001,
+            "medium": { "phase": { "first": { "asymmetry": 0.75 }, "second": { "asymmetry": -0.15 }, "share": 0.1 }, "smoke": { "extinction": 320.0, "exponent": 0.15, "albedo": [0.86, 0.76, 0.6] } }
+        },
         "wisps": {
             "base": "smoke",
             "synonyms": ["incense", "cigarette smoke", "smoke from a wick"],

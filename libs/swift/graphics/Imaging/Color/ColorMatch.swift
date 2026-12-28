@@ -1,4 +1,3 @@
-public import Color
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -47,18 +46,6 @@ public import Rendering
                     }
                 }
             }
-        }
-    }
-
-    public func cube(
-        of region: Int = 0, matching scene: any MTLTexture, covering gamut: Gamut = .displayP3, size: Int = 49, using renderer: Renderer
-    ) async throws(RenderingError) -> ColorCube {
-        try RenderingError.require(regions.indices.contains(region), .parameters)
-        let (fitted, matched) = (Self(regions: [regions[region]], fit: fit), try ImageGPU.surface(scene, format: .rgba16Float))
-        return try await ColorCube(covering: gamut, upTo: fit.peak, size: size, using: renderer) { lattice, shown, graph throws(RenderingError) in
-            let results = try graph.encode(fitted.plan(of: scene, returningTables: true, into: matched))
-            let change = Region(references: [], change: fitted.regions[0].change, anchors: fitted.regions[0].anchors, table: Self.table(of: 0, in: results))
-            try graph.encode(Self(regions: [change], fit: fit).plan(of: lattice, into: shown))
         }
     }
 

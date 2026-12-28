@@ -35,14 +35,6 @@ extension RenderingError {
             }
     }
 
-    func named(_ title: String) -> Self {
-        switch self {
-        case .refused(let refusal) where !refusal.description.contains(title): .refused(Refusal(refusal.reason, at: refusal.place, stating: "\(title): \(refusal.description)"))
-        case .unmet(let requirement): .refused(Refusal(.unfit, stating: "\(title): \(requirement)"))
-        default: self
-        }
-    }
-
     func shown(at place: String?) -> Self {
         switch (self, place) {
         case (.refused(let refusal), let place?) where refusal.place == nil: .refused(Refusal(refusal.reason, at: place, stating: "\(place): \(refusal.description)"))

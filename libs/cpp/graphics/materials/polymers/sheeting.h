@@ -12,6 +12,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
@@ -116,11 +117,11 @@ inline auto material_strip::met(const Surface_location own, const material_inter
         const Strand_way threads = scrim.strand(way);
         const auto standing = [&] {
             const auto turn = threads.turn();
-            const Dual<2> place = plane_axis(own, turn[1]);
-            const float lower = threads.below(place.value);
-            const float number = 2.0F * place.value < threads.center(lower) + threads.center(lower + 1.0F) ? lower : lower + 1.0F;
+            const Dual<2> aside = plane_axis(own, turn[1]);
+            const float lower = threads.below(aside.value);
+            const float number = 2.0F * aside.value < threads.center(lower) + threads.center(lower + 1.0F) ? lower : lower + 1.0F;
             const float left = fray * turn[0].x * turn[0].x * unit_draws(as_type<uint>(int(number)), 2U * way + uint(along.value > 0.0F), seed, 7U).x;
-            return min(nearest, max(abs(place - threads.center(number)) - 0.5F * scrim.ways.first[way].width, end - left));
+            return min(nearest, max(abs(aside - threads.center(number)) - 0.5F * scrim.ways.first[way].width, end - left));
         };
         return threads.laid() ? standing() : nearest;
     };
@@ -179,11 +180,11 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
 
         const bool stuck = loose == 0U;
         const Dual<2> made =
-            pulls.relief(straight_guide(own, 0.0F, tile)) + woven * mix(print_through, 1.0F, border.pulled) + left * wound.layers + wound.ridge + (stuck ? max(pulled.rise, 0.0F) : pulled.rise);
+            pulls.relief(straight_guide(own, 0.0F, tile)) + woven * mix(print_through, 1.0F, border.pulled) + left * wound.layers + wound.ridge + (stuck ? positive_part(pulled.rise) : pulled.rise);
         const Dual<2> ironed = held.height * (1.0F - flattening);
         const auto bare = with<&metal_surface_properties::thin_wall, &metal_surface_properties::thickness>(held.surface, stuck ? held.surface.thin_wall : 1.0F, stuck ? held.surface.thickness : mass);
         const Folded_sheet creases = folding.laid(held.with<&Surface_state::surface, &Surface_state::height>(bare, stuck ? ironed : made));
-        const Sheet_rest rest = contact.met(held, own, seed, metal::max(creases.tented(), pulled.rise.value), stuck);
+        const Sheet_rest rest = contact.met(held, own, seed, pulled.rise + creases.tented(), stuck);
         const float between =
             laps.width > 0.0F && contact.air.count > 0U ? with<&material_patches::share, &material_patches::seed>(contact.kind(0U, seed), 1.0F - laps.cling, branch(seed, 3U))(own).value : 0.0F;
         const float gaps = (wound.layers.value - 1.0F) * between;

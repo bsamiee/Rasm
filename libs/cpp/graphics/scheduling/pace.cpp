@@ -3,11 +3,12 @@
 #ifdef __APPLE__
 #include <os/clock.h>
 #include <os/os_sync_wait_on_address.h>
-#elif defined(_WIN32)
+#elifdef _WIN32
 #include <condition_variable>
 #else
 #include <pthread.h>
-#include <time.h>
+
+#include <ctime>
 #endif
 
 #include <algorithm>
@@ -63,7 +64,7 @@ auto rests(scheduling_pace pace) -> bool { return pace.share < scheduling_pace_m
 // --- [WAITING]
 
 #ifdef __APPLE__
-auto wait(std::int64_t& place, std::int64_t held, std::int64_t most) -> void {
+auto wait(std::int64_t& place, std::int64_t held, std::chrono::steady_clock::time_point, std::int64_t most) -> void {
     os_sync_wait_on_address_with_timeout(
         &place, static_cast<std::uint64_t>(held), sizeof place, OS_SYNC_WAIT_ON_ADDRESS_NONE, OS_CLOCK_MACH_ABSOLUTE_TIME, static_cast<std::uint64_t>(std::max(most, std::int64_t{1})));
 }
@@ -81,8 +82,8 @@ struct Clock_changes {
 
 constinit const Clock_changes clocks{};
 
-auto wait(std::int64_t& place, std::int64_t held, std::int64_t most) -> void {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds{most};
+auto wait(std::int64_t& place, std::int64_t held, std::chrono::steady_clock::time_point now, std::int64_t most) -> void {
+    const auto deadline = now + std::chrono::nanoseconds{most};
     std::unique_lock guard{clocks.lock};
 #ifdef _WIN32
     clocks.changed.wait_until(guard, deadline, [&] { return read(place) != held; });
@@ -120,7 +121,8 @@ auto Turn::enter() -> std::expected<void, Failure> {
     const auto entered = stamp(now_());
     const auto longest = lasting(std::max(pace_.command, scheduling_pace_shared.command));
     return data::outcomes::iterate(false, [&](bool taken) -> std::expected<std::optional<bool>, Failure> {
-        const auto now = stamp(now_());
+        const auto current = now_();
+        const auto now = stamp(current);
         const auto next = read(clock_->next);
         const auto committed = read(clock_->committed);
         const auto since = rests(pace_) ? std::max(entered, committed) : committed;
@@ -128,7 +130,7 @@ auto Turn::enter() -> std::expected<void, Failure> {
         const auto attempt = [&] {
             const auto left = scheduling_clock_enter(clock_.get(), pace_, now, &claim_);
             const auto rest = [&] {
-                wait(clock_->next, next, std::min(static_cast<std::int64_t>(left * nanoseconds), longest));
+                wait(clock_->next, next, current, std::min(static_cast<std::int64_t>(left * nanoseconds), longest));
                 return false;
             };
             return left > 0.0 ? rest() : true;

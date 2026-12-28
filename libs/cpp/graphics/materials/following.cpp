@@ -434,8 +434,8 @@ auto with_made_lists(const Definition& definition, Record_bytes record, const st
     const auto parts = parts_of(definition, record, {}, place);
     return fold(parts | std::views::reverse, std::move(record), [](Record_bytes made, const Part& part) static {
         const auto* const type = making(part.definition->name);
-        const auto members = borrowed(type != nullptr ? type->members : nullptr, type != nullptr ? type->member_count : 0UZ)
-                             | std::views::filter([](const field_member& member) static { return member.kind == field_member_kind_made; });
+        auto members = borrowed(type != nullptr ? type->members : nullptr, type != nullptr ? type->member_count : 0UZ)
+                       | std::views::filter([](const field_member& member) static { return member.kind == field_member_kind_made; });
         return fold(members, std::move(made), [&](Record_bytes held, const field_member& member) { return grown(std::move(held), *type, member, part); });
     });
 }

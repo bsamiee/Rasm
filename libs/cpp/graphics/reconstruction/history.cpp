@@ -143,11 +143,13 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
 
         const auto accumulation = weighed(history.accumulation, history.accumulation.half_life, history.frames);
         const auto gathered = [&](const metal_accumulation& settings, const Drawn& drawn, const Kept& mean, const Kept& state, Resource outline) {
-            const History_parameters parameters{.accumulation = settings, .depth = history.view.current.depth, .motion = drawn.motion.field};
+            auto stated = history;
+            stated.accumulation = settings;
+            stated.motion = drawn.motion.field;
             plan.update({.function = "history_accumulate", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
                 std::array{mean.next, state.next, outline},
                 {.resources = {drawn.light, drawn.motion.picture, depth, normal, mean.previous, state.previous, surface.previous, drawn.albedos.diffuse, drawn.albedos.specular, drawn.reflected},
-                    .records = {Record{parameters}}},
+                    .records = {Record{stated}}},
                 scheduling_access_written);
             return Gathered{.light = mean.next, .state = state.next};
         };
@@ -157,10 +159,9 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
         const auto smoothed = [&](const Gathered& first, const scheduling_resource& finished) {
             return std::ranges::fold_left(std::views::indices(rounds), first, [&](const Gathered& held, std::uint32_t round) {
                 const bool last = round + 1U == rounds;
-                const History_filter filter{.accumulation = accumulation, .settled = history.settled, .stride = 1U << round};
                 const auto made = plan.run({.function = "history_filter"},
                     std::array{last ? finished : between, last ? scheduling_resource{} : between},
-                    {.resources = {held.light, held.state, surface.next}, .records = {Record{filter}}});
+                    {.resources = {held.light, held.state, surface.next}, .records = {Record{history}, Record{1U << round}}});
                 return Gathered{.light = made.front(), .state = made.back()};
             }).light;
         };

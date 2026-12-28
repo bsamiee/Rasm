@@ -223,7 +223,7 @@
                         { "name": "basalt", "kind": "basalt", "share": 0.18 }
                     ]
                 },
-                "exposure": { "recess": 0.035, "residue": 0.08 },
+                "exposure": { "recess": 0.1, "residue": 0.08 },
                 "face": { "amplitude": 0.00028, "wavelength": 0.02, "hurst": 0.7, "ductility": 0.7 },
                 "roughness": 0.62
             },

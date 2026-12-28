@@ -362,7 +362,8 @@ TEST_CASE("A list draws its alternate palette where the viewport is not as dark 
     rows.styles.resize(4U);
     std::span{rows.styles[1U].states}[rhino_style_state_hover].fill.color.argb = 0x80112337U;
     std::span{rows.styles[3U].states}[rhino_style_state_hover].fill.color.argb = 0x40D38F51U;
-    CHECK(fill_of(std::move(rows), 1U, rhino_style_state_hover, dark) == expected);
+    const ON_Color fill = fill_of(std::move(rows), 1U, rhino_style_state_hover, dark);
+    CHECK(fill == expected);
 }
 
 // --- [SCALES]

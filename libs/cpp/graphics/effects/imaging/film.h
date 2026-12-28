@@ -35,9 +35,9 @@ typedef struct SUBJECT(age) effect_worn_film {
     uint32_t leaks PARAMETER(parameter_unit_one, 0U, light_leak_limit_leaks, "Light_leak records that follow this one, each with a color of the palette over its own");
 } effect_worn_film;
 
-static_assert(sizeof(effect_film_strip) == 288U && alignof(effect_film_strip) == 4U && __builtin_offsetof(effect_film_strip, grain) == 264U);
-static_assert(sizeof(effect_worn_film) == 756U && alignof(effect_worn_film) == 4U);
-static_assert(__builtin_offsetof(effect_worn_film, print) == 288U && __builtin_offsetof(effect_worn_film, gate) == 580U && __builtin_offsetof(effect_worn_film, corner) == 732U);
+static_assert(sizeof(effect_film_strip) == 292U && alignof(effect_film_strip) == 4U && __builtin_offsetof(effect_film_strip, grain) == 268U);
+static_assert(sizeof(effect_worn_film) == 768U && alignof(effect_worn_film) == 4U);
+static_assert(__builtin_offsetof(effect_worn_film, print) == 292U && __builtin_offsetof(effect_worn_film, gate) == 588U && __builtin_offsetof(effect_worn_film, corner) == 744U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
