@@ -254,7 +254,7 @@ struct Cloth_sample {
         const Dual<2> rise = layer.raised(layer.height - depth * open_share, depth * depth * open_share, held.stock.differential(float3(layer.grade + depth * layer.edge, 0.0F)));
         const float visible = held.local_visibility * metal::saturate(safe_div(open, cover, 1.0F));
         const auto sheet = with<&metal_surface_properties::thickness>(surface, metal::max(surface.thickness, caliper));
-        return held.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility>(sheet, element, visible);
+        return held.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::bed>(sheet, element, visible, held.height);
     }
 
     auto over(const Surface_state held, const float depth) const -> Surface_state { return over(held, depth, depth, lit(held.surface)); }
