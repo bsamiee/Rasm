@@ -218,6 +218,8 @@ internal static class Filmstrip {
 
     // --- [COMMANDS]
 
+    internal static Seq<Row<Workspace>> Commands => [Lay(new StripSource.Looks()), Styles, Every];
+
     private static Seq<Command<Workspace>> Modes(StripSource picture, bool views = false)
         => Seq<(StripContent Mode, string Icon)>((new StripContent.Bands(picture), picture is StripSource.Strengths ? "Steps" : "Looks"), (new StripContent.Views(), "Views"))
             .Map<Command<Workspace>>(row => Row.Change<Workspace>(Label(row.Mode), held => {

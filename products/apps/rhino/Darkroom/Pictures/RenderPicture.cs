@@ -40,7 +40,7 @@ internal static class RenderPicture {
     internal const int ProxySide = 480;
     private static readonly PixelExtent s_proxy = PixelExtent.Validated(ProxySide, ProxySide).ThrowIfFail();
 
-    private const int LoupeSide = 21;
+    internal const int LoupeSide = 21;
     private static readonly Fraction s_reachQuantile = Fraction.Clamped(0.96f);
 
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();

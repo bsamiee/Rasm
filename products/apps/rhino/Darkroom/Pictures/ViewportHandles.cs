@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -130,6 +131,8 @@ internal static class ViewportHandles {
         PictureKind kind = (view.Proof.Bind(held => editing && held is PicturePreview.Layer { Id: var effect, Mode: LayerProof.Difference } && state.EffectiveStack.Find(effect).IsSome
                 ? Some<PictureKind>(new PictureKind.Film(state.EffectiveStack, effect, Wording.FilmGain(hovered: true), workspace.Theme.Exists(static theme => !theme.Dark))) : None)
             || preview).IfNone(shown);
+        Widget place = editing && view.Loupe && view.Tool.ForAll(tool => tool is PictureTool.Compare or PictureTool.Layers or PictureTool.Changes || (tool is PictureTool.Stops && view.Scope.Signal.IsNone))
+            ? Placed(workspace, frame) : Widget.Empty;
         PictureProjection projection = session.Stage.Active.Filter(_ => view.CornerHeld).Bind(static region =>
                 region.Key is Key.Ordinal seat ? Some<PictureProjection>(new PictureProjection.Screen(seat.Index)) : None)
             .IfNone(() => walking
@@ -146,7 +149,7 @@ internal static class ViewportHandles {
                 Style = new WidgetStyle { Ink = Some(s_white), Reveal = WidgetReveal.Always },
             });
         return view.Held<PictureTool.Strip>().Filter(_ => editing).Bind(strip => ComparisonStrip.Shown(workspace, frame, strip.Bands))
-            .IfNone(picture + (walking && !bare ? Prints(state) : handles) + refusal);
+            .IfNone(picture + (walking && !bare ? Prints(state) : place + handles) + refusal);
 
         CameraPicture Pictured(PictureKind drawn)
             => new(frame.Camera, typeof(ViewportHandles), (state.Picture.SourceId, state.Picture.Revision, drawn, state.Picture.Previous), RenderPicture.Shown(state, frame, drawn)) {
@@ -224,6 +227,10 @@ internal static class ViewportHandles {
                 }) {
                     Tooltip = entry.Label, Input = new PartInput.Press(new StateEdit((_, _) => ViewRows.Stand(state, entry, Some(print.Source.Moment.To())))),
                 }));
+
+    [Description("Takes a click in the picture as the place that is held")]
+    internal static Widget Placed(WidgetState<Workspace> workspace, GradedFrame frame)
+        => PickSurface(workspace, frame, new Key.Named(nameof(WorkspaceView.Spot)), Wording.Write(LocalText.Culture, "Rail.Hold"), static (held, at) => Overlays.At(held, at));
 
     internal static Widget PickSurface(WidgetState<Workspace> workspace, GradedFrame frame, Key key, string name,
         Func<Workspace, UnitPoint, Fin<Workspace>> picked, Func<UnitPoint, Option<(string Action, Option<string> Detail)>>? caption = null) {

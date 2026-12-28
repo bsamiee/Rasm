@@ -149,15 +149,11 @@ internal static class PanelInterface {
         Style = Tinted,
         Panes = [
             Overlays.Files, Overlays.Sheet, Overlays.Tiles, Overlays.Title,
-            Overlays.Words, Overlays.Corner, Overlays.Loupe, Filmstrip.Pane, Overlays.Focus,
+            Overlays.Words, Overlays.Corner, Overlays.Loupe, Overlays.HeldLoupe, Filmstrip.Pane, Overlays.Focus,
         ],
         SearchArrangement = Some<Arrangement>(Gallery),
         Messages = Wording.Catalog,
-        Commands = [
-            Find,
-            Row.Of(static (Workspace workspace) => workspace.View.Plain).Styled(keys: Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None })),
-            Row.Of(static (Workspace workspace) => workspace.View.Loupe).Styled(keys: Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option })),
-        ],
+        Commands = [Find, .. Overlays.Commands, .. Overlays.Steps],
         Hide = Some<Shortcut>(new Shortcut.Pressed('/') { Modifiers = KeyModifiers.None }),
         Cancel = static (workspace, session, unhide) => workspace.Cancelled(session, unhide, change => Workspace.Write(workspace.Document, change)),
         Dropped = Some<Func<Workspace, Seq<FileSystemInfo>, Fin<IO<Unit>>>>(static (workspace, files) =>

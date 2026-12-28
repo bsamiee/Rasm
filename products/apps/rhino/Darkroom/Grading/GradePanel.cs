@@ -45,13 +45,9 @@ internal static class GradePanel {
         View Section(string name, Seq<View> actions, Seq<View> content, Option<string> summary = default)
             => new Disclosure(new Heading(name) { Role = TypeRole.Heading, Along = PhysicalAxis.Horizontal, Summary = summary, Actions = actions },
                 () => new View.Flex(PhysicalAxis.Vertical, content) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal)) { Divided = true };
-        View Tool<TTool>(string icon, string label, string empty, TTool tool) where TTool : PictureTool {
-            View button = Row.Change<Workspace>(label, state => (state.Picture.Frame.IsSome, state.Walking) switch {
-                (false, _) when state.View.Held<TTool>().IsNone => Error.New(Wording.Write(culture, empty)),
-                (true, true) when state.View.Held<TTool>().IsNone => Error.New(Wording.Write(culture, "Picture.ReturnToCamera")),
-                _ => state.Toggled(tool),
-            }).Styled(icon: Overlays.IconFor(icon)).Button(form.State, LabelPresentation.IconOnly);
-            return workspace.View.Held<TTool>().IsSome ? button.WithState(StyleState.Chosen) : button;
+        View Tool(Overlays.RailTool tool) {
+            View button = tool.Row.Button(form.State, LabelPresentation.IconOnly);
+            return tool.Open(workspace.View) ? button.WithState(StyleState.Chosen) : button;
         }
 
         Bound<float> light = BaseAdjustments.Light.In(form.State);
@@ -72,10 +68,7 @@ internal static class GradePanel {
                 },
             ])],
         };
-        View tone = Section(Wording.Write(culture, "Picture.Tone"), [
-            Tool("Levels", Wording.Write(culture, "Rail.Stops"), "Levels.NoPicture", new PictureTool.Stops()),
-            Tool("Aim", Wording.Write(culture, "Rail.Light"), "Picture.EmptyHint", new PictureTool.Light()),
-        ], [
+        View tone = Section(Wording.Write(culture, "Picture.Tone"), [Tool(Overlays.Levels), Tool(Overlays.Light)], [
             histogram,
             .. workspace.Picture.Levels.IsSome && unmeasured.IsNone ? ToneScope.ClippingRows(workspace.Picture, culture, compact: true) : [],
             toneFields,
@@ -88,7 +81,7 @@ internal static class GradePanel {
         ]);
         string add = Wording.Write(culture, listed.IsEmpty ? "Picture.First" : "Picture.AddEffect");
         View effects = Section(Wording.Write(culture, "Picture.Effects"), [
-            .. listed.IsEmpty ? [] : Seq(Tool("Layers", Wording.Write(culture, "Picture.Layers"), "Layers.NoPicture", new PictureTool.Layers())),
+            .. listed.IsEmpty ? [] : Seq(Tool(Overlays.Layers)),
             (PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = add }).Button(form.State, LabelPresentation.IconOnly),
         ], listed.IsEmpty ? [] : [EffectRows.List(form.State, Detail).Button(form.State).Stretched(PhysicalAxis.Horizontal)],
             summary: culture.Figure(listed.Count));
