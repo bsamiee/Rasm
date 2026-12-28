@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rasm.Editing;
+using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Figures;
@@ -34,7 +35,7 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
         Accessible group = Accessible.Derived with { Role = AccessRole.Group, Label = Label, Orientation = Along };
         View bar = new Plotted(track.Plane, segments.Map<Positioned>((part, index) => {
             TrackSegment segment = part.Segment;
-            string written = segment.Value.IfNone(() => ((float)part.Share).ToString("P0", context.Format.Culture));
+            string written = segment.Value.IfNone(() => context.Format.Write(Scale.Percent.Notation, (float)part.Share));
             View mark = track.Between(part.Start, part.End, track.Band).Map<View>(span => new Mark(span) {
                 Style = new(segment.Role.IfNone(StyleRole.Span)) { States = segment.States, Series = new DataSeries((uint)index) { Color = segment.Color } },
             }).IfNone(Empty);

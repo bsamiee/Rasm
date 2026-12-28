@@ -131,7 +131,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
             return new Flex(PhysicalAxis.Horizontal, [
                 .. Gutter(at, marks, Selection.Of(Chosen).Holds(key)).ToSeq(),
                 selecting.Map(held => held.Flow.Selectable(text, at, held.Bound)).IfNone(text).Stretched(PhysicalAxis.Horizontal),
-                .. hidden.Map<View>(count => new Text(string.Create(culture, $"\u2026 +{count}")) {
+                .. hidden.Map<View>(count => new Text($"\u2026 +{culture.Figure(count)}") {
                     Style = StyleRole.Badge,
                     Behavior = Behavior.None with { Interaction = toggle.Map(static run => (Interaction)new Interaction.Press(_ => run)) },
                     Spoken = Accessible.Derived with { Role = toggle.IsSome ? AccessRole.Button : AccessRole.Text },
@@ -155,7 +155,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
                     .Map(static mark => (View)new Layers { Style = new(mark.Glyph) { States = mark.States } })
                     .IfNone(static () => new Layers { Style = new(StyleRole.Status) { Opacity = Fraction.MinValue } })) : [])
                 + (structure.Folds.IsEmpty ? [] : Seq(line.Filter(structure.Folds.ContainsKey).Map(at => DisclosureState.Of(structure.Hidden.Find(at).IsNone)
-                    .Drawn(Toggled(LineKey(at)), LineKey(at), (at + 1).ToString(culture))).IfNone(DisclosureState.Spacer)));
+                    .Drawn(Toggled(LineKey(at)), LineKey(at), culture.Figure(at + 1))).IfNone(DisclosureState.Spacer)));
             return items.IsEmpty ? None : new Flex(PhysicalAxis.Horizontal, items) {
                 Style = new(StyleRole.Gutter) { States = selected ? [StyleState.Chosen] : [] },
                 BoxSizing = new(Sizing.Content, Sizing.Fill) { Sticks = Wrap ? None : Some(PhysicalAxis.Horizontal) },

@@ -72,7 +72,7 @@ internal sealed class CollectionRows<T> where T : notnull {
     internal Option<T> Find(Key key) => ByKey.Find(key).Map(static entry => entry.Row.Item.Item);
 
     internal static View Heading(string name, Key first, int count, CultureInfo culture)
-        => new View.Flex(PhysicalAxis.Horizontal, new View.Text(name) { Role = TypeRole.Label, MaxLines = 1 }, CommandAppearance.Badge(count.ToString("N0", culture))) {
+        => new View.Flex(PhysicalAxis.Horizontal, new View.Text(name) { Role = TypeRole.Label, MaxLines = 1 }, CommandAppearance.Badge(culture.Figure(count, "N0"))) {
             Key = new Key.Named(nameof(StyleRole.Section)).Under(first),
             Align = UnitPoint.Leading,
             Style = StyleRole.Header,
@@ -122,7 +122,7 @@ internal sealed record OutlineRow<T>(T Item, Key Key, DisclosureState Disclosure
         };
 
     internal Option<View> Count(CultureInfo culture)
-        => ChildCount > 0 ? Some(CommandAppearance.Badge(ChildCount.ToString(culture)) with {
+        => ChildCount > 0 ? Some(CommandAppearance.Badge(culture.Figure(ChildCount)) with {
             Spoken = Accessible.Derived with { Label = Readout.Words.Write(culture, "Item.Count", ("count", ChildCount)) },
         }) : None;
 

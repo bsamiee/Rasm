@@ -1,4 +1,5 @@
 using System.Globalization;
+using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
@@ -104,8 +105,8 @@ public sealed class TextGeometry {
 
 public static class LineNumbers {
     public static Func<Option<int>, View> Of(int count, CultureInfo culture) {
-        View widest = new View.Text(count.ToString(culture)) { Style = ElementStyle.None with { Opacity = Fraction.MinValue } };
+        View widest = new View.Text(culture.Figure(count)) { Style = ElementStyle.None with { Opacity = Fraction.MinValue } };
         return number => new View.Layers(widest,
-            new View.Flex(PhysicalAxis.Horizontal, number.Map(at => (View)new View.Text(at.ToString(culture))).ToSeq()) { Align = UnitPoint.Trailing }.Grown());
+            new View.Flex(PhysicalAxis.Horizontal, number.Map(at => (View)new View.Text(culture.Figure(at))).ToSeq()) { Align = UnitPoint.Trailing }.Grown());
     }
 }

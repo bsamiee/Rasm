@@ -276,7 +276,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
         => Framed(held, Rank(held.Column.Key).Match(
             Some: entry => new Flex(PhysicalAxis.Horizontal, Seq(held.Column.Header, new Layers { Style = new(StyleRole.Sorter) { States = Direction(entry.Direction) } })
                 + (Sorts.Count > 1
-                    ? Seq(CommandAppearance.Badge((entry.Index + 1).ToString(context.Format.Culture))) : [])),
+                    ? Seq(CommandAppearance.Badge(context.Format.Culture.Figure(entry.Index + 1))) : [])),
             None: () => held.Column.Header), AccessRole.GridCell, rowIndex: 0, colIndex, Resizing(context, held.Column));
 
     private Option<View> Resizing(BuildContext context, Column<T> column)

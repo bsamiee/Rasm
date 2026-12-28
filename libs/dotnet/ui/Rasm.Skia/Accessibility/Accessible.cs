@@ -294,9 +294,9 @@ public closed record AccessValue {
             Text { Value: var text } => text,
             Ranged { Value: var value, Min: var min, Max: var max, Axis: var axis, Description: var description } =>
                 (description || axis.Map(held => held.Spoken((float)value, format)))
-                .IfNone(() => (double.IsFinite(value) && double.IsFinite(min) && double.IsFinite(max) && max > min
+                .IfNone(() => format.Write(Scale.Percent.Notation, double.IsFinite(value) && double.IsFinite(min) && double.IsFinite(max) && max > min
                     ? double.IsFinite(max - min) ? (value - min) / (max - min) : (value * 0.5d - min * 0.5d) / (max * 0.5d - min * 0.5d)
-                    : 0d).ToString("P0", format.Culture)),
+                    : 0d)),
             Point { Plane: var plane, At: var at } => plane.Spoken(at, format),
         };
 }

@@ -189,7 +189,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
                 },
                 Table table => TableRows(table),
                 FootnoteGroup footnotes => new Flex(PhysicalAxis.Vertical, Divider(PhysicalAxis.Vertical), Stacked(footnotes)),
-                Footnote footnote => new Flex(PhysicalAxis.Horizontal, new Text(string.Create(culture, $"{footnote.Order}.")) { Role = TypeRole.Note }, Stacked(footnote)),
+                Footnote footnote => new Flex(PhysicalAxis.Horizontal, new Text($"{culture.Figure(footnote.Order)}.") { Role = TypeRole.Note }, Stacked(footnote)),
                 ContainerBlock group => Stacked(group),
                 _ => Empty,
             }).Stretched(PhysicalAxis.Horizontal) with { Key = key };
@@ -223,7 +223,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
         View ListRow(ListBlock list, ListItemBlock item) {
             Option<bool> task = item.FirstOrDefault() is LeafBlock { Inline.FirstChild: TaskList check } ? Some(check.Checked) : None;
             return new Flex(PhysicalAxis.Horizontal, task.IsSome ? [Stacked(item)]
-                : [new Text(list.IsOrdered ? string.Create(culture, $"{item.Order}{list.OrderedDelimiter}") : "\u2022"), Stacked(item)]) {
+                : [new Text(list.IsOrdered ? $"{culture.Figure(item.Order)}{list.OrderedDelimiter}" : "\u2022"), Stacked(item)]) {
                 Key = SourceKey(item),
                 Style = ElementStyle.None with { States = task.Exists(static done => done) ? [StyleState.Chosen] : [] },
                 Spoken = Accessible.Derived with { Role = task.IsSome ? AccessRole.CheckBox : AccessRole.ListItem },
