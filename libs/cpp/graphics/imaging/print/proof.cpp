@@ -89,6 +89,7 @@ auto counted(const auto& rows) -> std::uint32_t { return rows.first != nullptr ?
 auto shop_of(const Print_proof& proof, const scheduling_request& request) -> Shop {
     auto process = proof.process;
     process.count = counted(proof.plates);
+    process.size = std::min(process.size.x, process.size.y) > 0.0F ? process.size : proof.sheet.paper.size;
     process.texel_size = process.texel_size > 0.0F ? process.texel_size : process.size.x / static_cast<float>(request.width);
     auto sheet = proof.sheet.paper;
     sheet.fold_count = counted(proof.sheet.folds);
@@ -173,8 +174,8 @@ auto carried(const Print_proof& proof, const scheduling_request& request, const 
         .and_then([&] { return within("columns", proof.columns, 1.0, double{longest_side}); })
         .and_then([&] { return within("rows", proof.rows, 1.0, double{longest_side}); })
         .and_then([&] { return within("rounds", proof.rounds, 1.0, 32.0); })
-        .and_then([&] { return within("process.size", std::min(proof.process.size.x, proof.process.size.y), smallest, greatest); })
-        .and_then([&] { return printable(shop.plates, std::max(proof.process.size.x, proof.process.size.y)); })
+        .and_then([&] { return within("process.size", std::min(shop.process.size.x, shop.process.size.y), smallest, greatest); })
+        .and_then([&] { return printable(shop.plates, std::max(shop.process.size.x, shop.process.size.y)); })
         .and_then([&] { return asks(request.wanted, print_role_bits) ? exposable(proof.setter) : accepted; });
 }
 
@@ -182,12 +183,12 @@ auto carried(const Print_proof& proof, const scheduling_request& request, const 
 
 auto ink_content(const Shop& shop) -> scheduling_resource { return plane(scheduling_format_rgba32_float, ink_table_width, shop.process.count); }
 
-auto ink_table(Plan& plan, const Shop& shop) -> Resource { return plan.run({.function = "imaging_ink_table"}, ink_content(shop), {.records = {solved_job(shop)}}); }
+auto ink_table(Plan& plan, const Shop& shop, const scheduling_resource& content) -> Resource { return plan.run({.function = "imaging_ink_table"}, content, {.records = {solved_job(shop)}}); }
 
 auto film_table(Plan& plan, const Shop& shop) -> Resource {
     const auto content = [&](std::uint32_t side) { return plane(scheduling_format_rgba32_float, side * side, side * shop.groups); };
     return plan.prepared(print_role_films, content(separation_table_side), [&](Plan& made) {
-        const auto inks = ink_table(made, shop);
+        const auto inks = ink_table(made, shop, ink_content(shop));
         const auto solved = [&](this const auto& self, std::uint32_t side, Resource coarser) -> Resource {
             const auto finished = side >= separation_table_side;
             const auto table =
@@ -504,7 +505,7 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
     const auto& proof = shop.proof;
     Plan plan{request, print_role_sheet};
     const auto image = widened(plane(scheduling_format_rgba16_float, request.width, request.height), shadow_margin(shop, request));
-    const auto inks = ink_table(plan, shop);
+    const auto inks = ink_table(plan, shop, as_role(print_role_inks, ink_content(shop)));
     const auto bends = plan.supplied(print_role_bends, plane(scheduling_format_any, proof.columns, proof.rows));
     const auto picture = plan.supplied(print_role_picture, plane(scheduling_format_any, proof.columns, proof.rows));
     const auto tones = separated(plan, shop, picture, inks);
