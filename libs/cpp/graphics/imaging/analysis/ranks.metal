@@ -13,7 +13,7 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Ranked {
+struct Share_search {
     imaging_ranks_turn turn;
 
     auto counts(const float4 pixel) const -> bool { return pixel.a > 0.0F && present(pixel); }
@@ -58,7 +58,7 @@ template <uint Most, typename Read>
     metal::texture2d<float, metal::access::read> quantities [[texture(0)]],
     const device imaging_ranks_found* const found [[buffer(1)]],
     constant imaging_ranks_turn& turn [[buffer(2)]]) {
-    const Ranked ranked{turn};
+    const Share_search ranked{turn};
     const float4 pixel = quantities.read(grid_position());
     const uint digits = ranked.key(pixel) >> turn.shift;
     const uint first = ranked.first_alike(found, digits >> uint(imaging_ranks_digit_bits));
@@ -73,7 +73,7 @@ template <uint Most, typename Read>
     constant imaging_ranks_share* const shares [[buffer(4)]],
     const uint index [[threadgroup_position_in_grid]]) {
     const imaging_ranks_found held = found[index];
-    const device uint* const row = counts + Ranked{turn}.first_alike(found, held.key) * uint(imaging_ranks_digits);
+    const device uint* const row = counts + Share_search{turn}.first_alike(found, held.key) * uint(imaging_ranks_digits);
     const auto tally = [&](const uint digit) { return row[digit]; };
     const bool opens = turn.shift + uint(imaging_ranks_digit_bits) == uint(sizeof(uint) * CHAR_BIT);
     const uint total = opens ? simd_scan<uint(imaging_ranks_digits)>(uint(imaging_ranks_digits), tally, [](const uint, const uint) {}) : held.total;
@@ -94,7 +94,7 @@ template <uint Most, typename Read>
     metal::texture2d<float, metal::access::read> quantities [[texture(0)]],
     const device imaging_ranks_found* const found [[buffer(1)]],
     constant imaging_ranks_turn& turn [[buffer(2)]]) {
-    const Ranked ranked{turn};
+    const Share_search ranked{turn};
     const uint2 position = grid_position();
     const float4 pixel = quantities.read(position);
     const uint first = ranked.first_alike(found, ranked.key(pixel));
@@ -110,7 +110,7 @@ template <uint Most, typename Read>
     constant imaging_ranks_share* const shares [[buffer(3)]],
     const uint index [[threadgroup_position_in_grid]]) {
     constexpr uint most = uint(grid_longest_side) / least_lanes;
-    const Ranked ranked{turn};
+    const Share_search ranked{turn};
     const imaging_ranks_found held = found[index];
     const device uint* const alike = rows + ranked.first_alike(found, held.key) * quantities.get_height();
     const Located row = located<most>(quantities.get_height(), held.before, [&](const uint y) { return alike[y]; });

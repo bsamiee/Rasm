@@ -11,6 +11,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "measurement.h"
+#include "measurement.hpp"
 #include "scopes.h"
 
 #pragma clang assume_nonnull begin
@@ -28,15 +29,12 @@ using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto side(std::int32_t first, std::int32_t end) -> std::uint32_t { return static_cast<std::uint32_t>(std::max(end - first, 0)); }
-
 auto planned(const imaging_scope_view& view, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& scope = view.drawing.scope;
-    const auto bounded = [](const char* control, std::uint32_t value, double most) { return [=] { return within(control, value, 1.0, most); }; };
     return within("mark_count", static_cast<double>(view.mark_count), 0.0, imaging_scope_most_marks)
-        .and_then(bounded("drawing.scope.planes", scope.planes, imaging_scope_planes))
-        .and_then(bounded("drawing.scope.columns", scope.columns, imaging_scope_most_bins))
-        .and_then(bounded("drawing.scope.rows", scope.rows, imaging_scope_most_bins))
+        .and_then([&] { return within("drawing.scope.planes", scope.planes, 1.0, imaging_scope_planes); })
+        .and_then([&] { return within("drawing.scope.columns", scope.columns, 1.0, imaging_scope_most_bins); })
+        .and_then([&] { return within("drawing.scope.rows", scope.rows, 1.0, imaging_scope_most_bins); })
         .transform([&] {
             Plan plan{request, imaging_scope_role_drawing};
             const auto any = plane(scheduling_format_any, 0U, 0U);
@@ -45,7 +43,8 @@ auto planned(const imaging_scope_view& view, const scheduling_request& request) 
             const auto selection = plan.supplied(imaging_scope_role_selection, any);
             const auto tallies = plan.holds(imaging_scope_role_tallies) ? plan.supplied(imaging_scope_role_tallies, counts) : tallied(plan, picture, selection, scope, view.region, counts);
             auto drawing = view.drawing;
-            drawing.pixels = static_cast<float>(side(view.region.left, view.region.right)) * static_cast<float>(side(view.region.top, view.region.bottom));
+            const auto [width, height] = region_extent(view.region);
+            drawing.pixels = static_cast<float>(width) * static_cast<float>(height);
             drawn(plan, tallies, drawing, scheduling::listed(view.marks, view.mark_count), as_role(imaging_scope_role_drawing, plane(scheduling_format_rgba16_float, request.width, request.height)));
             return plan;
         });
@@ -58,10 +57,9 @@ auto tallied(Plan& plan, Resource picture, Resource selection, const imaging_sco
     const auto read = [](std::uint32_t slot, Resource source) static {
         return scheduling_argument{.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(source), .access = scheduling_access_read};
     };
-    plan.add({.function = "imaging_scope_tally",
-                 .grid = {side(region.left, region.right), side(region.top, region.bottom), 1U},
-                 .origin = {side(0, region.left), side(0, region.top), 0U},
-                 .cut = scheduling_axis_flags_all},
+    const auto [width, height] = region_extent(region);
+    const auto [left, top] = region_extent({.left = 0, .top = 0, .right = region.left, .bottom = region.top});
+    plan.add({.function = "imaging_scope_tally", .grid = {width, height, 1U}, .origin = {left, top, 0U}, .cut = scheduling_axis_flags_all},
         {read(0U, picture), read(1U, selection), {.kind = scheduling_argument_kind_buffer, .slot = 2U, .resource = std::to_underlying(held), .access = scheduling_access_updated}},
         {.records = {Record{scope}}});
     return held;

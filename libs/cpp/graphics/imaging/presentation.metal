@@ -149,7 +149,7 @@ auto sample_image(const metal::texture2d<float> source, const float2 at, const m
         const auto transfer = transfer_only(color.source);
         const auto decode = [&](const float4 stored) { return display_decoded(stored, transfer); };
         const bool texels = uniforms.software_linear != 0U || transfer.encoding.transfer != shading_color_transfer_linear || transfer.alpha == metal_pixel_alpha_straight;
-        const float2 extent(texture_extent(source));
+        const float2 extent = float2(texture_extent(source));
         const metal::float2x2 spans(steps[0] * extent, steps[1] * extent);
         const auto averaged = [&] { return anisotropic(source, at * extent, spans, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, decode); };
         const auto read = [&] { return texels ? bilinear(source, at * extent, decode) : decode(source.sample(linear, at, metal::level(0.0F))); };
