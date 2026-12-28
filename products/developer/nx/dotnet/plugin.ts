@@ -88,7 +88,6 @@ const plugin = Plugin({
         const workloadOwner = UndefinedOr.map(options.workloads, (file) => NxWorkspace.ancestorsOrSelf(posix.dirname(file)).find((folder) => solutionRoots.has(folder)));
         const buildName = context.targetName('build');
         const packName = context.targetName('pack');
-        const prerequisites = [`^${buildName}`];
         const restore = (project: string, configurations: readonly string[], files: readonly string[], restored: readonly (typeof nodes)[number][], environment: readonly string[] = []) => {
             const stated = restored.flatMap(Struct.get('workloads'));
             const workloads = Array.match(Array.dedupe(stated.map(Struct.get('id'))), { onEmpty: Array.empty<never>, onNonEmpty: (ids) => [{ ids, sources: Array.dedupe(stated.flatMap(Struct.get('sources'))), pins: Array.fromNullishOr(options.workloads) }] });
@@ -140,6 +139,7 @@ const plugin = Plugin({
                     const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
                     const produced = (paths: readonly string[]) => Array.match(Array.dedupe(paths), { onEmpty: Array.empty<{ dependentTasksOutputFiles: string; transitive: boolean }>, onNonEmpty: (globs) => [{ dependentTasksOutputFiles: globs.length === 1 ? globs[0] : `{${globs.join(',')}}`, transitive: true }] });
                     const nativeInputs = produced(closure.flatMap(Struct.get('nativeAssets')).map(literal));
+                    const packers = node.nativeRuntimes.includes('darwin') ? (['darwin'] as const) : node.nativeRuntimes;
                     const linked = projectReferencesOf.get(node) ?? [];
                     const compiles = compiled.reachable([node], 'outgoing', true);
                     const compileInputs = [
@@ -155,6 +155,12 @@ const plugin = Plugin({
                     ];
                     const compileFiles = [...node.inputs, ...compiles.flatMap(Struct.get('supplied'))];
                     const assembles = node.implicit.some(Struct.get('copied')) || linked.some((reference) => reference.linked && reference.copied);
+                    const configured = (each: typeof node) => each.implicit.filter(({ configuration }) => configuration !== '');
+                    const natives = assembles ? Array.dedupeWith(closure.flatMap(configured), (left, right) => left.name === right.name) : [];
+                    const prerequisites = [
+                        ...(configured(node).length === 0 ? [`^${buildName}`] : [...linked.map(({ target }) => target.name), ...node.implicit.filter(({ configuration }) => configuration === '').map(Struct.get('name'))].map((name) => ({ target: buildName, projects: [name] }))),
+                        ...natives.map(({ name, configuration }) => ({ target: buildName, projects: [name], configuration })),
+                    ];
                     const build = node.publishable ? (['-t:Publish', '-p:_IsPublishing=true'] as const) : (['-t:Build'] as const);
                     const hosted = node.testHost !== null;
                     const containers = node.packages.includes('Testcontainers');
@@ -303,7 +309,7 @@ const plugin = Plugin({
                                           ]
                                         : []),
                                     ...node.benches.map(({ benchmarks, platforms }) => {
-                                        const configured = (benchmark: (typeof benchmarks)[number]) => ({
+                                        const measured = (benchmark: (typeof benchmarks)[number]) => ({
                                             configuration: benchmark.configuration,
                                             frameworks: Array.dedupe(benchmarks.filter((each) => each.configuration === benchmark.configuration).map(Struct.get('framework'))),
                                             arguments: benchmark.arguments,
@@ -316,7 +322,7 @@ const plugin = Plugin({
                                             inputs: readInputs(inputs, 'default', '^default', context.platformInput),
                                             options: {
                                                 project: node.file,
-                                                ...configured(benchmarks.find(({ configuration }) => configuration === node.evaluated.configuration) ?? Array.headNonEmpty(benchmarks)),
+                                                ...measured(benchmarks.find(({ configuration }) => configuration === node.evaluated.configuration) ?? Array.headNonEmpty(benchmarks)),
                                                 outputPath: context.resolveOutput(options.benchmarkPath ?? posix.join(node.artifacts, 'bench', '{projectName}'), node.root, node.name),
                                                 ...(node.benchHost !== null && { benchHost: node.benchHost }),
                                             },
@@ -325,7 +331,7 @@ const plugin = Plugin({
                                                     (runnable?.(node.benchHost ?? undefined).profiles ?? []).filter((profile) => profile !== 'default'),
                                                     (profile) => [profile, { profile }] as const,
                                                 ),
-                                                ...Record.fromIterableWith(benchmarks, (benchmark) => [benchmark.configuration.toLowerCase(), configured(benchmark)] as const),
+                                                ...Record.fromIterableWith(benchmarks, (benchmark) => [benchmark.configuration.toLowerCase(), measured(benchmark)] as const),
                                             },
                                             description: `Compares BenchmarkDotNet benchmarks of ${node.name} with the merge base`,
                                         });
@@ -336,7 +342,7 @@ const plugin = Plugin({
                                               {
                                                   verb: 'pack',
                                                   release: node.released,
-                                                  platforms: node.nativeRuntimes,
+                                                  platforms: packers,
                                                   target: {
                                                       ...compile(assembleInputs('default', '{projectRoot}/README.md'), ({ configuration, packed }) => ({
                                                           command: ['msbuild', '-t:Pack', '-p:_IsPacking=true', '-p:NoBuild=true', `-p:Configuration=${configuration}`],
@@ -350,7 +356,7 @@ const plugin = Plugin({
                                                   ? [
                                                         {
                                                             ...context.publish({ dependsOn: [packName], files: ['**/[!.]*.nupkg'], options: { commands: [['dotnet', 'nuget', 'push', '{args.file}', '--skip-duplicate']], credentials: ['NUGET_API_KEY'] }, description: `Publishes ${node.name} NuGet packages` }),
-                                                            platforms: node.nativeRuntimes,
+                                                            platforms: packers,
                                                         },
                                                     ]
                                                   : []),
