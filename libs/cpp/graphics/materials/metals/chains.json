@@ -1,8 +1,51 @@
 {
     "chains": {
+        "satin_finish": {
+            "synonyms": ["No. 4 finish", "2J finish", "brushed finish"],
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
+                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" }
+            ]
+        },
+        "hairline_finish": {
+            "synonyms": ["HL finish", "long grain finish"],
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Simulated at 0.33",
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_metal_finish", "base": "long_belt", "waves": ["sheet"], "seed": 140, "name": "lines" },
+                { "stage": "material_metal_finish", "base": "belt_240", "tool": { "grit": { "grooves": { "base": "belt", "length": 0.3, "orientation_spread": 0.002, "density": 0.08 }, "mesh": 240.0, "grades": 3 }, "removal": 0.0, "bridging": 0.05 }, "seed": 141, "name": "fine" }
+            ]
+        },
+        "hammered_finish": {
+            "synonyms": ["beaten finish", "planished finish"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_metal_finish", "base": "hammer", "waves": [{ "amplitude": 0.0008, "wavelength": 0.12, "stretch": 1.0 }], "seed": 200, "name": "hammer" },
+                { "stage": "material_metal_finish", "base": "buff", "tool": { "removal": 6e-5, "bridging": 0.02 }, "roughness": 0.1, "seed": 201, "name": "buff" }
+            ]
+        },
+        "angel_hair_finish": {
+            "synonyms": ["swirl finish", "random orbital finish"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_metal_finish", "base": "angel_hair", "waves": [{ "amplitude": 5e-6, "wavelength": 0.018, "stretch": 1.0 }], "tool": { "removal": 5e-6 }, "seed": 170, "name": "first" },
+                { "stage": "material_metal_finish", "base": "angel_hair", "seed": 171, "name": "second" },
+                { "stage": "material_metal_finish", "base": "angel_hair", "seed": 172, "name": "third" },
+                { "stage": "material_metal_finish", "base": "angel_hair", "seed": 173, "name": "fourth" }
+            ]
+        },
+        "sand_cast_skin": {
+            "synonyms": ["as-cast finish"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_metal_finish", "base": "sand_skin", "waves": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, "uneven", { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }], "seed": 190, "name": "skin" },
+                { "stage": "material_metal_finish", "base": "gas_pores", "seed": 191, "name": "pores" }
+            ]
+        },
         "polished_copper": {
             "synonyms": ["mirror copper"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2P bright polished, Ra below 0.1 um",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "copper" },
@@ -14,16 +57,8 @@
         },
         "satin_copper": {
             "synonyms": ["brushed copper"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
             "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "copper" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_scratches", "base": "ticks" },
-                { "stage": "material_tarnish", "base": "fresh" },
-                { "stage": "material_fingerprints", "base": "carried" }
-            ]
+            "stages": [{ "stage": "material_alloy", "base": "copper" }, { "chain": "satin_finish" }, { "stage": "material_scratches", "base": "ticks" }, { "stage": "material_tarnish", "base": "fresh" }, { "stage": "material_fingerprints", "base": "carried" }]
         },
         "crosshatched_copper": {
             "synonyms": ["cross-brushed copper"],
@@ -47,19 +82,9 @@
                 { "stage": "material_fingerprints", "base": "carried" }
             ]
         },
-        "hammered_copper": {
-            "synonyms": ["beaten copper", "planished copper"],
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "copper" },
-                { "stage": "material_metal_finish", "base": "hammer", "waves": [{ "amplitude": 0.0008, "wavelength": 0.12, "stretch": 1.0 }], "seed": 200, "name": "hammer" },
-                { "stage": "material_metal_finish", "base": "buff", "tool": { "removal": 6e-5, "bridging": 0.02 }, "roughness": 0.1, "seed": 201, "name": "buff" },
-                { "stage": "material_tarnish", "base": "handled" }
-            ]
-        },
+        "hammered_copper": { "synonyms": ["beaten copper", "planished copper"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "copper" }, { "chain": "hammered_finish" }, { "stage": "material_tarnish", "base": "handled" }] },
         "polished_brass": {
             "synonyms": ["mirror brass"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2P bright polished, Ra below 0.1 um",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "brass" },
@@ -80,53 +105,14 @@
                 { "stage": "material_fingerprints", "base": "carried" }
             ]
         },
-        "hammered_brass": {
-            "synonyms": ["beaten brass"],
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "brass" },
-                { "stage": "material_metal_finish", "base": "hammer", "waves": [{ "amplitude": 0.0008, "wavelength": 0.12, "stretch": 1.0 }], "seed": 200, "name": "hammer" },
-                { "stage": "material_metal_finish", "base": "buff", "tool": { "removal": 6e-5, "bridging": 0.02 }, "roughness": 0.1, "seed": 201, "name": "buff" },
-                { "stage": "material_tarnish", "base": "aged_brass" }
-            ]
-        },
+        "hammered_brass": { "synonyms": ["beaten brass"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "brass" }, { "chain": "hammered_finish" }, { "stage": "material_tarnish", "base": "aged_brass" }] },
         "satin_bronze": {
             "synonyms": ["brushed bronze"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
             "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "bronze" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_scratches", "base": "ticks" },
-                { "stage": "material_tarnish", "base": "handled" },
-                { "stage": "material_fingerprints", "base": "carried" }
-            ]
+            "stages": [{ "stage": "material_alloy", "base": "bronze" }, { "chain": "satin_finish" }, { "stage": "material_scratches", "base": "ticks" }, { "stage": "material_tarnish", "base": "handled" }, { "stage": "material_fingerprints", "base": "carried" }]
         },
-        "cast_bronze": {
-            "synonyms": ["gunmetal casting"],
-            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 17",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "bronze" },
-                { "stage": "material_metal_finish", "base": "sand_skin", "waves": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, "uneven", { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }], "seed": 190, "name": "skin" },
-                { "stage": "material_metal_finish", "base": "gas_pores", "seed": 191, "name": "pores" },
-                { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
-                { "stage": "material_tarnish", "base": "handled" }
-            ]
-        },
-        "hairline_steel": {
-            "synonyms": ["No. 4 long grain", "HL stainless"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Simulated at 0.33",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "stainless_steel" },
-                { "stage": "material_metal_finish", "base": "long_belt", "waves": ["sheet"], "seed": 140, "name": "lines" },
-                { "stage": "material_metal_finish", "base": "belt_240", "tool": { "grit": { "grooves": { "base": "belt", "length": 0.3, "orientation_spread": 0.002, "density": 0.08 }, "mesh": 240.0, "grades": 3 }, "removal": 0.0, "bridging": 0.05 }, "seed": 141, "name": "fine" },
-                { "stage": "material_scratches", "base": "ticks" },
-                { "stage": "material_fingerprints", "base": "carried" }
-            ]
-        },
+        "cast_bronze": { "synonyms": ["gunmetal casting"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "bronze" }, { "chain": "sand_cast_skin" }, { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 }, { "stage": "material_tarnish", "base": "handled" }] },
+        "hairline_steel": { "synonyms": ["No. 4 long grain", "HL stainless"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "hairline_finish" }, { "stage": "material_scratches", "base": "ticks" }, { "stage": "material_fingerprints", "base": "carried" }] },
         "engraved_silver": {
             "synonyms": ["guilloche silver", "engine-turned silver"],
             "width": 0.2,
@@ -137,34 +123,10 @@
                 { "stage": "material_tarnish", "base": "silver" }
             ]
         },
-        "satin_steel": {
-            "synonyms": ["brushed stainless", "No. 4 stainless"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "stainless_steel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_scratches", "base": "ticks" },
-                { "stage": "material_fingerprints", "base": "carried" }
-            ]
-        },
-        "angel_hair_steel": {
-            "synonyms": ["swirl stainless", "random orbital stainless"],
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "stainless_steel" },
-                { "stage": "material_metal_finish", "base": "angel_hair", "waves": [{ "amplitude": 5e-6, "wavelength": 0.018, "stretch": 1.0 }], "tool": { "removal": 5e-6 }, "seed": 170, "name": "first" },
-                { "stage": "material_metal_finish", "base": "angel_hair", "seed": 171, "name": "second" },
-                { "stage": "material_metal_finish", "base": "angel_hair", "seed": 172, "name": "third" },
-                { "stage": "material_metal_finish", "base": "angel_hair", "seed": 173, "name": "fourth" },
-                { "stage": "material_scratches", "base": "ticks" },
-                { "stage": "material_fingerprints", "base": "carried" }
-            ]
-        },
+        "satin_steel": { "synonyms": ["brushed stainless", "No. 4 stainless"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "satin_finish" }, { "stage": "material_scratches", "base": "ticks" }, { "stage": "material_fingerprints", "base": "carried" }] },
+        "angel_hair_steel": { "synonyms": ["swirl stainless", "random orbital stainless"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "angel_hair_finish" }, { "stage": "material_scratches", "base": "ticks" }, { "stage": "material_fingerprints", "base": "carried" }] },
         "bead_blasted_steel": {
             "synonyms": ["glass-blasted stainless", "matte stainless"],
-            "source": "Airblast, Glass bead blasting: 0.1 to 0.2 mm beads leave Ra 1.5 um",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "stainless_steel" },
@@ -175,7 +137,6 @@
         },
         "grit_blasted_steel": {
             "synonyms": ["sandblasted steel", "Sa 2 1/2 steel"],
-            "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Simulated at 60",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
@@ -203,7 +164,6 @@
         },
         "knurled_steel": {
             "synonyms": ["diamond knurl"],
-            "source": "DIN 82, RGE 1.0: pitch 1 mm, profile angle 90 degrees",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
@@ -213,7 +173,6 @@
         },
         "rolled_steel": {
             "synonyms": ["mill finish steel", "2B stainless"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "ferritic_steel" },
@@ -223,20 +182,9 @@
                 { "stage": "material_fingerprints", "base": "carried" }
             ]
         },
-        "cast_iron": {
-            "synonyms": ["sand-cast iron", "gray iron"],
-            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 17",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "iron" },
-                { "stage": "material_metal_finish", "base": "sand_skin", "waves": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, "uneven", { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }], "seed": 190, "name": "skin" },
-                { "stage": "material_metal_finish", "base": "gas_pores", "seed": 191, "name": "pores" },
-                { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 }
-            ]
-        },
+        "cast_iron": { "synonyms": ["sand-cast iron", "gray iron"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "iron" }, { "chain": "sand_cast_skin" }, { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 }] },
         "milled_aluminum": {
             "synonyms": ["face-milled aluminum"],
-            "source": "ASME B46.1, face milling, Ra 0.8 to 3.2 um. Wiper inserts on 6 teeth at 0.8 mm a tooth, simulated at 1.3 with the runout",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "aluminum" },
@@ -245,7 +193,6 @@
         },
         "turned_aluminum": {
             "synonyms": ["lathe-turned aluminum"],
-            "source": "ASME B46.1, finish turning, Ra 0.4 to 1.6 um. Feed 0.2 mm over a nose of 0.8 mm, whose geometry gives 1.6",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "aluminum" },
@@ -254,7 +201,6 @@
         },
         "rolled_aluminum": {
             "synonyms": ["mill finish aluminum"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "aluminum" },
@@ -265,7 +211,6 @@
         },
         "plated_chromium": {
             "synonyms": ["chrome plate"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2P bright polished, Ra below 0.1 um",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "chromium" },
@@ -274,48 +219,19 @@
                 { "stage": "material_fingerprints", "base": "carried" }
             ]
         },
-        "satin_nickel": {
-            "synonyms": ["brushed nickel"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_scratches", "base": "ticks" },
-                { "stage": "material_fingerprints", "base": "carried" }
-            ]
-        },
+        "satin_nickel": { "synonyms": ["brushed nickel"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "nickel" }, { "chain": "satin_finish" }, { "stage": "material_scratches", "base": "ticks" }, { "stage": "material_fingerprints", "base": "carried" }] },
         "angel_hair_titanium": {
             "synonyms": ["swirl titanium"],
             "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "titanium" },
-                { "stage": "material_metal_finish", "base": "angel_hair", "waves": [{ "amplitude": 5e-6, "wavelength": 0.018, "stretch": 1.0 }], "tool": { "removal": 5e-6 }, "seed": 170, "name": "first" },
-                { "stage": "material_metal_finish", "base": "angel_hair", "seed": 171, "name": "second" },
-                { "stage": "material_metal_finish", "base": "angel_hair", "seed": 172, "name": "third" },
-                { "stage": "material_metal_finish", "base": "angel_hair", "seed": 173, "name": "fourth" },
-                { "stage": "material_scratches", "base": "ticks" },
-                { "stage": "material_tarnish", "base": "passive_titanium" },
-                { "stage": "material_fingerprints", "base": "carried" }
-            ]
+            "stages": [{ "stage": "material_alloy", "base": "titanium" }, { "chain": "angel_hair_finish" }, { "stage": "material_scratches", "base": "ticks" }, { "stage": "material_tarnish", "base": "passive_titanium" }, { "stage": "material_fingerprints", "base": "carried" }]
         },
         "anodized_titanium": {
             "synonyms": ["blue titanium"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
             "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "titanium" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_scratches", "base": "ticks" },
-                { "stage": "material_tarnish", "base": "anodic_blue" },
-                { "stage": "material_fingerprints", "base": "carried" }
-            ]
+            "stages": [{ "stage": "material_alloy", "base": "titanium" }, { "chain": "satin_finish" }, { "stage": "material_scratches", "base": "ticks" }, { "stage": "material_tarnish", "base": "anodic_blue" }, { "stage": "material_fingerprints", "base": "carried" }]
         },
         "polished_gold": {
             "synonyms": ["high polish gold"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2P bright polished, Ra below 0.1 um",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "gold" },
@@ -328,40 +244,14 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_alloy", "base": "gold" },
-                {
-                    "stage": "material_metal_finish",
-                    "base": "hammer",
-                    "waves": [{ "amplitude": 0.0002, "wavelength": 0.025, "stretch": 1.0 }],
-                    "dents": [{ "name": "blows", "size": 0.014, "depth": 0.004 }],
-                    "seed": 390,
-                    "name": "hammer"
-                },
+                { "stage": "material_metal_finish", "base": "hammer", "waves": [{ "amplitude": 0.0002, "wavelength": 0.025, "stretch": 1.0 }], "dents": [{ "name": "blows", "size": 0.014, "depth": 0.004 }], "seed": 390, "name": "hammer" },
                 { "stage": "material_metal_finish", "base": "buff", "tool": { "removal": 7e-5, "bridging": 0.1 }, "seed": 391, "name": "buff" }
             ]
         },
-        "satin_silver": {
-            "synonyms": ["brushed silver"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "silver" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" }
-            ]
-        },
-        "antique_silver": {
-            "synonyms": ["oxidized silver", "tarnished silver"],
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "silver" },
-                { "stage": "material_metal_finish", "base": "hammer", "waves": [{ "amplitude": 0.0008, "wavelength": 0.12, "stretch": 1.0 }], "seed": 200, "name": "hammer" },
-                { "stage": "material_metal_finish", "base": "buff", "tool": { "removal": 6e-5, "bridging": 0.02 }, "roughness": 0.1, "seed": 201, "name": "buff" },
-                { "stage": "material_tarnish", "base": "silver" }
-            ]
-        },
+        "satin_silver": { "synonyms": ["brushed silver"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "silver" }, { "chain": "satin_finish" }] },
+        "antique_silver": { "synonyms": ["oxidized silver", "tarnished silver"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "silver" }, { "chain": "hammered_finish" }, { "stage": "material_tarnish", "base": "silver" }] },
         "rolled_zinc": {
             "synonyms": ["mill finish zinc", "bright zinc sheet"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "zinc" },
@@ -373,7 +263,6 @@
         },
         "black_anodized_aluminum": {
             "synonyms": ["black anodizing"],
-            "source": "Airblast, Glass bead blasting: 0.1 to 0.2 mm beads leave Ra 1.5 um",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "aluminum" },
@@ -381,83 +270,15 @@
                 { "stage": "material_paint", "coats": [{ "name": "finish", "base": "anodic_black" }] }
             ]
         },
-        "red_anodized_aluminum": {
-            "synonyms": ["red anodizing"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "aluminum" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "anodic_red" }] }
-            ]
-        },
-        "gold_anodized_aluminum": {
-            "synonyms": ["champagne anodizing"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Simulated at 0.33",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "aluminum" },
-                { "stage": "material_metal_finish", "base": "long_belt", "waves": ["sheet"], "seed": 140, "name": "lines" },
-                { "stage": "material_metal_finish", "base": "belt_240", "tool": { "grit": { "grooves": { "base": "belt", "length": 0.3, "orientation_spread": 0.002, "density": 0.08 }, "mesh": 240.0, "grades": 3 }, "removal": 0.0, "bridging": 0.05 }, "seed": 141, "name": "fine" },
-                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "anodic_gold" }] }
-            ]
-        },
-        "enameled_steel": {
-            "synonyms": ["porcelain enamel", "vitreous enamel"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
-                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "white_enamel" }] }
-            ]
-        },
-        "hot_rolled_steel": {
-            "synonyms": ["mill scale steel", "black iron"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
-                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "mill_scale" }] }
-            ]
-        },
-        "forged_steel": {
-            "synonyms": ["hand-forged iron", "wrought steel"],
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "hammer", "waves": [{ "amplitude": 0.0008, "wavelength": 0.12, "stretch": 1.0 }], "seed": 200, "name": "hammer" },
-                { "stage": "material_metal_finish", "base": "buff", "tool": { "removal": 6e-5, "bridging": 0.02 }, "roughness": 0.1, "seed": 201, "name": "buff" },
-                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "forge_scale" }] }
-            ]
-        },
-        "glowing_forging": {
-            "synonyms": ["hot forging"],
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "hammer", "waves": [{ "amplitude": 0.0008, "wavelength": 0.12, "stretch": 1.0 }], "seed": 200, "name": "hammer" },
-                { "stage": "material_metal_finish", "base": "buff", "tool": { "removal": 6e-5, "bridging": 0.02 }, "roughness": 0.1, "seed": 201, "name": "buff" },
-                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "forge_scale" }] },
-                { "stage": "material_glow", "base": "forging" }
-            ]
-        },
-        "cherry_red_steel": {
-            "synonyms": ["red-hot steel"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
-                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "mill_scale" }] },
-                { "stage": "material_glow", "base": "cherry" }
-            ]
-        },
+        "red_anodized_aluminum": { "synonyms": ["red anodizing"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "aluminum" }, { "chain": "satin_finish" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "anodic_red" }] }] },
+        "gold_anodized_aluminum": { "synonyms": ["champagne anodizing"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "aluminum" }, { "chain": "hairline_finish" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "anodic_gold" }] }] },
+        "enameled_steel": { "synonyms": ["porcelain enamel", "vitreous enamel"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "white_enamel" }] }] },
+        "hot_rolled_steel": { "synonyms": ["mill scale steel", "black iron"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "mill_scale" }] }] },
+        "forged_steel": { "synonyms": ["hand-forged iron", "wrought steel"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "carbon_steel" }, { "chain": "hammered_finish" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "forge_scale" }] }] },
+        "glowing_forging": { "synonyms": ["hot forging"], "width": 0.2, "stages": [{ "chain": "forged_steel" }, { "stage": "material_glow", "base": "forging" }] },
+        "cherry_red_steel": { "synonyms": ["red-hot steel"], "width": 0.2, "stages": [{ "chain": "hot_rolled_steel" }, { "stage": "material_glow", "base": "cherry" }] },
         "scratched_red_enamel": {
             "synonyms": ["chipped red paint"],
-            "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Simulated at 60",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
@@ -466,17 +287,7 @@
                 { "stage": "material_metal_finish", "base": "scoring" }
             ]
         },
-        "scuffed_blue_plate": {
-            "synonyms": ["scuffed painted steel"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
-                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "plate_blue" }] },
-                { "stage": "material_metal_finish", "base": "scuffing" }
-            ]
-        },
+        "scuffed_blue_plate": { "synonyms": ["scuffed painted steel"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "plate_blue" }] }, { "stage": "material_metal_finish", "base": "scuffing" }] },
         "temper_colored_steel": {
             "synonyms": ["heat-tinted steel", "flame-colored steel"],
             "width": 0.2,
@@ -488,7 +299,6 @@
         },
         "blued_steel": {
             "synonyms": ["heat-blued steel"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2P bright polished, Ra below 0.1 um",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
@@ -496,39 +306,9 @@
                 { "stage": "material_heat_tint", "base": "blued" }
             ]
         },
-        "weld_tinted_stainless": {
-            "synonyms": ["heat-affected stainless"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "stainless_steel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_heat_tint", "base": "stainless_weld" }
-            ]
-        },
-        "ground_hot_rolled_steel": {
-            "synonyms": ["ground mill scale"],
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
-                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "mill_scale" }] },
-                { "stage": "material_metal_finish", "base": "belt_80", "tool": { "removal": 1.4e-5, "bridging": 0.02 }, "seed": 1071 }
-            ]
-        },
-        "engraved_black_aluminum": {
-            "synonyms": ["engraved anodized aluminum"],
-            "source": "Airblast, Glass bead blasting: 0.1 to 0.2 mm beads leave Ra 1.5 um",
-            "width": 0.2,
-            "stages": [
-                { "stage": "material_alloy", "base": "aluminum" },
-                { "stage": "material_metal_finish", "base": "bead_blast", "waves": ["sheet"], "seed": 180 },
-                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "anodic_black" }] },
-                { "stage": "material_metal_finish", "base": "engraving" }
-            ]
-        },
+        "weld_tinted_stainless": { "synonyms": ["heat-affected stainless"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "satin_finish" }, { "stage": "material_heat_tint", "base": "stainless_weld" }] },
+        "ground_hot_rolled_steel": { "synonyms": ["ground mill scale"], "width": 0.2, "stages": [{ "chain": "hot_rolled_steel" }, { "stage": "material_metal_finish", "base": "belt_80", "tool": { "removal": 1.4e-5, "bridging": 0.02 }, "seed": 1071 }] },
+        "engraved_black_aluminum": { "synonyms": ["engraved anodized aluminum"], "width": 0.2, "stages": [{ "chain": "black_anodized_aluminum" }, { "stage": "material_metal_finish", "base": "engraving" }] },
         "dipped_zinc": {
             "synonyms": ["zinc coat without spangle", "bright dip"],
             "width": 0.3,
@@ -588,8 +368,8 @@
             ]
         },
         "pitted_cast_iron": {
-            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 13 beside the pores",
             "synonyms": ["blown casting"],
+            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 13 beside the pores",
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "iron" },
@@ -648,22 +428,13 @@
         },
         "shot_peened_steel": {
             "synonyms": ["peened steel"],
-            "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Simulated at 3.8",
             "width": 0.05,
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
                 { "stage": "material_metal_finish", "base": "shot_peen", "waves": ["sheet"], "seed": 330 }
             ]
         },
-        "ground_nickel_steel": {
-            "synonyms": ["belt-ground billet", "blade before the etch"],
-            "width": 0.08,
-            "stages": [
-                { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" }
-            ]
-        },
+        "ground_nickel_steel": { "synonyms": ["belt-ground billet", "blade before the etch"], "width": 0.08, "stages": [{ "stage": "material_alloy", "base": "nickel" }, { "chain": "satin_finish" }] },
         "random_pattern_steel": { "synonyms": ["Damascus steel", "pattern-welded blade"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "random" }] },
         "stacked_pattern_steel": { "synonyms": ["layered Damascus"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "stacked" }] },
         "ladder_pattern_steel": {
@@ -943,16 +714,7 @@
                 { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 }
             ]
         },
-        "welded_tread_floor": {
-            "synonyms": ["checker plate", "five-bar tread plate"],
-            "width": 1.0,
-            "stages": [
-                { "stage": "material_stamping", "base": "five_bar" },
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
-                { "stage": "material_weld", "base": "gas_metal_arc" }
-            ]
-        },
+        "welded_tread_floor": { "synonyms": ["checker plate", "five-bar tread plate"], "width": 1.0, "stages": [{ "stage": "material_stamping", "base": "five_bar" }, { "chain": "mild_steel" }, { "stage": "material_weld", "base": "gas_metal_arc" }] },
         "hand_rubbed_aluminum": {
             "synonyms": ["hand sanded aluminum", "sanded sheet"],
             "width": 0.3,
