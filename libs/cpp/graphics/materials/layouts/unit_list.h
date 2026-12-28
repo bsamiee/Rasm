@@ -100,7 +100,22 @@ typedef struct material_unit_site {
     uint32_t object MEANING("Number of the object the units lie on");
     float stretch MEANING("Most the spacings may change by to close the tile");
     packed_float2 tile MEANING("Width and height the surface repeats after, 0 for a side that ends");
+    uint32_t instance MEANING("Copy of the object, as in a bake");
+    uint32_t fired MEANING("The layout has a kiln");
 } material_unit_site;
+
+typedef struct material_unit_seat {
+    packed_float2 joint;
+    packed_float2 origin;
+    packed_float2 along;
+    packed_float2 up;
+    packed_float2 period;
+    packed_float2 size;
+    packed_float2 axis;
+    uint32_t own MEANING("Number of sides before the line that trims it");
+    uint32_t first MEANING("First point of the placed outline");
+    float step MEANING("Longest chord of a wandering side");
+} material_unit_seat;
 
 typedef struct material_unit_search {
     packed_float3 low MEANING("Corner of the region on the wall");
@@ -116,6 +131,7 @@ typedef struct material_unit_search {
 typedef struct material_unit_totals {
     uint32_t units MEANING("Units found, those past the capacity included");
     uint32_t corners;
+    uint32_t placed;
 } material_unit_totals;
 
 typedef enum __attribute__((enum_extensibility(closed))) material_unit_listing : uint32_t {
@@ -134,7 +150,8 @@ typedef struct material_unit_measure {
     float widest MEANING("Widest joint the units may stand apart by");
 } material_unit_measure;
 
-static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 64U && sizeof(material_unit_site) == 16U);
+static_assert(
+    sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 12U && sizeof(material_unit_measure) == 64U && sizeof(material_unit_site) == 24U && sizeof(material_unit_seat) == 68U);
 static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 40U);
 static_assert(sizeof(material_set_unit) == 104U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
 static_assert(sizeof(material_wall_end) == 16U && sizeof(material_unit_object) == 136U && alignof(material_unit_object) == 8U);

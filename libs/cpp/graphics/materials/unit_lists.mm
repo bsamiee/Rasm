@@ -42,6 +42,7 @@
 #include "graphics/scheduling/transients.hxx"
 #include "layouts/bonds.h"
 #include "layouts/unit_list.h"
+#include "layouts/units.h"
 #include "library.hxx"
 #include "records.hxx"
 
@@ -63,6 +64,11 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Firing {
+    const Definition* stage;
+    Record_bytes made;
+};
+
 struct Layout_record {
     const Definition* stage;
     Record_bytes made;
@@ -75,6 +81,12 @@ struct Layout_record {
     std::map<std::uint32_t, const char* _Nullable> names;
     std::vector<std::uint32_t> joints;
     std::vector<std::uint32_t> molded;
+    std::optional<Firing> firing{};
+
+    auto divided() const -> bool {
+        const auto units = got<material_units>(made.at(at));
+        return units.size.x > 0.0F && units.size.y > 0.0F && (units.bond.divisions.count > 0U || units.bond.tiling.outlines.count > 0U);
+    }
 };
 
 struct Unit_search {
@@ -89,6 +101,13 @@ struct Set_units {
     std::vector<material_set_corner> corners{};
     std::vector<material_set_joint> joints{};
     std::vector<material_unit_zone> zones{};
+};
+
+struct Unit_lists {
+    Set_units nominal;
+    std::optional<Set_units> placed{};
+
+    auto faces() const [[clang::lifetimebound]] -> const Set_units& { return placed ? *placed : nominal; }
 };
 
 struct Unit_count {
@@ -192,6 +211,7 @@ struct Bound_layout {
     std::reference_wrapper<const Library> library;
     std::string kernels;
     Range record;
+    Range firing;
     std::vector<id<MTLAllocation>> pictures;
     material_unit_site site;
 
@@ -336,14 +356,17 @@ auto ordered(std::vector<Item> items, float saw) -> std::vector<material_unit_or
 
 // --- [TALLIES]
 
-auto counted(std::span<const material_set_unit> units, std::span<const material_set_corner> corners, std::span<const std::uint32_t> molded, float saw) -> Unit_count {
+auto counted(const Unit_lists& lists, std::span<const std::uint32_t> molded, float saw) -> Unit_count {
+    const std::span corners{lists.faces().corners};
+    const std::span units{lists.nominal.units};
     const auto batch = [](const material_set_unit& unit) static { return std::tuple{unit.kind, unit.lot}; };
     const auto named = [](const material_set_unit& unit) static { return std::tuple{unit.element, unit.zone, unit.address[0], unit.address[1], unit.address[2]}; };
-    const auto sorted = [&] {
-        auto held = std::ranges::to<std::vector<std::reference_wrapper<const material_set_unit>>>(units);
+    const auto sorted = [&](std::span<const material_set_unit> rows) {
+        auto held = std::ranges::to<std::vector<std::reference_wrapper<const material_set_unit>>>(rows);
         std::ranges::sort(held, {}, [&](const material_set_unit& unit) { return std::tuple_cat(batch(unit), named(unit), std::tuple{unit.piece, -unit.size.x}); });
         return held;
-    }();
+    };
+    const auto stock_units = sorted(units);
     const auto of_unit = std::views::chunk_by([&](const material_set_unit& a, const material_set_unit& b) { return named(a) == named(b); });
     const auto of_piece = std::views::chunk_by([](const material_set_unit& a, const material_set_unit& b) static { return a.piece == b.piece; });
     const auto extent = [&](const material_set_unit& face) { return measured(face, corners); };
@@ -378,7 +401,7 @@ auto counted(std::span<const material_set_unit> units, std::span<const material_
     const auto nominal = [&](float side) { return *std::ranges::prev(std::ranges::upper_bound(lengths, side, std::ranges::greater{})); };
     const auto bought = [&](auto&& faces) {
         const material_set_unit& unit = *std::ranges::begin(faces);
-        const auto left = extent(unit);
+        const auto left = measured(unit, lists.nominal.corners);
         const bool parted = std::ranges::any_of(faces, [&](const material_set_unit& face) { return face.piece != unit.piece; });
         const auto whole = widest(unit);
         const std::array sides{parted ? whole[0U] : left.length + unit.splay.x, parted ? whole[1U] : left.height + unit.splay.y, unit.piece_depth};
@@ -390,22 +413,27 @@ auto counted(std::span<const material_set_unit> units, std::span<const material_
         return from_stock ? Item{.lot = unit.lot, .kind = itself ? unit.kind : 0U, .stock = stock, .sawing = *from_stock}
                           : Item{.lot = unit.lot, .kind = unit.kind, .stock = own, .sawing = from_own()};
     };
-    const auto shares =
-        sorted | std::views::chunk_by([&](const material_set_unit& a, const material_set_unit& b) { return batch(a) == batch(b); }) | std::views::transform(shared) | std::ranges::to<std::vector>();
+    const auto shares_of = [&](const auto& pieces) {
+        return pieces
+               | std::views::chunk_by([&](const material_set_unit& a, const material_set_unit& b) { return batch(a) == batch(b); })
+               | std::views::transform(shared)
+               | std::ranges::to<std::vector>();
+    };
+    const auto shares = lists.placed ? shares_of(sorted(lists.placed->units)) : shares_of(stock_units);
     const auto least = [&](float Share::* side) {
         const auto found = std::ranges::fold_left(shares | std::views::transform(side), none, std::ranges::min);
         return std::isfinite(found) ? found : 0.0F;
     };
     return {
         .tallies = shares | std::views::transform(&Share::tally) | std::ranges::to<std::vector>(),
-        .orders = ordered(sorted | of_unit | std::views::transform(bought) | std::ranges::to<std::vector>(), saw),
+        .orders = ordered(stock_units | of_unit | std::views::transform(bought) | std::ranges::to<std::vector>(), saw),
         .narrowest = {least(&Share::length), least(&Share::height)}
     };
 }
 
 // --- [RECORDS]
 
-auto shown(const Graph& graph) -> std::vector<std::size_t> {
+auto shown(const Graph& graph, std::size_t node_number) -> std::vector<std::size_t> {
     struct Reached {
         std::vector<bool> used;
         std::vector<std::size_t> surfaces{};
@@ -421,7 +449,7 @@ auto shown(const Graph& graph) -> std::vector<std::size_t> {
         return held;
     };
     Reached start{.used = std::vector<bool>(count + 1U)};
-    start.used[count] = true;
+    start.used[node_number != 0U ? node_number : count] = true;
     return std::ranges::fold_left(std::views::iota(1UZ, count + 1U) | std::views::reverse, std::move(start), step).surfaces;
 }
 
@@ -653,9 +681,18 @@ auto layout_record(const material_design& design, std::span<const material_node>
         return followed_stages(graph)
             .and_then([&](const std::vector<Followed_stage>& followed) {
                 const auto first = [&](std::optional<Layout_record> held, std::size_t surface) {
-                    return held ? std::expected<std::optional<Layout_record>, Failure>{std::move(held)} : laid(built.nodes[surface - 1U], surface, followed[surface - 1U]);
+                    const auto earlier = [&] {
+                        return laid(built.nodes[surface - 1U], surface, followed[surface - 1U]).transform([&](std::optional<Layout_record> found) {
+                            const auto fired = [&] {
+                                found->firing = Firing{.stage = held->stage, .made = std::move(held->made)};
+                                return std::move(found);
+                            };
+                            return !held ? std::move(found) : !found ? std::move(held) : held->stage->name == "material_fired_clay" ? fired() : std::move(found);
+                        });
+                    };
+                    return (held ? held->divided() : node != 0U && surface != node) ? std::expected<std::optional<Layout_record>, Failure>{std::move(held)} : earlier();
                 };
-                return data::outcomes::fold(node != 0U ? std::vector{node} : shown(graph), std::optional<Layout_record>{}, first);
+                return data::outcomes::fold(shown(graph, node), std::optional<Layout_record>{}, first);
             })
             .and_then([&](std::optional<Layout_record> found) -> std::expected<Layout_record, Failure> {
                 return found ? std::expected<Layout_record, Failure>{*std::move(found)}
@@ -752,7 +789,7 @@ auto expected_units(std::span<const Unit_search> searches) -> material_unit_tota
     constexpr auto corners = 4U;
     const auto squares = [](const Unit_search& search) static { return (std::uint64_t{search.columns} + 2U) * (std::uint64_t{search.rows} + 2U); };
     const auto units = static_cast<std::uint32_t>(std::min(most, std::ranges::fold_left(searches | std::views::transform(squares), std::uint64_t{}, std::plus{})));
-    return {.units = units, .corners = corners * units};
+    return {.units = units, .corners = corners * units, .placed = 0U};
 }
 
 // --- [RESULTS]
@@ -927,7 +964,40 @@ auto facing(std::span<const Joint_side> sides, std::size_t own, const Set_units&
     return pairs;
 }
 
-auto joints_of(const Set_units& found, const Layout_record& record, simd_double2 repeat, double widest) -> std::vector<material_set_joint> {
+auto crossing_of(const Joint_side& side, simd_double2 at, simd_double2 normal) -> double {
+    const simd_double2 aside{-normal.y, normal.x};
+    const double span = simd_dot(aside, side.along);
+    const auto straight = [&] {
+        const double along = simd_dot(aside, at - side.from) / span;
+        return along >= 0.0 && along <= side.length ? simd_dot(side.from + side.along * along - at, normal) : double{none};
+    };
+    const auto curved = [&] {
+        const auto center = side.center();
+        const auto radius = simd_distance(center, side.from);
+        const auto offset = simd_dot(aside, center - at);
+        const auto reach = std::sqrt(std::max(0.0, radius * radius - offset * offset));
+        const auto way = std::copysign(1.0, side.bulge);
+        const auto distance = simd_dot(center - at, normal) + way * reach;
+        return std::abs(offset) <= radius && way * simd_dot(at + distance * normal - side.from, side.outward()) >= 0.0 ? distance : double{none};
+    };
+    return side.bulge != 0.0 ? curved() : span > 0.0 ? straight() : double{none};
+}
+
+auto joints_of(const Unit_lists& lists, const Layout_record& record, simd_double2 repeat, double widest) -> std::vector<material_set_joint> {
+    const auto& found = lists.nominal;
+    const auto placed = lists.placed ? joint_sides(*lists.placed) : std::vector<Joint_side>{};
+    const auto address = [](const material_set_unit& unit) static { return std::tuple{unit.region, unit.element, unit.zone, std::to_array(unit.address), unit.piece}; };
+    const auto located = [&](std::size_t index) { return std::pair{address(lists.faces().units[index]), index}; };
+    const auto positions = std::views::indices(lists.placed ? lists.placed->units.size() : 0UZ) | std::views::transform(located) | std::ranges::to<std::map>();
+    const auto position = [&](std::size_t index) { return lists.placed ? data::outcomes::find(positions, address(found.units[index])).value_or(placed.size()) : index; };
+    const auto distance = [&](std::size_t index, simd_double2 at, simd_double2 normal) {
+        const auto met = std::ranges::equal_range(placed, index, {}, &Joint_side::unit);
+        const auto nearest = [&](double held, const Joint_side& side) {
+            const auto next = crossing_of(side, at, normal);
+            return std::abs(next) < std::abs(held) ? next : held;
+        };
+        return std::ranges::fold_left(met, double{none}, nearest);
+    };
     const auto own = joint_sides(found);
     auto sides = repeated(own, repeat);
     const auto pairs = own.empty() ? std::vector<Joint_pair>{} : facing(sides, own.size(), found, widest);
@@ -987,7 +1057,9 @@ auto joints_of(const Set_units& found, const Layout_record& record, simd_double2
         const auto [from, to, bulge] = side.bulge == 0.0 ? straight() : rounded();
         const auto entry = std::size_t{std::max(side.joint, other.joint)};
         const auto number = entry > 0U && entry <= record.joints.size() ? record.joints[entry - 1U] : 0U;
-        return material_set_joint{
+        const auto first = position(side.unit);
+        const auto second = position(other.unit);
+        const material_set_joint drawn{
             .joint_name = called(record, number),
             .from = from,
             .to = to,
@@ -995,10 +1067,39 @@ auto joints_of(const Set_units& found, const Layout_record& record, simd_double2
             .width = static_cast<float>(pair.gap),
             .joint = number,
             .region = found.units[side.unit].region,
-            .units = {static_cast<std::uint32_t>(side.unit), static_cast<std::uint32_t>(other.unit)}
+            .units = {static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(second)}
         };
+        const auto laid = [&] -> std::optional<material_set_joint> {
+            const auto offset = other.from - own[pair.second % own.size()].from;
+            const auto center = [&](double share) {
+                const auto along = pair.low + share * (pair.high - pair.low);
+                const auto turned = [&] {
+                    const auto spoke = side.from - side.center();
+                    const auto way = std::copysign(1.0, side.bulge);
+                    const auto angle = way * along / simd_length(spoke);
+                    const simd_double2 radial{std::cos(angle) * spoke.x - std::sin(angle) * spoke.y, std::sin(angle) * spoke.x + std::cos(angle) * spoke.y};
+                    return std::pair{side.center() + radial, simd_normalize(radial) * way};
+                };
+                const auto [at, normal] = side.bulge != 0.0 ? turned() : std::pair{side.from + along * side.along, side.outward()};
+                const auto a = distance(first, at, normal);
+                const auto b = distance(second, at + pair.gap * normal - offset, -normal);
+                return std::pair{0.5 * (a - b) * normal, pair.gap - a - b};
+            };
+            const auto mid = center(0.5);
+            const auto shifted = [&](packed_float2 end, double share) {
+                const auto near = center(share);
+                const auto by = std::isfinite(near.second) ? near.first : mid.first;
+                return packed_float2{end.x + static_cast<float>(by.x), end.y + static_cast<float>(by.y)};
+            };
+            auto joint = drawn;
+            joint.width = static_cast<float>(std::max(0.0, mid.second));
+            joint.from = shifted(drawn.from, 0.125);
+            joint.to = shifted(drawn.to, 0.875);
+            return std::isfinite(mid.second) ? std::optional{joint} : std::nullopt;
+        };
+        return lists.placed ? laid() : std::optional{drawn};
     };
-    return pairs | std::views::transform(middle) | std::ranges::to<std::vector>();
+    return pairs | std::views::transform(middle) | std::views::join | std::ranges::to<std::vector>();
 }
 
 // --- [STARTS]
@@ -1094,16 +1195,23 @@ auto read(id<MTLBuffer> buffer, std::size_t count) -> std::span<const Item> {
 
 auto bound_layout(const Library& library, const Layout_record& layout, material_unit_site site) -> std::expected<Bound_layout, Failure> {
     return with_made_lists(*layout.stage, layout.made, {}).and_then([&](const Record_bytes& record) {
-        return uploaded(library.queue->memory(), record).transform([&](id<MTLBuffer> held) {
-            const auto textures = layout.made.pictures | std::views::transform([&](const Picture_slot& slot) { return borrowed(got<field_picture_slot>(layout.made.at(slot.at)).texture); });
-            auto present = textures | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; });
-            return Bound_layout{
-                .library = library,
-                .kernels = layout.kernels,
-                .record = {.buffer = held, .offset = record.laid_at(layout.at)},
-                .pictures = present | std::ranges::to<std::vector<id<MTLAllocation>>>(),
-                .site = site,
+        return uploaded(library.queue->memory(), record).and_then([&](id<MTLBuffer> held) {
+            const auto kiln = [&] {
+                return with_made_lists(*layout.firing->stage, layout.firing->made, {}).and_then([&](const Record_bytes& made) { return uploaded(library.queue->memory(), made); });
             };
+            const bool separate = site.fired != 0U && layout.firing && layout.stage->name != "material_fired_clay";
+            return (separate ? kiln() : std::expected<id<MTLBuffer>, Failure>{held}).transform([&](id<MTLBuffer> fire) {
+                const auto textures = layout.made.pictures | std::views::transform([&](const Picture_slot& slot) { return borrowed(got<field_picture_slot>(layout.made.at(slot.at)).texture); });
+                auto present = textures | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; });
+                return Bound_layout{
+                    .library = library,
+                    .kernels = layout.kernels,
+                    .record = {.buffer = held, .offset = record.laid_at(layout.at)},
+                    .firing = {.buffer = fire},
+                    .pictures = present | std::ranges::to<std::vector<id<MTLAllocation>>>(),
+                    .site = site,
+                };
+            });
         });
     });
 }
@@ -1117,8 +1225,31 @@ auto measured(const Bound_layout& layout) -> std::expected<material_unit_measure
     });
 }
 
-auto found_within(const Bound_layout& layout, std::span<const Unit_search> searches, material_unit_totals room) -> std::expected<std::expected<Set_units, material_unit_totals>, Failure> {
+auto placed_units(const Bound_layout& layout, material_unit_totals found, id<MTLBuffer> units, id<MTLBuffer> corners, id<MTLBuffer> seats) -> std::expected<Set_units, Failure> {
     scheduling::Storing storing{.memory = layout.library.get().queue->memory()};
+    const auto faces = storing.room<material_set_unit>(found.units, MTLResourceStorageModeShared);
+    const auto points = storing.room<material_set_corner>(found.placed, MTLResourceStorageModeShared);
+    return storing.outcome
+        .and_then([&] {
+            auto pass = layout.pass("_placed", MTLSizeMake(found.units, 1U, 1U));
+            pass.arguments.append_range(std::array<scheduling::Argument, 6U>{
+                {{.slot = 2U, .value = Range{.buffer = units}},
+                    {.slot = 3U, .value = Range{.buffer = corners}},
+                    {.slot = 4U, .value = Range{.buffer = seats}},
+                    {.slot = 5U, .value = Range{.buffer = faces}},
+                    {.slot = 6U, .value = Range{.buffer = points}},
+                    {.slot = 7U, .value = layout.firing}}
+            });
+            pass.written = {faces, points};
+            return layout.run(std::span{&pass, 1UZ});
+        })
+        .transform([&] { return arranged(read<material_set_unit>(faces, found.units), read<material_set_corner>(points, found.placed)); });
+}
+
+auto found_within(const Bound_layout& layout, std::span<const Unit_search> searches, material_unit_totals room) -> std::expected<std::expected<Unit_lists, material_unit_totals>, Failure> {
+    scheduling::Storing storing{.memory = layout.library.get().queue->memory()};
+    const bool laid = !searches.empty() && searches.front().window.state == material_unit_state_laid;
+    const auto seats = storing.room<material_unit_seat>(laid ? room.units : 0U);
     const auto totals = storing.copy(std::array{material_unit_totals{}});
     const auto units = storing.room<material_set_unit>(room.units, MTLResourceStorageModeShared);
     const auto corners = storing.room<material_set_corner>(room.corners, MTLResourceStorageModeShared);
@@ -1127,58 +1258,79 @@ auto found_within(const Bound_layout& layout, std::span<const Unit_search> searc
         auto window = search.window;
         window.unit_capacity = room.units;
         window.corner_capacity = room.corners;
-        pass.arguments.append_range(std::array<scheduling::Argument, 4U>{
-            {{.slot = 2U, .value = bytes(window)}, {.slot = 3U, .value = Range{.buffer = totals}}, {.slot = 4U, .value = Range{.buffer = units}}, {.slot = 5U, .value = Range{.buffer = corners}}}
+        pass.arguments.append_range(std::array<scheduling::Argument, 5U>{
+            {{.slot = 2U, .value = bytes(window)},
+                {.slot = 3U, .value = Range{.buffer = totals}},
+                {.slot = 4U, .value = Range{.buffer = units}},
+                {.slot = 5U, .value = Range{.buffer = corners}},
+                {.slot = 6U, .value = Range{.buffer = seats}}}
         });
-        pass.written = {totals, units, corners};
+        pass.written = {totals, units, corners, seats};
         return pass;
     };
     auto passes = searches | std::views::filter([](const Unit_search& search) static { return search.columns > 0U && search.rows > 0U; }) | std::views::transform(searched);
-    return storing.outcome.and_then([&] { return layout.run(passes | std::ranges::to<std::vector>()); }).transform([&] -> std::expected<Set_units, material_unit_totals> {
+    return storing.outcome.and_then([&] { return layout.run(passes | std::ranges::to<std::vector>()); }).and_then([&] -> std::expected<std::expected<Unit_lists, material_unit_totals>, Failure> {
         const auto found = read<material_unit_totals>(totals, 1U).front();
+        const auto finished = [&] {
+            Unit_lists lists{.nominal = arranged(read<material_set_unit>(units, found.units), read<material_set_corner>(corners, found.corners))};
+            const auto placed = [&] {
+                return placed_units(layout, found, units, corners, seats).transform([&](Set_units made) {
+                    lists.placed = std::move(made);
+                    return std::move(lists);
+                });
+            };
+            return laid && found.units > 0U ? placed() : std::expected<Unit_lists, Failure>{std::move(lists)};
+        };
+        const std::expected<Unit_lists, material_unit_totals> short_of_room{std::unexpected{found}};
         return found.units <= room.units && found.corners <= room.corners
-                   ? std::expected<Set_units, material_unit_totals>{arranged(read<material_set_unit>(units, found.units), read<material_set_corner>(corners, found.corners))}
-                   : std::unexpected{found};
+                   ? finished().transform([](Unit_lists lists) static { return std::expected<Unit_lists, material_unit_totals>{std::move(lists)}; })
+                   : std::expected<std::expected<Unit_lists, material_unit_totals>, Failure>{short_of_room};
     });
 }
 
-auto set_out(const Library& library, const Layout_record& record, const material_unit_request& request, std::uint32_t object) -> std::expected<Set_units, Failure> {
-    return bound_layout(library, record, {.object = object, .stretch = request.stretch, .tile = request.tile}).and_then([&](const Bound_layout& layout) {
-        return measured(layout).and_then([&](const material_unit_measure& measure) {
-            const auto regions = faces(record, request, measure);
-            return searches(regions, measure, request.state).and_then([&](const std::vector<Unit_search>& stated) {
-                return found_within(layout, stated, expected_units(stated))
-                    .and_then([&](std::expected<Set_units, material_unit_totals> found) -> std::expected<Set_units, Failure> {
-                        const auto again = [&](material_unit_totals needed) {
-                            return found_within(layout, stated, needed).and_then([](std::expected<Set_units, material_unit_totals> whole) static -> std::expected<Set_units, Failure> {
-                                return whole ? std::expected<Set_units, Failure>{*std::move(whole)} : failure(Cause::diverged, "a layout listed more units than it had counted a moment before");
-                            });
-                        };
-                        return found ? std::expected<Set_units, Failure>{*std::move(found)} : again(found.error());
-                    })
-                    .transform([&](const Set_units& found) {
-                        auto cut = cut_out(record, found, regions, measure);
-                        cut.repeat = measure.repeat;
-                        const bool once = request.region_count == 0U && record.edges.empty();
-                        const auto across = [&](float limit, float repeat) { return once && !std::isfinite(limit) ? double{repeat} : 0.0; };
-                        const simd_double2 repeat{across(measure.low.x, measure.repeat.x), across(measure.low.y, measure.repeat.y)};
-                        cut.joints = joints_of(cut, record, repeat, double{measure.widest});
-                        return cut;
-                    });
+auto set_out(const Library& library, const Layout_record& record, const material_unit_request& request, std::optional<const material_instance&> instance) -> std::expected<Unit_lists, Failure> {
+    const bool fired = request.state == material_unit_state_laid && (record.firing || record.stage->name == "material_fired_clay");
+    return bound_layout(library,
+        record,
+        {.object = instance ? instance->object : 0U, .stretch = request.stretch, .tile = request.tile, .instance = instance ? instance->instance : 0U, .fired = static_cast<std::uint32_t>(fired)})
+        .and_then([&](const Bound_layout& layout) {
+            return measured(layout).and_then([&](const material_unit_measure& measure) {
+                const auto regions = faces(record, request, measure);
+                return searches(regions, measure, request.state).and_then([&](const std::vector<Unit_search>& stated) {
+                    return found_within(layout, stated, expected_units(stated))
+                        .and_then([&](std::expected<Unit_lists, material_unit_totals> found) -> std::expected<Unit_lists, Failure> {
+                            const auto again = [&](material_unit_totals needed) {
+                                return found_within(layout, stated, needed).and_then([](std::expected<Unit_lists, material_unit_totals> whole) static -> std::expected<Unit_lists, Failure> {
+                                    return whole ? std::expected<Unit_lists, Failure>{*std::move(whole)} : failure(Cause::diverged, "a layout listed more units than it had counted a moment before");
+                                });
+                            };
+                            return found ? std::expected<Unit_lists, Failure>{*std::move(found)} : again(found.error());
+                        })
+                        .transform([&](const Unit_lists& found) {
+                            Unit_lists cut{.nominal = cut_out(record, found.nominal, regions, measure), .placed = found.placed.transform([&](const Set_units& placed) {
+                                               return cut_out(record, placed, regions, measure);
+                                           })};
+                            auto& faces_cut = cut.placed ? *cut.placed : cut.nominal;
+                            faces_cut.repeat = measure.repeat;
+                            const bool once = request.region_count == 0U && record.edges.empty();
+                            const auto across = [&](float limit, float repeat) { return once && !std::isfinite(limit) ? double{repeat} : 0.0; };
+                            const simd_double2 repeat{across(measure.low.x, measure.repeat.x), across(measure.low.y, measure.repeat.y)};
+                            faces_cut.joints = joints_of(cut, record, repeat, double{measure.widest});
+                            return cut;
+                        });
+                });
             });
         });
-    });
 }
 
 auto prepared(const material_design& design, std::optional<const material_instance&> instance, const material_unit_request& request) -> std::expected<Prepared, Failure> {
     const auto* const library = static_cast<const Library*>(design.host.get());
     const auto given = instance ? data::outcomes::borrowed(instance->given, instance->given_count) : std::span<const material_node>{};
     const auto published = [&](std::string_view kernel) { return library->queue->library(std::string{kernel}) != nil; };
-    return library == nullptr                             ? failure(Cause::unsupported, "the library was opened without a device")
-           : request.state != material_unit_state_set_out ? failure(Cause::unsupported, "units are listed as set out. Their fired shape is the stage's own and is not listed yet")
-                                                          : layout_record(design, given, instance ? instance->object : 0U, request.node, published).transform([&](Layout_record record) {
-                                                                return Prepared{.library = *library, .record = std::move(record)};
-                                                            });
+    return library == nullptr ? failure(Cause::unsupported, "the library was opened without a device")
+                              : layout_record(design, given, instance ? instance->object : 0U, request.node, published).transform([&](Layout_record record) {
+                                    return Prepared{.library = *library, .record = std::move(record)};
+                                });
 }
 
 }
@@ -1194,9 +1346,7 @@ extern "C" auto material_design_units_read(const material_design* design,
         const auto stated = data::outcomes::borrowed(instance);
         return prepared(*design, stated, *request).and_then([&](const Prepared& held) {
             const auto& [library, record] = held;
-            return set_out(library, record, *request, stated ? stated->object : 0U).transform([&](const Set_units& found) {
-                write(record, found, counted(found.units, found.corners, record.molded, request->saw), *list);
-            });
+            return set_out(library, record, *request, stated).transform([&](const Unit_lists& found) { write(record, found.faces(), counted(found, record.molded, request->saw), *list); });
         });
     }));
 }
@@ -1216,8 +1366,8 @@ extern "C" auto material_design_starts_read(const material_design* design,
             const auto beside = [&](material_landing up) { return landings | std::views::transform([up](material_landing along) { return std::pair{up, along}; }); };
             return data::outcomes::traverse(landings | std::views::transform(beside) | std::views::join, [&](const auto& landing) {
                 const auto [up, along] = landing;
-                return set_out(library, landed(record, along, up), *request, stated ? stated->object : 0U).transform([&](const Set_units& found) {
-                    return start_of(found, counted(found.units, found.corners, record.molded, request->saw), along, up, data::outcomes::borrowed(request->beyond, request->beyond_count));
+                return set_out(library, landed(record, along, up), *request, stated).transform([&](const Unit_lists& found) {
+                    return start_of(found.faces(), counted(found, record.molded, request->saw), along, up, data::outcomes::borrowed(request->beyond, request->beyond_count));
                 });
             });
         };
