@@ -295,7 +295,8 @@ struct Supplies {
 
 MEANING("Entry of a table of pieces that is asked at each turn, past the first, which holds the whole surface") static inline auto piece_entry(const uint key, const uint probe, const uint entries)
     -> uint {
-    return 1U + (mixed_word(key) + probe) % (entries - 1U);
+    const uint first = mixed_word(key);
+    return 1U + (first % (entries - 1U) + probe * (1U + mixed_word(~first) % (entries - 2U))) % (entries - 1U);
 }
 
 MEANING("Means of a measured property over each piece of a surface, a square of entries with the pieces at the left and their means at the right") struct Piece_means {
