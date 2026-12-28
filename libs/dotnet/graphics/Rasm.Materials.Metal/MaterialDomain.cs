@@ -16,7 +16,7 @@ public sealed record MaterialAtlas(
     [property: Description("Points in meters, with coverage in alpha. An alpha below 0 past the border of a chart gives the point the surface goes on at, so both sides of a seam agree")]
     IMTLTexture Positions,
     [property: Description("Width of one texel on the object")] UnitsNet.Length Pitch) {
-    [Description("Integer texture naming the chart of each texel. Omit where all texels join")]
+    [Description("Integer texture numbering the chart each texel lies in or past the border of. The top bit is set where the picture of a chart lies mirrored over the surface, seen from outside, and tells which side is out. Turn it over for positions of a body whose placement mirrors. Omit where all texels join and none is mirrored")]
     public Option<IMTLTexture> Charts { get; init; }
 
     [Description("Integer texture naming the material of each texel, and the one to form. Omit to form every covered texel")]
