@@ -14,7 +14,7 @@ dependencies = [
     "cyclopts>=5.5.1",                      # App and options of the `mahak` script
     "expression",                           # Results and options of every module
     "httpx2",                               # Questions to the models that judge, and photographed skies
-    "msgspec",                              # Kit, answer and grade records with their JSON codecs and the judges' answer schema
+    "msgspec",                              # Comparison, answer and grade records with their JSON codecs and the judges' answer schema
     "numpy",                                # Planes, crops and pairs
     "opencolorio",                          # Corrections and curve a captured clip is stored with
     "openimageio",                          # Native codes of each picture read and written without resampling

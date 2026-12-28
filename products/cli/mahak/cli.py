@@ -15,5 +15,4 @@ app.command(f"{_PACKAGE}.subjects.captures:shots", help="List the standard views
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-
 __all__ = ["app"]
