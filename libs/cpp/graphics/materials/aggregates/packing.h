@@ -89,13 +89,18 @@ typedef struct material_particle_shape {
 } material_particle_shape;
 
 typedef struct material_exposure {
-    float cut PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth ground off the cast face, particles lying whole behind the face at 0");
+    float cut PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth of this face below the form, behind which the particles lie whole. A deeper one cuts the same particles further in");
     float recess PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of binder washed from between the particles");
     float fillet PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height and reach of the binder climbing a held particle, half its size at most");
     float gap PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the crack around a particle that has come loose");
     float hold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean buried share of its height below which a particle falls out");
     float hold_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest departure of a particle from it");
     float loosening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Further buried share over which a particle is kept but loose");
+#ifdef __METAL_VERSION__
+    auto section(const Surface_location form, const float3 outward) const -> Surface_location { return {form.point - outward * cut, form.dx, form.dy}; }
+
+    auto section(const Surface_location form) const -> Surface_location { return section(form, form.normal()); }
+#endif
 } material_exposure;
 
 #ifdef __METAL_VERSION__
@@ -127,7 +132,7 @@ typedef struct material_packing {
     uint32_t seed MEANING("Draw of the stock");
 #ifdef __METAL_VERSION__
     template <bool Pores = false, typename Finish>
-    auto operator()(const Surface_location at, const Particle_exposure wash, const Bedding bedding, const Finish finish) const;
+    auto operator()(const Surface_location cast_face, const Particle_exposure wash, const Bedding bedding, const Finish finish) const;
 
     auto pores(const Surface_location at) const -> struct Aggregate_sample;
 
@@ -167,6 +172,8 @@ typedef struct material_aggregate {
     template <typename Finish>
     auto operator()(const struct Particle_bed bed, const Particle_exposure exposure, const Finish finish) const -> Surface_state;
 
+    auto operator()(const struct Particle_bed bed, const Particle_exposure exposure) const -> Surface_state;
+
     auto surface(const struct Aggregate_sample found, const material_particle_kind stone) const -> struct Particle_mineral;
 
     auto mean(const Dual_vector<material_packing_grades, 2> share, const float4 weights) const -> struct Particle_mineral;
@@ -174,6 +181,8 @@ typedef struct material_aggregate {
     auto weight(const uint index) const -> float4;
 
     auto weight() const -> float4;
+
+    auto mineral(const uint element, const uint grade = 0U) const -> uint;
 
     auto mineral(const struct Aggregate_sample found, const float4 weights) const -> uint;
 #endif
@@ -260,6 +269,8 @@ struct Aggregate_sample {
     Dual<2> prominence;
 
     auto occupied_share() const -> Dual<2> { return mix(fines, 1.0F, share + vacancy); }
+
+    auto textured(const material_fracture_walls face) const -> Dual<2>;
 };
 
 struct Particle_bed {
@@ -713,7 +724,7 @@ inline auto Particle_window::through(const material_packing& stock, const State 
 // --- [EXPOSURE]
 
 template <bool Pores, typename Finish>
-inline auto material_packing::operator()(const Surface_location at, const Particle_exposure wash, const Bedding bedding, const Finish finish) const {
+inline auto material_packing::operator()(const Surface_location cast_face, const Particle_exposure wash, const Bedding bedding, const Finish finish) const {
     struct Hit {
         Particle_site site;
         float distance = INFINITY;
@@ -739,8 +750,9 @@ inline auto material_packing::operator()(const Surface_location at, const Partic
     const material_exposure exposure = wash.settings;
     const Dual<2> level = wash.level;
     const Dual<2> depth = wash.depth;
-    const float3 area = metal::cross(at.dx, at.dy);
     const float3 normal = bedding.normal;
+    const Surface_location at = exposure.section(cast_face, normal);
+    const float3 area = metal::cross(at.dx, at.dy);
     const metal::float3x3 deformation = bedding.bend;
     const Dual<2> pixel = at.footprint(deformation);
     const Dual<2> half_pixel = 0.5F * pixel;
@@ -1116,6 +1128,10 @@ static inline auto granular_field(const material_fracture_walls walls, const Sur
     };
 }
 
+inline auto Aggregate_sample::textured(const material_fracture_walls face) const -> Dual<2> {
+    return share.value > 0.0F && face.amplitude * face.reach > 0.0F ? granular_field(face, stock, bend, element, origin)(0) : Dual<2>();
+}
+
 static inline auto mixed(const material_particle_kind first, const material_particle_kind second, const float share) -> material_particle_kind {
     const float clarity = metal::mix(first.clarity, second.clarity, share);
     const float through = safe_div(share * second.clarity, clarity);
@@ -1136,6 +1152,8 @@ inline auto material_aggregate::weight(const uint index) const -> float4 { retur
 inline auto material_aggregate::weight() const -> float4 {
     return fold(Steps<material_particle_kinds>(), float4(0.0F), [&](const uint index, const float4 sum) { return sum + weight(index); });
 }
+
+inline auto material_aggregate::mineral(const uint element, const uint grade) const -> uint { return mineral(Aggregate_sample{.grade = grade, .element = element}, weight()); }
 
 inline auto material_aggregate::mineral(const Aggregate_sample found, const float4 weights) const -> uint {
     const float rank = unit_draws(pcg(uint3(found.element, packing.seed, 4U))).x;
@@ -1213,6 +1231,10 @@ inline auto material_aggregate::operator()(const Particle_bed bed, const Particl
         return face.state.with<&Surface_state::pores>(pores).raised(found.relief + paste * exposed + face.grains);
     };
     return poured(at, exposure, bed.bedding, rendered);
+}
+
+inline auto material_aggregate::operator()(const Particle_bed bed, const Particle_exposure exposure) const -> Surface_state {
+    return (*this)(bed, exposure, [](const Particle_mineral& stone, const Aggregate_sample&) { return Particle_finish{.surface = stone.surface}; });
 }
 
 #endif
