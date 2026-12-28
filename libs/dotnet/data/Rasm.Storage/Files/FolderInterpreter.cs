@@ -67,7 +67,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
         => IO.lift(static () => Atom((Folders: HashSet<FolderPath>(), Receipts: Seq<object>())))
             .Bind(touched => staged(new FolderInterpreter(Now, _address, _stages, Some(touched)))
                 .MapFail(error => StorageFailure.Interrupted(touched.Value.Receipts, error))
-                .Ensuring(touched.ValueIO.Bind(held => FilePublication.Flushed(toSeq(held.Folders), _address.Durability)
+                .Ensuring(touched.ValueIO.Bind(held => _address.Durability.Flush(toSeq(held.Folders))
                     .MapFail(error => StorageFailure.After(held.Receipts, error)))));
 
     private IO<Unit> Touched(FolderPath folder, object? receipt = null)
@@ -77,29 +77,29 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
     // --- [DOCUMENTS]
 
     protected internal override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key)
-        => _address.Documents(collection, key).Map(rows => Execution.Direct(FilePublication.Answered(key,
+        => _address.Documents(collection, key).Map(rows => Execution.Direct(NativeFiles.Answered(key,
             rows.FoldM(
                 Option<Stored<EncodedBytes>>.None,
                 (found, row) => found.IsSome
                     ? IO.pure(found)
                     : Pinned(row.Path, held => ReadDocument(key, row.Kind, row.Path, held.Stream, held.Entry)))
-            | @catch(FilePublication.Missing, static _ => IO.pure(Option<Stored<EncodedBytes>>.None)))));
+            | @catch(NativeFiles.Missing, static _ => IO.pure(Option<Stored<EncodedBytes>>.None)))));
 
     protected internal override Fin<Execution<Revision>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => from rows in _address.Documents(collection, key)
            let target = rows.First(row => row.Kind == content.Kind).Path
            let current = Probed(rows.Map(static row => row.Path))
-           select Execution.Direct(FilePublication.Answered(target, Digested(
+           select Execution.Direct(NativeFiles.Answered(target, Digested(
                        target.Folder,
                        DigestKind.Xxh128,
-                       FilePublication.Writing(content.Bytes),
+                       BlobSource.Writing(content.Bytes),
                        staged => Placed(staged, target, current, when, version, new BlobHeaders())))
                    .Map(static entry => entry.Revision),
                revision => (Key: key, Revision: revision));
 
     protected internal override Fin<Execution<bool>> DeleteDocument(string collection, string key, Option<Precondition> when)
         => _address.Documents(collection, key).Map(rows => Execution.Direct(
-            FilePublication.Answered(key, Removed(rows[0].Path.Folder, Probed(rows.Map(static row => row.Path)), when)), _ => (collection, key)));
+            NativeFiles.Answered(key, Removed(rows[0].Path.Folder, Probed(rows.Map(static row => row.Path)), when)), _ => (collection, key)));
 
     protected internal override Fin<Execution<Seq<Stored<Unit>>>> ListDocuments(string collection, Page page)
         => _address.ResolvedFolder(collection).Map(folder => Execution.Direct(Documents(folder, page, static (key, _, _, _, held) => IO.pure(held.Describe(key, unit)))));
@@ -119,19 +119,19 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
     // --- [BLOBS]
 
     protected internal override Fin<Execution<Option<BlobMeta>>> HeadBlob(string key)
-        => _address.ResolvedFile(key).Map(path => Execution.Direct(FilePublication.Answered(key, Entry(path).Map(found => found.Map(held => held.Describe(key))))));
+        => _address.ResolvedFile(key).Map(path => Execution.Direct(NativeFiles.Answered(key, Entry(path).Map(found => found.Map(held => held.Describe(key))))));
 
     protected internal override Fin<Execution<Option<(BlobMeta Meta, Stream Content)>>> ReadBlob(string key, BlobRead read, Option<Revision> revision = default)
-        => _address.ResolvedFile(key).Map(path => Execution.Direct(FilePublication.Answered(key, OpenPinned(path)
+        => _address.ResolvedFile(key).Map(path => Execution.Direct(NativeFiles.Answered(key, OpenPinned(path)
             .Transferring(found => found.Traverse(held => OpenStream(key, read, revision, held.Stream, held.Entry)).As(), ReleasePinned)
-            | @catch(FilePublication.Missing, static _ => IO.pure(Option<(BlobMeta Meta, Stream Content)>.None)))));
+            | @catch(NativeFiles.Missing, static _ => IO.pure(Option<(BlobMeta Meta, Stream Content)>.None)))));
 
     internal Fin<Execution<bool>> ConfirmBlob(FileReceipt receipt)
-        => _address.ResolvedFile(receipt.Key).Map(path => Execution.Direct(FilePublication.Answered(receipt.Key,
+        => _address.ResolvedFile(receipt.Key).Map(path => Execution.Direct(NativeFiles.Answered(receipt.Key,
             IO.lift(() => _address.Confined(path)).Bind(_ => use(path.OpenRead)
                 .Bind(content => RandomAccess.GetLength(content.SafeFileHandle) == receipt.ByteCount ? receipt.VerifyBytes(content) : IO.pure(value: false))
                 .Bracket())
-            | @catch(FilePublication.Missing, static _ => IO.pure(value: false)))));
+            | @catch(NativeFiles.Missing, static _ => IO.pure(value: false)))));
 
     private static IO<(BlobMeta Meta, Stream Content)> OpenStream(string key, BlobRead read, Option<Revision> revision, FileStream content, SidecarEntry held)
         => from matched in IO.lift(Fault.Unless(revision.ForAll(expected => expected == held.Revision), StorageReason.Conflict, (Key: key, Expected: revision, held.Revision)))
@@ -162,7 +162,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
         };
 
         IO<WriteOutcome<FileReceipt>> Write(Func<Stream, IO<Unit>> encode, BlobHeaders effective)
-            => FilePublication.Answered(destination.Folder, Digested(destination.Folder, destination.Digest, encode, staged =>
+            => NativeFiles.Answered(destination.Folder, Digested(destination.Folder, destination.Digest, encode, staged =>
                 destination.Named.Match(
                     Some: path => At(destination.Key, path, staged, when, effective),
                     None: () => {
@@ -181,7 +181,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
     protected internal override Fin<Execution<bool>> DeleteBlob(string key, Option<Precondition> when)
         => _address.ResolvedFile(key).Map(path => Execution.Direct(
-            FilePublication.Answered(key, Removed(path.Folder, Probed(Seq(path)), when)), _ => key));
+            NativeFiles.Answered(key, Removed(path.Folder, Probed(Seq(path)), when)), _ => key));
 
     // --- [QUEUES]
 
@@ -216,12 +216,12 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
     private IO<Option<PinnedFile>> OpenPinned(FilePath path)
         => (from confined in IO.lift(() => _address.Confined(path))
-            from opened in FilePublication.OffUi(IO.lift(path.OpenRead)).Transferring(stream =>
+            from opened in NativeFiles.OffUi(IO.lift(path.OpenRead)).Transferring(stream =>
                 from fileId in FilePublication.Identity(stream.SafeFileHandle, path)
                 from entry in Metadata(path, stream, RandomAccess.GetLength(stream.SafeFileHandle), File.GetLastWriteTimeUtc(stream.SafeFileHandle), fileId)
                 select new PinnedFile(stream, entry, fileId))
             select Some(opened))
-            | @catch(FilePublication.Missing, static _ => IO.pure(Option<PinnedFile>.None));
+            | @catch(NativeFiles.Missing, static _ => IO.pure(Option<PinnedFile>.None));
 
     private IO<Option<T>> Pinned<T>(FilePath path, Func<PinnedFile, IO<T>> read)
         => OpenPinned(path).Using(found => found.Traverse(read).As(), ReleasePinned);
@@ -284,9 +284,8 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
            from written in source switch {
                BlobSource.Stored stored => IO.lift(_address.ResolvedFile(stored.Key))
                    .Bind(existing => ReadCopy(existing, stored.Key, (encode, inherited) => WithHeaders(path, encode, headers.Over(inherited)))),
-               BlobSource.PathWriter native when headers != new BlobHeaders() =>
-                   FilePublication.CapturePath(path.Folder, (native.Suffix | path.Extension).IfNone(FilePublication.Temporary), Contained, native.Write,
-                       staged => WithHeaders(path, BlobSource.Copy(() => IO.lift(staged.OpenRead)), headers)),
+               BlobSource.PathWriter native when headers != new BlobHeaders() => FileStage.Use(path, stage => stage.Write(path, native)
+                   .Bind(staged => WithHeaders(path, BlobSource.Copy(() => IO.lift(staged.OpenRead)), headers))),
                BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.Input or BlobSource.PathWriter
                    => headers == new BlobHeaders() ? source.WriteTo(path, FileWriteMode.Overwrite, Contained)
                        : IO.lift(source.Encoder).Bind(encode => WithHeaders(path, encode, headers)),
@@ -309,18 +308,16 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
                 .Map(static _ => unit));
 
     private IO<Unit> Deleted(FilePath path)
-        => FilePublication.OffUi(IO.lift(() => File.Delete(path)).Bind(_ => FilePublication.AfterClaim(
+        => NativeFiles.OffUi(IO.lift(() => File.Delete(path)).Bind(_ => FilePublication.AfterClaim(
             IO.lift(Beside(path, FolderAddress.Meta)).Bind(meta => Unrecorded(meta)), path)));
 
     private IO<T> Digested<T>(FolderPath folder, DigestKind digest, Func<Stream, IO<Unit>> encode, Func<(FilePath Path, ContentDigest Digest, long ByteCount), IO<T>> publish)
-        => IO.lift(() => _address.Confined(folder)).Bind(_ => FilePublication.Staged(
-            folder,
-            _address.Durability,
-            stream => IO.lift(() => new DigestStream(stream, digest, leaveOpen: true)).Using(hashing =>
-                from written in encode(hashing)
-                from verified in hashing.Finish()
-                select (Digest: verified, ByteCount: hashing.Position)),
-            (path, hashed) => publish((path, hashed.Digest, hashed.ByteCount))));
+        => IO.lift(() => _address.Confined(folder)).Bind(_ => NativeFiles.Answered(folder, FileStage.Use(folder, stage => stage.Encoded(folder, _address.Durability,
+                stream => IO.lift(() => new DigestStream(stream, digest, leaveOpen: true)).Using(hashing =>
+                    from written in encode(hashing)
+                    from verified in hashing.Finish()
+                    select (Digest: verified, ByteCount: hashing.Position)))
+            .Bind(staged => publish((staged.Path, staged.Value.Digest, staged.Value.ByteCount))))));
 
     private IO<SidecarEntry> Placed((FilePath Path, ContentDigest Digest, long ByteCount) staged, FilePath target, IO<Option<(FilePath Path, SidecarEntry Entry)>> current,
         Option<Precondition> when, Option<int> schemaVersion, BlobHeaders headers, Option<FileReceipt> seal = default,
@@ -347,13 +344,13 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
                     target,
                     when.Exists(static held => held is Precondition.Absent) ? FileWriteMode.CreateNew : FileWriteMode.Overwrite,
                     durable || seal.IsSome ? _address.Durability : Flushing,
-                    Some(previousSidecar.Match(
+                    previousSidecar.Match(
                         Some: kept => Record(meta, kept),
-                        None: () => FilePublication.OffUi(Unrecorded(meta) | @catch(FilePublication.Missing, static _ => IO.pure(unit))))),
-                    Some(Touched(target.Folder, receipt).Bind(_ => accepted?.Invoke(entry) ?? unitIO)),
+                        None: () => NativeFiles.OffUi(Unrecorded(meta) | @catch(NativeFiles.Missing, static _ => IO.pure(unit)))),
+                    Touched(target.Folder, receipt).Bind(_ => accepted?.Invoke(entry) ?? unitIO),
                     receipt)
             from superseded in FilePublication.AfterClaim(found.Filter(held => held.Path != target)
-                .Traverse(held => Deleted(held.Path).Bind(_ => FilePublication.Flushed(target.Folder, Flushing))).As(), receipt)
+                .Traverse(held => Deleted(held.Path).Bind(_ => Flushing.Flush(target.Folder))).As(), receipt)
             select entry);
 
     private IO<WriteOutcome<FileReceipt>> Deduplicated(FilePath path, string key, (FilePath Path, ContentDigest Digest, long ByteCount) staged, Error error)
@@ -374,14 +371,14 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             select found.IsSome));
 
         IO<Unit> Remove((FilePath Path, SidecarEntry Entry) held)
-            => Deleted(held.Path).Bind(_ => FilePublication.AfterClaim(Touched(folder, held.Path).Bind(_ => FilePublication.Flushed(folder, Flushing)), held.Path));
+            => Deleted(held.Path).Bind(_ => FilePublication.AfterClaim(Touched(folder, held.Path).Bind(_ => Flushing.Flush(folder)), held.Path));
     }
 
     // --- [LOCKS]
 
     internal static IO<T> Locked<T>(FolderPath folder, FolderAddress address, IO<T> body)
         => Serialized(folder.To(),
-            (from created in FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(folder)))
+            (from created in NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(folder)))
              from lockPath in IO.lift(FilePath.From(Path.Join(folder.To(), FolderAddress.Lock)))
              from value in StageLock.WaitAcquire(lockPath, unlinkOnDispose: address.Owner is FolderOwner.Caller).Using(_ => body, static (lease, result) => Released(IO.lift(lease.Dispose), result))
              select value).Ensuring(Vacated(address, folder)));
@@ -389,7 +386,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
     internal static IO<Unit> Vacated(FolderAddress address, FolderPath folder)
         => address.Owner switch {
             FolderOwner.Store => unitIO,
-            FolderOwner.Caller => FilePublication.OffUi(IO.lift(() => toSeq(SuperLinq.SuperEnumerable.Generate(folder.To(), static held => Path.GetDirectoryName(held) ?? held)
+            FolderOwner.Caller => NativeFiles.OffUi(IO.lift(() => toSeq(SuperLinq.SuperEnumerable.Generate(folder.To(), static held => Path.GetDirectoryName(held) ?? held)
                         .TakeWhile(held => FolderPath.IsWithin(address.Staging, held))
                         .TakeWhile(static held => !Directory.EnumerateFileSystemEntries(held).Any()))
                     .Iter(static held => Directory.Delete(held)))

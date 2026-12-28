@@ -92,7 +92,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
     // --- [READS]
 
     internal Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where)
-        => address.ResolvedFolder(queue).Map(folder => Execution.Direct(FilePublication.Answered(queue,
+        => address.ResolvedFolder(queue).Map(folder => Execution.Direct(NativeFiles.Answered(queue,
             from at in now
             from rows in where.Id.Match(Some: id => Row(Located(folder, id)).Map(static row => row.ToSeq()), None: () => Rows(folder))
             let ordered = toSeq(rows.Filter(row => Admitted(row, where, at)).OrderBy(static row => row.Id))
@@ -110,7 +110,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
 
     internal Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention)
         => Fault.Unless(retention.SilentSubscribers.IsNone, StorageReason.Unsupported, (Engine: typeof(FolderInterpreter), retention.SilentSubscribers)).Map(_ =>
-            Execution.Direct(FilePublication.Answered(address.Root, address.Root.Files([s_work], SearchOption.AllDirectories)
+            Execution.Direct(NativeFiles.Answered(address.Root, address.Root.Files([s_work], SearchOption.AllDirectories)
                 .Bind(files => files.Map(static file => file.Folder).Distinct().MapM(folder => Maintained(folder, mode, retention)))
                 .Map(static steps => steps.Flatten().Strict()))));
 
@@ -145,6 +145,6 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
     private IO<Unit> Written(FolderPath folder, WorkRow row) => FilePublication.Write(Located(folder, row.Id), row, s_codec, durability: address.Durability);
 
     private Fin<Execution<T>> Exclusive<T>(string queue, Func<FolderPath, Instant, IO<T>> body)
-        => address.ResolvedFolder(queue).Map(folder => Execution.Direct(FilePublication.Answered(queue,
+        => address.ResolvedFolder(queue).Map(folder => Execution.Direct(NativeFiles.Answered(queue,
             IO.lift(() => address.Confined(folder.To())).Bind(_ => FolderInterpreter.Locked(folder, address, now.Bind(at => body(folder, at))))), static value => value));
 }
