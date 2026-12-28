@@ -208,10 +208,10 @@ static inline auto scattered(const Scattered_marks marks, const float2 point, co
             const float power = round ? 2.0F : 1.0F;
             const float held = law.mean(power);
             const float along = round ? metal::sqrt(filled) : held;
-            const float variance = law.mean(2.0F * power) / (held * held) * (1.0F + seen) / ((1.0F - seen) * density * filled);
-            const float number = shot_noise(laid, texel * metal::transpose(frame), metal::float2x2(0.0F), float2(along, filled / along), variance, branch(own, 2U), leaning).share;
-            const float gathered = metal::mix(1.0F, bursts(laid, branch(own, 1U)), frequency_clamp(texel / marks.burst));
-            return Poisson_points<2>::mean_share(density * number * gathered, filled, seen) * (1.0F - 0.5F * marks.variation);
+            const float lying = density * filled * metal::mix(1.0F, bursts(laid, branch(own, 1U)), frequency_clamp(texel / marks.burst));
+            const float variance = law.mean(2.0F * power) / (held * held) * safe_div(1.0F + seen, (1.0F - seen) * lying);
+            const Shot_noise number = shot_noise(laid, texel * metal::transpose(frame), metal::float2x2(0.0F), float2(along, filled / along), variance, branch(own, 2U), leaning);
+            return Poisson_points<2>::mean_share(lying, number.share * (1.0F + 0.5F * lying * number.variance), seen) * (1.0F - 0.5F * marks.variation);
         };
         const float mean = seen < 1.0F && filled > 0.0F ? unseen() : 0.0F;
         return Mark_cover{mean + seen * near.covered, seen * near.rim, seen * near.level, seen * (frame * near.slope)};

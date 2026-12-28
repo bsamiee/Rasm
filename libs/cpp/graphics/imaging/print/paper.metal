@@ -345,21 +345,16 @@ static inline auto ripped(const Rip rip, const uint row, const Path path, const 
     const auto split = [&] {
         const float2 along(metal::dot(point, grain), wedge(grain, point));
         const float patches = roughened(along / float2(4.0F, 1.0F), 2.0F * metal::max(rip.straying, rip.core), texel, branch(field, 1U));
-        return share_below(rip.splitting, patches, texel / metal::max(rip.straying, rip.core));
+        return texel * (share_below(rip.splitting, patches, texel / metal::max(rip.straying, rip.core)) - 0.5F);
     };
-    const auto followed = [&] {
-        const float beyond = rip.ply * metal::exp2(1.2F * roughened(point, 3.0F * metal::max(rip.ply, texel), texel, branch(field, 2U)));
-        return shape_coverage(-(edge + beyond), metal::max(texel, metal::abs(fiber)));
-    };
-    const bool past = !opened && edge < 0.0F;
-    const float remains = metal::max(past && rip.splitting > 0.0F ? split() : 0.0F, past && rip.ply > 0.0F ? followed() : 0.0F);
+    const auto followed = [&] { return edge + rip.ply * metal::exp2(1.2F * roughened(point, 3.0F * metal::max(rip.ply, texel), texel, branch(field, 2U))); };
     const float2 toward = safe_normalize(found.offset) * (opened ? 1.0F : -inward);
     return {
-        remains > 0.0F ? metal::mix(edge, metal::abs(edge), remains) : edge,
-        remains > 0.0F ? 1.0F : 1.0F - shape_coverage(core - edge, metal::max(texel, metal::abs(fiber))),
+        !opened && edge < 0.5F * texel ? metal::max3(edge, rip.splitting > 0.0F ? split() : edge, rip.ply > 0.0F ? followed() : edge) : edge,
+        1.0F - shape_coverage(core - edge, metal::max(texel, metal::abs(fiber))),
         toward,
-        remains > 0.0F ? 0.45F : metal::mix(0.35F, 1.0F, metal::smoothstep(0.0F, metal::max(core, texel), edge)),
-        (1.0F - remains) * rip.lift * (0.4F + 0.6F * slant) * uneven
+        metal::mix(!opened && (edge < 0.0F || rip.ply > 0.0F) ? 0.45F : 0.35F, 1.0F, metal::smoothstep(0.0F, metal::max(core, texel), edge)),
+        edge > 0.0F ? rip.lift * (0.4F + 0.6F * slant) * uneven : 0.0F
     };
 }
 

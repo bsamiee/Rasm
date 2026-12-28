@@ -113,11 +113,12 @@ typedef struct SUBJECT(age) Paper_rip {
     float opening PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Widest gap of an opened rip, at the edge it starts from or in the middle of a gash") USUAL(0.0F, 0.02F);
     float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the fibers turn the rip toward the grain of the sheet, 0 holding to the drawn line") USUAL(0.2F, 0.8F);
     float straying PARAMETER(parameter_unit_meter, 1.0e-4F, 0.1F, "Distance from the drawn line at which the hand pulls the rip back to it") USUAL(1.0e-3F, 0.01F);
-    float core PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Mean width of the inner layer left bare where the sheet split through its thickness") USUAL(3.0e-4F, 5.0e-3F);
+    float core PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Median width of the inner layer left bare where the sheet split through its thickness") USUAL(3.0e-4F, 5.0e-3F);
     float splitting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the area torn away where the face alone came off and the inner layer stayed on what it was pasted to");
-    float ply PARAMETER(
-        parameter_unit_meter, 0.0F, 0.5F, "Mean distance past the border of the print at which the back of a pasted sheet tears off in its turn, by a border of its own. 0 takes face and back at once")
-        USUAL(0.0F, 0.04F);
+    float ply PARAMETER(parameter_unit_meter,
+        0.0F,
+        0.5F,
+        "Median distance past the border of the print at which the back of a pasted sheet tears off in its turn, by a border of its own. 0 takes face and back at once") USUAL(0.0F, 0.04F);
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the lip of the tear stands off") USUAL(0.0F, 2.0e-3F);
 } Paper_rip;
 
