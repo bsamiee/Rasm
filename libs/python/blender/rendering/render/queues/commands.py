@@ -371,7 +371,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             row.progress(text=text, translate=False, factor=done)
             for command in fitting:
                 Button(OperatorCall(command, {"queue": held.key}), text="").draw(row, context, addon)
-            for reason in held.failures:
+            for reason in held.failures(timeout):
                 layout.label_multiline(text=reason, translate=False, icon=ICONS[Status.FAILED])
         for held in finished:
             row = layout.row(align=True)
