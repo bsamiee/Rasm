@@ -1,5 +1,7 @@
 using System.Drawing;
+using System.Globalization;
 using System.Numerics;
+using LanguageExt.ClassInstances;
 using MaterialStudio.Editing;
 using MaterialStudio.Surfaces;
 using Rasm.Drafting;
@@ -21,6 +23,7 @@ using Rasm.RhinoCommon.Display.Capture;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render.Materials;
@@ -110,6 +113,34 @@ internal sealed record JointSection(UnitsNet.Length Width, Seq<(double Across, d
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class SampleSheet {
+    private sealed record Agreement(string By, string Distance, string Light, string Tolerance) {
+        internal static Option<(KeyName Section, DateTimeOffset Date)> Of(StudioState state)
+            => from date in StateEditor.Approval(state)
+               from subject in state.Held.Subject
+               from section in KeyName.Validated(string.Create(CultureInfo.InvariantCulture, $"Sample {subject.Id} {date.UtcTicks}")).ToOption()
+               select (section, date);
+
+        internal static IO<Agreement> Read(RhinoDoc doc, KeyName section)
+            => UserText.Read(doc, Some(section)).Map(static words => new Agreement(words.Find(nameof(By)).IfNone(""), words.Find(nameof(Distance)).IfNone(""),
+                words.Find(nameof(Light)).IfNone(""), words.Find(nameof(Tolerance)).IfNone("")));
+
+        internal IO<Unit> Ask(RhinoDoc doc, KeyName section)
+            => StudioPanel.Interface.Ask(doc, new Question<Agreement>("Reference Panel", this, new Group<Agreement>(
+                Row.Of(static (Agreement held) => held.By) with { Name = "Agreed by" },
+                Row.Of(static (Agreement held) => held.Distance) with { Name = "Viewing distance", Help = "Include the unit of length." },
+                Row.Of(static (Agreement held) => held.Light) with { Name = "Light" },
+                Row.Of(static (Agreement held) => held.Tolerance) with { Name = "Accepted variation" })) { Accept = "Save in This Model" },
+                held => UserText.Write(doc, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(
+                    (nameof(By), Conversions.Present(held.By.Trim())), (nameof(Distance), Conversions.Present(held.Distance.Trim())),
+                    (nameof(Light), Conversions.Present(held.Light.Trim())), (nameof(Tolerance), Conversions.Present(held.Tolerance.Trim()))), Some(section)));
+
+        internal Seq<string> Notes => Seq(
+            Conversions.Present(By).Map(name => LocalText.Write("Agreed by {name}", ("name", name))),
+            Conversions.Present(Distance).Map(distance => LocalText.Write("Viewed from {distance}", ("distance", distance))),
+            Conversions.Present(Light).Map(light => LocalText.Write("Light: {light}", ("light", light))),
+            Conversions.Present(Tolerance).Map(tolerance => LocalText.Write("Accepted variation: {variation}", ("variation", tolerance)))).Choose(identity).Strict();
+    }
+
     private const int Widest = 4_096;
     private const uint Samples = 256u;
 
@@ -143,6 +174,11 @@ internal static class SampleSheet {
             Name = "Years in the last state",
             Shown = static state => state.Finish.Exists(static finish => !AgedDesign.Of(finish.Design).Controls.IsEmpty),
             Help = "The sheet shows the material as laid, after a third of these years, and after all of them.",
+        },
+        Row.Run<StudioState>("Reference Panel…", static state => Agreement.Of(state).ToFin(Fault.Of(RhinoReason.Missing, nameof(Agreement)))
+            .Map(row => Agreement.Read(state.Document, row.Section).Bind(held => held.Ask(state.Document, row.Section)))) with {
+            Shown = static state => Agreement.Of(state).IsSome,
+            Help = "Record who agreed to the approved state and how to compare deliveries with it. These words belong to this approval in this model.",
         },
         Row.Run<StudioState>("Save Sample Sheet…", static state => MaterialFiles.Formed(state, finish => Saved(state, finish))) with {
             Help = "A PDF with the material at the print scale over a ruler, three ages, the joint in section, the mix, counts and sources. Print it at actual size.",
@@ -208,6 +244,8 @@ internal static class SampleSheet {
                from wall in state.Finish.Filter(_ => listed.IsSome && !state.Selected.IsEmpty).Traverse(worn => new MaterialTarget.Surfaces(state.Targets).Reached(state.Document)
                    .Bind(reached => Placement.Laid(state, worn, reached))).As()
                from section in JointSection.Read(state.Document, finish, last, listed.Map(static held => held.Joints).IfNone([]))
+               from approval in Agreement.Of(state).Filter(_ => last.IsNone).Map(row => Agreement.Read(state.Document, row.Section)
+                   .Map(held => StateEditor.ApprovedOn(row.Date).Cons(held.Notes))).IfNone(() => IO.pure(Seq<string>()))
                from font in IO.lift(() => state.Document.DimStyles.Current.Font).OnMainThread
                let lettered = fun((string said, UnitsNet.Length x, UnitsNet.Length top) => Text(font, said, x, top, SampleLayout.Lettering))
                from sample in Picture(state.Document, finish, asked, layout.Sample, last)
@@ -221,7 +259,7 @@ internal static class SampleSheet {
                        LocalText.Write("Joint, {width} wide and {depth} deep, at {scale}", ("width", state.Units.Format(held.Width)),
                            ("depth", state.Units.Format(UnitsNet.Length.FromMeters(Quantities.Exact(held.Depth)))), ("scale", DeliverySettings.Named(state.Units, Magnified(held, layout.Section)))),
                        layout.Section.Left, layout.Section.Bottom - SampleLayout.Lettering * 0.6m)).ToSeq()
-                   + Noted(Notes(state, finish, bond, wall), layout.Notes, lettered)
+                   + Noted(finish.Design.State.Filter(_ => last.IsNone).ToSeq() + approval + Notes(state, finish, bond, wall), layout.Notes, lettered)
                    + Ruled(state, asked.Printed, layout.Sample).Map(tick => lettered(tick.Name, tick.At, layout.Sample.Bottom - UnitsNet.Length.FromMillimeters(5)))).Traverse(identity).As())
                select (sample.Cons(states) + Ruler(state, asked.Printed, layout.Sample) + section.Map(held => Profile(held, layout.Section)).ToSeq() + texts).Strict();
     }

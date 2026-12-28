@@ -65,15 +65,15 @@ internal static class StateEditor {
         => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Map(finish => state.With(bench =>
             bench.Comparing(new Subject.Draft(Guid.Empty, finish with { Design = design }, Some($"{state.Title}, {name}")), leads: true)));
 
-    private static string ApprovedOn(DateTimeOffset date)
+    internal static string ApprovedOn(DateTimeOffset date)
         => LocalText.Write("Approved on {date}", ("date", TimeZoneInfo.ConvertTime(date, TimeProvider.System.LocalTimeZone).ToString("D", LocalText.Culture)));
 
     internal static Error Refusal(Error error)
         => error.FindFault(MaterialReason.Approved).Bind(static fault => fault.SubjectAs<MaterialRefusal>()).Bind(static refusal => refusal.Approved)
             .Map<Error>(date => Error.New(error.Code, ApprovedOn(date), error)).IfNone(error);
 
-    private static Option<string> Approval(StudioState state)
-        => state.Finish.Bind(static finish => finish.Design.States.Find(row => Some(row.Name) == finish.Design.State).Bind(static row => row.Approved)).Map(ApprovedOn);
+    internal static Option<DateTimeOffset> Approval(StudioState state)
+        => state.Finish.Bind(static finish => finish.Design.States.Find(row => Some(row.Name) == finish.Design.State).Bind(static row => row.Approved));
 
     private static Item<T> Tile<T>(StudioState state, Option<string> name, Item<T> item) where T : notnull
         => item.Styled(picture: from finish in state.Finish
@@ -104,7 +104,7 @@ internal static class StateEditor {
     }
 
     internal static Group<StudioState> States { get; } = new([
-        StudioTools.Note("Approval", Approval),
+        StudioTools.Note("Approval", static state => Approval(state).Map(ApprovedOn)),
         .. MaterialEditor.States(Built, TimeProvider.System, ApprovedOn).Under(StudioState.Designed.Read, Changed).Rows
             .Rewritten<Field<StudioState, Option<string>>>(static field => field with { Face = (state, name) => Tile(state, name, field.Face(state, name)) }),
         Row.Change<StudioState>("Unlock", static state => StudioState.Designed.Changed(state, design =>
