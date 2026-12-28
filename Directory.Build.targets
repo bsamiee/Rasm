@@ -146,8 +146,9 @@
 
     <ItemGroup Label="Native Assets">
         <_BoundLibrary Include="@(BindingHeader->HasMetadata('LibraryPath')->WithoutMetadataValue('LibraryScope', 'System')->'%(LibraryPath)'->Distinct())" />
-        <NativeLibrary Update="@(_BoundLibrary)" BindingDigest="$(_BindingOutputDir)%(_BoundLibrary.MethodClassName).digest" />
-        <NxOutput Include="@(NativeLibrary->HasMetadata('BindingDigest')->'%(BindingDigest)')" />
+        <NativeLibrary Update="@(_BoundLibrary)" MethodClassName="%(_BoundLibrary.MethodClassName)" />
+        <NativeLibrary Update="@(NativeLibrary->HasMetadata('MethodClassName'))" BindingDigest="$(_BindingOutputDir)%(MethodClassName).digest" />
+        <NxOutput Include="@(NativeLibrary->HasMetadata('BindingDigest')->'%(BindingDigest)'->Distinct())" />
         <NativeLibrary Update="@(NativeLibrary)" NxImplicitDependency="$([MSBuild]::ValueOrDefault('%(NxImplicitDependency)', '%(Identity)'))" RuntimeIdentifiers="$([MSBuild]::ValueOrDefault('%(RuntimeIdentifiers)', '$(NativeRuntimeIdentifiers)'))" PipelineArchive="%(Identity).mtl4archive" />
         <_NativeFile Include="@(NativeLibrary->'%(NxImplicitDependency)/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" />
         <_NativeFile Include="@(NativeLibrary->'%(NxImplicitDependency)/lib%(Identity).so')" RuntimeIdentifier="linux-arm64" />

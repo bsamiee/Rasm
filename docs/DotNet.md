@@ -544,7 +544,7 @@ Add a native library:
 1. Name the C library in `InterfaceLibrary`, and state `SupportedPlatforms` where it builds for fewer than every system. For a precompiled graphics library, `MetalLibrary` names its CMake target and `MetalResource` selects a resource name other than the assembly name
 2. Add `BindingHeader` rows for headers ClangSharp binds, from `$(NativeSources)`, the `libs/cpp` folder of the same category
 3. Give each library a binding set with its own `MethodClassName` and `LibraryPath`. Name the same set on `InterfaceHeader` when its published headers differ from its bindings. Sets sharing an interface use `ImportLibrary` when their functions belong to a library other than `InterfaceLibrary`. Use `BindingRemap` for renamed declarations
-4. Add a `NativeLibrary` row for each further library, and `NxImplicitDependency` where its C++ project has another name
+4. Add a `NativeLibrary` row for each further library. Set `NxImplicitDependency` where its C++ project has another name and `MethodClassName` when it implements the same binding set as another library
 5. Give callers a record with typed units and fill the native one from it. State `Access="Public"` on a set callers hand to native code of their own or read in bulk
 6. Run `nx build <project>`, which builds the native project first through `NxImplicitDependency`
 
