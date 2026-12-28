@@ -11,34 +11,21 @@
                 "cords": {
                     "rope": {
                         "strand": {
-                            "color": [0.23, 0.17, 0.093],
+                            "color": [0.271, 0.204, 0.116],
                             "melange": { "blend": { "color": [0.29, 0.22, 0.13] } },
                             "diameter": 0.01696,
-                            "ply_twist": -2.3,
-                            "twist": 11,
-                            "looseness": 0.05,
-                            "shade": 0.068,
-                            "fiber": { "diameter": 0.000135, "relief": 0.136, "disorder": 0.18 },
-                            "unevenness": 0.009,
-                            "ply_press": 0.82
+                            "ply_twist": 0,
+                            "twist": 1.72,
+                            "looseness": 0.065,
+                            "shade": 0.026,
+                            "fiber": { "diameter": 0.000137, "relief": 0.224, "disorder": 0.153, "tuft": 3.74, "mottle": 0.22, "run": 122 },
+                            "unevenness": 0.006,
+                            "plies": 1
                         },
                         "compression": 0.57
                     }
                 },
                 "lines": { "pitch": [0.021, 0], "direction": [0.506, 0] }
-            },
-            {
-                "stage": "material_dye",
-                "color": [0.081, 0.061, 0.034],
-                "depth": {
-                    "field": { "stage": "material_reading", "property": "height" },
-                    "knots": [
-                        [0.0032, 1.07],
-                        [0.0041, 0.3],
-                        [0.0053, 0]
-                    ],
-                    "blend": "smooth"
-                }
             }
         ]
     },
@@ -58,19 +45,7 @@
                 },
                 "lines": { "pitch": [0.039, 0], "direction": [-0.711, 0] }
             },
-            { "stage": "material_hairs", "base": "manila", "strands": { "density": 0.003 } },
-            {
-                "stage": "material_dye",
-                "color": [0.22, 0.197, 0.17],
-                "depth": {
-                    "field": { "stage": "material_reading", "property": "height" },
-                    "knots": [
-                        [0.005, 0.37],
-                        [0.0092, 0]
-                    ],
-                    "blend": "smooth"
-                }
-            }
+            { "stage": "material_hairs", "base": "manila", "strands": { "density": 0.003 } }
         ]
     }
 ]

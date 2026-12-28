@@ -5,11 +5,33 @@
         "reference": "Old Weathered Vertical Wood Fence_11821_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "fence", "size": [5.4, 0.207], "joint": [0.004, 0.024], "depth": 0.00478, "edge": { "depth": 0.0009, "width": 0.004 }, "breadth": 0.0047 },
-            { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "base": "larch", "grain": { "fibers": { "clouding": 0.065, "contrast": 0.415, "bundle": 0.0012, "variety": 0.28 } } },
-            { "stage": "material_tooling", "base": "bandsawn", "proud": 0.00031 },
-            { "stage": "material_greying", "base": "silver", "years": 6.3, "patch": 0.033, "patch_length": 3.8, "unevenness": 0.21, "checks": { "length": 0.128, "depth": 0.0011, "aperture": 0.001, "spacing": 0.027 }, "wet": 0.148, "mildew_share": 0.16, "color": [0.495, 0.435, 0.329] }
+            {
+                "stage": "material_layer",
+                "share": 1,
+                "thickness": 0.0042,
+                "leveling": 1,
+                "on": [
+                    { "stage": "material_units", "base": "laths", "size": [5.4, 0.104], "angle": 0, "joint": [0, 1.146], "depth": 0.0024, "breadth": 0.0023, "edge": { "width": 0.002, "depth": 0.00031 }, "tolerance": { "lippage": [0, 0.00016], "thickness": 0.00008, "end_rise": 0.00005 } },
+                    { "stage": "material_sawing", "base": "plain" },
+                    { "stage": "material_log", "base": "larch" },
+                    { "stage": "material_greying", "base": "silver", "years": 3.2, "color": [0.21, 0.191, 0.161] }
+                ],
+                "with": [
+                    { "stage": "material_units", "base": "fence", "size": [5.4, 0.206], "joint": [0, 0.0225], "depth": 0.00438, "edge": { "depth": 0.00083, "width": 0.0017 }, "breadth": 0.00415, "tolerance": { "size": [0, 0.002], "lippage": [0, 0.00043], "end_rise": 0.00023, "thickness": 0.00011, "bow": 0.00019 } },
+                    { "stage": "material_sawing", "base": "plain", "distance": 0.078, "angle_scatter": 0.27, "pith_scatter": 0.09 },
+                    {
+                        "stage": "material_log",
+                        "base": "larch",
+                        "grain": { "fibers": { "clouding": 0.159, "contrast": 0.58, "variety": 0.79, "soaking": 0.33, "cloud": 0.018, "length": 0.062, "fray": 0.00031 } },
+                        "stem": { "branches": { "limbs": { "whorls": { "size": 0.157, "spacing": 0.42, "life": 0.15 } }, "stain": 0.69 } },
+                        "wood": { "heartwood": [0.213, 0.184, 0.126], "sapwood": [0.284, 0.243, 0.183] }
+                    },
+                    { "stage": "material_tooling", "base": "bandsawn", "proud": 0.00031 },
+                    { "stage": "material_greying", "base": "silver", "years": 2, "patch": 0.017, "checks": { "depth": 0.0011, "aperture": 0.00153 }, "mildew_share": 0.165, "color": [0.428, 0.386, 0.276], "lifetime": 2.58, "washing": 0.34, "browned": [0.226, 0.201, 0.139], "erosion": 0.00055, "brightness": 1 },
+                    { "stage": "material_iron_stain", "base": "larch", "halo": 0.014, "fixings": { "spacing": [1.25, 0], "margin": [0, 0.039] }, "strength": 1.21, "narrowing": 1.6, "washed": 0.51, "color": [0.081, 0.054, 0.033] },
+                    { "stage": "material_stamping", "base": "iron_nails", "shapes": { "rows": { "spacing": [1.25, 0], "margin": [0, 0.039] }, "extent": [0.0115, 0.0115] } }
+                ]
+            }
         ]
     },
     {

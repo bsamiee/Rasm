@@ -599,27 +599,27 @@
             {
                 "stage": "material_knit",
                 "base": "cable",
-                "yarn": { "color": [0.166, 0.314, 0.165], "diameter": 0.00158, "shade": 0.109, "unevenness": 0.114, "melange": [{ "color": [0.074, 0.106, 0.043], "share": 0.118 }], "plies": 3, "ply_twist": -81, "twist": 173 },
-                "loop": { "gauge": [0.00275, 0.00232], "compression": 0.55, "depth": 0.17, "height": 1.12, "unevenness": 0.084 },
-                "ribbing": 0.77,
+                "yarn": { "color": [0.194, 0.358, 0.182], "diameter": 0.00147, "shade": 0.064, "unevenness": 0.083, "melange": [{ "color": [0.074, 0.106, 0.043], "share": 0.118 }], "plies": 3, "ply_twist": -81, "twist": 173, "looseness": 0.16, "fiber": { "mottle": 0.14, "tuft": 3.25 } },
+                "loop": { "gauge": [0.00275, 0.00232], "compression": 0.32, "depth": 0.409, "height": 0.89, "unevenness": 0.047 },
+                "ribbing": 0.412,
                 "chart": {
                     "wales": 160,
                     "squares": [
-                        "ppkkkkppkkkkkkppkkppkkppkkppkkppkkppkkppppkkppkkpppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkpppppkkppkkppppkkppkkppkkppkkppkkppkkppkkkkkkppkkkkpp",
-                        "ppkkkkppkkkkkkppkkppkppkkppkkppkkppkkppkppkkppkkpppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkpppppkkppkkppkppkkppkkppkkppkkppkppkkppkkkkkkppkkkkpp",
-                        "ppkkkkppkkkkkkppkkppppkkppkkppkkppkkppkkppkkppkkpppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkpppppkkppkkppkkppkkppkkppkkppkkppppkkppkkkkkkppkkkkpp",
-                        "ppkkkkppkkkkkkppkkpppkkppkkppkkppkkppkkpppkkppkkpppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkpppppkkppkkpppkkppkkppkkppkkppkkpppkkppkkkkkkppkkkkpp"
+                        "ppkkkkppkkkkkkppkkppkkppkkppkkppkkppkkppkkppkkppppkkppkkppkkkkppppkkkkppppkkkkppppkkkkppppkkkkppppkkkkppppkkppkkkkppkkppkkppkkppkkppkkppkkppppkkppkkkkkkppkkkkpp",
+                        "ppkkkkppkkkkkkppkkpptkpptkpptkpptkpptkpptkpptkppppkkppkkppkkkkppppkkkkppppkkkkppppkkkkppppkkkkppppkkkkppppkkppkktkpptkpptkpptkpptkpptkpptkppppkkppkkkkkkppkkkkpp",
+                        "ppkkkkppkkkkkkppkkppppkkppkkppkkppkkppkkppkkppkkppkkppkkppkkkkppppkkkkppppkkkkppppkkkkppppkkkkppppkkkkppppkkppkkppkkppkkppkkppkkppkkppkkppkkppkkppkkkkkkppkkkkpp",
+                        "ppkkkkppkkkkkkppkkpppkktpkktpkktpkktpkktpkktpkktppkkppkkppkkkkppppkkkkppppkkkkppppkkkkppppkkkkppppkkkkppppkkppkkpkktpkktpkktpkktpkktpkktpkktppkkppkkkkkkppkkkkpp"
                     ]
                 },
                 "cables": [
                     { "wales": 2, "first": 2, "courses": 10, "lift": 0.36 },
                     { "wales": 3, "first": 8, "courses": 20, "lift": -0.48 },
-                    { "wales": 2, "first": 53, "courses": 12, "wander": 3.22, "returning": 24, "lift": 0.259, "start": 3 },
-                    { "wales": 2, "first": 63, "courses": 12, "wander": -3.22, "returning": 24, "lift": -0.259, "start": 9 },
-                    { "wales": 2, "first": 73, "courses": 12, "wander": 3.22, "returning": 24, "lift": 0.259, "start": 3 },
-                    { "wales": 2, "first": 83, "courses": 12, "wander": -3.22, "returning": 24, "lift": -0.259, "start": 9 },
-                    { "wales": 2, "first": 93, "courses": 12, "wander": 3.22, "returning": 24, "lift": 0.259, "start": 3 },
-                    { "wales": 2, "first": 103, "courses": 12, "wander": -3.22, "returning": 24, "lift": -0.259, "start": 9 },
+                    { "wales": 2, "first": 58, "courses": 10, "wander": 2.35, "returning": 20, "lift": 0.421, "start": 2.5 },
+                    { "wales": 2, "first": 66, "courses": 10, "wander": -2.35, "returning": 20, "lift": -0.421, "start": 7.5 },
+                    { "wales": 2, "first": 74, "courses": 10, "wander": 2.35, "returning": 20, "lift": 0.421, "start": 2.5 },
+                    { "wales": 2, "first": 82, "courses": 10, "wander": -2.35, "returning": 20, "lift": -0.421, "start": 7.5 },
+                    { "wales": 2, "first": 90, "courses": 10, "wander": 2.35, "returning": 20, "lift": 0.421, "start": 2.5 },
+                    { "wales": 2, "first": 98, "courses": 10, "wander": -2.35, "returning": 20, "lift": -0.421, "start": 7.5 },
                     { "wales": 3, "first": 146, "courses": 20, "lift": 0.48 },
                     { "wales": 2, "first": 154, "courses": 10, "lift": -0.36 }
                 ]
@@ -636,37 +636,46 @@
             {
                 "stage": "material_pile",
                 "base": "velvet",
-                "nap": { "length": 0.006, "lean": 0.19, "hollow": 0.09, "disorder": 0.038 },
-                "yarn": { "shade": 0.064, "color": [0.236, 0.14, 0.151], "diameter": 0.00029 },
-                "tufts": { "pitch": [0.00025, 0.00025], "unevenness": 0.012, "disorder": 0.027, "crimp": 0.08, "height_spread": 0.006, "spread": [1.3, 1.3], "level": 0.96, "strands": 64 },
+                "nap": { "length": 0.0062, "lean": 0.315, "hollow": 0.75, "disorder": 0.087, "clump": 0.00375, "direction": -1.57, "strokes": 0.083 },
+                "yarn": { "shade": 0.058, "color": [0.294, 0.177, 0.192], "diameter": 0.000612, "looseness": 0.08, "wander": 0.11 },
+                "tufts": { "pitch": [0.000593, 0.000593], "unevenness": 0.019, "disorder": 0.046, "height_spread": 0.032, "crimp": 0.28, "level": 0.75, "spread": [1.26, 1.26], "strands": 78, "bunched": 0.37, "gathering": 0.71, "scatter": 0.65 },
                 "worn": {
                     "field": {
                         "stage": "field_shape",
                         "figures": [
                             { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.0415692, 0], "[1]": [0.0207846, 0.036] } } } },
-                            { "base": "star", "shape": { "first": [0.048, 0.048, 3, 0], "frame": { "rows": { "[0]": [-1, 0], "[1]": [0, -1] } } } }
+                            { "base": "star", "shape": { "first": [0.048, 0.048, 3, 0] } }
                         ],
                         "depth": 2
                     },
                     "knots": [
                         [-0.024, 0],
-                        [-0.015, 0.0032],
-                        [0, 0.0045]
+                        [-0.012, 0.00257],
+                        [0, 0.00435]
                     ],
-                    "blend": "smooth"
+                    "blend": "linear"
                 }
             },
             {
                 "stage": "material_dye",
-                "color": [0.154, 0.089, 0.099],
+                "color": [0.118, 0.07, 0.077],
                 "depth": {
-                    "field": { "stage": "material_reading", "property": "height" },
+                    "field": {
+                        "stage": "field_shape",
+                        "figures": [
+                            { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.0415692, 0], "[1]": [0.0207846, 0.036], "[2]": [0, 0.012] } } } },
+                            { "base": "star", "shape": { "first": [0.0207846, 0.012, 4, 0] } }
+                        ],
+                        "depth": 2
+                    },
                     "knots": [
-                        [0.0015, 0.11],
-                        [0.00365, 0],
-                        [0.00585, 0.4]
+                        [-0.01, 0.227],
+                        [-0.004, 0.11],
+                        [0.0008, 0.046],
+                        [0.005, 0.084],
+                        [0.011, 0.215]
                     ],
-                    "blend": "linear"
+                    "blend": "smooth"
                 }
             }
         ]
