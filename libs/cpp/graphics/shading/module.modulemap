@@ -1,5 +1,6 @@
 module ShadingLayout {
     use ParametersLayout
     umbrella "."
+    header "light/media.h"
     export *
 }
