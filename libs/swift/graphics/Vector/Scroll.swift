@@ -10,18 +10,13 @@ extension VectorPenLine {
     ) throws(RenderingError) -> [Self] {
         let arena = RecordArena()
         defer { withExtendedLifetime(arena) {} }
-        let panel = unsafe VectorPath.lent(region, by: arena)
-        let stem = unsafe VectorPath.lent(guide, by: arena)
+        var scroll = design
+        var panel = unsafe VectorPath.lent(region, by: arena)
+        var stem = unsafe VectorPath.lent(guide, by: arena)
         let drawings = unsafe arena.list(leaves.map { leaf in unsafe VectorPath.lent(leaf, by: arena) })
         let knots = unsafe arena.list(widths.map { knot in field_knot(at: knot.at, value: knot.value) })
         return try made { storage, size, refusal in
-            withUnsafePointer(to: design) { design in
-                unsafe withUnsafePointer(to: panel) { panel in
-                    unsafe withUnsafePointer(to: stem) { stem in
-                        unsafe vector_paths_scroll(design, panel, stem, drawings, leaves.count, knots, widths.count, storage, size, refusal)
-                    }
-                }
-            }
+            unsafe vector_paths_scroll(&scroll, &panel, &stem, drawings, leaves.count, knots, widths.count, storage, size, refusal)
         }
     }
 

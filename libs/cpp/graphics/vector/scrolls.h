@@ -27,24 +27,25 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_scroll_order : u
 } vector_scroll_order;
 
 typedef struct SUBJECT(pattern) vector_scroll {
-    float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Full width of the first stem at full pressure");
-    float clearance PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Clear space between stems and beside the boundary");
-    float reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Extent on either side of the guide when no boundary is drawn");
-    float leaf PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Largest diameter of a leaf at the first rank");
+    float width PARAMETER(parameter_unit_drawing, 0x1p-126F, __FLT_MAX__, "Full width of the first stem at full pressure");
+    float clearance PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Clear space between stems and beside the boundary");
+    float reach PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Extent on either side of the guide when no boundary is drawn");
+    float leaf PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Largest diameter of a leaf at the first rank");
     float angle PARAMETER(parameter_unit_radian, 0.01F, 1.5707964F, "Angle at which a branch leaves a stem") USUAL(0.6108652F, 1.134464F);
-    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Signed sweep of the first curl. The next turns the other way. Tight curls stop before the turns touch");
+    float turn PARAMETER(parameter_unit_radian, -__FLT_MAX__, __FLT_MAX__, "Signed sweep of the first curl. The next turns the other way. Tight curls stop before the turns touch");
     float shrink PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest radius of a daughter curl and size of its leaves as shares of the parent");
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the stem width kept from one rank to the next");
-    float balance PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Stop when the largest gap is at most this many times the median gap. 0 fills down to the clearance");
+    float balance PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Stop when the largest gap is at most this many times the median gap. 0 fills down to the clearance");
     uint32_t ranks MEANING("Number of ranks to draw, starting with the guide or the first curl");
     vector_scroll_order order;
 } vector_scroll;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Grow into the largest remaining circles of an even-odd region or a strip along a guide. An empty drawing omits either. Leaves by rank repeat and fit a unit disk centered at "
-                         "(1,0), with their base at the origin. Width knots give pressure from 0 to 1 along a stem, smooth between knots. Returns the byte count for an 8-byte aligned block beginning "
-                         "with vector_paths. Each sample carries half width, rank, turn sign and a contour start flag in values.") size_t
+[[gnu::nothrow]]
+MEANING("Grow into the largest gaps found in an even-odd region or a strip along a guide. An empty drawing omits either. Leaves repeat by rank in a unit disk about (1,0), based at the origin. "
+        "Width knots give pressure from 0 to 1 along a stem, smooth between knots. Returns bytes for an 8-byte aligned block beginning with vector_paths. "
+        "Each sample carries half width, rank, turn sign and a contour start flag in values.") size_t
 vector_paths_scroll(const vector_scroll* scroll,
     const vector_paths* region,
     const vector_paths* guide,

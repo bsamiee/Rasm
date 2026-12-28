@@ -5,8 +5,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -22,7 +24,7 @@
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/paths.h"
-#include "graphics/shading/fields/scroll.hxx"
+#include "graphics/shading/vectors.hxx"
 #include "outlines.h"
 #include "paths.h"
 #include "paths.hxx"
@@ -34,66 +36,193 @@ namespace graphics::vector {
 namespace {
 
 using data::outcomes::borrowed;
-using graphics::shading::Scroll_edge;
-using graphics::shading::Scroll_gap;
-using graphics::shading::Scroll_joint;
-using graphics::shading::Scroll_room;
+using graphics::shading::Vector3;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Edge {
+    simd_double2 from;
+    simd_double2 to;
+    double radius{};
+    double error{};
+    double offset{};
+    double curl{};
+    std::size_t stem{};
+    std::uint32_t rank{};
+    int sense{};
+
+    auto distance(simd_double2 at) const -> double {
+        const auto way = to - from;
+        const double square = simd_length_squared(way);
+        const double share = square > 0.0 ? std::clamp(simd_dot(at - from, way) / square, 0.0, 1.0) : 0.0;
+        return simd_length(at - from - share * way);
+    }
+
+    auto crosses(simd_double2 at) const -> bool { return (from.y > at.y) != (to.y > at.y) && at.x < from.x + (at.y - from.y) * (to.x - from.x) / (to.y - from.y); }
+};
+
+struct Gap {
+    simd_double2 center;
+    double radius;
+};
+
+struct Joint {
+    simd_double2 start;
+    simd_double2 heading;
+    double length;
+    double radius;
+    double offset;
+    std::size_t stem;
+    std::uint32_t rank;
+    int sense;
+
+    static auto normal(simd_double2 way) -> simd_double2 { return {-way.y, way.x}; }
+
+    auto interval(const Edge& edge, double margin) const -> std::pair<double, double> {
+        const auto local = [&](simd_double2 point) { return simd_make_double2(simd_dot(point - start, heading), simd_dot(point - start, normal(heading))); };
+        const auto a = local(edge.from);
+        const auto b = local(edge.to);
+        const auto delta = b - a;
+        const auto end = [&](double sign) {
+            const double height = sign * margin * delta.x * std::copysign(1.0, delta.y) / simd_length(delta);
+            const double t = std::clamp((height - a.y) / delta.y, 0.0, 1.0);
+            const auto point = a + t * delta;
+            return point.x + sign * std::sqrt(std::max(0.0, margin * margin - point.y * point.y));
+        };
+        const auto parallel = [&] {
+            const double reach = std::sqrt(std::max(0.0, margin * margin - a.y * a.y));
+            return std::pair{std::min(a.x, b.x) - reach, std::max(a.x, b.x) + reach};
+        };
+        return margin < 0.0 || std::min(a.y, b.y) > margin || std::max(a.y, b.y) < -margin ? std::pair{Box::beyond, -Box::beyond}
+               : std::abs(delta.y) > 0.0                                                   ? std::pair{end(-1.0), end(1.0)}
+                                                                                           : parallel();
+    }
+
+    static auto along(const Edge& edge, Gap gap, double angle, int turn, double limit) -> std::optional<Joint> {
+        const auto side = edge.to - edge.from;
+        const double span = simd_length(side);
+        const auto tangent = side / span;
+        const auto way = std::cos(angle) * tangent + std::sin(angle) * normal(tangent);
+        const auto approach = gap.center - static_cast<double>(turn) * limit * normal(way) - edge.from;
+        const double run = simd_dot(approach, normal(tangent)) / std::sin(angle);
+        const double past = simd_dot(approach - run * way, tangent);
+        return past >= 0.0 && past <= span && run > 0.0
+                   ? std::optional{Joint{
+                         .start = edge.from + past * tangent, .heading = way, .length = run, .radius = limit, .offset = edge.offset + past, .stem = edge.stem, .rank = edge.rank + 1U, .sense = turn
+                     }}
+                   : std::nullopt;
+    }
+};
+
+class Room {
+public:
+    Room(std::span<const Edge> boundary [[clang::lifetimebound]], std::span<const Edge> guide [[clang::lifetimebound]], const Box& box, const vector_scroll& design)
+        : boundary_{boundary}, guide_{guide}, reach_{design.reach}, clearance_{design.clearance}, resolution_{double{design.width} + clearance_}, stems_{guide.begin(), guide.end()} {
+        const auto extent = box.high - box.low;
+        const double spacing = std::max(0.5 * resolution_, std::max(extent.x, extent.y) / 128.0);
+        const auto across = [spacing](double span) { return static_cast<std::size_t>(std::max(1.0, std::ceil(span / spacing))); };
+        columns_ = across(extent.x);
+        const auto rows = across(extent.y);
+        step_ = extent / simd_make_double2(static_cast<double>(columns_), static_cast<double>(rows));
+        gaps_.reserve(columns_ * rows);
+        std::ranges::for_each(std::views::indices(columns_ * rows), [&](std::size_t index) {
+            const auto cell = simd_make_double2(static_cast<double>(index % columns_), static_cast<double>(index / columns_));
+            const auto center = box.low + (cell + 0.5) * step_;
+            gaps_.push_back({.center = center, .radius = available(center)});
+        });
+    }
+
+    auto stems() const [[clang::lifetimebound]] -> std::span<const Edge> { return stems_; }
+
+    auto occupy(std::span<const Edge> added) -> void {
+        stems_.append_range(added);
+        std::ranges::for_each(gaps_, [&](Gap& gap) { gap.radius = std::min(gap.radius, nearest(added, gap.center) - clearance_); });
+    }
+
+    auto openings(double balance) const -> std::vector<Gap> {
+        const auto peak = [&](std::size_t index) {
+            const auto x = index % columns_;
+            const auto y = index / columns_;
+            const auto axis = [](std::size_t at, std::size_t count) static { return std::views::iota(at > 0UZ ? at - 1UZ : 0UZ, std::min(at + 2UZ, count)); };
+            const auto larger = [&](std::size_t row) {
+                return std::ranges::any_of(axis(x, columns_), [&](std::size_t column) { return gaps_[row * columns_ + column].radius > gaps_[index].radius; });
+            };
+            return gaps_[index].radius + 0.5 * simd_length(step_) > 0.0 && std::ranges::none_of(axis(y, gaps_.size() / columns_), larger);
+        };
+        auto found = std::views::indices(gaps_.size()) | std::views::filter(peak) | std::views::transform([&](std::size_t index) { return refined(gaps_[index]); }) | std::ranges::to<std::vector>();
+        std::erase_if(found, [](const Gap& gap) static { return gap.radius <= 0.0; });
+        std::ranges::stable_sort(found, std::ranges::greater{}, &Gap::radius);
+        const auto full = [&] {
+            std::vector<Gap> separate;
+            std::ranges::for_each(found, [&](const Gap& gap) {
+                const bool overlaps = std::ranges::any_of(separate, [&](const Gap& other) { return simd_distance(other.center, gap.center) <= other.radius; });
+                separate.append_range(std::views::repeat(gap, overlaps ? 0 : 1));
+            });
+            return separate.size() > 2UZ && separate.front().radius <= balance * separate[separate.size() / 2UZ].radius;
+        };
+        return balance > 0.0 && full() ? std::vector<Gap>{} : std::move(found);
+    }
+
+    auto clear(const Joint& joint, double radius, double angle) const -> bool {
+        const double margin = clearance_ + radius;
+        const auto hit = [&](const Edge& edge) {
+            const double separation = margin + edge.radius + edge.error;
+            const auto [first, last] = joint.interval(edge, separation);
+            const double fork = separation / std::sin(angle) * (1.0 + 0x1p-22);
+            const bool parent = edge.radius > 0.0 && edge.stem == joint.stem && !met(edge.from, edge.to) && edge.offset <= joint.offset + fork
+                                && edge.offset + simd_distance(edge.from, edge.to) >= joint.offset - fork;
+            return first < joint.length && last > 0.0 && !(parent && last <= fork);
+        };
+        const auto strip = [&] {
+            auto spans = guide_ | std::views::transform([&](const Edge& edge) { return joint.interval(edge, reach_ - margin - edge.error); }) | std::ranges::to<std::vector>();
+            std::ranges::sort(spans);
+            return std::ranges::fold_left(spans, 0.0, [](double end, const auto& span) static { return span.first <= end ? std::max(end, span.second) : end; }) >= joint.length;
+        };
+        const auto panel = [&] { return inside(joint.start) >= margin && std::ranges::none_of(boundary_, hit); };
+        return std::ranges::none_of(stems_, hit) && (boundary_.empty() ? strip() : panel());
+    }
+
+private:
+    std::span<const Edge> boundary_;
+    std::span<const Edge> guide_;
+    double reach_;
+    double clearance_;
+    double resolution_;
+    std::vector<Edge> stems_;
+    std::vector<Gap> gaps_{};
+    std::size_t columns_{};
+    simd_double2 step_{};
+
+    auto refined(Gap start) const -> Gap {
+        const int levels = 5 + std::ilogb(std::max(1.0, simd_length(step_) / std::max(start.radius, resolution_)));
+        return std::ranges::fold_left(std::views::indices(levels), start, [&](Gap best, int level) {
+            const auto stride = std::ldexp(0.5, -level) * step_;
+            const auto sample = [&](int index) {
+                const auto center = best.center + stride * simd_make_double2(index % 3 - 1, index / 3 - 1);
+                return Gap{.center = center, .radius = available(center)};
+            };
+            return std::ranges::max(std::views::indices(9) | std::views::transform(sample), {}, &Gap::radius);
+        });
+    }
+
+    static auto nearest(std::span<const Edge> edges, simd_double2 at, bool strip = false) -> double {
+        return std::ranges::fold_left(edges, Box::beyond, [&](double held, const Edge& edge) { return std::min(held, edge.distance(at) + (strip ? edge.error : -edge.radius - edge.error)); });
+    }
+
+    auto inside(simd_double2 at) const -> double {
+        const auto count = std::ranges::count_if(boundary_, [&](const Edge& edge) { return edge.crosses(at); });
+        const double distance = nearest(boundary_, at);
+        return boundary_.empty() ? reach_ - nearest(guide_, at, true) : count % 2 != 0 ? distance : -std::abs(distance);
+    }
+
+    auto available(simd_double2 at) const -> double { return std::min(inside(at), nearest(stems_, at)) - clearance_; }
+};
 
 struct Pen {
     simd_double2 place{};
     simd_double2 way{1.0, 0.0};
 
-    auto operator()(simd_double2 at) const -> simd_double2 { return place + way * at.x + Scroll_joint::normal(way) * at.y; }
-};
-
-struct Curl {
-    Path_record stroke{};
-    Pen leaf{};
-
-    auto paths() const [[clang::lifetimebound]] -> vector_paths {
-        return {
-            .paths = stroke.paths.data(),
-            .path_count = stroke.paths.size(),
-            .verbs = stroke.verbs.data(),
-            .verb_count = stroke.verbs.size(),
-            .points = stroke.points.data(),
-            .point_count = stroke.points.size(),
-            .weights = stroke.weights.data(),
-            .weight_count = stroke.weights.size()
-        };
-    }
-
-    static auto of(const Scroll_joint& joint, double turn, double pitch, double leaf_size) -> Curl {
-        constexpr double quarter = std::numbers::pi * 0.5;
-        Curl curl;
-        auto& path = curl.stroke;
-        path.verbs.push_back(vector_verb_move);
-        path.points.push_back(packed(joint.start));
-        const Pen first{.place = joint.start + joint.length * joint.heading, .way = joint.heading};
-        path.verbs.append_range(std::views::repeat(vector_verb_line, joint.length > 0.0 ? 1 : 0));
-        path.points.append_range(std::views::repeat(packed(first.place), joint.length > 0.0 ? 1 : 0));
-        const double eye = std::clamp(0.5 * leaf_size, pitch, 0.5 * joint.radius);
-        const double sweep = std::min(std::abs(turn), 4.0 * quarter * (joint.radius - eye) / pitch);
-        const auto count = static_cast<std::size_t>(std::min(std::ceil(sweep / quarter), static_cast<double>(vector_curve_limit)));
-        const double angle = static_cast<double>(joint.sense) * sweep / static_cast<double>(count);
-        const double drop = (joint.radius - eye) / static_cast<double>(count);
-        const double weight = std::cos(0.5 * angle);
-        const auto advance = [&](Pen pen, std::size_t index) {
-            const double radius = joint.radius - static_cast<double>(index) * drop;
-            const auto tip = pen(simd_double2{radius * std::abs(std::sin(angle)), static_cast<double>(joint.sense) * radius * (1.0 - std::cos(angle))});
-            path.verbs.push_back(vector_verb_conic);
-            path.points.push_back(packed(pen.place + radius * std::abs(std::tan(0.5 * angle)) * pen.way));
-            path.points.push_back(packed(tip));
-            path.weights.push_back(static_cast<float>(weight));
-            return Pen{.place = tip, .way = std::cos(angle) * pen.way + std::sin(angle) * Scroll_joint::normal(pen.way)};
-        };
-        const auto last = std::ranges::fold_left(std::views::indices(count), first, advance);
-        path.paths.push_back({.verb_count = static_cast<std::uint32_t>(path.verbs.size())});
-        curl.leaf = {.place = last.place, .way = static_cast<double>(joint.sense) * std::min(0.5 * leaf_size, eye) * Scroll_joint::normal(last.way)};
-        return curl;
-    }
+    auto operator()(simd_double2 at) const -> simd_double2 { return place + way * at.x + Joint::normal(way) * at.y; }
 };
 
 struct Scroll {
@@ -106,69 +235,68 @@ struct Scroll {
 
     auto pitch(std::uint32_t rank) const -> double { return width(rank) + double{design.clearance}; }
 
-    static auto sample(simd_double2 point, double distance, bool start, const Scroll_joint& joint) -> vector_pen_sample {
-        const float rank = static_cast<float>(joint.rank);
-        return {
-            .place = packed(point),
-            .distance = static_cast<float>(distance),
-            .pressure = 1.0F,
-            .altitude = std::numbers::pi_v<float> * 0.5F,
-            .values = {0.0F, rank, static_cast<float>(joint.sense), start ? 1.0F : 0.0F}
-        };
-    }
-
-    auto trace(const vector_paths& source, Pen pen, const Scroll_joint& joint, bool boundary = false) -> std::vector<Scroll_edge> {
+    auto trace(const vector_paths& source, Pen pen, const Joint& joint, bool boundary = false) -> std::vector<Edge> {
         const auto drawn = outlined(source);
         const auto paths = borrowed(source.paths, source.path_count);
         const double scale = simd_length(pen.way);
-        const auto stem = drawing.paths.size();
-        std::vector<Scroll_edge> edges;
+        const double radius = boundary ? 0.0 : 0.5 * width(joint.rank);
+        const double tolerance = pitch(joint.rank) / 32.0;
+        std::vector<Edge> edges;
         const auto append = [&](std::size_t index) {
             const auto first = drawing.samples.size();
             const auto contours = std::span{drawn.contours}.subspan(drawn.before[index], drawn.before[index + 1UZ] - drawn.before[index]);
             double length{};
+            const auto sample = [&](simd_double2 point, bool start) {
+                const packed_float4 values{0.0F, static_cast<float>(joint.rank), static_cast<float>(joint.sense), start ? 1.0F : 0.0F};
+                drawing.samples.push_back({.place = packed(point), .distance = static_cast<float>(length), .altitude = std::numbers::pi_v<float> * 0.5F, .values = values});
+            };
             std::ranges::for_each(contours, [&](const vector_contour& contour) {
                 const auto curves = std::span{drawn.curves}.subspan(contour.first_curve, contour.curve_count);
+                const Edge stem{.radius = radius, .curl = joint.radius, .stem = drawing.samples.size(), .rank = joint.rank, .sense = joint.sense};
                 const auto start = pen(wide(curves.front().start));
-                drawing.samples.push_back(sample(start, length, true, joint));
+                sample(start, true);
                 std::ranges::for_each(curves, [&](const vector_curve& curve) {
                     const auto arc = Cubic::of(curve);
-                    const auto span = scale * arc.length(0.0, 1.0);
-                    const auto chord = simd_distance(arc.controls.front(), arc.controls.back()) * scale;
-                    const auto divisions = static_cast<std::size_t>(std::ceil(std::clamp(std::sqrt(std::max(0.0, (span - chord) * 24.0 / pitch(joint.rank))), 1.0, 512.0)));
-                    const auto steps = widths.knots.count > 0U && !boundary ? std::max(divisions, 16UZ) : divisions;
-                    std::ranges::for_each(std::views::indices(steps), [&](std::size_t step) {
-                        const double t = static_cast<double>(step + 1UZ) / static_cast<double>(steps);
-                        drawing.samples.push_back(sample(pen(arc.at(t)), length + scale * arc.length(0.0, t), false, joint));
-                    });
-                    length += span;
+                    const auto weighted = [&](std::size_t i) { return Vector3::of(pen(arc.controls[i]), 1.0) * arc.weights[i]; };
+                    const auto divide = [&](this const auto& again, const std::array<Vector3, 4>& points, double from, double to, int depth) -> void {
+                        const auto& [a, b, c, d] = points;
+                        const auto place = [](Vector3 point) static { return point.xy() / point.z; };
+                        auto edge = stem;
+                        edge.from = wide(drawing.samples.back().place);
+                        edge.to = wide(packed(place(d)));
+                        edge.offset = length;
+                        edge.error = std::ranges::max(points | std::views::transform([&](Vector3 point) { return edge.distance(place(point)); }));
+                        const auto split = [&] {
+                            const auto ab = (a + b) * 0.5;
+                            const auto bc = (b + c) * 0.5;
+                            const auto cd = (c + d) * 0.5;
+                            const auto left = (ab + bc) * 0.5;
+                            const auto right = (bc + cd) * 0.5;
+                            const auto middle = (left + right) * 0.5;
+                            const double t = std::midpoint(from, to);
+                            again(std::array{a, ab, left, middle}, from, t, depth + 1);
+                            again(std::array{middle, right, cd, d}, t, to, depth + 1);
+                        };
+                        const auto emit = [&] {
+                            length += scale * arc.length(from, to);
+                            sample(edge.to, false);
+                            edges.append_range(std::views::repeat(edge, !met(edge.from, edge.to) || edge.error > 0.0 ? 1 : 0));
+                        };
+                        return depth < 12 && (edge.error > tolerance || (!boundary && widths.knots.count > 0U && depth < 4)) ? split() : emit();
+                    };
+                    divide(std::array{weighted(0), weighted(1), weighted(2), weighted(3)}, 0.0, 1.0, 0);
                 });
                 const auto end = wide(drawing.samples.back().place);
-                edges.append_range(std::views::repeat(Scroll_edge{.from = end, .to = start}, boundary && !met(start, end) ? 1 : 0));
+                edges.append_range(std::views::repeat(Edge{.from = end, .to = start}, boundary && !met(start, end) ? 1 : 0));
             });
             auto samples = std::span{drawing.samples}.subspan(first);
             const float full = static_cast<float>(length);
-            const float factor = static_cast<float>(std::pow(double{design.taper}, static_cast<double>(joint.rank)));
+            const float factor = static_cast<float>(2.0 * radius / double{design.width});
             std::ranges::for_each(samples, [&](vector_pen_sample& row) {
                 const float share = full > 0.0F ? row.distance / full : 0.0F;
                 const float pressure = widths.knots.count > 0U ? field_response_at(widths, packed_float4{share, share, share, share}).x : 1.0F;
                 row.pressure = factor * std::clamp(pressure, 0.0F, 1.0F);
                 row.values.x = 0.5F * design.width * row.pressure;
-            });
-            const auto connected = [](const auto& pair) static {
-                const auto& [a, b] = pair;
-                return b.values.w <= 0.0F && !met(wide(a.place), wide(b.place));
-            };
-            std::ranges::for_each(samples | std::views::pairwise | std::views::filter(connected), [&](const auto& pair) {
-                const auto& [a, b] = pair;
-                edges.push_back(
-                    {.from = wide(a.place),
-                        .to = wide(b.place),
-                        .radius = boundary ? 0.0 : 0.5 * width(joint.rank),
-                        .curl = joint.radius,
-                        .stem = stem + index,
-                        .rank = joint.rank,
-                        .sense = joint.sense});
             });
             auto row = paths[index];
             row.sample_count = static_cast<std::uint32_t>(samples.size());
@@ -181,38 +309,78 @@ struct Scroll {
         return edges;
     }
 
-    auto preferred(const Scroll_joint& a, const Scroll_joint& b) const -> bool {
-        switch (design.order) {
-        case vector_scroll_order_longest:
-            return a.length > b.length;
-        case vector_scroll_order_rank:
-            return a.rank != b.rank ? a.rank < b.rank : a.length > b.length;
-        case vector_scroll_order_tip:
-            return a.stem != b.stem ? a.stem > b.stem : a.length > b.length;
-        }
-        __builtin_unreachable();
+    auto curl(const Joint& joint) -> std::vector<Edge> {
+        constexpr double quarter = std::numbers::pi * 0.5;
+        const double spacing = pitch(joint.rank);
+        const double leaf_size = leaves.empty() ? 0.0 : double{design.leaf} * std::pow(double{design.shrink}, static_cast<double>(joint.rank));
+        Path_record path{.verbs = {vector_verb_move}, .points = {packed(joint.start)}};
+        const Pen first{.place = joint.start + joint.length * joint.heading, .way = joint.heading};
+        path.verbs.append_range(std::views::repeat(vector_verb_line, joint.length > 0.0 ? 1 : 0));
+        path.points.append_range(std::views::repeat(packed(first.place), joint.length > 0.0 ? 1 : 0));
+        const double eye = std::clamp(0.5 * leaf_size, spacing, 0.5 * joint.radius);
+        const double sweep = std::min({std::abs(double{design.turn}), 4.0 * quarter * (joint.radius - eye) / spacing, quarter * (vector_curve_limit - 1U)});
+        const auto count = static_cast<std::size_t>(std::ceil(sweep / quarter));
+        const double angle = static_cast<double>(joint.sense) * sweep / static_cast<double>(count);
+        const double drop = (joint.radius - eye) / static_cast<double>(count);
+        const double weight = std::cos(0.5 * angle);
+        const auto advance = [&](Pen pen, std::size_t index) {
+            const double radius = joint.radius - static_cast<double>(index) * drop;
+            const auto tip = pen(simd_double2{radius * std::abs(std::sin(angle)), static_cast<double>(joint.sense) * radius * (1.0 - std::cos(angle))});
+            path.verbs.push_back(vector_verb_conic);
+            path.points.push_back(packed(pen.place + radius * std::abs(std::tan(0.5 * angle)) * pen.way));
+            path.points.push_back(packed(tip));
+            path.weights.push_back(static_cast<float>(weight));
+            return Pen{.place = tip, .way = std::cos(angle) * pen.way + std::sin(angle) * Joint::normal(pen.way)};
+        };
+        const auto last = std::ranges::fold_left(std::views::indices(count), first, advance);
+        const vector_path row{.verb_count = static_cast<std::uint32_t>(path.verbs.size())};
+        const vector_paths stroke{
+            .paths = &row,
+            .path_count = 1UZ,
+            .verbs = path.verbs.data(),
+            .verb_count = path.verbs.size(),
+            .points = path.points.data(),
+            .point_count = path.points.size(),
+            .weights = path.weights.data(),
+            .weight_count = path.weights.size()
+        };
+        auto edges = trace(stroke, {}, joint);
+        const auto leaf = [&](const vector_paths& shape) {
+            const Pen pen{.place = last.place, .way = static_cast<double>(joint.sense) * std::min(0.5 * leaf_size, eye) * Joint::normal(last.way)};
+            const auto center = pen.place + pen.way;
+            trace(shape, pen, joint);
+            edges.push_back({.from = center, .to = center, .radius = simd_length(pen.way) + 0.5 * width(joint.rank), .stem = drawing.samples.size()});
+        };
+        std::ranges::for_each(leaf_size > 0.0 ? leaves.subspan(joint.rank % leaves.size(), 1UZ) : leaves.first(0UZ), leaf);
+        return edges;
     }
 
-    auto joint_in(const Scroll_room& room, Scroll_gap gap) const -> std::optional<Scroll_joint> {
+    auto joint_in(const Room& room, Gap gap) const -> std::optional<Joint> {
         const int sense = design.turn < 0.0F ? -1 : 1;
-        const auto root = [&]() -> std::optional<Scroll_joint> {
+        const auto root = [&]() -> std::optional<Joint> {
             const double radius = gap.radius - 0.5 * width(0U);
             return radius >= 2.0 * pitch(0U)
-                       ? std::optional{Scroll_joint{.start = gap.center - simd_make_double2(0.0, static_cast<double>(sense) * radius), .heading = {1.0, 0.0}, .radius = radius, .sense = sense}}
+                       ? std::optional{Joint{.start = gap.center - simd_make_double2(0.0, static_cast<double>(sense) * radius), .heading = {1.0, 0.0}, .radius = radius, .sense = sense}}
                        : std::nullopt;
         };
         const auto branch = [&] {
-            std::optional<Scroll_joint> best;
-            const auto eligible = [&](const Scroll_edge& edge) { return edge.rank + 1U < design.ranks && !met(edge.from, edge.to); };
-            std::ranges::for_each(room.stems() | std::views::filter(eligible), [&](const Scroll_edge& edge) {
+            std::optional<Joint> best;
+            const auto preferred = [&](const Joint& joint) {
+                return !best
+                       || (design.order == vector_scroll_order_rank && joint.rank != best->rank  ? joint.rank < best->rank
+                           : design.order == vector_scroll_order_tip && joint.stem != best->stem ? joint.stem > best->stem
+                                                                                                 : joint.length > best->length);
+            };
+            const auto eligible = [&](const Edge& edge) { return edge.rank + 1U < design.ranks && !met(edge.from, edge.to); };
+            std::ranges::for_each(room.stems() | std::views::filter(eligible), [&](const Edge& edge) {
                 const auto rank = edge.rank + 1U;
                 const double radius = 0.5 * width(rank);
                 const double limit = std::min(gap.radius - radius, edge.curl * double{design.shrink});
                 const auto angle = double{design.angle};
                 const auto turn = edge.sense == 0 ? sense : -edge.sense;
                 const auto consider = [&](double departure) {
-                    const auto joint = Scroll_joint::along(edge, gap, departure, turn, limit);
-                    const bool clear = joint && (!best || preferred(*joint, *best)) && room.clear(*joint, radius, angle);
+                    const auto joint = Joint::along(edge, gap, departure, turn, limit);
+                    const bool clear = joint && preferred(*joint) && room.clear(*joint, radius, angle);
                     best = clear ? joint : best;
                 };
                 const std::array angles{angle, -angle};
@@ -227,34 +395,23 @@ struct Scroll {
         const auto boundary = trace(region, {}, {}, true);
         drawing = {};
         const auto stems = trace(guide, {}, {.radius = std::numeric_limits<double>::max()});
-        const auto bounds = std::ranges::fold_left(boundary.empty() ? stems : boundary, Box{}, [](Box box, const Scroll_edge& edge) static { return box.with(edge.from).with(edge.to); });
+        const auto bounds = std::ranges::fold_left(boundary.empty() ? stems : boundary, Box{}, [](Box box, const Edge& edge) static { return box.with(edge.from).with(edge.to); });
         const auto box = bounds.grown(boundary.empty() ? double{design.reach} : 0.0);
         const auto filled = [&] {
-            Scroll_room room{boundary, stems, box.low, box.high, double{design.reach}, double{design.clearance}, double{design.width}};
+            Room room{boundary, stems, box, design};
             const auto next = [&](std::size_t count) -> std::optional<std::size_t> {
                 const auto gaps = room.openings(count > 1UZ ? double{design.balance} : 0.0);
-                const auto candidate = [&](Scroll_gap gap) { return joint_in(room, room.refined(gap)); };
-                auto options = gaps | std::views::transform(candidate);
-                const auto found = std::ranges::find_if(options, [](const auto& option) static { return option.has_value(); });
-                const auto draw = [&](const Scroll_joint& joint) -> std::optional<std::size_t> {
-                    const double leaf_size = leaves.empty() ? 0.0 : double{design.leaf} * std::pow(double{design.shrink}, static_cast<double>(joint.rank));
-                    const auto curl = Curl::of(joint, double{design.turn}, pitch(joint.rank), leaf_size);
-                    auto edges = trace(curl.paths(), {}, joint);
-                    const auto leaf = [&](const vector_paths& shape) {
-                        trace(shape, curl.leaf, joint);
-                        const auto center = curl.leaf.place + curl.leaf.way;
-                        edges.push_back({.from = center, .to = center, .radius = simd_length(curl.leaf.way) + 0.5 * width(joint.rank), .stem = drawing.paths.size()});
-                    };
-                    std::ranges::for_each(leaves | std::views::drop(static_cast<std::ptrdiff_t>(leaves.empty() ? 0UZ : joint.rank % leaves.size())) | std::views::take(leaf_size > 0.0 ? 1 : 0), leaf);
+                auto options = gaps | std::views::transform([&](Gap gap) { return joint_in(room, gap); }) | std::views::join;
+                return borrowed(options.begin(), options.end()).and_then([&](const Joint& joint) -> std::optional<std::size_t> {
+                    const auto edges = curl(joint);
                     room.occupy(edges);
-                    return edges.empty() ? std::nullopt : std::optional{count + 1UZ};
-                };
-                return found == options.end() ? std::nullopt : (*found).and_then(draw);
+                    return edges.empty() || design.ranks == 1U ? std::nullopt : std::optional{count + 1UZ};
+                });
             };
             data::outcomes::iterate(0UZ, next);
             return std::move(drawing);
         };
-        return box.empty() || design.ranks == 0U || std::abs(design.turn) <= 0.0F ? std::move(drawing) : filled();
+        return box.empty() || design.ranks <= (stems.empty() ? 0U : 1U) || std::abs(design.turn) <= 0.0F ? std::move(drawing) : filled();
     }
 };
 
@@ -276,13 +433,13 @@ extern "C" auto vector_paths_scroll(const vector_scroll* scroll,
         [&] {
             const auto shapes = borrowed(leaves, leaf_count);
             return scheduling::every(scheduling::within_limits(*scroll),
-                scheduling::within("width", scroll->width, scheduling::least_normal, scheduling::greatest_finite),
+                scheduling::within("width_count", width_count, 0UZ, std::numeric_limits<std::uint32_t>::max()),
                 traceable(*region),
                 traceable(*guide),
                 data::outcomes::each(shapes, [](const vector_paths& leaf) static { return traceable(leaf); }))
                 .transform([&] {
                     const field_response response{.knots = {.first = widths, .count = static_cast<std::uint32_t>(width_count)}, .blend = field_blend_smooth};
-                    return Scroll{.design = *scroll, .leaves = shapes, .widths = response}.grow(*region, *guide);
+                    return scroll->ranks == 0U ? Path_record{} : Scroll{.design = *scroll, .leaves = shapes, .widths = response}.grow(*region, *guide);
                 });
         },
         storage,
