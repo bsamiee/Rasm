@@ -85,7 +85,7 @@ internal sealed record UsdPrim(string Path, string Type) {
     internal Seq<(string Key, UsdValue Value)> Metadata { get; init; }
 
     internal string Name => Path[(Path.LastIndexOf('/') + 1)..];
-    internal string Parent => Path[..Path.LastIndexOf('/')];
+    internal string Parent => Path.LastIndexOf('/') is >= 0 and var end ? Path[..end] : "";
 
     internal Option<UsdAttribute> Attribute(string name) => Attributes.Find(held => string.Equals(held.Name, name, StringComparison.Ordinal));
 
@@ -356,7 +356,8 @@ internal sealed class UsdCrate {
             int length = source.Span[0] is 0 ? source.Length - 1 : BinaryPrimitives.ReadInt32LittleEndian(source.Span[read..]);
             read += source.Span[0] is 0 ? 0 : sizeof(int);
             int count = LZ4Codec.Decode(source.Span.Slice(read, length), target.AsSpan(written, int.Min(size - written, CompressedChunk)));
-            ArgumentOutOfRangeException.ThrowIfNegative(count);
+            if (count < 0)
+                throw new InvalidDataException(nameof(LZ4Codec));
             (read, written) = (read + length, written + count);
         }
 
@@ -418,7 +419,10 @@ internal sealed class UsdCrate {
         Seq<(string Path, SpecKind Kind, Seq<(string Key, UsdValue Value)> Fields)> specs = toSeq(Enumerable.Range(0, count))
             .Map(index => (_paths[paths[index]], (SpecKind)kinds[index], Fields(sets[index]))).Strict();
         ILookup<string, UsdAttribute> attributes = specs.Filter(static spec => spec.Kind is SpecKind.Attribute or SpecKind.Relationship)
-            .ToLookup(static spec => spec.Path[..spec.Path.LastIndexOf('.')], static spec => Attribute(spec.Path[(spec.Path.LastIndexOf('.') + 1)..], spec.Kind, spec.Fields), StringComparer.Ordinal);
+            .Map(static spec => spec.Path.LastIndexOf('.') is >= 0 and var dot
+                ? (Parent: spec.Path[..dot], Value: Attribute(spec.Path[(dot + 1)..], spec.Kind, spec.Fields))
+                : throw new InvalidDataException(spec.Path))
+            .ToLookup(static row => row.Parent, static row => row.Value, StringComparer.Ordinal);
         return new UsdLayer(specs.Find(static spec => spec.Kind is SpecKind.Layer).Map(static spec => spec.Fields).IfNone([]),
             specs.Filter(static spec => spec.Kind is SpecKind.Prim).Map(spec => new UsdPrim(spec.Path, Word(spec.Fields, "typeName")) {
                 Attributes = toSeq(attributes[spec.Path]).Strict(), Metadata = spec.Fields,
@@ -469,10 +473,9 @@ internal sealed class UsdCrate {
             .Map(entry => ("", _tokens[_strings[BinaryPrimitives.ReadInt32LittleEndian(_data.Span[entry..])]], Value(Whole(entry + 4 + checked((int)Whole(entry + 4)))))).Strict();
 
     private Seq<UsdValue> Listed(int at, Func<int, UsdValue> read) {
-        const int Lists = 0b1111110;
         const int Deleted = 0b1000;
         byte header = _data.Span[at];
-        return toSeq(new[] { 2, 4, 32, 64, 8, 16 }).Filter(flag => (header & Lists & flag) != 0).Fold((Items: Seq<UsdValue>(), At: at + 1), (held, flag) => {
+        return Seq(2, 4, 32, 64, Deleted, 16).Filter(flag => (header & flag) is not 0).Fold((Items: Seq<UsdValue>(), At: at + 1), (held, flag) => {
             int count = checked((int)Whole(held.At));
             int next = held.At + sizeof(ulong) + (sizeof(int) * count);
             return (flag is Deleted ? held.Items : held.Items + toSeq(Integers(held.At + sizeof(ulong), count)).Map(read), next);
@@ -517,16 +520,21 @@ internal static class UsdPackage {
 
     internal static IO<Seq<(string Name, byte[] Data)>> Entries(Func<Stream> open, Func<ZipArchiveEntry, bool> wanted)
         => IO.liftAsync(async env => {
-            await using Stream source = open();
-            await using ZipArchive archive = new(source, ZipArchiveMode.Read);
-            ImmutableArray<(string Name, byte[] Data)>.Builder files = ImmutableArray.CreateBuilder<(string Name, byte[] Data)>();
-            foreach (ZipArchiveEntry entry in archive.Entries.Where(wanted)) {
-                byte[] content = new byte[entry.Length];
-                await using Stream stream = await entry.OpenAsync(env.Token).ConfigureAwait(false);
-                await stream.ReadExactlyAsync(content, env.Token).ConfigureAwait(false);
-                files.Add((entry.FullName, content));
-            }
+            Stream source = open();
+            await using (source.ConfigureAwait(false)) {
+                ZipArchive archive = new(source, ZipArchiveMode.Read, leaveOpen: true);
+                await using (archive.ConfigureAwait(false)) {
+                    ImmutableArray<(string Name, byte[] Data)>.Builder files = ImmutableArray.CreateBuilder<(string Name, byte[] Data)>();
+                    foreach (ZipArchiveEntry entry in archive.Entries.Where(wanted)) {
+                        byte[] content = new byte[entry.Length];
+                        Stream stream = await entry.OpenAsync(env.Token).ConfigureAwait(false);
+                        await using (stream.ConfigureAwait(false))
+                            await stream.ReadExactlyAsync(content, env.Token).ConfigureAwait(false);
+                        files.Add((entry.FullName, content));
+                    }
 
-            return toSeq(files.DrainToImmutable());
+                    return toSeq(files.DrainToImmutable());
+                }
+            }
         });
 }
