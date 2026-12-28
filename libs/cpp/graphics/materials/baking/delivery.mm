@@ -125,7 +125,7 @@ auto Output::measures() const -> Wanted_measures {
 auto Delivery::begin(const Output& output) -> void { range = output.ranged ? stages.recorder.storing.copy(std::array{unmeasured()}) : nil; }
 
 auto Delivery::row_tile(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture> {
-    const std::pair key{mask, step};
+    const std::array key{mask, std::uint64_t{step}};
     const auto found = row_tiles.find(key);
     const auto made = [&] {
         return stages.recorder.storing.image({.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(step, step, 1U), .slices = static_cast<std::size_t>(std::popcount(mask))});
@@ -170,10 +170,10 @@ auto Delivery::write(const Output& output, id<MTLBuffer> state, const Tile& tile
     };
     const auto mask = std::ranges::fold_left(output.planes, std::uint64_t{0U}, [](std::uint64_t held, const Plane& plane) static { return held | plane.rows(); });
     std::ranges::for_each(filled(output.rows), [&](id<MTLTexture> into) { write_rows(placed(output.window.first), into, output.row_mask, true); });
-    std::ranges::for_each(filled(mask != 0U ? row_tile(mask, step) : nil), [&](id<MTLTexture> rows) { write_planes(rows, mask); });
-    std::ranges::for_each(filled(output.ranged ? range : nil), [&](id<MTLBuffer> into) {
+    std::ranges::for_each(std::views::indices(mask != 0U ? 1 : 0), [&](int) { write_planes(row_tile(mask, step), mask); });
+    std::ranges::for_each(std::views::indices(output.ranged ? 1 : 0), [&](int) {
         recorder.enqueue(tile.placed(
-            Recorder::pass({.name = "material_rows_measured"}, tile, {borrowed(bounds.positions), borrowed(bounds.slots)}, {{0U, into}, {3U, state}}, stages.domain.region(tile, stages.side))));
+            Recorder::pass({.name = "material_rows_measured"}, tile, {borrowed(bounds.positions), borrowed(bounds.slots)}, {{0U, range}, {3U, state}}, stages.domain.region(tile, stages.side))));
     });
 }
 

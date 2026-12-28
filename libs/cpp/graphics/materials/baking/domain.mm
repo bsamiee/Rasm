@@ -34,13 +34,20 @@ namespace {
 
 constexpr auto usual_cycles = 2U;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Segment {
+    std::int64_t first;
+    std::int64_t size;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [WINDOWS]
 
 auto remainder_of(std::int64_t value, std::int64_t divisor) -> std::int64_t { return (value % divisor + divisor) % divisor; }
 
-auto segments_of(std::int64_t first, std::int64_t size, std::int64_t length, std::int64_t step) -> std::vector<std::pair<std::int64_t, std::int64_t>> {
+auto segments_of(std::int64_t first, std::int64_t size, std::int64_t length, std::int64_t step) -> std::vector<Segment> {
     const auto start = floor_of(first, length);
     return std::views::indices(static_cast<std::size_t>((first + size - start + length - 1) / length))
            | std::views::transform([=](std::size_t repeat) {
@@ -48,7 +55,7 @@ auto segments_of(std::int64_t first, std::int64_t size, std::int64_t length, std
                  const auto far = std::min(first + size, start + (static_cast<std::int64_t>(repeat) + 1) * length);
                  return std::views::indices(static_cast<std::size_t>((far - near + step - 1) / step)) | std::views::transform([=](std::size_t index) {
                      const auto from = near + static_cast<std::int64_t>(index) * step;
-                     return std::pair{from, std::min(step, far - from)};
+                     return Segment{.first = from, .size = std::min(step, far - from)};
                  });
              })
            | std::views::join
@@ -320,8 +327,8 @@ auto Environment::supply(scheduling::Kernel kernel) const -> scheduling::Kernel 
 auto Environment::supply(scheduling::Pass pass, id<MTLTexture> _Nullable relief) const -> scheduling::Pass {
     const auto rows = known(relief);
     pass.kernel = supply(std::move(pass.kernel));
-    std::ranges::for_each(data::outcomes::borrowed(rows.empty() ? nullptr : &rows), [&](const std::vector<Material_supply>& held) {
-        pass.arguments.push_back({.slot = material_supplies_buffer, .value = std::as_bytes(std::span{held}) | std::ranges::to<std::vector>()});
+    std::ranges::for_each(std::views::indices(rows.empty() ? 0 : 1), [&](int) {
+        pass.arguments.push_back({.slot = material_supplies_buffer, .value = std::as_bytes(std::span{rows}) | std::ranges::to<std::vector>()});
         pass.reached.append_range(maps());
         pass.reached.insert(pass.reached.end(), relief != nil ? 1U : 0U, relief);
     });
@@ -333,7 +340,8 @@ auto Environment::restates() const -> bool {
 }
 
 auto Environment::hold(scheduling::Storing& storing) -> void {
-    std::ranges::for_each(data::outcomes::borrowed(outline ? std::exchange(outline->drawing, nullptr) : nullptr), [&](const material_drawing& drawing) {
+    const auto* const drawn = outline ? std::exchange(outline->drawing, nullptr) : nullptr;
+    std::ranges::for_each(data::outcomes::borrowed(drawn), [&](const material_drawing& drawing) {
         const auto count = drawing.paths->path_count;
         std::vector<vector_area> areas(count);
         scheduling_refusal refusal{};
