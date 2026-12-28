@@ -32,7 +32,6 @@ namespace rhino::widgets {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Key;
-struct Label_key;
 struct List;
 struct List_snapshot;
 
@@ -64,6 +63,14 @@ struct Values_key {
     std::array<double, 2> sizes{};
 
     auto operator==(const Values_key&) const -> bool = default;
+};
+
+struct Label_key {
+    std::uint64_t refreshes;
+    ON_Xform model;
+    std::vector<ON_PlaneEquation> sections{};
+
+    auto operator==(const Label_key&) const -> bool = default;
 };
 
 struct Index_hash {

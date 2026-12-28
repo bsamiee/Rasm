@@ -41,11 +41,11 @@ struct Lettered_majors {
 };
 
 struct Mark {
-    Anchor anchor;
-    double reach;
-    double fade;
-    std::size_t graduation;
-    std::size_t major;
+    Anchor anchor{};
+    double reach{};
+    double fade{};
+    std::size_t graduation{};
+    std::size_t major{};
 };
 
 struct Marks_key {

@@ -5,7 +5,6 @@
 #include <optional>
 #include <ranges>
 #include <tuple>
-#include <vector>
 
 #include "candidates.hpp"
 #include "rhino/widgets/lists/readers.hpp"
@@ -16,14 +15,6 @@ namespace rhino::widgets {
 
 struct Scene;
 struct Selection;
-
-struct Label_key {
-    std::uint64_t refreshes;
-    ON_Xform model;
-    std::vector<ON_PlaneEquation> sections{};
-
-    auto operator==(const Label_key&) const -> bool = default;
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
