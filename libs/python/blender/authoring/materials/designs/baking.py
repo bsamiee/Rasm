@@ -20,12 +20,13 @@ from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
+from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.units import length_scale
 from rasm.materials.baking.positions import SurfaceSpace
 from rasm.materials.baking.surfaces import BakeSettings, install_maps
 from rasm.materials.designs.trees import DesignTree
-from rasm.materials.slots import ACTIVE_OBJECT, assign_material
+from rasm.materials.slots import assign_material
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.names import label
 from rasm.records.progress import run_steps

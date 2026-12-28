@@ -12,11 +12,11 @@ from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.forms import PropertyCallbacks
+from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.units import length_scale
 from rasm.materials.designs.baking import active_design, designed_material, MaterialDesign
 from rasm.materials.designs.nodes import ControlSocket, OutputNode, StageNode
 from rasm.materials.designs.trees import DesignTree, new_design_tree
-from rasm.materials.slots import ACTIVE_OBJECT
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.names import label
 from rasm.textures.materials.listing import Listing, packaged_listing, Role

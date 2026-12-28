@@ -2,22 +2,16 @@
 
 from collections.abc import Iterable
 from contextlib import ExitStack
-from typing import Final
 
 import bpy
 from expression import Error, Ok
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id, copy_id
-from rasm.datablocks.rna.conditions import Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.transactions import unwrap
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-ACTIVE_OBJECT: Final = Present(descriptor=Descriptor.of(bpy.types.ViewLayer, "objects.active", bpy.types.PointerProperty))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -48,4 +42,4 @@ def assign_material(scope: ExitStack, receiver: bpy.types.Object, material: bpy.
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ACTIVE_OBJECT", "assign_material"]
+__all__ = ["assign_material"]

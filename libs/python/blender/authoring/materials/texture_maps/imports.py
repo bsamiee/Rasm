@@ -15,9 +15,10 @@ from rasm.addons.operators.file_browser import OpenFiles
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult, Report
 from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.materials.slots import ACTIVE_OBJECT, assign_material
+from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sets import Textured
 from rasm.nodes.trees.editing import emptied
