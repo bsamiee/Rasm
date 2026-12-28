@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/materials/stage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -21,7 +22,7 @@ constexpr constant float rarest_chip = 0x1p-8F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_chipping {
+typedef struct ROLE(finish, 0.3F) material_chipping {
     float share PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of a border that broke away") USUAL(0.0F, 0.5F);
     float size PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Diameter of the largest chip") USUAL(0.004F, 0.04F);
     float slope PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Depth of a chip over its radius") USUAL(0.2F, 0.6F);
@@ -40,6 +41,7 @@ typedef struct material_chipping {
 
     auto lost(const Dual<2> outline, const Dual<2> face, const Surface_location stock, const uint key) const -> struct Chipped;
 #endif
+    WEAR
 } material_chipping;
 
 #ifdef __METAL_VERSION__
@@ -47,6 +49,8 @@ typedef struct material_chipping {
 struct Chipped {
     Dual<2> loss MEANING("Meters broken off the face");
     Dual<2> share MEANING("Share of the area that shows a broken face");
+
+    auto marked(const Surface_state held) const -> Surface_state;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -76,6 +80,20 @@ inline auto material_chipping::lost(const Dual<2> outline, const Dual<2> face, c
         return Chipped{found.loss * face, found.share * face};
     };
     return active() && face.value > 0.0F && outline.value > -reach() - metal::length(outline.slope) ? broken() : Chipped{};
+}
+
+[[gnu::always_inline]] inline auto Chipped::marked(const Surface_state held) const -> Surface_state {
+    const Dual<2> broken = mix(held.unit.broken.field(), 1.0F, share);
+    const auto unit = with<&Surface_unit::broken, &Surface_unit::break_depth>(held.unit, broken, max(held.unit.break_depth.field(), loss));
+    return held.with<&Surface_state::unit, &Surface_state::wear>(unit, metal::max(held.wear, broken.value));
+}
+
+[[gnu::always_inline]] inline auto material_chipping::lost(const Surface_state held) const -> Dual<2> { return lost(held.edge, coverage(held.edge), held.stock, held.element).loss; }
+
+[[gnu::always_inline]] inline auto material_chipping::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+    constexpr float lip = 0x1p-4F;
+    const float deepest = 0.5F * size * slope;
+    return Chipped{taken, saturate(taken * safe_div(1.0F, lip * deepest))}.marked(held);
 }
 
 #endif
