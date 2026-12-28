@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import CoreGraphics
-internal import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -23,7 +22,6 @@ public struct PlotStroke: Sendable {
     }
 
     fileprivate let vertices: [SIMD4<Float>]
-    fileprivate let bounds: SIMD4<Float>
 
     public init(_ points: [Point]) { self.init(points, location: \.location) { point, _ in point.radius } }
 
@@ -61,23 +59,27 @@ public struct PlotStroke: Sendable {
         let distances = samples.adjacentPairs().lazy.map { first, second in simd_distance(first[keyPath: location], second[keyPath: location]) }
         let arc: [Float] = distances.reductions(Float.zero, +)
         let total = max(arc.last ?? 0, Float.leastNormalMagnitude)
-        let vertices = samples.indices.compactMap { index -> SIMD4<Float>? in
+        vertices = samples.indices.compactMap { index -> SIMD4<Float>? in
             let sample = samples[index]
             let position = sample[keyPath: location]
             let distance = arc[index]
             return index + 1 < samples.count && arc[index + 1] == distance ? nil : SIMD4(position.x, position.y, radius(sample, distance / total), distance)
         }
-        self.vertices = vertices
-        bounds =
-            vertices.first.map { start in
-                let extent = vertices.dropFirst().reduce((low: start.lowHalf - start.z, high: start.lowHalf + start.z)) { held, point in
-                    (simd_min(held.low, point.lowHalf - point.z), simd_max(held.high, point.lowHalf + point.z))
-                }
-                return SIMD4(lowHalf: extent.low, highHalf: extent.high - extent.low)
-            } ?? .zero
     }
 
     public var length: Float { vertices.last?.w ?? 0 }
+
+    fileprivate func vertices(through share: Float) -> [SIMD4<Float>] {
+        let end = share * length
+        let beyond = vertices.partitioningIndex { vertex in vertex.w >= end }
+        switch (share > 0 && length.isFinite, share < 1 && vertices.indices.contains(beyond) && beyond > 0) {
+        case (false, _): return []
+        case (true, false): return vertices
+        case (true, true):
+            let (from, to) = (vertices[beyond - 1], vertices[beyond])
+            return vertices[..<beyond] + [from + (to - from) * ((end - from.w) / (to.w - from.w))]
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -95,72 +97,100 @@ public enum PathVisualization: Sendable {
         @Init(label: "_") public let geometry: PlotStroke
         public let treatment: Treatment
 
-        fileprivate func record(over span: SIMD2<UInt32>) -> shader_stroke_track {
-            let bounds = geometry.bounds
-            var track = shader_stroke_track()
-            (track.vertices, track.progress, track.spacing, track.arrow_apex) = (span, 1, 1, 0)
-            func grown(by extent: Float) { (track.origin, track.size) = (bounds.lowHalf - extent, bounds.highHalf + 2 * extent) }
+        fileprivate var drawing: Drawing {
             switch treatment {
             case .reveal(let progress, let color):
-                grown(by: 1)
-                (track.color, track.progress) = (color, RasterVisualization.unit(progress))
-            case .pigment(_, let color, let radius, let tilt, let progress):
-                grown(by: 1)
-                (track.color, track.tilt) = (color, tilt)
-                (track.pressure_radius, track.progress) = (max(0.001, radius), RasterVisualization.unit(progress))
+                return Drawing(progress: RasterVisualization.unit(progress), lines: [Line(color: color)])
+            case .pigment(let medium, let color, let radius, let tilt, let progress):
+                return Drawing(progress: RasterVisualization.unit(progress), width: 2 * max(0.001, radius), lines: [Line(color: color, medium: medium, lean: tilt)])
             case .link(let color, let highlight, let spacing, let pulseLength, let speed, let time, let arrow, let reduced, let feather, let apex):
                 let repeatLength = spacing.isFinite ? max(spacing, 1) : 1
+                let pulse = reduced ? 0 : min(max(pulseLength, 0), repeatLength)
                 let travel = Double(speed) * Double(time)
+                let passed = travel.isFinite ? Float(travel.truncatingRemainder(dividingBy: Double(repeatLength))) : 0
                 let tip = arrow.x.isFinite && arrow.y.isFinite ? simd_max(arrow, .zero) : .zero
-                let cut: Float = apex.isFinite ? min(max(apex, -1), 1) : 0
-                grown(by: simd_length(SIMD2(2 * tip.x, (1 + abs(cut)) * tip.y)) + 1)
-                (track.color, track.highlight, track.arrow, track.arrow_apex) = (color, highlight, tip, cut)
-                (track.spacing, track.pulse_length) = (repeatLength, reduced ? 0 : min(max(pulseLength, 0), repeatLength))
-                track.pulse_phase = travel.isFinite ? Float(travel.truncatingRemainder(dividingBy: Double(repeatLength))) : 0
-                track.pulse_feather = feather.isFinite ? max(0, feather) : 1
+                let pointed = VectorStrokeStyle(arrow: tip, arrowLean: apex.isFinite ? min(max(apex, -1), 1) : 0)
+                let pulsing = VectorStrokeStyle(
+                    startCap: .butt, endCap: .butt, dashes: [pulse, repeatLength - pulse], dashPhase: pulse / 2 - passed, dashFade: feather.isFinite ? max(0, feather) : 1)
+                return Drawing(lines: [Line(color: color, style: pointed)] + (pulse > 0 ? [Line(color: highlight, style: pulsing)] : []))
             }
-            return track
         }
+    }
 
-        fileprivate var medium: vector_medium {
-            switch treatment {
-            case .pigment(let medium, _, _, _, _): medium
-            case .reveal, .link: vector_medium()
-            }
-        }
+    fileprivate struct Line {
+        var color: SIMD4<Float>
+        var style: VectorStrokeStyle = .standard
+        var medium: vector_medium? = nil
+        var lean: SIMD2<Float> = .zero
+    }
+
+    fileprivate struct Drawing {
+        var progress: Float = 1
+        var width: Float = 2
+        var lines: [Line]
     }
 
     public static func draw(
         _ tracks: [Track], into target: any MTLTexture, page: vector_page = vector_page(), heights: (any MTLTexture)? = nil, load: MTLLoadAction = .load
     ) throws(RenderingError) -> Pass {
-        let active = tracks.filter { track in !track.geometry.vertices.isEmpty && track.geometry.length.isFinite }
         let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
-        switch active.first {
+        let drawn = tracks.compactMap { track -> (drawing: Drawing, vertices: [SIMD4<Float>])? in
+            let drawing = track.drawing
+            let vertices = track.geometry.vertices(through: drawing.progress)
+            return vertices.isEmpty ? nil : (drawing, vertices)
+        }
+        switch drawn.first {
         case nil: return .render(descriptor: descriptor, label: "Strokes")
         case .some: ()
         }
-        let points = active.map(\.geometry.vertices)
-        let spans = try RasterVisualization.spans(points)
-        let layout = zip(active, spans).map { track, span in track.record(over: span) }
-        let pieces = spans.enumerated().flatMap { index, span -> [shader_stroke_piece] in
-            let path = UInt32(index)
-            return (span.x..<max(span.x + 1, span.y - 1)).map { vertex in shader_stroke_piece(track: path, vertex_index: vertex) } + [shader_stroke_piece(track: path, vertex_index: .max)]
+        let paths = try RasterVisualization.spans(drawn.map(\.vertices)).map { span in vector_ribbon_path(first_joint: span.x, joint_count: span.y - span.x, closed: 0) }
+        let joints = drawn.flatMap { track in
+            track.vertices.map { vertex in vector_joint(position: packed_float3(x: vertex.x, y: vertex.y, z: 0), width: 2 * vertex.z / track.drawing.width, values: .zero) }
         }
-        let marked = points.joined().map { point in shader_stroke_vertex(at: point.lowHalf, radius: point.z, along: point.w) }
-        let paths = Pass.Argument.buffer(try target.device.buffer(copying: layout.span, label: "StrokeStyles"))
-        let vertices = Pass.Argument.buffer(try target.device.buffer(copying: marked.span, label: "StrokeVertices"))
-        let media = Pass.Argument.buffer(try target.device.buffer(copying: active.map(\.medium).span, label: "StrokeMedia"))
-        let marks = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg16Float, width: target.width, height: target.height, mipmapped: false)
-        marks.storageMode = .memoryless
-        marks.usage = .renderTarget
+        let lines = drawn.enumerated().flatMap { path, track in track.drawing.lines.map { line in (path: path, width: track.drawing.width, line: line) } }
+        let dashes = lines.flatMap(\.line.style.dashes)
+        let strokes = zip(lines, lines.map(\.line.style.dashes.count).reductions(0, +)).map { row, first in row.line.style.record(width: row.width, firstDash: first, firstWidth: 0) }
+        let paints = lines.map { row in
+            var paint = vector_paint()
+            paint.tint = row.line.color
+            return paint
+        }
+        let ribbons = lines.enumerated().map { index, row in
+            var ribbon = vector_ribbon()
+            (ribbon.path, ribbon.stroke, ribbon.paint, ribbon.lean) = (UInt32(row.path), UInt32(index), UInt32(index), row.line.lean)
+            ribbon.end = vector_ribbon_end(piece: max(paths[row.path].joint_count, 2) - 2, share: 1, values: .zero)
+            (ribbon.beneath, ribbon.beneath_paint) = (UInt32(vector_shape.absentIndex), UInt32(vector_shape.absentIndex))
+            return ribbon
+        }
+        let extent = RasterVisualization.extent(target)
+        let view = vector_ribbon_view(
+            transform: metal_packed_float4x4(rows: (SIMD4(2 / extent.x, 0, 0, 0), SIMD4(0, -2 / extent.y, 0, 0), .zero, SIMD4(-1, 1, 0, 1))), extent: extent, scale: 1, nearest: 0x1p-20, moving: 0)
+        let marks = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: target.width, height: target.height, mipmapped: false)
+        (marks.storageMode, marks.usage) = (.memoryless, .renderTarget)
         descriptor.colorAttachments[1].texture = try target.device.texture(marks, label: "StrokeMarks")
-        descriptor.colorAttachments[1].loadAction = .clear
-        descriptor.colorAttachments[1].storeAction = .dontCare
-        let draw = Pass.RenderCommand.draw(
-            .functions(vertex: "stroke_vertex", fragment: "stroke_fragment", library: .bundle(EffectLibrary.bundle)),
-            .primitives(.triangleStrip, vertexCount: 4, instances: pieces.count),
-            vertexBindings: [.buffer(3): .value(RasterVisualization.extent(target)), .buffer(2): .buffer(try target.device.buffer(copying: pieces.span, label: "StrokePieces"))],
-            fragmentBindings: [.texture(0): .texture(heights), .buffer(2): media, .buffer(3): .value(page)], sharedBindings: [.buffer(0): paths, .buffer(1): vertices])
-        return .render(descriptor: descriptor, label: "Strokes") { draw }
+        (descriptor.colorAttachments[1].loadAction, descriptor.colorAttachments[1].storeAction) = (.clear, .dontCare)
+        func slot(_ slot: vector_ribbon_slot) -> Pass.Binding { .buffer(Int(slot.rawValue)) }
+        let shared: [Pass.Binding: Pass.Argument] = [slot(vector_ribbon_slot_strokes): .array(strokes), slot(vector_ribbon_slot_view): .value(view)]
+        let shaped: [Pass.Binding: Pass.Argument] = [
+            slot(vector_ribbon_slot_paths): .array(paths), slot(vector_ribbon_slot_joints): .buffer(try target.device.buffer(copying: joints.span, label: "StrokeJoints")),
+            slot(vector_ribbon_slot_distances): .buffer(try target.device.buffer(copying: drawn.flatMap { track in track.vertices.map(\.w) }.span, label: "StrokeDistances"))
+        ]
+        let even: [Pass.Binding: Pass.Argument] = [
+            slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes), slot(vector_ribbon_slot_paints): .array(paints), slot(vector_ribbon_slot_widths): .array([vector_width()])
+        ]
+        let laid: [Pass.Binding: Pass.Argument] = [
+            slot(vector_ribbon_slot_media): .array(lines.map { row in row.line.medium ?? vector_medium() }), slot(vector_ribbon_slot_page): .value(page), .texture(0): .texture(heights)
+        ]
+        let commands = lines.indices.chunked { one, other in (lines[one].line.medium == nil) == (lines[other].line.medium == nil) }.map { run in
+            let inked = lines[run.lowerBound].line.medium != nil
+            let shader = Pass.RenderShader.mesh(
+                "vector_ribbon_mesh", object: "vector_ribbon_object", fragment: "vector_ribbon_fragment", library: .bundle(VectorScene.shaders),
+                constants: [Int(vector_ribbon_constant_gathers.rawValue): .bool(true), Int(vector_ribbon_constant_inked.rawValue): .bool(inked)], blendModes: [.disabled, .disabled])
+            return Pass.RenderCommand.mesh(
+                shader, .threadgroups(MTLSize(width: run.count, height: 1, depth: 1)), meshThreads: MTLSize(width: Int(vector_ribbon_group_pieces), height: 1, depth: 1),
+                objectThreads: MTLSize(width: 1, height: 1, depth: 1), meshBindings: shaped, fragmentBindings: inked ? even.merging(laid) { _, laid in laid } : even,
+                sharedBindings: shared.merging([slot(vector_ribbon_slot_ribbons): .array(Array(ribbons[run]))]) { _, own in own })
+        }
+        return .render(descriptor: descriptor, label: "Strokes") { commands }
     }
 }

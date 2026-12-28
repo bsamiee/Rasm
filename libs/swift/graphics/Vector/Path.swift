@@ -80,6 +80,9 @@ public struct VectorPath: Hashable, Sendable {
     public var bristleLength: Float = 0
     public var widths: [Width] = []
     public var space: vector_width_space = .path
+    public var arrow: SIMD2<Float> = .zero
+    public var arrowLean: Float = 0
+    public var dashFade: Float = 0
 
     package var profile: [vector_width] {
         widths.sorted { one, other in one.position < other.position }.map { width in vector_width(position: width.position, left: width.left, right: width.right) }
@@ -92,6 +95,7 @@ public struct VectorPath: Hashable, Sendable {
         (record.dash_phase, record.first_dash, record.dash_count) = (dashPhase, UInt32(firstDash), UInt32(dashes.count))
         (record.first_width, record.width_count) = (UInt32(firstWidth), UInt32(widths.count))
         (record.start_cap, record.end_cap, record.join) = (startCap, endCap, join)
+        (record.arrow, record.arrow_lean, record.dash_fade) = (arrow, arrowLean, dashFade)
         return record
     }
 }

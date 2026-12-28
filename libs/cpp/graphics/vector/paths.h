@@ -84,7 +84,7 @@ typedef struct vector_arc {
 typedef struct vector_piece {
     uint32_t placed;
     uint32_t curve;
-    uint32_t dash MEANING("Number of the dash along its contour, 0 for a fill or a solid stroke");
+    uint32_t dash MEANING("Number of the dash along its contour, 0 for a fill or a solid stroke and vector_none for the arrowhead at its end");
     float start MEANING("Distance along the contour, minus infinity where the line runs on over the seam of a closed path");
     float end MEANING("Distance along the contour, infinity where the line runs on over the seam");
 } vector_piece;
@@ -120,6 +120,9 @@ typedef struct SUBJECT(form) vector_stroke {
     vector_cap end_cap;
     vector_join join;
     vector_width_space space;
+    packed_float2 arrow MEANING("Half the width and half the length of an arrowhead whose tip is the end of the path, 0 for none") LANES("width", "length");
+    float arrow_lean PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Side its tip lies to, -1 over its right corner and 1 over its left");
+    float dash_fade MEANING("Length over which the ends of a dash fade on a ribbon. Outlines keep them sharp");
 } vector_stroke;
 
 static_assert(sizeof(vector_verb) == 1U && sizeof(vector_path) == 16U && alignof(vector_path) == 4U);
@@ -130,7 +133,7 @@ static_assert(sizeof(vector_span) == 20U && alignof(vector_span) == 4U);
 static_assert(sizeof(vector_piece) == 20U && alignof(vector_piece) == 4U);
 static_assert(sizeof(vector_arc) == 28U && alignof(vector_arc) == 4U);
 static_assert(sizeof(vector_width) == 12U && alignof(vector_width) == 4U);
-static_assert(sizeof(vector_stroke) == 56U && alignof(vector_stroke) == 4U);
+static_assert(sizeof(vector_stroke) == 72U && alignof(vector_stroke) == 4U);
 static_assert(__builtin_offsetof(vector_stroke, first_dash) == 32U && __builtin_offsetof(vector_stroke, start_cap) == 48U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -138,7 +141,9 @@ static_assert(__builtin_offsetof(vector_stroke, first_dash) == 32U && __builtin_
 static inline float vector_stroke_reach(const vector_stroke stroke) {
     const float square = 1.41421356F;
     const float corner = stroke.join == vector_join_miter && stroke.miter_limit > square ? stroke.miter_limit : square;
-    return ((stroke.offset < 0.0F ? -stroke.offset : stroke.offset) + 0.5F * stroke.width) * corner + stroke.bristle_length;
+    const float line = ((stroke.offset < 0.0F ? -stroke.offset : stroke.offset) + 0.5F * stroke.width) * corner + stroke.bristle_length;
+    const float arrow = 2.0F * (stroke.arrow[0] + stroke.arrow[1]);
+    return line > arrow ? line : arrow;
 }
 
 static inline bool vector_stroke_measured(const vector_stroke stroke) { return stroke.dash_count != 0U || stroke.width_count != 0U || stroke.start_taper > 0.0F || stroke.end_taper > 0.0F; }
