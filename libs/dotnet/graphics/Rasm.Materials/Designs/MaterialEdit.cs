@@ -2,14 +2,17 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO.Hashing;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Print;
 using Rasm.Imaging.Shading;
 using Rasm.Storage.Digests;
+using Rasm.Traversals;
 
 namespace Rasm.Materials.Designs;
 
@@ -134,6 +137,36 @@ public sealed class MaterialEdit {
 
     public static MaterialEdit Add(Option<string> name, MaterialRecord record, Option<MaterialPreset> preset = default, StageList? list = null, Option<string> on = default, Option<string> with = default)
         => Added(name, StageStart.Of(record, preset), list, on, with);
+
+    [Description("""
+        Adds a finished print as the thin sheet it is, at its own size and free of what it lay on: all of it, or the part its window shows. Folds, tears, stains, fading and mounting
+        added after it act on paper and ink, and wear goes through the ink to the bare sheet
+        """)]
+    public static IO<MaterialEdit> Add(string name, PrintedSheet print, IRenderer renderer, StageList? list = null, Option<string> on = default, Option<string> with = default) {
+        PrintProof proof = print.Print;
+        PaperGrade grade = proof.Process.Stock.Grade;
+        field_picture numbers = new() { sampling = field_sampling.linear };
+        field_picture colors = numbers with { lanes = 3u, weight = 4u };
+        MaterialEdit stage = Add(name, MaterialPresets.material_printed_sheet_poster, list, on, with)
+            + Set($"{name}.{nameof(material_printed_sheet.caliper)}", (grade.Weight / grade.Density).Meters.ToDouble())
+            + Set($"{name}.{nameof(material_printed_sheet.ink)}", proof.Plates.Map(static plate => plate.Press.Film.Meters.ToDouble()).Max(0d));
+        return from view in IO.lift(print.Window.Match(Some: Fin.Succ, None: () => print.Whole))
+               let free = print with { Window = view, Ground = None, Print = proof with { Sheet = proof.Sheet with { Paper = proof.Sheet.Paper with { Contact = 0f } } } }
+               let surface = free.Surface
+               from planes in Seq<(string Control, Option<Picture> Shown, field_picture Read)>(
+                   (nameof(material_printed_sheet.color), surface.Reflectance, colors), (nameof(material_printed_sheet.paper), free.Blank().Surface.Reflectance, colors),
+                   (nameof(material_printed_sheet.passed), surface.Transmission, numbers), (nameof(material_printed_sheet.mirrored), surface.Specular, numbers),
+                   (nameof(material_printed_sheet.emission), surface.Emission, numbers),
+                   (nameof(material_printed_sheet.height), surface.Relief, numbers with { sampling = field_sampling.smooth }))
+                   .Choose(static plane => plane.Shown.Map(shown => (plane.Control, Shown: shown, plane.Read)))
+                   .MapM(plane => renderer.Rendered(plane.Shown, view.Extent).Map(frame => Shown(plane.Control, frame, plane.Read with { extent = new Vector3(view.Size, 0f) })))
+               select planes.Fold(stage, static (held, plane) => held + plane);
+
+        MaterialEdit Shown(string control, PixelFrame frame, field_picture read) {
+            string field = $"{name}_{control}";
+            return Field(field, read) + Set($"{field}.{nameof(field_picture.picture)}", frame) + Set($"{name}.{control}", field);
+        }
+    }
 
     private static MaterialEdit Added(Option<string> name, StageStart start, StageList? list, Option<string> on, Option<string> with)
         => start.At($"{(list ?? StageList.Formed).Place}[]", name, on, with);
