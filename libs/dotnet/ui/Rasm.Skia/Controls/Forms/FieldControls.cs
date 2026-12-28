@@ -74,6 +74,7 @@ internal sealed record FieldControls<TState>(Snapshot<TState> State) : FieldRead
             Layout = Controls.Layout,
             Relaid = Controls.Relaid,
             Pictures = Controls.Pictures,
+            Behavior = Behavior.None with { Menu = Controls.Actions },
         };
 
         Option<Func<TInput, TResult>> Bind<TInput, TResult>(Option<Func<TState, TInput, TResult>> action)
@@ -157,6 +158,7 @@ internal sealed record FieldControls {
     internal Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
     internal Option<Arrangement> Results { get; init; }
     internal Option<Key> Labels { get; init; }
+    internal Seq<Command<Unit>> Actions { get; init; }
     internal Option<Key> Hover { get; init; }
     internal Search Find { get; init; } = Search.Everything;
     internal ValidationPlacement Validation { get; init; } = ValidationPlacement.Inline;
@@ -175,7 +177,10 @@ internal sealed record FieldControls {
             select (held, numbers);
         Bound<T> bound = (from linked in link
                           where linked.Layout.Linked.Contains(source.Key)
-                          select source.Focused(static value => Some(value), linked.Numbers.Linked, source.Domain, source.Restored)).IfNone(source);
+                          select source.Focused(static value => Some(value), linked.Numbers.Linked, source.Domain, source.Restored)).IfNone(source) with {
+                              Presets = source.Presets + presets,
+                              Actions = source.Actions + Actions,
+                          };
         bool masked = TextField.Masked(bound.Domain, kind);
         View drawn = custom.Match(
             Some: draw => draw(bound),
@@ -200,32 +205,17 @@ internal sealed record FieldControls {
                             Key = lockKey,
                             Kind = ControlKind.Button,
                             Content = [new View.Layers { Style = StyleRole.Lock }],
-                        })).IfNone(patched);
+                        })).IfNone(patched).Showing(bound);
         return control with {
             Key = bound.Key,
             Behavior = control.Behavior with {
-                Menu = bound.Settable
-                    ? [.. control.Behavior.Menu,
-                        .. bound.Default.IsSome
-                            ? Seq<Command<Unit>>(Row.Run<Unit>(Readout.Words.Write(culture, "Reset"), _ => bound.Reset) with {
-                                Key = new Key.Named(nameof(Bound.Reset)).Under(bound.Key),
-                            })
-                            : [],
-                        .. (bound.Domain.Marked(bound.Value).Map(static held => (Name: held.Mark.Title, held.Value)) + presets)
-                        .Map(preset => Row.Run<Unit>(preset.Name, _ => bound.Write(EditPhase.Commit, preset.Value)) with {
-                            Key = new Key.Named($"Preset:{preset.Name}").Under(bound.Key),
-                        })]
-                    : control.Behavior.Menu,
                 Lift = masked ? None : control.Behavior.Lift || Some(Lift.Text(_ => bound.Text)),
                 Drop = control.Behavior.Drop || (bound.Settable
                     ? Some(Drop.Of<Transfer.Text>((pasted, _, _) => Dropped(bound, pasted.Value.Trim())))
                     : None),
             },
             Spoken = control.Spoken with {
-                Label = control.Spoken.Label || Some(bound.Name),
-                Help = control.Spoken.Help || bound.Help,
                 Value = masked ? None : control.Spoken.Value || bound.Text.Map<AccessValue>(static text => new AccessValue.Text(text)),
-                Validation = control.Spoken.Validation || Readout.Refused(bound.Refused).Validation,
             },
         };
     }

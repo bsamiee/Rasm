@@ -99,7 +99,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         }
 
         (View, Option<IO<Unit>>, Option<IO<Unit>>) Toggled(Field<TState, bool> field, Bound<bool> bound, Option<string> badge) {
-            HashSet<StyleState> states = toHashSet(Check.Of(bound.Value).State.ToSeq()).Union(bound.Marks);
+            HashSet<StyleState> states = toHashSet(Check.Of(bound.Value).State.ToSeq()).Union(bound.States);
             Bound<bool> availability = bound with { Settable = bound.Settable && bound.Refused.IsNone };
             return (Action(field, AccessRole.CheckBox, states, bound.Refused, Toggle.Flipped(availability, field.Kind.IfNone(ControlKind.Check)), badge,
                 [new Layers { Style = new(StyleRole.Checkmark) { States = states } }, Label(field)], context), Immediate(field, bound), None);

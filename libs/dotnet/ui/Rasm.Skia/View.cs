@@ -1,9 +1,11 @@
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -139,6 +141,8 @@ public closed record View {
 
     public View Styled(ElementStyle style) => this with { Style = Style.Combine(style) };
 
+    public View Styled<T>(T style) where T : Monoid<T> => this with { Style = Style with { Rules = Style.Rules.With(style) } };
+
     public View LabelledBy(Key label) => this with { Spoken = Spoken with { LabelledBy = label } };
 
     public View Resized(PhysicalAxis along, Sizing extent)
@@ -150,6 +154,19 @@ public closed record View {
     }
 
     public View Grown() => Stretched(PhysicalAxis.Horizontal).Stretched(PhysicalAxis.Vertical);
+
+    // --- [VALUES]
+
+    public View Showing(Bound value)
+        => this with {
+            Key = Key || Some(value.Key),
+            Style = Style with { States = Style.States.Union(value.States) },
+            Behavior = Behavior with {
+                Menu = (Behavior.Menu + value.Commands.Filter(offered => !Behavior.Menu.Exists(held => held.Key == offered.Key))).Strict(),
+                Help = value.Refused.Map<View>(static error => new Text(error.Message) { Role = TypeRole.Note }) || Behavior.Help,
+            },
+            Spoken = Spoken.Describing(value),
+        };
 
     // --- [PROJECTIONS]
 
@@ -231,14 +248,19 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
         => Hovered.Exists(path => new Key.Path([key]).Segments is { IsEmpty: false } run
             && new Key.Path(path).Segments.AsSpan().IndexOf(run.AsSpan()) >= 0);
 
+    private Cascade Cascade => Enclosing.IfNone(() => Cascade.Root(Theme, Theme.Over(Tier, None), Tier));
+
+    public T Style<T>() where T : Monoid<T> => Cascade.Sheet.Of<T>();
+
+    internal float Length(StyleRole role, LengthProperty length) => Cascade.Resolve(role, [])[length];
+
     public SKSize Measure(View view, Option<SKSize> offered = default) {
         SKSize asked = offered.IfNone(() => new SKSize(Width, Height));
         SKSize room = new(float.MaxNumber(0f, asked.Width), float.MaxNumber(0f, asked.Height));
         LayoutPass pass = Scope.Map(static held => held.Pass).IfNone(() => new LayoutPass([], [], Theme.Host.Fonts, Format, Tier, Width) { Hovered = Hovered })
             with { Width = float.MinNumber(room.Width, Width), Height = room.Height };
         Seq<Key> path = Scope.Map(static held => held.Path).IfNone([]).Add(view.Key.IfNone(static () => new Key.Position(0)));
-        Cascade cascade = Enclosing.IfNone(() => Cascade.Root(Theme, Theme.Over(Tier, None), Tier));
-        return Layouts.Preferred(pass, Layouts.Built(pass, cascade, path, view, pass.Prior.Find(path), Some(room)), room);
+        return Layouts.Preferred(pass, Layouts.Built(pass, Cascade, path, view, pass.Prior.Find(path), Some(room)), room);
     }
 }
 

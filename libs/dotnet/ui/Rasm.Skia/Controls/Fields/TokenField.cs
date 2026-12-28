@@ -43,7 +43,7 @@ public sealed record TokenField<T>(Bound<Seq<T>> Value) : View.Component where T
             Ordered = Value.Settable,
             Removable = Value.Settable,
         };
-        return Readout.Marked(new Flex(PhysicalAxis.Horizontal,
+        return (new Flex(PhysicalAxis.Horizontal,
             Seq(choose.Drawn(member => new Flex(PhysicalAxis.Horizontal, rows.Map(row => member(
                 Chip(Labeled(row.Value), row.Key, culture, Value.Edited(new Edit<Seq<T>>(EditPhase.Commit, current =>
                     Indexed(current).Filter(token => token.Key != row.Key).Map(static token => token.Value)))), row.Key))) { Wraps = true, Gap = Gap.Row }))
@@ -53,7 +53,7 @@ public sealed record TokenField<T>(Bound<Seq<T>> Value) : View.Component where T
             Style = StyleRole.Field,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Spoken = Accessible.Derived with { Role = AccessRole.List },
-        }, Value);
+        }).Showing(Value);
     }
 
     private Flex Chip(Item<T> face, Key key, CultureInfo culture, IO<Unit> remove)

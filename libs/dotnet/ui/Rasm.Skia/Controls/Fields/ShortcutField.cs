@@ -15,7 +15,7 @@ public sealed record ShortcutField(Bound<Shortcut> Value) : View.Component {
     public override View Drawn(Context context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         Option<string> label = Value.Value.Map(chord => chord.Spell(context.Theme.Host.Modifiers, culture, Readout.Words));
-        return Readout.Marked(new Flex(PhysicalAxis.Horizontal,
+        return (new Flex(PhysicalAxis.Horizontal,
             label.Map<View>(static text => new Text(text) { Role = TypeRole.Code, Style = StyleRole.Keycap }).IfNone(Bound.Blank)) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Field) { States = Value.Settable ? [] : [StyleState.Disabled] },
@@ -36,6 +36,6 @@ public sealed record ShortcutField(Bound<Shortcut> Value) : View.Component {
                 Role = AccessRole.TextBox,
                 Value = label.Map<AccessValue>(static text => new AccessValue.Text(text)),
             },
-        }, Value);
+        }).Showing(Value);
     }
 }

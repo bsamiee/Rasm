@@ -72,7 +72,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             Placeholder = Value.Mixed ? rules.Placeholder | Some("—") : rules.Placeholder,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with { Part = part },
-            Spoken = Readout.Described(Value, Accessible.Derived with {
+            Spoken = (Accessible.Derived with {
                 Role = AccessRole.TextBox,
                 Help = Value.Help || rules.Placeholder,
                 Value = secret ? None : Value.Value.Map(static held => (AccessValue)new AccessValue.Text(held)),
@@ -83,7 +83,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                     Placeholder = rules.Placeholder,
                     MaxLength = rules.Length,
                 },
-            }),
+            }).Describing(Value),
         };
         View Suggested(string suggestion, int index) => Forms.Form.Pressable([new Text(suggestion) { Role = TypeRole.Body, MaxLines = 1 }],
             Some<Part>(new Part.Press(_ => Commit(suggestion))), Accessible.Derived with { Role = AccessRole.MenuItem, Label = suggestion }, role: StyleRole.ListRow) with {
@@ -112,7 +112,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                 : [])) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Field) {
-                States = Value.Marks.Union(Value.Settable ? [] : [StyleState.Disabled]),
+                States = Value.States.Union(Value.Settable ? [] : [StyleState.Disabled]),
                 Rules = secret ? s_masked : StyleSheet.Empty,
             },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },

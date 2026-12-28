@@ -49,14 +49,14 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
                     })
                     : None,
             },
-            Spoken = Readout.Described(Value, Accessible.Derived with {
+            Spoken = (Accessible.Derived with {
                 Role = AccessRole.Button,
                 Label = PickLabel,
                 Value = spoken,
-            }),
+            }).Describing(Value),
         };
 
-        return Readout.Marked(new Flex(PhysicalAxis.Horizontal, [
+        return (new Flex(PhysicalAxis.Horizontal, [
             trigger,
             .. clear.Map(remove => Readout.Dismissed(Value, Value.Formatted(context.Format), remove)).ToSeq(),
             .. Actions,
@@ -65,7 +65,7 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
             Style = new(StyleRole.Field) { States = Value.Settable ? [] : [StyleState.Disabled] },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Value = spoken },
-        }, Value);
+        }).Showing(Value);
 
         IO<Unit> Apply(Option<T> next) => Value.Write(EditPhase.Commit, next).Bind(_ => Changed.Map(run => run(next)).IfNone(unitIO));
     }

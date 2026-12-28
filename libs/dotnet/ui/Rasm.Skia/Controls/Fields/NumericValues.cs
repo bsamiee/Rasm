@@ -44,11 +44,11 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
             Key = new Key.Named("Edit").Under(bound.Key),
             Trigger = new Trigger.Typed { Scope = bound.Key },
             Side = UnitPoint.Center,
-            Spoken = Readout.Described(bound, Accessible.Derived with {
+            Spoken = (Accessible.Derived with {
                 Role = AccessRole.Button,
                 Label = Readout.Words.Write(format.Culture, "Value.Edit", ("field", bound.Name)),
                 Value = Spoken,
-            }),
+            }).Describing(bound),
         } : Text;
 
     private TextField Editor() {
@@ -173,7 +173,7 @@ internal sealed class Ticks(Scale scale, Option<Factor> fine, Option<double> neu
         => fine.Filter(_ => gear == Gear.Fine && Discrete).Map(factor => scale with { Step = scale.Step * ((float)factor / gear.Factor) }).IfNone(scale);
 
     internal Accessible Spoken<T>(Bound<T> bound, QuantityFormat format, double number, (double Low, double High) range, int index, int count) where T : notnull
-        => Readout.Described(bound, Accessible.Derived with {
+        => (Accessible.Derived with {
             Role = AccessRole.Slider,
             Label = Readout.Component(bound, format, index, count),
             Value = Some<AccessValue>(new AccessValue.Ranged(number, range.Low, range.High) {
@@ -184,7 +184,7 @@ internal sealed class Ticks(Scale scale, Option<Factor> fine, Option<double> neu
                 SmallStep = step,
                 LargeStep = Reach(number, Gear.Coarse),
             }),
-        });
+        }).Describing(bound);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -232,7 +232,7 @@ internal static class FieldGrips {
             new View.Layers(
                 new View.Text(drag.Value.Name) { Role = TypeRole.Label, MaxLines = 1, VerticalAlignment = Fraction.Half },
                 (drag with { Ground = Some(CursorShape.Resizing(PhysicalAxis.Horizontal)) }).Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal)).Grown()) {
-                Style = ElementStyle.None with { States = drag.Value.Marks.Union(drag.Value.Settable ? [] : [StyleState.Disabled]), Rules = s_hidden },
+                Style = ElementStyle.None with { States = drag.Value.States.Union(drag.Value.Settable ? [] : [StyleState.Disabled]), Rules = s_hidden },
                 Behavior = Behavior.None with { Help = help },
             }, entry));
 }

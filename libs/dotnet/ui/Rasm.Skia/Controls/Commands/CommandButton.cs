@@ -34,7 +34,7 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
 
         Toggle Flagged(Field<TState, bool> flag) {
             Bound<bool> bound = flag.Member.In(State);
-            Accessible refused = Readout.Refused(bound.Refused);
+            Accessible refused = Accessible.Refused(bound.Refused);
             return new(bound with { Settable = bound.Settable && bound.Refused.IsNone }) {
                 Kind = flag.Kind == Some(ControlKind.Momentary) ? ControlKind.Momentary : ControlKind.Button,
                 Content = [Faced(flag, None)],
@@ -113,7 +113,7 @@ internal static class CommandAppearance {
     internal static HashSet<StyleState> Emphasized<TState>(Row<TState> row) where TState : notnull => row is Command<TState> command ? Emphasized(command.Emphasis) : [];
 
     internal static Accessible Spoken<TState>(Row<TState> row, AccessRole role, Option<string> badge, Option<Error> refusal) where TState : notnull
-        => Readout.Refused(refusal).Combine(Accessible.Derived with { Role = role, Label = Accessible.Joined(Seq(row.Name, badge).Somes()), Help = row.Help, Shortcut = row.Keys });
+        => Accessible.Refused(refusal).Combine(Accessible.Derived with { Role = role, Label = Accessible.Joined(Seq(row.Name, badge).Somes()), Help = row.Help, Shortcut = row.Keys });
 
     internal static Option<View> HelpTip(Option<string> text) => text.Map<View>(static help => new View.Text(help) { Role = TypeRole.Note });
 

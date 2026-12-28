@@ -1,6 +1,7 @@
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
@@ -173,6 +174,15 @@ public sealed record Accessible : Monoid<Accessible> {
                 Validation = Merge(Validation, rhs.Validation),
                 StatusText = StatusText | rhs.StatusText,
             };
+
+    public Accessible Describing(Bound value)
+        => Refused(value.Refused).Combine(this).Combine(Derived with { Label = value.Name, Help = value.Help });
+
+    public static Accessible Refused(Option<Error> reason)
+        => reason.Map(static error => Derived with {
+            Help = error.Message,
+            Validation = new AccessValidation(Invalid: true) { Message = error.Message },
+        }).IfNone(Derived);
 
     internal static Option<T> Merge<T>(Option<T> left, Option<T> right) where T : Semigroup<T>
         => left.Bind(first => right.Map(first.Combine)) || left || right;

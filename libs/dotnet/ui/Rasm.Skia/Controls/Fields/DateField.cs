@@ -57,7 +57,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             Bound<DateInterval> interval => Interval(interval),
             _ => new Readout<T>(Value).Drawn(context),
         };
-        return Readout.Marked(drawn, Value) with { BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill } };
+        return drawn.Showing(Value) with { BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill } };
 
         View Daily(Bound<LocalDate> date, Option<LocalDate> lower, Option<LocalDate> upper) {
             LocalDate seed = (date.Value || date.Reference || date.Default).IfNone(Clock.Epoch);
@@ -194,10 +194,10 @@ file sealed record Clock<TDate>(
             }) {
                 Fine = fine,
                 Face = (_, _) => new View.Layers {
-                    Spoken = Readout.Described(bound, Accessible.Derived with {
+                    Spoken = (Accessible.Derived with {
                         Role = AccessRole.Slider,
                         Value = bound.Value.Map<AccessValue>(held => new AccessValue.Text(Display(held))),
-                    }),
+                    }).Describing(bound),
                 },
             }, entry);
     }

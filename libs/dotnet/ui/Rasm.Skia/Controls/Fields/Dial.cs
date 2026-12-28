@@ -38,13 +38,13 @@ public sealed record Dial<T>(Bound<T> Value) : View.Component where T : notnull 
                 + field.Ticks.Marked.Map(mark => Ray(mark.Share, (float)Fraction.Half, mark.Role))
                 + held.Map(share => Ray(share, 0f, StyleRole.Needle)).ToSeq()
                 + Seq(field.Entry));
-        return Readout.Marked(drawn with {
+        return (drawn with {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = PlotPlane.Polar.Unit.Aspect },
             Spoken = Accessible.Derived with {
                 Role = Value.Settable ? AccessRole.Group : AccessRole.Status,
                 Value = field.Spoken,
             },
-        }, Value);
+        }).Showing(Value);
 
         View Ray(double share, float from, StyleRole role)
             => new Mark(new Figure.Path([new Vector2(Angle(share), from), new Vector2(Angle(share), 1f)])) { Style = role };

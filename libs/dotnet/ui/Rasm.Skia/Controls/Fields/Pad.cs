@@ -30,13 +30,13 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
             Bound<UnitRect> rect => Draw(rect, Grips.Rect(None), []),
             _ => Numbers.Of<T>().Match(Some: Numeric, None: () => new Readout<T>(Value).Drawn(context)),
         };
-        return Readout.Marked(shown with {
+        return (shown with {
             BoxSizing = shown.BoxSizing with { Width = Sizing.Fill },
             Spoken = shown.Spoken with {
                 Role = Value.Settable ? AccessRole.Group : AccessRole.Status,
                 Value = shown.Spoken.Value || Value.Value.Map<AccessValue>(value => new AccessValue.Text(Value.Domain.Written(format, value))),
             },
-        }, Value);
+        }).Showing(Value);
 
         View Draw<TValue>(Bound<TValue> bound, Grips<TValue> grips, Seq<Vector2> detents) where TValue : notnull
             => new Part.Drag<TValue>(bound, FieldGrips.Geared(grips)) { Fine = Fine, Snaps = Snaps, Detents = detents }.Drawn(PlotPlane.Cartesian.Unit, ground) with {
@@ -50,7 +50,7 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
                 Fine = Fine,
                 Snaps = Snaps,
                 Detents = Vector2.Zero.Cons(Fraction.Partition(5).Init.Map(static turn => new Vector2(turn, 1f))),
-                Face = (_, _) => new Layers { Spoken = Readout.Described(Value, Accessible.Derived with { Role = AccessRole.Handle, Value = field.Spoken }) },
+                Face = (_, _) => new Layers { Spoken = (Accessible.Derived with { Role = AccessRole.Handle, Value = field.Spoken }).Describing(Value) },
             }.Drawn(PlotPlane.Polar.Unit, ground) : Planar(field, ground);
             return new Flex(PhysicalAxis.Vertical, field.Values.ForAll(static rows => rows.Count >= 2)
                 ? Seq(face with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit } }, entry)
@@ -78,11 +78,11 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
             Face = (key, _) => new Layers {
                 Spoken = (from shown in field.Values
                           from pair in Paired(key, shown)
-                          select Readout.Described(Value, Accessible.Derived with {
+                          select (Accessible.Derived with {
                               Role = AccessRole.Handle,
                               Label = Readout.Component(Value, field.Format, pair, shown.Count / 2),
                               Value = new AccessValue.Text(field.Format.Write(scale.Notation, shown.Skip(2 * pair).Take(2))),
-                          })).IfNone(Accessible.Derived),
+                          }).Describing(Value)).IfNone(Accessible.Derived),
             },
         }.Drawn(PlotPlane.Cartesian.Unit, ground + guides);
 

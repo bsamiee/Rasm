@@ -24,7 +24,7 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
     public override View Drawn(Context context) {
         bool momentary = Kind == ControlKind.Momentary;
         Check check = Check.Of(Value.Value);
-        HashSet<StyleState> states = toHashSet(check.State.ToSeq()).Union(Value.Marks).Union(Value.Settable ? [] : [StyleState.Disabled]);
+        HashSet<StyleState> states = toHashSet(check.State.ToSeq()).Union(Value.States).Union(Value.Settable ? [] : [StyleState.Disabled]);
         (Seq<View> Face, StyleRole Role, AccessRole Spoken) shown = (momentary ? ControlKind.Button : Kind).SwitchPartially(
             (Toggle: this, Check: check, States: states),
             @default: static (held, _) => (held.Toggle.Content.Add(new Layers(
@@ -47,7 +47,7 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
                 Part = Flipped(Value, Kind),
                 Help = CommandAppearance.HelpTip(Value.Refused.Map(static error => error.Message)),
             },
-            Spoken = Readout.Described(Value, Accessible.Derived with { Role = momentary ? AccessRole.Button : shown.Spoken }),
+            Spoken = (Accessible.Derived with { Role = momentary ? AccessRole.Button : shown.Spoken }).Describing(Value),
         };
     }
 

@@ -41,19 +41,19 @@ public sealed record CurveEditor(Bound<ResponseCurve> Value) : View.Component {
         View drawn = Kind == ControlKind.Pad
             ? Editor()
             : new Opening(graph.Map<View>(mark => new Plotted(Plane, new Pinned(Plane.Center, mark)) {
-                Style = new(StyleRole.Field) { States = Value.Marks },
+                Style = new(StyleRole.Field) { States = Value.States },
             }).IfNone(Bound.Blank), new Lazy<View>(Editor));
-        return Readout.Marked(drawn with { BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill } }, Value);
+        return (drawn with { BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill } }).Showing(Value);
 
         View Editor() => graph.Map(mark => new Part.Drag<ResponseCurve>(Value, grips) {
             Chosen = Chosen,
             Fine = Fine,
             Snaps = Snaps,
             Face = (_, at) => new Layers {
-                Spoken = Readout.Described(Value, Accessible.Derived with {
+                Spoken = (Accessible.Derived with {
                     Role = AccessRole.Handle,
                     Value = new AccessValue.Text(Plane.Spoken(at, format)),
-                }),
+                }).Describing(Value),
             },
         }.Drawn(Plane, Behind
             + Underlay.Map<View>(underlay => new Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = new Floor.Baseline(Plane.Y.Domain.From) }) { Style = StyleRole.Trace }).ToSeq()
@@ -61,7 +61,7 @@ public sealed record CurveEditor(Bound<ResponseCurve> Value) : View.Component {
             + Seq<View>(new Mark(new Figure.Path([Projected(Vector2.Zero), Projected(Vector2.One)])) { Style = StyleRole.GridFine })
             + References.Map<View>(reference => new Mark(new Figure.Graph(Plane.X.Domain, input => (float)reference(input))) { Style = StyleRole.Trace })
             + Seq<View>(mark))).IfNone(Bound.Blank) with {
-            Style = new(StyleRole.Well) { States = Value.Marks },
+            Style = new(StyleRole.Well) { States = Value.States },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
         };

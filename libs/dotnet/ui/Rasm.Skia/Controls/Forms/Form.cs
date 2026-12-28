@@ -185,7 +185,14 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         Key key = field.Property.Key;
         string name = field.Name.IfNone(field.Property.Name);
         Form<TState> kept = this with { Filter = Narrowed(field, culture) };
-        View control = field.Read(new FieldControls<TState>(State) { Within = Within, Controls = kept.Controls with { Labels = columns.Shared } });
+        Command<Unit> pin = Row.Run<Unit>(Readout.Words.Write(culture, Layout.Pinned.Contains(key) ? "Unpin" : "Pin"),
+            _ => Relaid(layout => layout with { Pinned = layout.Pinned.SymmetricExcept([key]) })) with {
+            Key = new Key.Named(nameof(SessionLayout.Pinned)).Under(key),
+        };
+        View control = field.Read(new FieldControls<TState>(State) {
+            Within = Within,
+            Controls = kept.Controls with { Labels = columns.Shared, Actions = Toolbar<TState>.Listed(field.Actions, State).Add(pin) },
+        });
         bool visible = kept.Filter.Terms.IsEmpty || field.Arrangement.IsSome || (Results.IsSome && field.Property.Shape is StateShape.Sequence or StateShape.Choice)
             || control.Spoken.Value.Exists(value => kept.Filter.Matches(value.Spoken(context.Format), culture));
         Option<Group<TState>> folded = field.Folded.Filter(Shown);
@@ -195,16 +202,6 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         return visible || !details.IsEmpty ? Rendered() + details : [];
 
         Seq<Seq<View>> Rendered() {
-            View pinnable = control with {
-                Behavior = control.Behavior with {
-                    Menu = control.Behavior.Menu + Toolbar<TState>.Listed(field.Actions, State)
-                        + Seq<Command<Unit>>(Row.Run<Unit>(Readout.Words.Write(culture, Layout.Pinned.Contains(key) ? "Unpin" : "Pin"),
-                            _ => Relaid(layout => layout with { Pinned = layout.Pinned.SymmetricExcept([key]) })) with {
-                            Key = new Key.Named(nameof(SessionLayout.Pinned)).Under(key),
-                        }),
-                },
-            };
-            View held = field.Kind == Some(ControlKind.Scrub) && pinnable is Grid grid ? grid with { Columns = grid.Columns with { Shared = columns.Shared } } : pinnable;
             Seq<View> tools = folded.Map(more => {
                 Bound<bool> unfolded = Form.Unfolded(key, Layout, Relaid);
                 View chevron = DisclosureState.Of(open).Drawn(Some(unfolded.Write(EditPhase.Commit, !open)), new Key.Named(nameof(Field<>.Folded)).Under(key), name);
@@ -214,7 +211,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                     View button = Form.Button(action.Command, State);
                     return State.Targets.Exists(action.Active) ? button.WithState(StyleState.Chosen) : new Layers(button) { Style = StyleRole.Actions };
                 }).ToSeq();
-            return new FieldRow(name, held) {
+            return new FieldRow(name, control) {
                 Key = key,
                 Help = field.Help || field.Property.Help,
                 Refused = State.Refused.Find(key),

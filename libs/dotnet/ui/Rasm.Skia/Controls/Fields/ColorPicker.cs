@@ -59,10 +59,10 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
                 return held.Editor.Value.Settable ? new Opening(wheel, () => held.Editor.Picker(color, held.Offered, held.Culture)) { Trigger = new Trigger.Secondary() } : wheel;
             }).IfNone(held.Face),
             swatches: static held => held.Editor.Choices(held.Offered));
-        return Readout.Marked(drawn with {
+        return (drawn with {
             Spoken = drawn.Spoken with { Value = current.Map<AccessValue>(color => new AccessValue.Text(ColorText.Written(color, ActiveSpace(color)))) },
             BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill },
-        }, Value);
+        }).Showing(Value);
     }
 
     internal static View Patched(params Seq<Paint> fills)
@@ -131,10 +131,10 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             Snaps = Snaps,
             Detents = plane is PlotPlane.Polar ? [Vector2.Zero] : [],
             Face = (_, _) => new Layers {
-                Spoken = Readout.Described(Value, Accessible.Derived with {
+                Spoken = (Accessible.Derived with {
                     Role = AccessRole.Handle,
                     Value = Value.Value.Map<AccessValue>(held => new AccessValue.Text(ColorText.Written(held, model.Space))),
-                }),
+                }).Describing(Value),
             },
         }.Drawn(plane, Patched(ground)) with {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },

@@ -5,7 +5,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -35,7 +34,7 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
         Option<Seq<double>> series = values.Filter(static _ => StateShape.Of<T>() is StateShape.Sequence { Element: StateShape.Value });
         Option<string> label = Value.Value.Map(value => values.Map(shown => Domain.Displayed(value, scale.Notation, format, shown))
             .Filter(static text => text.Length > 0).IfNone(() => Value.Domain.Written(format, value)));
-        View text = label.Map(held => (View)new Text(held) { Role = TypeRole.Value, MaxLines = 1, Style = new(StyleRole.Readout) { States = Value.Marks } })
+        View text = label.Map(held => (View)new Text(held) { Role = TypeRole.Value, MaxLines = 1, Style = new(StyleRole.Readout) { States = Value.States } })
             .IfNone(Bound.Blank);
         View shown = (Kind || series.Map(static _ => ControlKind.Spark)).Match(
             Some: kind => kind.SwitchPartially(
@@ -49,14 +48,14 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
                 stat: static held => held.Readout.Stat(held.Scale, held.Number, held.Tint, held.Format, held.Label),
                 spark: static held => (held.Series || held.Readout.Trend).Bind(values => Readout.Spark(values, held.Tint)).IfNone(held.Text)),
             None: () => text);
-        return Readout.Marked(shown with {
+        return (shown with {
             Spoken = shown.Spoken with {
                 Role = shown.Spoken.Role || Some(AccessRole.Status),
                 Value = number.Filter(_ => values.Exists(static held => held.Count is 1))
                     .Map(held => (AccessValue)new AccessValue.Ranged(held, scale.Ends.Low, scale.Ends.High) { Description = label })
                     || label.Map<AccessValue>(static held => new AccessValue.Text(held)),
             },
-        }, Value);
+        }).Showing(Value);
     }
 
     private Plotted Gauge(Scale scale, Option<double> number, Option<ColorValue> tint, View text) {
@@ -67,7 +66,7 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
                  .Choose(band => Readout.Arc(start, Sweep, band.First.At, band.Second, StyleRole.Series, Some<ColorValue>(new ColorValue.Fixed(band.First.Color)), [StyleState.Muted])))
              + Readout.Arc(start, Sweep, Fraction.MinValue, Fractioned(scale, number), StyleRole.Series, tint, []).ToSeq())
                 .Map(static arc => new Pinned(PlotPlane.Polar.Unit.Center, arc))
-            + Seq(new Pinned(Vector2.Zero, text with { Style = new(StyleRole.Stat) { States = Value.Marks } }))) {
+            + Seq(new Pinned(Vector2.Zero, text with { Style = new(StyleRole.Stat) { States = Value.States } }))) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = PlotPlane.Polar.Unit.Aspect },
             Spoken = Accessible.Derived with { Role = AccessRole.ProgressBar },
         };
@@ -81,7 +80,7 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
             new Text(Value.Name) { Role = TypeRole.Label, MaxLines = 1, Style = StyleRole.Caption },
             new Flex(PhysicalAxis.Horizontal,
                 Seq(shown.Map(held => (View)new Text(held.Figure) { Role = TypeRole.Figure,
-                    MaxLines = 1, Style = new(StyleRole.Stat) { States = Value.Marks } }).IfNone(Bound.Blank))
+                    MaxLines = 1, Style = new(StyleRole.Stat) { States = Value.States } }).IfNone(Bound.Blank))
                 + shown.Bind(static held => held.Unit).Map(static unit => (View)new Text(unit) { Role = TypeRole.Label, MaxLines = 1, Style = StyleRole.Caption }).ToSeq()
                 + (from prior in Numbers.Of<T>().Bind(numbers => Prior.Bind(value => numbers.Read(value).Head))
                    from held in number
@@ -245,22 +244,9 @@ public static class Readout {
 
     // --- [BINDINGS]
 
-    internal static View Marked(View drawn, Bound bound)
-        => drawn with {
-            Key = drawn.Key || Some(bound.Key),
-            Style = drawn.Style with { States = drawn.Style.States.Union(bound.Marks) },
-            Behavior = drawn.Behavior with { Help = CommandAppearance.HelpTip(bound.Refused.Map(static error => error.Message)) || drawn.Behavior.Help },
-            Spoken = Described(bound, drawn.Spoken),
-        };
+    internal static Accessible Refused(Option<Error> reason) => Accessible.Refused(reason);
 
-    internal static Accessible Refused(Option<Error> reason)
-        => reason.Map(static error => Accessible.Derived with {
-            Help = error.Message,
-            Validation = new AccessValidation(Invalid: true) { Message = error.Message },
-        }).IfNone(Accessible.Derived);
-
-    internal static Accessible Described(Bound bound, Accessible spoken)
-        => Refused(bound.Refused).Combine(spoken).Combine(Accessible.Derived with { Label = bound.Name, Help = bound.Help });
+    internal static Accessible Described(Bound bound, Accessible spoken) => spoken.Describing(bound);
 
     internal static string Component(Bound bound, QuantityFormat format, int index, int count)
         => count <= 1 ? bound.Name

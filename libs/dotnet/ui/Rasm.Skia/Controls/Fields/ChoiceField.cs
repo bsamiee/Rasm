@@ -83,7 +83,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                         Spoken = Accessible.Derived with { Label = state.Name },
                     })),
                 None: () => Arrangement.Match(Some: Arranged, None: Collapsible));
-        return Readout.Marked(drawn, held) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
+        return drawn.Showing(held) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
 
         Option<Key> KeyOf(T value) => identify.Map(id => id(value).Under(held.Key)).Filter(valued.ContainsKey) || keyed.Find(value);
         Item<T> Describe(T item) => Face(item).In(context.Format.Culture);

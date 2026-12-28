@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Quantities;
 
 namespace Rasm.Editing.Properties;
@@ -26,6 +27,8 @@ public abstract record Bound(Key Key, string Name) {
     public abstract Option<string> Text { get; }
 
     public abstract IO<Unit> Reset { get; }
+
+    public abstract Seq<Command<Unit>> Commands { get; }
 
     public static Bound<T> ReadOnly<T>(Key key, string name, T value) where T : notnull
         => Reading(key, name, Some(value));
@@ -70,6 +73,8 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
     internal Option<Func<Edit<T>, StagedEdit>> Staging { get; init; }
     public Domain<T> Domain { get; init; } = new Domain<T>.Any();
     public Option<T> Default { get; init; }
+    public Seq<(string Name, T Value)> Presets { get; init; }
+    public Seq<Command<Unit>> Actions { get; init; }
     internal Seq<Option<T>> Observed { get; init; }
     public Option<T> Reference => Observed.Choose(static value => value).Head;
     public Option<IO<Unit>> Restored { get; init; }
@@ -85,6 +90,19 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
     public override Option<string> Text => Value.Map(value => Domain.Written(Format, value));
 
     public override IO<Unit> Reset => Restored.IfNone(() => Default.Map(rest => Write(EditPhase.Commit, rest)).IfNone(unitIO));
+
+    public override Seq<Command<Unit>> Commands {
+        get {
+            return [
+                .. Settable && Changed ? [Offered(nameof(Reset), Messages.Of(typeof(Bound).Assembly).Write(Format.Culture, nameof(Reset)), Reset)] : Seq<Command<Unit>>(),
+                .. Settable ? (Domain.Marked(Value).Map(static held => (Name: held.Mark.Title, held.Value)) + Presets)
+                    .Map(preset => Offered($"Preset:{preset.Name}", preset.Name, Write(EditPhase.Commit, preset.Value))) : [],
+                .. Actions,
+            ];
+
+            Command<Unit> Offered(string key, string name, IO<Unit> run) => Row.Run<Unit>(name, _ => run) with { Key = new Key.Named(key).Under(Key) };
+        }
+    }
 
     public override IO<Unit> Stepped(int steps, Gear gear)
         => steps is 0 || !Settable || Domain is not Domain<T>.Measured
@@ -128,6 +146,8 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
         return Focused(value => Some(read(value)), (_, next) => write(next), domain, Restored) with {
             Edited = edit => Edited(Lifted(edit)),
             Staging = Staging.Map<Func<Edit<TOther>, StagedEdit>>(stage => edit => stage(Lifted(edit))),
+            Presets = Presets.Map(preset => (preset.Name, read(preset.Value))),
+            Actions = Actions,
         };
     }
 
@@ -146,13 +166,19 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
                 value => Domain<T>.Multiplied(value, times).ToOption(),
                 (_, value) => Domain<T>.Multiplied(value, 1d / times),
                 domain: Some(Domain.Rescaled(times)),
-                restored: Restored) with { CoordinateScale = scale }).IfNone(this)
+                restored: Restored) with {
+                    CoordinateScale = scale,
+                    Presets = Presets.Choose(preset => Domain<T>.Multiplied(preset.Value, times).ToOption().Map(value => (preset.Name, value))),
+                    Actions = Actions,
+                }).IfNone(this)
             : this;
 
     public Bound<T> InBaseCoordinates() => CoordinateScale is 1d ? this : Rescaled(1d / CoordinateScale) with { CoordinateScale = 1d };
 
     public Fin<T> FromBaseCoordinates(T value)
         => Domain.Times(CoordinateScale).Map(times => Domain<T>.Multiplied(value, times)).IfNone(() => value);
+
+    public Option<Measurement<T>> Measured(QuantityFormat fallback) => Numbers.Of<T>().Map(numbers => new Measurement<T>(this, numbers, Formatted(fallback)));
 
     public override TResult Read<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 

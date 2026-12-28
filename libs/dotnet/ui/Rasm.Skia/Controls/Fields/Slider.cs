@@ -66,7 +66,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component where T : notnul
                 scrub: static held => held.Slider.Scrubbed(held.Field, held.Entry),
                 stepper: static held => held.Stepper(),
                 meter: static held => held.Standard(None)));
-        return Readout.Marked(face with {
+        return (face with {
             Key = Value.Key,
             Style = Presentation.IsSome ? face.Style : new(Filled ? StyleRole.Field : StyleRole.Track),
             Behavior = face.Behavior with { Help = Kind == ControlKind.Meter ? Some(field.Text) : face.Behavior.Help },
@@ -75,7 +75,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component where T : notnul
                 Orientation = Along,
                 Value = field.Spoken,
             }),
-        }, Value).Stretched(Along);
+        }).Showing(Value).Stretched(Along);
     }
 
     private Layers Barred(NumericField<T> field, Option<View> label) {
