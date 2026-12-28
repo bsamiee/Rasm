@@ -96,7 +96,7 @@ auto cut_column(const constant material_region& region, const uint column, const
         const auto before = [&](const uint across) { return row == 0U ? 0.0F : totals[place(row + 1U, across)]; };
         const Cut_step step = cut_step(region, row, column, costs[row * width + column], before);
         totals[place(row, column)] = step.total;
-        moves[row * width + column] = step.move;
+        moves[row * width + column] = uchar(step.move);
         metal::threadgroup_barrier(metal::mem_flags::mem_device);
     });
 }
