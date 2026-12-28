@@ -43,10 +43,12 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
         (_renderer, Device, Scenes) = (renderer, renderer.Map(static held => held.Device), new SceneRenderer(this));
     }
 
-    private protected override void Release() {
-        Scenes.Dispose();
-        base.Release();
-        _ = _renderer.Iter(static held => held.Dispose());
+    protected override void Dispose(bool disposing) {
+        if (disposing)
+            Scenes.Dispose();
+        base.Dispose(disposing);
+        if (disposing)
+            _ = _renderer.Iter(static held => held.Dispose());
     }
 
     // --- [OPENING]

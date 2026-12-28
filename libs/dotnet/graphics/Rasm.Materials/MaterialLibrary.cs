@@ -30,13 +30,15 @@ internal sealed unsafe record ShaderSources(Seq<material_shaders> Shaders, Mater
                 from code in MaterialReason.Found(path, IO.liftAsync(environment => File.ReadAllBytesAsync(path, environment.Token)))
                 from listing in IO.liftAsync(environment => File.ReadAllBytesAsync(Path.ChangeExtension(path, ".json"), environment.Token))
                     .Catch(static error => MaterialReason.IsAbsent(error), static _ => IO.pure("{}"u8.ToArray()))
-                let source = shipped.IsEmpty ? Of(null, 0, pins, listing) with { path = pins.Text(path) } : Of(pins.Of<byte>(code), code.Length, pins, listing)
+                let source = shipped.IsEmpty ? Of(code: null, size: 0, pins, listing) with { path = pins.Text(path) } : Of(pins.Of<byte>(code), code.Length, pins, listing)
                 select new ShaderSources(held.Shaders.Add(source), held.Listing.With(MaterialListing.Read(listing)), held.Files.Add(path),
                     ContentKeys.Of(nameof(ShaderSources), hash => hash.Integer(held.Digest).Bytes(code).Bytes(listing))));
 }
 
 [Description("Stages and their listing, with the code that forms them. Every design belongs to one. This one forms on the processor of any system")]
-public unsafe class MaterialLibrary : IDisposable {
+public abstract unsafe class MaterialLibrary : IDisposable {
+    private sealed class Processor(material_interface* table, NativeResource native, ShaderSources sources) : MaterialLibrary(table, native, sources);
+
     internal delegate (material_status Status, T Value) LibraryCall<T>(material_library* library, material_error** error);
 
     private static readonly Lazy<nint> s_table = new(static () => Matched(NativeMethods.material_interface_resolve(NativeMethods.InterfaceDigest)));
@@ -59,12 +61,20 @@ public unsafe class MaterialLibrary : IDisposable {
 
     public bool IsClosed => Native.IsClosed;
 
-    internal MaterialLibrary(material_interface* table, NativeResource native, ShaderSources sources)
-        => (Table, Native, Listing, ShaderLibraries, Digest) = (table, native, sources.Listing, sources.Files, sources.Digest);
+    internal MaterialLibrary(material_interface* table, NativeResource native, ShaderSources sources) {
+        Table = table;
+        (Native, Listing, ShaderLibraries, Digest) = (native, sources.Listing, sources.Files, sources.Digest);
+    }
 
-    public void Dispose() => Release();
+    public void Dispose() {
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
 
-    private protected virtual void Release() => Native.Dispose();
+    protected virtual void Dispose(bool disposing) {
+        if (disposing)
+            Native.Dispose();
+    }
 
     // --- [OPENING]
 
@@ -80,7 +90,7 @@ public unsafe class MaterialLibrary : IDisposable {
                     from sources in ShaderSources.Read(pins, shaderLibraries)
                     from library in Apart(_ => {
                         material_interface* table = (material_interface*)s_table.Value;
-                        return Opened(table, queue: null, pins, sources, opening: null).Map(native => new MaterialLibrary(table, native, sources));
+                        return Opened(table, queue: null, pins, sources, opening: null).Map<MaterialLibrary>(native => new Processor(table, native, sources));
                     })
                     select library).Bracket());
 
