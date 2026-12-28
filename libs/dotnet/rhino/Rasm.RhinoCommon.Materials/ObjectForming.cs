@@ -121,11 +121,13 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     [Description("Formable surfaces and the other members of any set that shares their maps")]
     private static IO<Seq<ReachedSurface>> Whole(RhinoDoc doc, Seq<ReachedSurface> surfaces)
         => from own in IO.lift(() => surfaces.Filter(static row => CanForm(row.Placed)).Strict()).OnMainThread
-           from worn in own.MapM(row => row.Material(doc).Map(static material => Optional(material as FormedMaterial).Bind(static held => held.Binding.Read().ToOption().Filter(static surface => surface.Wearers.Count > 1).Map(surface => (held.Id, surface.Wearers)))))
-           let shared = toSeq(worn.Somes().DistinctBy(static row => row.Id)).Strict()
+           from worn in own.ChooseM(row => row.Material(doc).Map(static material => Optional(material as FormedMaterial)))
+           let shared = toSeq(worn.DistinctBy(static material => material.Id)).Choose(static held => held.Binding.Read().ToOption()
+               .Filter(static surface => surface.Wearers.Count > 1).Map(surface => (held.Id, surface.Wearers))).Strict()
            from reached in shared.IsEmpty ? IO.pure(Seq<ReachedSurface>()) : new MaterialTarget.Uses(shared.Map(static row => row.Id).Strict()).Reached(doc)
-           select (own + reached.Filter(row => CanForm(row.Placed) && !own.Exists(held => held.Placed.Path == row.Placed.Path)
-               && shared.Exists(held => held.Wearers.Exists(wearer => wearer.Object == row.Placed.Object.Id)))).Strict();
+           let paths = own.Map(static row => row.Placed.Path).ToFrozenSet()
+           let wearers = shared.Bind(static held => held.Wearers).Map(static wearer => wearer.Object).ToFrozenSet()
+           select (own + reached.Filter(row => CanForm(row.Placed) && !paths.Contains(row.Placed.Path) && wearers.Contains(row.Placed.Object.Id))).Strict();
 
     private SurfaceMeasurement Measuring(params Seq<MaterialFinish> finishes)
         => Measurement with { Measures = Measurement.Measures with { Properties = finishes.Bind(static finish => SurfaceMeasures.Reads(finish.Design)).Distinct().Strict() } };

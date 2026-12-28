@@ -228,8 +228,8 @@ public static class Details {
             let viewport = found.Geometry.Viewport.Id
             let page = Optional(found.Object.ParentPageView).ToFin(Fault.Of(RhinoReason.Missing, detail))
             from parallel in IO.lift(Fault.Unless(change.Scale.IsNone || found.Geometry.IsParallelProjection, RhinoReason.Unsupported, detail))
-            from layers in wanted.Layers.Traverse(edits => toSeq(edits.AsIterable()).MapM(row =>
-                Layers.Table.Find(doc, row.Key).Map(layer => (layer.Id, Style: Except(row.Value, Shown(layer, viewport)))))).As()
+            from layers in toSeq(wanted.Layers.IfNone([]).AsIterable()).MapM(row =>
+                Layers.Table.Find(doc, row.Key).Map(layer => (layer.Id, Style: Except(row.Value, Shown(layer, viewport)))))
             from shaped in boundary.Traverse(outline => Shaped(doc, found.Geometry, outline)).As()
             from scaled in change.Scale.Traverse(scale => Calls.Accepted(() => {
                 LengthUnit page = doc.PageUnits;
@@ -238,7 +238,7 @@ public static class Details {
             })).As()
             from locked in change.ProjectionLocked.Traverse(value => IO.lift(() => ignore(found.Geometry.IsProjectionLocked = value))).As()
             from committed in when(boundary.IsSome || change.Scale.IsSome || change.ProjectionLocked.IsSome, Calls.Accepted(found.Object.CommitChanges)).As()
-            from layered in layers.IfNone([]).Filter(static row => States(row.Style)).MapM(row => Layers.Table.Put(doc, row.Id, [LayerSteps.InViewport(viewport, row.Style)]))
+            from layered in layers.Filter(static row => States(row.Style)).IterM(row => Layers.Table.Put(doc, row.Id, [LayerSteps.InViewport(viewport, row.Style)]).Map(unit))
             from named in change.Name.Traverse(name => ObjectEdits.Attributes(doc, new ObjectTarget.Ids([detail]), _ => [
                 Step.Set(static (ObjectAttributes attributes) => attributes.Name, name)], ObjectModes.Ignored)).As()
             from activated in change.Active.Traverse(active => IO.lift(page).Bind(parent => Viewports.Activate(parent, Conversions.Present(active, detail)))).As()

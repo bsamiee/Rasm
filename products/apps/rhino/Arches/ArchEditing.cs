@@ -147,10 +147,9 @@ internal static class ArchEditing {
 
     internal static IO<Unit> Transformed(RhinoDoc doc, Seq<Guid> owners, Plane datum, ViewportTarget target, string name, bool copy, Func<Transform, RhinoViewport, Widget> preview) {
         GumballPlacement placement = new() { Basis = Some<GumballBasis>(datum), Viewport = target };
-        return from subjects in IO.lift(() => owners.Traverse(id => Conversions.Required(doc.Objects.FindId(id), subject: id).Bind(owner => ArchObjects.Definition.ObjectIds(owner)
-                   .Traverse(member => Conversions.Required(doc.Objects.FindId(member), subject: member)
-                       .Map(static held => new ObjectReference(held.Id) { RuntimeSerial = Some(held.RuntimeSerialNumber) })).As())).As()
-                   .Map(static groups => groups.Flatten().Distinct().Strict()))
+        return from subjects in IO.lift(() => owners.Traverse(id => Conversions.Required(doc.Objects.FindId(id), subject: id)
+                   .Bind(owner => Members(doc, owner))).As().Map(static groups => toSeq(groups.Flatten().DistinctBy(static member => member.RuntimeSerialNumber))
+                       .Map(static held => new ObjectReference(held.Id) { RuntimeSerial = Some(held.RuntimeSerialNumber) }).Strict())).OnMainThread
                from gumball in GumballRequest.On(doc, subjects, placement)
                from moved in Viewports.With(doc, target, row => Prompt.Of(name, gumball
                    .Previewed(move => move.ObjectTransform.Map(transform => preview(transform, row.Viewport)).IfNone(Widget.Empty)) with { Steps = None }).Ask(doc))
@@ -217,15 +216,19 @@ internal static class ArchEditing {
             measured(unit.Size.Length), measured(unit.Size.Height), measured(unit.Depth.IfNone(0d))).Local;
     }
 
+    private static Fin<Seq<RhinoObject>> Members(RhinoDoc doc, RhinoObject owner, bool writable = false)
+        => ArchObjects.Definition.ObjectIds(owner).Traverse(id =>
+            from member in Conversions.Required(doc.Objects.FindId(id), subject: id)
+            from accepted in Fault.Unless(!writable || member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
+                .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, id)
+            select member).As();
+
     private static IO<(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Members, Seq<MasonryUnit> Units)> Cut(
         RhinoDoc doc, Tolerances tolerances, Guid id, bool keep, Func<double, string> measured)
         => from owner in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread
            from arch in IO.lift(() => ArchObjects.Definition.State(owner).Bind(held =>
                Fault.Unless(keep || WallOpening.Cuts.CutBy(doc, id, held).IsEmpty, ArchReason.OpeningHeld, id).Map(_ => held))).OnMainThread
-           from members in IO.lift(() => keep ? Seq<RhinoObject>() : ArchObjects.Definition.ObjectIds(owner)
-               .Traverse(piece => Conversions.Required(doc.Objects.FindId(piece), subject: piece).Bind(member =>
-                   Fault.Unless(member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
-                       .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, piece).Map(_ => member))).As()).OnMainThread
+           from members in IO.lift(() => keep ? Seq<RhinoObject>() : Members(doc, owner, writable: true)).OnMainThread
            from rows in IO.lift(() => ArchGeometry.Laid(tolerances, arch))
            from solids in Scopes.Acquired(Scopes.Transfer(rows.Map(row => ArchGeometry.Solid(tolerances, row.Stone))))
            from source in Scopes.Acquired(Calls.Of(() => owner.Attributes.Duplicate()).OnMainThread)

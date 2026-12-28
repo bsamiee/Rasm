@@ -37,6 +37,9 @@ internal sealed record LaidObject {
     [Description("What forms at once: one flat or smoothly curved piece, or every piece where the water of a storm runs on from one to the next. Of the texels that form together the window is kept")]
     private sealed record Part(Rectangle Area, Rectangle Window, HashMap<string, Seq<field_waypoint>> Strokes, Seq<(VectorPath Outline, Seq<string> Words)> Pieces, Seq<LayoutZone> Zones) {
         internal bool IsBare => Strokes.IsEmpty && Pieces.IsEmpty && Zones.IsEmpty;
+
+        internal Fin<Seq<MeasuredPlane>> Cropped(Seq<MeasuredPlane> planes)
+            => planes.Traverse(plane => plane.Values.Cut(Area).Map(values => plane with { Values = values.Rebased() })).As();
     }
 
     private sealed record Chart(UInt128 File, Part Part, MaterialOverrides Overrides);
@@ -158,7 +161,7 @@ internal sealed record LaidObject {
                 from read in new MeshPlaces.Texels(coarse).Surface(MeshRows.Charts)
                 from stated in IO.lift(() => Parts(Windows(read.Charts, measured), measured))
                 from parts in stated.MapM(part =>
-                    from around in IO.lift(ready.Known.Traverse(plane => plane.Values.Cut(part.Area).Map(values => plane with { Values = values.Rebased() })).As())
+                    from around in IO.lift(part.Cropped(ready.Known))
                     from piece in Identity(coarse, finer, part, around)
                     let source = ContentKeys.Of("LaidDomain", hash => hash.Integer(design).Integer(ready.Program.Library.Digest).Integer(piece.Key).Rows(properties, static (rows, property) => rows.Integer((int)property)))
                     from maps in Cached(files, source, ready.Program, ready.Atlas, finer, ready.Pitch, part, piece.Points, around, properties)

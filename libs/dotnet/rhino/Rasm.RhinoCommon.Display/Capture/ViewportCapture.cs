@@ -191,9 +191,13 @@ public sealed record ViewportCapture(ViewportSet Views) {
 
     internal IO<Seq<IO<(Bitmap Bitmap, Option<double> Density)>>> Pictures(RhinoDoc doc)
         => (from rows in Viewports.Resolve(doc, Views)
-            from pictures in toSeq(rows.DistinctBy(static row => row.View.RuntimeSerialNumber)).Strict().MapM(row => Shown(doc, row.Id).Map(shown => shown.Cameras.Map(camera =>
-                use(Native.Available && row.View is not RhinoPageView ? Joined(doc, row.Id, camera) : Hosted(row, shown.Mode, camera)).Map(bitmap => (Bitmap: bitmap, Density))).Strict()))
+            from pictures in toSeq(rows.DistinctBy(static row => row.View.RuntimeSerialNumber)).Strict().MapM(row => Pictures(doc, row))
             select pictures.Flatten().Strict()).OnMainThread;
+
+    private IO<Seq<IO<(Bitmap Bitmap, Option<double> Density)>>> Pictures(RhinoDoc doc, ViewportRef row)
+        => Shown(doc, row.Id).Map(shown => shown.Cameras.Map(camera =>
+            use(Native.Available && row.View is not RhinoPageView ? Joined(doc, row.Id, camera) : Hosted(row, shown.Mode, camera))
+                .Map(bitmap => (Bitmap: bitmap, Density))).Strict());
 
     [SupportedOSPlatform("macos")]
     private IO<Bitmap> Joined(RhinoDoc doc, ViewportTarget view, CameraView camera)
