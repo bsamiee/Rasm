@@ -15,13 +15,11 @@
 #include "tracks.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/substances.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -149,15 +147,6 @@ inline auto material_terrain::busy(const Surface_location at, const Pattern_peri
     return whole.most > 0.0F ? min(whole.load / whole.most, 1.0F) : Dual<2>(1.0F);
 }
 
-// --- [MOISTURE]
-
-static inline auto wet_substrate(const metal_surface_properties dry, const float porosity, const float moisture) -> metal_surface_properties {
-    constexpr float sodium_line = 0.5893F;
-    constexpr float crossed = 0.13F;
-    const metal_refractive_index water = dielectric_water.index;
-    return wetted(dry, 1.0F - metal::exp(-porosity / crossed), moisture, water({.length = float4(sodium_line)}).x);
-}
-
 // --- [STONES]
 
 template <typename Finish>
@@ -170,8 +159,7 @@ template <typename Finish>
             const metal_surface_properties fresh = mineral.surface;
             const float spread = metal::length(float2(fresh.roughness * fresh.roughness, roughness * roughness));
             const auto dry = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(fresh, metal::sqrt(metal::saturate(spread)), roughness);
-            const auto damp = held.moisture.value * held.pores.value > 0.0F ? wet_substrate(dry, held.pores.value, held.moisture.value) : dry;
-            const Particle_finish dressed = finish(with<&Particle_mineral::surface>(mineral, phase_mixed(damp, held.surface, clinging)), found, profile);
+            const Particle_finish dressed = finish(with<&Particle_mineral::surface>(mineral, phase_mixed(dry, held.surface, clinging)), found, profile);
             return with<&Particle_finish::relief>(dressed, dressed.relief + profile);
         };
         return aggregate(bed, {exposure, depth, hold}, weathered);
@@ -233,9 +221,9 @@ inline auto material_binder::aged(const material_matrix fines) const -> material
         const Dual<2> flushed = binder.flushing > 0.0F ? terrain.busy(substrate.site, substrate.period) * binder.flushing : Dual<2>();
         const Particle_bed spread = ground.formed(plate, {.diameter = grain, .openness = shape.closing, .standing = (1.0F - shape.pressed) * (1.0F - wet), .bend = bedding.bend});
         const Surface_state& set = spread.state;
-        const auto dry_face = recolored(set.surface, set.surface.base.rgb * shape.tone, smoothed * flushed.value);
+        const auto even = recolored(set.surface, set.surface.base.rgb * shape.tone, smoothed * flushed.value);
         const Surface_state level = set.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::moisture, &Surface_state::hardness, &Surface_state::wear>(
-                                           wet_substrate(dry_face, set.pores.value, wet.value),
+                                           even,
                                            0U,
                                            max(plate.moisture.field(), wet),
                                            terrain.strength.pressure > 0.0F ? terrain.strength.hardness(wet, shape.pressed) : set.hardness,

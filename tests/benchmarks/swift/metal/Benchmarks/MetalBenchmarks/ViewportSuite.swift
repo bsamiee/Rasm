@@ -101,7 +101,7 @@ private let visibilityPasses: [NamedPass<VisibilityFrame>] = {
             try occlusion.with { $0.occlusion.frame = view.sequence }.passes(view.surface, camera: view.camera, through: view.intermediate, into: target)
         },
         NamedPass(name: "relief", tags: ["reading": "depth"], answer: changes(light: 0.1...0.9999, detail: 0.1...1.2, touched: 0.05...1)) { view, target throws(RenderingError) in
-            [try viewport_relief.edged.pass(depth: view.depth, color: view.color, camera: view.camera, into: target)]
+            [try viewport_relief.edged.pass(ViewportSurfaces(depth: view.depth), color: view.color, camera: view.camera, into: target)]
         },
         NamedPass(name: "contactShadow", tags: ["steps": "\(shadow.contact.steps)"], answer: holding(red: 0.05...0.9999)) { view, target throws(RenderingError) in
             [try shadow.with { $0.seed = view.sequence }.pass(view.surface, camera: view.camera, into: target)]
@@ -466,7 +466,7 @@ private func registerPictures() {
             return Workload { step, _, graph throws(RenderingError) in
                 try PlatformImagePass.frameInputs(
                     depth: depths[cycling: step], objectIDs: ids, motion: motion, reactive: reactive, camera: current, previous: previous,
-                    objects: Array(repeating: Object_motion(previousFromCurrent: matrix_identity_float4x4, reactivity: 0.25), count: 10), into: &graph)
+                    objects: (UInt32(0)..<10).map { number in Object_motion(number..<number + 1, previousFromCurrent: matrix_identity_float4x4, reactivity: 0.25) }, into: &graph)
             } answer: { step, _, read in
                 let (motion, reactive) = (try await read(motion), try await read(reactive))
                 let center = motion[resolution.width / 2, resolution.height / 2]

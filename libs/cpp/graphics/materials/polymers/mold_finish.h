@@ -36,7 +36,7 @@ typedef struct ROLE(finish, 0.1F) material_bosses {
 
 // --- [ETCHING]
 
-inline auto material_etching::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_etching::operator()(const Surface_state held) const -> Surface_state {
     const auto bitten = [&] {
         const Dual<2> resist = ruggedness(held.stock, float3(pitch), raggedness, seed);
         return held.raised(patches(resist, share, metal::length(resist.slope) * safe_div(undercut * depth, held.stock.footprint())) * depth);
@@ -46,7 +46,7 @@ inline auto material_etching::operator()(const Surface_state held) const -> Surf
 
 // --- [ENGRAVED_SHAPES]
 
-inline auto material_bosses::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_bosses::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state pressed = shapes(held);
     const float2 draw = unit_draws(pressed.element, 1U).xy;
     const auto sunken = [&] {

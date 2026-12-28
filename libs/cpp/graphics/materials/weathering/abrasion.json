@@ -1,17 +1,52 @@
 {
     "material_abrasive": {
-        "first_grind": { "removal": 0.0016, "bridging": 0.25, "pad": 0.24, "unevenness": 0.15, "selectivity": 1.7, "grit": 24.0, "hardness": 1.0, "bite": 0.1, "tearing": 0.25, "roughness": 0.5, "whitening": 0.000025, "scratches": 1.2, "stroke": 0.12, "swirl": 0.12, "fan": 3.1416, "seed": 1 },
+        "first_grind": {
+            "removal": 0.0016,
+            "bridging": 0.25,
+            "pad": 0.24,
+            "unevenness": 0.15,
+            "selectivity": 1.7,
+            "grit": 24.0,
+            "hardness": 1.0,
+            "bite": 0.1,
+            "tearing": 0.25,
+            "roughness": 0.5,
+            "whitening": 2.5e-5,
+            "scratches": 1.2,
+            "stroke": 0.12,
+            "swirl": 0.12,
+            "fan": 3.1416,
+            "seed": 1,
+            "source": "24 grit first and 80 before the grout by the NTMA guide to terrazzo, 1.6 mm by class B of the Concrete Polishing Council. Scratches a tenth of the grit deep are assumed"
+        },
         "second_grind": { "base": "first_grind", "removal": 0.0004, "grit": 80.0, "tearing": 0.12, "scratches": 0.8, "seed": 2 },
         "honed": { "base": "first_grind", "removal": 0.0001, "grit": 220.0, "bite": 0.07, "tearing": 0.04, "scratches": 0.3, "seed": 3 },
-        "fine_honed": { "base": "honed", "removal": 0.00003, "grit": 400.0, "bite": 0.05, "tearing": 0.0, "scratches": 0.12, "seed": 4 },
-        "polished": { "base": "fine_honed", "removal": 0.00002, "bridging": 0.05, "pad": 0.15, "unevenness": 0.3, "grit": 3000.0, "hardness": 0.9, "bite": 0.1, "scratches": 0.02, "seed": 5 },
+        "fine_honed": { "base": "honed", "removal": 3e-5, "grit": 400.0, "bite": 0.05, "tearing": 0.0, "scratches": 0.12, "seed": 4 },
+        "polished": { "base": "fine_honed", "removal": 2e-5, "bridging": 0.05, "pad": 0.15, "unevenness": 0.3, "grit": 3000.0, "hardness": 0.9, "bite": 0.1, "scratches": 0.02, "seed": 5, "source": "Haze fitted to gloss at 60 degrees, 85 at 3000 grit and 45 at 800, read off vendor ranges" },
         "hand_stone": { "base": "first_grind", "removal": 0.0008, "bridging": 0.08, "pad": 0.1, "unevenness": 0.35, "grit": 36.0, "hardness": 0.95, "tearing": 0.1, "scratches": 1.5, "stroke": 0.15, "swirl": 0.6, "fan": 0.5, "seed": 6 },
         "brushed": { "base": "honed", "removal": 0.0005, "reference": 0.3, "bridging": 0.001, "pad": 0.012, "unevenness": 0.35, "grit": 120.0, "hardness": 0.95, "bite": 0.05, "tearing": 0.0, "scratches": 0.3, "stroke": 0.04, "seed": 7 },
         "sandblast": { "base": "first_grind", "removal": 0.0008, "reference": 0.3, "bridging": 0.0, "pad": 0.1, "grit": 80.0, "hardness": 0.9, "tearing": 0.0, "scratches": 0.0, "seed": 8 },
         "water_jet": { "removal": 0.0004, "reference": 0.3, "selectivity": 1.7, "pad": 0.05, "unevenness": 0.25, "roughness": 0.5, "seed": 9 },
-        "acid": { "removal": 0.0003, "reference": 0.3, "selectivity": 4.0, "pad": 0.4, "unevenness": 0.2, "roughness": 0.55, "seed": 10 },
-        "foot_traffic": { "removal": 0.000002, "reference": 0.3, "selectivity": 1.7, "bridging": 0.01, "pad": 1.2, "unevenness": 0.5, "grit": 100.0, "hardness": 0.7, "bite": 0.03, "roughness": 0.45, "whitening": 0.00005, "scratches": 0.05, "stroke": 0.02, "fan": 3.1416, "seed": 11 },
-        "tires": { "base": "foot_traffic", "removal": 0.000015, "bridging": 0.003, "pad": 1.8, "unevenness": 0.4, "grit": 200.0, "scratches": 0.0, "seed": 12 }
+        "acid": { "removal": 0.0003, "reference": 0.3, "selectivity": 4.0, "pad": 0.4, "unevenness": 0.2, "roughness": 0.55, "seed": 10, "source": "Assumed: lime dissolves, quartz stays" },
+        "foot_traffic": {
+            "removal": 2e-6,
+            "reference": 0.3,
+            "selectivity": 1.7,
+            "bridging": 0.01,
+            "pad": 1.2,
+            "unevenness": 0.5,
+            "grit": 100.0,
+            "hardness": 0.7,
+            "bite": 0.03,
+            "roughness": 0.45,
+            "whitening": 5e-5,
+            "scratches": 0.05,
+            "stroke": 0.02,
+            "fan": 3.1416,
+            "seed": 11,
+            "source": "Depth for each year assumed. The power of the hardness fits the abrasion index of ASTM C241, 15 to 50 for marble and 50 to 150 for granite"
+        },
+        "tires": { "base": "foot_traffic", "removal": 1.5e-5, "bridging": 0.003, "pad": 1.8, "unevenness": 0.4, "grit": 200.0, "scratches": 0.0, "seed": 12, "source": "Depth for each year assumed" }
     },
     "material_abrasion": {
         "rubbed": { "passes": ["first_grind", "second_grind"], "load": 1.0 },
@@ -25,7 +60,7 @@
         "water_jetted": { "passes": ["water_jet"], "load": 1.0 },
         "acid_etched": { "passes": ["acid"], "load": 1.0 },
         "trodden": { "passes": ["foot_traffic"], "load": 1.0, "years": 25.0 },
-        "worn_threshold": { "passes": [{ "base": "foot_traffic", "removal": 0.00004 }], "load": 1.0, "years": 100.0 },
+        "worn_threshold": { "passes": [{ "base": "foot_traffic", "removal": 4e-5 }], "load": 1.0, "years": 100.0 },
         "driven": { "passes": ["tires"], "load": 1.0, "years": 20.0 }
     }
 }

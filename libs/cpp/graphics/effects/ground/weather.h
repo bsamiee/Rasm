@@ -8,11 +8,11 @@
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/weather.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/sheets.h"
 #else
 #include <stddef.h>
 
@@ -188,7 +188,7 @@ struct Settled {
 
     auto wet(const thread metal_surface_properties& dry, const effect_ground_soil soil) const -> metal_surface_properties {
         constexpr float water = 1.333F;
-        const metal_surface_properties soaked = wetted(dry, soil.porosity, moisture, water);
+        const metal_surface_properties soaked = shading::wetted(dry, soil.porosity, moisture, water);
         const float open = shining(soil.roughness);
         return with<&metal_surface_properties::coat, &metal_surface_properties::coat_ior, &metal_surface_properties::coat_roughness, &metal_surface_properties::coat_thickness>(soaked,
             float4(metal::mix(soaked.coat.rgb, 1.0F, open), metal::max(soaked.coat.a, open)),

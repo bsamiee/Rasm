@@ -135,7 +135,12 @@ struct Crack_star {
 
     auto parts() const -> bool { return sector.low.open(radius.value) && sector.high.open(radius.value); }
 
-    auto wall() const -> Dual<2> { return min(min(low, high), min(inner, outer)); }
+    auto radial() const -> Dual<2> {
+        const Dual<2> none = INFINITY;
+        return min(sector.low.open(radius.value) ? low : none, sector.high.open(radius.value) ? high : none);
+    }
+
+    auto wall() const -> Dual<2> { return min(radial(), min(inner, outer)); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

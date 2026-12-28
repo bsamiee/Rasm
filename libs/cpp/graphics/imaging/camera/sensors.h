@@ -1,11 +1,11 @@
 #pragma once
 
+#include "exposure.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
-#include "lens.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
@@ -65,14 +65,13 @@ typedef struct imaging_sensor {
     float rows PARAMETER(parameter_unit_one, 0.0F, 1.0e+7F, "Electrons by which whole rows depart, new in every frame") USUAL(0.0F, 2.0F);
     float eclipse PARAMETER(parameter_unit_one, 0.0F, 1.0e+9F, "Light over that of a full well past which a sensel reads dark, as the middle of the sun does, 0 for never") USUAL(0.0F, 1.0e+4F);
     float smear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the mean light of its column every sensel gains as a CCD shifts its charge") USUAL(0.0F, 0.01F);
-    float line PARAMETER(parameter_unit_second, 0.0F, 1.0F, "Time from the reading of one row to that of the next, 0 where all are read at once") USUAL(0.0F, 3.0e-5F);
 } imaging_sensor;
 
 typedef struct imaging_sensor_flicker {
     packed_float3 depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the red, green and blue light that rises and falls, as phosphors of each color fade at their own rate");
     float frequency PARAMETER(parameter_unit_hertz, 0.0F, 1.0e+6F, "Cycles of the light, twice the frequency of the mains for a lamp that hangs on it") USUAL(50.0F, 2000.0F);
     float duty PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a cycle a dimmed lamp or a flash is on, 0 for a smooth rise and fall") USUAL(0.0F, 1.0F);
-    float start PARAMETER(parameter_unit_second, -1.0e+6F, 1.0e+6F, "Time from the start of a cycle to the opening of the first row");
+    float start PARAMETER(parameter_unit_second, -1.0e+6F, 1.0e+6F, "Time from the start of a cycle to the pictured moment");
 } imaging_sensor_flicker;
 
 typedef struct imaging_sensor_development {
@@ -87,7 +86,7 @@ typedef struct imaging_sensor_capture {
     imaging_sensor sensor;
     imaging_sensor_flicker flicker;
     imaging_sensor_development development;
-    Lens_exposure exposure;
+    imaging_exposure exposure;
     float height PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Height of the picture on the sensor") USUAL(0.005F, 0.056F);
     float bias PARAMETER(parameter_unit_stop, -16.0F, 16.0F, "Light given over the metered") USUAL(-3.0F, 3.0F);
     float temperature PARAMETER(parameter_unit_kelvin, 77.0F, 400.0F, "Warmth of the sensor") USUAL(253.0F, 323.0F);
@@ -97,11 +96,11 @@ typedef struct imaging_sensor_capture {
     metal_working_gamut working MEANING("Primaries of the picture");
 } imaging_sensor_capture;
 
-static_assert(sizeof(imaging_sensor) == 144U && alignof(imaging_sensor) == 4U);
+static_assert(sizeof(imaging_sensor) == 140U && alignof(imaging_sensor) == 4U);
 static_assert(sizeof(imaging_sensor_flicker) == 24U && alignof(imaging_sensor_flicker) == 4U && sizeof(imaging_sensor_development) == 28U && alignof(imaging_sensor_development) == 4U);
-static_assert(sizeof(imaging_sensor_capture) == 316U && alignof(imaging_sensor_capture) == 4U);
-static_assert(__builtin_offsetof(imaging_sensor, infrared) == 48U && __builtin_offsetof(imaging_sensor, pitch) == 68U && __builtin_offsetof(imaging_sensor, line) == 140U);
-static_assert(__builtin_offsetof(imaging_sensor_capture, flicker) == 144U && __builtin_offsetof(imaging_sensor_capture, exposure) == 196U && __builtin_offsetof(imaging_sensor_capture, seed) == 224U);
+static_assert(sizeof(imaging_sensor_capture) == 332U && alignof(imaging_sensor_capture) == 4U);
+static_assert(__builtin_offsetof(imaging_sensor, infrared) == 48U && __builtin_offsetof(imaging_sensor, pitch) == 68U);
+static_assert(__builtin_offsetof(imaging_sensor_capture, flicker) == 140U && __builtin_offsetof(imaging_sensor_capture, exposure) == 192U && __builtin_offsetof(imaging_sensor_capture, seed) == 240U);
 
 // --- [SENSORS]
 
@@ -127,8 +126,7 @@ PRESET imaging_sensor imaging_sensor_full_frame = {
     .columns = 0.3F,
     .rows = 0.3F,
     .eclipse = 0.0F,
-    .smear = 0.0F,
-    .line = 1.0e-5F
+    .smear = 0.0F
 };
 
 PRESET imaging_sensor imaging_sensor_compact_ccd = {
@@ -153,8 +151,7 @@ PRESET imaging_sensor imaging_sensor_compact_ccd = {
     .columns = 0.5F,
     .rows = 0.5F,
     .eclipse = 0.0F,
-    .smear = 0.001F,
-    .line = 0.0F
+    .smear = 0.001F
 };
 
 PRESET imaging_sensor imaging_sensor_infrared = {
@@ -179,8 +176,7 @@ PRESET imaging_sensor imaging_sensor_infrared = {
     .columns = 0.3F,
     .rows = 0.3F,
     .eclipse = 0.0F,
-    .smear = 0.0F,
-    .line = 1.0e-5F
+    .smear = 0.0F
 };
 
 PRESET imaging_sensor imaging_sensor_intensifier = {
@@ -205,8 +201,7 @@ PRESET imaging_sensor imaging_sensor_intensifier = {
     .columns = 0.0F,
     .rows = 0.0F,
     .eclipse = 0.0F,
-    .smear = 0.0F,
-    .line = 0.0F
+    .smear = 0.0F
 };
 
 PRESET imaging_sensor imaging_sensor_bolometer = {
@@ -231,8 +226,7 @@ PRESET imaging_sensor imaging_sensor_bolometer = {
     .columns = 4.0e+4F,
     .rows = 3.0e+4F,
     .eclipse = 0.0F,
-    .smear = 0.0F,
-    .line = 3.5e-5F
+    .smear = 0.0F
 };
 
 PRESET imaging_sensor_development imaging_sensor_development_camera = {.detail = 0.65F, .highlights = 0.0F, .screen = {1.0F, 1.0F, 1.0F}, .span = {253.0F, 423.0F}};
@@ -242,7 +236,8 @@ PRESET imaging_sensor_development imaging_sensor_development_phosphor = {.detail
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-size_t imaging_sensor_plan(const imaging_sensor_capture* _Nonnull capture, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_sensor_plan(
+    const imaging_sensor_capture* _Nonnull capture, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

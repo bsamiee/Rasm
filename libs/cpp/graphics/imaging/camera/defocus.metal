@@ -387,6 +387,21 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
     output.write(light + read_or(grain, position, float4(0.0F)), position);
 }
 
+[[kernel]] void imaging_defocus_shapes(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> glass [[texture(1)]], constant Defocus_shapes& record [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const Lens_pupil pupil = record.pupil;
+    const uint2 cells(record.columns, record.rows);
+    const uint2 side = texture_extent(output) / cells;
+    const uint2 cell = position / side;
+    const float2 share = float2(cell) / float2(metal::max(cells, 2U) - 1U);
+    const float radius = metal::mix(record.radii.x, record.radii.y, share.y);
+    const float2 field = metal::mix(float2(record.first), float2(record.last), share.x);
+    const auto opening = lens_opening(pupil, field, glass_of(glass, pupil.iris.circumradius));
+    const float2 landed = float2(int2(position - cell * side) - int2(side / 2U));
+    output.write(metal::all(cell < cells) ? opening(landed, metal::abs(radius) * float4(record.channel_scale), radius < 0.0F ? -1.0F : 1.0F) : float4(0.0F), position);
+}
+
 // --- [RADIUS]
 
 [[stitchable]] auto defocus_radius(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {

@@ -14,8 +14,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <format>
-#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -24,24 +22,24 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "requests.hpp"
 
 #pragma clang assume_nonnull begin
 
-using data::outcomes::borrowed;
 using data::outcomes::each;
 using data::outcomes::traverse;
+using graphics::reconstruction::accepted;
+using graphics::reconstruction::check_texture;
+using graphics::reconstruction::Extent;
 using graphics::scheduling::Cause;
-using graphics::scheduling::Detail;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
 using graphics::scheduling::reported;
@@ -58,25 +56,9 @@ enum class Resolution : std::uint8_t { render, motion, output, texel };
 constexpr auto effect_count = 4UZ;
 constexpr auto most_inputs = 12UZ;
 
-struct Extent {
-    NSUInteger width;
-    NSUInteger height;
-
-    static auto of(id<MTLTexture> _Nullable image) -> Extent { return {.width = image.width, .height = image.height}; }
-
-    auto operator==(const Extent&) const noexcept -> bool = default;
-};
-
 struct Limits {
     float least{1.0F};
     float most{std::numeric_limits<float>::infinity()};
-};
-
-struct Check {
-    bool holds;
-    std::string_view field;
-    std::string_view reason;
-    Cause cause{Cause::invalid};
 };
 
 struct Key {
@@ -413,26 +395,6 @@ auto enlarges(const reconstruction_effect_support& support, Extent from, Extent 
 
 // --- [FRAME_DECODING]
 
-auto accepted(std::initializer_list<Check> checks) -> std::expected<void, Failure> {
-    const auto* const broken = std::ranges::find(checks, false, &Check::holds);
-    const auto refused = [](const Check& check) static {
-        const std::string field{check.field};
-        return std::unexpected{
-            Failure{.cause = check.cause, .message = std::format("{} {}", field, check.reason), .place = field, .details = {Detail{.key = SCHEDULING_ERROR_CONTROL_KEY, .value = field}}}
-        };
-    };
-    return broken != checks.end() ? refused(*broken) : std::expected<void, Failure>{};
-}
-
-auto check_texture(id<MTLTexture> _Nullable image, id<MTLDevice> device, std::string_view field, bool needed) -> std::expected<void, Failure> {
-    return accepted(
-        {{.holds = image != nil || !needed, .field = field, .reason = "is missing from the frame", .cause = Cause::missing},
-            {.holds = image == nil || image.device == device, .field = field, .reason = "belongs to another device than the scaler"},
-            {.holds = image == nil || (image.textureType == MTLTextureType2D && image.storageMode != MTLStorageModeMemoryless),
-                .field = field,
-                .reason = "must be a two-dimensional texture that stays in memory"}});
-}
-
 auto key_of(const reconstruction_frame& frame, reconstruction_commands commands, id<MTLDevice> device, const reconstruction_effect_support& support) -> std::expected<Key, Failure> {
     const auto effect = effect_of(frame);
     const id<MTLTexture> output = frame.output;
@@ -450,15 +412,7 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
             return accepted({{.holds = usable != 0U, .field = form.asked, .reason = "cannot be served, as the device lacks its MetalFX effect for these commands", .cause = Cause::unsupported}});
         };
         const auto fits = [&] {
-            return each(form.inputs, [&](const auto& input) {
-                const id<MTLTexture> image = input.read(frame);
-                return check_texture(image, device, input.field, input.needed).and_then([&] {
-                    return accepted(
-                        {{.holds = image == nil || Extent::of(image) == sizes[std::to_underlying(input.resolution)],
-                            .field = input.field,
-                            .reason = "differs in size from the pictures it goes with"}});
-                });
-            });
+            return each(form.inputs, [&](const auto& input) { return check_texture(input.read(frame), device, sizes[std::to_underlying(input.resolution)], input.field, input.needed); });
         };
         const auto arranged = [&] {
             return accepted(
@@ -476,7 +430,7 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
                         .field = "motion_jittered",
                         .reason = "must be 0 beside noise guides or an interval, where MetalFX takes motion free of jitter"}});
         };
-        return runs().and_then([&] { return check_texture(output, device, "output", true); }).and_then(fits).and_then(arranged).transform([&] {
+        return runs().and_then([&] { return check_texture(output, device, shown, "output", true); }).and_then(fits).and_then(arranged).transform([&] {
             Key key{
                 .effect = effect,
                 .commands = commands,
@@ -760,20 +714,12 @@ auto reconstruction_scaler_encode(
         const bool modern = [commands conformsToProtocol:@protocol(MTL4CommandBuffer)];
         const bool classic = [commands conformsToProtocol:@protocol(MTLCommandBuffer)] && static_cast<id<MTLCommandBuffer>>(commands).status <= MTLCommandBufferStatusEnqueued;
         const auto encode = [&](const Key& key) { return check_values(*frame, key.effect).and_then([&] { return scaler->encode(*frame, key, commands); }); };
-        const auto deliver = [&](NSArray* held) {
-            const auto keeper = resources == nullptr ? std::optional{static_cast<id<MTLCommandBuffer>>(commands)} : std::nullopt;
-            std::ranges::for_each(keeper, [&](id<MTLCommandBuffer> buffer) {
-                [buffer addCompletedHandler:^(id<MTLCommandBuffer>) {
-                    (void)held;
-                }];
-            });
-            std::ranges::for_each(borrowed(resources), [&](void* _Nullable& into) { into = (__bridge_retained void*)held; });
-        };
+        const id<MTLCommandBuffer> keeper = classic ? static_cast<id<MTLCommandBuffer>>(commands) : nil;
         return accepted({{.holds = modern || classic, .field = "commands", .reason = "must be a command buffer still open for encoding"},
                             {.holds = !modern || resources != nullptr, .field = "resources", .reason = "must be taken, as a Metal 4 command buffer keeps nothing alive", .cause = Cause::missing}})
             .and_then([&] { return scaler->key(*frame, modern ? reconstruction_commands_metal4 : reconstruction_commands_metal3); })
             .and_then(encode)
-            .transform(deliver);
+            .transform([&](NSArray* held) { graphics::reconstruction::hand_over(held, keeper, resources); });
     });
 }
 

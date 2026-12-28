@@ -26,9 +26,11 @@ namespace imaging {
 namespace {
 
 constexpr NSUInteger side = 32U;
+constexpr viewport_relief edge{.camera = {}, .ridge = 0, .valley = 0, .edge = 2, .reach = std::numeric_limits<float>::infinity(), .near_radius = 1, .far_radius = 1, .far_share = 0};
 
-auto relieved(const Image& image, viewport_relief relief, id<MTLTexture> positions, id<MTLTexture> depths = nil) -> std::vector<std::array<float, 4>> {
-    relief.camera = {.camera = Surface{.image = image}.camera(), .depth = {.scale = 1, .offset = 0, .empty = 0, .reciprocal = 0}, .jitter = {}};
+auto relieved(const Image& image, viewport_relief relief, id<MTLTexture> positions, id<MTLTexture> depths = nil, bool perspective = false) -> std::vector<std::array<float, 4>> {
+    relief.camera = {.camera = Surface{.image = image}.camera(), .depth = {.scale = 1, .offset = 0, .empty = 0, .reciprocal = perspective ? 1U : 0U}, .jitter = {}};
+    relief.camera.camera.lens.kind = perspective ? metal_projection_code_rectilinear : metal_projection_code_orthographic;
     return image.pass("viewport_relieved", {image.solid({0.5F, 0.5F, 0.5F, 1}, side, side), positions, nil, depths}, {image.uniform(relief)});
 }
 
@@ -50,7 +52,8 @@ TEST_CASE("A table is read by the lean of the normal, and its first and last col
         };
         const auto toned = [&](std::array<float, 4> normal) {
             const auto positions = surface.positions([](float, float) static { return -10.0F; });
-            return image.pass("viewport_toned", {positions, image.solid(normal, 4, 4), image.plane(corners, 2)}, {image.uniform(settings), image.uniform(std::array{1.0F, 1.0F, 1.0F, 1.0F})}).front();
+            return image.pass("viewport_toned", {positions, image.solid(normal, 4, 4), image.plane(corners, 2)}, {image.uniform(settings), image.uniform(std::array{1.0F, 1.0F, 1.0F, 1.0F})})
+                .front();
         };
         const auto right = toned({0.6F, 0, 0.8F, 0});
         const auto top = toned({0, 0.6F, 0.8F, 0});
@@ -104,15 +107,27 @@ TEST_CASE("Relief brightens a ridge, darkens a crease and leaves a slope alone, 
     });
 }
 
-TEST_CASE("An edge loses the stops it is set to behind a neighbor at half its distance", "[gpu]") {
-    with_image(side, side, [](const Image& image) static {
-        const auto positions = Surface{.image = image}.positions([](float x, float) static { return x < 0 ? -10.0F : -20.0F; });
-        const viewport_relief relief{.camera = {}, .ridge = 0, .valley = 0, .edge = 2, .reach = std::numeric_limits<float>::infinity(), .near_radius = 1, .far_radius = 1, .far_share = 0};
-        const auto actual = relieved(image, relief, positions);
+TEST_CASE("An edge loses its stops behind a neighbor at half its distance, or in a parallel view the height of the picture in front", "[gpu]") {
+    const auto [near, far, perspective] = GENERATE(table<float, float, bool>({{10, 20, true}, {10, 13.2F, false}, {1000, 1003.2F, false}}));
+    CAPTURE(near, far, perspective);
+    with_image(side, side, [=](const Image& image) {
+        const auto positions = Surface{.image = image}.positions([=](float x, float) { return x < 0 ? -near : -far; });
+        const auto actual = relieved(image, edge, positions, nil, perspective);
         const auto behind = actual[(side / 2 * side) + (side / 2)][0];
         const auto front = actual[(side / 2 * side) + (side / 2) - 1][0];
         CHECK_THAT(behind, Catch::Matchers::WithinAbs(0.5 * std::exp2(-2 * 3.0 / 8), 1e-3));
         CHECK_THAT(front, Catch::Matchers::WithinAbs(0.5, 1e-4));
+    });
+}
+
+TEST_CASE("An edge leaves a floor seen at a glancing angle as it was", "[gpu]") {
+    with_image(side, side, [](const Image& image) static {
+        const auto positions = Surface{.image = image}.positions([](float, float y) static { return (-8 * y) - 100; });
+        const auto actual = relieved(image, edge, positions);
+        image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK((x == 0 || y == 0 || x == side - 1 || y == side - 1 || std::abs(texel[0] - 0.5F) < 1e-3F));
+        });
     });
 }
 

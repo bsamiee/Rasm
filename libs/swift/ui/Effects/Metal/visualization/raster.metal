@@ -94,43 +94,6 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
     output.write(coverage > 0.0F ? tile() : float4(0.0F), gid);
 }
 
-// --- [TERRAIN]
-
-[[kernel]] void hillshade(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> heights [[texture(1)]],
-    constant shader_hillshade& record [[buffer(0)]],
-    constant float4* const colors [[buffer(1)]],
-    constant shader_terrain_light* const lights [[buffer(2)]],
-    const uint2 gid [[thread_position_in_grid]]) {
-    const int2 extent = int2(texture_extent(heights));
-    const int2 at = int2(output_place(gid, float2(texture_extent(output))) * float2(extent));
-    const float center = clamped(heights, at).x;
-    const auto change = [&](const int2 step) {
-        const float beyond = clamped(heights, at, step).x;
-        return metal::all(at + step >= 0 && at + step < extent) && metal::isfinite(beyond) ? float2(beyond - center, 1.0F) : float2(0.0F);
-    };
-    const auto rising = [&](const int2 step) {
-        const float2 after = change(step);
-        const float2 before = change(-step);
-        return (after.x - before.x) / metal::max(after.y + before.y, 1.0F);
-    };
-    const float2 slope = metal::clamp(float2(rising(int2(1, 0)), rising(int2(0, 1))) * record.rise, -FLT_MAX, FLT_MAX);
-    const float2 downhill = safe_normalize(slope);
-    const float3 normal = safe_normalize(float3(-slope, 1.0F));
-    const float2 lit = fold(Steps<shader_most_terrain_lights>(record.lights), float2(0.0F), [&](const uint index, const float2 sum) {
-        const shader_terrain_light light = lights[index];
-        const float3 toward(light.toward);
-        const float2 heading = safe_normalize(toward.xy);
-        const bool directed = metal::any(downhill != 0.0F) && metal::any(heading != 0.0F);
-        const float weight = light.weight * (directed ? metal::mix(record.aspect, 1.0F, metal::abs(metal::dot(downhill, heading))) : 1.0F);
-        return sum + weight * float2(metal::saturate(metal::dot(normal, toward)), 1.0F);
-    });
-    const float shade = 1.0F - record.strength * (1.0F - record.ambient) * (1.0F - safe_div(lit.x, lit.y));
-    const float steepness = metal::precise::atan2(metal::length(slope), 1.0F) * (2.0F * M_1_PI_F);
-    const float4 tone = ramp_sample(colors, 0U, record.colors, 0.0F, steepness);
-    output.write(metal::isfinite(center) ? premultiply(float4(tone.rgb * shade, tone.a)) : float4(0.0F), gid);
-}
-
 // --- [LINE_CONVOLUTION]
 
 [[kernel]] void convolution_noise(const metal::texture2d<float, metal::access::write> tile [[texture(0)]], constant uint& seed [[buffer(0)]], const uint2 gid [[thread_position_in_grid]]) {

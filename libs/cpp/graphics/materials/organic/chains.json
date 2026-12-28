@@ -1,0 +1,67 @@
+{
+    "chains": {
+        "beeswax": { "synonyms": ["honeycomb wax"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "beeswax" }] },
+        "paraffin_wax": { "synonyms": ["candle wax"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "paraffin" }] },
+        "soap": { "synonyms": ["bar soap"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "soap" }] },
+        "jade": { "synonyms": ["nephrite", "jadeite"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "jade" }] },
+        "alabaster": { "synonyms": ["gypsum alabaster"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "alabaster" }] },
+        "fluted_onyx": { "synonyms": ["ribbed onyx", "onyx marble"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "fluted_onyx" }] },
+        "amber": { "synonyms": ["clear amber", "fossil resin"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "amber" }] },
+        "milky_amber": { "synonyms": ["bastard amber", "butterscotch amber"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "amber_milky" }] },
+        "bone": { "synonyms": ["polished bone"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "bone" }] },
+        "horn": { "synonyms": ["buffalo horn"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "horn" }] },
+        "honey": { "synonyms": ["liquid honey"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "honey" }] },
+        "set_honey": { "synonyms": ["creamed honey", "crystallized honey"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "honey_set" }] },
+        "cast_resin": { "synonyms": ["casting resin"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "resin" }] },
+        "apple_flesh": { "synonyms": ["cut apple"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "apple_flesh" }] },
+        "potato_flesh": { "synonyms": ["cut potato"], "width": 0.1, "stages": [{ "stage": "material_solid", "base": "potato_flesh" }] },
+        "abalone_shell": {
+            "synonyms": ["mother of pearl", "paua"],
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_solid", "base": "mother_of_pearl" },
+                { "stage": "material_nacre", "base": "abalone" }
+            ]
+        },
+        "black_lip_shell": {
+            "synonyms": ["black mother of pearl"],
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_solid", "base": "mother_of_pearl" },
+                { "stage": "material_nacre", "base": "black_lip" }
+            ]
+        },
+        "winged_oyster_shell": {
+            "synonyms": ["mabe shell"],
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_solid", "base": "mother_of_pearl" },
+                { "stage": "material_nacre", "base": "winged_oyster" }
+            ]
+        },
+        "akoya_pearl": {
+            "synonyms": ["white pearl"],
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_solid", "base": "pearl" },
+                { "stage": "material_nacre", "base": "akoya" }
+            ]
+        },
+        "winter_akoya_pearl": {
+            "synonyms": ["winter harvest pearl"],
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_solid", "base": "pearl" },
+                { "stage": "material_nacre", "base": "akoya_winter" }
+            ]
+        },
+        "tahitian_pearl": {
+            "synonyms": ["black pearl"],
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_solid", "base": "pearl_dark" },
+                { "stage": "material_nacre", "base": "tahitian" }
+            ]
+        }
+    }
+}

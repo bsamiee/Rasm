@@ -119,7 +119,7 @@ static_assert(__builtin_offsetof(Convolution_edges, response) == 24U && __builti
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-size_t imaging_convolution_plan(
+[[gnu::nothrow]] size_t imaging_convolution_plan(
     const imaging_convolution* _Nonnull convolution, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus

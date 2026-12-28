@@ -4,7 +4,7 @@
             "body": "effect_cloud_body_updrafts",
             "seed": 12,
             "lean": [0.1, 0.0],
-            "places": { "cover": { "value": 1.0, "least": 1.0 }, "growth": { "value": 1.0, "least": 1.0 }, "lift": { "value": 0.0, "least": 1.0 }, "water": { "value": 1.0, "least": 1.0 }, "refinement": { "value": 1.0, "least": 1.0 }, "center": [0.0, 0.0], "extent": 3300.0 },
+            "places": { "site": { "cover": 1.0, "growth": 1.0, "lift": 0.0, "water": 1.0, "refinement": 1.0 }, "lifts": [0.0, 0.0], "tallest": 1.0, "center": [0.0, 0.0], "extent": 3300.0 },
             "updrafts": { "condensation": 600.0, "condensation_spread": 120.0, "growth": 6300.0, "growth_spread": 0.45, "spacing": 1700.0, "radius": 1250.0, "widening": 0.12, "coverage": 0.9, "wander": 0.12, "succession": 2.6, "drift": 0.3, "pulse": 0.12 },
             "edge": { "turbulence": 1800.0, "protrusion": 0.55, "roughness": 0.98, "intermittency": 0.4, "refinement": 0.35, "mixing": 0.32, "mixing_depth": 130.0, "interface": 26.0, "curl": 0.25, "stretch": 1.15 },
             "matter": { "condensate": 9.6e-7, "water": 0.0009, "deficit": 0.00012, "diameter": 1.4e-5, "spread": 0.2, "freezing": 5000.0, "glaciation": 4000.0, "crystal": 6e-5, "plates": 0.3, "columns": 0.2, "tilt": 0.03 }
@@ -51,14 +51,13 @@
             "matter": { "rain": 60.0 }
         },
         "stratus": {
-            "base": "congestus",
-            "seed": 7,
             "body": "effect_cloud_body_sheet",
+            "seed": 7,
             "lean": [0.0, 0.0],
-            "places": { "extent": 1000000000.0 },
+            "places": { "site": { "cover": 1.0, "growth": 1.0, "lift": 0.0, "water": 1.0, "refinement": 1.0 }, "lifts": [0.0, 0.0], "tallest": 1.0, "center": [0.0, 0.0], "extent": 1000000000.0 },
             "sheet": { "base": 300.0, "base_spread": 40.0, "depth": 260.0, "cell": 900.0, "swelling": 0.25, "coverage": 1.0, "roll": 1.0 },
-            "edge": { "turbulence": 420.0, "protrusion": 0.3, "mixing": 0.7, "mixing_depth": 70.0, "interface": 30.0, "stretch": 2.5 },
-            "matter": { "condensate": 9e-7, "water": 0.00025, "deficit": 3e-5, "diameter": 1.2e-5 }
+            "edge": { "turbulence": 420.0, "protrusion": 0.3, "roughness": 0.98, "intermittency": 0.4, "refinement": 0.35, "mixing": 0.7, "mixing_depth": 70.0, "interface": 30.0, "curl": 0.25, "stretch": 2.5 },
+            "matter": { "condensate": 9e-7, "water": 0.00025, "deficit": 3e-5, "diameter": 1.2e-5, "spread": 0.2, "freezing": 5000.0, "glaciation": 4000.0, "crystal": 6e-5, "plates": 0.3, "columns": 0.2, "tilt": 0.03 }
         },
         "stratocumulus": {
             "base": "stratus",
@@ -68,7 +67,15 @@
             "matter": { "condensate": 1.2e-6, "water": 0.00035 }
         },
         "open_cells": { "base": "stratocumulus", "seed": 16, "sheet": { "cells": "effect_cloud_cells_open", "depth": 1100.0, "cell": 18000.0, "gap": 0.75, "swelling": 0.6, "coverage": 1.0, "roll": 1.0 }, "edge": { "turbulence": 900.0 } },
-        "cloud_streets": { "base": "humilis", "seed": 17, "lean": [0.1, 0.0], "body": "effect_cloud_body_sheet", "sheet": { "base": 900.0, "base_spread": 60.0, "depth": 650.0, "cell": 1500.0, "gap": 0.45, "swelling": 1.0, "coverage": 0.8, "roll": 14.0, "heading": 0.0 } },
+        "cloud_streets": {
+            "body": "effect_cloud_body_sheet",
+            "seed": 17,
+            "lean": [0.1, 0.0],
+            "places": { "site": { "cover": 1.0, "growth": 1.0, "lift": 0.0, "water": 1.0, "refinement": 1.0 }, "lifts": [0.0, 0.0], "tallest": 1.0, "center": [0.0, 0.0], "extent": 1000000000.0 },
+            "sheet": { "base": 900.0, "base_spread": 60.0, "depth": 650.0, "cell": 1500.0, "gap": 0.45, "swelling": 1.0, "coverage": 0.8, "roll": 14.0, "heading": 0.0 },
+            "edge": { "turbulence": 650.0, "protrusion": 0.55, "roughness": 0.98, "intermittency": 0.4, "refinement": 0.35, "mixing": 0.5, "mixing_depth": 90.0, "interface": 26.0, "curl": 0.25, "stretch": 1.15 },
+            "matter": { "condensate": 9.6e-7, "water": 0.0005, "deficit": 0.00012, "diameter": 1.4e-5, "spread": 0.2, "freezing": 5000.0, "glaciation": 4000.0, "crystal": 6e-5, "plates": 0.3, "columns": 0.2, "tilt": 0.03 }
+        },
         "nimbostratus": {
             "base": "stratus",
             "seed": 18,
@@ -138,14 +145,13 @@
             "matter": { "condensate": 1e-6, "water": 9e-6, "deficit": 0.0, "freezing": 5000.0, "glaciation": 2000.0, "plates": 0.25, "columns": 0.15 }
         },
         "cirrus": {
-            "base": "congestus",
-            "seed": 9,
             "body": "effect_cloud_body_streaks",
+            "seed": 9,
             "lean": [0.0, 0.0],
-            "places": { "extent": 1000000000.0 },
+            "places": { "site": { "cover": 1.0, "growth": 1.0, "lift": 0.0, "water": 1.0, "refinement": 1.0 }, "lifts": [0.0, 0.0], "tallest": 1.0, "center": [0.0, 0.0], "extent": 1000000000.0 },
             "streaks": { "head": 9500.0, "head_spread": 500.0, "fall": 1600.0, "spacing": 3500.0, "radius": 420.0, "coverage": 0.6, "roll": 9.0, "heading": 0.2, "lean": [0.6, 0.1], "bend": [3.5, 0.6], "thinning": 0.5, "fading": 0.75, "strand": 18.0 },
-            "edge": { "turbulence": 320.0, "protrusion": 0.3, "refinement": 0.0, "mixing": 0.9, "mixing_depth": 160.0, "interface": 140.0, "curl": 0.4, "stretch": 2.0 },
-            "matter": { "condensate": 1e-6, "water": 2.5e-5, "deficit": 2e-6, "freezing": 5000.0, "glaciation": 2000.0 }
+            "edge": { "turbulence": 320.0, "protrusion": 0.3, "roughness": 0.98, "intermittency": 0.4, "refinement": 0.0, "mixing": 0.9, "mixing_depth": 160.0, "interface": 140.0, "curl": 0.4, "stretch": 2.0 },
+            "matter": { "condensate": 1e-6, "water": 2.5e-5, "deficit": 2e-6, "diameter": 1.4e-5, "spread": 0.2, "freezing": 5000.0, "glaciation": 2000.0, "crystal": 6e-5, "plates": 0.3, "columns": 0.2, "tilt": 0.03 }
         },
         "uncinus": { "base": "cirrus", "seed": 32, "streaks": { "fall": 2400.0, "spacing": 4500.0, "radius": 260.0, "coverage": 0.4, "roll": 2.5, "lean": [0.2, 0.0], "bend": [9.0, 1.0], "strand": 26.0 } },
         "spissatus": { "base": "cirrostratus", "seed": 33, "sheet": { "base": 8800.0, "depth": 1300.0, "cell": 7000.0, "gap": 0.3, "swelling": 1.0, "coverage": 0.6, "roll": 2.5, "wave": 0.0 }, "edge": { "protrusion": 0.3, "mixing": 0.8, "mixing_depth": 300.0 }, "matter": { "water": 9e-5 } },
@@ -163,12 +169,13 @@
             "matter": { "water": 0.0001, "deficit": 0.0, "diameter": 0.001, "spread": 0.3, "freezing": 20000.0 }
         },
         "plume": {
-            "base": "congestus",
-            "seed": 36,
             "body": "effect_cloud_body_volume",
+            "seed": 36,
+            "lean": [0.1, 0.0],
+            "places": { "site": { "cover": 1.0, "growth": 1.0, "lift": 0.0, "water": 1.0, "refinement": 1.0 }, "lifts": [0.0, 0.0], "tallest": 1.0, "center": [0.0, 0.0], "extent": 3300.0 },
             "volume": { "threshold": 0.05, "depth": 40.0, "kind": "effect_cloud_grid_density" },
-            "edge": { "turbulence": 120.0, "protrusion": 0.35, "mixing": 0.4, "mixing_depth": 20.0, "interface": 8.0 },
-            "matter": { "condensate": 0.0001, "water": 0.0006, "deficit": 0.0 }
+            "edge": { "turbulence": 120.0, "protrusion": 0.35, "roughness": 0.98, "intermittency": 0.4, "refinement": 0.35, "mixing": 0.4, "mixing_depth": 20.0, "interface": 8.0, "curl": 0.25, "stretch": 1.15 },
+            "matter": { "condensate": 0.0001, "water": 0.0006, "deficit": 0.0, "diameter": 1.4e-5, "spread": 0.2, "freezing": 5000.0, "glaciation": 4000.0, "crystal": 6e-5, "plates": 0.3, "columns": 0.2, "tilt": 0.03 }
         },
         "poster": {
             "base": "mediocris",
@@ -179,11 +186,13 @@
             "paint": { "look": { "extinction": [8.0, 8.0, 8.0], "absorbed": 1.0, "lit": 0.75, "risen": 0.25 }, "air": 0.0 }
         },
         "veil": {
-            "base": "altostratus",
-            "seed": 38,
             "body": "effect_cloud_body_noise",
+            "seed": 38,
+            "lean": [0.0, 0.0],
+            "places": { "site": { "cover": 1.0, "growth": 1.0, "lift": 0.0, "water": 1.0, "refinement": 1.0 }, "lifts": [0.0, 0.0], "tallest": 1.0, "center": [0.0, 0.0], "extent": 1000000000.0 },
             "noise": { "density": { "noise": { "scale_x": 1.0, "scale_y": 1.0, "octaves": { "detail": 5.0, "roughness": 0.55, "lacunarity": 2.0 }, "dimensions": 3, "basis": "metal_noise_basis_code_perlin" }, "contrast": 2.2 }, "base": 4000.0, "depth": 1200.0, "scale": 9000.0, "softness": 700.0 },
-            "edge": { "protrusion": 0.0, "mixing": 0.0, "mixing_depth": 0.0 }
+            "edge": { "turbulence": 900.0, "protrusion": 0.0, "roughness": 0.98, "intermittency": 0.4, "refinement": 0.35, "mixing": 0.0, "mixing_depth": 0.0, "interface": 120.0, "curl": 0.25, "stretch": 6.0 },
+            "matter": { "condensate": 9e-7, "water": 0.0001, "deficit": 1e-5, "diameter": 1.2e-5, "spread": 0.2, "freezing": 3000.0, "glaciation": 3500.0, "crystal": 6e-5, "plates": 0.3, "columns": 0.2, "tilt": 0.03 }
         },
         "cyclone": {
             "base": "veil",

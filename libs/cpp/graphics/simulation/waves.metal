@@ -38,7 +38,7 @@ struct Wave_field {
             const int3 step = int3(cell_of(at, sides)) - 1;
             return metal::all(step != 0) ? float2(0.0F) : beside(step);
         };
-        const auto around = collected(read, metal::make_integer_sequence<uint, 27U>{});
+        const auto around = collected<27U>(read);
         const auto met = [&](const int3 step) { return around[uint(13 + step.x + 3 * step.y + 9 * step.z)]; };
         const auto edge = [&](const int3 step) {
             const float2 next = met(step);

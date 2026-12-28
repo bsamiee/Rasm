@@ -1,10 +1,10 @@
 #pragma once
 
+#include "callable.h"
 #include "graphics/effects/color.h"
 #include "graphics/imaging/color/luts.h"
 #include "graphics/imaging/color/program.h"
 #include "graphics/shading/color/spaces.h"
-#include "view.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

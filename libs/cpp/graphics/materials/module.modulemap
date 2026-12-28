@@ -6,6 +6,7 @@ module MaterialsLayout {
     exclude header "baking/delivery.hpp"
     exclude header "baking/domain.hpp"
     exclude header "baking/erosion.hpp"
+    exclude header "baking/evaluations.hpp"
     exclude header "baking/memory.hpp"
     exclude header "baking/placement.hpp"
     exclude header "baking/regions.hpp"

@@ -48,7 +48,7 @@ extension KernelEffect {
 }
 
 extension DrawnEffect {
-    public func inlinePass(in frame: EffectFrame) -> InlinePass { draw(in: frame).inline }
+    public func inlinePass(in frame: EffectFrame) -> InlinePass { draw(in: frame).inline(in: frame) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try draw(in: frame).encode(source: textures.content(), destination: textures.destination, context: frame.context, into: &graph, image: textures.picture)
@@ -106,6 +106,7 @@ public struct EffectDraw: Sendable {
     private let colors: [SIMD4<Float>]
     private let images: [Image]
     private let reach: CGSize
+    private let spread: CGSize
     private let limit: (record: shader_limit, image: Image?)?
     private let inlineFailure: InlinePass.Requirement?
 }
@@ -113,20 +114,20 @@ public struct EffectDraw: Sendable {
 extension EffectDraw {
     public init(
         _ name: String, in library: ShaderLibrary, usage: Shader.UsageType, record: some BitwiseCopyable, payload: Data = Data(), colors: [SIMD4<Float>] = [], images: [Image] = [],
-        reach: CGSize = .zero, dithersColor: Bool = false, movesPixels: Bool = false, textureFunction: TextureFunction? = nil
+        reach: CGSize = .zero, spread: CGSize = .zero, dithersColor: Bool = false, movesPixels: Bool = false, textureFunction: TextureFunction? = nil
     ) {
         self.init(
             library: library, textureFunction: textureFunction, function: Stated(name: name, usage: usage, dithersColor: dithersColor, moves: movesPixels),
-            record: Self.bytes(of: record, before: payload), colors: colors, images: images, reach: reach, limit: nil, inlineFailure: nil)
+            record: Self.bytes(of: record, before: payload), colors: colors, images: images, reach: reach, spread: spread, limit: nil, inlineFailure: nil)
     }
 
     internal init(
         _ function: some EffectFunction, _ record: some BitwiseCopyable, payload: Data = Data(), colors: [SIMD4<Float>] = [], images: [Image?] = [], reach: CGSize = .zero,
-        inlineFailure: InlinePass.Requirement? = nil
+        spread: CGSize? = nil, inlineFailure: InlinePass.Requirement? = nil
     ) {
         self.init(
             library: EffectLibrary.shaderLibrary, textureFunction: function.textureName.map { TextureFunction($0, library: .bundle(EffectLibrary.bundle)) }, function: function,
-            record: Self.bytes(of: record, before: payload), colors: colors, images: images.compactMap(\.self), reach: reach, limit: nil, inlineFailure: inlineFailure)
+            record: Self.bytes(of: record, before: payload), colors: colors, images: images.compactMap(\.self), reach: reach, spread: spread ?? reach, limit: nil, inlineFailure: inlineFailure)
     }
 
     private static func bytes(of record: some BitwiseCopyable, before payload: Data) -> Data { payload.isEmpty ? Data(elements: [record]) : Data(padded: record, payload: payload) }
@@ -138,30 +139,37 @@ extension EffectDraw {
         case 0: .unchanged
         default:
             Self(
-                library: library, textureFunction: textureFunction, function: function, record: record, colors: colors, images: images, reach: reach,
+                library: library, textureFunction: textureFunction, function: function, record: record, colors: colors, images: images, reach: reach, spread: spread,
                 limit: (limit.record(at: time), limit.usesPicture ? limit.coverage.picture(in: size)?.image : nil), inlineFailure: inlineFailure)
         }
     }
 
+    private func placement(_ limit: shader_limit?, in frame: EffectFrame) -> effect_placement {
+        let whole = SIMD4<Float>(0, 0, 1, 1)
+        return effect_placement(
+            limit: limit ?? Self.whole, margin: .zero, picture: whole, mask: whole, spread: SIMD2(Float(spread.width), Float(spread.height)), reads: UInt32(frame.reads()), keeps_reach: 0)
+    }
+
     // --- [DRAWING]
 
-    internal var shader: Shader {
+    internal func shader(in frame: EffectFrame = EffectFrame(size: .zero)) -> Shader {
         let palette = Self.destinationColorProbes + colors.map(EffectContext.color(inLinearDisplayP3:))
         var shader = Shader(
             function: ShaderFunction(library: library, name: function.name),
-            arguments: [.boundingRect, .data(record), .colorArray(palette), .image(images.first ?? limit?.image ?? Self.blank), .data(Data(elements: [limit?.record ?? Self.whole]))])
+            arguments: [.boundingRect, .data(record), .colorArray(palette), .image(images.first ?? limit?.image ?? Self.blank), .data(Data(elements: [placement(limit?.record, in: frame)]))])
         shader.dithersColor = function.dithersColor
         return shader
     }
 
-    public var inline: InlinePass {
-        switch (inlineFailure, function.usage) {
+    public func inline(in frame: EffectFrame = EffectFrame(size: .zero)) -> InlinePass {
+        let extent = CGSize(width: max(reach.width, spread.width), height: max(reach.height, spread.height))
+        return switch (inlineFailure, function.usage) {
         case (let requirement?, _): .unsupported(requirement)
-        case _ where !reach.width.isFinite || !reach.height.isFinite: .unsupported(.samplingExtent)
+        case _ where !extent.width.isFinite || !extent.height.isFinite: .unsupported(.samplingExtent)
         case _ where !shareImage || (!images.isEmpty && limit?.image != nil && images.first != limit?.image): .unsupported(.distinctImages)
-        case (_, .layerEffect): .layer(shader, maxSampleOffset: reach)
-        case (_, .distortionEffect): .distortion(shader, maxSampleOffset: reach)
-        default: .color(shader)
+        case (_, .layerEffect): .layer(shader(in: frame), maxSampleOffset: extent)
+        case (_, .distortionEffect): .distortion(shader(in: frame), maxSampleOffset: extent)
+        default: .color(shader(in: frame))
         }
     }
 
@@ -174,7 +182,7 @@ extension EffectDraw {
 
     internal func encode(
         source: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, into graph: inout PassGraph, image texture: (any MTLTexture)? = nil, mask: EffectLimit.Prepared? = nil,
-        constants: FunctionConstants = [:]
+        levels: (any MTLTexture)? = nil, constants: FunctionConstants = [:]
     ) throws(RenderingError) {
         try destination.requireExtent(of: [source].compactMap(\.self))
         try RenderingError.require((images.isEmpty || texture != nil) && shareImage, .requiredInput)
@@ -185,7 +193,8 @@ extension EffectDraw {
             }
         let frame = shader_effect_frame(context, in: destination.pixelFormat, size: record.count)
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: context, for: destination.pixelFormat)) }
-        let bindings = Pass.bindings([destination, source, texture, mask?.texture], buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette), .value(mask?.record ?? Self.whole)])
+        let placement = placement(mask?.record, in: EffectFrame(covering: destination, context: context))
+        let bindings = Pass.bindings([destination, source, texture, mask?.texture, levels], buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette), .value(placement)])
         let pass = Pass(shader.name, bindings: bindings, library: shader.library, constants: constants)
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(function.name)")
     }

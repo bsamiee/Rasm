@@ -4,7 +4,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #endif
 
@@ -24,7 +24,7 @@ template <typename Record>
     each(Steps<material_stated_steps_limit>(), [&](const uint index) { steps[index] = index < uint(stated.size()) ? stated[index] : Pattern_steps{}; });
 }
 
-#define MATERIAL_SPACINGS(record) INSTANTIATE_KERNEL(#record "_spacings", material_stated_steps, record)
+#define MATERIAL_SPACINGS(record) INSTANTIATE(#record "_spacings", kernel, material_stated_steps, record)
 
 #else
 

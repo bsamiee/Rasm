@@ -74,6 +74,17 @@ auto Workloads::learn(double elapsed) const -> void {
 
 namespace {
 
+auto visibility_of(Conflict conflict) -> std::optional<MTL4VisibilityOptions> {
+    switch (conflict) {
+    case Conflict::none:
+        return std::nullopt;
+    case Conflict::shared:
+        return MTL4VisibilityOptionDevice;
+    case Conflict::aliased:
+        return every_write;
+    }
+}
+
 auto storage_of(id<MTLAllocation> resource, bool written, std::size_t step) -> Storage {
     const auto root = data::outcomes::iterate(resource, [](id<MTLAllocation> held) static -> std::optional<id<MTLAllocation>> {
         const id<MTLTexture> texture = [held respondsToSelector:@selector(parentTexture)] ? static_cast<id<MTLTexture>>(held) : nil;
@@ -163,8 +174,9 @@ auto format_dimensions(simd_ulong3 sides) -> std::string {
 
 auto strided(const Pass& pass) -> bool {
     return std::ranges::any_of(pass.arguments, [](const Argument& argument) static {
-        const auto* const range = std::get_if<Range>(&argument.value);
-        return range != nullptr && range->stride > 0U;
+        return argument.value.visit<bool>(data::outcomes::Overloaded{
+            [](const Range& range) static { return range.stride > 0U; }, [](const std::vector<std::byte>&) static { return false; }, [](id<MTLAccelerationStructure>) static { return false; }
+        });
     });
 }
 
@@ -453,8 +465,8 @@ auto record(Pipelines& pipelines, std::span<const std::reference_wrapper<const P
         const auto origin = grid_dimensions(pass.origin);
         const auto position = simd_uint(origin);
         const auto accesses = storages(accesses_of(pass, pipeline), step + 1U);
-        const bool dependent = history.follow(accesses) != Conflict::none;
-        std::ranges::for_each(std::views::indices(step == 0U || dependent ? 1UZ : 0UZ), [&](std::size_t) { [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures]; });
+        const auto conflict = std::max(history.follow(accesses), step == 0U ? Conflict::shared : Conflict::none);
+        std::ranges::for_each(visibility_of(conflict), [&](MTL4VisibilityOptions) { [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures]; });
         [retained addObject:state];
         std::ranges::for_each(accesses, [&](const Storage& storage) { [retained addObject:storage.resource]; });
         [encoder setComputePipelineState:state];
@@ -590,10 +602,8 @@ auto Command_slot::store(std::span<const std::byte> bytes) -> std::expected<MTLG
 }
 
 auto Command_slot::order(std::span<const Storage> accesses) -> void {
-    const auto conflict = history.follow(accesses);
-    const auto visible = conflict == Conflict::aliased ? every_write : MTL4VisibilityOptions{MTL4VisibilityOptionDevice};
     std::ranges::for_each(
-        std::views::indices(conflict == Conflict::none ? 0UZ : 1UZ), [&](std::size_t) { [encoder barrierAfterEncoderStages:work_stages beforeEncoderStages:work_stages visibilityOptions:visible]; });
+        visibility_of(history.follow(accesses)), [&](MTL4VisibilityOptions visible) { [encoder barrierAfterEncoderStages:work_stages beforeEncoderStages:work_stages visibilityOptions:visible]; });
     std::ranges::for_each(accesses, [&](const Storage& storage) { retain(storage); });
 }
 

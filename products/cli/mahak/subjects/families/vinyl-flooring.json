@@ -19,7 +19,7 @@
                 },
                 "erosion": "vdi_24"
             },
-            { "stage": "material_dust", "base": "household", "hiding": 0.06 }
+            { "stage": "material_dust", "base": "household", "years": 0.031, "up": [0.0, 0.0, 1.0] }
         ]
     },
     {

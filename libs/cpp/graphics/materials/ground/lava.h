@@ -13,7 +13,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
-#include "graphics/materials/metals/treated.h"
+#include "graphics/materials/metals/heat.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/fields/noise.h"
@@ -84,12 +84,11 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const Dual<2> streamed = spread ? (lobe * drag > 0.0F ? undulation(at, float3(lobe), branch(seed, 1U)) : Dual<2>()) : max(1.0F - squared(across * (2.0F / (reach.width * piece.size))), 0.0F);
         const Dual<2> carried = along - streamed * drag;
         const Surface_location flow = flat_location(carried, across, spread ? float3(0.0F) : apart * piece.drawn(4U).xyz);
-        const metal::float3x3 bend(float3(carried.curvature[0][0], 0.0F, 0.0F), float3(carried.curvature[0][1], 0.0F, 0.0F), float3(carried.curvature[1][1], 0.0F, 0.0F));
         const auto ropes = with<&material_crests::wavelength, &material_crests::direction, &material_crests::seed>(folds, folds.wavelength * younger, 0.0F, branch(folds.seed, piece.name));
-        const Dual<2> crest = ropes.active() ? ropes(flow, bend) : Dual<2>(1.0F);
+        const Dual<2> crest = ropes.active() ? ropes(flow) : Dual<2>(1.0F);
         const auto refolded = [&] {
             const auto broad = with<&material_crests::wavelength, &material_crests::seed>(ropes, ropes.wavelength * refolding, branch(ropes.seed, 1U));
-            return broad(flow, bend) * broad.height();
+            return broad(flow) * broad.height();
         };
         const Dual<2> roped = crest * ropes.height() + (ropes.active() && refolding > 0.0F ? refolded() : Dual<2>());
 
@@ -109,7 +108,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const material_fractures network = shrunk.cracks();
         const Fractured found = cracked ? fractures(network, flow, 1.0F) : Fractured{.edge = INFINITY, .stock = flow};
         const auto skinned = [&](const Surface_state plate) {
-            const Surface_state chilled = made.formed(plate, {.bend = bend + found.bend}).surface();
+            const Surface_state chilled = made.formed(plate, {.bend = found.bend}).surface();
             return glass.thickness > 0.0F ? filmed(chilled) : chilled;
         };
         const Surface_state cooled = cracked ? fractured(network, found, bare, skinned) : skinned(bare);

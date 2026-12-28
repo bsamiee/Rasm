@@ -3,16 +3,7 @@
 #ifdef __METAL_VERSION__
 #include "primitives.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 namespace shading {
-
-struct Ray_segment {
-    float3 origin;
-    float3 direction;
-
-    operator Ray() const { return {origin, direction}; }
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

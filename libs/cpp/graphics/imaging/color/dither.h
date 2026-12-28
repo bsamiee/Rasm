@@ -40,7 +40,8 @@ typedef enum __attribute__((enum_extensibility(closed))) Palette_limit {
 typedef enum __attribute__((enum_extensibility(closed))) Code_curve_code : uint32_t { code_curve_code_power, code_curve_code_logarithmic, code_curve_code_pq, code_curve_code_hlg } Code_curve_code;
 
 typedef enum __attribute__((enum_extensibility(closed))) Threshold_code : uint32_t {
-    threshold_code_screen,
+    threshold_code_screen MEANING("A supplied screen of offsets around 0, the same for every channel"),
+    threshold_code_picture MEANING("A supplied picture of thresholds from 0 to 1, one for each channel"),
     threshold_code_masks,
     threshold_code_dispersed,
     threshold_code_sequence,
@@ -83,12 +84,15 @@ typedef struct Dither_parameters {
     float cell PARAMETER(parameter_unit_one, 1.0F, 256.0F, "Side in pixels of the square that shares one threshold");
 
 #ifdef __METAL_VERSION__
-    auto operator()(const uint2 position) const -> float3 {
+    template <typename Screen>
+    auto offset(const uint2 position, const Screen screen) const -> float3 {
         const uint2 at = uint2(shading::sample_position(position) / metal::max(cell, 1.0F));
         const uint2 start = metal::select(uint2(0U), pcg(uint3(period, 0U, 0U)).xy >> 16U, period != 0U);
         switch (source) {
         case threshold_code_screen:
-            return float3(thresholds.read((at + start) % texture_extent(thresholds)).x);
+            return float3(screen.read((at + start) % texture_extent(screen)).x);
+        case threshold_code_picture:
+            return float3(screen.read((at + start) % texture_extent(screen)).rgb) - 0.5F;
         case threshold_code_masks:
             return blue_noise(thresholds, metal::max(frames, 1U), at, period, 0U).xyz - 0.5F;
         case threshold_code_dispersed:
@@ -99,6 +103,8 @@ typedef struct Dither_parameters {
             return unit_draws(pcg(uint3(at, period))) - 0.5F;
         }
     }
+
+    auto operator()(const uint2 position) const -> float3 { return offset(position, thresholds); }
 #endif
 } Dither_parameters;
 
@@ -118,10 +124,13 @@ typedef struct Quantized {
         return amount * metal::mix(offset, triangular_quantile(offset + 0.5F), evenness * room);
     }
 
-    auto operator()(const float3 color, const float3 offset) const -> float3 {
-        const float3 coded = quantized(color, max_code, lifted(color, max_code, offset), curve);
+    template <typename Decode>
+    auto operator()(const float3 color, const float3 offset, const Decode decode) const -> float3 {
+        const float3 coded = quantized(color, max_code, lifted(color, max_code, offset), decode);
         return kept_hue > 0.0F ? preserve_hue(color, coded, kept_hue) : coded;
     }
+
+    auto operator()(const float3 color, const float3 offset) const -> float3 { return (*this)(color, offset, curve); }
 #endif
 } Quantized;
 

@@ -146,7 +146,7 @@ static inline auto sample_follicles(const material_follicles& set, const Skin_pl
                 };
                 const Follicle_relief open = radius.value > 0.0F ? opened() : held;
                 const auto swollen = [&] {
-                    const Dual<2> within = (1.0F - exp(-squared(2.0F * group.edge / nodule))) * raised;
+                    const Dual<2> within = -expm1(-squared(2.0F * group.edge / nodule)) * raised;
                     const Dual<2> mounded = mound(x, nodule, stretch.y) * within;
                     const Dual<2> spared = exp(-(squared(x / nodule) + squared(y / nodule))) * within;
                     return Follicle_relief{held.along - x * spared, held.across - y * spared, open.height + mounded * (set.rise * nodule), open.openness, max(held.raised, mounded * set.stain)};
@@ -212,7 +212,7 @@ inline auto material_hide::over(const Surface_state held, const Finish finish) c
     const auto surface = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
         phase_mixed(drum(stock).surface, crust, milling * creased.value), metal::mix(body.roughness, 1.0F, matting * open.value), diffuse_roughness);
     const Dual<2> sunk = (bent.depth * deepened + cells.depth) * (1.0F - hairs.raised);
-    const Surface_state shaped = held.raised(body.relief + (hairs.height - sunk) * left - vessels.depth * veining(skin) * clear + healed.height);
+    const Surface_state shaped = held.raised((hairs.height - sunk) * left - vessels.depth * veining(skin) * clear + healed.height);
     const Surface_state dyed = shaped.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::wear, &Surface_state::edge, &Surface_state::local_visibility>(
         surface, mix(1.0F - uptake, 1.0F, max(open, buffing.sanding)), wear.value, max(cells.edge, bent.edge), held.local_visibility * (1.0F - hairs.raised.value * left.value));
     return finish(buffing.brushed(dyed), wear);

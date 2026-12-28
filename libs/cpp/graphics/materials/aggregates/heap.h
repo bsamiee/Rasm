@@ -1,6 +1,7 @@
 #pragma once
 
 #include "clustering.h"
+#include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/impressions.h"
 #include "graphics/shading/parameter.h"
@@ -9,7 +10,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/blades.h"
 #include "graphics/materials/structure/relief.h"
-#include "graphics/materials/structure/section.h"
+#include "graphics/materials/structure/ridges.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -26,11 +27,11 @@ enum { material_heap_blades = 32, material_heap_layers = 4 };
 
 typedef struct material_piece {
     float length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of the longest piece") USUAL(0.005F, 0.5F);
-    float width PARAMETER(parameter_unit_one, 0.001F, 2.0F, "Greatest width over the length") USUAL(0.02F, 0.9F);
+    float width PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Greatest width over the length, 0 where the outline below takes the place of the four values here") USUAL(0.02F, 0.9F);
     float widest PARAMETER(parameter_unit_one, 0.05F, 0.95F, "Place of that width over the length") USUAL(0.2F, 0.6F);
     float slimness PARAMETER(parameter_unit_one, 0.01F, 4.0F, "Blunt ends near 0, round ones below 1, drawn-out ones above") USUAL(0.05F, 1.5F);
     float bow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest sideways bend over the length") USUAL(0.0F, 0.4F);
-    material_silhouette outline MEANING("Outline as bars, as needles in one sheath, in place of the widths above");
+    material_silhouette outline MEANING("Outline drawn as bars, as needles in one sheath");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Thickness of the longest piece at its middle") USUAL(0.0005F, 0.3F);
     float fullness PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Section across it, 1 for a ridge, 2 for a round one and higher for a flat face with square edges") USUAL(2.0F, 16.0F);
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Largest lean of a stiff piece out of the level") USUAL(0.0F, 0.6F);
@@ -53,6 +54,8 @@ typedef struct material_heap {
     uint32_t blades PARAMETER(parameter_unit_one, 1, material_heap_blades, "Pieces that spring from one foot, 1 for loose ones");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the pieces point in");
     float disorder PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of a piece from it");
+    material_guide stature PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its length a piece keeps, read at its middle, all of it where it follows no field");
+    material_guide lay PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn from that direction, read at the middle of a piece, as where feet, a mower or wind laid it");
     material_clustering clustering MEANING("Crowded places where wind, a kerb or the crown of a tree gathered them");
     uint32_t seed SEED("Draw of the pieces");
 #ifdef __METAL_VERSION__
@@ -110,13 +113,9 @@ struct Heap {
     auto holds(const uint place) const -> bool { return pieces[place].size > 0.0F; }
 
     auto laid(const Heaped next) const -> Heap {
-        Heap heap;
         const auto over = [&](const uint place) { return holds(place) && pieces[place].order >= next.order; };
-        each([&](const uint place) { heap.pieces[place] = over(place)                       ? pieces[place]
-                                                          : place == 0U || over(place - 1U) ? next
-                                                                                            : pieces[place - 1U]; },
-            metal::make_integer_sequence<uint, material_heap_layers>{});
-        return with<&Heap::edge>(heap, edge);
+        const auto ranked = [&](const uint place) { return over(place) ? pieces[place] : place == 0U || over(place - 1U) ? next : pieces[place - 1U]; };
+        return {collected<material_heap_layers>(ranked), edge};
     }
 
     auto joined(const Heap other) const -> Heap {
@@ -135,14 +134,24 @@ struct Heap {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto flat_location(const Dual<2> along, const Dual<2> across, const float3 origin = 0.0F) -> Surface_location {
-    return {origin + float3(along.value, across.value, 0.0F), float3(along.slope.x, across.slope.x, 0.0F), float3(along.slope.y, across.slope.y, 0.0F)};
+    const auto change = [&](const int first, const int second) { return float3(along.curvature[first][second], across.curvature[first][second], 0.0F); };
+    return {
+        origin + float3(along.value, across.value, 0.0F),
+        float3(along.slope.x, across.slope.x, 0.0F),
+        float3(along.slope.y, across.slope.y, 0.0F),
+        metal::float3x3(change(0, 0), change(0, 1), change(1, 1))
+    };
+}
+
+static inline auto guided(const material_guide guide, const float2 middle, const float breadth, const float otherwise) -> float {
+    return guide.field != 0U || guide.response.knots.count > 0U ? guide.mean(middle, metal::float2x2(breadth)) : otherwise;
 }
 
 // --- [PIECE]
 
 inline auto material_piece::reach(const float beyond) const -> Heap_reach {
     constexpr float farthest = farthest_deviation;
-    const bool barred = outline.parts[0].breadth > 0.0F;
+    const bool barred = width <= 0.0F;
     const auto measured = [&] {
         const Outline_measure whole = outline.measured(length);
         return Heap_reach{length, 2.0F * whole.reach, whole.area, 0.0F, beyond};
@@ -152,6 +161,7 @@ inline auto material_piece::reach(const float beyond) const -> Heap_reach {
 }
 
 inline auto material_piece::section(const Heaped piece, const Dual<2> along, const Dual<2> across) const -> Heaped_section {
+    constexpr float steepest = 0.995F;
     const float extent = piece.size * length;
     const float4 draw = piece.drawn(1U);
     const auto barred = [&] { return outline(Dual_vector<2, 2>{{{across, along - 0.5F * extent}}}, extent); };
@@ -160,9 +170,9 @@ inline auto material_piece::section(const Heaped piece, const Dual<2> along, con
         const Blade_shape blade = Blade_profile{widest, slimness}(along, across, extent, bow * extent * (2.0F * draw.x - 1.0F));
         return Outline_sample{blade.margin(half_width), blade.fullness, blade.fullness * half_width};
     };
-    const Outline_sample found = outline.parts[0].breadth > 0.0F ? barred() : bladed();
-    const Dual<2> beside = max(1.0F + safe_div(found.edge, found.radius), 0.0F);
-    const Dual<2> crown = Crest_section{thickness * piece.size, 1.0F, fullness}(beside).height * found.load;
+    const Outline_sample found = width > 0.0F ? bladed() : barred();
+    const Dual<2> beside = min(max(1.0F + safe_div(found.edge, found.radius), 0.0F), steepest);
+    const Dual<2> crown = (1.0F - rounded(beside, fullness)) * found.load * (thickness * piece.size);
     const float2 lean = metal::tan(tilt * (2.0F * draw.yz - 1.0F));
     return {found.edge, crown + (along - 0.5F * extent) * lean.x + across * lean.y};
 }
@@ -218,18 +228,18 @@ inline auto material_heap::laid(const Heap heap, const Surface_location at, cons
         };
         return outside < margin ? met() : held;
     };
-    const auto loose = [&](const Heap held, const float2 offset, const float size, const uint4 words) {
+    const auto loose = [&](const Heap held, const float2 offset, const float way, const float size, const uint4 words) {
         const float4 draw = unit_draws(words);
-        return lying(held, offset, direction + disorder * (2.0F * draw.y - 1.0F), size, depth * draw.z, words.w);
+        return lying(held, offset, way + disorder * (2.0F * draw.y - 1.0F), size, depth * draw.z, words.w);
     };
-    const auto rooted = [&](const Heap held, const float2 offset, const uint4 words) {
+    const auto rooted = [&](const Heap held, const float2 offset, const float way, const float size, const uint4 words) {
         const uint count = Steps<material_heap_blades>(blades).count;
         const float step = 2.0F * disorder / float(count);
         const float distance = metal::length(offset);
         const auto reached = [&] {
             const float side = 0.5F * reach.width + margin;
             const float arc = distance * distance > side * side + margin * margin ? metal::asin(side / distance) : metal::acos(-margin / distance);
-            const float2 local = offset * rotation(direction);
+            const float2 local = offset * rotation(way);
             const float3 axis = metal::precise::atan2(local.y, local.x) + disorder + float3(-math_tau, 0.0F, math_tau);
             const auto before = [&](const float3 limits) {
                 const uint3 ends = uint3(metal::clamp(limits, 0.0F, float(count)));
@@ -243,7 +253,7 @@ inline auto material_heap::laid(const Heap heap, const Surface_location at, cons
             const uint index = metal::ctz(so.mask);
             const uint4 own = pcg(uint4(words.w, index, 3U, 0U));
             const float4 chance = unit_draws(own);
-            return {lying(so.heap, offset, direction - disorder + step * (float(index) + chance.x), metal::mix(least, 1.0F, chance.y), depth * chance.z, own.w), so.mask & (so.mask - 1U)};
+            return {lying(so.heap, offset, way - disorder + step * (float(index) + chance.x), size * metal::mix(least, 1.0F, chance.y), depth * chance.z, own.w), so.mask & (so.mask - 1U)};
         };
         return fold(Steps<material_heap_blades>(metal::popcount(active)), Fan{held, active}, next).heap;
     };
@@ -252,8 +262,14 @@ inline auto material_heap::laid(const Heap heap, const Surface_location at, cons
         const auto placed = [&](const Heap held, const Boolean_element<2> plant) {
             const uint4 words = pcg(plant.words + 1U);
             const float2 offset = plant.local.value() * plant.radius;
-            const auto standing = [&] { return sprung ? rooted(held, offset, words) : loose(held, offset, 2.0F * plant.radius / reach.length, words); };
-            return plant.draw.y < clustering.accepted(float3(at.point.xy - offset, 0.0F), 2.0F * plant.radius, branch(seed, 1U)) ? standing() : held;
+            const float2 middle = at.point.xy - offset;
+            const float breadth = 2.0F * plant.radius;
+            const auto standing = [&] {
+                const float way = direction + guided(lay, middle, breadth, 0.0F);
+                const float kept = metal::saturate(guided(stature, middle, breadth, 1.0F));
+                return kept <= 0.0F ? held : sprung ? rooted(held, offset, way, kept, words) : loose(held, offset, way, kept * breadth / reach.length, words);
+            };
+            return plant.draw.y < clustering.accepted(float3(middle, 0.0F), breadth, branch(seed, 1U)) ? standing() : held;
         };
         return heap.joined(boolean_fold<2>(law, at, seed, Heap{}, placed, [](const Heap held, const Heap drawn, const Boolean_level) { return held.joined(drawn); }));
     };

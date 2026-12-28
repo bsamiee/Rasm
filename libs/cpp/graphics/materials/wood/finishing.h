@@ -18,6 +18,7 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -258,8 +259,8 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
     const Dual<2> sunned = elapsed * daylight(held, sun, lean, heading);
     const float rain = held.surroundings.rain;
     const float coal = charcoal(held.heat);
-    const Dual<2> spent = (1.0F - exp(sunned * safe_div(-1.0F, lifetime))) * (1.0F - coal);
-    return {wood, cloud, spent, spent * (1.0F - exp(elapsed * safe_div(-rain, washing))), soft * sunned * (erosion * rain * (1.0F - standing * coal)), rays_cut(checks, wood.grain, branch(field, 2U))};
+    const Dual<2> spent = -expm1(sunned * safe_div(-1.0F, lifetime)) * (1.0F - coal);
+    return {wood, cloud, spent, spent * -expm1(elapsed * safe_div(-rain, washing)), soft * sunned * (erosion * rain * (1.0F - standing * coal)), rays_cut(checks, wood.grain, branch(field, 2U))};
 }
 
 [[gnu::always_inline]] inline auto material_greying::lost(const Surface_state held) const -> Dual<2> {

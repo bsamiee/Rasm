@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "callable.h"
 #include "graphics/effects/blur.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/filters/convolution.h"
@@ -8,7 +9,6 @@
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -129,7 +129,7 @@ struct Starburst {
     template <typename Layer>
     [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const auto sample = linear_taps(at, shader_blur_edge_transparent);
-        const device float4* const profile = at.site.items<float4>();
+        const device float4* const profile = at.site.template items<float4>();
         const float4 center = sample(at.site.position, 1.0F)[0];
         const auto exposed = [&](const float4 light) { return bright_light(light.rgb, record.threshold * light.a, 0.0F); };
         const float3 direct = exposed(center);

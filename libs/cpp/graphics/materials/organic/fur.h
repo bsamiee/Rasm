@@ -283,7 +283,6 @@ inline auto material_fur_markings::operator()(const float2 root, const float pix
 // --- [COAT]
 
 inline auto material_fur::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float water = 1.333F;
     const Surface_location at = held.stock;
     const float pixel = at.footprint();
     const Surface_state bare = held.with<&Surface_state::surface>(dielectric_surface(float3(skin), 0.6F));
@@ -398,11 +397,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
             .with<&Surface_state::element, &Surface_state::local_visibility>(cover > 0.5F ? near.element : beneath.element, shaded + bare.local_visibility * seen(&Coat_sample::open));
     };
     const Surface_state furred = coat.active() ? covered() : beneath;
-    const auto soaked = [&] {
-        const auto surface = wetted(furred.surface, 1.0F, wetness, water);
-        return furred.with<&Surface_state::surface, &Surface_state::moisture>(with<&metal_surface_properties::coat_roughness>(surface, 0.5F * guard.fiber.roughness), Dual<2>(wetness));
-    };
-    return wetness > 0.0F ? soaked() : furred;
+    return wetness > 0.0F ? furred.with<&Surface_state::pores, &Surface_state::moisture>(Dual<2>(1.0F), Dual<2>(wetness)) : furred;
 }
 
 #endif

@@ -26,7 +26,7 @@ public enum InlinePass: Sendable {
     case gaussianBlur(radius: CGFloat)
     case unsupported(Requirement)
 
-    internal static let disabled = EffectDraw.unchanged.inline
+    internal static let disabled = EffectDraw.unchanged.inline()
 
     internal var configuration: (shader: Shader, reach: CGSize, usage: Shader.UsageType)? {
         switch self {
@@ -562,7 +562,7 @@ private struct InlinePassModifier: ViewModifier {
 extension VisualEffect {
     func applying(_ pass: InlinePass, isEnabled: Bool) -> some VisualEffect {
         let configuration = pass.configuration
-        let (shader, reach, usage) = configuration ?? (EffectDraw.unchanged.shader, .zero, .colorEffect)
+        let (shader, reach, usage) = configuration ?? (EffectDraw.unchanged.shader(), .zero, .colorEffect)
         let radius: CGFloat =
             switch pass {
             case .gaussianBlur(let radius) where isEnabled: radius

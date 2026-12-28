@@ -9,7 +9,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/textures.h"
-#include "program.h"
+#include "records.h"
 #include "tone.h"
 #endif
 
@@ -40,6 +40,10 @@ typedef struct Grading_style_parameters {
     Grading_style_code style;
     Log_curve_parameters encoding;
 } Grading_style_parameters;
+
+typedef struct Imaging_exposure {
+    packed_float3 stops MEANING("Stops of light added to red, green and blue");
+} Imaging_exposure;
 
 typedef struct Primary_parameters {
     packed_float3 offset;
@@ -174,6 +178,7 @@ typedef struct Ramp_parameters {
 } Ramp_parameters;
 
 static_assert(sizeof(Grading_style_parameters) == 84U && alignof(Grading_style_parameters) == 4U);
+static_assert(sizeof(Imaging_exposure) == 12U && alignof(Imaging_exposure) == 4U);
 static_assert(sizeof(Primary_parameters) == 92U && alignof(Primary_parameters) == 4U);
 static_assert(sizeof(Tone_parameters) == 96U && alignof(Tone_parameters) == 8U);
 static_assert(sizeof(Rgb_curve_parameters) == 96U && alignof(Rgb_curve_parameters) == 8U);
@@ -302,17 +307,20 @@ template <typename Lanes>
     return metal::select(metal::select(metal::all(settled) ? t : solved(), (tail[1] * t + tail[2]) * t + tail[3], tailing), t, identity);
 }
 
-[[gnu::always_inline]] inline auto tone_applied(const float3 color, const Tone_parameters parameters) -> float3 {
+template <typename Table>
+[[gnu::always_inline]] inline auto tone_zones_from(const float3 color, const Tone_parameters parameters, const Table zones) -> float3 {
     const auto graded = [&] {
         const float3 encoded = styled<false>(parameters.style, color);
-        const float3 result = fold(Steps<grading_limit_zones>(metal::min(parameters.zone_count, parameters.zones.get_height() / 4U)), encoded, [&](const uint zone, const float3 held) {
+        const float3 result = fold(Steps<grading_limit_zones>(metal::min(parameters.zone_count, zones.get_height() / 4U)), encoded, [&](const uint zone, const float3 held) {
             const uint row = 4U * zone;
-            return zone_curve(zone_curve(held, table_lanes(parameters.zones, row + uint3(0U, 1U, 2U))), table_lanes(parameters.zones, uint3(row + 3U)));
+            return zone_curve(zone_curve(held, table_lanes(zones, row + uint3(0U, 1U, 2U))), table_lanes(zones, uint3(row + 3U)));
         });
         return styled<true>(parameters.style, result);
     };
     return parameters.zone_count != 0U ? graded() : color;
 }
+
+[[gnu::always_inline]] inline auto tone_applied(const float3 color, const Tone_parameters parameters) -> float3 { return tone_zones_from(color, parameters, parameters.zones); }
 
 template <int N, typename Lanes>
 [[gnu::always_inline]] inline auto curve_value(const metal::vec<float, N> t, const Lanes lanes, const metal::vec<float, N> identity) -> metal::vec<float, N> {
@@ -349,11 +357,12 @@ template <typename Table>
 
 [[gnu::always_inline]] inline auto rgb_curve_applied(const float3 color, const Rgb_curve_parameters parameters) -> float3 { return rgb_curve_from(color, parameters, parameters.curves); }
 
-[[gnu::always_inline]] inline auto hue_curve_applied(const float3 color, const Hue_curve_parameters parameters) -> float3 {
+template <typename Table>
+[[gnu::always_inline]] inline auto hue_curve_from(const float3 color, const Hue_curve_parameters parameters, const Table curves) -> float3 {
     const float3 weights = float3(parameters.luminance);
     const float3 hsy = to_hsy(color, weights, parameters.style);
     const float level = styled<false>(parameters.style, float3(hsy.z)).x;
-    const auto curved = [&](const auto t, const auto kinds, const auto identity) __attribute__((always_inline)) { return curve_value(t, table_lanes(parameters.curves, kinds), identity); };
+    const auto curved = [&](const auto t, const auto kinds, const auto identity) __attribute__((always_inline)) { return curve_value(t, table_lanes(curves, kinds), identity); };
     const float3 hued = curved(float3(hsy.x), uint3(hue_curve_kind_code_hue_hue, hue_curve_kind_code_hue_sat, hue_curve_kind_code_hue_lum), float3(hsy.x, 1.0F, 1.0F));
     const float3 leveled = curved(float3(hsy.y, level, level), uint3(hue_curve_kind_code_sat_sat, hue_curve_kind_code_lum_sat, hue_curve_kind_code_lum_lum), float3(hsy.y, 1.0F, level));
     const float3 shares = metal::max(float3(leveled.xy, hued.y), 0.0F);
@@ -366,6 +375,8 @@ template <typename Table>
     const float graded = metal::select(luma * luma_gain * saturation_gain, luma + (luma_gain + saturation_gain - 2.0F) * 0.1F, parameters.style.style == grading_style_code_log);
     return from_hsy(float3(hue + shifts.y, saturation, graded), weights, parameters.style);
 }
+
+[[gnu::always_inline]] inline auto hue_curve_applied(const float3 color, const Hue_curve_parameters parameters) -> float3 { return hue_curve_from(color, parameters, parameters.curves); }
 
 template <typename T>
 inline auto window_weight(const T offset, const T width, const T softness) -> T {
@@ -396,7 +407,8 @@ inline auto window_weight(const T offset, const T width, const T softness) -> T 
     return parameters.isolated != 0U ? metal::mix(float3(hsy.z), color, weight) : weight > 0.0F ? adjusted() : color;
 }
 
-inline auto selective_color_applied(const float3 color, const Selective_color_parameters parameters) -> float3 {
+template <typename Table>
+inline auto selective_color_from(const float3 color, const Selective_color_parameters parameters, const Table families) -> float3 {
     const float3 light = metal::max(color, 0.0F);
     const float high = metal::max3(light.r, light.g, light.b);
     const float low = metal::min3(light.r, light.g, light.b);
@@ -407,13 +419,13 @@ inline auto selective_color_applied(const float3 color, const Selective_color_pa
     const float3 neutral = metal::mix(metal::mix(density(parameters.neutrals), density(parameters.whites), ends.x), density(parameters.blacks), ends.y);
     const auto hued = [&] {
         const float hue = hexcone_hue(light);
-        const uint count = metal::min(parameters.count, parameters.families.get_width());
-        const auto center = [&](const uint family) { return parameters.families.read(uint2(family, 1U)).r; };
+        const uint count = metal::min(parameters.count, families.get_width());
+        const auto center = [&](const uint family) { return families.read(uint2(family, 1U)).r; };
         const uint above = partition_point(0U, count, [&](const uint family) { return center(family) <= hue; });
         const uint2 near((above + count - 1U) % count, above % count);
         const float place = hue - center(near.x) + float(above == 0U);
         const float span = center(near.y) - center(near.x) + float(near.y <= near.x);
-        const float4 change = metal::mix(parameters.families.read(uint2(near.x, 0U)), parameters.families.read(uint2(near.y, 0U)), metal::smoothstep(0.0F, 1.0F, place / span));
+        const float4 change = metal::mix(families.read(uint2(near.x, 0U)), families.read(uint2(near.y, 0U)), metal::smoothstep(0.0F, 1.0F, place / span));
         return change.rgb + change.a;
     };
     const float3 ink = metal::mix(neutral, parameters.count > 0U && purity > 0.0F ? hued() : neutral, purity);
@@ -424,6 +436,10 @@ inline auto selective_color_applied(const float3 color, const Selective_color_pa
     const float3 printed = metal::all(ink == 0.0F) ? color : inked();
     return parameters.monochrome == 0.0F ? printed : metal::mix(printed, float3(metal::dot(printed, float3(parameters.response))), parameters.monochrome);
 }
+
+inline auto selective_color_applied(const float3 color, const Selective_color_parameters parameters) -> float3 { return selective_color_from(color, parameters, parameters.families); }
+
+inline auto exposure_applied(const float3 color, const Imaging_exposure exposure) -> float3 { return color * metal::exp2(float3(exposure.stops)); }
 
 inline auto primary_applied(const float3 color, const Primary_parameters parameters) -> float3 {
     const float3 power = float3(parameters.power);

@@ -1,6 +1,6 @@
 {
     "material_fracture_walls": { "crushed_face": { "amplitude": 0.0003, "reach": 0.005, "hurst": 0.8, "ductility": 0.2 } },
-    "material_fracture_filling": { "grit": { "body": { "color": [0.25, 0.135, 0.07], "roughness": 0.95, "ior": 1.5 }, "margin": { "color": [0.05, 0.038, 0.03], "roughness": 0.9, "ior": 1.5, "relief": -0.0008 }, "opacity": 1.0, "margin_width": 0.0025, "margin_spread": 0.8, "open": 0.85, "batter": 0.3 } },
+    "material_fracture_filling": { "grit": { "body": { "color": [0.25, 0.135, 0.07], "roughness": 0.95, "ior": 1.5 }, "margin": { "color": [0.05, 0.038, 0.03], "roughness": 0.9, "ior": 1.5 }, "margin_rise": -0.0008, "opacity": 1.0, "margin_width": 0.0025, "margin_spread": 0.8, "open": 0.85, "batter": 0.3 } },
     "material_rind": {
         "silt": { "tint": [1.2, 1.22, 1.24], "thickness": 0.0007, "loss": { "share": 0.4, "size": [0.11, 0.11], "raggedness": 0.7, "seed": 6 } },
         "bitumen": { "tint": [0.22, 0.215, 0.23], "thickness": 0.001, "loss": { "share": 0.55, "size": [0.45, 0.45], "raggedness": 0.55, "seed": 31 } },
@@ -708,7 +708,7 @@
                 "curl": 0.35,
                 "cycles": 100.0,
                 "irregularity": 0.6,
-                "filling": { "body": { "color": [0.86, 0.85, 0.8], "roughness": 0.6, "ior": 1.54 }, "margin": { "color": [0.8, 0.78, 0.72], "roughness": 0.65, "ior": 1.54, "relief": 0.02 } },
+                "filling": { "body": { "color": [0.86, 0.85, 0.8], "roughness": 0.6, "ior": 1.54 }, "margin": { "color": [0.8, 0.78, 0.72], "roughness": 0.65, "ior": 1.54 }, "margin_rise": 0.02 },
                 "seed": 84
             },
             "source": "studies/evidence/masonry/ground.md [02]: salt polygons at Badwater 1.42 m wide with ridges 0.042 of that high"
@@ -964,7 +964,7 @@
                     "branch_length": 0.3,
                     "seed": 97
                 },
-                "filling": { "body": { "color": [0.018, 0.018, 0.018], "roughness": 0.32, "ior": 1.58, "relief": 0.003 }, "opacity": 1.0, "batter": 0.25 }
+                "filling": { "body": { "color": [0.018, 0.018, 0.018], "roughness": 0.32, "ior": 1.58 }, "rise": 0.003, "opacity": 1.0, "batter": 0.25 }
             },
             "source": "studies/evidence/masonry/ground.md [04]: overband 75 to 125 mm wide and 3 to 6 mm thick"
         },

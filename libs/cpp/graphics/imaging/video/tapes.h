@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "signals.h"
@@ -157,7 +158,7 @@ namespace video {
     const float period = float(ticks) * tick;
     const float offset = float(phase - address * ticks) * tick;
     const uint stream = clock.lasting(Disturbance::dropout);
-    const float chance = shading::removed_share(rate * period);
+    const float chance = -expm1(-rate * period);
     return fold(
         Steps<bins_per_lifetime * retained_lifetimes + 1U>(metal::ceil(float(retained_lifetimes) * tape.dropout_length / period) + 1.0F),
         0U,
@@ -187,7 +188,7 @@ template <typename Read>
     const float4 grain = clock.grain(Disturbance::carrier, group.column, line);
     const auto turns = [&](const float2 drift) { return metal::fast::atan2(spread * drift.y, strength + spread * drift.x) / math_tau; };
     const float slip = spread > 0.0F ? turns(grain.xy) - turns(clock.grain(Disturbance::carrier, group.column - 1, line).xy) : 0.0F;
-    const float heard = luma * shading::removed_share(clarity * clarity) + (slip - metal::rint(slip)) * clock.rate / tape.deviation;
+    const float heard = luma * -expm1(-clarity * clarity) + (slip - metal::rint(slip)) * clock.rate / tape.deviation;
     return float4(heard, strength * chroma + tape.chroma_noise * clock.density(tape.band.chroma[0]) * grain.zw, float(state == 2U));
 }
 
@@ -197,7 +198,7 @@ template <typename Read>
 [[gnu::always_inline]] static inline auto played(const Raster_clock clock, const Video_tape tape, const Line_group group, const uint line, const float driving, const Read track) -> float4 {
     const Low_pass pass = clock.pass(tape.band);
     const float lag = metal::max(tape.emphasis_time * clock.rate, FLT_EPSILON);
-    const float lifted = tape.emphasis * (1.0F - metal::exp(-1.0F / lag));
+    const float lifted = tape.emphasis * -expm1(-1.0F / lag);
     const auto response = [=](const float after) {
         const float4 direct = pass(after);
         const float late = lifted * metal::smoothstep(-0.5F, 0.5F, pass.cutoff.x * after) * metal::fast::exp(-metal::max(after, 0.0F) / lag);

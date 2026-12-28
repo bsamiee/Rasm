@@ -209,7 +209,7 @@
     "material_joint": { "fin": { "recess": -0.0006, "fullness": 2.0, "feather": 1.0 } },
     "material_packing": { "air": { "grading": "trapped_air", "shape": "bubble", "patch": 0.25, "segregation": 0.8 } },
     "material_ties": {
-        "plugged": { "plug": { "color": [0.42, 0.41, 0.39], "roughness": 0.8, "ior": 1.52, "relief": -0.004 }, "spacing": [0.6, 0.6], "origin": [0.3, 0.3], "radius": 0.014, "taper": 0.85, "depth": 0.02, "halo": 0.01, "tone": -0.12, "tolerance": 0.001, "plugged": 0.95, "seed": 7 },
+        "plugged": { "plug": { "color": [0.42, 0.41, 0.39], "roughness": 0.8, "ior": 1.52 }, "plug_rise": -0.004, "spacing": [0.6, 0.6], "origin": [0.3, 0.3], "radius": 0.014, "taper": 0.85, "depth": 0.02, "halo": 0.01, "tone": -0.12, "tolerance": 0.001, "plugged": 0.95, "seed": 7 },
         "sleeved": { "chips": { "share": 0.2, "size": 0.006, "slope": 0.3, "jag": 0.2, "raggedness": 0.6, "halvings": 1 }, "spacing": [0.45, 0.6], "radius": 0.0125, "taper": 0.8, "depth": 0.012, "halo": 0.012, "tone": -0.2, "tolerance": 0.001, "sleeve": 0.65, "sleeve_depth": 0.02, "plug": "red_cement", "seed": 7 }
     },
     "material_concrete": {

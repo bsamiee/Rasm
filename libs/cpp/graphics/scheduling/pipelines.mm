@@ -13,6 +13,7 @@
 #include <numeric>
 #include <set>
 #include <system_error>
+#include <tuple>
 
 #include "data/outcomes/traversal.hpp"
 #include "pace.h"
@@ -91,6 +92,17 @@ auto Function::specialized() const -> std::string {
     return std::ranges::fold_left(constants, name, [](const std::string& held, const Constant& constant) static { return std::format("{}_{}_{:x}", held, constant.index, constant.value); });
 }
 
+// --- [KERNELS]
+
+auto Kernel::operator<(const Kernel& other) const -> bool {
+    const auto key = [](const Kernel& kernel) static {
+        return std::tuple<const std::string&, const std::vector<Constant>&, const std::vector<std::string>&, const std::optional<Chain>&, const void*>{
+            kernel.name, kernel.constants, kernel.reachable, kernel.chain, (__bridge const void*)kernel.library
+        };
+    };
+    return key(*this) < key(other);
+}
+
 // --- [COST]
 
 auto Cost::fixed() const -> double { return std::fmax(seconds - rate * work, 0.0); }
@@ -165,10 +177,12 @@ Pipeline::Pipeline(id<MTLComputePipelineState> compiled, std::optional<std::chro
 
 // --- [LIFECYCLE]
 
-Pipelines::Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout)
-    : compiler_{compiler}, folder_{std::move(folder)}, archives_{std::move(archives)}, layout_{layout}, compilation_{std::make_shared<Compilation>()} {}
+Pipelines::Pipelines(
+    id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout, std::function<std::chrono::steady_clock::time_point()> now)
+    : compiler_{compiler}, folder_{std::move(folder)}, archives_{std::move(archives)}, layout_{layout}, now_{std::move(now)}, compilation_{std::make_shared<Compilation>()} {}
 
-auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::optional<std::uint64_t> layout) -> std::expected<std::unique_ptr<Pipelines>, Failure> {
+auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::optional<std::uint64_t> layout, std::function<std::chrono::steady_clock::time_point()> now)
+    -> std::expected<std::unique_ptr<Pipelines>, Failure> {
     const auto opened = [&] {
         device.shouldMaximizeConcurrentCompilation = YES;
         MTL4PipelineDataSetSerializerDescriptor* const captured = [MTL4PipelineDataSetSerializerDescriptor new];
@@ -183,7 +197,7 @@ auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::
         NSError* error = nil;
         const auto made = [device newCompilerWithDescriptor:descriptor error:&error];
         return required<id<MTL4Compiler>>(made, error, "no Metal 4 compiler").transform([&](id<MTL4Compiler> compiler) {
-            return std::unique_ptr<Pipelines>{new Pipelines{compiler, std::move(archives), std::move(stored), layout}};
+            return std::unique_ptr<Pipelines>{new Pipelines{compiler, std::move(archives), std::move(stored), layout, std::move(now)}};
         });
     };
     return [device supportsFamily:MTLGPUFamilyMetal4] ? opened() : failure(Cause::unsupported, std::format("{} runs no Metal 4 commands", text(device.name)));
@@ -202,9 +216,9 @@ auto Pipelines::renew_archives() -> void {
 
 auto Pipelines::save() -> void {
     const std::unique_lock held{saving_};
-    const auto mark = [&](bool unsaved) {
+    const auto taken = [&] {
         const std::unique_lock compiling{compilation_->lock};
-        return std::exchange(compilation_->unsaved, unsaved);
+        return std::exchange(compilation_->unsaved, false);
     };
     const auto publish = [&] -> std::optional<Failure> {
         const auto kept = std::filesystem::path{staged_archive_}.replace_extension();
@@ -233,7 +247,10 @@ auto Pipelines::save() -> void {
         const auto failed = [&] {
             std::error_code ignored{};
             std::filesystem::remove(staged, ignored);
-            mark(true);
+            {
+                const std::unique_lock compiling{compilation_->lock};
+                compilation_->unsaved = true;
+            }
             const auto reason = refused ? std::format(": {}", refused.message()) : std::string{};
             return std::optional{failure(error, std::format("compiled pipelines were not stored in {}{}", folder_.string(), reason)).error()};
         };
@@ -245,9 +262,11 @@ auto Pipelines::save() -> void {
     };
     renew_archives();
     const auto pending = staged_archive_.empty() ? std::nullopt : publish();
-    const auto refusal = !pending && !folder_.empty() && mark(false) ? write() : pending;
+    const auto refusal = !pending && !folder_.empty() && taken() ? write() : pending;
     std::ranges::for_each(refusal, [](const Failure& cause) static { os_log_error(OS_LOG_DEFAULT, "%{public}s", cause.message.c_str()); });
 }
+
+auto Pipelines::device() const -> id<MTLDevice> { return compiler_.device; }
 
 // --- [LIBRARIES]
 
@@ -397,39 +416,40 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
             const auto stored = archived(descriptor);
             const std::shared_ptr<Compilation> results{compilation};
             const Kernel named{kernel};
-            const auto began = std::chrono::steady_clock::now();
+            const auto now = now_;
+            const auto began = now();
             const auto finish = ^(id<MTLComputePipelineState> _Nullable made, NSError* _Nullable error) {
                 results->settle(named,
                     required<id<MTLComputePipelineState>>(made, error, std::format("pipeline '{}'", named.name)),
-                    stored == nil ? std::optional<std::chrono::duration<double>>{std::chrono::steady_clock::now() - began} : std::nullopt);
+                    stored == nil ? std::optional<std::chrono::duration<double>>{now() - began} : std::nullopt);
             };
             stored != nil ? finish(stored, nil) : void([compiler_ newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:nil completionHandler:finish]);
         };
         const auto described = describe_pipeline(kernel).transform(build);
-        std::ranges::for_each(described ? std::nullopt : std::optional{described.error()}, [&](const Failure& refusal) { compilation->settle(kernel, std::unexpected{refusal}); });
+        const auto refusal = described ? std::nullopt : std::optional{described.error()};
+        std::ranges::for_each(refusal, [&](const Failure& cause) { compilation->settle(kernel, std::unexpected{cause}); });
     };
     std::ranges::for_each(kernels | std::views::filter(claimed), start);
 }
 
-auto Pipelines::prepare(std::span<const Kernel> kernels, const std::uint32_t* _Nullable cancelled) -> std::expected<void, Failure> {
+auto Pipelines::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) -> std::expected<void, Failure> {
     begin(kernels);
     const auto compilation = compilation_;
     std::unique_lock held{compilation->lock};
     const auto finished = [&] { return std::ranges::none_of(kernels, [&](const Kernel& kernel) { return compilation->pending.contains(kernel); }); };
-    const auto deadline = std::chrono::steady_clock::now() + compilation_timeout;
-    const auto wait = [&](bool) -> std::expected<std::optional<bool>, Failure> {
-        const bool done = compilation->finished.wait_for(held, std::chrono::duration<double>{scheduling_pace_shared.command}, finished);
-        const bool late = std::chrono::steady_clock::now() >= deadline;
-        return done                 ? std::expected<std::optional<bool>, Failure>{std::nullopt}
-               : stopped(cancelled) ? failure(Cause::cancelled, "the caller stopped waiting for the shader compiler")
-               : late               ? failure(Cause::failed, std::format("the shader compiler has not answered after {}", compilation_timeout))
-                                    : std::expected<std::optional<bool>, Failure>{true};
+    const auto wait = [&](std::chrono::duration<double> waited) -> std::expected<std::optional<std::chrono::duration<double>>, Failure> {
+        const std::chrono::duration<double> slice{scheduling_pace_shared.command};
+        const bool done = compilation->finished.wait_for(held, slice, finished);
+        return done                            ? std::expected<std::optional<std::chrono::duration<double>>, Failure>{std::nullopt}
+               : stopped(cancelled)            ? failure(Cause::cancelled, "the caller stopped waiting for the shader compiler")
+               : waited >= compilation_timeout ? failure(Cause::failed, std::format("the shader compiler has not answered after {}", compilation_timeout))
+                                               : std::expected<std::optional<std::chrono::duration<double>>, Failure>{waited + slice};
     };
     const auto outcome = [&](const Kernel& kernel) -> std::expected<void, Failure> {
         const auto refusal = compilation->refused.find(kernel);
         return refusal != compilation->refused.end() ? std::unexpected{refusal->second} : std::expected<void, Failure>{};
     };
-    return data::outcomes::iterate(true, wait).and_then([&](bool) { return data::outcomes::each(kernels, outcome); });
+    return data::outcomes::iterate(std::chrono::duration<double>{}, wait).and_then([&](std::chrono::duration<double>) { return data::outcomes::each(kernels, outcome); });
 }
 
 auto Pipelines::describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Failure> {

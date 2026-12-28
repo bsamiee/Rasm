@@ -80,7 +80,6 @@ struct Overlay {
             .roughness = variance_roughness(gloss / covered),
             .ior = index / covered,
             .metalness = conducting / hidden,
-            .relief = 0.0F,
             .hardness = stated > 0.5F * covered ? hardness.value / stated : 0.0F
         };
     }
@@ -132,13 +131,13 @@ static inline auto veined(const material_flow (&motions)[material_rock_motions],
                 const Surface_location stock = at.place.stock;
                 const Fractured found = fractures(set, stock);
                 const Filled laid = filled(set, found);
-                const Overlay bordered = at.place.above.over(laid.residue, laid.margin, laid.residue.relief);
+                const Overlay bordered = at.place.above.over(laid.residue, laid.margin, laid.edged);
                 const auto sparry = [&] {
                     const auto axes = set.network.attitude();
                     const Grain_sample lump = vein.grain(Strata_point::framed(metal::float3x3(axes[1], axes[0], axes[2]), stock), branch(set.network.seed, spar));
-                    return bordered.over(grained(vein.grain, lump, laid.body), laid.share, laid.body.relief + lump.relief(), laid.opacity, lump.edge, vein.grain.size);
+                    return bordered.over(grained(vein.grain, lump, laid.body), laid.share, laid.crest + lump.relief(), laid.opacity, lump.edge, vein.grain.size);
                 };
-                const Overlay above = vein.grain.size > 0.0F && laid.share.value > 0.0F ? sparry() : bordered.over(laid.body, laid.share, laid.body.relief, laid.opacity);
+                const Overlay above = vein.grain.size > 0.0F && laid.share.value > 0.0F ? sparry() : bordered.over(laid.body, laid.share, laid.crest, laid.opacity);
                 return Descent{{found.stock, at.place.strain, set.network.divides() ? found.piece : at.place.element, with<&Overlay::kept>(above, above.kept * laid.kept)}, at.motions};
             };
             return set.network.active() ? crossed() : younger;

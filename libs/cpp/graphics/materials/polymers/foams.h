@@ -46,7 +46,7 @@ typedef struct ROLE(finish, 0.05F) material_foaming {
 
 // --- [CELLS]
 
-inline auto material_foaming::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_foaming::operator()(const Surface_state held) const -> Surface_state {
     const auto opened = [&] {
         constexpr float beyond = 0.8F;
         const Surface_location at = held.stock;
@@ -96,10 +96,11 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
         const Boolean_model law{.share = share / slimness, .size = size * swollen, .least = least, .ratio = ratio, .falloff = falloff, .levels = generations};
         const Dual<2> sunk = boolean_fold<2>(law, at, branch(seed, 4U), Dual<2>(), deepest, joined) * (1.0F - skin);
         const Dual<2> buried = saturate(2.0F * sunk / (size * depth));
-        const auto deepened = [&](const float3 color) { return metal::powr(metal::max(color, 0.0F), 1.0F + glow * buried.value); };
+        const auto deepened = [&](const auto reflected) { return metal::powr(metal::max(reflected, 0.0F), 1.0F + glow * buried.value); };
         const auto shaded =
             with<&metal_surface_properties::conductor>(recolored(held.surface, deepened(held.surface.base.rgb)), float4(deepened(held.surface.conductor.rgb), held.surface.conductor.a));
-        return held.raised(-sunk).with<&Surface_state::surface, &Surface_state::pores>(shaded, max(held.pores, buried));
+        return held.raised(-sunk).with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::pores, &Surface_state::pore_depth>(
+            shaded, held.conductor.mapped(deepened), max(held.pores, buried), max(held.pore_depth, safe_div(sunk, buried)));
     };
     return size * depth * share * stretch > 0.0F && skin < 1.0F ? opened() : held;
 }

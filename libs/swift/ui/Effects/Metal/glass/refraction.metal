@@ -1,3 +1,4 @@
+#include "callable.h"
 #include "graphics/effects/effect.h"
 #include "graphics/effects/glass.h"
 #include "graphics/effects/interface.h"
@@ -9,7 +10,6 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
-#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,19 +37,7 @@ struct Drop_hit {
 
 template <typename Layer>
 [[gnu::always_inline]] static inline auto frosted(const Layer_site<Layer> at, const float radius) {
-    return [at, radius, tap = at.clamped_linear()](const float2 position) __attribute__((always_inline)) -> float4 {
-        const metal::texture2d<half> image = at.site.image;
-        const auto pyramid = [&] {
-            constexpr metal::sampler trilinear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
-            const float level = metal::min(metal::log2(metal::max(radius / at.site.pixel, 1.0F)), float(image.get_num_mip_levels() - 1U));
-            const float2 size = float2(texture_extent(image, uint(metal::ceil(level))));
-            const auto read = [&](const float2 texel, const float weight) { return float4(image.sample(trilinear, texel / size, metal::level(level))) * weight; };
-            const float4 color = cubic_bspline_taps(read, (position - at.site.bounds.xy) / at.site.extent() * size - 0.5F, bool2(true));
-            return float4(gamut_converted(color.rgb, at.site.encoding, {}), color.a);
-        };
-        const bool filtered = !metal::is_null_texture(image) && image.get_num_mip_levels() > 1U;
-        return radius <= 0.0F ? tap(position) : filtered ? pyramid() : at.soft(position, metal::float2x2(0.5F * radius));
-    };
+    return [at, radius](const float2 position) __attribute__((always_inline)) -> float4 { return at.soft(position, metal::float2x2(0.5F * radius)); };
 }
 
 // --- [PANELS]

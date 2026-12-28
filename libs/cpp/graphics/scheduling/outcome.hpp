@@ -41,7 +41,7 @@ namespace graphics::scheduling {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Cause : std::uint32_t {
+enum class Cause : std::uint8_t {
     failed = scheduling_status_failed,
     invalid = scheduling_status_invalid,
     missing = scheduling_status_missing,
@@ -90,13 +90,25 @@ auto viewed(Item* _Nullable first [[clang::lifetimebound]], std::size_t length) 
 #pragma clang unsafe_buffer_usage end
 }
 
+template <typename Object>
+auto filled(Object _Nullable object) -> std::optional<Object> {
+    return object != nullptr ? std::optional<Object>{object} : std::nullopt;
+}
+
 // --- [CANCELLATION]
 
-inline auto stopped(const std::uint32_t* _Nullable cancelled) -> bool { return cancelled != nullptr && __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0U; }
+inline auto stopped(std::optional<const std::uint32_t&> cancelled) -> bool {
+    return cancelled.transform([](const std::uint32_t& flag) static { return __atomic_load_n(&flag, __ATOMIC_RELAXED) != 0U; }).value_or(false);
+}
 
 // --- [FAILURES]
 
 inline auto failure(Cause cause, std::string message) -> std::unexpected<Failure> { return std::unexpected{Failure{.cause = cause, .message = std::move(message)}}; }
+
+template <typename Object>
+auto required(Object _Nullable made, std::string_view subject, Cause cause = Cause::failed) -> std::expected<Object, Failure> {
+    return made != nullptr ? std::expected<Object, Failure>{made} : failure(cause, std::string{subject});
+}
 
 inline auto drained(const std::expected<void, Failure>& submitted, const std::expected<void, Failure>& completed) -> std::expected<void, Failure> {
     const auto both = [&] {
@@ -147,11 +159,6 @@ auto answered(std::optional<const Error* _Nullable&> error, std::expected<void, 
 inline auto text(NSString* _Nullable held) -> std::string_view {
     const char* const found = held.UTF8String;
     return found != nullptr ? std::string_view{found} : std::string_view{};
-}
-
-template <std::convertible_to<id> Object>
-auto filled(Object _Nullable object) -> std::optional<Object> {
-    return object != nil ? std::optional{object} : std::nullopt;
 }
 
 inline auto fault_of(NSError* _Nullable error) -> Fault {

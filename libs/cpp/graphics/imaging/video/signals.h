@@ -4,6 +4,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #endif
@@ -313,7 +314,7 @@ struct Tail {
     float cycles;
 
     auto operator()(const float after) const -> float4 {
-        return float4(after < 0.5F ? 1.0F : weight * (1.0F - metal::exp(-decay)) * metal::exp(-decay * (after - 1.0F)) * metal::fast::cos(math_tau * cycles * after));
+        return float4(after < 0.5F ? 1.0F : weight * -expm1(-decay) * metal::exp(-decay * (after - 1.0F)) * metal::fast::cos(math_tau * cycles * after));
     }
 };
 

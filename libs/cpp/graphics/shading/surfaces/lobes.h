@@ -57,12 +57,13 @@ constexpr constant Rational<4U, 4U> mean_coat_trapped{
 struct Scattered {
     float3 value;
     float density;
+    float3 mirrored = float3(0.0F);
 
-    friend auto operator+(const Scattered a, const Scattered b) -> Scattered { return {a.value + b.value, a.density + b.density}; }
+    friend auto operator+(const Scattered a, const Scattered b) -> Scattered { return {a.value + b.value, a.density + b.density, a.mirrored + b.mirrored}; }
 
-    friend auto operator*(const Scattered a, const float share) -> Scattered { return {a.value * share, a.density * share}; }
+    friend auto operator*(const Scattered a, const float share) -> Scattered { return {a.value * share, a.density * share, a.mirrored * share}; }
 
-    friend auto operator*(const Scattered a, const float3 share) -> Scattered { return {a.value * share, a.density * luminance(share)}; }
+    friend auto operator*(const Scattered a, const float3 share) -> Scattered { return {a.value * share, a.density * luminance(share), a.mirrored * share}; }
 };
 
 struct Choice {
@@ -297,7 +298,8 @@ struct Microfacets {
         const float3 half_vector = safe_normalize(view + light);
         const float2 sharp = reflected(view, light, half_vector);
         const float lobe = tilt > 0.0F ? widened(tilt * tilt).reflected(view, light, half_vector).x : sharp.x;
-        return {lobe * value(metal::dot(view, half_vector)), sharp.y};
+        const float3 turned = lobe * value(metal::dot(view, half_vector));
+        return {turned, sharp.y, turned};
     }
 
     auto refracted(const float3 view, const float3 light, const float3 half_vector, const float index) const -> float2 {
@@ -335,10 +337,10 @@ struct Glints {
             const auto counted = [&](const uint4 word, const float share) {
                 const float mean = expected * share;
                 const float empty = metal::exp(-mean);
-                const float survival = survival_integral(mean, empty);
+                const float survival = exprel(-mean, empty);
                 const float spread = metal::sqrt(3.0F * metal::fdim(survival, empty));
                 const float2 draw = unit_draws(pcg(word)).xy;
-                return float(draw.x < removed_share(mean, empty)) * metal::fma(spread, 2.0F * draw.y - 1.0F, 1.0F) / survival;
+                return float(draw.x < -expm1(-mean, empty)) * metal::fma(spread, 2.0F * draw.y - 1.0F, 1.0F) / survival;
             };
             const auto lattice = [&](const float3 scale, const float share) {
                 const uint heading = scale.y > 0.0F ? uint(int(scale.z) & (orientations - 1)) : 0U;

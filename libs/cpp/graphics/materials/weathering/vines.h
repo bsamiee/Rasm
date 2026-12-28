@@ -43,7 +43,7 @@ typedef struct ROLE(field, 1.0F) material_vine_reading {
 
 typedef struct ROLE(wear, 2.0F) material_vines {
     material_vine_paths paths;
-    material_strands body MEANING("Section, shoulders and curl of a stem. Its width, height and length come from its path and its age");
+    material_strands body MEANING("Section, shoulders and curl of a stem, and how stiffly old wood bridges a joint. Its width, height and length come from its path and its age");
     material_tone shoot MEANING("Bark of a tip");
     material_tone wood MEANING("Bark of an old stem");
     float ripening PARAMETER(parameter_unit_year, 0.0F, 100.0F, "Time in which a shoot turns to wood") USUAL(1.0F, 5.0F);
@@ -61,6 +61,7 @@ static_assert(sizeof(material_vine_paths) == 56U && sizeof(material_vine_reading
 #include "graphics/shading/fields/site.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 
@@ -144,13 +145,16 @@ inline auto material_vine_reading::operator()(const Field_site, const Read read)
     const auto climbed = [&] {
         const float length = 4.0F * (stem.climbed.value + 1.0F);
         const auto grown = with<&material_strands::density, &material_strands::length, &material_strands::width, &material_strands::depth>(body, 1.0F, length, stem.width, rise * stem.width);
-        const Strand_sample vine = grown.placed(Strand_guide{stem.climbed, stem.across, false}, stem.name);
+        const Dual<2> breadth = (paths.tip + paths.thickening * stem.years) * (1.0F / stem.width);
+        const Strand_sample vine = grown.placed(Strand_guide{stem.climbed, stem.across, false}, stem.name, breadth);
         const Dual<2> share = saturate(vine.area());
-        const material_tone bark = shoot.turned(wood, 1.0F - metal::exp(-safe_div(stem.years.value, ripening, INFINITY)));
+        const float ripe = -expm1(-safe_div(stem.years.value, ripening, INFINITY));
+        const material_tone bark = shoot.turned(wood, ripe);
         const float shade = metal::exp(variety * triangular_quantile(unit_draws(uint2(stem.name)).x));
-        const auto rind = roughened(dielectric_surface(reflectance_scaled(float3(bark.color), float3(shade)), bark.roughness), vine.spread, held.site);
+        const auto rind = dielectric_surface(reflectance_scaled(float3(bark.color), float3(shade)), bark.roughness);
         const uint element = held.dominated_by(rind, share.value) ? stem.name : held.element;
-        return held.replaced(rind, share, held.constituent + 1U).with<&Surface_state::element>(element).raised(vine.height);
+        const auto rested = [&](const Dual<2> ground) { return rested_on(vine.height, ground, vine.clear, body.stiffness * ripe); };
+        return held.replaced(rind, share, held.constituent + 1U).with<&Surface_state::element, &Surface_state::height, &Surface_state::coat>(element, rested(held.height), rested(held.coat));
     };
     return stem.outside < 0.5F * stem.width + held.site.footprint() ? climbed() : held;
 }

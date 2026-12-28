@@ -229,18 +229,6 @@ static inline auto transfer_decoded(const float4 color, const shading_color_enco
     return encoding.transfer == shading_color_transfer_srgb ? map_unpremultiplied(color, [](const float3 encoded) { return srgb_decoded(encoded); }) : color;
 }
 
-static inline auto power_curve_with_toe(const float3 magnitude, const float3 power, const float3 offset, const bool forward) -> float3 {
-    const float3 spread = 1.0F + offset;
-    const bool3 has_toe = offset > 0.0F && power > 1.0F;
-    const float3 knee = metal::select(float3(1.0F), offset, has_toe) / metal::select(float3(1.0F), power - 1.0F, has_toe);
-    const float3 gain = power / spread;
-    const float3 slope = gain * metal::powr(knee * gain, power - 1.0F);
-    const bool3 upper = has_toe && magnitude >= (forward ? knee : knee * slope);
-    const float3 sample = metal::select(metal::max(magnitude, 0.0F), forward ? (magnitude + offset) / spread : magnitude, upper);
-    const float3 raised = metal::fast::powr(sample, forward ? power : 1.0F / power);
-    return metal::select(forward ? raised : metal::select(raised, spread * raised - offset, upper), forward ? magnitude * slope : magnitude / slope, has_toe && !upper);
-}
-
 // --- [ENCODING]
 
 static inline auto operator==(const shading_color_encoding a, const shading_color_encoding b) -> bool { return a.primaries == b.primaries && a.transfer == b.transfer; }

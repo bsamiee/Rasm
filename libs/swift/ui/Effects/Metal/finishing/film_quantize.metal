@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "callable.h"
 #include "color/views.h"
 #include "graphics/effects/media.h"
 #include "graphics/imaging/color/dither.h"
@@ -7,9 +8,6 @@
 #include "graphics/imaging/video/glitch.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/random/sequences.h"
-#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -90,27 +88,13 @@ struct Glitched {
 // --- [SCREENS]
 
 struct Dither {
-    shader_dither record;
-
-    auto threshold(const uint2 pixel, const metal::texture2d<half> map) const -> float3 {
-        const uint2 shift = pcg(uint3(record.seed, record.frame, 0U)).xy >> 16U;
-        switch (record.threshold) {
-        case shader_threshold_dispersed:
-            return float3(bayer_threshold(pixel + shift, record.doublings));
-        case shader_threshold_white:
-            return unit_draws(pcg(uint3(pixel, branch(record.seed, record.frame))));
-        case shader_threshold_blue:
-            return sample_sequence(pixel, record.frame, record.seed).triple(0U);
-        case shader_threshold_mask:
-            return float3(map.read((pixel + shift) % texture_extent(map)).rgb);
-        }
-    }
+    Quantized record;
 
     auto operator()(const Site at) const -> float4 {
-        return map_straight(at.color, [&](const float3 rgb) {
+        return map_unpremultiplied(at.color, [&](const float3 rgb) {
             const uint2 pixel = as_type<uint2>(int2(metal::floor(at.texel())));
             const auto light = [encoding = at.encoding](const float3 code) { return transfer_decoded(code, encoding); };
-            return quantized(rgb, metal::max(1.0F, record.levels - 1.0F), record.spread * (threshold(pixel, at.image) - 0.5F), light);
+            return record(rgb, record.dither.offset(pixel, at.image), light);
         });
     }
 };
@@ -171,7 +155,7 @@ struct Glyph_mosaic {
             const float3 ink = record.tinted != 0U ? tint.rgb : unpremultiply(mean).rgb;
             return site.shown(premultiply(float4(metal::mix(under, ink, mark * tint.a), original.a)));
         };
-        return !metal::is_null_texture(site.image) && site.image.get_height() > 1U && site.image.get_width() >= site.image.get_height() ? printed() : at.center();
+        return site.image.held() && site.image.get_height() > 1U && site.image.get_width() >= site.image.get_height() ? printed() : at.center();
     }
 };
 
@@ -180,5 +164,6 @@ struct Glyph_mosaic {
 INSTANTIATE_NAMED_VIEW("phosphor", Phosphor);
 INSTANTIATE_NAMED_VIEW("glitch", Glitched);
 INSTANTIATE_NAMED_VIEW("dither", Dither);
+INSTANTIATE_NAMED_EFFECT("image_dither", Dither);
 INSTANTIATE_NAMED_VIEW("mosaic", Mosaic);
 INSTANTIATE_NAMED_VIEW("glyph_mosaic", Glyph_mosaic);

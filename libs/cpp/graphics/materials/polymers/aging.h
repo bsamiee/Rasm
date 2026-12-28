@@ -51,7 +51,7 @@ typedef struct ROLE(wear, 0.2F) material_bloom {
 
 // --- [STRESS]
 
-inline auto material_stress_whitening::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_stress_whitening::operator()(const Surface_state held) const -> Surface_state {
     const auto pressed = [&] {
         const Dual<2> bent = marks.landed(held.site).rise;
         const auto curvature = metric_relief(held.site, bent).curvature;
@@ -66,10 +66,10 @@ inline auto material_stress_whitening::operator()(const Surface_state held) cons
 
 // --- [DAYLIGHT]
 
-inline auto material_photoaging::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_photoaging::operator()(const Surface_state held) const -> Surface_state {
     const auto aged = [&] {
         constexpr float absorption_tail = 0.05F;
-        const float years = exposure * metal::mix(1.0F, held.surroundings.visibility.value * held.local_visibility, sheltering);
+        const float years = metal::min(exposure, held.age) * metal::mix(1.0F, held.surroundings.visibility.value * held.local_visibility, sheltering);
         const float open = metal::max(years - holding, 0.0F);
         const float3 absorbed = yellowing * years * metal::exp((rgb_wavelengths.z - rgb_wavelengths) / absorption_tail);
         const float loosened = chalking * open * (1.0F - held.wear);
@@ -83,7 +83,7 @@ inline auto material_photoaging::operator()(const Surface_state held) const -> S
 
 // --- [BLOOM]
 
-inline auto material_bloom::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_bloom::operator()(const Surface_state held) const -> Surface_state {
     const auto risen = [&] {
         const float share = metal::saturate(cover * uneven(held.site, patch, contrast, seed).value) * (1.0F - held.wear);
         const metal_surface_properties host = held.surface;

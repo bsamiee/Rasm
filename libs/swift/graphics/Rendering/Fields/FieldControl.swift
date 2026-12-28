@@ -1,0 +1,97 @@
+internal import MemberwiseInit
+public import ShadingLayout
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public protocol FieldNumber {
+    static var lanes: Int { get }
+    static var scalar: parameter_scalar { get }
+}
+
+@MemberwiseInit(.public) public struct FieldResponse: Equatable, Sendable {
+    public struct Knot: Hashable, Sendable {
+        public var at: Float
+        public var value: SIMD4<Float>
+
+        public init(_ at: Float, _ value: SIMD4<Float>) { (self.at, self.value) = (at, value) }
+
+        public init(_ at: Float, _ value: Float) { self.init(at, SIMD4(repeating: value)) }
+    }
+
+    public var knots: [Knot] = []
+    public var blend: field_blend = .smooth
+    public var measure: field_measure = .value
+}
+
+public struct Following: Equatable, Sendable {
+    public var field: Field
+    public var lane: field_lane
+    public var reach: field_reach
+    public var response: FieldResponse
+
+    public init(_ field: Field, lane: field_lane = .x, reach: field_reach = .texel, response: FieldResponse = .init()) {
+        (self.field, self.lane, self.reach, self.response) = (field, lane, reach, response)
+    }
+
+    public init(_ field: Field, at knots: [FieldResponse.Knot], blend: field_blend = .smooth, measure: field_measure = .value, lane: field_lane = .x, reach: field_reach = .texel) {
+        self.init(field, lane: lane, reach: reach, response: FieldResponse(knots: knots, blend: blend, measure: measure))
+    }
+}
+
+public struct FieldControl: Equatable, Sendable {
+    package struct Row: Equatable, Sendable {
+        package let list: Int
+        package let index: Int
+    }
+
+    package let offset: Int
+    package let lanes: Int
+    package let scalar: parameter_scalar
+    package let row: Row?
+    public let following: Following
+
+    public init<Record: BitwiseCopyable, Number: FieldNumber>(_ member: KeyPath<Record, Number>, following: Following) {
+        (offset, lanes, scalar, row) = (MemoryLayout<Record>.place(of: member), Number.lanes, Number.scalar, nil)
+        self.following = following
+    }
+
+    public init<Record: BitwiseCopyable, Rows: FieldRows, Number: FieldNumber>(_ member: KeyPath<Rows.Row, Number>, ofRow index: Int, in rows: KeyPath<Record, Rows>, following: Following) {
+        (offset, lanes, scalar) = (MemoryLayout<Rows.Row>.place(of: member), Number.lanes, Number.scalar)
+        row = Row(list: MemoryLayout<Record>.place(of: rows), index: index)
+        self.following = following
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension FieldNumber { public static var lanes: Int { 1 } }
+
+extension Float: FieldNumber { public static var scalar: parameter_scalar { parameter_scalar_float32 } }
+
+extension UInt32: FieldNumber { public static var scalar: parameter_scalar { parameter_scalar_uint32 } }
+
+extension Int32: FieldNumber { public static var scalar: parameter_scalar { parameter_scalar_int32 } }
+
+extension UInt16: FieldNumber { public static var scalar: parameter_scalar { parameter_scalar_uint16 } }
+
+extension UInt8: FieldNumber { public static var scalar: parameter_scalar { parameter_scalar_uint8 } }
+
+extension SIMD2: FieldNumber where Scalar: FieldNumber {
+    public static var lanes: Int { scalarCount }
+    public static var scalar: parameter_scalar { Scalar.scalar }
+}
+
+extension SIMD3: FieldNumber where Scalar: FieldNumber {
+    public static var lanes: Int { scalarCount }
+    public static var scalar: parameter_scalar { Scalar.scalar }
+}
+
+extension SIMD4: FieldNumber where Scalar: FieldNumber {
+    public static var lanes: Int { scalarCount }
+    public static var scalar: parameter_scalar { Scalar.scalar }
+}
+
+extension packed_float3: FieldNumber {
+    public static var lanes: Int { 3 }
+    public static var scalar: parameter_scalar { parameter_scalar_float32 }
+}

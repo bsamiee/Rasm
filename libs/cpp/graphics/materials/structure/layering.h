@@ -150,6 +150,7 @@ typedef struct material_ply {
     packed_float2 piece PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and width of the strips, lamellae or sheets that lie side by side in it, 0 along an axis it runs on without a joint")
         USUAL(0.0F, 3.0F) SUBJECT(pattern);
     float opening PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the gap left between two of those") USUAL(0.0F, 0.005F) SUBJECT(joints);
+    uint32_t substance ENTRY("substances", "Substance of the panel's list it is made of, the first where none is named");
 #ifdef __METAL_VERSION__
     auto plies() const -> uint { return metal::max(count, 1U); }
 
@@ -179,6 +180,7 @@ typedef struct material_layup {
     auto whole() const -> struct Ply_stack;
     auto holds(const material_ply_body body) const -> bool;
     auto laid(const uint index, const struct Ply_stack stack) const -> struct Laid_ply;
+    auto missed(const Surface_location at, const uint element, const uint line, const Dual<2> parting = 0.0F) const -> Dual<2>;
 
     template <typename Form>
     auto cut(const Surface_state held, const uint joint, const Form form) const -> Surface_state;
@@ -194,7 +196,7 @@ private:
 #endif
 } material_layup;
 
-static_assert(sizeof(material_ply) == 36U && alignof(material_layup) == 8U);
+static_assert(sizeof(material_ply) == 40U && alignof(material_layup) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -700,6 +702,10 @@ inline auto material_layup::met(const float below, const Ply_stack stack) const 
     return turned ? stack.count - 1U - place : place;
 }
 
+inline auto material_layup::missed(const Surface_location at, const uint element, const uint line, const Dual<2> parting) const -> Dual<2> {
+    return with<&material_patches::seed>(dry, branch(element ^ seed ^ dry.seed, line))(at * float3(1.0F, 1.0F, 0.0F), parting);
+}
+
 inline auto Laid_ply::piece(const Surface_location seat, const uint key) const -> Ply_piece {
     const float2 size(ply.piece);
     const bool2 divided = size > 0.0F;
@@ -772,10 +778,9 @@ template <typename Form>
     const Surface_state section = fold(Steps<2U>(other.value > 0.0F ? 2U : 1U), held, joined);
     const auto bonded = [&] {
         const uint line = metal::min(own.index, beside);
-        const auto missed = with<&material_patches::seed>(dry, branch(pressed ^ dry.seed, line));
-        return covered(section, unfilled(line, missed(at * float3(1.0F, 1.0F, 0.0F), parting)), glued);
+        return covered(section, unfilled(line, missed(at, held.element, line, parting)), glued);
     };
-    return (glued.value > 0.0F ? bonded() : section).with<&Surface_state::stock, &Surface_state::unit>(at, held.unit);
+    return (glued.value > 0.0F ? bonded() : section).with<&Surface_state::unit>(held.unit);
 }
 
 #endif

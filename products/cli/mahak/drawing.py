@@ -43,6 +43,7 @@ from rasm.textures.materials.channels import MapKind
 CACHE: Final = platformdirs.user_cache_path("mahak", ensure_exists=True)
 HERE: Final = Path(__file__).parent
 SHADERS: Final = Path("libs/cpp")
+LISTING: Final = Path("graphics/shading/listing/listing.sh")
 SNAPSHOT: Final = (SHADERS / "graphics", Path("tests/support/cpp/msl"))
 TRUSTED: Final = 0.5
 
@@ -68,7 +69,7 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def channels(self) -> Outcome[bytes]:
         """Listing of the properties a texel holds."""
-        return self.run("bash", self.materials / "listing.sh", "/dev/stdout", SHADERS, self.materials / "program.h")
+        return self.run("bash", self.folder / SHADERS / LISTING, "/dev/stdout", SHADERS, self.materials / "texel.h")
 
     def run(self, *command: str | Path) -> Outcome[bytes]:
         """Runs one tool on the source and returns what it printed, or the last lines of what it refused."""
@@ -164,12 +165,13 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
         case _:
             units = tuple(unit for unit, held in listed.items() if held & records.keys())
     with tempfile.TemporaryDirectory(dir=source.folder) as scratch:
-        own, listing = Path(scratch), source.materials / "listing.sh"
+        own, listing = Path(scratch), source.folder / SHADERS / LISTING
         plate = (HERE / "plate.cpp").read_bytes()
         own.joinpath("plate.cpp").write_bytes(plate)
         own.joinpath("chain.h").write_text(text)
-        own.joinpath("design.h").touch()
-        own.joinpath("design.json").write_bytes(msgspec.json.encode(records))
+        own.joinpath("design").mkdir()
+        own.joinpath("design/design.h").touch()
+        own.joinpath("design/design.json").write_bytes(msgspec.json.encode(records))
         compiler = ("clang++", "-x", "c++", "-std=c++26", "-D__METAL_VERSION__=410", "-fdeclspec", "-w", "-isystem", SNAPSHOT[1], f"-I{SHADERS}", f"-I{own}")
 
         def kept(_: bytes, /) -> Outcome[bytes]:
@@ -190,7 +192,7 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
                 shared={**headers, **files, "channels.json": channels, "plate.cpp": plate, lowering: lowered},
             )
 
-        return source.run("bash", listing, own / "presets.h", SHADERS, *units, own / "design.h").bind(kept).bind(lambda whole: source.channels.map(partial(packed, whole)))
+        return source.run("bash", listing, own / "presets.h", SHADERS, own / "design", *units, "graphics/shading").bind(kept).bind(lambda whole: source.channels.map(partial(packed, whole)))
 
 
 def chained(stages: Sequence[Mapping[str, object]], /) -> tuple[Mapping[str, Mapping[str, object]], str]:

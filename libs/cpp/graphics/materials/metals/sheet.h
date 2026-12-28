@@ -2,7 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
-#include "treated.h"
+#include "heat.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -591,7 +591,7 @@ inline auto material_weld::laid(const Surface_state held, const Dual<2> plate) c
         const float bright = metal::exp(-safe_div(across.value * across.value, shield * shield, INFINITY));
         const float outside = metal::max(toe.value, 0.0F) / swollen.value;
         const auto heated = [&](const Surface_state plain) {
-            const material_heat arc = with<&material_heat::origin>(tint.heat, plane_axis(held.site, bearing(tint.heat.angle)).value - outside + tint.heat.origin);
+            const material_heat arc = with<&material_heat::origin>(tint.heat, plane_axis(held.site, bearing(tint.heat.direction)).value - outside + tint.heat.origin);
             const material_tarnish film = with<&material_tarnish::thickness>(tint.film, tint.film.thickness * (1.0F - bright));
             return with<&material_heat_tint::heat, &material_heat_tint::film>(tint, arc, film).over(plain, 0.0F);
         };

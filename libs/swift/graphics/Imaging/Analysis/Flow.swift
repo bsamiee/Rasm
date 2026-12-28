@@ -88,16 +88,17 @@ extension Frame_motion: ImageKernel {
         try ImageGPU.match([depth, identifiers, reactive], target)
         try RenderingError.require(identifiers.pixelFormat == .r32Uint, .pixelFormat(identifiers.pixelFormat))
         let count = UInt32(clamping: objects.count)
-        let held = objects.isEmpty ? [Object_motion()] : objects
+        let held = objects.isEmpty ? [Object_motion()] : objects.sorted { $0.first < $1.first }
         let bindings = Pass.bindings([target, depth, identifiers, reactive], buffers: [.value(Self(current: current, previous: previous, objects: count)), .array(held)])
         return [Pass(Self.function, bindings: bindings, library: .imaging, constants: [Int(frame_motion_constant_objects): .bool(true)])]
     }
 }
 
 extension Object_motion {
-    public init(previousFromCurrent transform: simd_float4x4, reactivity: Float = 0) {
+    public init(_ numbers: Range<UInt32>, previousFromCurrent transform: simd_float4x4, reactivity: Float = 0) {
         let columns = transform.columns
-        self.init(previous_from_current: metal_packed_float4x4(rows: (columns.0, columns.1, columns.2, columns.3)), reactivity: reactivity)
+        self.init(
+            previous_from_current: metal_packed_float4x4(rows: (columns.0, columns.1, columns.2, columns.3)), first: numbers.lowerBound, count: UInt32(numbers.count), reactivity: reactivity)
     }
 }
 

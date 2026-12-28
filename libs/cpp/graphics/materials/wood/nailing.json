@@ -1,7 +1,7 @@
 {
     "material_nailing": {
         "iron_in_oak": {
-            "head": { "color": [0.09, 0.05, 0.03], "roughness": 0.85, "ior": 1.5, "relief": -0.0004, "hardness": 0.5 },
+            "head": { "color": [0.09, 0.05, 0.03], "roughness": 0.85, "ior": 1.5, "hardness": 0.5 }, "rise": -0.0004,
             "pitch": 0.6,
             "inset": 0.025,
             "radius": 0.0035,
@@ -18,6 +18,6 @@
         },
         "iron_in_larch": { "base": "iron_in_oak", "stain": [0.16, 0.07, 0.03], "strength": 0.9 },
         "floor_brads": { "base": "iron_in_oak", "pitch": 0.4, "inset": 0.02, "radius": 0.0016, "strength": 0.8, "halo": 0.006, "washed": 0.0 },
-        "stainless": { "base": "iron_in_oak", "head": { "color": [0.62, 0.6, 0.57], "roughness": 0.3, "ior": 1.5, "metalness": 1.0, "relief": 0.0003, "hardness": 0.6 }, "strength": 0.0 }
+        "stainless": { "base": "iron_in_oak", "head": { "color": [0.62, 0.6, 0.57], "roughness": 0.3, "ior": 1.5, "metalness": 1.0, "hardness": 0.6 }, "rise": 0.0003, "strength": 0.0 }
     }
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -105,7 +105,7 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     const viewport::View view = viewport::View::from(settings.camera);
     const viewport::Surfaces surfaces{positions, normals, {}, depths, settings.camera.depth};
     const viewport::Surface surface = surfaces.at(pixel, view);
-    const float3 normal = surface.facing();
+    const float3 normal = surface.normal;
     const auto place = surfaces.placed(view);
     const auto search = [&](const auto sent) { return shading::sky_view(place, surfaces.extent(), pixel, normal, surface.eye, settings.occlusion, view, sent); };
     const auto lit = [&] {
@@ -153,7 +153,7 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     const viewport::Surfaces surfaces{positions, normals, {}, depths, settings.camera.depth};
     const viewport::Surface surface = surfaces.at(pixel, view);
     const auto cast = [&] {
-        const float3 normal = surface.facing();
+        const float3 normal = surface.normal;
         const float3 start = shading::lifted(surface.position, normal, settings.lift);
         const float3 up(settings.up);
         const auto blocker = shading::position_blocker(surfaces.placed(view), view);
@@ -207,7 +207,7 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
                          && metal::abs(metal::dot(surface.normal, orientation)) >= settings.alignment;
     const float4 environment = premultiply(float4(settings.environment));
     const auto reflected = [&] {
-        const float3 normal = surface.facing();
+        const float3 normal = surface.normal;
         const Ray ray = {shading::lifted(surface.position, normal, settings.lift), metal::reflect(-surface.eye, normal)};
         const float distance = reflection_distance(depth_pyramid, view, ray, pixel, settings.reach, settings.thickness, settings.steps);
         const auto met = [&] {
@@ -216,7 +216,7 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
             const float margin = metal::min(metal::min(uv.x, uv.y), 1.0F - metal::max(uv.x, uv.y));
             const float edge = settings.edge_fade > 0.0F ? metal::smoothstep(0.0F, settings.edge_fade, margin) : 1.0F;
             const float lobe = 2.0F * settings.roughness * settings.roughness * distance;
-            const float texel = metal::length(view.screen[0]) * metal::mix(1.0F, view.distance(point), view.spread);
+            const float texel = view.texel(point);
             const float4 color = color_pyramid.sample(blurred, uv, metal::level(metal::log2(metal::max(lobe / texel, 1.0F))));
             const float fade = settings.distance_fade < 1.0F ? 1.0F - metal::smoothstep(settings.distance_fade, 1.0F, distance / settings.reach) : 1.0F;
             return metal::mix(environment, color, edge * fade);

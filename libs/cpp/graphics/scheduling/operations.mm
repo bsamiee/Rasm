@@ -305,8 +305,6 @@ public:
     Lowering(Queue& queue, std::shared_ptr<Cache> cache, bool ahead)
         : queue_{queue}, cache_{std::move(cache)}, ahead_{ahead} {}
 
-    auto prepares() const -> bool { return !fresh_.empty(); }
-
     auto state(const Operation& operation, std::size_t index) -> std::expected<void, Failure> {
         const auto pairs = operation.stream != nullptr ? streams_.try_emplace(operation.stream, operation.stream->pairs_).first->second : std::vector<Stream::Pair>{};
         const auto held = std::ranges::fold_left(pairs, std::uint64_t{}, [](std::uint64_t bits, const Stream::Pair& pair) static { return bits | pair_bit(pair.content); });
@@ -335,12 +333,8 @@ public:
         std::ranges::for_each(handed_, [](const Handed& made) static { made.bound.resource = made.resource; });
     }
 
-    auto abandon() const -> void {
-        std::ranges::for_each(streams_, [](const auto& row) static { row.first->clear(); });
-    }
-
-    auto retire(bool proven) -> void {
-        std::ranges::for_each(std::views::single(std::exchange(scratch_, {})) | std::views::filter(std::not_fn(&std::vector<id<MTLResource>>::empty)),
+    auto retire(bool ended, bool proven) -> void {
+        std::ranges::for_each(std::views::single(std::exchange(scratch_, {})) | std::views::filter([ended](const auto& resources) { return ended && !resources.empty(); }),
             [&](auto resources) { cache_->keep(scratch_key_, std::move(resources)); });
         std::ranges::for_each(
             std::exchange(fresh_, {}) | std::views::filter([proven](const Prepared& made) { return proven && made.key; }), [&](const Prepared& made) { cache_->keep(*made.key, {made.resource}); });
@@ -356,6 +350,10 @@ private:
     auto serve(Section& section) -> std::expected<void, Failure>;
     auto entered(const Section& section, std::vector<Step>& steps) const -> std::expected<void, Failure>;
     auto pass_of(const Section& section, const scheduling_pass& stated) const -> std::expected<Step, Failure>;
+
+    auto lasting(const Operation& operation, const scheduling_resource& content, MTLTextureUsage usage) const -> std::expected<id<MTLResource>, Failure> {
+        return operation.allocate ? operation.allocate(content, shape_of(content, usage)) : allocated(queue_.memory(), content, usage);
+    }
 
     static auto bound(const Operation& operation, std::uint32_t role) -> std::optional<Bound&> {
         return role < operation.resources.size() ? std::optional<Bound&>{operation.resources[role]} : std::nullopt;
@@ -469,7 +467,7 @@ auto Executor::Lowering::supplied(const Operation& operation, const scheduling_r
         });
     };
     const auto made = [&] {
-        return allocated(queue_.memory(), content, use.usage).transform([&](id<MTLResource> resource) {
+        return lasting(operation, content, use.usage).transform([&](id<MTLResource> resource) {
             handed_.push_back({.bound = *given, .resource = resource});
             return Placed{.resource = resource};
         });
@@ -517,10 +515,10 @@ auto Executor::Lowering::advanced(const Operation& operation, const scheduling_p
     const auto keep = [&](id<MTLResource> next) {
         auto& working = streams_[operation.stream];
         std::erase_if(working, [&](const Stream::Pair& pair) { return pair.content.pair == content.pair; });
-        working.push_back({.content = content, .held = next, .spare = same ? before->held : nil});
+        working.push_back({.content = content, .held = next, .spare = same && !operation.allocate ? before->held : nil});
         return Placed{.resource = next};
     };
-    const auto write = [&] { return (same && before->spare != nil ? std::expected<id<MTLResource>, Failure>{before->spare} : allocated(queue_.memory(), content, every_usage)).transform(keep); };
+    const auto write = [&] { return (same && before->spare != nil ? std::expected<id<MTLResource>, Failure>{before->spare} : lasting(operation, content, every_usage)).transform(keep); };
     const auto alone = [&] {
         const bool wanted = ((operation.request.wanted >> content.role) & 1U) != 0U;
         const auto given = served(operation, plan, content).transform([&](const Bound& stated) { return stated.resource != nil || (wanted && stated.passed == 0U); }).value_or(false);
@@ -644,7 +642,7 @@ auto Executor::Lowering::pass_of(const Section& section, const scheduling_pass& 
     const auto arguments = viewed(stated.arguments, stated.argument_count);
     const auto resource_of = [&](std::uint32_t place) { return place != 0U ? section.placed[place - 1U] : Placed{}; };
     auto records = arguments | std::views::filter([](const scheduling_argument& argument) static {
-        return argument.kind == scheduling_argument_kind_record;
+        return argument.kind == scheduling_argument_kind_record && argument.stage == scheduling_stage_main;
     }) | std::views::transform([](const scheduling_argument& argument) static {
         return std::pair{argument.slot, viewed(static_cast<const std::byte*>(argument.bytes), argument.size) | std::ranges::to<std::vector>()};
     }) | std::ranges::to<std::map>();
@@ -767,7 +765,42 @@ auto predicted(const Queue& queue, std::span<const Step> steps) -> std::expected
         [&](const Demand& demand) { return demand.unmeasured == 0U ? demand.seconds : std::max(demand.seconds, std::ranges::fold_left(steps | std::views::transform(assumed), 0.0, std::plus{})); });
 }
 
+struct Mark {
+    id<MTLBuffer> _Nullable buffer{};
+    std::function<void(bool, bool)> retire{};
+
+    ~Mark() {
+        const bool written = buffer != nil && *static_cast<const std::uint32_t*>(buffer.contents) != 0U;
+        retire(buffer == nil || written, written);
+    }
+};
+
+auto cleared(std::span<const Operation> operations) -> void {
+    std::ranges::for_each(operations | std::views::transform([](const Operation& operation) static { return borrowed(operation.stream); }) | std::views::join, &Stream::clear);
 }
+
+}
+
+auto Executor::recorded(std::span<const Operation> operations, bool marked) const -> std::expected<Recording, Failure> {
+    return lowered(operations, false).and_then([&](const std::shared_ptr<Lowering>& lowering) {
+        const auto mark = std::make_shared<Mark>();
+        mark->retire = [lowering](bool ended, bool proven) { lowering->retire(ended, proven); };
+        return lowering->steps().and_then([&](std::vector<Step> steps) {
+            const auto last = [&](id<MTLBuffer> made) {
+                *static_cast<std::uint32_t*>(made.contents) = 0U;
+                mark->buffer = made;
+                steps.push_back(Fill{.range = {.buffer = made}, .value = 1U});
+            };
+            const auto made = marked ? buffer(queue_->memory(), sizeof(std::uint32_t), MTLResourceStorageModeShared).transform(last) : std::expected<void, Failure>{};
+            return made.transform([&] {
+                lowering->commit();
+                return Recording{.steps = std::move(steps), .retained = mark};
+            });
+        });
+    });
+}
+
+auto Executor::steps(std::span<const Operation> operations) const -> std::expected<Recording, Failure> { return recorded(operations, true); }
 
 auto Executor::prepare(std::span<const Operation> operations) const -> std::expected<double, Failure> {
     return lowered(operations, true).and_then([&](const std::shared_ptr<Lowering>& lowering) {
@@ -784,104 +817,74 @@ auto Executor::prepare(std::span<const Operation> operations) const -> std::expe
             });
         };
         const auto done = made();
-        lowering->retire(done.has_value());
+        lowering->retire(done.has_value(), done.has_value());
         return done.and_then(compiled);
     });
 }
 
 auto Executor::run(std::span<const Operation> operations, const Submission& submission) const -> std::expected<void, Failure> {
-    return lowered(operations, false).and_then([&](const std::shared_ptr<Lowering>& lowering) {
-        return lowering->steps()
-            .and_then([&](const std::vector<Step>& steps) { return queue_->submit([&](Schedule& schedule) { return schedule.run(steps); }, submission); })
-            .transform([&] {
-                lowering->commit();
-                lowering->retire(true);
-            })
-            .transform_error([&](Failure failure) {
-                lowering->abandon();
-                std::ranges::for_each(std::views::repeat(false, failure.cause == Cause::timed_out ? 0 : 1), [&](bool proven) { lowering->retire(proven); });
-                return failure;
-            });
+    return recorded(operations, true).and_then([&](const Recording& recording) {
+        return queue_->submit([&](Schedule& schedule) { return schedule.run(recording.steps); }, submission).transform_error([&](Failure failure) {
+            cleared(operations);
+            return failure;
+        });
     });
-}
-
-namespace {
-
-struct Recorded {
-    NSMutableArray<id<NSObject>>* objects{[NSMutableArray new]};
-    id<MTLBuffer> _Nullable mark{};
-    std::function<void(bool)> retire{[](bool) static {}};
-    bool ended{};
-
-    ~Recorded() { retire(ended || (mark != nil && *static_cast<const std::uint32_t*>(mark.contents) != 0U)); }
-};
-
 }
 
 auto Executor::record(std::span<const Operation> operations, scheduling_commands& commands, id<NSObject> _Nullable __strong& retained) const -> std::expected<void, Failure> {
     const auto limit = commands.longest > 0.0 ? commands.longest : static_cast<double>(scheduling_pace_most.command);
-    const auto recorded = std::make_shared<Recorded>();
+    NSMutableArray<id<NSObject>>* const objects = [NSMutableArray new];
     id<NSObject> current = commands.current;
-    const bool latest = [current conformsToProtocol:@protocol(MTL4CommandBuffer)] || [current conformsToProtocol:@protocol(MTL4ComputeCommandEncoder)];
-    const auto hold = [&]->id<NSObject> _Nullable {
-        const auto held = [&] {
+    const auto conforms = [&](Protocol* protocol) -> bool { return [current conformsToProtocol:protocol]; };
+    const auto hold = [&](const std::shared_ptr<const void>& held)->id<NSObject> _Nullable {
+        const auto owned = [&] {
             return static_cast<id<NSObject>>([^{
-                static_cast<void>(recorded);
+                static_cast<void>(objects);
+                static_cast<void>(held);
             } copy]);
         };
         const auto released = [&] {
-            [static_cast<id<MTLCommandBuffer>>(current) addCompletedHandler:^(id<MTLCommandBuffer> buffer) {
-                recorded->ended = buffer.status == MTLCommandBufferStatusCompleted;
+            [static_cast<id<MTLCommandBuffer>>(current) addCompletedHandler:^(id<MTLCommandBuffer>) {
+                static_cast<void>(objects);
+                static_cast<void>(held);
             }];
             return static_cast<id<NSObject>>(nil);
         };
-        return [current conformsToProtocol:@protocol(MTLCommandBuffer)] ? released() : held();
+        return conforms(@protocol(MTLCommandBuffer)) ? released() : owned();
     };
     const auto encode = [&](std::span<const Step> steps) {
         return queue_->encode(steps, current, {.command = static_cast<float>(limit)}).transform([&](id<NSObject> _Nullable kept) {
-            std::ranges::for_each(filled(kept), [&](id<NSObject> object) { [recorded->objects addObject:object]; });
+            std::ranges::for_each(filled(kept), [&](id<NSObject> object) { [objects addObject:object]; });
         });
     };
     const auto renew = [&](double seconds) -> std::expected<void, Failure> {
-        retained = hold();
         const id<NSObject> lent = (__bridge id<NSObject>)commands.next(commands.context, seconds);
         current = lent != nil ? lent : current;
         commands.current = current;
         return lent != nil ? std::expected<void, Failure>{} : failure(Cause::cancelled, "the caller lent no further command buffer");
     };
-    const auto write = [&](std::span<const Step> steps) {
+    const auto write = [&](const Recording& recording) {
+        const std::span<const Step> steps{recording.steps};
         std::size_t first{};
         commands.seconds = 0.0;
         return each(std::views::indices(steps.size()), [&](std::size_t index) {
             return predicted(*queue_, steps.subspan(index, 1U)).and_then([&](double seconds) {
                 const bool full = commands.next != nullptr && index > first && commands.seconds + seconds > limit;
-                const auto cut = [&] { return encode(steps.subspan(std::exchange(first, index), index - first)).and_then([&] { return renew(std::exchange(commands.seconds, 0.0)); }); };
+                const auto cut = [&] {
+                    return encode(steps.subspan(std::exchange(first, index), index - first)).and_then([&] {
+                        retained = hold(recording.retained);
+                        return renew(std::exchange(commands.seconds, 0.0));
+                    });
+                };
                 return (full ? cut() : std::expected<void, Failure>{}).transform([&] { commands.seconds += seconds; });
             });
-        }).and_then([&] { return encode(steps.subspan(first)); });
+        }).and_then([&] {
+              return encode(steps.subspan(first));
+          }).transform([&] { retained = hold(recording.retained); });
     };
-    return lowered(operations, false).and_then([&](const std::shared_ptr<Lowering>& lowering) {
-        const auto marked = [&](std::vector<Step> steps) {
-            const auto mark = [&](id<MTLBuffer> made) {
-                *static_cast<std::uint32_t*>(made.contents) = 0U;
-                recorded->mark = made;
-                steps.push_back(Fill{.range = {.buffer = made}, .value = 1U});
-            };
-            const auto proved = [&] { return buffer(queue_->memory(), sizeof(std::uint32_t), MTLResourceStorageModeShared).transform(mark); };
-            return (lowering->prepares() && latest ? proved() : std::expected<void, Failure>{}).transform([&] { return std::move(steps); });
-        };
-        recorded->retire = [lowering](bool proven) { lowering->retire(proven); };
-        return lowering->steps()
-            .and_then(marked)
-            .and_then(write)
-            .transform([&] {
-                lowering->commit();
-                retained = hold();
-            })
-            .transform_error([&](Failure failure) {
-                lowering->abandon();
-                return failure;
-            });
+    return recorded(operations, !conforms(@protocol(MTLComputeCommandEncoder))).and_then(write).transform_error([&](Failure failure) {
+        cleared(operations);
+        return failure;
     });
 }
 

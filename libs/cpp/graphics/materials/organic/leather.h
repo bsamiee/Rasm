@@ -24,6 +24,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -99,9 +100,8 @@ typedef struct ROLE(substance, 0.1F) material_leather {
 
 inline auto material_currying::operator()(const Surface_state held) const -> Surface_state {
     const float dome = 1.0F - held.pores.value;
-    const auto filled = load > 0.0F ? wetted(held.surface, load, 1.0F - pull * held.wear, ior) : held.surface;
-    const auto polished = with<&metal_surface_properties::coat, &metal_surface_properties::coat_roughness, &metal_surface_properties::coat_ior, &metal_surface_properties::roughness>(
-        filled, held.surface.coat, held.surface.coat_roughness, held.surface.coat_ior, held.surface.roughness * (1.0F - burnish * dome));
+    const auto filled = load > 0.0F ? shading::imbibed(held.surface, load * (1.0F - pull * held.wear), ior) : held.surface;
+    const auto polished = with<&metal_surface_properties::roughness>(filled, held.surface.roughness * (1.0F - burnish * dome));
     return held.with<&Surface_state::surface>(hazed(polished, haze, haze_spread));
 }
 

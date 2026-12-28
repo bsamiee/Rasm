@@ -23,7 +23,7 @@ struct EffectBudgetTests {
         let counts = [
             Int(Warp.Waves(count: .max, rate: 1).record(at: 0).count),
             Int(Self.field(\shader_spotlight.regions, of: InterfaceEffect.Spotlight(regions: regions))),
-            Int(Self.field(\effect_layer_styles.regions, of: LayerBody(outline: .joined(regions, flow: 10), surface: nil))),
+            Int(Self.field(\effect_layer_body.regions, of: LayerBody(outline: .joined(regions, flow: 10), surface: nil))),
             Int(Self.field(\shader_color_field.points, of: PointGradient(points: regions.map { _ in .init(position: .zero, color: .red) })))
         ]
         #expect(counts.filter { count in !(1...256).contains(count) } == [])

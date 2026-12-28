@@ -47,13 +47,7 @@ public enum LayerOutline: Equatable, Sendable {
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let lowered = lowered(in: frame)
         let (record, reach) = (lowered.record, CGSize.square(max(lowered.reach, Float(frame.context.pixelLength))))
-        switch surface {
-        case .some: return EffectDraw(LayerFunction.body, record, payload: lowered.rows, colors: lowered.colors, images: [lowered.image], reach: reach)
-        case nil:
-            let styles = effect_layer_styles(
-                source: record.outline.source, flow: record.outline.flow, origin: record.light.origin, regions: record.regions, styles: record.styles, lines: record.lines, lamps: record.light.lamps)
-            return EffectDraw(LayerFunction.styles, styles, payload: lowered.rows, colors: lowered.colors, images: [lowered.image], reach: reach)
-        }
+        return EffectDraw(surface == nil ? LayerFunction.styles : .body, record, payload: lowered.rows, colors: lowered.colors, images: [lowered.image], reach: reach)
     }
 
     internal func lowered(in frame: EffectFrame) -> Lowered {
@@ -70,7 +64,7 @@ public enum LayerOutline: Equatable, Sendable {
         let record = effect_layer_body(
             material: drawn.material.surface, backing: drawn.backing.record, light: light, outline: drawn.profile.record(source: edge.source, flow: edge.flow, in: size, following: context),
             front: drawn.front, back: drawn.back, glints: drawn.material.glints, content: drawn.content, regions: UInt32(edge.regions.count), styles: UInt32(laid.styles.count),
-            lines: UInt32(laid.lines.count), reserved: 0)
+            lines: UInt32(laid.lines.count), reserved: (0, 0))
         return Lowered(
             record: record, rows: Data(elements: edge.regions) + Data(elements: laid.styles) + Data(elements: laid.lines) + Data(elements: lamps) + Data(elements: laid.knots), colors: laid.colors,
             image: edge.image, reach: max(surface == nil ? 0 : record.reach, laid.reach))

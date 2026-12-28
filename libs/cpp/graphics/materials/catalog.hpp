@@ -1,0 +1,270 @@
+#pragma once
+
+#include <glaze/json/generic_fwd.hpp>
+#include <magic_enum/magic_enum.hpp>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <expected>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "data/outcomes/borrowed.hpp"
+#include "design.h"
+#include "graphics/scheduling/outcome.hpp"
+#include "library.h"
+
+#pragma clang assume_nonnull begin
+
+namespace graphics::materials {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [RECORDS]
+
+struct Address {
+    std::size_t list{};
+    std::size_t offset{};
+};
+
+struct Picture_slot {
+    std::string place{};
+    Address at{};
+};
+
+struct List_link {
+    std::size_t block;
+    std::size_t offset;
+    std::size_t target;
+};
+
+struct Record_bytes {
+    Record_bytes() = default;
+
+    Record_bytes(const Record_bytes& other);
+
+    Record_bytes(Record_bytes&&) = default;
+
+    auto operator=(const Record_bytes& other) -> Record_bytes& { return *this = Record_bytes{other}; }
+
+    auto operator=(Record_bytes&&) -> Record_bytes& = default;
+
+    ~Record_bytes() = default;
+
+    std::vector<std::byte> record{};
+    std::deque<std::vector<std::byte>> lists{};
+    std::deque<std::string> texts{};
+    std::vector<List_link> links{};
+    std::vector<Picture_slot> pictures{};
+    std::vector<field_control> controls{};
+    std::vector<std::size_t> control_lists{};
+    std::vector<field_control> held{};
+    std::vector<std::size_t> held_lists{};
+
+    auto linked() -> void;
+
+    auto at(const Address& place) [[clang::lifetimebound]] -> std::span<std::byte>;
+    auto at(const Address& place) const [[clang::lifetimebound]] -> std::span<const std::byte>;
+};
+
+struct Entry {
+    std::string place{};
+    std::string name{};
+    std::string base{};
+    std::string source{};
+};
+
+struct Node {
+    std::string stage{};
+    std::string place{};
+    Record_bytes made{};
+    std::optional<Record_bytes> standard{};
+    std::vector<Entry> entries{};
+    std::vector<std::string> stated{};
+    std::uint32_t before{};
+    std::uint32_t second{};
+};
+
+struct Graph {
+    Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t relieved);
+
+    Graph(Graph&&) = delete;
+
+    std::vector<Node> nodes;
+    std::vector<Node> fields;
+    std::vector<std::vector<material_entry>> entries;
+    std::vector<std::vector<const char*>> stated;
+    std::vector<material_node> described;
+    std::vector<material_image> images;
+    material_graph graph;
+};
+
+// --- [LISTING]
+
+struct Preset {
+    Preset(std::string called, std::string evidence, std::vector<Node> record, std::vector<Node> fields)
+        : name{std::move(called)}, source{std::move(evidence)}, graph{std::move(record), std::move(fields), 0U} {}
+
+    std::string name;
+    std::string source;
+    Graph graph;
+};
+
+struct Definition {
+    std::string name;
+    std::size_t size;
+    std::uint32_t surfaces;
+    std::uint32_t lanes;
+    material_role role;
+    float width;
+    const glz::generic* _Nullable stated;
+    std::deque<std::string> texts{};
+    std::deque<std::vector<material_case>> cases{};
+    std::vector<material_parameter> parameters{};
+    std::vector<const Definition* _Nullable> parts{};
+    std::deque<Preset> looks{};
+    std::vector<material_preset> presets{};
+
+    auto preset(std::string_view wanted) const [[clang::lifetimebound]] -> std::optional<const material_preset&>;
+};
+
+struct Listed {
+    std::string digest;
+    std::vector<const Definition*> stages;
+};
+
+class Catalog {
+public:
+    std::deque<Definition> records{};
+    std::vector<material_stage> stages{};
+    std::vector<material_channel> channels{};
+    std::vector<material_chain> histories{};
+    std::map<std::string, glz::generic, std::less<>> chains{};
+
+    auto read(std::string_view listing) -> std::expected<Listed, scheduling::Failure>;
+
+    auto describe() -> std::expected<void, scheduling::Failure>;
+
+    auto record(std::string_view name) const [[clang::lifetimebound]] -> std::optional<const Definition&>;
+
+    auto lanes(std::uint32_t property) const -> std::uint32_t;
+
+    auto kept(std::string text) const -> const char*;
+
+private:
+    std::deque<glz::generic> documents_{};
+    std::deque<std::string> texts_{};
+    std::deque<std::vector<const char*>> synonyms_{};
+    std::map<std::string_view, const Definition*> index_{};
+    std::optional<std::string> channel_rows_{};
+    mutable std::mutex guard_{};
+    mutable std::set<std::string, std::less<>> places_{};
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [NAMES]
+
+template <typename Enum>
+constexpr auto name_of(Enum held) -> std::string_view {
+    const auto whole = magic_enum::enum_name(held);
+    return whole.substr(std::min(whole.size(), magic_enum::enum_type_name<Enum>().size() + 1U));
+}
+
+template <typename Enum>
+constexpr auto case_of(std::string_view name) -> std::optional<Enum> {
+    const auto found = std::ranges::find_if(magic_enum::enum_values<Enum>(), [&](Enum held) { return name_of(held) == name; });
+    return found != magic_enum::enum_values<Enum>().end() ? std::optional{*found} : std::nullopt;
+}
+
+// --- [JSON]
+
+inline auto member(const glz::generic& of [[clang::lifetimebound]], std::string_view key) -> std::optional<const glz::generic&> {
+    const auto* const object = of.get_if<glz::generic::object_t>();
+    const auto absent = [] static { return std::optional<const glz::generic&>{}; };
+    const auto search = [&] {
+        const auto found = object->find(key);
+        return found != object->end() ? std::optional<const glz::generic&>{found->second} : absent();
+    };
+    return object != nullptr ? search() : absent();
+}
+
+template <typename Held>
+auto as(std::optional<const glz::generic&> value) -> std::optional<const Held&> {
+    return value.and_then([](const glz::generic& held [[clang::lifetimebound]]) static { return data::outcomes::borrowed(held.get_if<Held>()); });
+}
+
+inline auto text_in(const glz::generic& of [[clang::lifetimebound]], std::string_view key) -> std::string_view {
+    const auto held = as<std::string>(member(of, key));
+    return held ? std::string_view{*held} : std::string_view{};
+}
+
+inline auto number_in(const glz::generic& of, std::string_view key, double absent = 0.0) -> double {
+    const auto held = as<double>(member(of, key));
+    return held ? *held : absent;
+}
+
+inline auto rows_in(const glz::generic& of [[clang::lifetimebound]], std::string_view key) -> std::span<const glz::generic> {
+    const auto held = as<glz::generic::array_t>(member(of, key));
+    return held ? std::span<const glz::generic>{*held} : std::span<const glz::generic>{};
+}
+
+inline auto text_json(std::string_view held) -> std::optional<glz::generic> { return held.empty() ? std::nullopt : std::optional{glz::generic(held)}; }
+
+inline auto set(glz::generic::object_t& into, std::string_view key, std::optional<glz::generic> value) -> void {
+    std::ranges::for_each(value, [&](glz::generic& held) { into[std::string{key}] = std::move(held); });
+}
+
+// --- [SCALARS]
+
+template <typename Visit>
+constexpr auto with_scalar(parameter_scalar scalar, Visit visit) {
+    switch (scalar) {
+#define PARAMETER_VISIT(name, type) \
+    case parameter_scalar_##name: \
+        return visit.template operator()<type>();
+        PARAMETER_SCALARS(PARAMETER_VISIT)
+#undef PARAMETER_VISIT
+    }
+    __builtin_verbose_trap("parameter_scalar", "the scalar is no enumerator");
+}
+
+template <typename Value>
+auto put(std::span<std::byte> into, const Value& value) -> void {
+    std::ranges::copy(std::as_bytes(std::span{&value, 1UZ}), into.begin());
+}
+
+template <typename Value>
+auto got(std::span<const std::byte> from) -> Value {
+    std::array<std::byte, sizeof(Value)> held{};
+    std::ranges::copy(from.first(sizeof(Value)), held.begin());
+    return std::bit_cast<Value>(held);
+}
+
+// --- [COMPARISON]
+
+auto alike(const Node& one, const Node& other) -> bool;
+
+// --- [LIBRARIES]
+
+auto catalog_of(const material_library& library) -> std::shared_ptr<const Catalog>;
+
+auto host_of(const material_library& library) -> std::shared_ptr<const void>;
+
+}
+
+#pragma clang assume_nonnull end

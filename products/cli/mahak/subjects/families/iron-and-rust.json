@@ -170,7 +170,7 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_finish", "base": "rolled" },
-            { "stage": "material_corrosion", "base": "layered_rust", "age": 40, "system": { "crust": { "crystal": 0.003, "crumble": 0.12 }, "scaling": { "lamella": 0 }, "outer": { "matter": { "sealing": 30 } } } }
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 40, "system": { "crust": { "crystal": 0.003, "crumble": 0.12 }, "scaling": { "shedding": { "age": 0 } }, "outer": { "goethite": { "matter": { "sealing": 30 } } } } }
         ]
     },
     {
@@ -191,7 +191,7 @@
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_finish", "base": "rolled" },
             { "stage": "material_stamping", "base": "diamond", "worn": 0.0002 },
-            { "stage": "material_corrosion", "base": "layered_rust", "age": 30, "system": { "outer": { "matter": { "sealing": 15 } } } }
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 30, "system": { "outer": { "goethite": { "matter": { "sealing": 15 } } } } }
         ]
     }
 ]

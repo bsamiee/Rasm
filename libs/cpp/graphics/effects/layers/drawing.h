@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "body.h"
+#include "graphics/effects/effect.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/response.h"
@@ -51,11 +52,10 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_layer_role : uin
 
 typedef struct effect_layer_drawing {
     effect_layer layer;
+    packed_float4 margin MEANING("Points of room the texture holds past the layer for what its styles throw: left, top, right and bottom");
     float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the layer") USUAL(0.25F, 1.0F);
     shading_color_encoding encoding MEANING("Form of the colors of the layer and of the result");
-    uint32_t bare PARAMETER(
-        parameter_unit_one, 0U, 1U, "1 to keep the layer as it is, with its styles behind, around, within and over it. The body then states its outline, its place among the lamps and its rows alone");
-    uint32_t reserved;
+    uint32_t reads PARAMETER(parameter_unit_one, 1U, effect_most_reads, "Most reads of the layer a pixel takes to soften it") USUAL(8U, 64U);
 } effect_layer_drawing;
 
 // --- [SHEETS]

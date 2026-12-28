@@ -25,7 +25,7 @@ internal enum MediaFunction: String, EffectFunction {
     case glyphs = "glyph_mosaic"
 
     var name: String { self == .grain ? "\(rawValue)_view" : rawValue }
-    var textureName: String? { self == .grain ? rawValue : nil }
+    var textureName: String? { self == .grain ? rawValue : self == .dither ? "image_dither" : nil }
 
     var usage: Shader.UsageType {
         switch self {
@@ -342,33 +342,16 @@ public enum MediaEffect: Sendable {
         public var drivers: EffectDriver { rate > 0 ? .clock : [] }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let (threshold, doublings): (shader_threshold, UInt32) =
-                switch (thresholds, mode) {
-                case (.some, _): (.mask, 0)
-                case (nil, .bayer(let doublings)): (.dispersed, min(doublings, 8))
-                case (nil, .blueNoise): (.blue, 0)
-                case (nil, .whiteNoise): (.white, 0)
-                }
-            let record = EffectsLayout.shader_dither(
-                threshold: threshold, levels: Float(max(2, levels)), spread: Float(min(max(spread, 0), 2)), seed: seed, frame: rate > 0 ? frame.context.period(rate) : 0, doublings: doublings)
-            return EffectDraw(MediaFunction.dither, record, images: [thresholds])
-        }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            try RenderingError.require(thresholds == nil || textures.picture != nil, .requiredInput)
             let period = rate > 0 ? seed &+ frame.context.period(rate) : seed
             let pattern: Dither_parameters =
-                switch (textures.picture, mode) {
-                case (.some, _): .init(.threshold_code_screen, period: period)
+                switch (thresholds, mode) {
+                case (.some, _): .init(.threshold_code_picture, period: period)
                 case (nil, .bayer(let doublings)): .init(.threshold_code_dispersed, period: period, doublings: min(doublings, 8))
                 case (nil, .blueNoise): .init(.threshold_code_sequence, period: period)
                 case (nil, .whiteNoise): .init(.threshold_code_white, period: period)
                 }
             let record = Quantized(max_code: Float(max(2, levels)) - 1, amount: Float(min(max(spread, 0), 2)), evenness: 0, kept_hue: 0, curve: .linear, mixture: 0, dither: pattern)
-            let step = ColorDrawing.Step(record) { _ throws(RenderingError) in try .quantized(record, thresholds: textures.picture) }
-            try ColorDrawing(MediaFunction.dither.name, in: .signal, steps: [step]).encode(
-                source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
+            return EffectDraw(MediaFunction.dither, record, images: [thresholds])
         }
     }
 

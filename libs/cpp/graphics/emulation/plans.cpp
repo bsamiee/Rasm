@@ -162,7 +162,7 @@ struct Pass_storage {
             case scheduling_argument_kind_handle:
                 return name;
             case scheduling_argument_kind_memory:
-                return [&] { bindings.memory[argument.slot] = copied(argument.size).data(); };
+                return [&] { bindings.memory[argument.slot] = argument.size; };
             }
             __builtin_verbose_trap("scheduling_argument_kind", "an argument is of no kind a case names");
         };
@@ -174,14 +174,13 @@ auto refusal_of(const scheduling_pass& pass, const Kernel* _Nullable kernel) -> 
     return pass.draw != nullptr                              ? std::format("{} draws, which needs a GPU", pass.function)
            : pass.chain != nullptr || pass.linked_count > 0U ? std::format("{} is linked from parts, which needs a Metal compiler", pass.function)
            : kernel == nullptr                               ? std::format("{} is no kernel this library was built with", pass.function)
-           : kernel->grouped()                               ? std::format("{} needs the threads of its group at once, which needs a GPU", pass.function)
                                                              : std::string{};
 }
 
 auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32_t workers) -> std::expected<void, std::string> {
     const auto* const kernel = kernel_named(pass.function);
     auto refusal = refusal_of(pass, kernel);
-    const auto run_pass = [&] {
+    const auto run_pass = [&]() -> std::expected<void, std::string> {
         Pass_storage storage{};
         auto& bindings = storage.bindings;
         const auto arguments = listed(pass.arguments, pass.argument_count);
@@ -201,9 +200,10 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         const auto grid = pass.counted > 0U ? counted() : std::to_array(pass.grid);
         const bool groups = pass.unit != scheduling_unit_threads;
         std::ranges::transform(grid, bindings.group, bindings.grid.begin(), [groups](std::uint32_t count, std::uint32_t threads) { return groups ? count * threads : count; });
-        dispatch(*kernel, bindings, workers);
+        return dispatch(*kernel, bindings, workers) ? std::expected<void, std::string>{}
+                                                    : std::unexpected{std::format("{} ends some threads of a group while the others wait at its threadgroup_barrier", pass.function)};
     };
-    return refusal.empty() ? std::expected<void, std::string>{}.transform(run_pass) : std::unexpected{std::move(refusal)};
+    return refusal.empty() ? run_pass() : std::unexpected{std::move(refusal)};
 }
 
 }

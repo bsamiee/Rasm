@@ -43,10 +43,17 @@ TEST_CASE("A frame's motion leads each pixel to where its object stood and drops
     CAPTURE(moves);
     with_image(side, side, [moves](const Image& image) {
         const auto writable = [&](MTLPixelFormat format) { return checked(image.gpu.texture(MTLSizeMake(side, side, 1), format, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite)); };
-        const auto identifiers =
-            std::views::indices(side * side) | std::views::transform([](NSUInteger at) static { return at % side < side / 2U ? 0U : 7U; }) | std::ranges::to<std::vector<std::uint32_t>>();
-        const std::array objects{Object_motion{.previous_from_current = shifted(1, -0.5F), .reactivity = 0.25F}};
-        const Frame_motion record{.current = {.camera = camera(0), .depth = {.scale = 1, .empty = std::numeric_limits<float>::infinity()}, .jitter = {0, 0}}, .previous = camera(-2), .objects = 1};
+        const auto identifiers = std::views::indices(side * side)
+                                 | std::views::transform([](NSUInteger at) static { return at % side < side / 2U ? 2U + static_cast<std::uint32_t>(at / side % 3U) : 7U; })
+                                 | std::ranges::to<std::vector<std::uint32_t>>();
+        const std::array objects{
+            Object_motion{.previous_from_current = shifted(5), .first = 0, .count = 2}, Object_motion{.previous_from_current = shifted(1, -0.5F), .first = 2, .count = 3, .reactivity = 0.25F}
+        };
+        const Frame_motion record{
+            .current = {.camera = camera(0), .depth = {.scale = 1, .empty = std::numeric_limits<float>::infinity()}, .jitter = {0, 0}},
+            .previous = camera(-2),
+            .objects = static_cast<std::uint32_t>(objects.size())
+        };
         const auto motion = writable(MTLPixelFormatRGBA32Float);
         const auto reactive = writable(MTLPixelFormatRGBA32Float);
         const std::vector<Step> steps{test::metal::Dispatch{

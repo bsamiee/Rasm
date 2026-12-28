@@ -85,7 +85,7 @@ TEST_CASE("a sliver between two faces keeps the arris it splits") {
         .frame = {}
     };
     const auto found = curvature_at(split, {.x = -0.001F, .y = 0.3F, .z = 0.0F}, 0.1F);
-    CHECK_THAT(found.x * 0.1, Catch::Matchers::WithinRel(1.0, 0.03));
+    CHECK_THAT(found.x * 0.1F, Catch::Matchers::WithinRel(1.0, 0.03));
 }
 
 }

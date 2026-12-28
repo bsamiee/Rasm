@@ -8,7 +8,7 @@ public import ShadingLayout
 
 public struct ImageColorTable: Sendable {
     public let count: Int
-    let texture: any MTLTexture
+    public let texture: any MTLTexture
 
     public init(_ samples: [SIMD4<Float>], on device: any MTLDevice, rowWidth: Int? = nil) throws(RenderingError) {
         count = samples.count

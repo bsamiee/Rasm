@@ -476,6 +476,9 @@ function(package_member)
         "$<$<COMPILE_LANGUAGE:C>:-Wno-empty-translation-unit>"
         "$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>"
     )
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$" OR x86_64 IN_LIST CMAKE_OSX_ARCHITECTURES)
+        list(APPEND compile -fmax-type-align=8)
+    endif()
     set(lto_compile "")
     set(lto_link "")
     if(TOOLCHAIN_LTO AND NOT TOOLCHAIN_SANITIZERS)

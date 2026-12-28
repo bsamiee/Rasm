@@ -437,7 +437,7 @@ static inline auto shortest_steps(const metal::float2x2 cell) -> metal::float2x2
     const bool both = metal::all(flipped);
     const int2 across(flipped.x && !both ? 2 : 1, int(both));
     const int2 down(int(both), both ? -1 : flipped.y ? 2 : 1);
-    const metal::float2x2 kept(float2(across), float2(down));
+    const auto kept = metal::float2x2(float2(across), float2(down));
     const Repeating_lattice fitted = repeating(cell * kept, Pattern_period(metal::select(float2(0.0F), period.length, closed), period.stretch), angle);
     const auto counted = [&](const int2 times) { return across * times.x + down * times.y; };
     const auto lattice = with<&Repeating_lattice::cell, &Repeating_lattice::inverse, &Repeating_lattice::steps>(

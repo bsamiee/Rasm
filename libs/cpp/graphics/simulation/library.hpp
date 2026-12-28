@@ -46,7 +46,7 @@ struct simulation_library {
 
     auto device() const -> id<MTLDevice> { return machine->device(); }
 
-    auto schedule(scheduling_pace pace) const -> graphics::scheduling::Schedule { return {*machine, queue, pace}; }
+    auto schedule(scheduling_pace pace, const std::uint32_t* _Nullable cancelled = nullptr) const -> graphics::scheduling::Schedule { return {*machine, queue, pace, nil, {.cancelled = cancelled}}; }
 };
 
 namespace graphics::simulation {

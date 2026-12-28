@@ -235,7 +235,7 @@ inline auto material_ice_growth::frame() const -> metal::float3x3 {
 [[gnu::always_inline]] inline auto material_ice::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state frozen = recessed(blocks.laid(held)) >> body >> tubes >> bubbles >> candling >> below;
     const Surface_state cut = cuts.strokes.active() ? worn_by(frozen, cuts) : frozen;
-    return pierced(glaze.body.ior > 0.0F ? cut >> glaze : cut);
+    return pierced(glaze.body.stated() ? cut >> glaze : cut);
 }
 
 #endif

@@ -103,14 +103,15 @@ auto frame_between(Plan& plan, const Imaging_flow& flow, Imaging_frame_between b
         {.resources = {pictures[0], pictures[1], motion.forward, motion.backward, fastest(motion.forward), fastest(motion.backward)}, .records = {Record{between}, Record{flow}}});
 }
 
-auto planned(const Imaging_flow& flow, const Imaging_frame_between* between, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const Imaging_frame_pair& pair, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    const auto& [flow, between] = pair;
     Plan plan{request, between != nullptr ? imaging_flow_role_picture : imaging_flow_role_forward};
-    return within("steps", flow.steps, 1.0, imaging_flow_most_steps)
-        .and_then([&] { return within("reach", flow.reach, 0.0, grid_longest_side); })
-        .and_then([&] { return between != nullptr ? within("tile", between->tile, 1.0, imaging_flow_most_tile) : std::expected<void, scheduling_refusal>{}; })
+    return within("flow.steps", flow.steps, 1.0, imaging_flow_most_steps)
+        .and_then([&] { return within("flow.reach", flow.reach, 0.0, grid_longest_side); })
+        .and_then([&] { return between != nullptr ? within("between.tile", between->tile, 1.0, imaging_flow_most_tile) : std::expected<void, scheduling_refusal>{}; })
         .transform([&] {
             const auto any = plane(scheduling_format_any, request.width, request.height);
-            const std::array pictures{plan.supplied(imaging_flow_role_first, any), plan.supplied(imaging_flow_role_second, any)};
+            const std::array pictures{plan.required(imaging_flow_role_first, any), plan.required(imaging_flow_role_second, any)};
             const auto levels = levels_within(flow, request);
             const auto content = plane(scheduling_format_rgba16_float, request.width, request.height);
             const auto leveled_picture = [&](Resource picture) {
@@ -128,7 +129,6 @@ auto planned(const Imaging_flow& flow, const Imaging_frame_between* between, con
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_flow_plan(const Imaging_flow* flow, const Imaging_frame_between* between, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal)
-    -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*flow, between, *request); }, storage, size, refusal);
+extern "C" auto imaging_flow_plan(const Imaging_frame_pair* pair, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*pair, *request); }, storage, size, refusal);
 }

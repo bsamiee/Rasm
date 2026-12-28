@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -16,6 +17,8 @@
 #include "outcome.hpp"
 #include "plan.h"
 #include "queue.hpp"
+#include "schedule.hpp"
+#include "transients.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -62,9 +65,15 @@ struct Operation {
     std::span<Bound> resources{};
     std::vector<id<MTLAllocation>> reached{};
     Stream* _Nullable stream{};
+    std::function<std::expected<id<MTLResource>, Failure>(const scheduling_resource&, const Shape&)> allocate{};
 };
 
 // --- [EXECUTION]
+
+struct Recording {
+    std::vector<Step> steps;
+    std::shared_ptr<const void> retained;
+};
 
 class Executor {
 public:
@@ -72,6 +81,7 @@ public:
 
     auto queue() const -> Queue& { return *queue_; }
 
+    auto steps(std::span<const Operation> operations) const -> std::expected<Recording, Failure>;
     auto prepare(std::span<const Operation> operations) const -> std::expected<double, Failure>;
     auto run(std::span<const Operation> operations, const Submission& submission = {}) const -> std::expected<void, Failure>;
     auto record(std::span<const Operation> operations, scheduling_commands& commands, id<NSObject> _Nullable __strong& retained) const -> std::expected<void, Failure>;
@@ -80,6 +90,7 @@ private:
     class Cache;
     class Lowering;
 
+    auto recorded(std::span<const Operation> operations, bool marked) const -> std::expected<Recording, Failure>;
     auto lowered(std::span<const Operation> operations, bool ahead) const -> std::expected<std::shared_ptr<Lowering>, Failure>;
 
     std::shared_ptr<Queue> queue_;

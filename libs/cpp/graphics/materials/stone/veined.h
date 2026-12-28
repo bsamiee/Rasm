@@ -1,12 +1,12 @@
 #pragma once
 
-#include "finish.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/flow.h"
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/primitives.h"
+#include "slabs.h"
 #include "veins.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -20,6 +20,7 @@ typedef struct ROLE(substance, 0.3F) material_ground {
     material_dispersion content MEANING("How the impurity gathers in layers, clouds, veils and strained places");
     material_constituent matrix MEANING("Mineral of the body");
     material_constituent impurity MEANING("Mineral dispersed in it");
+    float rise PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Height the impurity stands above the rest of a worn face, below 0 where it goes first") USUAL(-0.0002F, 0.0002F);
     material_constituent clast MEANING("Body of the pieces broken from another bed, that of the rest where it states none");
     float clasts PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pieces broken from that bed") USUAL(0.0F, 0.4F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of the impurity");
@@ -36,6 +37,7 @@ typedef struct ROLE(substance, 0.3F) material_ground {
 
 typedef struct ROLE(finish, 0.3F) material_flecks {
     material_constituent body MEANING("Mineral of a fleck, or the wall of a shell");
+    float rise PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Height it stands above a worn face, below 0 where it was lost") USUAL(-0.0005F, 0.0002F);
     float share PARAMETER(parameter_unit_one, 0.0F, 0.6F, "Share of the rock taken by the balls that hold the flecks");
     float size PARAMETER(parameter_unit_meter, 0.00001F, 0.5F, "Length of the largest fleck");
     float least PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Smallest length over largest within one generation");
@@ -93,7 +95,7 @@ inline auto material_ground::under(const Rock_place& at, const Flecks flecks) co
         const Dual<2> fraction = own > 0.0F ? enriched() : Dual<2>();
         const auto body = fraction.value > 0.0F ? mixed<Mixing::intimate>(bed, impurity, fraction.value) : bed;
         const float hardness = bed.hardness * impurity.hardness > 0.0F ? body.hardness : bed.hardness;
-        return specks.over(with<&material_constituent::hardness>(body, hardness), 1.0F, mix(bed.relief, impurity.relief, fraction));
+        return specks.over(with<&material_constituent::hardness>(body, hardness), 1.0F, fraction * rise);
     };
     const Overlay face = read(at.stock, flecks(at.stock));
     const material_constituent skin = face.constituent();
@@ -169,7 +171,7 @@ inline auto material_flecks::cover(const Surface_location at) const -> Dual<2> {
 
 inline auto material_flecks::operator()(const Surface_state held) const -> Surface_state {
     const Dual<2> area = cover(held.stock);
-    return held.replaced(body.surface(held.surface), area * opacity, 1U).raised(area * body.relief);
+    return held.replaced(body.surface(held.surface), area * opacity, 1U).raised(area * rise);
 }
 
 // --- [SLABS_AND_BLOCKS]
@@ -179,7 +181,7 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
     const auto flecked = [&](const Surface_location below) {
         return fold(Steps<material_fleck_kinds>(), Overlay{}, [&](const uint index, const Overlay& fleck) {
             const auto& kind = flecks[index];
-            return kind.share > 0.0F ? fleck.over(kind.body, kind.cover(below), kind.body.relief, kind.opacity) : fleck;
+            return kind.share > 0.0F ? fleck.over(kind.body, kind.cover(below), kind.rise, kind.opacity) : fleck;
         });
     };
     const Rock_place at = veined(motions, veins, sawn);

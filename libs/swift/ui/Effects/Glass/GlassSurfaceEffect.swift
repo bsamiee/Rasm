@@ -77,7 +77,7 @@ public enum GlassEffect: Sendable {
                 case let picture?: picture
                 case nil: try frosted(source, radius: radius, context: frame.context, session: textures.session, into: &graph)
                 }
-            try draw(in: frame).encode(source: source, destination: textures.destination, context: frame.context, into: &graph, image: backdrop)
+            try draw(in: frame).encode(source: source, destination: textures.destination, context: frame.context, into: &graph, levels: backdrop)
         }
 
         private func frosted(_ source: any MTLTexture, radius: CGFloat, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)?

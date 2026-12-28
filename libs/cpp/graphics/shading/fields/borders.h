@@ -25,7 +25,7 @@ typedef struct shading_border {
     float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Breadth of the border, inward from its outer edge") SUBJECT(pattern);
     float period PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance after which its figure repeats, fitted so that every side holds whole repeats") SUBJECT(pattern);
     float radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius of the outer edge at a round corner") SUBJECT(pattern);
-    uint32_t sides PARAMETER(parameter_unit_one, 0, shading_border_sides, "Sides of the outline: 4 for a rectangle, 3 or 5 and up for equal sides, 0 for a ring") SUBJECT(pattern);
+    uint32_t sides PARAMETER(parameter_unit_one, 0, shading_border_sides, "Sides of the outline: 4 for a rectangle, 3 or 5 and up for equal sides, fewer for a ring") SUBJECT(pattern);
     shading_border_corner corner SUBJECT(pattern);
 #ifdef __METAL_VERSION__
     template <int N>
@@ -115,7 +115,7 @@ template <int N>
             composed_of(held.along * pace, held.slope * pace), composed_of(-contour.distance / width, contour.slope * (-1.0F / width)), 1.0F, INFINITY, 0U, int(metal::floor(held.along * pace)), false
         };
     };
-    return sides == 0U ? ringed() : sides == 4U ? (corner == shading_border_corner_round ? rounded() : cornered(boxed())) : cornered(equal());
+    return sides < 3U ? ringed() : sides == 4U ? (corner == shading_border_corner_round ? rounded() : cornered(boxed())) : cornered(equal());
 }
 
 #endif

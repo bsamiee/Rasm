@@ -76,7 +76,7 @@ public enum BlurEffect: Sendable {
             return axes.map { axis in .inline { bounds in with { blur in blur.axis = axis }.inlinePass(in: EffectFrame(bounds: bounds, context: context, budget: budget)) } }
         }
 
-        public func inlinePass(in frame: EffectFrame) -> InlinePass { systemSigma.map { sigma in .gaussianBlur(radius: sigma) } ?? draw(in: frame).inline }
+        public func inlinePass(in frame: EffectFrame) -> InlinePass { systemSigma.map { sigma in .gaussianBlur(radius: sigma) } ?? draw(in: frame).inline(in: frame) }
 
         private var deviation: Float { Float(max(0.1, sigma ?? max(radius * 0.42, 0.5))) }
 
@@ -111,7 +111,12 @@ public enum BlurEffect: Sendable {
 
         public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
             let axes = radius.modulation?.needsLight == true ? [.both] : GaussianAxis.both.spatialOrder
-            return axes.map { axis in .inline { bounds in draw(along: axis, in: EffectFrame(bounds: bounds, context: context, budget: budget)).inline } }
+            return axes.map { axis in
+                .inline { bounds in
+                    let frame = EffectFrame(bounds: bounds, context: context, budget: budget)
+                    return draw(along: axis, in: frame).inline(in: frame)
+                }
+            }
         }
 
         public func draw(in frame: EffectFrame) -> EffectDraw { draw(along: .both, in: frame) }

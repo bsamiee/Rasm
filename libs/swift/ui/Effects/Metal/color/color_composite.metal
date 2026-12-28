@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "callable.h"
 #include "graphics/effects/color.h"
 #include "graphics/imaging/camera/vignetting.h"
 #include "graphics/imaging/color/channels.h"
@@ -14,12 +15,9 @@
 #include "graphics/imaging/film/emulsions.h"
 #include "graphics/imaging/filters/edges.h"
 #include "graphics/imaging/masks/keying.h"
-#include "view.h"
 #include "views.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline auto film_from(const float3 color, const Film_parameters, const Table_texels table) -> float3 { return Film_table{table}(color); }
 
 inline auto channels_applied(const float4 color, const float2, const Channels_parameters routes) -> float4 {
     const float4 input = unpremultiply(color);

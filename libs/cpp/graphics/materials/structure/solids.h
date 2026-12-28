@@ -113,7 +113,7 @@ typedef struct ROLE(finish, 0.1F) material_inclusions {
 
 typedef struct ROLE(finish, 0.2F) material_clefts {
     material_fractures cracks;
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth the cracks reach below the face, 0 for none");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth the cracks reach below the face, 0 for none, a set that states its own depth ending there where it is less");
     float air PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a crack that stayed open and turns light back");
     float hackle PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the largest steps a crack leaves as it runs");
     float stretch PARAMETER(parameter_unit_one, 0.0F, 50.0F, "Further length of a step along the run over its width");
@@ -342,13 +342,14 @@ inline auto material_clefts::over(const Surface_state held, const material_const
             const Fractured face = before.face.joined(found, radius);
             const float facing = -metal::dot(found.normal, pole);
             const float run = (found.edge.value + found.opening.value) / metal::max(facing, FLT_EPSILON);
+            const float deep = metal::min(depth, found.deep);
             const auto sheet = [&] {
                 const float3 strike = safe_normalize(metal::cross(found.normal, pole));
                 const float3 dip = metal::cross(found.normal, strike);
                 const float3 place = held.stock.point + run * pole;
                 const float3 stepped(metal::dot(place, strike), metal::dot(place, dip) / (1.0F + stretch), float(found.name & 0xFFFU) * hackle);
                 const float4 broken = wander(stepped, hackle, cracks.network.walls.hurst, 1.0F, frame.blur, branch(cracks.network.seed, 60U)).standard();
-                const float ended = 1.0F - smootherstep(1.0F - fraying, 1.0F, run / depth + ragged * broken.x);
+                const float ended = 1.0F - smootherstep(1.0F - fraying, 1.0F, run / deep + ragged * broken.x);
                 const float reflected = dielectric_fresnel(facing, 1.0F / host.ior);
                 return ended * 2.0F * reflected / (1.0F + reflected) * metal::saturate(air * (1.0F + contrast * broken.y));
             };
@@ -357,7 +358,7 @@ inline auto material_clefts::over(const Surface_state held, const material_const
                 const Dual<2> sharp = max(before.cut, line);
                 const Dual<2> cut = radius > 0.0F ? max(sharp, coverage(face.edge) * face.presence) : sharp;
                 const float4 passed = host.transmitted(2.0F * run);
-                const float share = facing > 0.0F && run < reach ? found.presence.value * sheet() * passed.a : 0.0F;
+                const float share = facing > 0.0F && run < deep * (1.0F + fraying) ? found.presence.value * sheet() * passed.a : 0.0F;
                 return Veiled{face, before.seen.behind(float3(1.0F), air * (line.value + (cut.value - sharp.value))).behind(passed.rgb, share), cut};
             };
             return found.presence.value > 0.0F ? seen() : Veiled{face, before.seen, before.cut};
@@ -366,11 +367,13 @@ inline auto material_clefts::over(const Surface_state held, const material_const
         return Veiled{displaced(cracks, frame, all.piece, all.state.face), all.state.seen, all.state.cut};
     };
     const Veiled split = active ? cracked() : Veiled{.face = {.stock = held.stock}};
-    const Surface_state body = older(held.with<&Surface_state::stock>(split.face.stock));
+    const bool parts = active && cracks.network.divides() && !cracks.filling.healed();
+    const Surface_pieces pieces = parts ? held.pieces.parted(with<&Surface_piece::depth>(split.face.shape, depth)) : held.pieces;
+    const Surface_state body = older(held.with<&Surface_state::stock, &Surface_state::pieces>(split.face.stock, pieces));
     const auto exposed = [&] {
         const auto& filling = cracks.filling;
-        const bool treated = filling.body.stated() || filling.core.stated() || filling.margin.stated() || filling.alteration_strength * filling.alteration_reach > 0.0F
-                             || cracks.motion.curl * cracks.motion.curl_reach != 0.0F;
+        const bool treated = filling.body.stated() || filling.core.stated() || filling.margin.stated() || filling.alteration_strength * filling.alteration_reach > 0.0F || filling.open > 0.0F
+                             || cracks.chips.active() || cracks.motion.curl * cracks.motion.curl_reach != 0.0F;
         const auto sealed = [&] { return mineralized(body, filled(cracks, split.face), uint2(material_solid_constituent_crack)); };
         return grown_over(apply_inclusion_optics(treated ? sealed() : body, split.seen, material_solid_constituent_crack), split.cut * -groove);
     };

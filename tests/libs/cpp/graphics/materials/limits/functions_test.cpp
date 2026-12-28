@@ -111,6 +111,20 @@ TEST_CASE("a mixture is never smoother than the smoother of its sides", "[limits
     CHECK(functions::mixed(one, other, share).lanes[roughness] >= std::min(one.lanes[roughness], other.lanes[roughness]) - 1e-3F);
 }
 
+TEST_CASE("a ground face shows the same share of stone near and far, however little of the form it took off", "[limits]") {
+    constexpr std::size_t side = 256;
+    constexpr float width = 128.0F;
+    const auto cut = GENERATE(0.2F, 0.45F, 3.0F);
+    const auto shown = std::views::indices(side * side) | std::views::transform([&](const std::size_t index) {
+        const auto at = [](const std::size_t place) { return (static_cast<float>(place) + 0.5F) * (width / static_cast<float>(side)); };
+        return functions::stony(cut, {at(index % side), at(index / side)}, 0.02F);
+    });
+    const float near = std::ranges::fold_left(shown, 0.0F, std::plus{}) / static_cast<float>(side * side);
+    const float far = functions::stony(cut, {0.0F, 0.0F}, 40.0F);
+    CAPTURE(cut, near, far);
+    CHECK(std::abs(far / near - 1.0F) < 0.12F);
+}
+
 TEST_CASE("marks press the same mean depth into a face whatever share of one a texel spans", "[limits]") {
     constexpr std::size_t side = 192;
     constexpr float width = 96.0F;

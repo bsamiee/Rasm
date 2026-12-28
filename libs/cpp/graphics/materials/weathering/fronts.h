@@ -95,10 +95,12 @@ struct Ground_noise {
         return {at.point.xy, metal::float2x2(at.dx.xy, at.dy.xy), Lattice_repeat::fitted(period, longest), {.detail = detail, .roughness = keep, .lacunarity = 2.0F}, gain, seed};
     }
 
-    auto operator[](const int lane) const -> Dual<2> {
+    auto whole(const int lane) const -> Dual<2> {
         const auto wave = fbm(branch(seed, uint(lane)), spectrum).tiled(int2(grid.count)).scaled(1.0F / grid.pitch);
-        return with<&Dual<2>::variance>(wave(point, pixel).pulled_back(pixel) * gain, 0.0F);
+        return wave(point, pixel).pulled_back(pixel) * gain;
     }
+
+    auto operator[](const int lane) const -> Dual<2> { return with<&Dual<2>::variance>(whole(lane), 0.0F); }
 };
 
 struct Front_ground {

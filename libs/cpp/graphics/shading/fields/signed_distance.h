@@ -3,6 +3,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "chain.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -212,6 +213,29 @@ static inline auto smooth_minimum(const Number first, const Number second, const
 template <typename Number>
 static inline auto smooth_maximum(const Number first, const Number second, const float smoothing) -> Number {
     return -smooth_minimum(-first, -second, smoothing);
+}
+
+template <int N>
+[[gnu::always_inline]] static inline auto exponential_maximum(const Dual<N>& first, const Dual<N>& second, const float rounding, const float least = -INFINITY) -> Dual<N> {
+    const bool later = second.value > first.value;
+    const Dual<N> high = select(first, second, later);
+    const Dual<N> low = select(second, first, later);
+    const auto rounded = [&]() __attribute__((always_inline)) {
+        const float2 scaled = metal::exp((float2(low.value, least) - high.value) / rounding);
+        const float total = 1.0F + (scaled.x - scaled.y);
+        const float2 share = float2(1.0F, scaled.x) / total;
+        const float2 power = share * share;
+        const metal::vec<float, N> slope = share.x * high.slope + share.y * low.slope;
+        const auto bent = [&](const Dual<N>& side) __attribute__((always_inline)) { return side.curvature + Dual<N>::outer(side.slope, (side.slope - slope) / rounding); };
+        return Dual<N>{
+            high.value + rounding * metal::log(total),
+            slope,
+            share.x * bent(high) + share.y * bent(low),
+            metal::dot(power, float2(high.variance, low.variance)),
+            power.x * high.slope_covariance + power.y * low.slope_covariance
+        };
+    };
+    return rounding > 0.0F && low.value > least ? rounded() : high;
 }
 
 template <typename Number>
@@ -603,9 +627,9 @@ struct Shape_program {
 
     template <typename Slots, typename Number>
     [[gnu::always_inline]] auto walked(const Number x, const Number y) const -> Shape_sample<Number> {
-        const Shape_walk<Shape_stack<Number, Slots>> start{instructions};
-        const auto step = [&](const uint, const Shape_walk<Shape_stack<Number, Slots>> held) __attribute__((always_inline)) { return held.stepped(x, y, pictures); };
-        return fold(Steps<metal_field_limit_instructions>(extent.count), start, step).stack.samples[0];
+        const auto step = [&](const device uchar* const record, const Shape_stack<Number, Slots> held)
+                              __attribute__((always_inline)) { return held.after(parameters_of<metal_field_instruction_parameters>(record), x, y, pictures); };
+        return fold_chain<metal_field_limit_instructions>(instructions, extent.count, Shape_stack<Number, Slots>{}, step).samples[0];
     }
 
     template <typename Number>

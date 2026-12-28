@@ -169,6 +169,8 @@ struct Transfer {
     std::size_t bytes{};
     std::size_t units{};
 
+    auto whole() const -> std::optional<NSRange> { return units > 0U ? std::optional{NSMakeRange(0U, units)} : std::nullopt; }
+
     template <std::convertible_to<id> Encoder>
     auto encode(Encoder encoder, NSRange part) const -> void;
 };
@@ -203,7 +205,12 @@ auto threadgroup_size(const Pass& pass, const Pipeline& pipeline) -> std::expect
 
 inline auto pass_of(const Pass& pass) -> std::optional<const Pass&> { return pass; }
 
-inline auto pass_of(const Step& step) -> std::optional<const Pass&> { return data::outcomes::borrowed(std::get_if<Pass>(&step)); }
+inline auto pass_of(const Step& step) -> std::optional<const Pass&> {
+    return step.visit<std::optional<const Pass&>>(data::outcomes::Overloaded{
+        [](const Pass& pass) static { return std::optional<const Pass&>{pass}; },
+        [](const data::outcomes::One_of<Fill, Copy, Command, Framework, Mapping> auto&) static { return std::optional<const Pass&>{}; }
+    });
+}
 
 auto passes_of(const auto& steps) -> std::vector<std::reference_wrapper<const Pass>> {
     std::vector<std::reference_wrapper<const Pass>> passes{};

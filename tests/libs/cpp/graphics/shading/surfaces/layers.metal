@@ -50,6 +50,15 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     output[index] = packed_float4(sum * (metal::select(1.0F, 4.0F * M_PI_F, brute_force) / float(paths_per_thread)));
 }
 
+[[kernel]] void mirrored_probe(device float* output [[buffer(0)]],
+    const device metal_surface_properties* surfaces [[buffer(1)]],
+    constant packed_float4& view [[buffer(2)]],
+    constant uint& repeats [[buffer(3)]],
+    const uint index [[thread_position_in_grid]]) {
+    const auto response = seen(surfaces[index / repeats], float4(view).xyz);
+    output[index] = fold(Steps<paths_per_thread>(), 0.0F, [&](const uint path, const float held) { return held + response.sample(draws(index, path)).mirrored.x; }) / float(paths_per_thread);
+}
+
 [[kernel]] void lamp_probe(device packed_float2* output [[buffer(0)]],
     const device metal_surface_properties* surfaces [[buffer(1)]],
     const device packed_float4* views [[buffer(2)]],

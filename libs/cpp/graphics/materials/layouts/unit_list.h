@@ -12,7 +12,9 @@
 
 typedef struct material_set_corner {
     packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Corner of the finished outline on the wall, y up");
-    float bulge PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bulge of the side that leaves it: tangent of a quarter of its arc, 0 straight, above 0 outward");
+    float bulge PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bulge of the side that leaves it: tangent of a quarter of its arc, 0 straight, above 0 away from the material");
+    uint16_t ring MEANING("Closed line of its unit it lies on: 0 for the outline, which runs counterclockwise, 1 and on for holes, which run clockwise. The last corner of a line joins its first");
+    uint16_t sawn MEANING("1 where the side that leaves it was cut, 0 where it was molded");
 } material_set_corner;
 
 MATERIAL_ROWS(material_set_corner);
@@ -22,12 +24,11 @@ typedef struct material_set_unit {
     packed_float2 along PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction of the length of that unit, radial for a voussoir");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and height of the face of that unit");
     uint32_t first_corner MEANING("First of its corners in the list all units share, counted from 0");
-    uint32_t corner_count MEANING("Corners of its outline, counterclockwise. 0 where the outline comes from a drawing and the row gives the rest");
+    uint32_t corner_count MEANING("Corners of its outline and then of each hole in it. 0 where a drawing gives the outline");
     uint32_t element MEANING("Identity shared by every piece and every face of one unit");
     uint32_t piece MEANING("Number of the piece where a cut parted the unit, 0 for the first");
     uint32_t kind ENTRY("kinds", "Kind of unit it is, as stretcher, header or voussoir");
     uint32_t lot ENTRY("lots", "Lot it came from");
-    uint32_t sawn MEANING("Bit of each side, from its first corner on, 1 where it was cut and 0 where it was molded");
     uint32_t region MEANING("Region it was found in, counted from 0");
     int32_t address MEANING("Place along its course, course from the bed datum up, and leaf into the wall")[3];
     float projection PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Distance its face stands proud of the wall line");
@@ -63,7 +64,7 @@ typedef struct material_unit_object {
     packed_float3 high PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Upper right corner at its back");
     material_landing along MEANING("What stands on the plumb line");
     material_landing up MEANING("What lies on the level line");
-    uint32_t object MEANING("Number of the object, which the draws of its units take in, 0 for none");
+    uint32_t object MEANING("Number of the object it belongs to. A single row serves every object");
     material_unit_choice_rows choices MEANING("Units the object keeps or exchanges");
 } material_unit_object;
 
@@ -92,8 +93,8 @@ typedef struct material_unit_measure {
 } material_unit_measure;
 
 static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 36U);
-static_assert(sizeof(material_set_corner) == 12U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
-static_assert(sizeof(material_set_unit) == 88U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 56U);
+static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
+static_assert(sizeof(material_set_unit) == 84U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
 static_assert(sizeof(material_unit_object) == 64U && alignof(material_unit_object) == 8U);
 
 #ifndef __METAL_VERSION__
@@ -108,11 +109,10 @@ typedef struct material_unit_region {
 } material_unit_region;
 
 typedef struct material_unit_request {
-    const material_unit_object* _Nullable object MEANING("What belongs to the wall, null for a layout that runs on from 0");
     const material_unit_region* _Nullable regions MEANING("Faces to list, any number, none for the whole face of the object. The middle of a unit decides the face it belongs to, or the place of a "
                                                           "cut piece nearest to that middle. Low sides of a box are included");
     size_t region_count;
-    size_t node MEANING("Stage of the graph that lays the units, counted from 1, 0 for the one whose units the finished surface shows");
+    size_t node MEANING("Stage of the design that lays the units, counted from 1, 0 for the one whose units the finished surface shows");
     material_unit_state state;
     float saw MEANING("Meters a saw cut takes where two pieces come out of one unit");
 } material_unit_request;
@@ -124,7 +124,7 @@ typedef struct material_unit_tally {
     uint32_t lot MEANING("Entry of the layout's lots, counted from 1, 0 for none");
     uint32_t whole MEANING("Units no edge or opening cuts, those laid in a smaller size included");
     uint32_t cut MEANING("Pieces edges and openings cut");
-    float area MEANING("Square meters of face on every region, joints left out");
+    float area MEANING("Square meters of face on every region, joints and holes left out");
     uint32_t reserved;
 } material_unit_tally;
 
@@ -162,7 +162,7 @@ typedef struct material_unit_start {
     uint32_t ordered MEANING("Whole units to buy, of every lot and size");
 } material_unit_start;
 
-static_assert(sizeof(material_unit_region) == 36U && sizeof(material_unit_request) == 40U && sizeof(material_unit_tally) == 40U);
+static_assert(sizeof(material_unit_region) == 36U && sizeof(material_unit_request) == 32U && sizeof(material_unit_tally) == 40U);
 static_assert(sizeof(material_unit_order) == 40U && sizeof(material_unit_list) == 104U && sizeof(material_unit_start) == 40U);
 
 #pragma clang assume_nonnull end

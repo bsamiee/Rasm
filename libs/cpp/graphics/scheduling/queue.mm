@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cstdint>
 #include <format>
 #include <functional>
 #include <mutex>
@@ -66,8 +67,7 @@ public:
 
     auto elapsed(NSData* _Nullable resolved) const -> std::optional<double> {
         std::array<std::uint64_t, 2> stamps{};
-        const bool whole = resolved.length >= sizeof stamps;
-        std::ranges::for_each(std::views::indices(whole ? 1UZ : 0UZ), [&](std::size_t) { [resolved getBytes:&stamps length:sizeof stamps]; });
+        [resolved getBytes:&stamps length:sizeof stamps];
         const auto [start, end] = stamps;
         return start != 0U && start != MTLCounterErrorValue && end != MTLCounterErrorValue && end > start ? std::optional{static_cast<double>(end - start) * period_} : std::nullopt;
     }
@@ -124,9 +124,9 @@ auto loaded(id<MTLDevice> device, const scheduling_shaders& shaders) -> std::exp
 auto record(Command_slot& slot, Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, bool whole, std::size_t index, const Step& step) -> std::expected<void, Failure> {
     const auto refused = [](std::string message) { return std::expected<void, Failure>{failure(Cause::unsupported, std::move(message))}; };
     const auto moved = [&](const Transfer& transfer) {
-        slot.order(storages(transfer.touched, index));
-        std::ranges::for_each(std::views::indices(transfer.units > 0U ? 1UZ : 0UZ), [&](std::size_t) {
-            transfer.encode(slot.encoder, NSMakeRange(0U, transfer.units));
+        std::ranges::for_each(transfer.whole(), [&](NSRange part) {
+            slot.order(storages(transfer.touched, index));
+            transfer.encode(slot.encoder, part);
             slot.workloads.add(transfers, static_cast<double>(transfer.bytes));
         });
     };
@@ -157,9 +157,15 @@ auto record(Command_slot& slot, Pipelines& pipelines, const std::shared_ptr<Timi
 
 // --- [METAL_3]
 
-auto is_transfer(const Step& step) -> bool { return std::holds_alternative<Fill>(step) || std::holds_alternative<Copy>(step); }
+enum class Kind : std::uint8_t { pass, transfer, lent };
 
-auto recordable(const Step& step) -> bool { return std::holds_alternative<Pass>(step) || is_transfer(step); }
+auto kind_of(const Step& step) -> Kind {
+    return step.visit<Kind>(data::outcomes::Overloaded{
+        [](const Pass&) static { return Kind::pass; },
+        [](const data::outcomes::One_of<Fill, Copy> auto&) static { return Kind::transfer; },
+        [](const data::outcomes::One_of<Command, Framework, Mapping> auto&) static { return Kind::lent; }
+    });
+}
 
 auto sampled(auto attachment, const Stopwatch& stopwatch, std::optional<NSUInteger> start, std::optional<NSUInteger> end) -> void {
     attachment.sampleBuffer = start || end ? stopwatch.samples() : nil;
@@ -170,17 +176,14 @@ auto sampled(auto attachment, const Stopwatch& stopwatch, std::optional<NSUInteg
 auto moved(std::span<const Step> steps, id<MTLBlitCommandEncoder> encoder, NSMutableSet<id<MTLAllocation>>* retained) -> std::expected<void, Failure> {
     const auto encode = [&](const Transfer& transfer) {
         std::ranges::for_each(transfer.touched, [&](const Access& access) { [retained addObject:access.resource]; });
-        std::ranges::for_each(std::views::indices(transfer.units > 0U ? 1UZ : 0UZ), [&](std::size_t) { transfer.encode(encoder, NSMakeRange(0U, transfer.units)); });
+        std::ranges::for_each(transfer.whole(), [&](NSRange part) { transfer.encode(encoder, part); });
     };
     const std::expected<void, Failure> untouched{};
     return data::outcomes::each(steps, [&](const Step& step) {
         return step.visit<std::expected<void, Failure>>(data::outcomes::Overloaded{
             [&](const Fill& fill) { return transfer_of(fill).transform(encode); },
             [&](const Copy& copy) { return transfer_of(copy).transform(encode); },
-            [&](const Pass&) { return untouched; },
-            [&](const Command&) { return untouched; },
-            [&](const Framework&) { return untouched; },
-            [&](const Mapping&) { return untouched; }
+            [&](const data::outcomes::One_of<Pass, Command, Framework, Mapping> auto&) { return untouched; }
         });
     });
 }
@@ -204,7 +207,7 @@ auto Queue::add(const scheduling_shaders& shaders) const -> std::expected<id<MTL
 
 // --- [PIPELINES] -----------------------------------------------------------------------
 
-auto Queue::prepare(std::span<const Kernel> kernels, const std::uint32_t* _Nullable cancelled) const -> std::expected<void, Failure> { return machine_->pipelines().prepare(kernels, cancelled); }
+auto Queue::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) const -> std::expected<void, Failure> { return machine_->pipelines().prepare(kernels, cancelled); }
 
 auto Queue::pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputePipelineState>, Failure> {
     return machine_->pipelines().find(kernel).transform([](const Pipeline& found) static { return found.state(); });
@@ -253,7 +256,8 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
             });
             [frame->encoder barrierAfterEncoderStages:MTLStageAll beforeEncoderStages:MTLStageAll visibilityOptions:every_write];
             [frame->encoder barrierAfterStages:MTLStageAll beforeQueueStages:MTLStageAll visibilityOptions:every_write];
-            whole ? [frame->encoder endEncoding] : void();
+            const id<MTL4ComputeCommandEncoder> closing = whole ? frame->encoder : nil;
+            [closing endEncoding];
             stamp(1U);
             frame->encoder = nil;
             [frame->resident commit];
@@ -275,7 +279,7 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
     const auto earlier = [&](id<MTLCommandBuffer> buffer) {
         const auto lent = std::make_shared<Lent_buffer>();
         lent->span = lending->stopwatch.samples() != nil ? lending->stopwatch.take() : std::nullopt;
-        const auto runs = steps | std::views::chunk_by([](const Step& left, const Step& right) static { return is_transfer(left) == is_transfer(right); }) | std::views::transform([](auto run) static {
+        const auto runs = steps | std::views::chunk_by([](const Step& left, const Step& right) static { return kind_of(left) == kind_of(right); }) | std::views::transform([](auto run) static {
             return std::span{run};
         }) | std::ranges::to<std::vector>();
         const auto fenced = [&](auto encoder, auto operation) {
@@ -301,7 +305,7 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
                     return scheduling::record(pipelines, passes_of(run), encoder, lent->resources).transform([&](const Workloads& added) { lent->workloads.append(added); });
                 });
             };
-            return is_transfer(run.front()) ? transfers() : dispatches();
+            return kind_of(run.front()) == Kind::transfer ? transfers() : dispatches();
         };
         const auto recorded = data::outcomes::each(std::views::enumerate(runs), [&](const auto& entry) {
             const auto& [index, run] = entry;
@@ -310,9 +314,10 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
         });
         [buffer addCompletedHandler:^(id<MTLCommandBuffer> done) {
             std::ranges::for_each(lent->span, [&](NSUInteger first) {
-                const auto elapsed = lending->stopwatch.elapsed([lending->stopwatch.samples() resolveCounterRange:NSMakeRange(first, 2U)]);
-                const bool completed = done.status == MTLCommandBufferStatusCompleted;
-                std::ranges::for_each(completed ? elapsed : std::nullopt, [&](double seconds) { lent->workloads.learn(seconds); });
+                const auto elapsed = lending->stopwatch.elapsed([lending->stopwatch.samples() resolveCounterRange:NSMakeRange(first, 2U)]).and_then([&](double seconds) {
+                    return done.status == MTLCommandBufferStatusCompleted ? std::optional{seconds} : std::nullopt;
+                });
+                std::ranges::for_each(elapsed, [&](double seconds) { lent->workloads.learn(seconds); });
                 lending->stopwatch.give(first);
             });
         }];
@@ -329,11 +334,11 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
     const auto recorded = [&]->std::expected<id<NSObject> _Nullable, Failure> {
         const auto conforms = [&](Protocol* protocol) -> bool { return [commands conformsToProtocol:protocol]; };
         const auto refused = [](std::string message) { return failure(Cause::unsupported, std::move(message)); };
-        const bool passes = std::ranges::all_of(steps, [](const Step& step) static { return std::holds_alternative<Pass>(step); });
+        const bool passes = std::ranges::all_of(steps, [](const Step& step) static { return kind_of(step) == Kind::pass; });
+        const bool recordable = std::ranges::none_of(steps, [](const Step& step) static { return kind_of(step) == Kind::lent; });
         return conforms(@protocol(MTL4CommandBuffer))           ? latest(static_cast<id<MTL4CommandBuffer>>(commands), nil)
                : conforms(@protocol(MTL4ComputeCommandEncoder)) ? within(static_cast<id<MTL4ComputeCommandEncoder>>(commands))
-               : conforms(@protocol(MTLCommandBuffer))
-                   ? (std::ranges::all_of(steps, recordable) ? earlier(static_cast<id<MTLCommandBuffer>>(commands)) : refused("a Metal 3 command buffer takes passes, fills and copies"))
+               : conforms(@protocol(MTLCommandBuffer)) ? (recordable ? earlier(static_cast<id<MTLCommandBuffer>>(commands)) : refused("a Metal 3 command buffer takes passes, fills and copies"))
                : conforms(@protocol(MTLComputeCommandEncoder)) ? (passes ? encoder(static_cast<id<MTLComputeCommandEncoder>>(commands)) : refused("a Metal 3 compute encoder takes passes alone"))
                                                                : failure(Cause::invalid, "commands are a command buffer or a compute encoder");
     };

@@ -14,7 +14,6 @@
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #endif
 
@@ -72,18 +71,7 @@ typedef struct effect_layer_style {
     uint32_t reserved;
 } effect_layer_style;
 
-typedef struct effect_layer_styles {
-    effect_layer_outline_source source MEANING("What carries the styles. Opacity with one region reads the distances of that region from the picture beside the layer");
-    float flow MEANING("Points over which regions run together");
-    packed_float2 origin MEANING("Place of the layer's corner among the lamps, in points right and down");
-    uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
-    uint32_t styles PARAMETER(parameter_unit_one, 0U, effect_layer_most_styles, "effect_layer_style rows after the regions, drawn in order from the bottom up");
-    uint32_t lines MEANING("effect_layer_line rows after the styles");
-    uint32_t lamps PARAMETER(parameter_unit_one, 0U, effect_layer_most_lamps, "metal_light rows after the lines, then the knots. Lengths are points, x to the right, y up and z toward the viewer");
-} effect_layer_styles;
-
 static_assert(sizeof(effect_layer_style) == 128U && alignof(effect_layer_style) == 4U && __builtin_offsetof(effect_layer_style, blending) == 80U);
-static_assert(sizeof(effect_layer_styles) == 32U && alignof(effect_layer_styles) == 4U);
 
 // --- [PRESETS]
 
@@ -199,7 +187,7 @@ struct Styled_shape {
 
     auto traced(const float2 offset, const float deviation) const -> Shape_contour {
         const Steps<effect_most_reads> steps(metal::max(at.site.reads, 1U));
-        const auto turned = rotation(math_tau * sample_sequence(as_type<uint2>(int2(metal::floor(at.site.texel()))), 0U, 0U)(0U).scalar());
+        const auto turned = rotation(math_tau * at.site.draw());
         const float3 sum = fold(steps, float3(0.0F), [&](const uint index, const float3 held) {
             const float2 away = turned * fibonacci_point(index, steps.count).gaussian();
             const float seen = at.sample(at.site.position - offset + deviation * away).a;
@@ -215,8 +203,8 @@ struct Styled_shape {
         const Site moved = with<&Site::position>(at.site, at.site.bounds.xy + middle + local * inverse);
         const auto stretched = [&](const Region_place place) -> Region_place {
             const float2 slope = place.contour.slope * inverse;
-            const float steepness = metal::any(slope != 0.0F) ? metal::length(slope) : 1.0F;
-            return {{place.contour.distance / steepness, slope / steepness, place.contour.width / steepness}, {place.place.along, place.place.slope * inverse, place.place.length}};
+            const float squeezed = safe_div(metal::length(slope), metal::length(place.contour.slope), 1.0F);
+            return {{place.contour.distance / squeezed, slope / squeezed, place.contour.width / squeezed}, {place.place.along, place.place.slope * inverse, place.place.length}};
         };
         const auto placed = [&](const effect_layer_region region) -> Outline_run { return {stretched(region_place(moved, region)), region}; };
         const effect_layer_region whole{.rectangle = float4(0.0F, 0.0F, at.site.bounds.zw)};
@@ -369,11 +357,14 @@ template <typename Shape>
         const effect_layer_style style = rows.styles[index];
         const auto filled = [&](const float4 color) -> Lit_layer { return {premultiply(color, style_share(style, shape, lamps, rows.knots)), float3(0.0F)}; };
         const auto lined = [&](const float4 color) -> Lit_layer {
+            constexpr float flattest = 0.5F;
             const effect_layer_line line = rows.lines[style.line - 1U];
             const Outline_run copy = shape.run(float2(style.offset), 0.5F * metal::max(line.width.x, line.width.y));
             const Site site = shape.at.site;
             const auto row = [&](const uint place) { return site.linear(site.colors[place]); };
-            const Region_place place{copy.place.contour.grown(style.spread), copy.place.place};
+            const Shape_contour contour = copy.place.contour;
+            const float steepness = metal::max(metal::length(contour.slope), flattest);
+            const Region_place place{Shape_contour{contour.distance / steepness, contour.slope / steepness, contour.width}.grown(style.spread), copy.place.place};
             return drawn(line, with<&Site::position>(site, site.position - float2(style.offset)), place, copy.region, line_colors(line, color, row));
         };
         const auto unseen = [&] {
@@ -418,21 +409,6 @@ template <typename Shape>
         };
         return style.color.w <= 0.0F || unseen() ? held : laid();
     });
-}
-
-// --- [LAYERS]
-
-template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_styles& record, const Layer_site<Layer> at) -> Lit_layer {
-    const Site site = at.site;
-    const float2 corner = float2(record.origin) + site.position - site.bounds.xy;
-    const Layer_rows rows = Layer_rows::after(site.payload, record.regions, record.styles, record.lines, record.lamps);
-    const Styled_shape shape{at, record.source, rows.regions, record.regions, record.flow};
-    const float4 base = site.linear(at.center());
-    const bool own = shape.drawn_by_opacity();
-    const float inside = own ? base.a : shape.covered(float2(0.0F), 0.0F, 0.0F);
-    const Layer_stack start{own ? float4(0.0F) : base, own ? base : inside * base, inside};
-    return styled(rows, record.styles, shape, Style_lamps{rows.lamps, record.lamps, float3(corner.x, -corner.y, 0.0F)}, inside, start).finished();
 }
 
 #endif

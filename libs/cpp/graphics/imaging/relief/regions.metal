@@ -3,6 +3,7 @@
 #include "domain.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
@@ -304,12 +305,7 @@ inline auto gram_determinant(const long3 moments) -> float {
             const long across = count * first.x + pairs;
             const long squared = first.x * (across + pairs) + pairs * (2 * count - 1) / 3;
             const metal::array<long, region_sums> sums{{count, across, count * first.y, squared, across * first.y, count * first.y * first.y}};
-            each(Steps<region_sums>(), [&](const uint index) {
-                device uint(&words)[2] = pieces[region.piece].sums[index];
-                const uint low = uint(sums[index]);
-                const uint prior = added(words[0], low);
-                added(words[1], uint(sums[index] >> 32) + uint(prior + low < prior));
-            });
+            each(Steps<region_sums>(), [&](const uint index) { return add_wide(pieces[region.piece].sums[index], sums[index]); });
         };
         number != 0U ? summed() : void();
     };
@@ -328,7 +324,7 @@ inline auto gram_determinant(const long3 moments) -> float {
     const uint number = grid_position().x;
     const device Region_piece& piece = pieces[number];
     const auto shaped = [&] {
-        const auto sum = [&](const uint index) { return as_type<long>(uint2(piece.sums[index][0], piece.sums[index][1])); };
+        const auto sum = [&](const uint index) { return wide_sum(piece.sums[index]); };
         const long texels = sum(0U);
         const long2 sums(sum(1U), sum(2U));
         const long2 middle = sums / texels;

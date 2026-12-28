@@ -22,6 +22,11 @@ auto steady_duration(double seconds) -> std::chrono::steady_clock::duration { re
 
 // --- [MACHINE] -------------------------------------------------------------------------
 
+Machine::Machine(std::unique_ptr<Pipelines> pipelines)
+    : pipelines_{std::move(pipelines)} {
+    dispatch_queue_set_specific(submissions_, this, this, nullptr);
+}
+
 auto Machine::open(std::unique_ptr<Pipelines> pipelines) -> std::expected<std::unique_ptr<Machine>, Failure> {
     const auto device = pipelines->device();
     std::unique_ptr<Machine> made{new Machine{std::move(pipelines)}};
@@ -47,8 +52,8 @@ auto Machine::usage() const -> scheduling_usage {
 struct Schedule::Charge {
     std::vector<Storage> accesses;
     std::shared_ptr<Timing> timing;
-    double portion;
-    double work;
+    double portion{};
+    double work{};
 };
 
 Schedule::Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace pace, id _Nullable backing, Timeline timeline, std::optional<std::uint64_t> memory)
@@ -95,8 +100,10 @@ auto Schedule::perform(std::ranges::random_access_range auto steps, Portion port
     return record([&] {
         auto& pipelines = machine_.pipelines();
         const auto passes = passes_of(steps);
+        landed_ = std::fmax(landed_, portion.first);
+        until_ = portion.last;
         const bool ready = std::ranges::all_of(passes, [&](const Pass& pass) { return pipelines.known(pass.kernel).has_value(); });
-        const auto prepared = [&] { return submit().and_then([&] { return pipelines.prepare(kernels_of(passes), timeline_.cancelled); }); };
+        const auto prepared = [&] { return submit().and_then([&] { return pipelines.prepare(kernels_of(passes), data::outcomes::borrowed(timeline_.cancelled)); }); };
         return (ready ? std::expected<void, Failure>{} : prepared()).and_then([&] {
             const auto measured = timeline_.share == nullptr
                                       ? std::vector<double>{}
@@ -121,7 +128,9 @@ auto Schedule::encode(const Step& step) -> std::expected<void, Failure> {
                                     : encode_transfer(charge(transfer.touched, machine_.transfer_cost_, static_cast<double>(transfer.bytes)), transfer, NSMakeRange(0U, transfer.units));
     };
     return step.visit<std::expected<void, Failure>>(data::outcomes::Overloaded{
-        [&](const Fill& fill) { return transfer_of(fill).and_then(moved); }, [&](const Copy& copy) { return transfer_of(copy).and_then(moved); }, [&](const auto& work) { return encode(work); }
+        [&](const Fill& fill) { return transfer_of(fill).and_then(moved); },
+        [&](const Copy& copy) { return transfer_of(copy).and_then(moved); },
+        [&](const data::outcomes::One_of<Pass, Command, Framework, Mapping> auto& work) { return encode(work); }
     });
 }
 
@@ -215,7 +224,7 @@ auto Schedule::wait() -> std::expected<void, Failure> {
 auto Schedule::finish(std::expected<void, Failure> recorded) -> std::expected<void, Failure> {
     return record([&] { return std::move(recorded); }).and_then([&] { return wait(); }).transform([&] {
         machine_.pipelines().save();
-        report(1.0);
+        report(until_);
     });
 }
 
@@ -276,7 +285,9 @@ auto Schedule::record(std::invocable auto operation) -> std::expected<void, Fail
 
 // --- [TURNS]
 
-auto Schedule::proceeds() const -> std::expected<void, Failure> { return stopped(timeline_.cancelled) ? failure(Cause::cancelled, "the caller stopped the work") : std::expected<void, Failure>{}; }
+auto Schedule::proceeds() const -> std::expected<void, Failure> {
+    return stopped(data::outcomes::borrowed(timeline_.cancelled)) ? failure(Cause::cancelled, "the caller stopped the work") : std::expected<void, Failure>{};
+}
 
 auto Schedule::claim(bool draining) -> std::expected<void, Failure> {
     struct Wait {
@@ -286,7 +297,7 @@ auto Schedule::claim(bool draining) -> std::expected<void, Failure> {
 
     const auto acquire = [&] {
         const auto thread = std::this_thread::get_id();
-        const auto until = [&] { return std::chrono::steady_clock::now() + steady_duration(static_cast<double>(pace_.timeout)); };
+        const auto until = [&] { return timeline_.now() + steady_duration(static_cast<double>(pace_.timeout)); };
         std::unique_lock held{machine_.state_mutex_};
         const auto wait = [&] {
             const auto place = machine_.arrivals_++;
@@ -295,11 +306,11 @@ auto Schedule::claim(bool draining) -> std::expected<void, Failure> {
             const auto waited = data::outcomes::iterate(Wait{.turn = machine_.turns_, .deadline = until()}, [&](const Wait& prior) -> std::expected<std::optional<Wait>, Failure> {
                 const bool open = machine_.available_.wait_for(held, steady_duration(static_cast<double>(pace_.command)), ready);
                 const bool same = machine_.owner_ != std::thread::id{} && machine_.turns_ == prior.turn;
-                const bool stuck = same && std::chrono::steady_clock::now() >= prior.deadline;
-                return open                                        ? std::expected<std::optional<Wait>, Failure>{std::nullopt}
-                       : !draining && stopped(timeline_.cancelled) ? failure(Cause::cancelled, "the caller stopped the work")
-                       : stuck                                     ? failure(Cause::interrupted, std::format("another schedule of this machine kept its command open for {} s", pace_.timeout))
-                                                                   : std::expected<std::optional<Wait>, Failure>{same ? prior : Wait{.turn = machine_.turns_, .deadline = until()}};
+                const bool stuck = same && timeline_.now() >= prior.deadline;
+                return open                                                                  ? std::expected<std::optional<Wait>, Failure>{std::nullopt}
+                       : !draining && stopped(data::outcomes::borrowed(timeline_.cancelled)) ? failure(Cause::cancelled, "the caller stopped the work")
+                       : stuck ? failure(Cause::interrupted, std::format("another schedule of this machine kept its command open for {} s", pace_.timeout))
+                               : std::expected<std::optional<Wait>, Failure>{same ? prior : Wait{.turn = machine_.turns_, .deadline = until()}};
             });
             machine_.line_.erase(place);
             return waited.transform([](const Wait&) static {});
@@ -345,16 +356,17 @@ auto Schedule::begin() -> std::expected<void, Failure> {
         return settle(ordered ? Machine::max_pending_buffers : 0UZ);
     };
     const auto opened = [&](Turn entered) { return claim(false).and_then(prior).and_then([&] { return reset(std::move(entered)); }); };
-    return frame_ != nullptr ? *completion_result_ : proceeds().and_then([&] { return clock_.enter(pace_, timeline_.cancelled); }).and_then(opened);
+    return frame_ != nullptr ? *completion_result_ : proceeds().and_then([&] { return clock_.enter(pace_, data::outcomes::borrowed(timeline_.cancelled)); }).and_then(opened);
 }
 
 auto Schedule::submit(bool settled) -> std::expected<void, Failure> {
     const auto send = [&] {
         const auto frame = frame_;
+        const auto now = timeline_.now;
         const id<MTL4CommandBuffer> commands = frame->commands;
         MTL4CommitOptions* const options = [MTL4CommitOptions new];
         [options addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
-            frame->completed = std::chrono::steady_clock::now();
+            frame->completed = now();
             const auto start = feedback.GPUStartTime;
             const auto elapsed = feedback.GPUEndTime - start;
             const auto wall = std::chrono::duration<double>(frame->completed - frame->submitted).count();
@@ -374,7 +386,7 @@ auto Schedule::submit(bool settled) -> std::expected<void, Failure> {
         [commands useResidencySet:frame->resident];
         [commands endCommandBuffer];
         frame_ = nullptr;
-        frame->submitted = std::chrono::steady_clock::now();
+        frame->submitted = now();
         dispatch_group_async(frame->commit_returned, machine_.submissions_, ^{
             frame->commit_result = contain([&] -> std::expected<void, Failure> {
                 const id<MTL4CommandBuffer> recorded = frame->commands;
@@ -406,7 +418,7 @@ auto Schedule::settle(std::size_t remaining) -> std::expected<void, Failure> {
         const auto observed = frame.seconds ? frame.seconds : alone;
         *frame.completion_result = drained(*frame.completion_result, outcome.transform([&] { std::ranges::for_each(observed, [&](double elapsed) { frame.workloads.learn(elapsed); }); }));
         landed_ += outcome && frame.completion_result == completion_result_ ? frame.completes : 0.0;
-        std::ranges::for_each(std::views::indices(landed_ > 0.0 ? 1UZ : 0UZ), [&](std::size_t) { report(std::fmin(landed_, 1.0)); });
+        report(std::fmin(landed_, until_));
         machine_.submissions_revoked_ = machine_.submissions_revoked_ || fault_of(frame.error) == Fault::submissions_refused;
         ++machine_.completed_count_;
         {
@@ -422,7 +434,7 @@ auto Schedule::settle(std::size_t remaining) -> std::expected<void, Failure> {
     const auto landed = data::outcomes::each(std::views::indices(pending), [&](std::size_t index) -> std::expected<void, Failure> {
         auto& frame = *machine_.command_slots_[machine_.completed_count_ % machine_.command_slots_.size()];
         const auto deadline = std::max(frame.submitted, frame.clock->completed()) + steady_duration(patience);
-        const auto left = std::chrono::duration<double>(deadline - std::chrono::steady_clock::now()).count();
+        const auto left = std::chrono::duration<double>(deadline - timeline_.now()).count();
         const bool wait = pending - index > remaining;
         const auto until = wait && left > 0.0 ? deadline_after(left) : DISPATCH_TIME_NOW;
         const bool completed = dispatch_group_wait(frame.commit_returned, until) == 0 && (!frame.commit_result || dispatch_semaphore_wait(frame.gpu_completed, until) == 0);

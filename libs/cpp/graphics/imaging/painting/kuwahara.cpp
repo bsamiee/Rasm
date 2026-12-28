@@ -76,6 +76,6 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_kuwahara_plan(const imaging_kuwahara* kuwahara, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto imaging_kuwahara_plan(const imaging_kuwahara* kuwahara, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::planned(*kuwahara, *request); }, storage, size, refusal);
 }

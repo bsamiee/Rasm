@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "callable.h"
 #include "graphics/effects/blur.h"
 #include "graphics/effects/coverage.h"
 #include "graphics/effects/light.h"
@@ -7,7 +8,6 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/textures.h"
-#include "view.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

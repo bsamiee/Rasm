@@ -7,7 +7,7 @@
 #include "graphics/shading/random/hash.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/color/program.h"
+#include "graphics/imaging/color/records.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"

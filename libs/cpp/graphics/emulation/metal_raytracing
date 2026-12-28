@@ -26,6 +26,9 @@ enum class forced_opacity { none, opaque, non_opaque };
 enum class curve_type { round, flat, all };
 enum class curve_basis { bspline, catmull_rom, linear, bezier, all };
 enum class triangle_cull_mode { none, front, back };
+enum class geometry_cull_mode { none = 0, triangle = 1, bounding_box = 2, curve = 4 };
+enum class opacity_cull_mode { none, opaque, non_opaque };
+enum class winding { clockwise, counterclockwise };
 
 constexpr auto operator|(const geometry_type left, const geometry_type right) -> geometry_type { return geometry_type(int(left) | int(right)); }
 
@@ -73,11 +76,25 @@ struct intersector {
 
     auto assume_curve_type(const curve_type) -> void {}
 
+    auto assume_curve_control_point_count(const uint) -> void {}
+
+    auto assume_identity_transforms(const bool) -> void {}
+
     auto accept_any_intersection(const bool) -> void {}
 
     auto force_opacity(const forced_opacity) -> void {}
 
     auto set_triangle_cull_mode(const triangle_cull_mode) -> void {}
+
+    auto set_geometry_cull_mode(const geometry_cull_mode) -> void {}
+
+    auto set_opacity_cull_mode(const opacity_cull_mode) -> void {}
+
+    auto set_triangle_front_facing_winding(const winding) -> void {}
+
+    auto set_base_id(const uint) -> void {}
+
+    auto set_geometry_multiplier(const uint) -> void {}
 
     template <typename... Structure>
     auto intersect(const ray, const acceleration_structure<Structure...> scene, const auto&...) const -> result_type {

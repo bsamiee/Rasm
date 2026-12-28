@@ -4,5 +4,6 @@ module ReconstructionLayout {
     umbrella "."
     exclude header "denoised_scaling.hpp"
     exclude header "frames.h"
+    exclude header "requests.hpp"
     export *
 }

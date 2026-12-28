@@ -7,7 +7,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
-#include "program.h"
+#include "records.h"
 #include "transfers.h"
 #endif
 
@@ -151,10 +151,11 @@ template <typename Table>
     return metal::is_null_texture(parameters.volume) ? cube_from(color, parameters, parameters.lattice) : held();
 }
 
-[[gnu::always_inline, gnu::flatten]] inline auto channel_curve_applied(const float3 color, const Channel_curve_parameters parameters) -> float3 {
+template <typename Table>
+[[gnu::always_inline, gnu::flatten]] inline auto channel_curve_from(const float3 color, const Channel_curve_parameters parameters, const Table table) -> float3 {
     const auto entries = [&](const uint3 index) {
-        const float3 first = table_entry(parameters.table, index.x).rgb;
-        return metal::all(index == index.x) ? first : float3(first.r, table_entry(parameters.table, index.y).g, table_entry(parameters.table, index.z).b);
+        const float3 first = table_entry(table, index.x).rgb;
+        return metal::all(index == index.x) ? first : float3(first.r, table_entry(table, index.y).g, table_entry(table, index.z).b);
     };
     const auto coded = [&] {
         constexpr float limit = float(metal::numeric_limits<half>::max());
@@ -180,7 +181,7 @@ template <typename Table>
         return metal::all(exact) ? sample : metal::select(metal::mix(sample, entries(uint3(metal::ceil(position))), position - lower), sample, exact);
     };
     const auto inverse = [&](const Monotonic_span_parameters span, const uint channel) {
-        const auto entry = [&](const uint index) { return table_entry(parameters.table, index)[channel]; };
+        const auto entry = [&](const uint index) { return table_entry(table, index)[channel]; };
         const uint start = uint(span.start);
         const float first = entry(start);
         const uint end = uint(span.end);
@@ -207,6 +208,10 @@ template <typename Table>
         return parameters.hue_adjust != 0U && present(color) ? restored(value) : value;
     };
     return parameters.length == 0U ? color : mapped();
+}
+
+[[gnu::always_inline, gnu::flatten]] inline auto channel_curve_applied(const float3 color, const Channel_curve_parameters parameters) -> float3 {
+    return channel_curve_from(color, parameters, parameters.table);
 }
 
 inline auto affine_applied(const float3 color, const Affine_parameters parameters) -> float3 { return (transform(parameters.matrix) * float4(color, 1.0F)).rgb; }

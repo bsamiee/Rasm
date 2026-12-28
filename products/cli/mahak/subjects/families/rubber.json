@@ -5,7 +5,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_molded", "base": "rubber_studded", "body": { "color": [0.062, 0.06, 0.059], "roughness": 0.6 } },
-            { "stage": "material_dust", "base": "household", "hiding": 0.25 }
+            { "stage": "material_dust", "base": "household", "years": 0.146, "up": [0.0, 0.0, 1.0] }
         ]
     },
     { "name": "epdm-poured", "title": "Poured EPDM Rubber Sports Surface, Brick Red_8561_Poliigon", "width": 2.5, "formed": [{ "stage": "material_molded", "base": "epdm_granules", "body": { "color": [0.124, 0.041, 0.027] } }] },

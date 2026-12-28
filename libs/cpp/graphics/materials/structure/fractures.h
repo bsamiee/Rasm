@@ -64,10 +64,13 @@ typedef struct material_fracture_filling {
     float fade PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance an asymmetric filling fades into the host beyond its bare wall, 0 for none") USUAL(0.003F, 0.025F);
     float bead PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Usual length of a bead along the fracture, or of a grain across a wide one, 0 for no beads") USUAL(0.003F, 0.03F);
     float beading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of opening, residue and core lost between beads, hairlines breaking up at 1") USUAL(0.3F, 1.0F);
+    float rise PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height the filling stands above its walls, below 0 where it sank or wore away") USUAL(-0.005F, 0.002F);
+    float core_rise PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height the core stands above them") USUAL(-0.005F, 0.002F);
+    float margin_rise PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height the residue stands above them") USUAL(-0.002F, 0.001F);
 #ifdef __METAL_VERSION__
-    auto healed() const -> bool { return body.stated() && body.relief >= 0.0F && open <= 0.0F; }
+    auto healed() const -> bool { return body.stated() && rise >= 0.0F && open <= 0.0F; }
 
-    auto floor() const -> float { return metal::max(-body.relief, 0.0F); }
+    auto floor() const -> float { return metal::max(-rise, 0.0F); }
 
     auto bead_width() const -> float { return bead / 8.0F; }
 
@@ -168,9 +171,11 @@ typedef struct ROLE(finish, 1.0F) material_fractures {
 
     auto parted(const Surface_state held, const struct Fractured& found) const -> Surface_state;
 
-    auto over(const Surface_state held, const Dual<2> scale) const -> Surface_state;
+    auto lost(const Surface_state held, const Dual<2> scale) const -> Surface_loss;
+
+    auto finished(const Surface_state held, const Surface_state found, const Dual<2> scale) const -> Surface_state;
 #endif
-    STAGE
+    BREAK
 } material_fractures;
 
 #ifdef __METAL_VERSION__
@@ -445,9 +450,12 @@ struct Filled {
     Dual<2> share;
     Dual<2> margin;
     Dual<2> rise;
+    Dual<2> crest MEANING("Height of the mineral itself, by its bands and core");
+    float edged MEANING("Height of the residue itself");
     float3 kept;
     float light;
     float worn MEANING("Share of the area that shows a broken lip");
+    Dual<2> taken MEANING("Meters of that rise the crack and its chips took off the face, above 0");
 };
 
 template <typename State>
@@ -1259,10 +1267,11 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     const Dual<2> lift = found.lift(set.motion, scale);
     const Dual<2> band = saturate(filling.banding * layered[2]);
     const material_constituent body = share.value > 0.0F ? mixed<Mixing::intimate>(mixed<Mixing::intimate>(mineral, residual, band.value), interior, core.value) : mineral;
-    const Dual<2> relief = mix(mix(mineral.relief, residual.relief, band), interior.relief, core);
+    const float edged = filling.margin.stated() ? filling.margin_rise : filling.rise;
+    const Dual<2> crest = mix(mix(filling.rise, edged, band), filling.core.stated() ? filling.core_rise : filling.rise, core);
     const Dual<2> face = found.presence.value > 0.0F ? found.presence * coverage(-found.edge) : Dual<2>();
     const Chipped chip = set.chips.lost(-found.edge, face, found.stock, branch(set.network.seed, splinters));
-    const Dual<2> rise = share * relief + margin * residual.relief + lift + (1.0F - share) * (found.settled * scale) - slot.depth - chip.loss;
+    const Dual<2> rise = share * crest + margin * edged + lift + (1.0F - share) * (found.settled * scale) - slot.depth - chip.loss;
     return {
         body,
         residual,
@@ -1270,9 +1279,12 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         share,
         margin,
         rise,
+        crest,
+        edged,
         metal::mix(float3(1.0F), float3(filling.alteration), metal::saturate(filling.alteration_strength * found.altered * found.gathering(filling.alteration_spread).value)),
         slot.light,
-        chip.share.value
+        chip.share.value,
+        slot.depth + chip.loss
     };
 }
 
@@ -1313,11 +1325,21 @@ template <typename Older>
     return fractured(set, fractures(set, held, scale), held, older, scale);
 }
 
-[[gnu::always_inline]] inline auto material_fractures::over(const Surface_state held, const Dual<2> scale) const -> Surface_state {
-    const Fractured found = fractures(*this, Fracture_ground::on(held), scale);
-    return mineralized(held.with<&Surface_state::pieces>(parted_by(*this, held.pieces, found)), filled(*this, found, scale), uint2(1U, 2U));
+[[gnu::always_inline]] inline auto material_fractures::lost(const Surface_state held, const Dual<2> scale) const -> Surface_loss {
+    const Fractured crack = fractures(*this, Fracture_ground::on(held), scale);
+    return {filled(*this, crack, scale).taken, crack.stock};
 }
 
-[[gnu::always_inline]] inline auto material_fractures::operator()(const Surface_state held) const -> Surface_state { return over(held, 1.0F); }
+[[gnu::always_inline]] inline auto material_fractures::finished(const Surface_state held, const Surface_state found, const Dual<2> scale) const -> Surface_state {
+    const Fractured crack = fractures(*this, with<&Fracture_ground::worn>(Fracture_ground::on(found), held.surroundings.worn.value), scale);
+    const Filled laid = filled(*this, crack, scale);
+    return mineralized(held, laid, uint2(1U, 2U))
+        .with<&Surface_state::site, &Surface_state::stock, &Surface_state::pieces>(found.site, found.stock, parted_by(*this, held.pieces, crack))
+        .raised(laid.taken);
+}
+
+[[gnu::always_inline]] inline auto material_fractures::lost(const Surface_state held) const -> Surface_loss { return lost(held, 1.0F); }
+
+[[gnu::always_inline]] inline auto material_fractures::operator()(const Surface_state held, const Surface_state found) const -> Surface_state { return finished(held, found, 1.0F); }
 
 #endif

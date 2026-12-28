@@ -17,7 +17,7 @@ if(TARGET rasm-materials_listing)
     get_target_property(listing rasm-materials_listing SOURCES)
 else()
     set(listing "${CMAKE_CURRENT_BINARY_DIR}/stages.json")
-    material_listing("${listing}" "" "" ${stages})
+    package_listing("${listing}" PACKAGES graphics/materials graphics/shading)
 endif()
 
 # --- [SUPPORT] --------------------------------------------------------------------------
@@ -38,7 +38,14 @@ discover_cases(${PROJECT_NAME})
 
 # --- [STAGES]
 
-set(controls "${jq}" -nRr -L "${CMAKE_CURRENT_SOURCE_DIR}")
+set(controls
+    "${jq}"
+    -nRr
+    -L
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    -L
+    "${listing_program}"
+)
 foreach(folder IN LISTS folders)
     cmake_path(GET folder FILENAME family)
     file(GLOB sources "${folder}/*.metal")

@@ -350,11 +350,12 @@ struct Base_lobes {
             const float3 normal = safe_normalize(seen + light);
             return substance.facets.over([&](const Microfacets facets) {
                 const Scattered reflected = facets.mirrored(seen, light, radius, [&](const float cosine) { return substance.reflectance(cosine); });
-                return Scattered{glints(facets, normal, radius) * reflected.value, reflected.density};
+                const float flashing = glints(facets, normal, radius);
+                return Scattered{flashing * reflected.value, reflected.density, flashing * reflected.mirrored};
             });
         };
-        const Scattered seen = mixed(retroreflection, [&] { return lobe(view); }, [&] { return lobe(returning()); });
-        return {seen.value, luminance(outgoing.mirrored) * seen.density};
+        const Scattered seen = mixed(retroreflection, [&] { return lobe(view); }, [&] { return with<&Scattered::mirrored>(lobe(returning()), float3(0.0F)); });
+        return {seen.value, luminance(outgoing.mirrored) * seen.density, seen.mirrored};
     }
 
     auto transmitted(const float3 light) const -> Scattered {
@@ -573,7 +574,8 @@ struct Over_lobes {
         const auto returned = [&]() -> Scattered {
             const Scattered reflected = top.lobe.evaluate(view * top.frame, local, radius);
             const float3 repeating = M_1_PI_F * cosine * trap.held(top.lobe, below[0], local, inside) * crossing * repeated.reflected;
-            return {coverage * top.underside * reflected.value + repeating, luminance(mirrored) * reflected.density};
+            const float3 share = coverage * top.underside;
+            return {share * reflected.value + repeating, luminance(mirrored) * reflected.density, share * reflected.mirrored};
         };
         const auto passed = [&](const uint medium, const Scattered sum) {
             const float bends = float(medium == 0U);
@@ -581,7 +583,8 @@ struct Over_lobes {
             const auto seen = [&] {
                 const Scattered under = below[medium].evaluate(metal::mix(light, inside, bends), metal::mix(radius, radius / index, bends));
                 const float3 glossy = below[medium].outgoing.glossy();
-                return sum + Scattered{share * under.value, safe_div(luminance(reaching(medium, measure * through, coverage) * glossy), luminance(glossy)) * under.density};
+                const float drawn = safe_div(luminance(reaching(medium, measure * through, coverage) * glossy), luminance(glossy));
+                return sum + Scattered{share * under.value, drawn * under.density, share * under.mirrored};
             };
             return metal::any(share > 0.0F) ? seen() : sum;
         };
@@ -716,6 +719,7 @@ Over(Top, Below) -> Over<Top, Below>;
 struct Sampled {
     float3 direction;
     float3 throughput;
+    float3 mirrored;
     float density;
     bool enters;
 };
@@ -732,7 +736,7 @@ struct Response {
         const Scattered scattered = lobes.evaluate(light, radius);
         const float cosine = metal::dot(light, horizon[2]);
         const float spread = metal::max(cosine * luminance(lobes.outgoing.upward), -cosine * luminance(lobes.outgoing.downward));
-        return {scattered.value, safe_div(metal::fma(M_1_PI_F, spread, scattered.density), total)};
+        return with<&Scattered::density>(scattered, safe_div(metal::fma(M_1_PI_F, spread, scattered.density), total));
     }
 
     template <typename Evaluate>
@@ -753,6 +757,7 @@ struct Response {
         return {
             .direction = direction,
             .throughput = safe_div(seen.value, float3(seen.density)) + float(enters) * safe_div(total, entering) * held.entering,
+            .mirrored = safe_div(seen.mirrored, float3(seen.density)),
             .density = seen.density,
             .enters = enters,
         };

@@ -89,6 +89,33 @@ template <typename Change>
     return with<&metal_surface_properties::fuzz>(changed, surface.fuzz.a > 0.0F ? toned(surface.fuzz) : surface.fuzz);
 }
 
+// --- [MOISTURE]
+
+[[gnu::always_inline]] static inline auto imbibed(const thread metal_surface_properties& surface, const float filled, const float liquid) -> metal_surface_properties {
+    constexpr float clearest = 1.0F / 256.0F;
+    const float remaining = metal::max(metal::mix(1.0F, scattering_ratio(surface.ior, 1.0F, liquid), filled), clearest);
+    const metal_surface_properties cleared = repigmented(surface, [&](const Pigment dry) { return Pigment{dry.absorption, dry.scattering * remaining}; });
+    return with<&metal_surface_properties::diffuse_roughness>(cleared, surface.diffuse_roughness * (1.0F - filled));
+}
+
+[[gnu::always_inline]] static inline auto wetted(const thread metal_surface_properties& surface, const float porosity, const float moisture, const float liquid) -> metal_surface_properties {
+    constexpr float crossed = 0.253F;
+    constexpr float lining = 0.23F;
+    constexpr float lined = 0.68F;
+    constexpr float closing = 11.0F;
+    const float open = metal::mix(-expm1(-porosity / crossed), float(porosity > 0.0F), surface.thin_wall);
+    const float held = metal::saturate(moisture);
+    const float closed = metal::powr(held, closing);
+    const float film = open * closed * (1.0F - surface.coat.a);
+    const Mixture coats = Mixture::of(0.5F, {surface.coat.a, film});
+    return with<&metal_surface_properties::coat, &metal_surface_properties::coat_ior, &metal_surface_properties::coat_roughness, &metal_surface_properties::coat_darkening>(
+        imbibed(surface, open * metal::mix(closed, expm1(-held / lining) / expm1(-1.0F / lining), lined), liquid),
+        float4(coats.mean(surface.coat.rgb, float3(1.0F)), surface.coat.a + film),
+        coats.mean(surface.coat_ior, liquid),
+        variance_roughness(coats.weights.x * roughness_variance(surface.coat_roughness)),
+        coats.weights.x * surface.coat_darkening);
+}
+
 }
 
 #endif

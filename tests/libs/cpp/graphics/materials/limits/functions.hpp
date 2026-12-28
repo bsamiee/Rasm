@@ -57,6 +57,8 @@ auto mixed(const Surface& first, const Surface& second, float share) -> Surface;
 
 auto pressed(const Marks& marks, std::array<float, 2> at, float texel) -> float;
 
+auto stony(float cut, std::array<float, 2> at, float texel) -> float;
+
 auto tilted(const Plane& plane, std::array<float, 2> slope) -> std::array<float, 3>;
 
 auto damp_height(Wall wall, float years) -> float;

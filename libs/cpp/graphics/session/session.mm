@@ -84,7 +84,7 @@ auto performed(const graphics_operation* operations, std::size_t count, Work wor
                      | std::ranges::to<std::vector>();
     const auto ready = std::views::zip_transform(entered, stated, resources) | std::ranges::to<std::vector>();
     auto outcome = std::invoke(std::move(work), std::span{ready});
-    std::ranges::for_each(std::views::zip(stated, resources), [&](const auto& row) {
+    std::ranges::for_each(std::views::zip(stated, resources) | std::views::filter([&](const auto&) { return outcome.has_value(); }), [&](const auto& row) {
         const auto& [operation, made] = row;
         std::ranges::for_each(std::views::zip(resources_of(operation), made), handed);
     });

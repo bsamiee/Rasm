@@ -27,11 +27,12 @@ typedef enum __attribute__((flag_enum, enum_extensibility(closed))) effect_cloud
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("The deck the air of a sounding forms. Rows rise, and the first stands on the ground. Only what derived names is worked out, so every other number stays the author's")
-effect_cloud_deck effect_cloud_formed(const effect_cloud_deck* deck, const shading_weather_level* levels, size_t count, effect_cloud_derived_flags derived);
+[[gnu::nothrow]] MEANING(
+    "The deck the air of a sounding forms. Rows rise, and the first stands on the ground, from which a deck counts its heights. Only what derived names is worked out, so every other number stays "
+    "the author's") effect_cloud_deck effect_cloud_formed(const effect_cloud_deck* deck, const shading_weather_level* levels, size_t count, effect_cloud_derived_flags derived);
 
-MEANING("Meters a second the wind at the height of a deck carries it along x and z, which a host multiplies by time into its travel")
-packed_float2 effect_cloud_drift(const effect_cloud_deck* deck, const shading_weather_level* levels, size_t count);
+[[gnu::nothrow]] MEANING("Meters a second the wind at the height of a deck carries it along x and z, which a host multiplies by time into its travel") packed_float2
+    effect_cloud_drift(const effect_cloud_deck* deck, const shading_weather_level* levels, size_t count);
 
 #pragma clang assume_nonnull end
 

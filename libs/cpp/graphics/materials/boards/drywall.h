@@ -26,11 +26,12 @@ enum { material_joint_coats = 4 };
 typedef struct ROLE(substance, 1.0F) material_drywall {
     material_units boards MEANING("Boards as they are hung, with the taper of their long edges and the gaps beneath the tape");
     material_constituent face MEANING("Paper of a board");
-    material_matrix compound MEANING("Filler over joints and fixings, the relief of its body the height it stands at a tapered joint and its grit the pits air left");
+    material_matrix compound MEANING("Filler over joints and fixings, its grit the pits air left");
     float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Open share of the paper, which drinks less of a paint than the filler does") USUAL(0.1F, 0.3F);
     uint32_t coats PARAMETER(parameter_unit_one, 0, material_joint_coats, "Coats of filler over the tape, each wider than the one below, 0 for an untaped joint");
     float band PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from a tapered joint to where the last coat ends") USUAL(0.08F, 0.2F);
     float butt PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Width of the filler over a butt joint, whose ends have no taper, against that distance") USUAL(1.5F, 3.0F);
+    float build PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height the filler stands at a tapered joint") USUAL(0.0F, 0.0005F);
     float crown PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Further height of the filler over a butt joint, where the tape stands on the paper") USUAL(0.0005F, 0.002F);
     float ridge PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Height of the line a knife left at the edge of each coat") USUAL(0.0F, 0.0001F);
     float feather PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its width over which a coat thins to nothing") USUAL(0.3F, 0.9F);
@@ -75,9 +76,9 @@ inline auto material_drywall::operator()(const Surface_state substrate) const ->
     const float fixed = float(unit_draws(uint2(fixing.key)).x < popped);
     const Dual<2> spotted = fixing.cover;
     const Dual<2> filled = max(joint.build, spotted);
-    const Dual<2> sheet = hung.height + face.relief;
+    const Dual<2> sheet = hung.height;
     const Surface_state filler = filled.value > 0.0F ? compound(hung) : hung;
-    const Dual<2> bedded = hung.bed + (filler.height - hung.height) + (butted ? crown : 0.0F);
+    const Dual<2> bedded = hung.bed + (filler.height - hung.height) + build + (butted ? crown : 0.0F);
     const Dual<2> taping = taped && print > 0.0F ? coverage(away - 0.5F * tape, 0.1F * tape) * print : Dual<2>();
     const Dual<2> rubbed = sanding.active() && filled.value > 0.0F ? sanding.relief(straight_guide(at, 0.0F)) * filled : Dual<2>();
     const Dual<2> body = mix(sheet, bedded, joint.build, 1.0F) + joint.ridges + taping + spotted * metal::mix(dish, pop, fixed) + rubbed;

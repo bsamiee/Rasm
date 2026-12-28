@@ -67,7 +67,7 @@ public:
     explicit Plane(std::size_t count)
         : amounts_(count) {}
 
-    auto add(std::size_t index, double amount) -> void { std::atomic_ref{amounts_[index]}.fetch_add(std::llround(amount * unit), std::memory_order_relaxed); }
+    auto add(std::size_t index, float amount) -> void { std::atomic_ref{amounts_[index]}.fetch_add(std::llround(static_cast<double>(amount) * unit), std::memory_order_relaxed); }
 
     auto operator[](std::size_t index) const -> float { return static_cast<float>(static_cast<double>(amounts_[index]) / unit); }
 
@@ -83,7 +83,7 @@ struct Share {
 
 class Shower {
 public:
-    Shower(const mesh_scene& scene, std::uint32_t body, const mesh_atlas& atlas, const mesh_rain& rain)
+    Shower(const mesh_scene& scene [[clang::lifetimebound]], std::uint32_t body, const mesh_atlas& atlas [[clang::lifetimebound]], const mesh_rain& rain)
         : scene_{scene},
           body_{body},
           atlas_{atlas},
@@ -166,7 +166,7 @@ auto Shower::wet(Plane& plane, const mesh_site& site, float mass) -> void {
     const auto deposited = [&](std::uint32_t triangle) {
         const float area = texel_area(triangle);
         const Eigen::Vector2f texel = atlas_.texels(triangle) * Eigen::Vector3f{1.0F - site.weights.x - site.weights.y, site.weights.x, site.weights.y};
-        settle(texel, atlas_.charts[triangle], [&](std::size_t index, float share) { plane.add(index, static_cast<double>(mass) * share / area); });
+        settle(texel, atlas_.charts[triangle], [&](std::size_t index, float share) { plane.add(index, mass * share / area); });
     };
     std::ranges::for_each(drawn(site.body, site.triangle) ? std::optional{site.triangle} : std::nullopt, deposited);
 }
@@ -182,7 +182,7 @@ auto Shower::run(const Drop& drop, const Eigen::Vector3f& heading, float length,
         const auto corners = atlas_.texels(triangle);
         std::ranges::for_each(std::views::indices(pieces), [&](std::uint32_t piece) {
             const float at = length * (static_cast<float>(piece) + 0.5F) / static_cast<float>(pieces);
-            const double carried = static_cast<double>(share * drop.mass * std::exp(-rain_.absorption * at)) * length / pieces / area;
+            const float carried = share * drop.mass * std::exp(-rain_.absorption * at) * length / (static_cast<float>(pieces) * area);
             settle(corners * (drop.weights + at * change), atlas_.charts[triangle], [&](std::size_t index, float held) {
                 right_.add(index, carried * held * heading.dot(right));
                 down_.add(index, carried * held * heading.dot(down));

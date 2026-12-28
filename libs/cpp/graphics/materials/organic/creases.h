@@ -1,6 +1,7 @@
 #pragma once
 
 #include "anatomy.h"
+#include "graphics/materials/stage.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"

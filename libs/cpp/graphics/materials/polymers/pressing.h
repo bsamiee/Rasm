@@ -38,7 +38,7 @@ typedef struct ROLE(finish, 0.1F) material_granules {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_granules::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_granules::operator()(const Surface_state held) const -> Surface_state {
     struct Picked {
         float3 own;
         float3 sum;
@@ -61,8 +61,13 @@ inline auto material_granules::operator()(const Surface_state held) const -> Sur
         const float3 tone = metal::mix(mean, picked.own * lognormal(shade, normal_quantile(draw.y)), found.seen) * uneven(held.stock, patch, mottling, branch(seed, 1U)).value;
         const Dual<2> stood = standing > 0.0F ? smoothstep(0.0F, shoulder, -found.edge) * (standing * found.seen * normal_quantile(draw.z)) : Dual<2>();
         return held.raised(stood - found.depth)
-            .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::wear, &Surface_state::edge, &Surface_state::element>(
-                recolored(held.surface, metal::min(tone, 1.0F)), max(held.pores, found.openness), metal::max(held.wear, bed.strain * found.openness.value), max(held.edge, found.edge), found.element);
+            .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::wear, &Surface_state::edge, &Surface_state::element>(
+                recolored(held.surface, metal::min(tone, 1.0F)),
+                max(held.pores, found.openness),
+                max(held.pore_depth, safe_div(found.depth, found.openness)),
+                metal::max(held.wear, bed.strain * found.openness.value),
+                max(held.edge, found.edge),
+                found.element);
     };
     return bed.formed() ? pressed() : held;
 }

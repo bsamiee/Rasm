@@ -121,6 +121,6 @@ auto planned(const imaging_stipple& stipple, const scheduling_request& request) 
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_stipple_plan(const imaging_stipple* stipple, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto imaging_stipple_plan(const imaging_stipple* stipple, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::planned(*stipple, *request); }, storage, size, refusal);
 }

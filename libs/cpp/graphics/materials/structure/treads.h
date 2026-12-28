@@ -6,6 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -82,6 +83,13 @@ inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const
     return {beside, mix(mean, coverage(beside, draft), frequency_clamp(pixel / finest))};
 }
 
-inline auto material_tread::operator()(const Dual<2> along, const Dual<2> across) const -> Dual<2> { return depth > worn ? cut(along, across).share * left() : Dual<2>(); }
+inline auto material_tread::operator()(const Dual<2> along, const Dual<2> across) const -> Dual<2> {
+    const float deep = left();
+    const auto unseen = [&](const Dual<2>& crossed, const float distance) {
+        const float walls = 2.0F * deep * deep / (draft * distance);
+        return distance > 0.0F ? hidden(crossed, walls, frequency_clamp(metal::length(crossed.slope) / distance)) : Dual<2>();
+    };
+    return deep > 0.0F ? cut(along, across).share * deep + unseen(along, pitch) + unseen(across, spacing) : Dual<2>();
+}
 
 #endif

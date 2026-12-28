@@ -10,7 +10,7 @@
 
 static inline auto blur_raster_coverage(const metal::texture2d<float> image, const float2 uv, const float2 extent, const shader_blur_raster field) -> float {
     const float2 size = field.extent.zw;
-    const float2 local = fitted_coverage_uv(field.fit, uv, extent, size) * size - 0.5F;
+    const float2 local = (0.5F + (uv - 0.5F) * coverage_scale(field.fit, extent, size)) * size - 0.5F;
     const auto interpolated = [&]() {
         const float2 corner = metal::floor(local);
         const float2 share = local - corner;

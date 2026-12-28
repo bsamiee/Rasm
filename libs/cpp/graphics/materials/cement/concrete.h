@@ -17,7 +17,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(substance, 0.5F) material_paste {
-    material_constituent cement MEANING("Hardened paste, its relief the mean height of the skin above the ground");
+    material_constituent cement MEANING("Hardened paste");
     packed_float3 shade COLOR("Color of paste that kept less water");
     float shaded PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of the face that paste takes");
     float cloud PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Size of the largest patch of one shade") USUAL(0.1F, 1.5F);
@@ -54,6 +54,7 @@ typedef struct ROLE(finish, 1.5F) material_concrete_form {
     material_units panels MEANING("Boards or sheets of the form, with the fin or groove cast between them");
     material_joint joint;
     material_constituent fin MEANING("Paste that ran into the joints, the cast face where none is stated");
+    float fin_rise PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height it stands out of the joint") USUAL(0.0F, 0.005F);
     float fin_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far its color departs from that of the face toward its own");
     material_sawing sawing MEANING("The cut of the timber lining the form");
     material_log lumber MEANING("The timber whose pores and grain touch the paste");
@@ -83,7 +84,8 @@ typedef struct ROLE(finish, 3.0F) material_ties {
     float sleeve PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the hole behind the shelf over that at the bottom of the cone, 0 for none") USUAL(0.4F, 0.8F);
     float sleeve_depth PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Depth of that hole behind the shelf") USUAL(0.0F, 0.05F);
     material_chipping chips MEANING("Chips the cone tore from its mouth");
-    material_constituent plug MEANING("Mortar pressed into the hole, matching the cast face where none is stated, its relief negative for a recessed plug");
+    material_constituent plug MEANING("Mortar pressed into the hole, matching the cast face where none is stated");
+    float plug_rise PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height of the plug over the cast face, below 0 for a recessed one") USUAL(-0.01F, 0.002F);
     float plugged PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the holes it closes");
     uint32_t seed MEANING("Draw of the ties");
 #ifdef __METAL_VERSION__
@@ -201,7 +203,7 @@ inline auto material_paste::formed(const Surface_state held) const -> Particle_b
     const float3 tone = metal::mix(float3(cement.solved().color), float3(shade), share) * (uneven(speck)(flour) * clouds.uneven(2)(mottling * share));
     const auto skin = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
         recolored(cement.surface(), metal::mix(tone, metal::sqrt(tone), bleached * milk)), metal::saturate(cement.roughness * (1.0F - densified * share) + powdered * milk), porous);
-    return {held.with<&Surface_state::surface, &Surface_state::constituent>(skin, 0U).raised(cement.relief), speck * relief};
+    return {held.with<&Surface_state::surface, &Surface_state::constituent>(skin, 0U), speck * relief};
 }
 
 inline auto material_paste::operator()(const Surface_state held) const -> Surface_state { return formed(held).surface(); }
@@ -287,7 +289,7 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
         const Surface_state pressed = timber && retained_fiber_share > 0.0F ? stripped() : paste;
         const auto joined = [&] {
             const auto run = fin.stated() ? recolored(fin.surface(held.surface), metal::mix(paste.surface.base.rgb, float3(fin.solved().color), fin_share)) : paste.surface;
-            return pointed(pressed, joint.bedded(cast).with<&Surface_state::surface>(run).raised(fin.relief)).with<&Surface_state::stock, &Surface_state::period>(held.stock, held.period);
+            return pointed(pressed, joint.bedded(cast).with<&Surface_state::surface>(run).raised(fin_rise)).with<&Surface_state::stock, &Surface_state::period>(held.stock, held.period);
         };
         return divided ? pierced(joined()) : pressed;
     };
@@ -332,10 +334,10 @@ inline auto material_ties::operator()(const Surface_state held) const -> Surface
         const uint key = tie.key;
         const Chipped torn = chips.lost(radius - distance, 1.0F - mouth, held.site, key);
         const Dual<2> rise = -max(bored_out, torn.loss);
-        const Dual<2> filled = unit_draws(uint2(key, 0U)).x < plugged ? min(mouth, coverage(rise - plug.relief)) : Dual<2>();
+        const Dual<2> filled = unit_draws(uint2(key, 0U)).x < plugged ? min(mouth, coverage(rise - plug_rise)) : Dual<2>();
         const float lost = halo > 0.0F ? tone * metal::exp(-metal::max(distance.value - radius, 0.0F) / halo) * lognormal(unevenness, tie.standard) : 0.0F;
         const auto exposed = recolored(held.surface, held.surface.base.rgb * (1.0F + lost * (1.0F - mouth.value)));
-        const Surface_state open = held.with<&Surface_state::surface, &Surface_state::wear>(exposed, metal::max(held.wear, torn.share.value)).raised(mix(rise, plug.relief, filled));
+        const Surface_state open = held.with<&Surface_state::surface, &Surface_state::wear>(exposed, metal::max(held.wear, torn.share.value)).raised(mix(rise, plug_rise, filled));
         return filled.value > 0.0F ? open.replaced(plug.stated() ? plug.surface() : held.surface, filled, 2U + uint(material_particle_kinds)) : open;
     };
     return laid() ? bored() : held;

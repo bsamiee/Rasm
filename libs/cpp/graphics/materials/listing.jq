@@ -1,68 +1,56 @@
 include "declarations";
-include "presets";
 
-records as $records
-| enumerations as $enumerations
-| roles($enumerations) as $roles
-| book($records; $enumerations) as $book
-| [resolved($book)] as $resolved
-| ([$book.constants[][]] + [$resolved[] | {type: .record, name, symbol, source, names: (.record as $record | [.value | called($book.fields; $record; "")] | from_entries)}]) as $presets
-| $book.scalars as $scalars
-| [$enumerations.parameter_unit.cases[] | annotated("ucum")[0] | literal] as $codes
-| def measured: {measured: "NUMBER(\(.))"};
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+def claimed: ["chains", "deliveries", "profiles"];
+
+def joined: .notes.role[0].symbol == "material_role_field";
+
+def stated($book; $name): .notes as $notes | if $notes.role == null then {} else ($notes.role[0].symbol | ltrimstr("material_role_")) as $role | if $role == "part" then {} else {
+    role: $role,
+    surfaces: (if $role == "join" then 2 elif $role == "field" and ($book.homes[$name] | startswith("\($book.package)/") | not) then 0 else 1 end),
+    width: $notes.role[1].value,
+    neighbors: ($notes.neighbors != null),
+    lanes: $notes.gives[0].value
+} end end;
+
 def lane($type; $place; $lane): {measured: "LANE(\($type), \($place), \($lane))"};
-def cases: [.cases[]? | {name, value: (.symbol | measured)}];
-def bound: .type.qualType as $type | constant | if . != null and $type == "float" then "(float)(\(.))" | measured else . end;
-def range_of($enum): if .lane == "float" or $enum != null then {} else {least: ("LEAST(\(.lane))" | measured), most: ("MOST(\(.lane))" | measured)} end;
-def limits: limited as $limits
-    | {meaning: meaning}
-        + (if $limits == null then {unit: 0, code: "1"} else {unit: ($limits[0] | constant), code: $codes[$limits[0] | constant], least: ($limits[1] | bound), most: ($limits[2] | bound)} end)
-    | with_entries(select(.value != null));
-def places($path): "\($path)\(.name)\(if .count == null then "" else range(.count) | "[\(.)]" end)";
-def controls($root; $type; $path): ($records[$type] // error("no record \($type) for \($path)"))[]
-    | places($path) as $place
-    | if .name == "reserved" then empty
-      elif .name | IN("base", "name", "source", "stage", "with", "on") then error("\($type).\(.name) is a word of the preset documents")
-      elif $scalars[.type] == null and $enumerations[.type] == null then controls($root; .type; "\($place).")
-      elif $scalars[.type].lane == "float" and limited == null then error("\($type).\(.name) states no limits")
-      else $enumerations[.type] as $enum | annotated("usual") as $usual
-          | ($scalars[.type] // $scalars[$enum.underlying // ""] // error("\($root).\($place) uses enum \(.type) with unsupported underlying type \($enum.underlying // "implicit")")) as $scalar
-          | $scalar + ($scalar | range_of($enum)) + {path: $place, offset: ("offsetof(\($root), \($place))" | measured), color: (annotated("color") != null)} + limits
-              + (if $enum == null then {} else {enumeration: {type, flags: $enum.flags, extensible: $enum.extensible}, cases: ($enum | cases)} end)
-              + (if $usual == null then {} else {usual_least: ($usual[0] | bound), usual_most: ($usual[1] | bound)} | with_entries(select(.value != null)) end)
-      end;
-def members($root; $type; $path): $records[$type][] | select($records[.type] != null and $scalars[.type] == null)
-    | places($path) as $place
-    | {path: $place, offset: ("offsetof(\($root), \($place))" | measured), part: .type}, members($root; .type; "\($place).");
-def lanes_of($place): . as $control | [range(.lanes) | lane($control.lane; $place; .)];
-def described: . as $name | [controls($name; $name; "")] as $controls | {
-    name: $name,
-    size: ("sizeof(\($name))" | measured),
-    parameters: $controls,
-    parts: [members($name; $name; "")],
-    presets: [$presets[] | select(.type == $name) | .symbol as $preset | ({name, source, names} | with_entries(select(.value != null and .value != {}))) + {values: ($controls | map(. as $control | {key: .path, value: ($control | lanes_of("\($preset).\($control.path)"))}) | from_entries)}]
-};
-def layout($functions): . as $record | if $records[.] == null then {} else {
-    size: ("sizeof(\($record))" | measured), alignment: ("alignof(\($record))" | measured),
-    fields: [$records[$record] | to_entries[] | .key as $index | .value
-        | {name, offset: ((if $scalars[$record] != null then "\($index) * sizeof(\(.type))" else "offsetof(\($record), \(.name))" end) | measured)}
-          + (if $record == "material_interface" then {kind: "function"} + ($functions[.name] // error("no declaration for material_\(.name)"))
-             else {kind: "field", type, pointer, count: (.count // 1)} end)]
-} end;
-[declared("TypedefDecl")[].name | capture("^material_(?<form>formed|joined)_(?<name>\\w+)$")] as $published
-| [$published[] | .form as $form | .name | described + ($roles[.] // error("\(.) states no ROLE")) + {surfaces: (if $form == "joined" then 2 else 1 end)}] as $stages
-| {
-    digest: $listing,
-    constants: ($resolved | map("PRESET \(.record) \(.symbol) = \(.record as $record | .name as $name | .value | written($book.fields; $record; "\($record).\($name)"; []));")),
-    stages: $stages,
-    parts: ([$stages[].parts[].part] | unique | map(select(. as $part | any($published[]; .name == $part) | not) | described)),
-    channels: [$enumerations.material_property.cases[]? | annotated("channel") as $channel
-        | (if annotated("exchanged") then [.name] else annotated("exchange") // [] | map(literal) | map(select(. != "")) end) as $inputs
-        | {name, property: (.symbol | measured), derived: ("\(.symbol) * sizeof(float) >= sizeof(material_texel)" | measured), source: ($channel[0] | constant), lanes: ($channel[1] | constant), color: (annotated("colored") != null), sources: [annotated("sources")[]? | first(.. | objects | .referencedDecl | select(.kind == "EnumConstantDecl") | .name) | ltrimstr("material_property_")], transform: ($enumerations.material_transform.cases[annotated("transform") // null | if . == null then 0 else .[0] | constant end].name), inputs: $inputs, exchange: ($inputs[0] // .name)} + limits
-        | .unformed = (. as $row | [range($row.lanes) | lane("float"; "unformed"; $row.source + .)])]
-} + (functions as $functions | interface($records; $functions) as $interface | if $interface == [] and $stages == [] then {} else {interface: {
-    digest: $digest,
-    records: ($interface | INDEX(.[] | select(in($records)); .) | map_values(layout($functions))),
-    scalars: ($interface - ($records | keys) - ["void", "char", "bool", "size_t"] | INDEX(.) | map_values({measured: "SCALAR(\(.))"})),
-    cases: ($interface + ["material_role", "material_scalar", "material_field_kind", "material_transform"] | INDEX(.[] | select(in($enumerations)); .) | map_values($enumerations[.] | cases | INDEX(.name) | map_values(.value)))
-}} end)
+
+def number: {measured: "NUMBER(\(.))"};
+
+def channels($book): [$book.enumerations.material_property.cases[]? | .notes as $notes | (if $notes.exchanged != null then [.name] else $notes.exchange // [] | map(strings | select(. != "")) end) as $inputs | $notes.channel as $channel | {
+    name, title: ($notes.title[0] // (.name | titled)), property: .value, derived: {measured: "TRUTH(\(.symbol) * sizeof(float) >= sizeof(material_texel))"}, lanes: $channel[1].value,
+    color: ($notes.colored != null), transform: ($notes.transform[0].symbol // "none" | ltrimstr("material_transform_")), sources: [$notes.sources // [] | .[] | .symbol | ltrimstr("material_property_")], inputs: $inputs, exchange: ($inputs[0] // .name), meaning: ($notes | meaning)
+} + ($notes | limits("float32") | {unit: .unit, code: $book.codes[.unit], least: (.least | if . == null then null else {measured: "FLOAT(\(.))"} end), most: (.most | if . == null then null else {measured: "FLOAT(\(.))"} end)} | with_entries(select(.value != null)))
+  + {unformed: [range($channel[1].value) | lane("float"; "unformed"; $channel[0].value + .)]}];
+
+def interface($book): functions("material_") as $functions
+    | def members: [.[] | select(. != "material_interface") | $book.records[.]?.fields[]? | .type];
+      def layout: . as $record | if $book.records[.] == null then {} else {
+          size: ("sizeof(\($record))" | number), alignment: ("alignof(\($record))" | number),
+          fields: [$book.records[$record].fields | to_entries[] | .key as $index | .value
+              | {name, offset: ((if $book.scalars[$record] != null then "\($index) * sizeof(\(.type))" else "offsetof(\($record), \(.name))" end) | number)}
+                + (if $record == "material_interface" then {kind: "function"} + ($functions[.name] // error("no declaration for material_\(.name)"))
+                   else {kind: "field", type, pointer, count: (.count // 1)} end)]
+      } end;
+      ([$functions[] | (.result, .parameters[]) | .type] | unique | until((members - .) == []; . + members | unique)) as $reached
+    | if $reached == [] then {} else {interface: {
+        digest: $interface,
+        records: ($reached | map(select(in($book.records)) | {key: ., value: layout}) | from_entries),
+        scalars: ($reached - ($book.records | keys) - ["void", "char", "bool", "size_t"] | map({key: ., value: {measured: "SCALAR(\(.))"}}) | from_entries),
+        cases: ($reached + ["material_role", "material_transform", "parameter_scalar", "parameter_unit"] | unique | map(select(in($book.enumerations)) | . as $enum | {
+            key: $enum, value: ($book.enumerations[$enum].cases | map({key: (.notes.ucum[0] // .name), value}) | from_entries)}) | from_entries)
+    }} end;
+
+def deliveries($book): $book.claims.deliveries[0].value // {} | . as $deliveries
+    | ([.[].properties | keys_unsorted[]] | unique - [$book.enumerations.material_property.cases[]?.name]) as $strangers
+    | if $strangers != [] then error("deliveries name \($strangers | join(", ")), no material_property") else $deliveries end;
+
+def chains($book): [$book.claims.chains // [] | .[] | .path as $path | .value | to_entries[] | .key as $name | .value |= (
+    [(if type == "array" then .[] else .stages[] end) | .stage? | strings | $book.records[.].notes.role // error("chain \($name) lays \(.), no stage of a header") | {role: (.[0].symbol | ltrimstr("material_role_")), width: .[1].value}] as $roles
+    | ([$roles[] | select(.role == "substance")]) as $formed
+    | {title: ($name | titled), family: ($path | family($book)), role: (if $formed == [] then $roles[-1].role else "substance" end), width: ($formed + $roles | map(.width) | max)} + (if type == "array" then {stages: .} else . end)
+    | with_entries(select(.value != null)))] | from_entries;
+
+def extended($book): (if $book.enumerations.material_property == null then {} else {state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), deliveries: deliveries($book)} end)
+    + {chains: chains($book), profiles: ($book.claims.profiles[0].value // {})} + interface($book);

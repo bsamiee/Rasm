@@ -4,6 +4,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
+public import ViewportLayout
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,18 +17,18 @@ internal import simd
     fileprivate var argument: Pass.Argument { .accelerationStructure(structure, accesses: dependencies.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }) }
 }
 
-extension shader_ray_tracing {
-    public static let standard = Self(lift: 0.01, reach: 1_000, mask: UInt32(UInt8.max), sequence: 0)
+extension viewport_exposure: CameraRecord {
+    public static let function = "viewport_exposed"
 
-    fileprivate func reaching(_ scene: ViewportAcceleration, from sample: Int = 0) -> Self {
+    public static let standard = Self(
+        camera: .init(), up: packed_float3(x: 0, y: 0, z: 1), reading: .received, suns: 0, rim: 1, falloff: 0, rays: 1, contrast: 0, lift: 0.01, reach: 1_000, mask: UInt32(UInt8.max), sequence: 0)
+
+    fileprivate func reaching(_ scene: ViewportAcceleration) -> Self {
         let curves: UInt32 = scene.includesCurves ? 1 << UInt32(UInt8.bitWidth) : 0
-        return Self(lift: lift, reach: reach, mask: (mask & UInt32(UInt8.max)) | curves, sequence: sequence &+ UInt32(truncatingIfNeeded: sample))
+        return with { $0.mask = ($0.mask & UInt32(UInt8.max)) | curves }
     }
 }
 
-extension shader_sun_shadow: ViewportRecord { public static let function = "viewport_sun_shadow" }
-extension shader_sunlight: ViewportRecord { public static let function = "viewport_sunlight_hours" }
-extension shader_sky_exposure: ViewportRecord { public static let function = "viewport_sky_exposure" }
 extension shader_daylight_ramp: ViewportRecord { public static let function = "viewport_daylight_ramp" }
 
 @MemberwiseInit(.public) public struct ViewportDaylight: Sendable {
@@ -41,70 +42,76 @@ extension shader_daylight_ramp: ViewportRecord { public static let function = "v
         case luminanceGradient(contrast: Float)
     }
 
-    public static let raysPerPass = Int(shader_ray_most_samples)
+    public static let raysPerPass = Int(viewport_exposure_most_rays)
 
     public let surface: ViewportSurfaces
     public let scene: ViewportAcceleration
     public let up: SIMD3<Float>
-    public var rays: shader_ray_tracing = .standard
+    public let camera: Camera
+    public var rays: viewport_exposure = .standard
 
     // --- [SUN]
 
-    public func sunShadow(from direction: SIMD3<Float>, angularRadius: Float = 0.00465, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        let (sun, vertical) = (try viewportDirection(direction), try viewportDirection(up))
-        let record = shader_sun_shadow(sun: packed_float3(sun), edge: cos(angularRadius), tracing: rays.reaching(scene), up: packed_float3(vertical))
-        return try record.pass(into: target, reading: surface.textures, arguments: [scene.argument])
+    public func sunShadow(from direction: SIMD3<Float>, angularRadius: Float = 0.00465, into target: any MTLTexture, total: any MTLTexture) throws(RenderingError) -> Pass {
+        let sun = viewport_sun(direction: packed_float3(try viewportDirection(direction)), light: 1)
+        let record = rays.with { exposure in
+            exposure.reading = .shade
+            exposure.rim = cos(angularRadius)
+        }
+        return try pass(record, suns: [sun][...], into: target, total: total)
     }
 
     public func sunlight(
-        along path: [(direction: SIMD3<Float>, hours: Float, directIrradiance: Float)], measure: SolarMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)? = nil
-    ) throws(RenderingError) -> Pass { try pass(Self.positions(on: path, up: up, measure: measure)[...], measure: measure, into: target, adding: previous) }
+        along path: [(direction: SIMD3<Float>, hours: Float, directIrradiance: Float)], measure: SolarMeasure, into target: any MTLTexture, total: any MTLTexture, adding previous: (any MTLTexture)? = nil
+    ) throws(RenderingError) -> Pass { try pass(counting(measure), suns: Self.positions(on: path, up: up, measure: measure)[...], into: target, total: total, adding: previous) }
 
     @discardableResult public func sunlight(
-        along path: [(direction: SIMD3<Float>, hours: Float, directIrradiance: Float)], measure: SolarMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)? = nil,
+        along path: [(direction: SIMD3<Float>, hours: Float, directIrradiance: Float)], measure: SolarMeasure, into target: any MTLTexture, total: any MTLTexture, adding previous: (any MTLTexture)? = nil,
         on ring: FrameRing, within budget: SubmissionBudget = SubmissionBudget(ceiling: raysPerPass)
     ) async throws(RenderingError) -> SubmissionBudget {
-        let positions = try Self.positions(on: path, up: up, measure: measure)
-        return try await accumulate(positions.count, in: target, on: ring, within: budget, from: previous, label: shader_sunlight.function) { range, previous, target throws(RenderingError) in
-            try pass(positions[range], measure: measure, into: target, adding: previous)
+        let suns = try Self.positions(on: path, up: up, measure: measure)
+        return try await accumulate(suns.count, in: total, on: ring, within: budget, from: previous, label: "Viewport.Sunlight") { range, previous, total throws(RenderingError) in
+            try pass(counting(measure), suns: suns[range], into: target, total: total, adding: previous)
         }
     }
 
+    private func counting(_ measure: SolarMeasure) -> viewport_exposure { rays.with { $0.falloff = measure == .energy ? 1 : 0 } }
+
     // --- [SKY]
 
-    public func skyExposure(rays count: Int, measure: SkyMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)? = nil) throws(RenderingError) -> Pass {
-        try pass(0..<max(1, count), measure: measure, into: target, adding: previous)
+    public func skyExposure(rays count: Int, measure: SkyMeasure, into target: any MTLTexture, total: any MTLTexture, adding previous: (any MTLTexture)? = nil) throws(RenderingError) -> Pass {
+        try pass(0..<max(1, count), measure: measure, into: target, total: total, adding: previous)
     }
 
     @discardableResult public func skyExposure(
-        rays count: Int, measure: SkyMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)? = nil, on ring: FrameRing,
+        rays count: Int, measure: SkyMeasure, into target: any MTLTexture, total: any MTLTexture, adding previous: (any MTLTexture)? = nil, on ring: FrameRing,
         within budget: SubmissionBudget = SubmissionBudget(ceiling: raysPerPass)
     ) async throws(RenderingError) -> SubmissionBudget {
-        try await accumulate(max(1, count), in: target, on: ring, within: budget, from: previous, label: shader_sky_exposure.function) { range, previous, target throws(RenderingError) in
-            try pass(range, measure: measure, into: target, adding: previous)
+        try await accumulate(max(1, count), in: total, on: ring, within: budget, from: previous, label: "Viewport.SkyExposure") { range, previous, total throws(RenderingError) in
+            try pass(range, measure: measure, into: target, total: total, adding: previous)
         }
     }
 
     // --- [PRESENTATION]
 
     public static func map(
-        _ accumulation: any MTLTexture, positions: any MTLTexture, isRelative: Bool, range: ClosedRange<Float>, palette: any MTLTexture, into target: any MTLTexture
+        _ measured: any MTLTexture, positions: any MTLTexture, range: ClosedRange<Float>, palette: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> Pass {
-        try shader_daylight_ramp(range: SIMD2(range.lowerBound, range.upperBound), relative: isRelative ? 1 : 0).pass(into: target, reading: [accumulation, positions], tables: [palette])
+        try shader_daylight_ramp(range: SIMD2(range.lowerBound, range.upperBound), relative: 0).pass(into: target, reading: [measured, positions], tables: [palette])
     }
 
     // --- [ACCUMULATION]
 
-    static func positions(on path: [(direction: SIMD3<Float>, hours: Float, directIrradiance: Float)], up: SIMD3<Float>, measure: SolarMeasure) throws(RenderingError) -> [shader_sun_position] {
+    static func positions(on path: [(direction: SIMD3<Float>, hours: Float, directIrradiance: Float)], up: SIMD3<Float>, measure: SolarMeasure) throws(RenderingError) -> [viewport_sun] {
         let vertical = try viewportDirection(up)
-        let weighted = try path.map { sample throws(RenderingError) -> shader_sun_position? in
+        let weighted = try path.map { sample throws(RenderingError) -> viewport_sun? in
             let direction = try viewportDirection(sample.direction)
             let weight = sample.hours * (measure == .energy ? sample.directIrradiance : 1)
             try RenderingError.require(sample.hours >= 0 && weight.isFinite && weight >= 0, .parameters)
-            return simd_dot(direction, vertical) > 0 && weight > 0 ? shader_sun_position(direction: packed_float3(direction), light: weight) : nil
+            return simd_dot(direction, vertical) > 0 && weight > 0 ? viewport_sun(direction: packed_float3(direction), light: weight) : nil
         }
         let visible = weighted.compactMap(\.self)
-        return visible.isEmpty ? [shader_sun_position()] : visible
+        return visible.isEmpty ? [viewport_sun()] : visible
     }
 
     private func accumulate(
@@ -131,29 +138,33 @@ extension shader_daylight_ramp: ViewportRecord { public static let function = "v
         }
     }
 
-    private func pass(_ positions: ArraySlice<shader_sun_position>, measure: SolarMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)?) throws(RenderingError) -> Pass {
-        try checkAccumulation(positions.count, target, previous: previous, format: .r32Float)
-        return try shader_sunlight(tracing: rays.reaching(scene), count: UInt32(positions.count)).pass(
-            into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil), 1: .bool(measure == .energy)],
-            arguments: [scene.argument, .array(Array(positions))])
-    }
-
-    private func pass(_ samples: Range<Int>, measure: SkyMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)?) throws(RenderingError) -> Pass {
-        try checkAccumulation(samples.count, target, previous: previous, format: .rg32Float)
+    private func pass(_ samples: Range<Int>, measure: SkyMeasure, into target: any MTLTexture, total: any MTLTexture, adding previous: (any MTLTexture)?) throws(RenderingError) -> Pass {
         let contrast: Float =
             switch measure {
             case .visibility: 0
             case .luminanceGradient(let contrast): contrast
             }
-        let reached = rays.reaching(scene, from: samples.lowerBound)
-        let vertical = try viewportDirection(up)
-        return try shader_sky_exposure(up: packed_float3(vertical), contrast: contrast, tracing: reached, rays: UInt32(samples.count)).pass(
-            into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil)], arguments: [scene.argument])
+        let record = rays.with { exposure in
+            exposure.reading = .share
+            exposure.contrast = contrast
+            exposure.rays = UInt32(samples.count)
+            exposure.sequence &+= UInt32(truncatingIfNeeded: samples.lowerBound)
+        }
+        try RenderingError.require(samples.count <= Self.raysPerPass, .capacity(samples.count, limit: Self.raysPerPass))
+        return try pass(record, suns: [], into: target, total: total, adding: previous)
     }
 
-    private func checkAccumulation(_ rays: Int, _ target: any MTLTexture, previous: (any MTLTexture)?, format: MTLPixelFormat) throws(RenderingError) {
-        try RenderingError.require(rays <= Self.raysPerPass, .capacity(rays, limit: Self.raysPerPass))
-        try target.requireFormat(in: [format])
-        try previous?.requireFormat(in: [format])
+    private func pass(
+        _ exposure: viewport_exposure, suns: ArraySlice<viewport_sun>, into target: any MTLTexture, total: any MTLTexture, adding previous: (any MTLTexture)? = nil
+    ) throws(RenderingError) -> Pass {
+        try RenderingError.require(suns.count <= Self.raysPerPass, .capacity(suns.count, limit: Self.raysPerPass))
+        try total.requireFormat(in: [.rg32Float])
+        try previous?.requireFormat(in: [.rg32Float])
+        let vertical = try viewportDirection(up)
+        let record = try exposure.reaching(scene).seen(from: camera, in: target).with { exposure in
+            exposure.up = packed_float3(vertical)
+            exposure.suns = UInt32(suns.count)
+        }
+        return try record.pass(into: target, reading: [total] + surface.textures, tables: [previous], arguments: [scene.argument, .array(suns.isEmpty ? [viewport_sun()] : Array(suns))])
     }
 }

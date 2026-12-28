@@ -29,7 +29,7 @@ public:
 
     auto completed() const -> std::chrono::steady_clock::time_point;
 
-    auto enter(scheduling_pace pace, const std::uint32_t* _Nullable cancelled = nullptr) const -> std::expected<Turn, Failure>;
+    auto enter(scheduling_pace pace, std::optional<const std::uint32_t&> cancelled = {}) const -> std::expected<Turn, Failure>;
 
 private:
     friend class Turn;
@@ -55,12 +55,12 @@ private:
         auto operator()(Claim* claim) const noexcept -> void;
     };
 
-    Turn(Clock clock, scheduling_pace pace, const std::uint32_t* _Nullable cancelled, std::unique_ptr<Claim, Yield> claim)
+    Turn(Clock clock, scheduling_pace pace, std::optional<const std::uint32_t&> cancelled, std::unique_ptr<Claim, Yield> claim)
         : clock_{std::move(clock)}, pace_{pace}, cancelled_{cancelled}, claim_{std::move(claim)} {}
 
     Clock clock_;
     scheduling_pace pace_;
-    const std::uint32_t* _Nullable cancelled_;
+    std::optional<const std::uint32_t&> cancelled_;
     std::unique_ptr<Claim, Yield> claim_;
     std::chrono::steady_clock::time_point committed_{};
 };

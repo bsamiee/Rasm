@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "graphics/shading/dispatch.hpp"
+#include "graphics/shading/parameter.h"
 #include "testing/tolerance.hpp"
 
 extern "C" {

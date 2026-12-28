@@ -618,9 +618,9 @@ constexpr auto halved(scheduling_resource content) -> scheduling_resource {
 
 // --- [REFUSALS]
 
-inline auto within(std::string_view control, double value, double least, double most, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
-    return value >= least && value <= most ? std::expected<void, scheduling_refusal>{}
-                                           : std::unexpected{scheduling_refusal{.control = control.data(), .value = value, .least = least, .most = most, .row = row}};
+auto within(std::string_view control, auto value, auto least, auto most, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
+    const scheduling_refusal stated{.control = control.data(), .value = static_cast<double>(value), .least = static_cast<double>(least), .most = static_cast<double>(most), .row = row, .reserved = 0U};
+    return stated.value >= stated.least && stated.value <= stated.most ? std::expected<void, scheduling_refusal>{} : std::unexpected{stated};
 }
 
 template <std::invocable Operation>

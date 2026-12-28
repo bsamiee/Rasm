@@ -32,6 +32,7 @@
 #include "ramp.h"
 #include "response.h"
 #include "sample.h"
+#include "section.h"
 #include "timing.h"
 #include "touches.h"
 #include "value.h"
@@ -142,6 +143,7 @@ constexpr std::array touches_members{
     member(field_member_kind_rows, offsetof(field_touches, touches), sizeof(field_touch)),
     member(field_member_kind_basis, offsetof(field_touches, basis))
 };
+constexpr std::array pressing_members{member(field_member_kind_rows, offsetof(field_pressing, corners), sizeof(field_section_corner))};
 constexpr std::array shape_members{member(field_member_kind_rows, offsetof(field_shape, figures), sizeof(field_figure)), member(field_member_kind_basis, offsetof(field_shape, place.basis))};
 constexpr std::array stroke_members{member(field_member_kind_made, offsetof(field_stroke, waypoints), sizeof(field_waypoint))};
 
@@ -222,7 +224,7 @@ constexpr std::array kinds{
         .member_count = touches_members.size(),
         .moving = [](const void* record) -> std::uint32_t { return loaded<field_touches>(record).touches.count != 0U ? 1U : 0U; }
     },
-    field_type{.name = "field_pressing", .size = sizeof(field_pressing)},
+    field_type{.name = "field_pressing", .size = sizeof(field_pressing), .members = pressing_members.data(), .member_count = pressing_members.size()},
     field_type{.name = "field_shape", .size = sizeof(field_shape), .members = shape_members.data(), .member_count = shape_members.size()},
     field_type{
         .name = "field_stroke",

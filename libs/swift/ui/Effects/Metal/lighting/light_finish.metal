@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "callable.h"
 #include "graphics/effects/effect.h"
 #include "graphics/effects/light.h"
 #include "graphics/shading/color/spaces.h"
@@ -12,7 +13,6 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/layers.h"
 #include "graphics/shading/textures.h"
-#include "view.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -137,7 +137,7 @@ struct Coat {
             const float footprint = metal::max(pitch.x, pitch.y) * at.pixel / side;
             const float grooves = record.brush > 0.0F ? record.brush * fbm(pitch * (local * brushed), {.detail = 1.0F, .roughness = 0.5F, .lacunarity = 2.0F}, record.seed, footprint) : 0.0F;
             const float3 normal = safe_normalize(float3(record.relief * grooves * brushed[0] - record.dome * local, 1.0F));
-            const float3 tint = at.light(0U);
+            const float3 tint = at.ink(0U).rgb;
             const auto polished = with<&metal_surface_properties::conductor, &metal_surface_properties::anisotropy>(
                 dielectric_surface(tint, record.roughness), float4(tint, record.metalness), slope_moment(record.brush, 0.0F));
             const Illumination illumination{record.room, at.items<shader_finish_light>()};
