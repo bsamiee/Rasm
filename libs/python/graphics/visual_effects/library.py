@@ -126,7 +126,8 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
         graph = plan.graph
         if graph is None:
             return Ok(plan)
-        canvas, storage = plan.record.canvas, self.records.types.structure("field_storage")
+        canvas = plan.record.canvas
+        storage = self.records.types.structure("field_storage")(record=ctypes.addressof(plan.record))
         graph.extent.x, graph.extent.y = canvas.whole.x or operation.size[0], canvas.whole.y or operation.size[1]
         graph.time, graph.shutter = canvas.time, canvas.shutter
 
@@ -139,26 +140,25 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
             return Error(Fault.of(Reason.INVALID, f"{operation.name}.fields[{result.field}]", (reason, result.reason, result.entry, result.part)))
 
         def placed(size: ctypes.Structure, /) -> Outcome[OperationPlan]:
-            data = (ctypes.c_ubyte * size.bytes)()
-            pictures = (self.records.types.structure("field_picture_slot") * size.pictures)()
-            canvas.fields = ctypes.cast(data, ctypes.c_void_p) if size.bytes else None
             canvas.reach = size.reach
-            room = storage(record=ctypes.addressof(plan.record), bytes=canvas.fields, capacity=size.bytes, pictures=pictures, picture_capacity=size.pictures)
+            if not size.bytes:
+                return Ok(plan)
+            pictures = (self.records.types.structure("field_picture_slot") * size.pictures)()
+            canvas.fields = ctypes.cast((ctypes.c_ubyte * size.bytes)(), ctypes.c_void_p)
+            storage.bytes, storage.capacity = canvas.fields, size.bytes
+            storage.pictures, storage.picture_capacity = pictures, len(pictures)
 
             def bound(_: ctypes.Structure, /) -> Outcome[OperationPlan]:
                 if not pictures:
                     return Ok(plan)
                 first = self.catalog.roles(operation.name)["followed"]
-                kept = {role: value for role, value in plan.inputs.items() if role < first}
-                sources = (
-                    (first + index, present(operation.name, f"followed picture {slot.texture}", plan.inputs.get(first + slot.texture - 1) if slot.texture else None))
-                    for index, slot in enumerate(pictures)
-                )
+                supplied = {role - first + 1: value for role, value in plan.inputs.items() if role >= first}
+                sources = ((role, present(operation.name, f"followed picture {slot.texture}", supplied.get(slot.texture))) for role, slot in enumerate(pictures, first))
                 return keyed(sources).map(lambda inputs: msgspec.structs.replace(plan, inputs=kept | inputs))
 
-            return lowered(room).bind(bound)
+            return lowered(storage).bind(bound)
 
-        return lowered(storage()).bind(placed)
+        return lowered(storage).bind(placed)
 
     def _stated(self, operation: Operation, planned: OperationPlan, outputs: frozenset[int], passed: Mapping[Result, int], /) -> Outcome[ctypes.Structure]:
         """States one operation with a resource for each role, the ones nothing fills left empty and a number for each picture passed on."""

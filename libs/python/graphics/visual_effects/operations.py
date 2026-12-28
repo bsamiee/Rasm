@@ -168,7 +168,7 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
             slots = {volume: volume.numbered(index) for index, volume in enumerate(volumes, given + 1)}
             kind, values = self.operations[operation.name], _replaced(operation.record, slots)
             canvas = self.members(operation.name).get("canvas")
-            record = records.canvas(kind, values, place) if canvas is not None and canvas.type == "effect_canvas" else records.record(kind, values, place).map(lambda row: (row, None))
+            record = records.canvas(kind, values, at) if canvas is not None and canvas.type == "effect_canvas" else records.record(kind, values, at).map(lambda row: (row, None))
             return combined(numbered(operation.inputs), numbered(operation.targets), keyed((role, returned(role)) for role in operation.outputs), grid, record).map(built)
 
         return named(place or "library", operation.name, self._planned).bind(stated)
