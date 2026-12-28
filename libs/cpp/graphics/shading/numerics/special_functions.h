@@ -291,9 +291,4 @@ static inline auto removed_share(const T depth, const Transmission... transmissi
 
 }
 
-template <typename T>
-static inline auto wave_response(const T periods) -> T {
-    return sinc(periods);
-}
-
 #endif

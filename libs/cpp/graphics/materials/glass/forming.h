@@ -15,6 +15,7 @@
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #endif
@@ -178,7 +179,7 @@ inline auto material_glass_roller::operator()(const Surface_location at) const -
             const Dual<2> inward = Cells<>{{}, scatter, 0.0F}(place).border();
             const float rounding = figure.fillet / metal::min(pitch.x, pitch.y) + 0.25F * chill;
             const Dual<2> inset = rounding > 0.0F ? squared(inward) / (length(inward, Dual<2>(rounding)) + rounding) : inward;
-            return (1.0F - exp(squared(inset) * -16.0F)) * (figure.depth * (1.0F - chill));
+            return -expm1(squared(inset) * -16.0F) * (figure.depth * (1.0F - chill));
         };
         const auto printed = [&] {
             constexpr float breadth = 0.0008F;

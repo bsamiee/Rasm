@@ -1,7 +1,6 @@
 #include <metal_stdlib>
 
 #include "evaluation.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "preparation.h"
 
@@ -53,9 +52,9 @@ static inline auto distribution_counted(const Read read, device field_distributi
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_KERNEL("shading_fields_plane", fields_plane, void FIELD_KINDS(FIELD_TYPE_AFTER));
-INSTANTIATE_KERNEL("shading_fields_box", fields_box, void FIELD_KINDS(FIELD_TYPE_AFTER));
-INSTANTIATE_KERNEL("shading_fields_points", fields_points, void FIELD_KINDS(FIELD_TYPE_AFTER));
+INSTANTIATE("shading_fields_plane", kernel, fields_plane, void FIELD_KINDS(FIELD_TYPE_AFTER));
+INSTANTIATE("shading_fields_box", kernel, fields_box, void FIELD_KINDS(FIELD_TYPE_AFTER));
+INSTANTIATE("shading_fields_points", kernel, fields_points, void FIELD_KINDS(FIELD_TYPE_AFTER));
 
 [[kernel]] void shading_area_reached(const metal::texture2d<float, metal::access::read> values [[texture(0)]], device field_distribution& distribution [[buffer(0)]]) {
     distribution_reached(Measured_texels{values}, distribution);

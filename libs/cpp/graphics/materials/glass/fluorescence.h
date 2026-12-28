@@ -6,6 +6,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/properties.h"
 #endif
 
@@ -36,7 +37,7 @@ typedef struct ROLE(finish, 0.2F) material_fluorescence {
         const float gathered = metal::all(metal::isfinite(half_extent)) && reach > 0.0F ? half_extent.x * half_extent.y / ((half_extent.x + half_extent.y) * reach) : 0.0F;
         const float edging = (1.0F - 2.0F * facing) * gathered * metal::exp(safe_div(metal::min(held.edge.value, 0.0F), reach, -INFINITY));
         const float strongest = metal::max3(color.x, color.y, color.z);
-        const float returned = yield * band.x / emission * (1.0F - metal::exp(-absorption * surface.thickness)) * (facing + edging) * strongest;
+        const float returned = yield * band.x / emission * -expm1(-absorption * surface.thickness) * (facing + edging) * strongest;
         return with<&metal_surface_properties::fluorescence, &metal_surface_properties::fluorescence_band>(surface, float4(float3(color) / strongest, metal::saturate(returned)), float2(band));
     };
     return absorption * yield > 0.0F ? held.with<&Surface_state::surface>(glowing()) : held;

@@ -192,7 +192,7 @@ struct Risen_damp {
             const uint year = alone ? uint(years) - index : 0U;
             const float rank = metal::min(metal::powr(year_draws(year).x, 1.0F / metal::max(span, 1.0F)), 1.0F - FLT_EPSILON);
             const Tide_marks line = rank > before.wettest ? marked(rank, year, elapsed, before) : before;
-            const float left = metal::exp(-ago * fading) * span * shading::survival_integral(span * fading);
+            const float left = metal::exp(-ago * fading) * span * exprel(-span * fading);
             return Tide_marks{line.wettest, line.aged + line.mark.value * left * (ago + 0.5F * span), line.kept, line.mark, line.dried + line.mark * span, line.bloomed + line.mark * left};
         };
 
@@ -211,7 +211,7 @@ struct Risen_damp {
         const Dual<2> loose = held.surroundings.loose + clung;
         const float3 grains = held.surroundings.matter * held.surroundings.loose.value + held.surface.base.rgb * crumbs.value + float3(salt.fresh.color) * film.depth.value;
         const float hidden = film.hiding(salt);
-        const float powdered = shading::removed_share(crumbs.value * salt.scattering);
+        const float powdered = -expm1(-crumbs.value * salt.scattering);
         const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
             held.surface, metal::mix(held.surface.roughness, 1.0F, powdered), metal::mix(held.surface.diffuse_roughness, 1.0F, powdered));
         return held.with<&Surface_state::surface,
@@ -227,7 +227,7 @@ struct Risen_damp {
             held.coat + clung,
             max(max(held.moisture.field(), wet), min(brine, 1.0F)),
             held.hardness * (1.0F - wet * soaking) * (1.0F - safe_div(taken, taken + clinging) * softening),
-            held.deposit + (1.0F - held.deposit) * shading::removed_share(clung.value * salt.scattering),
+            held.deposit + (1.0F - held.deposit) * -expm1(-clung.value * salt.scattering),
             metal::min(held.age, safe_div(years * clinging, taken.value, INFINITY)));
     };
     return found.wet ? soaked() : held;

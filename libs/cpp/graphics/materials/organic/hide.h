@@ -146,7 +146,7 @@ static inline auto sample_follicles(const material_follicles& set, const Skin_pl
                 };
                 const Follicle_relief open = radius.value > 0.0F ? opened() : held;
                 const auto swollen = [&] {
-                    const Dual<2> within = (1.0F - exp(-squared(2.0F * group.edge / nodule))) * raised;
+                    const Dual<2> within = -expm1(-squared(2.0F * group.edge / nodule)) * raised;
                     const Dual<2> mounded = mound(x, nodule, stretch.y) * within;
                     const Dual<2> spared = exp(-(squared(x / nodule) + squared(y / nodule))) * within;
                     return Follicle_relief{held.along - x * spared, held.across - y * spared, open.height + mounded * (set.rise * nodule), open.openness, max(held.raised, mounded * set.stain)};

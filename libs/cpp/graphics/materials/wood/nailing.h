@@ -97,7 +97,7 @@ struct Nail_marks {
             return standing ? bled() : before;
         });
 
-        const float grown = 1.0F - metal::exp(-metal::min(years, held.age) / run.filling);
+        const float grown = -expm1(-metal::min(years, held.age) / run.filling);
         const Dual<2> iron = marks.iron * (strength * grown) * unit_coverage(held.edge);
         const Band_spectrum black = Pigment::from(float3(stain)).absorption;
         const Surface_state stained = redyed(held, [&](const Band_spectrum own) { return own + black * iron.value; });

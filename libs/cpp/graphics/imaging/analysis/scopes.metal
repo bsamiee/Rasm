@@ -2,6 +2,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
@@ -148,7 +149,7 @@ INSTANTIATE("imaging_scope_integer_tallies", kernel, scope_tallies, uint);
         const float2 sum = fold(Steps<most_bins * most_bins>(count.x * count.y), float2(0.0F), summed);
         return safe_div(sum.x, sum.y) / even;
     };
-    const auto traced = [&](const uint plane) { return 1.0F - metal::exp(-drawing.gain * spread(plane, inside * density, bool2(true))); };
+    const auto traced = [&](const uint plane) { return -expm1(-drawing.gain * spread(plane, inside * density, bool2(true))); };
     const auto curved = [&](const uint plane) {
         const auto height = [&](const float across) { return panel.y * metal::saturate(drawing.gain * spread(plane, float2(across * density.x, 0.0F), bool2(true, false))); };
         const float2 ends(height(inside.x - 0.5F), height(inside.x + 0.5F));

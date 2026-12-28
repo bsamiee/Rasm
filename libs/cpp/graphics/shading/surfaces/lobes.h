@@ -335,10 +335,10 @@ struct Glints {
             const auto counted = [&](const uint4 word, const float share) {
                 const float mean = expected * share;
                 const float empty = metal::exp(-mean);
-                const float survival = survival_integral(mean, empty);
+                const float survival = exprel(-mean, empty);
                 const float spread = metal::sqrt(3.0F * metal::fdim(survival, empty));
                 const float2 draw = unit_draws(pcg(word)).xy;
-                return float(draw.x < removed_share(mean, empty)) * metal::fma(spread, 2.0F * draw.y - 1.0F, 1.0F) / survival;
+                return float(draw.x < -expm1(-mean, empty)) * metal::fma(spread, 2.0F * draw.y - 1.0F, 1.0F) / survival;
             };
             const auto lattice = [&](const float3 scale, const float share) {
                 const uint heading = scale.y > 0.0F ? uint(int(scale.z) & (orientations - 1)) : 0U;

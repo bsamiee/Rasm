@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
 #include "panels.h"
 #include "tubes.h"
@@ -97,7 +98,7 @@ inline auto worn(const metal::texture2d<float> dose, const Display_face face, co
         });
         return metal::simd_sum(sum) / float(size.x);
     };
-    const float share = 1.0F - metal::exp(-1.0F / metal::max(tube.screen.rate * tube.supply_time * float(size.y), FLT_EPSILON));
+    const float share = -expm1(-1.0F / metal::max(tube.screen.rate * tube.supply_time * float(size.y), FLT_EPSILON));
     const auto followed = [&](const uint row, const float2 held) {
         const float drawn = current(row);
         return float2(metal::mix(held.x, drawn, share), held.y + drawn / float(size.y));

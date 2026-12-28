@@ -61,6 +61,7 @@ static_assert(sizeof(material_vine_paths) == 56U && sizeof(material_vine_reading
 #include "graphics/shading/fields/site.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 
@@ -146,7 +147,7 @@ inline auto material_vine_reading::operator()(const Field_site, const Read read)
         const auto grown = with<&material_strands::density, &material_strands::length, &material_strands::width, &material_strands::depth>(body, 1.0F, length, stem.width, rise * stem.width);
         const Strand_sample vine = grown.placed(Strand_guide{stem.climbed, stem.across, false}, stem.name);
         const Dual<2> share = saturate(vine.area());
-        const material_tone bark = shoot.turned(wood, 1.0F - metal::exp(-safe_div(stem.years.value, ripening, INFINITY)));
+        const material_tone bark = shoot.turned(wood, -expm1(-safe_div(stem.years.value, ripening, INFINITY)));
         const float shade = metal::exp(variety * triangular_quantile(unit_draws(uint2(stem.name)).x));
         const auto rind = roughened(dielectric_surface(reflectance_scaled(float3(bark.color), float3(shade)), bark.roughness), vine.spread, held.site);
         const uint element = held.dominated_by(rind, share.value) ? stem.name : held.element;
