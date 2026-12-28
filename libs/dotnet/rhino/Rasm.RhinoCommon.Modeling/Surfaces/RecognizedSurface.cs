@@ -21,16 +21,6 @@ public readonly union RecognizedSurface(Plane, Sphere, Cylinder, Cone, Torus, Ex
                 .Map(static held => held.Map<RecognizedSurface>(static extrusion => extrusion)),
         }).Flatten());
 
-    public Option<IO<Surface>> ToSurface(bool revolved = false)
-        => this switch {
-            Sphere sphere => Calls.Of<Surface>(() => revolved ? sphere.ToRevSurface() : sphere.ToNurbsSurface()),
-            Cylinder cylinder => Calls.Of<Surface>(() => revolved ? cylinder.ToRevSurface() : cylinder.ToNurbsSurface()),
-            Cone cone => Calls.Of<Surface>(() => revolved ? cone.ToRevSurface() : cone.ToNurbsSurface()),
-            Torus torus => Calls.Of<Surface>(() => revolved ? torus.ToRevSurface() : torus.ToNurbsSurface()),
-            Extrusion extrusion => Calls.Copied<Surface>(extrusion),
-            Plane or null => None,
-        };
-
     public void Dispose() => (Value as IDisposable)?.Dispose();
 }
 

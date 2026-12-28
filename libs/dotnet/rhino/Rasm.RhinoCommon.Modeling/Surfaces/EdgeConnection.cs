@@ -75,7 +75,8 @@ public closed record EdgeConnection : IOperation<(ConnectedEdge First, Connected
             Blend blend =>
                 from first in IO.lift(() => subject.First.Blend)
                 from second in IO.lift(() => subject.Second.Blend)
-                from bulges in SurfaceForm.Radii(subject.First.Bulge, subject.Second.Bulge)
+                from bulges in IO.lift(Calls.Each(Seq(subject.First.Bulge, subject.Second.Bulge), static (bulge, index) =>
+                    Fault.Unless(bulge is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, bulge, index)))
                 from oriented in IO.lift(Fault.Unless(blend.PlanarSections.ForAll(static direction => direction.IsValid && !direction.IsZero), RhinoReason.Invalid, blend.PlanarSections))
                 from made in Calls.Many(() => Brep.CreateBlendSurface(
                     first.Face, subject.First.Edge, first.Span, subject.First.Reversed,

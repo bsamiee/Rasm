@@ -119,9 +119,6 @@ public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
                  select surface).Bracket(),
         });
 
-    internal static IO<Unit> Radii(params Seq<double> radii)
-        => IO.lift(Calls.Each(radii, static (radius, index) => Fault.Unless(radius is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, radius, index))).Map(unit);
-
     private static IO<Surface> Placed(Plane frame, IO<NurbsSurface> made)
         => (from surface in Scopes.Acquired(made)
             from moved in Calls.Accepted(() => surface.Transform(Transform.PlaneToPlane(Plane.WorldXY, frame)))
