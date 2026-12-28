@@ -104,7 +104,6 @@ auto perspective_view(CRhinoViewport& viewport) -> std::optional<rhino::widgets:
             });
             verify(state, last == expected_parts.back(), "projected pick missed or misidentified a part");
             verify(state, digest(expected_parts), digest(picked));
-            processed(state, count, count * sizeof(rhino_part));
         });
     });
 }

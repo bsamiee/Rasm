@@ -45,10 +45,6 @@ inline constexpr std::array<std::uint16_t, 9> font_family{u'H', u'e', u'l', u'v'
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Program_kind : std::uint8_t { shared, chained };
-
-enum class Drag_coupling : std::uint8_t { steady, coupled };
-
 struct Display_list {
     std::vector<rhino_part> parts;
     std::vector<rhino_primitive> primitives;
@@ -210,12 +206,12 @@ inline auto with_scene_list(benchmark::State& state, const Display_list& fixture
 
 auto display_list_define(benchmark::State& state) -> void;
 
-auto display_list_values_set(benchmark::State& state, Program_kind kind) -> void;
+auto display_list_values_set(benchmark::State& state) -> void;
 
 auto resolve_candidates(benchmark::State& state) -> void;
 
 auto pick(benchmark::State& state) -> void;
 
-auto attract(benchmark::State& state, Drag_coupling coupling) -> void;
+auto attract(benchmark::State& state) -> void;
 
 }
