@@ -7,7 +7,7 @@ internal import Meshes
 internal import Rendering
 internal import ShadingLayout
 internal import Synchronization
-public import simd
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -42,7 +42,6 @@ using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
-using scheduling::supplies;
 using scheduling::unlimited;
 using scheduling::within;
 using scheduling::within_limits;
@@ -358,7 +357,6 @@ auto carried(const imaging_deconvolution& settings, const scheduling_request& re
     const auto& filter = settings.filter;
     const bool given = includes(request.held, imaging_deconvolution_role_spread);
     return every(sized(request),
-        supplies(request, imaging_deconvolution_role_spread, "spread", settings.shake.x == 0.0F && settings.shake.y == 0.0F),
         given ? within_limits(settings, filter.width, filter.height) : within_limits(settings, settings.shake),
         within_limits(settings, filter.noise, filter.smoothness, settings.overshoot, settings.rounds),
         within("clipping", settings.clipping, least_normal, unlimited));

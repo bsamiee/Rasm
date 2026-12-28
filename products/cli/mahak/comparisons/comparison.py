@@ -3,10 +3,11 @@
 from collections.abc import Iterable, Iterator, Mapping
 import copy
 from enum import auto, StrEnum
-from functools import cached_property, reduce
-from itertools import chain, combinations, islice
+from functools import cached_property, partial, reduce
+from itertools import batched, chain, combinations, islice, starmap
 import math
 from pathlib import Path
+from typing import Self
 
 from expression import Error, Ok
 import msgspec
@@ -16,12 +17,12 @@ from rasm.mahak.rubric.attributes import CONTESTS, FEWEST, TRIALS
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Codes, visited
 from rasm.mahak.subjects.sources import Anchor, Evidence, Provenance
-from rasm.mahak.views.frames import differences, Frame, Side
+from rasm.mahak.views.frames import differences, Factor, Frame, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.matching import Coverage, crops, cut_alike, matched, Matching, shared, tracks, watched
 from rasm.mahak.views.shots import CROP, View, WHOLE
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf
-from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
@@ -50,12 +51,17 @@ class Role(StrEnum):
 class Pair(msgspec.Struct, frozen=True, kw_only=True):
     """The private attribution of an anonymous trial, `file` the name a judge knows it by: the pictures at both positions, the position of the made one and the trial it swaps."""
 
-    file: str
+    file: str = ""
     role: Role
     left: str
     right: str
-    made: Position | None
+    made: Position | None = None
     twin: str = ""
+
+    @classmethod
+    def both(cls, role: Role, made: Frame, other: Frame, /) -> tuple[Self, Self]:
+        """Stands a made picture on the left of another and on its right."""
+        return cls(role=role, left=made.file, right=other.file, made=Position.LEFT), cls(role=role, left=other.file, right=made.file, made=Position.RIGHT)
 
 
 # --- [COMPARISONS]
@@ -64,10 +70,9 @@ class Pair(msgspec.Struct, frozen=True, kw_only=True):
 class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """What a study shows a judge, with the source of each picture.
 
-    `digest` names it by all it was planned from, the same on every machine: its pictures, what is stated of them and
-    its settings. `subject`, `word`, `study`, the folder of that study as `home` and the file of each source in
-    `rasters` stay out of it. `families` are the names that count as recognizing either side and `thickness` the meters
-    light from behind crosses in both. `matching` holds what stands together with crops of it, `singles` the pictures
+    `digest` names it by what both sides are and by its settings, the same on every machine wherever the folder of its
+    study, `home`, and the file of each source, in `rasters`, lie. `families` are the names that count as recognizing
+    either side and `thickness` the meters light from behind crosses in both. `matching` holds what stands together with crops of it, `singles` the pictures
     of a candidate without a reference and `controls` parts of a real one shown beside each other. `measures` say how
     far the textures of both sides stand apart, `readings` which way, and `statistics` what those of the candidate hold.
     """
@@ -126,6 +131,11 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return tuple(" beside ".join(self.called.get(frame.source, "a drawing") for frame in pair) for pair in reversed(whole.values()))
 
     @property
+    def unsaid(self) -> tuple[str, ...]:
+        """What the origins of both sides leave out."""
+        return tuple(f"{side} states no {', '.join(origin.lacking)}" for side, origin in self.origins.items() if origin.lacking)
+
+    @property
     def lacking(self) -> tuple[str, ...]:
         """What it needs before a judge can complete a grade of it: what no picture settles, the samples a claim takes and the pictures it had to leave out."""
         least, apart = FEWEST if self.real_reference else CONTESTS, ", unless each shows a piece of its own, as `#pieces` behind a folder says" if len(self.beside) > self.independent else ""
@@ -160,8 +170,8 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def neutral(self) -> tuple[Frame, ...]:
         """Both sides of one plain still in random order, by which a stranger names the substance."""
         stills = tuple(pair for pair in self.views if self.medium is Medium.MATERIAL and pair[0].plain)
-        first = next((pair for pair in stills if pair[0].view in {None, View.ARM} and pair[0].light in {None, Light.OVERCAST}), next(iter(stills), ()))
-        return tuple(first[at] for at in self.draw("recognition").permutation(len(first)))
+        first = next((pair for pair in stills if pair[0].view in {None, View.ARM} and pair[0].light in {"", Light.OVERCAST}), next(iter(stills), ()))
+        return mixed(self.draw("recognition"), first)
 
     @cached_property
     def independent(self) -> int:
@@ -186,8 +196,7 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def assembled(self, sides: Mapping[Side, Evidence], /) -> "Outcome[Comparison]":
         """Stands the pictures of both sides beside each other at the scale and crop they share, cuts both at the same places and shuffles the trials.
 
-        It opens no picture, so planned frames are assembled as drawn ones are. The first assembly gives the comparison
-        its digest, which it keeps when its planned pictures are replaced by drawn ones.
+        It opens no picture, so planned frames are assembled as drawn ones are.
 
         Returns:
             Comparison, or `INVALID` where two pictures of one side answer to one name.
@@ -201,7 +210,7 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         singles = () if Side.REFERENCE in sides else tuple((frame,) for track in tracks(frames) for frame in watched(track))
         held = copy.replace(
             self,
-            matching=copy.replace(beside, pairs=tuple(_detailed(beside.pairs, self.seed))),
+            matching=copy.replace(beside, pairs=_detailed(beside.pairs, self.seed)),
             singles=tuple(frame for (frame,) in _detailed(singles, self.seed)),
             origins={side: evidence.provenance for side, evidence in sides.items()},
             sources={side: evidence.identity for side, evidence in sides.items()},
@@ -210,16 +219,41 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             omitted=whole.omitted,
             rasters=whole.rasters,
         )
-        stated = copy.replace(held, subject="", word="", study="", home="", digest="", rasters={})
-        return Ok(copy.replace(held, digest=self.digest or named(stated)).tried())
+        return Ok(held.tried())
 
     def tried(self) -> "Comparison":
-        """Shuffles its trials: as many as a claim takes beside the real thing or a made one, and for an anchor one for each sample."""
-        real, alone = self.real_reference, self.anchor is None
-        controls = tuple(_halves(self)) if real and alone else ()
-        opposite = tuple(other for _, other in self.matching.pairs) if real and alone else ()
-        pairs = trials(self.matching.pairs, (*opposite, *controls), self.draw("trials"), most=TRIALS if real else CONTESTS, repeats=alone)
-        return copy.replace(self, controls=controls, pairs=pairs)
+        """Shuffles test pairs, their swaps and controls, without exposing their roles.
+
+        Test pairs are as many as a claim takes beside the real thing or a made one. They show as many different samples
+        as both sides hold before one comes back, each first in a crop at native size where it has one. Beside a real
+        reference stand pairs of two real pictures that show the same meters at the same size in one view and light.
+        One reference picture stands beside its own spoiled copy, on either side in turn, so a judge that answers by
+        the side is sure to miss one of them. An anchor shows each sample once and takes no controls.
+
+        Returns:
+            Comparison with its pairs in the order a judge sees them.
+        """
+        draw, real, alone = self.draw("trials"), self.real_reference, self.anchor is None
+        visible = tuple(pair for pair in self.matching.pairs if pair[0].channel is None and pair[0].content != pair[1].content)
+        distinct = tuple({pair[0].identity: pair for pair in {pair[1].identity: pair for pair in visible}.values()}.values())
+        shuffled = sorted(mixed(draw, distinct), key=lambda pair: not pair[0].crop or min(frame.resolution for frame in pair) < CROP)
+        samples = tuple(tuple(frame.specimen for frame in side) for side in zip(*shuffled, strict=True))
+        ranked = sorted((max(side[:at].count(side[at]) for side in samples), at) for at in range(len(shuffled)))
+        chosen = tuple(shuffled[at] for rank, at in ranked if alone or not rank)[: TRIALS if real else CONTESTS]
+        tests = tuple(both if draw.integers(2) else both[::-1] for both in starmap(partial(Pair.both, Role.TEST), chosen))
+
+        photographs = tuple((other,) for _, other in self.matching.pairs if real and alone and other.channel is None)
+        small = islice((view for view in uncropped(photographs) if view[0].plain), 2)
+        halves = tuple(part for view in small for part in cut_alike(view, crops(view[0].columns, view[0].rows, 3, self.seed)))
+        real_ones = combinations((frame for (frame,) in mixed(draw, (*photographs, *halves))), 2)
+        alike = (pair for pair in real_ones if pair[0].names == pair[1].names and not differences(*pair) and shared(*pair) == pair)
+        controls = (Pair(role=Role.REFERENCE, left=left.file, right=right.file) for left, right in islice(alike, 2))
+        spoiled = chain.from_iterable(Pair.both(Role.DEGRADED, other, other) for _, other in chosen[:1] if alone)
+
+        rows = (*(test for test, _ in tests), *(copy.replace(swap, role=Role.SWAPPED) for _, swap in tests), *controls, *spoiled)
+        ordered = tuple(copy.replace(pair, file=f"pair-{nth:02}.png") for nth, pair in enumerate(mixed(draw, rows), 1))
+        names = {(pair.right, pair.left): pair.file for pair in ordered if pair.role is Role.TEST}
+        return copy.replace(self, controls=tuple(part for (part,) in halves), pairs=tuple(copy.replace(pair, twin=names.get((pair.left, pair.right), "")) for pair in ordered))
 
     def exposed(self) -> "Outcome[Comparison]":
         """Shows each made picture as bright as the photograph beside it where neither side settles the exposure of both, as a camera would have, and a clip as bright as all of its pictures together.
@@ -229,18 +263,17 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         Returns:
             Comparison with the light each picture is shown with, or the fault of a picture that cannot be read.
         """
-        unlit = tuple(pair for pair in self.matching.pairs if self.medium.lit and not pair[0].crop and pair[0].channel is None and None in {pair[0].white, pair[1].white})
-
+        unlit = tuple(pair for pair in self.matching.pairs if self.medium.lit and not pair[0].crop and pair[0].channel is None and Factor.EXPOSURE in pair[0].unknown | pair[1].unknown)
         linear = srgb_eotf(numpy.arange(256) / 255.0)
 
-        def shown(levels: tuple[tuple[float, ...], ...], /) -> "Comparison":
-            tracks = grouped((own.uncut, light) for (own, _), light in zip(unlit, zip(*levels, strict=True), strict=True))
+        def shown(levels: tuple[float, ...], /) -> "Comparison":
+            tracks = grouped((own.uncut, light) for (own, _), light in zip(unlit, batched(levels, 2, strict=True), strict=True))
             gains = {track: sum(real for _, real in held) / max(sum(made for made, _ in held), 1e-6) for track, held in tracks.items()}
             pairs = tuple((copy.replace(own, gain=gains.get(own.uncut, 1.0)), other) for own, other in self.matching.pairs)
             return copy.replace(self, matching=copy.replace(self.matching, pairs=pairs))
 
-        sides = (((frame, self.source(frame)) for frame in side) for side in zip(*unlit, strict=True))
-        return completed(visited(side, lambda _, codes: Ok(float(linear[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1]))) for side in sides).map(shown) if unlit else Ok(self)
+        frames = ((frame, self.source(frame)) for pair in unlit for frame in pair)
+        return visited(frames, lambda _, codes: Ok(float(linear[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1]))).map(shown)
 
     # --- [ACCOUNT]
 
@@ -257,64 +290,11 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [TRIALS]
-
-
-def trials(matched: Iterable[tuple[Frame, Frame]], real: Iterable[Frame], draw: numpy.random.Generator, /, *, most: int, repeats: bool = True) -> tuple[Pair, ...]:
-    """Mixes test pairs, their swaps and controls, without exposing their roles.
-
-    The controls are pairs of `real` pictures that show the same meters at the same size in one view and light, and one reference picture beside its own spoiled copy, on either side
-    in turn, so a judge that answers by the side is sure to miss one of them.
-
-    Args:
-        matched: Pictures of both sides beside each other, and crops of them.
-        real: Pictures of a real reference to show beside each other, none beside a made one.
-        draw: Random stream of the study.
-        most: Test pairs to show at most.
-        repeats: Whether a sample is shown again once every other one was, and controls beside them. An anchor takes neither.
-
-    Returns:
-        Pairs in the order a judge sees them. Test pairs show as many different samples as both sides hold before one comes back, each first in a crop at native size where it has one.
-    """
-    visible = tuple(pair for pair in matched if pair[0].channel is None and pair[0].content != pair[1].content)
-    distinct = tuple({pair[0].identity: pair for pair in {pair[1].identity: pair for pair in visible}.values()}.values())
-    shuffled = sorted((distinct[at] for at in draw.permutation(len(distinct))), key=lambda pair: not pair[0].crop or min(frame.resolution for frame in pair) < CROP)
-    samples = tuple(tuple(frame.specimen for frame in side) for side in zip(*shuffled, strict=True))
-    ranks = tuple(max(side[:at].count(side[at]) for side in samples) for at in range(len(shuffled)))
-    chosen = tuple(pair for rank, pair in sorted(zip(ranks, shuffled, strict=True), key=lambda row: row[0]) if repeats or not rank)[:most]
-
-    tests = tuple((Role.TEST, own.file, other.file, bool(draw.integers(2)), at) for at, (own, other) in enumerate(chosen))
-    swaps = tuple((Role.SWAPPED, own, other, not turned, at) for _, own, other, turned, at in tests)
-    originals = tuple(frame for frame in real if frame.channel is None)
-    mixed = combinations([originals[at] for at in draw.permutation(len(originals))], 2)
-    alike = ((first, second) for first, second in mixed if first.names == second.names and not differences(first, second) and shared(first, second) == (first, second))
-    controls = (
-        *((Role.REFERENCE, first.file, second.file, bool(draw.integers(2)), -1) for first, second in islice(alike, 2)),
-        *((Role.DEGRADED, other.file, other.file, turned, -1) for _, other in chosen[:1] if repeats for turned in (False, True)),
-    )
-    rows = (*tests, *swaps, *controls)
-    order = tuple(rows[at] for at in draw.permutation(len(rows)))
-    names = {at: f"pair-{nth:02}.png" for nth, (role, _, _, _, at) in enumerate(order, 1) if role is Role.TEST}
-    return tuple(
-        Pair(
-            file=f"pair-{nth:02}.png",
-            role=role,
-            left=other if turned else own,
-            right=own if turned else other,
-            made=None if role is Role.REFERENCE else Position.RIGHT if turned else Position.LEFT,
-            twin=names[at] if role is Role.SWAPPED else "",
-        )
-        for nth, (role, own, other, turned, at) in enumerate(order, 1)
-    )
-
 
 def degraded(codes: Codes, /) -> Codes:
     """Quantizes coarsely and samples every sixth pixel, a loss any judge who looks can see."""
     block = codes[::6, ::6] // 32 * 32 + 16
     return numpy.asarray(numpy.repeat(numpy.repeat(block, 6, 0), 6, 1)[: codes.shape[0], : codes.shape[1]], dtype=numpy.uint8)
-
-
-# --- [ASSEMBLY]
 
 
 def named(*values: object) -> str:
@@ -323,20 +303,26 @@ def named(*values: object) -> str:
     return content_hash(Comparison, plain).hex()
 
 
-def _detailed[P: tuple[Frame, ...]](views: tuple[P, ...], seed: int, /) -> Iterator[P]:
-    """Yields each view with the crops a judge needs of a still it sees reduced, unless they were drawn beside it: some at its own pixels, and in one more than ten times as wide two halfway between them and the whole."""
-    drawn = {view[0].uncut for view in views if view[0].crop}
-    for view in views:
-        yield view
+def mixed[T](draw: numpy.random.Generator, rows: tuple[T, ...], /) -> tuple[T, ...]:
+    """Puts some rows in a random order."""
+    return tuple(rows[at] for at in draw.permutation(len(rows)))
+
+
+def uncropped[P: tuple[Frame, ...]](views: Iterable[P], /) -> Iterator[P]:
+    """Keeps the views no crop among them was cut from."""
+    held = tuple(views)
+    cropped = {view[0].uncut for view in held if view[0].crop}
+    return (view for view in held if not view[0].crop and view[0].uncut not in cropped)
+
+
+def _detailed[P: tuple[Frame, ...]](views: tuple[P, ...], seed: int, /) -> tuple[P, ...]:
+    """Adds the crops a judge needs of each still it sees reduced, unless they were drawn beside it: some at its own pixels, and in one more than ten times as wide two halfway between them and the whole."""
+
+    def cuts(view: P, /) -> Iterator[P]:
         columns, rows = view[0].columns, view[0].rows
         least = min(columns, rows)
-        if view[0].plain and view[0].uncut not in drawn and max(columns, rows) > WHOLE and least >= CROP:
-            halfway = crops(columns, rows, 2, seed, size=math.isqrt(least * CROP)) if least > 10 * CROP else ()
-            yield from cut_alike(view, chain(halfway, crops(columns, rows, min(TRIALS, columns // CROP * (rows // CROP)), seed)))
+        halfway = crops(columns, rows, 2, seed, size=math.isqrt(least * CROP)) if least > 10 * CROP else ()
+        return cut_alike(view, chain(halfway, crops(columns, rows, min(TRIALS, columns // CROP * (rows // CROP)), seed)))
 
-
-def _halves(comparison: Comparison, /) -> Iterator[Frame]:
-    """Cuts parts of a photograph too small for crops, as a judge is also shown two real pictures of one scale."""
-    cropped = {other.uncut for _, other in comparison.matching.pairs if other.crop}
-    small = tuple(other for _, other in comparison.matching.pairs if other.plain and other.uncut not in cropped)
-    return (part for frame in small[:2] for (part,) in cut_alike((frame,), crops(frame.columns, frame.rows, 3, comparison.seed)))
+    reduced = (view for view in uncropped(views) if view[0].plain and max(view[0].columns, view[0].rows) > WHOLE and min(view[0].columns, view[0].rows) >= CROP)
+    return (*views, *chain.from_iterable(map(cuts, reduced)))

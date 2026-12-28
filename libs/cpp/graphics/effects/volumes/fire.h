@@ -170,7 +170,7 @@ template <typename Table>
 [[gnu::always_inline]] inline auto flame_drawn(const float4 color, const float2 pixel, const effect_flame_picture picture, const Table glow) -> float4 {
     const metal::float3x2 frame = transform(picture.frame);
     const float2 local = frame * float3(pixel, 1.0F);
-    const float span = noise_footprint(frame);
+    const float span = footprint_width(frame);
     const effect_flame flame = with<&effect_flame::temperature>(picture.flame, 1.0F);
     const Steps<effect_flame_most_slices> slices(metal::max(picture.slices, 1U));
     const float rise = metal::saturate(local.y / flame.height);

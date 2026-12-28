@@ -100,7 +100,12 @@ public final class VectorDrawing: Sendable {
         }
     }
 
-    public func nodes(identifiedBy id: UInt32) -> Range<Int>? { nodes.firstIndex { node in node.id == id }.map { first in first..<(first + 1 + Int(nodes[first].count)) } }
+    public func nodes(identifiedBy id: UInt32) -> Range<Int>? {
+        nodes.firstIndex { node in node.id == id }.map { first in
+            let end = first + 1 + Int(nodes[first].count)
+            return first..<end
+        }
+    }
 }
 
 // --- [ROWS] ----------------------------------------------------------------------------

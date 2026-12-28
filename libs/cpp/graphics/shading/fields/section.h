@@ -32,9 +32,9 @@ typedef struct field_pressing {
     field_section_corner_rows corners MEANING("One rib as it is drawn from seam to seam, by rising place. The first corner stands on the seam. Fewer than 2 give an even round") SUBJECT(relief);
     packed_float2 pitch PARAMETER(
         parameter_unit_drawing, 0.0F, INFINITY, "Distance from seam to seam across the ribs and along them, in the unit of the place. A second distance of 0 runs the ribs on without end")
-        SUBJECT(pattern);
+        SUBJECT(pattern) PER_PIECE;
     packed_float2 origin PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place where two seams cross") SUBJECT(pattern);
-    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction across the ribs") USUAL(-3.1415927F, 3.1415927F) SUBJECT(pattern);
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction across the ribs") USUAL(-3.1415927F, 3.1415927F) SUBJECT(pattern) PER_PIECE;
     float depth PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Rise of a height of 1 above the seams, below 0 for flutes that meet in ridges") SUBJECT(relief);
     float fillet PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Breadth to each side of every corner over which it is rounded off further, as by the tip of a tool") SUBJECT(relief);
     float crossing PARAMETER(parameter_unit_one,
@@ -44,7 +44,7 @@ typedef struct field_pressing {
         SUBJECT(relief);
     float alternation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "What every other rib or block does: rise like its neighbors at 0, lie flat at one half, sink as far as they rise at 1")
         SUBJECT(pattern);
-    float skew PARAMETER(parameter_unit_radian, -1.5F, 1.5F, "Turn of the second ribs from square to the first, as of the two spirals of a knurl") SUBJECT(pattern);
+    float skew PARAMETER(parameter_unit_radian, -1.5F, 1.5F, "Turn of the second ribs from square to the first, as of the two spirals of a knurl") SUBJECT(pattern) PER_PIECE;
     uint32_t path FIELD("Field whose first two lanes give the distance across the ribs and along them, as beside a drawn seam or round a handle, counted from 1, 0 for straight ribs");
 #ifdef __METAL_VERSION__
     template <typename Read>

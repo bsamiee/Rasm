@@ -149,7 +149,7 @@ auto planned(const effect_population_sprites& sprites, const scheduling_request&
             {.resources =
                     {plan.required(effect_population_sprites_role_draw, buffer(sizeof(population_draw))),
                         plan.required(effect_population_sprites_role_elements, buffer(capacity * sizeof(population_element))),
-                        plan.required(effect_population_sprites_role_colors, scheduling::plane(scheduling_format_any, 0U, 0U))},
+                        plan.required(effect_population_sprites_role_colors, scheduling::standing_whole(scheduling::plane(scheduling_format_any, 0U, 0U)))},
                 .records = {Record{sprites}}},
             scheduling_access_written);
         return plan;

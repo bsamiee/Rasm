@@ -83,10 +83,13 @@ extension GlyphField {
         let places = Dictionary(uniqueKeysWithValues: zip(shapes, UInt32.zero...))
         let firsts = bitmaps.reductions(0) { offset, bitmap in offset + bitmap.pixels.count }
         let limit = min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float16>>.stride)
-        try RenderingError.require((firsts.last ?? 0) <= limit, .capacity(firsts.last ?? 0, limit: limit))
+        let needed = firsts.last ?? 0
+        try RenderingError.require(needed <= limit, .capacity(needed, limit: limit))
         let framed = zip(bitmaps, firsts).map { bitmap, first in vector_glyph_picture(bounds: bitmap.bounds, width: bitmap.size.x, height: bitmap.size.y, first_texel: UInt32(first)) }
-        letters = zip(drawn, drawn.reductions(UInt32.zero) { count, glyph in glyph.shape.bitmap == nil ? count : count + 1 }).map { glyph, picture in
-            Letter(transform: glyph.transform, color: color, rank: glyph.rank, outline: glyph.shape.outline.flatMap { outline in places[outline] } ?? UInt32(vector_shape.absentIndex), picture: picture)
+        let numbers = drawn.reductions(UInt32.zero) { count, glyph in glyph.shape.bitmap == nil ? count : count + 1 }
+        letters = zip(drawn, numbers).map { glyph, picture in
+            let outline = glyph.shape.outline.flatMap { outline in places[outline] } ?? UInt32(vector_shape.absentIndex)
+            return Letter(transform: glyph.transform, color: color, rank: glyph.rank, outline: outline, picture: picture)
         }
         outlines = try Self.written(shapes, on: device)
         pictures = try device.buffer(copying: framed.span, label: "GlyphPictures")

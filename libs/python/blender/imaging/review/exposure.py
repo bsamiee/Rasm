@@ -55,7 +55,7 @@ from rasm.records.faults import accumulated, combined, converted_value, Outcome,
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import Enabled
 from rasm.render.previews.feeds import PictureFeed
-from rasm.render.previews.fingerprints import REVISIONS
+from rasm.render.previews.revisions import REVISIONS
 from rasm.review.luminance import LUMINANCE_REDUCERS, LuminanceHistogram
 from rasm.review.scopes import RETICLE
 from rasm.review.viewport import CameraProjection
@@ -135,11 +135,6 @@ class Viewport(msgspec.Struct, frozen=True, kw_only=True):
                 return Some(cls(at=at, space=space, region=region, projection=view))
             case _:
                 return NOTHING
-
-    @property
-    def scene(self) -> bpy.types.Scene:
-        """Scene of the viewport's window."""
-        return self.at.window.scene
 
     @property
     def composited(self) -> bool:
@@ -317,7 +312,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
 
     def follow(self, addon: Addon, viewport: Viewport, metering: Metering, /) -> Outcome[None]:
         """Meters a viewport that shows something new, and once more to confirm what it read."""
-        scene, shading, projection = viewport.scene, viewport.space.shading, viewport.projection
+        scene, shading, projection = viewport.at.window.scene, viewport.space.shading, viewport.projection
         inverse = self.inverses.shown(addon, scene.session_uid).bind(lambda made: made.to_option()) if viewport.composited else NOTHING
         setup = scene.frame_current_final, display_view(scene), working_space(), metering.meter, metering.bias, shading.type, shading.use_compositor
         matrices = projection.view_matrix.copy().freeze(), projection.window_matrix.copy().freeze(), projection.view_perspective
@@ -344,7 +339,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
         before = None if prior is None or prior.setup != reading.setup else prior.stops
         agrees = stops is not None and before is not None and abs(stops - before) <= metering.follow.tolerance
         readings.held[handle] = msgspec.structs.replace(reading, settled=agrees or (prior is not None and prior.state == reading.state))
-        stepped = self.nudged(addon, scene, metering, stops) if agrees and stops is not None else Ok(None)
+        stepped = self.nudged(addon, scene, metering, stops) if agrees else Ok(None)
         return combined(readings.changed.fired(changed=prior is None or prior.stops != stops), stepped).map(lambda *_: None)
 
     # --- [MEASUREMENT]
@@ -375,8 +370,8 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
 
     def measured(self, addon: Addon, viewport: Viewport, meter: Meter, inverse: Option[PyOpenColorIO.CPUProcessor], /) -> Outcome[Option[Option[float]]]:
         """Meters what a viewport shows before its exposure effect, absent while the compositor's color cannot be undone yet."""
-        at, scene, surface, view = viewport.at, viewport.scene, viewport.surface(self.side), display_view(viewport.scene)
-        managed = viewport.composited and bool(self.chain.steps(addon, scene).entries)
+        at, scene, surface = viewport.at, viewport.at.window.scene, viewport.surface(self.side)
+        view, managed = display_view(scene), viewport.composited and bool(self.chain.steps(addon, scene).entries)
         if managed and inverse.is_none():
             return Ok(NOTHING)
         with at.override:

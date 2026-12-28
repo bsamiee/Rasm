@@ -20,8 +20,11 @@ internal import simd
 
         fileprivate func colors(of materials: [SIMD4<Float>]) -> [SIMD4<Float>] {
             switch self {
-            case .color(let color): [color]
-            case .material(let share, let opacity): (materials + [.one]).map { color in color * SIMD4(SIMD3(repeating: 1 - min(max(share, 0), 1)), opacity) }
+            case .color(let color): return [color]
+            case .material(let share, let opacity):
+                let light: Float = 1 - min(max(share, 0), 1)
+                let kept = SIMD4<Float>(light, light, light, opacity)
+                return materials.map { color in color * kept } + [kept]
             }
         }
     }
@@ -39,8 +42,10 @@ internal import simd
         public var halo: Halo? = nil
 
         fileprivate var reach: Float {
-            width / 2 + (halo?.width ?? 0) + abs(style.offset) + [style.start, style.end].map { end in end.reach + 2 * end.arrow.sum() }.reduce(0, max)
-                + (sketch.map { sketch in sketch.overshoot + 4 * sketch.wobble } ?? 0)
+            let ends: [Float] = [style.start, style.end].map { end in end.reach + 2 * end.arrow.sum() }
+            let beside: Float = halo?.width ?? 0
+            let wander: Float = sketch.map { sketch in sketch.overshoot + 4 * sketch.wobble } ?? 0
+            return width / 2 + beside + abs(style.offset) + ends.reduce(0, max) + wander
         }
     }
 
@@ -84,7 +89,9 @@ extension viewport_level {
     fileprivate init(_ field: viewport_field, in range: ClosedRange<Float>, every interval: Float, alone value: Float) throws(RenderingError) {
         let isRepeated = interval.isFinite && interval > 0
         let first = isRepeated ? (range.lowerBound / interval).rounded(.up) * interval : value
-        let (count, limit) = (isRepeated ? Int(exactly: max(((range.upperBound - first) / interval).rounded(.down) + 1, 0)) ?? .max : 1, Int(viewport_most_steps))
+        let steps: Float = max(((range.upperBound - first) / interval).rounded(.down) + 1, 0)
+        let count: Int = isRepeated ? Int(exactly: steps) ?? .max : 1
+        let limit = Int(viewport_most_steps)
         try RenderingError.require(count <= limit, .capacity(count, limit: limit))
         self.init(field, .level, first: first, every: isRepeated ? interval : .infinity, count: UInt32(count))
     }
@@ -96,7 +103,7 @@ extension ModelLevel {
         case .height(_, _, let material?) where scene.number(of: material) == nil: return nil
         case .height(let plane, let interval, let material):
             let (span, start) = (bounds.span(along: plane.normal), simd_dot(plane.origin, plane.normal))
-            let range = bounds.isEmpty ? 0...0 : Float(span.least - start)...Float(span.most - start)
+            let range: ClosedRange<Float> = bounds.isEmpty ? 0...0 : Float(span.least - start)...Float(span.most - start)
             return try viewport_level(.distance, in: range, every: interval, alone: 0).with { level in
                 (level.plane, level.material) = (plane.record(from: camera.origin), material.flatMap(scene.number) ?? viewport_every_surface)
             }
@@ -110,8 +117,10 @@ extension ModelLevel {
 extension ModelLines {
     var refusals: [RenderingError.Refusal] {
         let strokes = pens.flatMap(\.strokes).compactMap(\.self)
-        return viewport_lines.refusals(of: crease, at: \.crease) + viewport_lines.refusals(of: bias, at: \.bias) + medium.refusals + strokes.flatMap(\.style.refusals)
-            + strokes.flatMap(\.sketch.refusals)
+        let parts: [[RenderingError.Refusal]] = [
+            viewport_lines.refusals(of: crease, at: \.crease), viewport_lines.refusals(of: bias, at: \.bias), medium.refusals, strokes.flatMap(\.style.refusals), strokes.flatMap(\.sketch.refusals)
+        ]
+        return parts.flatMap(\.self)
     }
 
     private var kinds: viewport_line_flags { pens.reduce(into: []) { held, pen in held.formUnion(pen.kinds) } }
@@ -120,7 +129,8 @@ extension ModelLines {
         let cuts = kinds.contains(.cut) ? section.planes.indices.map { plane in viewport_level(.distance, .cut).with { level in level.cut = UInt32(plane + 1) } } : []
         let contours = kinds.contains(.contour) ? [viewport_level(.facing, .contour)] : []
         let bounds = scene.bounds
-        return try cuts + contours + levels.map { level throws(RenderingError) in try level.record(of: scene, over: bounds, from: camera) }.compactMap(\.self)
+        let stated = try levels.map { level throws(RenderingError) in try level.record(of: scene, over: bounds, from: camera) }
+        return cuts + contours + stated.compactMap(\.self)
     }
 
     var drawsLoose: Bool { pens.contains { pen in pen.visible != nil && !pen.kinds.isDisjoint(with: [.boundary, .mark]) } }
@@ -143,7 +153,8 @@ private struct PenRows {
         let slots = lines.pens.flatMap(\.strokes)
         let stated = slots.compactMap(\.self)
         let colors = stated.map { stroke in stroke.ink.colors(of: materials) }
-        let (rows, firsts) = (slots.map { slot in slot == nil ? 0 : 1 }.reductions(0, +), colors.map(\.count).reductions(0, +))
+        let rows: [Int] = slots.reductions(0) { count, slot in slot == nil ? count : count + 1 }
+        let firsts: [Int] = colors.reductions(0) { count, colors in count + colors.count }
         func drawn(_ stroke: ModelPen.Stroke, widened: Float) -> VectorRibbons.Stroke {
             let factor = stroke.style.space == .pixels ? 1 / pixel : 1
             let sketch = stroke.sketch.map { sketch in
@@ -212,7 +223,8 @@ private struct LineRoom: Equatable, Sendable {
     }
 
     func holding(_ counts: viewport_line_counts) -> Self {
-        let growth = [(segments, counts.segments), (samples, counts.samples), (joints, counts.joints), (ribbons, counts.ribbons)].map { held, needed in (Int(needed) + held - 1) / held }.reduce(1, max)
+        let rooms: [(held: Int, needed: UInt32)] = [(segments, counts.segments), (samples, counts.samples), (joints, counts.joints), (ribbons, counts.ribbons)]
+        let growth: Int = rooms.map { room in (Int(room.needed) + room.held - 1) / room.held }.reduce(1, max)
         func room(_ held: Int, for needed: UInt32) -> Int {
             let wanted = needed == 0 && growth > 1 ? held * growth : Int(needed)
             return wanted > held / 4 * 3 ? min(2 * wanted, 1 << 30) : held

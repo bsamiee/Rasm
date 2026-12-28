@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import CoreGraphics
+internal import Encoding
 internal import Foundation
 public import Imaging
 public import ImagingLayout
@@ -7,14 +8,13 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Diffraction: RenderedEffect {
-    public enum Size: Equatable, Sendable {
-        case ring(EffectLength)
-        case lens(Lens_focus)
+@DefaultedCodable @MemberwiseInit(.public) public struct Diffraction: RenderedEffect {
+    @TaggedCodable(tag: "kind") public enum Size: Equatable, Sendable {
+        case ring(_ size: EffectLength)
+        case lens(_ focus: Lens_focus)
     }
 
     public var size: Size = .ring(.share(2.0 / 1080))
@@ -112,8 +112,8 @@ extension metal_iris_parameters {
         }
         let energies = edges.indices.map { index in
             let edge = edges[index]
-            let length = [edges[(index + 1) % count], edges[(index + count - 1) % count]].reduce(0.0) { held, beside in
-                let between = max(abs(remainder(beside.angle - edge.angle, 2 * .pi)), sector / 8)
+            let length = [edges[(index + 1) % count], edges[(index + count - 1) % count]].reduce(0.0) { (held: Double, beside) in
+                let between = max(abs(remainder(beside.angle - edge.angle, 2 * Double.pi)), sector / 8)
                 return held + max((beside.distance - edge.distance * cos(between)) / sin(between), 0)
             }
             return length * length

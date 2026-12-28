@@ -77,10 +77,10 @@ extension MaterialMember {
 
     public static func part<Part: BitwiseCopyable>(_ part: MaterialRecord<Part>, at member: KeyPath<Record, Part>) -> Self { Self(.part(part.stated), at: member) }
 
-    @safe public static func rows<Row: BitwiseCopyable>(_ rows: [MaterialRecord<Row>], at member: KeyPath<Record, UnsafePointer<Row>?>) -> Self { Self(.rows(rows.map(\.stated)), at: member) }
+    @safe public static func rows<Row: BitwiseCopyable>(_ rows: [MaterialRecord<Row>], at member: KeyPath<Record, UnsafePointer<Row>?>) -> Self { unsafe Self(.rows(rows.map(\.stated)), at: member) }
 
     @safe public static func rows<Row: BitwiseCopyable>(_ rows: [Row], at member: KeyPath<Record, UnsafePointer<Row>?>) -> Self {
-        Self(.list(rows.withUnsafeBytes { bytes in unsafe Data(bytes) }, count: rows.count), at: member)
+        unsafe Self(.list(rows.withUnsafeBytes { bytes in unsafe Data(bytes) }, count: rows.count), at: member)
     }
 
     @safe public static func picture(_ picture: FieldPicture, at member: KeyPath<Record, field_picture_slot>) -> Self { unsafe Self(.picture(picture), at: member) }
@@ -91,7 +91,7 @@ extension MaterialMember {
 
     public static func surface(_ surface: Material, at member: KeyPath<Record, UInt32>) -> Self { Self(.surface(surface.number), at: member) }
 
-    public static func response(_ response: FieldResponse, at member: KeyPath<Record, field_response>) -> Self { Self(.response(response), at: member) }
+    @safe public static func response(_ response: FieldResponse, at member: KeyPath<Record, field_response>) -> Self { unsafe Self(.response(response), at: member) }
 
     @safe public static func guide(_ following: Following, over extent: SIMD2<Float> = .zero, at member: KeyPath<Record, material_guide>) -> Self {
         unsafe Self(.guide(following, extent: extent), at: member)

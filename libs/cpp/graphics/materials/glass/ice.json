@@ -173,7 +173,19 @@
         "refrozen": {
             "cracks": {
                 "network": { "walls": "ice", "attitude": { "strike": 0.5, "lean": 0.08 }, "spacing": 1.1, "length": 3.0, "depth": 0.4, "closing": 0.3, "turn": 0.4, "spread": 0.6, "bend": 0.3, "share": 0.8, "aperture": 0.016, "aperture_spread": 0.4, "scaling": 0.5, "sheets": 1, "ratio": 0.5, "taper": 0.4, "seed": 17 },
-                "filling": { "body": { "color": [0.42, 0.52, 0.56], "roughness": 0.08, "ior": 1.3098 }, "core": { "color": [0.86, 0.9, 0.92], "roughness": 0.12, "ior": 1.3098 }, "core_rise": 0.0006, "core_share": 0.22, "opacity": 0.7, "band": 0.003, "banding": 0.5, "batter": 0.1, "bead": 0.02, "beading": 0.35 }
+                "filling": {
+                    "body": { "color": [0.42, 0.52, 0.56], "roughness": 0.08, "ior": 1.3098 },
+                    "core": { "color": [0.86, 0.9, 0.92], "roughness": 0.12, "ior": 1.3098 },
+                    "core_rise": 0.0006,
+                    "core_share": 0.22,
+                    "adhesion": 1.0,
+                    "opacity": 0.7,
+                    "band": 0.003,
+                    "banding": 0.5,
+                    "batter": 0.1,
+                    "bead": 0.02,
+                    "beading": 0.35
+                }
             },
             "depth": 0.2,
             "air": 0.06,

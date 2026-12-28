@@ -1,0 +1,267 @@
+{
+    "chains": {
+        "persian_iwan": {
+            "width": 8.0,
+            "synonyms": ["iwan", "ivan", "pishtaq", "portal", "court front", "ایوان", "پیش‌طاق"],
+            "source": "A front in Isfahan set out from the axis and the ground, by the width and height of the front, the span of its arch, the breadth of its frame and the height of its dado. Haunch and far center give the curve, 1 - √½ and √½ the steep panj-o-haft, 1/6 and 1.4434 a flat arch, more in studies/evidence/masonry/arches.md. The painted field takes whole tiles of 23 cm, set out from the axis by a joint or the middle of a tile so that none at the jamb is cut under a half, the panels whole drawings of 77 cm, and each pier of the dado pairs of slabs opened like a book. Glaze lies flush with the brick, as at Natanz. Side span gives each side bay a small arch of the same curve, 0 none. Places of repairs count right from the left end and up from the ground. Proportions are a choice",
+            "fields": {
+                "width": { "stage": "field_value", "value": 8.0, "least": 1.0, "most": 60.0, "unit": "meter" },
+                "height": { "stage": "field_value", "value": 8.0, "least": 1.0, "most": 60.0, "unit": "meter" },
+                "span": { "stage": "field_value", "value": 2.0, "least": 0.0, "most": 30.0, "unit": "meter" },
+                "haunch": { "stage": "field_value", "value": 0.2928932, "least": 0.1, "most": 1.0 },
+                "far_center": { "stage": "field_value", "value": 0.7071068, "least": 0.0, "most": 4.0 },
+                "springing": { "stage": "field_combination", "operation": "product", "first": "height", "other": 0.395, "share": 1.0 },
+                "frame": { "stage": "field_value", "value": 0.8, "least": 0.0, "most": 5.0, "unit": "meter" },
+                "dado": { "stage": "field_value", "value": 1.2, "least": 0.0, "most": 5.0, "unit": "meter" },
+                "side_span": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 30.0, "unit": "meter" },
+                "side_springing": { "stage": "field_combination", "operation": "product", "first": "springing", "other": 0.6, "share": 1.0 },
+                "new_brick": { "stage": "field_value", "value": [0.9, 0.45, 0.5, 0.3] },
+                "new_tile": { "stage": "field_value", "value": [4.9, 4.9, 0.0, 0.0] },
+                "plaster_patch": { "stage": "field_value", "value": [6.85, 2.2, 0.0, 0.0] },
+                "clay": { "stage": "field_value", "value": [0.527, 0.341, 0.197, 1.0] },
+                "heat": { "stage": "field_value", "value": 1353.0, "least": 1073.0, "most": 1473.0, "unit": "kelvin" },
+                "gypsum": { "stage": "field_value", "value": [0.68, 0.64, 0.57, 1.0] },
+                "cobalt": { "stage": "field_value", "value": 0.002, "least": 0.0, "most": 0.02 },
+                "copper": { "stage": "field_value", "value": 0.0225, "least": 0.0, "most": 0.08 },
+                "lost": { "stage": "field_value", "value": 0.04, "least": 0.0, "most": 1.0 },
+                "thickness": { "stage": "field_value", "value": 1.2, "unit": "meter" },
+                "years": { "stage": "material_setting", "base": "years", "places": ["iwan_court"] },
+                "storm": { "stage": "material_setting", "base": "storm", "places": ["iwan_court"] },
+                "rain": { "stage": "material_setting", "base": "rain", "places": ["iwan_court"] },
+                "drying": { "stage": "material_setting", "base": "drying", "places": ["iwan_court"] },
+                "air": { "stage": "material_setting", "base": "air", "places": ["iwan_court"] },
+                "frost": { "stage": "material_setting", "base": "frost", "places": ["iwan_court"] },
+                "light": { "stage": "material_setting", "base": "light", "places": ["iwan_court"] },
+                "growing_light": { "stage": "material_setting", "base": "light", "places": ["iwan_court"], "relief": 0.01 },
+                "fallout": { "stage": "material_setting", "base": "fallout", "places": ["iwan_court"] },
+                "mended": { "stage": "material_setting", "base": "years", "places": ["iwan_court"], "span": [1986.0, 0.0] },
+                "axis": { "stage": "field_combination", "operation": "product", "first": "width", "other": 0.5, "share": 1.0 },
+                "ground": { "stage": "field_combination", "operation": "product", "first": "height", "other": -1.0, "share": 1.0 },
+                "dado_line": { "stage": "field_combination", "operation": "difference", "first": "dado", "second": "height", "share": 1.0 },
+                "spring_line": { "stage": "field_combination", "operation": "difference", "first": "springing", "second": "height", "share": 1.0 },
+                "springing_over_dado": { "stage": "field_combination", "operation": "difference", "first": "springing", "second": "dado", "share": 1.0 },
+                "half_span": { "stage": "field_combination", "operation": "product", "first": "span", "other": 0.5, "share": 1.0 },
+                "half_field": {
+                    "stage": "field_combination",
+                    "operation": "sum",
+                    "first": { "stage": "field_combination", "operation": "difference", "first": "half_span", "second": { "stage": "field_ramp", "along": "half_span", "end": [0.115, 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
+                    "other": 0.46,
+                    "share": 1.0
+                },
+                "field_edge": { "stage": "field_combination", "operation": "sum", "first": "axis", "second": "half_field", "share": 1.0 },
+                "frame_line": { "stage": "field_combination", "operation": "sum", "first": "dado_line", "second": "frame", "share": 1.0 },
+                "field_room": { "stage": "field_combination", "operation": "apart", "first": "frame_line", "other": -0.4, "share": 1.0 },
+                "field_height": { "stage": "field_combination", "operation": "difference", "first": "field_room", "second": { "stage": "field_ramp", "along": "field_room", "end": [0.23, 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
+                "medallion": { "stage": "field_combination", "operation": "apart", "first": "dado_line", "other": -0.46, "share": 1.0 },
+                "mosaic_breadth": { "stage": "field_combination", "operation": "product", "first": "frame", "other": 0.5, "share": 1.0 },
+                "half_portal": { "stage": "field_combination", "operation": "sum", "first": "half_field", "second": "frame", "share": 1.0 },
+                "pier": { "stage": "field_combination", "operation": "difference", "first": "half_portal", "second": "half_span", "share": 1.0 },
+                "half_pier": { "stage": "field_combination", "operation": "product", "first": "pier", "other": 0.5, "share": 1.0 },
+                "pier_middle": { "stage": "field_combination", "operation": "sum", "first": "half_span", "second": "half_pier", "share": 1.0 },
+                "slab_room": { "stage": "field_combination", "operation": "sum", "first": "pier", "other": 1.2, "share": 1.0 },
+                "slab_pairs": { "stage": "field_combination", "operation": "difference", "first": "slab_room", "second": { "stage": "field_ramp", "along": "slab_room", "end": [1.6, 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
+                "slab_share": { "stage": "field_combination", "operation": "quotient", "first": "pier", "second": "slab_pairs", "share": 1.0 },
+                "slab": { "stage": "field_combination", "operation": "product", "first": "slab_share", "other": 0.8, "share": 1.0 },
+                "slab_length": { "stage": "field_combination", "operation": "difference", "first": "slab", "other": 0.001, "share": 1.0 },
+                "slab_height": { "stage": "field_combination", "operation": "difference", "first": "dado", "other": 0.001, "share": 1.0 },
+                "left_jamb": { "stage": "field_combination", "operation": "difference", "first": "axis", "second": "half_span", "share": 1.0 },
+                "right_jamb": { "stage": "field_combination", "operation": "sum", "first": "axis", "second": "half_span", "share": 1.0 },
+                "bay": { "stage": "field_combination", "operation": "difference", "first": "axis", "second": "half_portal", "share": 1.0 },
+                "half_bay": { "stage": "field_combination", "operation": "product", "first": "bay", "other": 0.5, "share": 1.0 },
+                "bay_middle": { "stage": "field_combination", "operation": "difference", "first": "axis", "second": "half_bay", "share": 1.0 },
+                "left_middle": { "stage": "field_combination", "operation": "product", "first": "bay_middle", "other": -1.0, "share": 1.0 },
+                "panel_room": { "stage": "field_combination", "operation": "product", "first": "bay", "other": 0.85, "share": 1.0 },
+                "panel_width": { "stage": "field_combination", "operation": "difference", "first": "panel_room", "second": { "stage": "field_ramp", "along": "panel_room", "end": [0.768, 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
+                "half_panel": { "stage": "field_combination", "operation": "product", "first": "panel_width", "other": 0.5, "share": 1.0 },
+                "left_edge": { "stage": "field_combination", "operation": "difference", "first": "half_bay", "second": "half_panel", "share": 1.0 },
+                "right_start": { "stage": "field_combination", "operation": "sum", "first": "half_bay", "second": "half_panel", "share": 1.0 },
+                "right_edge": { "stage": "field_combination", "operation": "difference", "first": "width", "second": "right_start", "share": 1.0 },
+                "panel_space": { "stage": "field_combination", "operation": "difference", "first": "field_height", "second": "springing_over_dado", "share": 1.0 },
+                "panel_height": { "stage": "field_combination", "operation": "difference", "first": "panel_space", "second": { "stage": "field_ramp", "along": "panel_space", "end": [0.768, 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
+                "brick_level": { "stage": "field_combination", "operation": "difference", "first": "height", "second": "new_brick", "second_lane": "y", "share": 1.0 },
+                "tile_level": { "stage": "field_combination", "operation": "difference", "first": "height", "second": "new_tile", "second_lane": "y", "share": 1.0 },
+                "plaster_level": { "stage": "field_combination", "operation": "difference", "first": "height", "second": "plaster_patch", "second_lane": "y", "share": 1.0 },
+                "edge": { "stage": "field_value", "value": 0.0 },
+                "up": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_ramp", "end": [0.0, -1.0, 0.0] }, "other": "dado_line", "share": 1.0 },
+                "across": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_ramp", "end": [1.0, 0.0, 0.0] }, "other": "axis", "share": 1.0 },
+                "aside": { "stage": "field_combination", "operation": "apart", "first": "across", "share": 1.0 },
+                "left": { "stage": "field_combination", "operation": "above", "first": "edge", "second": "across", "share": 1.0 },
+                "past_side": { "stage": "field_combination", "operation": "difference", "first": "aside", "other": "half_field", "share": 1.0 },
+                "past_top": { "stage": "field_combination", "operation": "difference", "first": "up", "other": "field_height", "share": 1.0 },
+                "beyond": { "stage": "field_combination", "operation": "greatest", "first": "past_side", "second": "past_top", "share": 1.0 },
+                "over_springing": { "stage": "field_combination", "operation": "difference", "first": "up", "other": "springing_over_dado", "share": 1.0 },
+                "panel_middle": { "stage": "field_combination", "operation": "product", "first": "panel_height", "other": 0.5, "share": 1.0 },
+                "from_middle": { "stage": "field_combination", "operation": "apart", "first": "over_springing", "other": "panel_middle", "share": 1.0 },
+                "tier": { "stage": "field_combination", "operation": "difference", "first": "from_middle", "other": "panel_middle", "share": 1.0 },
+                "from_left": { "stage": "field_combination", "operation": "apart", "first": "across", "other": "left_middle", "share": 1.0 },
+                "past_left": { "stage": "field_combination", "operation": "difference", "first": "from_left", "other": "half_panel", "share": 1.0 },
+                "left_panel": { "stage": "field_combination", "operation": "greatest", "first": "tier", "second": "past_left", "share": 1.0 },
+                "from_right": { "stage": "field_combination", "operation": "apart", "first": "across", "other": "bay_middle", "share": 1.0 },
+                "past_right": { "stage": "field_combination", "operation": "difference", "first": "from_right", "other": "half_panel", "share": 1.0 },
+                "right_panel": { "stage": "field_combination", "operation": "greatest", "first": "tier", "second": "past_right", "share": 1.0 },
+                "pier_side": { "stage": "field_combination", "operation": "apart", "first": "aside", "other": "pier_middle", "share": 1.0 },
+                "past_pier": { "stage": "field_combination", "operation": "difference", "first": "pier_side", "other": "half_pier", "share": 1.0 },
+                "slabs": { "stage": "field_combination", "operation": "greatest", "first": "up", "second": "past_pier", "share": 1.0 },
+                "over_ground": { "stage": "field_combination", "operation": "sum", "first": "up", "other": "dado", "share": 1.0 },
+                "over_sill": { "stage": "field_combination", "operation": "difference", "first": "over_ground", "other": 0.3, "share": 1.0 },
+                "sill": { "stage": "field_combination", "operation": "greatest", "first": "past_side", "second": "over_sill", "share": 1.0 },
+                "past_jamb": { "stage": "field_combination", "operation": "difference", "first": "aside", "other": "half_span", "share": 1.0 },
+                "reveal": { "stage": "field_combination", "operation": "greatest", "first": "past_jamb", "second": "over_springing", "share": 1.0 },
+                "band": { "stage": "field_combination", "operation": "apart", "first": "reveal", "other": -0.11, "share": 1.0 },
+                "rules": { "stage": "field_combination", "operation": "apart", "first": "band", "other": 0.05, "share": 1.0 },
+                "hazarbaf": { "stage": "field_combination", "operation": "above", "first": "edge", "second": "left_panel", "share": 1.0 },
+                "muaqqali": { "stage": "field_combination", "operation": "above", "first": "edge", "second": "right_panel", "share": 1.0 },
+                "bannai": { "stage": "field_combination", "operation": "above", "first": "frame", "second": "beyond", "share": 1.0 },
+                "mosaic": { "stage": "field_combination", "operation": "above", "first": "mosaic_breadth", "second": "beyond", "share": 1.0 },
+                "ring": { "stage": "material_identity", "source": "kind", "named": "voussoir" },
+                "ends": { "stage": "material_identity", "source": "kind", "named": "glazed" },
+                "brick_place": { "stage": "field_shape", "place": { "origin": ["new_brick", "brick_level", 0.0] }, "figures": [{ "base": "band", "shape": { "first": [{ "field": "new_brick", "lane": "z" }, { "field": "new_brick", "lane": "w" }, 0.0, 0.0] } }] },
+                "tile_place": { "stage": "field_shape", "place": { "origin": ["new_tile", "tile_level", 0.0] }, "figures": [{ "base": "band", "shape": { "first": [0.115, 0.115, 0.0, 0.0] } }] },
+                "bricks_replaced": { "stage": "field_combination", "operation": "above", "first": "edge", "second": "brick_place", "share": 1.0 },
+                "tile_replaced": { "stage": "field_combination", "operation": "above", "first": "edge", "second": "tile_place", "share": 1.0 },
+                "patch_middle": { "stage": "field_shape", "place": { "origin": ["plaster_patch", "plaster_level", 0.0] }, "figures": [{ "base": "petal", "shape": { "first": [-0.35, -0.225, 0.35, 0.225], "second": [0.24, 0.24, 0.0, 0.0] } }] },
+                "patch_border": { "stage": "field_noise", "wavelength": [0.3, 0.3, 0.0], "octaves": { "detail": 4.0, "roughness": 0.6, "lacunarity": 2.0 }, "seed": 23 },
+                "patch_stray": { "stage": "field_combination", "operation": "product", "first": "patch_border", "other": 0.03, "share": 1.0 },
+                "patch": { "stage": "field_combination", "operation": "sum", "first": "patch_middle", "second": "patch_stray", "share": 1.0 }
+            },
+            "stages": [
+                { "stage": "material_plaster", "base": "gypsum", "coats": { "finish": { "mix": { "matrix": { "body": { "color": "gypsum" } } } } } },
+                { "stage": "material_engraving", "base": "scored", "figure": { "outline": { "field": { "stage": "field_combination", "operation": "difference", "first": "rules", "other": 0.001, "share": 1.0 } } } },
+                {
+                    "stage": "material_layer",
+                    "name": "brickwork",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": "beyond", "share": 1.0 } },
+                    "thickness": 0.1,
+                    "leveling": 1.0,
+                    "with": [
+                        {
+                            "stage": "material_units",
+                            "base": "square_brick",
+                            "bond": "raised_headers",
+                            "breadth": 0.1,
+                            "origin": ["axis", "ground"],
+                            "zones": [
+                                { "place": ["left_middle", "side_springing"], "span": "side_span", "haunch": "haunch", "far_center": "far_center", "jamb": "side_springing", "rings": [{ "kind": "voussoir" }] },
+                                { "place": ["bay_middle", "side_springing"], "span": "side_span", "haunch": "haunch", "far_center": "far_center", "jamb": "side_springing", "rings": [{ "kind": "voussoir" }] }
+                            ],
+                            "lots": ["red", "salmon", "brown", { "name": "mend", "share": 0.08, "gathered": 1.0 }]
+                        },
+                        { "stage": "material_mixture", "share": "hazarbaf", "with": [{ "stage": "material_units", "base": "square_brick", "bond": "hazarbaf", "breadth": 0.09, "origin": ["left_edge", "spring_line"], "size": [0.18, 0.036], "joint": [0.012, 0.012] }] },
+                        { "stage": "material_mixture", "share": "muaqqali", "with": [{ "stage": "material_units", "base": "muaqqali", "origin": ["right_edge", "spring_line"], "lots": [{ "name": "letters", "share": 1.0 }] }] },
+                        { "stage": "material_mixture", "name": "wall", "share": "bannai", "with": [{ "stage": "material_units", "base": "square_brick", "bond": "bannai", "origin": ["axis", "dado_line"], "size": [0.2, 0.045], "joint": [0.008, 0.008] }] },
+                        { "stage": "material_mixture", "share": { "field": "bricks_replaced", "reach": "piece" }, "contrast": 1.0, "with": [{ "stage": "material_units", "on": "wall", "size": [0.0, 0.0], "lots": [{ "name": "mend", "share": 1.0 }] }] },
+                        { "stage": "material_fired_clay", "base": "mended_square_brick", "units": { "size": [0.0, 0.0] }, "clays": { "limy": { "body": { "matrix": { "body": { "color": "clay" } } } } }, "kiln": { "temperature": "heat" } },
+                        {
+                            "stage": "material_ceramic_glazing",
+                            "base": "old_glazed_headers",
+                            "glazes": [
+                                { "pieces": { "kind": "glazed", "lot": "letters" }, "bare": { "share": 0.02, "size": 0.02, "hurst": 0.5, "border": 0.002, "seed": 9 }, "glaze": { "base": "cobalt_blue", "melt": { "pigments": { "dyes": { "cobalt": { "share": "cobalt" } } } } } },
+                                { "pieces": { "kind": "glazed", "missed": 0.07 }, "bare": { "share": 0.2, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": { "base": "brushed_turquoise", "melt": { "pigments": { "dyes": { "copper": { "share": "copper" } } } } } }
+                            ]
+                        },
+                        { "chain": "lost_pieces", "fields": { "among": "ends", "lost": "lost", "gypsum": "gypsum" } },
+                        { "stage": "material_pointing", "base": "gypsum_hollow", "mortar": { "matrix": { "body": { "color": "gypsum" } } } },
+                        {
+                            "stage": "material_mixture",
+                            "share": "mosaic",
+                            "with": [
+                                { "stage": "material_fired_clay", "base": "star_mosaic_pieces", "units": { "origin": ["axis", "dado_line"] } },
+                                { "stage": "material_ceramic_glazing", "base": "star_mosaic", "glazes": { "[0]": { "glaze": { "melt": { "pigments": { "dyes": { "cobalt": { "share": "cobalt" } } } } } }, "[3]": { "glaze": { "melt": { "pigments": { "dyes": { "copper": { "share": "copper" } } } } } } } },
+                                { "chain": "lost_pieces", "fields": { "lost": "lost", "gypsum": "gypsum" } },
+                                { "stage": "material_pointing", "base": "gypsum", "mortar": { "matrix": { "body": { "color": "gypsum" } } } }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "stage": "material_layer",
+                    "name": "painted_tile",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": "edge", "second": "beyond", "share": 1.0 } },
+                    "thickness": 0.1,
+                    "leveling": 1.0,
+                    "with": [
+                        {
+                            "stage": "material_units",
+                            "name": "field",
+                            "base": "large_tile",
+                            "origin": ["field_edge", "dado_line"],
+                            "zones": [{ "place": [0.0, "springing_over_dado"], "span": "span", "haunch": "haunch", "far_center": "far_center", "jamb": "springing", "rings": [{ "kind": "voussoir", "crown": 0.21, "unit": 0.061 }] }],
+                            "lots": [
+                                { "name": "old", "share": 0.93 },
+                                { "name": "later", "share": 0.07 }
+                            ]
+                        },
+                        { "stage": "material_mixture", "share": { "field": "tile_replaced", "reach": "piece" }, "contrast": 1.0, "with": [{ "stage": "material_units", "on": "field", "size": [0.0, 0.0], "lots": [{ "name": "later", "share": 1.0 }] }] },
+                        { "stage": "material_fired_clay", "base": "mended_haft_rangi_tile", "units": { "size": [0.0, 0.0] } },
+                        {
+                            "stage": "material_ceramic_glazing",
+                            "base": "mended_haft_rangi",
+                            "panel": { "middle": ["axis", "medallion"] },
+                            "glazes": { "[1]": { "glaze": { "melt": { "pigments": { "dyes": { "copper": { "share": "copper" } } } } } } },
+                            "decorations": { "ground": { "color": { "dyes": { "cobalt": { "share": "cobalt" } } } } }
+                        },
+                        { "chain": "lost_pieces", "fields": { "lost": "lost", "gypsum": "gypsum" } },
+                        { "stage": "material_mixture", "share": "ring", "with": [{ "stage": "material_fired_clay", "on": "field", "base": "square_brick", "units": { "size": [0.0, 0.0] }, "clays": { "limy": { "body": { "matrix": { "body": { "color": "clay" } } } } }, "kiln": { "temperature": "heat" } }] },
+                        { "stage": "material_pointing", "base": "gypsum", "mortar": { "matrix": { "body": { "color": "gypsum" } } } }
+                    ]
+                },
+                {
+                    "stage": "material_layer",
+                    "name": "dado",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": "edge", "second": "slabs", "share": 1.0 } },
+                    "thickness": 0.12,
+                    "leveling": 1.0,
+                    "with": [
+                        { "stage": "material_units", "base": "ashlar", "bond": "stack", "origin": ["right_jamb", "ground"], "size": ["slab_length", "slab_height"], "joint": [0.001, 0.001], "cut": [0.0, 0.0, 0.0], "turns": 1 },
+                        { "stage": "material_mixture", "share": "left", "with": [{ "stage": "material_units", "base": "ashlar", "bond": "stack", "origin": ["left_jamb", "ground"], "size": ["slab_length", "slab_height"], "joint": [0.001, 0.001], "cut": [0.0, 0.0, 0.0], "turns": 1 }] },
+                        { "stage": "material_rock", "base": "travertine_abbasabad", "slabs": { "base": "bookmatched", "extent": ["slab", "dado"], "place": [57.0, 1.0, 4.0] } },
+                        { "stage": "material_abrasion", "base": "honed" },
+                        { "stage": "material_pointing", "base": "gypsum", "mortar": { "matrix": { "body": { "color": "gypsum" } } } }
+                    ]
+                },
+                {
+                    "stage": "material_layer",
+                    "name": "threshold",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": "edge", "second": "sill", "share": 1.0 } },
+                    "thickness": 0.14,
+                    "leveling": 1.0,
+                    "with": [
+                        { "stage": "material_rock", "base": "persepolis_gray" },
+                        { "stage": "material_dressing", "base": "tooled" },
+                        {
+                            "stage": "material_abrasion",
+                            "base": "worn_threshold",
+                            "load": {
+                                "field": "aside",
+                                "knots": [
+                                    [0.0, 1.0],
+                                    [0.35, 0.6],
+                                    [0.95, 0.08]
+                                ],
+                                "blend": "linear"
+                            },
+                            "years": "years"
+                        }
+                    ]
+                },
+                { "stage": "material_eaves", "base": "cornice", "height": 0.0 },
+                { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "slant": "storm", "rain": { "field": "storm", "lane": "w" }, "storms": { "field": "years", "lane": "z" } }, "ground": { "drying": { "field": "storm", "lane": "z" } } } },
+                { "stage": "material_leaks", "base": "sill", "springs": [{ "place": ["half_bay", { "field": { "stage": "field_combination", "operation": "apart", "first": "spring_line", "share": 1.0 } }], "size": 1.0, "load": 1.0, "length": "panel_width", "piece": 0.5, "band": 0.05, "fall": "springing_over_dado" }] },
+                { "chain": "aged_face", "fields": { "foot": "height", "damp_years": "years", "thickness": "thickness", "years": "years", "rain": "rain", "drying": "drying", "air": "air", "frost": "frost", "light": "light", "growing_light": "growing_light", "fallout": "fallout" } },
+                {
+                    "stage": "material_layer",
+                    "name": "plaster_repair",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": "edge", "second": "patch", "softness": 0.004, "share": 1.0 } },
+                    "thickness": 0.012,
+                    "leveling": 0.8,
+                    "blend": 0.002,
+                    "with": [
+                        { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": "gypsum" } } } } } },
+                        { "stage": "material_adjustment", "name": "plaster_age", "property": "age", "operation": "least", "value": "mended", "share": 1.0 }
+                    ]
+                },
+                { "stage": "material_dust", "base": "open_ledge", "fall": { "field": "fallout", "lane": "z" }, "rains": { "field": "rain", "lane": "y" }, "washed": { "field": "rain", "lane": "z" }, "years": "mended" }
+            ]
+        }
+    }
+}

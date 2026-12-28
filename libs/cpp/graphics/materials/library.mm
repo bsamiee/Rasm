@@ -1,6 +1,8 @@
 #include "library.hpp"
 
+#import <Metal/MTLBuffer.h>
 #import <Metal/MTLTexture.h>
+#import <Metal/MTLTypes.h>
 
 #include <algorithm>
 #include <array>
@@ -8,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <functional>
 #include <map>
 #include <memory>
@@ -18,7 +21,6 @@
 #include <utility>
 #include <vector>
 
-#include "coatings/paint.h"
 #include "composition.h"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
@@ -28,7 +30,6 @@
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/fields/control.h"
-#include "ground/snow.h"
 #include "interface.h"
 #include "weathering/exposure.h"
 
@@ -38,8 +39,19 @@ using graphics::scheduling::contain;
 using graphics::scheduling::Failure;
 using graphics::scheduling::failure;
 using graphics::scheduling::Opening;
+using graphics::scheduling::Pass;
+using graphics::scheduling::Range;
+using graphics::scheduling::Schedule;
 
 namespace graphics::materials {
+
+namespace {
+
+auto parts_in(const Library& library, const Node& node) -> std::vector<Part> {
+    return library.catalog->record(node.stage).transform([&](const Definition& stage) { return parts_of(stage, node.made, {}, node.place); }).value_or(std::vector<Part>{});
+}
+
+}
 
 // --- [LIBRARIES]
 
@@ -55,36 +67,6 @@ auto Library::loss_of(std::string_view stage) const -> Material_loss {
     const auto found = losses.find(stage);
     return found != losses.end() ? found->second : material_loss_none;
 }
-
-auto Library::spanned_by(const Node& node) const -> float {
-    const auto widest = [](this const auto& self, const Definition& of, std::span<const std::byte> record) -> float {
-        const auto film = [&] {
-            const auto stated = got<material_film>(record);
-            return stated.thickness > 0.0F ? std::max(stated.leveling, stated.filling) : 0.0F;
-        };
-        const auto snow = [&] {
-            const auto stated = got<material_snow>(record);
-            return stated.leveling > 0.0F ? 2.0F * stated.fall : 0.0F;
-        };
-        const auto inside = [&] {
-            return std::ranges::fold_left(std::views::zip(of.parameters, of.parts), 0.0F, [&](float held, const auto& row) {
-                const auto& [parameter, part] = row;
-                const auto own = record.subspan(parameter.offset);
-                const bool listed = parameter.kind == material_parameter_kind_rows;
-                const auto list = listed ? got<field_knot_rows>(own) : field_knot_rows{};
-                const void* const first = list.first;
-                const auto count = part == nullptr ? 0UZ : listed ? std::size_t{list.count} : parameter.kind == material_parameter_kind_part ? std::size_t{std::max(1U, parameter.count)} : 0UZ;
-                const auto rows = listed && count > 0U ? data::outcomes::borrowed(static_cast<const std::byte*>(first), count * part->size) : own;
-                return std::ranges::fold_left(
-                    std::views::indices(count), held, [&](float wide, std::size_t index) { return std::max(wide, self(*part, rows.subspan(index * part->size, part->size))); });
-            });
-        };
-        return of.name == film_record ? film() : of.name == snow_record ? snow() : of.name == contribution_record ? got<material_contribution>(record).detail : inside();
-    };
-    return catalog->record(node.stage).transform([&](const Definition& stage) { return widest(stage, node.made.record); }).value_or(0.0F);
-}
-
-auto Library::remembers(const Node& node) const -> bool { return loss_of(node.stage) != material_loss_none || spanned_by(node) > 0.0F; }
 
 auto Library::found_losses() const -> std::map<std::string, Material_loss, std::less<>> {
     return catalog->records | std::views::transform([this](const Definition& stage) { return std::pair{stage.name, measured_loss(stage.name)}; }) | std::views::filter([](const auto& found) static {
@@ -110,14 +92,65 @@ auto compile_program(const Library& library, Built made, id<NSObject> _Nullable 
             return std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>{new material_program{std::move(program)}};
         });
     };
-    return each(std::views::concat(made.nodes, made.fields), std::bind_front(shows, std::cref(library))).and_then([&] { return prepare(library, made.nodes); }).and_then([&] {
-        return measured(std::make_shared<const Program>(library, std::move(made), backing));
+    const auto compiled = [&](std::vector<float> spans) {
+        return prepare(library, made.nodes, spans).and_then([&] { return measured(std::make_shared<const Program>(library, std::move(made), std::move(spans), backing)); });
+    };
+    return each(std::views::concat(made.nodes, made.fields), std::bind_front(shows, std::cref(library)))
+        .and_then([&] { return each(made.nodes, std::bind_front(states, std::cref(library))); })
+        .and_then([&] { return spans_of(library, made.nodes); })
+        .and_then(compiled);
+}
+
+auto asked(const Library& library, std::span<const Question> questions, std::size_t size) -> std::expected<id<MTLBuffer> _Nullable, Failure> {
+    const auto& queue = *library.queue;
+    const auto told = [&](id<MTLBuffer> answers) {
+        std::vector<Pass> passes{};
+        const auto ask = [&](const Question& own) {
+            return uploaded(queue.memory(), own.record).transform([&](id<MTLBuffer> held) {
+                passes.push_back({
+                    .kernel = {.name = own.kernel},
+                    .grid = MTLSizeMake(1U, 1U, 1U),
+                    .arguments = {{.slot = 0U, .value = Range{.buffer = held, .offset = own.record.laid_at(own.at)}}, {.slot = 1U, .value = Range{.buffer = answers, .offset = passes.size() * size}}},
+                    .written = {answers},
+                });
+            });
+        };
+        return each(questions, ask).and_then([&] { return queue.submit([&](Schedule& schedule) { return schedule.run(std::span<const Pass>{passes}); }); }).transform([&]()->id<MTLBuffer> _Nullable {
+            return answers;
+        });
+    };
+    return questions.empty() ? std::expected<id<MTLBuffer> _Nullable, Failure>{nil} : scheduling::buffer(queue.memory(), questions.size() * size, MTLResourceStorageModeShared).and_then(told);
+}
+
+auto spans_of(const Library& library, std::span<const Node> nodes) -> std::expected<std::vector<float>, Failure> {
+    std::vector<std::size_t> owners{};
+    std::vector<Question> questions{};
+    std::ranges::for_each(std::views::enumerate(nodes), [&](const auto& entry) {
+        const auto& [index, node] = entry;
+        std::ranges::for_each(parts_in(library, node), [&](const Part& part) {
+            const auto kernel = part.definition->name + "_span";
+            const auto states = library.queue->library(kernel) != nil ? 1UZ : 0UZ;
+            owners.insert(owners.end(), states, static_cast<std::size_t>(index));
+            questions.insert(questions.end(), states, Question{.kernel = kernel, .record = node.made, .at = part.at});
+        });
+    });
+    return asked(library, questions, sizeof(float)).transform([&](id<MTLBuffer> _Nullable widths) {
+        std::vector<float> spans(nodes.size());
+        std::ranges::for_each(std::views::zip(owners, data::outcomes::borrowed(static_cast<const float*>(widths.contents), owners.size())), [&](const auto& row) {
+            const auto& [node, width] = row;
+            spans[node] = std::max(spans[node], width);
+        });
+        return spans;
     });
 }
 
-auto prepare(const Library& library, std::span<const Node> nodes) -> std::expected<void, Failure> {
+auto remembers(const Library& library, std::span<const Node> nodes, std::span<const float> spans) -> bool {
+    return std::ranges::any_of(nodes, [&](const Node& node) { return library.loss_of(node.stage) != material_loss_none; }) || std::ranges::any_of(spans, [](float span) static { return span > 0.0F; });
+}
+
+auto prepare(const Library& library, std::span<const Node> nodes, std::span<const float> spans) -> std::expected<void, Failure> {
     const auto loses = [&](const Node& node) { return library.loss_of(node.stage) != material_loss_none; };
-    const bool losing = std::ranges::any_of(nodes, [&](const Node& node) { return library.remembers(node); });
+    const bool losing = remembers(library, nodes, spans);
     const auto varied = [](const Node& node) static { return !node.made.controls.empty(); };
     const auto kernel = [&](std::string name, const Node& node) { return stage_kernel(std::move(name), varied(node), losing, absent_parts(library, node)); };
     auto made = nodes | std::views::transform([&](const Node& node) { return kernel(node.stage, node); }) | std::ranges::to<std::vector>();
@@ -181,6 +214,18 @@ auto shows(const Library& library, const Node& node) -> std::expected<void, Fail
     const auto unread = std::ranges::find_if_not(node.made.pictures, readable);
     return unread == node.made.pictures.end() ? std::expected<void, Failure>{}
                                               : failure(Cause::invalid, unread->place + " needs a readable texture of numbers on the device of the library: a picture, an array of them or a volume");
+}
+
+auto states(const Library& library, const Node& node) -> std::expected<void, Failure> {
+    return each(parts_in(library, node), [&](const Part& own) -> std::expected<void, Failure> {
+        const auto& name = own.definition->name;
+        const auto property = name == adjustment_stage      ? got<material_adjustment>(node.made.at(own.at)).property
+                              : name == contribution_record ? got<material_contribution>(node.made.at(own.at)).property
+                                                            : material_property_height;
+        return material_property_is_stated(property)
+                   ? std::expected<void, Failure>{}
+                   : failure(Cause::invalid, std::format("{} states {}, which a surface works out of its other properties", node.place, library.catalog->name(property)));
+    });
 }
 
 auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<id<MTLBuffer>, Failure> {

@@ -83,9 +83,10 @@ auto instanced(const std::shared_ptr<const Program>& program, std::optional<cons
     const auto& library = *program->library;
     const auto& surfaces = program->surfaces;
     const auto read = [&](Built built) {
-        return each(std::views::concat(built.nodes, built.fields), std::bind_front(shows, std::cref(library))).transform([&] -> std::shared_ptr<const Program> {
-            return std::make_shared<const Program>(library, std::move(built), program->backing);
-        });
+        const auto stated = [&] { return given.empty() ? std::expected<std::vector<float>, Failure>{program->spans} : spans_of(library, built.nodes); };
+        return each(std::views::concat(built.nodes, built.fields), std::bind_front(shows, std::cref(library)))
+            .and_then(stated)
+            .transform([&](std::vector<float> spans) -> std::shared_ptr<const Program> { return std::make_shared<const Program>(library, std::move(built), std::move(spans), program->backing); });
     };
     const auto made = [&] {
         return composed(*library.catalog, surfaces, given)

@@ -597,7 +597,7 @@ auto parse_value(const List& list, const Rows& rows, std::uint32_t component, st
     suffix.TrimLeftAndRight();
     ON_wString typed = text;
     typed.TrimLeftAndRight();
-    const auto in_percent = [](const ON_wString& written) static { return values::view_of(written).ends_with(L'%') || values::view_of(written).ends_with(L'\u066A'); };
+    const auto in_percent = [](const ON_wString& written) static { return values::wide_view(written).ends_with(L'%') || values::wide_view(written).ends_with(L'\u066A'); };
     const bool share = in_percent(typed) && !in_percent(suffix);
     const Scale scale = scale_of(stated);
     const auto relative = [&](double percent) {

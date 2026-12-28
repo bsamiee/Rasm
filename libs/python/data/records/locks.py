@@ -20,7 +20,6 @@ from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_POLL_SECONDS: Final = 0.05
 _THREAD_LOCKS: Final = WeakValueDictionary[str, threading.Lock]()
 _THREAD_LOCKS_GUARD: Final = threading.Lock()
 
@@ -53,7 +52,7 @@ def with_lock[T](path: Path, operation: Callable[[], Outcome[T]], /, *, timeout:
         scope.callback(thread_lock.release)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            scope.enter_context(portalocker.Lock(path, "ab", timeout=max(0.0, limit - (time.monotonic() - started)), check_interval=_POLL_SECONDS, opener=_opened))
+            scope.enter_context(portalocker.Lock(path, "ab", timeout=max(0.0, limit - (time.monotonic() - started)), check_interval=0.05, opener=_opened))
         except portalocker.AlreadyLocked:
             return Error(Fault.of(Reason.LOCKED, path))
         except portalocker.LockException as error:

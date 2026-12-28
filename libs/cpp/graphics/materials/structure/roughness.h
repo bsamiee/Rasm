@@ -119,6 +119,13 @@ static inline auto local_relief(const Surface_state held, const float radius) ->
     return held.surroundings.finest > 0.0F ? surveyed() : held.height;
 }
 
+MEANING("Share of a face that ink or paint laid on it meets, missing hollows deeper than its reach, and all of it at a reach of 0") static inline auto reached(const Dual<2> height, const float reach)
+    -> Dual<2> {
+    constexpr float yielding = 0.25F;
+    const auto met = [&] { return normal_survival((height.without_unresolved_variance() + reach) * -metal::rsqrt(yielding * yielding * reach * reach + height.variance)); };
+    return reach > 0.0F ? met() : Dual<2>(1.0F);
+}
+
 // --- [PATCHES]
 
 inline auto material_patches::level(const Surface_location at) const -> Dual<2> { return rough(lay_axes(direction, stretch) * at, size, hurst, seed, finest); }

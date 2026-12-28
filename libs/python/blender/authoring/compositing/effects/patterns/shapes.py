@@ -30,7 +30,6 @@ from rasm.nodes.settings.curves import ColorRamp
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -422,8 +421,6 @@ class DrawnShape(CompositorRecord, frozen=True, kw_only=True):
     edge: Edge = Edge()
     invert: Annotated[Input[bool], msgspec.Meta(description="Paint everything outside the area")] = False
 
-    requested = PassRequest(precise=True)
-
     @abstractmethod
     def area(self, frame: FrameSpace, /) -> Region:
         """Builds the area to paint, over greater frame sides."""
@@ -549,8 +546,6 @@ class Gradient(CompositorRecord, frozen=True, kw_only=True):
 
     fill: Fill = Fill(paint=FillPaint.GRADIENT)
 
-    requested = PassRequest(precise=True)
-
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Paints the whole frame, the ramp's own alpha letting the picture through."""
@@ -595,22 +590,22 @@ def channel(depth: int) -> GroupFunction[[Point, Point, Point, Point, Input[floa
 shape: Final = CompositorEffect(
     Shape,
     category="Creative",
-    mix=Mix.RESULT,
+    mix=Mix.OVER,
     main=(Shape.figure, Figure.ellipse, Ellipse.width),
     synonyms=("shapes", "rectangle", "box", "circle", "ellipse", "polygon", "star", "heart", "cross", "line", "progress bar", "grid", "ring", "sdf", "morph", "boolean", "mask"),
 )
 gradient: Final = CompositorEffect(
     Gradient,
     category="Creative",
-    mix=Mix.RESULT,
+    mix=Mix.OVER,
     main=(Gradient.fill, Fill.gradient, GradientPaint.linear, LinearCourse.length),
     synonyms=("ramp", "graduated filter", "nd grad", "four color gradient", "checkerboard", "checker", "solid", "fill", "background", "color wash"),
 )
-lightning: Final = CompositorEffect(Lightning, category="Creative", mix=Mix.RESULT, main=(Lightning.width,), synonyms=("bolt", "electricity", "spark", "arc", "thunder", "storm"))
+lightning: Final = CompositorEffect(Lightning, category="Creative", mix=Mix.OVER, main=(Lightning.width,), synonyms=("bolt", "electricity", "spark", "arc", "thunder", "storm"))
 letterbox: Final = CompositorEffect(
     Letterbox,
     category="Creative",
-    mix=Mix.RESULT,
+    mix=Mix.OVER,
     main=(Letterbox.aspect,),
     synonyms=("bars", "crop", "aspect ratio", "widescreen", "cinemascope", "scope", "pillarbox", "matte box", "window", "frame", "border"),
 )

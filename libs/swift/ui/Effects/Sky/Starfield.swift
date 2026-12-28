@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 public import Interface
 internal import MemberwiseInit
 public import Rendering
@@ -9,8 +10,8 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Starfield: DrawnEffect {
-    @MemberwiseInit(.public) public struct Clustering: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct Starfield: DrawnEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Clustering: Equatable, Sendable {
         public var places: Scatter
         public var members: Double
         public var place: UnitPoint? = nil
@@ -149,7 +150,7 @@ internal import simd
         var asked = field
         asked.crowding = stars.density.follows == nil ? field.crowding : 0
         return EffectDraw(
-            field, members: members(of: field, in: frame), colors: colors, reach: .zero, dithers: true, refusal: frame.refusal(of: asked, by: effect_star_field_fits))
+            field, members: members(of: field, in: frame), colors: colors, reach: .zero, dithers: true, refusal: frame.refusal(of: asked, by: unsafe effect_star_field_fits))
     }
 
     private func placement(in size: CGSize) -> Scatter {

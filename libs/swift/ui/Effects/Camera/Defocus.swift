@@ -6,7 +6,6 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,7 +36,7 @@ public import SwiftUI
         lhs.amount == rhs.amount && identical(lhs.look, rhs.look) && identical(lhs.closing, rhs.closing) && lhs.opening === rhs.opening && lhs.behind === rhs.behind && lhs.grain === rhs.grain
     }
 
-    private func record(over size: CGSize, in frame: EffectFrame, share: Double = 1) -> imaging_defocus {
+    internal func record(over size: CGSize, in frame: EffectFrame, share: Double = 1) -> imaging_defocus {
         var record = look
         record.lens = look.lens.filming(size, pixelLength: frame.context.pixelLength)
         record.lens.pupil = look.lens.pupil.closed(to: look.lens.focus.f_number, as: closing)

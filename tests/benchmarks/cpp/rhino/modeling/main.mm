@@ -189,7 +189,7 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
             .resolves_self_intersections = false,
             .reserved = {},
             .cancellation = {},
-            .progress = {}
+            .share = nullptr
         };
         const rhino_rows receiver{.context = &cuts[index], .receive = [](void* context, const void*, std::size_t count, ON_Geometry** geometry) static {
                                       static_cast<std::unique_ptr<ON_Geometry>*>(context)->reset(count == 1U ? std::exchange(*geometry, nullptr) : nullptr);

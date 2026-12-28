@@ -393,7 +393,7 @@ static inline auto snap_to_subpixel_grid(const float2 at) -> float2 {
     return metal::rint(at * grid) / grid;
 }
 
-static inline auto winding_filled(const int winding, const vector_fill_rule rule) -> bool { return rule == vector_fill_rule_evenodd ? (winding & 1) != 0 : winding != 0; }
+static inline auto winding_filled(const int winding, const vector_fill_rule rule) -> bool { return rule == vector_fill_rule_even_odd ? (winding & 1) != 0 : winding != 0; }
 
 static inline auto area_words(const uint segments) -> uint { return uint(segments > vector_tile_segments) * (segments > vector_dense_window ? vector_area_words : 1U); }
 

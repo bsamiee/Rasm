@@ -77,10 +77,9 @@ extension CameraPose {
     func step(at place: SIMD2<Double>, across ahead: SIMD3<Double>, width: Int, height: Int) -> Double? {
         let aspect = Double(width) / Double(height)
         func point(_ place: SIMD2<Double>) -> SIMD3<Double>? { direction(at: place, aspect: aspect).map { sight in sight / simd_dot(sight, ahead) } }
-        let inward: SIMD2<Double> = SIMD2(place.x < 0.5 ? 1 : -1, place.y < 0.5 ? 1 : -1) / SIMD2(Double(width), Double(height))
-        let steps = point(place).map { start in
-            [SIMD2(inward.x, 0), SIMD2(0, inward.y)].compactMap { offset in point(place + offset).map { beside in simd_distance(start, beside) } }
-        }
+        let inward: SIMD2<Double> = SIMD2(place.x < 0.5 ? 1 : -1, place.y < 0.5 ? 1 : -1)
+        let offsets: [SIMD2<Double>] = [SIMD2(inward.x / Double(width), 0), SIMD2(0, inward.y / Double(height))]
+        let steps = point(place).map { start in offsets.compactMap { offset in point(place + offset).map { beside in simd_distance(start, beside) } } }
         return steps.flatMap { steps in steps.count == 2 ? steps.max() : nil }
     }
 

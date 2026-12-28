@@ -51,7 +51,7 @@ internal static class Videos {
             path = video.Path.Map(static path => path.Parameters()).IfNone(default(Video_path)),
             display = video.Display.Map(static display => display.Parameters(Gamut.StandardRgb)).IfNone(default(imaging_display)),
             view = view with { opening = view.opening + (float)played.Since.TotalSeconds },
-            width = (uint)width, height = (uint)height,
+            width = (uint)width, height = (uint)height, origin = played.Window.Corner, whole = played.Window.Size,
         };
     }
 

@@ -92,7 +92,6 @@ auto edge_of(const CRhinoObjRef& reference, std::optional<const ON_BrepEdge&> ed
 
 auto snap_of(const CRhinoSnapEvent& event, const ON_3dPoint& resolved, std::optional<ON_Line> locked = {}, std::optional<ON_Line> elevator = {}, std::optional<Snap_edge> accepted = {})
     -> std::expected<rhino_snap, values::Rhino_error> {
-    const auto line = [](const ON_Line& held) { return rhino_line{.from = std::bit_cast<rhino_point>(held.from), .to = std::bit_cast<rhino_point>(held.to)}; };
     const bool snapped = widgets::Snap_mark::observed(event);
     const auto edge = accepted.or_else([&] { return snapped ? edge_of(event.m_objref, borrowed(event.m_objref.Edge()), event.m_snap_t, borrowed(event.m_objref.Trim())) : std::nullopt; });
     return require(snapped || locked || edge || elevator, values::Rhino_error::declined).transform([&] {
@@ -104,8 +103,8 @@ auto snap_of(const CRhinoSnapEvent& event, const ON_3dPoint& resolved, std::opti
             .across = snapped ? values::component_of(event.m_second_objref) : rhino_object_component{},
             .edge = edge.transform(&Snap_edge::reference).value_or(rhino_object_component{}),
             .reserved0 = 0U,
-            .locked = locked.transform(line).value_or(rhino_line{}),
-            .elevator = elevator.transform(line).value_or(rhino_line{}),
+            .locked = locked.transform(values::line_record).value_or(rhino_line{}),
+            .elevator = elevator.transform(values::line_record).value_or(rhino_line{}),
             .parameter = snapped ? event.m_snap_t : ON_UNSET_VALUE,
             .near_parameter = snapped ? event.m_near_t : ON_UNSET_VALUE,
             .edge_parameter = edge.transform(&Snap_edge::parameter).value_or(ON_UNSET_VALUE),
@@ -151,42 +150,36 @@ auto snap_near(CRhinoView& view, const ON_3dPoint& near) -> std::expected<rhino_
 }
 
 extern "C" rhino_status rhino_getter_configure(CRhinoGet* getter, const rhino_getter_settings* settings) noexcept {
-    return values::boundary(
-        [](CRhinoGet& held, const rhino_getter_settings& stated) {
-            return values::require_main_thread().and_then([&] { return values::flag_set_of(stated.flags); }).and_then([&](rhino_getter_flags flags) { return configure(held, stated, flags); });
-        },
+    return values::boundary(values::main_thread_only([](CRhinoGet& held, const rhino_getter_settings& stated) static {
+        return values::flag_set_of(stated.flags).and_then([&](rhino_getter_flags flags) { return configure(held, stated, flags); });
+    }),
         borrowed(getter),
         borrowed(settings));
 }
 
 extern "C" rhino_status rhino_number_option_add(CRhinoGet* getter, const rhino_number_option* option, int32_t* index) noexcept {
-    return values::boundary(
-        borrowed(index),
-        [](CRhinoGet& held, const rhino_number_option& stated) {
-            return values::require_main_thread().and_then([&] {
-                return build_from(
-                    [&](const ON_wString& english, const ON_wString& localized, double& value, rhino_number_format format) {
-                        const int added = held.AddCommandOptionNumber(
-                            CRhinoCommandOptionName{english.Array(), localized.Array()}, &value, nullptr, false, stated.range.t0, stated.range.t1, static_cast<int>(format));
-                        return require(added > 0, values::Rhino_error::declined).transform([added] { return added; });
-                    },
-                    values::terminated_text(stated.english),
-                    values::terminated_text(stated.localized),
-                    present(stated.value, values::Rhino_error::invalid),
-                    values::enumerator_of(stated.format));
-            });
-        },
+    return values::boundary(borrowed(index),
+        values::main_thread_only([](CRhinoGet& held, const rhino_number_option& stated) static {
+            return build_from(
+                [&](const ON_wString& english, const ON_wString& localized, double& value, rhino_number_format format) {
+                    const int added =
+                        held.AddCommandOptionNumber(CRhinoCommandOptionName{english.Array(), localized.Array()}, &value, nullptr, false, stated.range.t0, stated.range.t1, static_cast<int>(format));
+                    return require(added > 0, values::Rhino_error::declined).transform([added] { return added; });
+                },
+                values::terminated_text(stated.english),
+                values::terminated_text(stated.localized),
+                present(stated.value, values::Rhino_error::invalid),
+                values::enumerator_of(stated.format));
+        }),
         borrowed(getter),
         borrowed(option));
 }
 
 extern "C" rhino_status rhino_snap_read(CRhinoGetPoint* _Nullable getter, uint32_t view, rhino_point point, rhino_snap* snap) noexcept {
-    return values::boundary(borrowed(snap), [=] {
-        return values::require_main_thread().and_then([=] {
-            const auto held = borrowed(getter);
-            return held ? snap_of(*held, std::bit_cast<ON_3dPoint>(point)) : build_from(snap_near, values::view_of(view), values::point_of(point));
-        });
-    });
+    return values::boundary(borrowed(snap), values::main_thread_only([=] {
+        const auto held = borrowed(getter);
+        return held ? snap_of(*held, std::bit_cast<ON_3dPoint>(point)) : build_from(snap_near, values::view_of(view), values::point_of(point));
+    }));
 }
 
 // --- [KEYBOARD]
@@ -257,12 +250,12 @@ auto held_keys() -> rhino_key_flags {
 }
 
 extern "C" rhino_status rhino_input_state_read(uint32_t document, rhino_input_state* state) noexcept {
-    return values::boundary(borrowed(state), [document] {
+    return values::boundary(borrowed(state), values::main_thread_only([document] {
         const auto stated = document == CRhinoDoc::NullRuntimeSerialNumber ? std::nullopt : std::optional{document};
-        return values::require_main_thread().and_then([&] { return decode_optional(stated, values::document_of); }).transform([](const auto& held) {
+        return decode_optional(stated, values::document_of).transform([](const auto& held) static {
             return rhino_input_state{.flags = held.transform(input_state).value_or(rhino_input_state_flags_none), .keys = held_keys()};
         });
-    });
+    }));
 }
 
 }

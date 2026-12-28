@@ -103,9 +103,10 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_reaction_qua
     simulation_reaction_quantity_height MEANING("Height of the marks in meters"),
     simulation_reaction_quantity_arrival MEANING("When the front came, in seconds. The present time where it has not"),
     simulation_reaction_quantity_age MEANING("Seconds since the front came. 0 where it has not"),
-    simulation_reaction_quantity_distance MEANING("How far the front had traveled from its start, in meters. Negative where it has not come"),
-    simulation_reaction_quantities
+    simulation_reaction_quantity_distance MEANING("How far the front had traveled from its start, in meters. Negative where it has not come")
 } simulation_reaction_quantity;
+
+enum { simulation_reaction_quantity_count = simulation_reaction_quantity_distance + 1 };
 
 typedef struct SUBJECT(pattern) simulation_reaction_scene {
     simulation_reaction_parameters parameters;

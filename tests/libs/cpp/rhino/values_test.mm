@@ -112,7 +112,7 @@ TEST_CASE("A malformed code point loses only itself while earlier UTF-16 rows re
     CHECK_THAT(*units, Catch::Matchers::RangeEquals(repaired));
     const auto decoded = rhino::values::wide_text(*first);
     REQUIRE(decoded.has_value());
-    CHECK(rhino::values::view_of(*decoded) == L"水�🦏");
+    CHECK(rhino::values::wide_view(*decoded) == L"水�🦏");
 }
 
 TEST_CASE("Counted text preserves zeros and terminated arguments reject them within the stated length", "[rhino][values]") {
@@ -120,7 +120,7 @@ TEST_CASE("Counted text preserves zeros and terminated arguments reject them wit
     const rhino_text text{.units = units.data(), .count = units.size()};
     const auto decoded = rhino::values::wide_text(text);
     REQUIRE(decoded.has_value());
-    CHECK(rhino::values::view_of(*decoded) == std::wstring_view{L"a\0b", units.size()});
+    CHECK(rhino::values::wide_view(*decoded) == std::wstring_view{L"a\0b", units.size()});
     CHECK(rhino::values::terminated_text({.units = units.data(), .count = 1UZ}) == ON_wString{L"a"});
     CHECK(rhino::values::terminated_text({.units = units.data(), .count = 2UZ}) == std::unexpected{rhino::values::Rhino_error::invalid});
     CHECK(rhino::values::terminated_text(text) == std::unexpected{rhino::values::Rhino_error::invalid});
@@ -149,7 +149,7 @@ TEST_CASE("A lone surrogate from managed text decodes to one replacement charact
     constexpr std::array<std::uint16_t, 3> units{u'a', 0xD83DU, u'b'};
     const auto decoded = rhino::values::wide_text({.units = units.data(), .count = units.size()});
     REQUIRE(decoded.has_value());
-    CHECK(rhino::values::view_of(*decoded) == L"a\uFFFDb");
+    CHECK(rhino::values::wide_view(*decoded) == L"a\uFFFDb");
 }
 
 TEST_CASE("Invalid radii and finite nonpositive lengths report different reasons", "[rhino][values]") {

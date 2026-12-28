@@ -1,11 +1,12 @@
+internal import Encoding
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ImageFlare: Equatable, Ranged, RecordGroup, Sendable {
-    public var flare: imaging_flare
+@DefaultedCodable public struct ImageFlare: Equatable, Ranged, RecordGroup, Sendable {
+    public var flare: imaging_flare = .init()
     public var lamps: [imaging_lamp] = []
     public var elements: [imaging_flare_element] = []
     public var glass = Lens_prescription()

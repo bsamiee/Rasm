@@ -1,3 +1,4 @@
+package import Foundation
 internal import OrderedCollections
 internal import ShadingLayout
 
@@ -11,12 +12,17 @@ public struct DesignCatalog: ExpressibleByDictionaryLiteral, Sendable {
     ]
 
     private let types: OrderedDictionary<String, Any.Type>
+    private let files: [URL: Result<any Sendable, RenderingError>]
 
-    private init(_ types: OrderedDictionary<String, Any.Type>) { self.types = types }
+    private init(_ types: OrderedDictionary<String, Any.Type>, files: [URL: Result<any Sendable, RenderingError>] = [:]) { (self.types, self.files) = (types, files) }
 
     public init(dictionaryLiteral types: (String, Any.Type)...) { self.init(OrderedDictionary(types) { first, _ in first }) }
 
-    public static func + (left: Self, right: Self) -> Self { Self(left.types.merging(right.types) { first, _ in first }) }
+    package init(opened files: [URL: Result<any Sendable, RenderingError>]) { self.init([:], files: files) }
+
+    public static func + (left: Self, right: Self) -> Self {
+        Self(left.types.merging(right.types) { first, _ in first }, files: left.files.merging(right.files) { first, _ in first })
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -25,6 +31,8 @@ extension DesignCatalog {
     public var names: [String] { Array(types.keys) }
 
     public subscript(name: String) -> Any.Type? { types[name] }
+
+    internal func file(at url: URL) throws(RenderingError) -> (any Sendable)? { try files[url]?.get() }
 
     internal func name(of type: Any.Type) -> String? { types.elements.first { _, listed in listed == type }?.key }
 

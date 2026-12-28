@@ -1,4 +1,4 @@
-public import Foundation
+internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import MetalFX
 @unsafe @preconcurrency internal import QuartzCore

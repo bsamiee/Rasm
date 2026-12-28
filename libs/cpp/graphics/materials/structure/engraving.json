@@ -70,8 +70,8 @@
                     "field": {
                         "stage": "field_shape",
                         "figures": [
-                            { "base": "ring", "shape": { "first": [0.37, 0.37, 2.0, 0.05] } },
-                            { "base": "ring", "shape": { "first": [0.42, 0.42, 2.0, 0.02] } },
+                            { "base": "ring", "shape": { "first": [0.37, 0.37, 2.0, 0.95] } },
+                            { "base": "ring", "shape": { "first": [0.42, 0.42, 2.0, 0.98] } },
                             { "base": "star", "shape": { "first": [0.17, 0.17, 8.0, 0.235] } },
                             { "base": "petal", "shape": { "first": [0.2033, 0.0842, 0.2679, 0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
                             { "base": "petal", "shape": { "first": [0.0842, 0.2033, 0.111, 0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },

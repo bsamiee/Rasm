@@ -19,12 +19,12 @@ from rasm.addons.rectangles import Rect
 from rasm.addons.screens.image_editor import image_rect
 from rasm.compositing.color.curves import ramp
 from rasm.compositing.color.working_space import SceneColor
-from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Prepared, Stage, StagedEffect, stated
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, Prepared, Stage, StagedEffect, stated
 from rasm.compositing.effects.entries import placed_effects, PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations import filters
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
-from rasm.compositing.operations.filters import add_light, bloomed, convolved, Highlights, iris_convolved, streaked
+from rasm.compositing.operations.filters import add_light, bloomed, convolved, Highlights, iris_convolved, scattered, streaked
 from rasm.compositing.operations.optics import Iris
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
@@ -35,7 +35,7 @@ from rasm.image_data.color import working_space
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
 from rasm.nodes.expressions.conditions import switch, where
-from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
+from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, set_alpha, vector_math
 from rasm.nodes.expressions.zones import repeat_zone
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
@@ -86,14 +86,15 @@ class Bloom(CompositorRecord, frozen=True, kw_only=True):
         """Moves a share of the light from where it falls to the average of its blurred copies.
 
         Returns:
-            The same glow in a preview, a final frame and a print. A larger picture averages in more small blurs, so the share grows with their number.
+            The same glow in a preview, a final frame and a print, its coverage spread with its light. A larger picture averages in more small blurs, so the share grows with their number.
         """
-        frame, color, dirt = inputs.space, inputs.color, self.lens_dirt
-        octaves, reference = (math("LOGARITHM", math("MAXIMUM", width, 2.0), 2.0) for width in (frame.pixels(self.radius), math("MULTIPLY", self.radius, 1920.0)))
+        frame, color, dirt, width = inputs.space, inputs.color, self.lens_dirt, inputs.space.pixels(self.radius)
+        octaves, reference = (math("LOGARITHM", math("MAXIMUM", reach, 2.0), 2.0) for reach in (width, math("MULTIPLY", self.radius, 1920.0)))
         share = math("DIVIDE", math("MULTIPLY", self.scatter, octaves), reference, clamp=True)
-        light = switch(self.highlights.use, color, self.highlights.isolated(color))
-        glow = vector_math("MULTIPLY", bloomed(light, frame.pixels(self.radius)), self.tint)
-        clean = vector_math("SCALE", glow, share) + vector_math("MULTIPLY_ADD", light, -share, color)
+        bright = self.highlights.isolated(color)
+        spread = switch(self.highlights.use, scattered(color, lambda light: bloomed(light, width)), set_alpha(bloomed(bright, width), color["Alpha"]))
+        glow, covered = vector_math("MULTIPLY", spread, self.tint), mix(share, color["Alpha"], spread["Alpha"])
+        clean = vector_math("SCALE", glow, share) + vector_math("MULTIPLY_ADD", switch(self.highlights.use, color, bright), -share, color)
 
         def dirtied(camera: Raster) -> Expr:
             field = GeneratedImage(
@@ -103,8 +104,8 @@ class Bloom(CompositorRecord, frozen=True, kw_only=True):
                 pixels=lambda: Ok(Some(numpy.broadcast_to((coverage := dirt.specks.field(camera.shape))[..., None], (*coverage.shape, 3)))),
                 settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA),
             )
-            covered = uv_mapped(image_texture(field), combine_xyz(frame.fraction["X"], frame.fraction["Y"], 1.0))
-            return switch(dirt.use, clean, clean + vector_math("SCALE", vector_math("MULTIPLY", glow, covered), share * dirt.strength))
+            soiled = uv_mapped(image_texture(field), combine_xyz(frame.fraction["X"], frame.fraction["Y"], 1.0))
+            return set_alpha(switch(dirt.use, clean, clean + vector_math("SCALE", vector_math("MULTIPLY", glow, soiled), share * dirt.strength)), covered)
 
         return inputs.camera().map(dirtied)
 
@@ -124,7 +125,8 @@ class Glare(CompositorRecord, frozen=True, kw_only=True):
         """Scatters the picture through the Fog Glow kernel, which spans an angle over the greater side of the stored picture."""
         sides = dimensions(inputs.color)
         spanned = math("MULTIPLY", self.view_angle, math("MAXIMUM", sides["X"], sides["Y"]) / inputs.space.greater)
-        return Ok(filters.glare(inputs.color, "Fog Glow", inputs={"Size": math("DIVIDE", pi - spanned, pi * 17.0 / 18.0, clamp=True) ** 3.0}))
+        size = math("DIVIDE", pi - spanned, pi * 17.0 / 18.0, clamp=True) ** 3.0
+        return Ok(scattered(inputs.color, lambda light: filters.glare(light, "Fog Glow", inputs={"Size": size})))
 
 
 class ApertureDiffraction(StagedEffect, frozen=True, kw_only=True):
@@ -150,7 +152,7 @@ class ApertureDiffraction(StagedEffect, frozen=True, kw_only=True):
                 "Kernel Data Type": "Color",
                 "Color Kernel": image_texture(kernel),
             }
-            whole = mix(self.strength, inputs.color, convolved(inputs.color, kernel))
+            whole = mix(self.strength, inputs.color, scattered(inputs.color, lambda light: convolved(light, kernel)))
             return switch(self.highlights.use, whole, add_light(inputs.color, filters.glare(inputs.color, "Kernel", inputs=controls)))
 
         return Ok(inputs.color if inputs.context.rasters is None else starred(inputs.context.rasters))
@@ -295,6 +297,7 @@ def drag_bloom_ring(addon: Addon, context: bpy.types.Context, _gizmo: bpy.types.
 bloom: Final = CompositorEffect(
     Bloom,
     category="Camera & Lens",
+    mix=Mix.RESULT,
     synonyms=("glow", "glare", "soft light", "diffusion", "pro-mist", "lens dirt"),
     registers=(
         DIRT_FIELDS,
@@ -313,9 +316,9 @@ bloom: Final = CompositorEffect(
         ),
     ),
 )
-glare: Final = CompositorEffect(Glare, category="Camera & Lens", synonyms=("glare", "veiling", "veil", "fog glow", "scatter", "wash", "haze"))
+glare: Final = CompositorEffect(Glare, category="Camera & Lens", mix=Mix.RESULT, synonyms=("glare", "veiling", "veil", "fog glow", "scatter", "wash", "haze"))
 aperture_diffraction: Final = CompositorEffect(
-    ApertureDiffraction, category="Camera & Lens", synonyms=("starburst", "sunstar", "star glare", "diffraction spikes", "iris", "glare"), registers=(KERNELS,)
+    ApertureDiffraction, category="Camera & Lens", mix=Mix.RESULT, synonyms=("starburst", "sunstar", "star glare", "diffraction spikes", "iris", "glare"), registers=(KERNELS,)
 )
 streaks: Final = CompositorEffect(Streaks, category="Camera & Lens", synonyms=("anamorphic", "star filter", "cross screen", "starlight", "flare", "glint", "sparkle"))
 ghosts: Final = CompositorEffect(Ghosts, category="Camera & Lens", synonyms=("lens ghosts", "reflections", "flare", "internal reflection"))

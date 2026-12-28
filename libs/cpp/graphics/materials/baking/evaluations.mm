@@ -9,7 +9,6 @@
 #include <bit>
 #include <cmath>
 #include <compare>
-#include <format>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -36,18 +35,6 @@ namespace {
 
 auto contents_of(id<MTLBuffer> held) -> std::span<std::byte> { return data::outcomes::borrowed(static_cast<std::byte*>(held.contents), held.length); }
 
-auto guides_of(const Part& part, const Record_bytes& record) -> std::vector<Address> {
-    return part.definition->parameters
-           | std::views::filter([](const material_parameter& held) static { return held.kind == material_parameter_kind_guide; })
-           | std::views::transform([&](const material_parameter& held) {
-                 return std::views::indices(std::max(held.count, 1U))
-                        | std::views::transform([&part, &held](std::size_t entry) { return Address{.list = part.at.list, .offset = part.at.offset + held.offset + entry * sizeof(material_guide)}; });
-             })
-           | std::views::join
-           | std::views::filter([&](const Address& at) { return got<material_guide>(record.at(at)).field != 0U; })
-           | std::ranges::to<std::vector>();
-}
-
 }
 
 // --- [LOWERING]
@@ -59,38 +46,6 @@ auto Evaluations::measurements() const -> std::vector<field_measurement> {
         const auto& [share, held] = entry;
         return field_measurement{.field = share.field, .measure = share.measure, .distribution = held.found.get()};
     }) | std::ranges::to<std::vector>();
-}
-
-auto Evaluations::refused(const field_lowered& answer) const -> Failure {
-    const auto place = answer.field != 0U ? program_->surfaces.fields[answer.field - 1U].place : std::string{"a field"};
-    const auto reason = [&]() -> std::string {
-        switch (answer.refusal) {
-        case field_refusal_none:
-            return "is accepted";
-        case field_refusal_type:
-            return "is of a type no shader evaluates";
-        case field_refusal_order:
-            return "reads a field or a row that does not stand before it";
-        case field_refusal_steps:
-            return std::format("needs more than the {} steps one chain holds. Give a field before it as a picture", std::to_underlying(field_steps_limit));
-        case field_refusal_places:
-            return std::format("needs more than {} earlier results at once. Give one of them as a picture", std::to_underlying(field_places));
-        case field_refusal_record:
-            return std::format("cannot be laid out for a shader. Entry {} is refused for reason {}", answer.entry, answer.reason);
-        case field_refusal_list:
-            return std::format("varies, and a control in row {} of a list follows it. A list serves the whole surface, so its controls follow a field_value", answer.part);
-        case field_refusal_distribution:
-            return "has a knot at a share of the surface and was not measured";
-        case field_refusal_picture:
-            return "reads one of its figures from a picture, and has none or a volume";
-        case field_refusal_capacity:
-            return "does not fit the room it measured itself";
-        case field_refusal_memory:
-            return "ran out of memory";
-        }
-        __builtin_verbose_trap("field_refusal", "the refusal is no enumerator");
-    };
-    return failure(answer.refusal == field_refusal_memory ? Cause::out_of_memory : Cause::invalid, std::format("{} {}", place, reason())).error();
 }
 
 auto Evaluations::chain_of(std::span<const std::uint32_t> results, const std::map<std::uint32_t, id<MTLTexture>>& maps) const -> std::expected<Chain, field_lowered> {
@@ -124,7 +79,8 @@ auto Evaluations::chained(std::span<const std::uint32_t> results, const std::map
     auto chain = chain_of(results, maps);
     auto made = chain.value_or(Chain{});
     auto& outcome = recorder.storing.outcome;
-    outcome = outcome.and_then([&] { return std::move(chain).transform([](const Chain&) static {}).transform_error([&](const field_lowered& answer) { return refused(answer); }); });
+    outcome = outcome.and_then(
+        [&] { return std::move(chain).transform([](const Chain&) static {}).transform_error([&](const field_lowered& answer) { return field_failure(program_->surfaces.fields, answer); }); });
     return made;
 }
 
@@ -137,7 +93,7 @@ auto Evaluations::lower(std::size_t evaluation) -> void {
 
 // --- [PLANES]
 
-auto Evaluations::plane_over(packed_float2 extent, bool reduced) -> std::expected<Plane, Failure> {
+auto Evaluations::plane_over(std::optional<packed_float2> guided) -> std::expected<Plane, Failure> {
     constexpr auto longest = 2048.0F;
     const auto& bounds = recorder.domain.bounds;
     const auto& [origin, texel, turn] = bounds.placement;
@@ -148,32 +104,37 @@ auto Evaluations::plane_over(packed_float2 extent, bool reduced) -> std::expecte
         const simd_float3 at{across * whole.x, down * whole.y, 0.0F};
         return turned ? simd_act(simd_quaternion(stated), at) : at;
     };
-    const auto corner = [&](float across, float down) { return simd_float3{origin.x, origin.y, origin.z} + way(across, down); };
-    const std::array corners{corner(0.0F, 0.0F), corner(1.0F, 0.0F), corner(0.0F, 1.0F), corner(1.0F, 1.0F)};
+    const simd_float3 first{origin.x, origin.y, origin.z};
+    const std::array corners{first, first + way(1.0F, 0.0F), first + way(0.0F, 1.0F), first + way(1.0F, 1.0F)};
+    const auto extent = guided.value_or(packed_float2{});
     const bool own = extent.x > 0.0F && extent.y > 0.0F;
     const auto repeat = [&](metal_wrap_mode_code wrap, simd_float3 step) {
         const auto along = !own && wrap == metal_wrap_mode_code_periodic ? step : simd_float3{};
         return packed_float3{along.x, along.y, along.z};
     };
-    const simd_float2 least =
-        own ? simd_float2{-0.5F * extent.x, -0.5F * extent.y} : std::ranges::fold_left(corners, corners.front(), [](simd_float3 a, simd_float3 b) static { return simd_min(a, b); }).xy;
-    const simd_float2 most = own ? -least : std::ranges::fold_left(corners, corners.front(), [](simd_float3 a, simd_float3 b) static { return simd_max(a, b); }).xy;
-    const simd_float2 size = most - least;
+    const auto packed = [](simd_float3 step) static { return packed_float3{step.x, step.y, step.z}; };
+    const simd_float2 least = own ? simd_float2{-0.5F * extent.x, -0.5F * extent.y} : std::ranges::fold_left(corners, first, [](simd_float3 a, simd_float3 b) static { return simd_min(a, b); }).xy;
+    const simd_float2 most = own ? -least : std::ranges::fold_left(corners, first, [](simd_float3 a, simd_float3 b) static { return simd_max(a, b); }).xy;
+    const simd_float2 size = guided ? most - least : whole;
     const auto side = [&](float length) { return static_cast<std::size_t>(std::bit_ceil(static_cast<std::uint32_t>(std::clamp(std::ceil(length / texel), 1.0F, longest)))); };
     const bool spans = own || turned;
     const auto draw_on = [&] {
         const auto columns = side(size.x);
         const auto rows = side(size.y);
         const simd_float2 pitch = size / simd_float2{static_cast<float>(columns), static_cast<float>(rows)};
-        const auto levels = reduced ? static_cast<std::size_t>(std::bit_width(std::max(columns, rows))) : 1UZ;
+        const simd_float3 across = guided ? simd_float3{pitch.x, 0.0F, 0.0F} : way(1.0F / static_cast<float>(columns), 0.0F);
+        const simd_float3 down = guided ? simd_float3{0.0F, pitch.y, 0.0F} : way(0.0F, 1.0F / static_cast<float>(rows));
+        const simd_float3 corner = guided ? simd_float3{least.x, least.y, origin.z} : first;
+        const auto levels = guided ? static_cast<std::size_t>(std::bit_width(std::max(columns, rows))) : 1UZ;
         return scheduling::texture(recorder.storing.memory, {.format = MTLPixelFormatRG32Float, .extent = MTLSizeMake(columns, rows, 1U), .levels = levels}).transform([&](id<MTLTexture> texture) {
             return Plane{
                 .grid =
-                    {.origin = {least.x + 0.5F * pitch.x, least.y + 0.5F * pitch.y, origin.z},
-                        .across = {pitch.x, 0.0F, 0.0F},
-                        .down = {0.0F, pitch.y, 0.0F},
-                        .extent = {size.x, size.y},
-                        .corner = {least.x, least.y},
+                    {.origin = packed(corner + 0.5F * (across + down)),
+                        .across = packed(across),
+                        .down = packed(down),
+                        .extent = own ? extent : packed_float2{whole.x, whole.y},
+                        .corner = own ? packed_float2{least.x, least.y} : packed_float2{origin.x, origin.y},
+                        .along = own ? packed_float2{} : packed_float2{way(1.0F, 0.0F).x, way(1.0F, 0.0F).y},
                         .right = repeat(bounds.across, way(1.0F, 0.0F)),
                         .below = repeat(bounds.down, way(0.0F, 1.0F)),
                         .stretch = bounds.stretch},
@@ -212,7 +173,7 @@ auto Evaluations::guide_for(const material_guide& stated) -> std::expected<std::
     };
     const auto held = std::ranges::find_if(guides_, same);
     const auto add = [&] {
-        return plane_over(stated.extent, true).transform([&](Plane plane) {
+        return plane_over(stated.extent).transform([&](Plane plane) {
             return std::cref(std::as_const(guides_.emplace_back(Guide{.field = stated.field, .lane = stated.lane, .extent = stated.extent, .plane = std::move(plane)})));
         });
     };
@@ -226,7 +187,7 @@ auto Evaluations::keep_stage(const Node& node, const Followed_stage& followed) -
     const auto& library = *program_->library;
     const auto& definition = *library.catalog->record(node.stage);
     auto stated = settled(nodes_, followed.settled, node.made);
-    const auto guided = parts_of(definition, stated, {}, {}) | std::views::transform([&](const Part& part) { return guides_of(part, stated); }) | std::views::join | std::ranges::to<std::vector>();
+    const auto guided = guides_in(definition, stated);
     return with_made_lists(definition, std::move(stated), node.place).and_then([&](const Record_bytes& record) {
         return uploaded(library.queue->memory(), record).and_then([&](id<MTLBuffer> made) {
             auto& stage = stages_.emplace_back(Stage{.record = made});
@@ -258,7 +219,7 @@ auto Evaluations::open(std::shared_ptr<const Program> stated) -> void {
     shares_.clear();
     storing.outcome = storing.outcome.and_then([&] {
         return plan_fields(nodes_, data::outcomes::borrowed(surfaces.graph.nodes, surfaces.graph.count))
-            .transform_error([&](const field_lowered& answer) { return refused(answer); })
+            .transform_error([&](const field_lowered& answer) { return field_failure(surfaces.fields, answer); })
             .and_then([&](Field_plan made) {
                 plan = std::move(made);
                 evaluations_.resize(plan.evaluations.size());
@@ -273,7 +234,7 @@ auto Evaluations::open(std::shared_ptr<const Program> stated) -> void {
 auto Evaluations::count(std::size_t share) -> void {
     auto& held = shares_[share];
     const auto field = plan.shares[share].field;
-    const auto plane = plane_over({0.0F, 0.0F}, false);
+    const auto plane = plane_over(std::nullopt);
     recorder.storing.outcome = recorder.storing.outcome.and_then([&] { return plane.transform([](const Plane&) static {}); });
     held.counted = recorder.storing.copy(std::array{field_distribution{}});
     std::ranges::for_each(data::outcomes::borrowed(plane ? &*plane : nullptr, 1UZ), [&](const Plane& drawn) {
@@ -323,18 +284,23 @@ auto Evaluations::forget() -> void {
 
 auto Evaluations::follow() -> void {
     const auto measured = measurements();
-    const auto addresses = evaluations_ | std::views::transform([](const Evaluation& held) static { return std::uint64_t{held.samples.gpuAddress}; }) | std::ranges::to<std::vector>();
+    const auto samples = std::views::zip(plan.evaluations, evaluations_) | std::views::transform([this](const auto& entry) {
+        const auto& [stated, held] = entry;
+        return Field_samples{.address = held.samples.gpuAddress, .stride = sample_size_ * stated.samples(texels_), .each = stated.reach == field_reach_surface ? 0U : 1U};
+    }) | std::ranges::to<std::vector>();
     const auto followers = std::views::zip(stages_, plan.stages) | std::views::filter([&](const auto& entry) { return prepared_ && texels_ > 0U && !std::get<1>(entry).controls.empty(); });
     std::ranges::for_each(followers, [&](const auto& entry) {
         auto& [stage, followed] = entry;
-        stage.following = recorder.storing.kept([&] { return uploaded(recorder.storing.memory, followed_record(followed, addresses, sample_size_ * texels_, measured)); });
+        stage.following = recorder.storing.kept([&] { return uploaded(recorder.storing.memory, followed_record(followed, samples, measured)); });
     });
 }
 
 auto Evaluations::resize(std::uint32_t across) -> void {
     texels_ = std::size_t{across} * across;
-    std::ranges::for_each(
-        std::views::indices(evaluations_.size()), [&](std::size_t evaluation) { evaluations_[evaluation].samples = recorder.storing.room<std::byte>(texel_bytes(evaluation) * texels_); });
+    std::ranges::for_each(std::views::zip(plan.evaluations, evaluations_), [&](const auto& entry) {
+        const auto& [stated, held] = entry;
+        held.samples = recorder.storing.room<std::byte>(sample_size_ * stated.results.size() * stated.samples(texels_));
+    });
     follow();
 }
 
@@ -359,6 +325,7 @@ auto Evaluations::evaluating(const scheduling::Kernel& kernel, const Tile& tile,
         surfaces[node - 1U].texels = texels.gpuAddress;
     });
     auto pass = Recorder::pass(kernel, tile, {}, {{0U, own.chain}, {3U, state(stated.before)}, {4U, own.samples}}, region);
+    pass.grid = stated.reach == field_reach_surface ? MTLSizeMake(1U, 1U, 1U) : pass.grid;
     pass.arguments.push_back({.slot = 1U, .value = bytes(stated.reach)});
     pass.arguments.push_back({.slot = 5U, .value = std::as_bytes(std::span{surfaces}) | std::ranges::to<std::vector>()});
     pass.reached.append_range(own.textures);

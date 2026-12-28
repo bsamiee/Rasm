@@ -270,7 +270,7 @@ inline auto material_tearing::operator()(const Surface_state held) const -> Surf
     const Surface_location laid = lay_axes(grain, fingering) * at;
     const auto run = [&](const float wavelength, const uint stream) { return rough(laid, wavelength, hurst, branch(seed, stream)); };
     const auto around = [&] { return -(run(size, 1U) + normal_quantile(metal::min(share, 1.0F - FLT_EPSILON))) * (steepness * size); };
-    const Dual<2> line = outline.field != 0U ? -outline(at) : Dual<2>(INFINITY);
+    const Dual<2> line = outline.field != 0U ? -outline.edge(at) : Dual<2>(INFINITY);
     const Dual<2> nearest = share > 0.0F && size > 0.0F ? min(line, around()) : line;
 
     const auto torn = [&]() -> Surface_state {

@@ -1,5 +1,6 @@
-public import CoreGraphics
-internal import Imaging
+internal import CoreGraphics
+internal import Encoding
+public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -10,8 +11,8 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct MotionBlur: RenderedEffect {
-    @MemberwiseInit(.public) public struct Motion: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct MotionBlur: RenderedEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Motion: Equatable, Sendable {
         @Init(label: "_") public var field: motion_field
         public var seconds: Float
         public var reach: EffectLength? = nil

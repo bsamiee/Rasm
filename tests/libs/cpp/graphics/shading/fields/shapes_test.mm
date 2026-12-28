@@ -2,7 +2,6 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
@@ -77,8 +76,8 @@ TEST_CASE_METHOD(shading::Probes, "Signed-distance primitives agree with hand-co
             {primitive(metal_distance_field_code_polygon, {2, 2, 4, 0}), {0, 2}, {0, float(2 + std::numbers::sqrt2)}},
             {primitive(metal_distance_field_code_polygon, {2, 2, 4, 0.5F}), {0.5F, 0.5F}, {0, float(2 + (std::numbers::sqrt2 / 2))}},
             {primitive(metal_distance_field_code_polygon, {2, 2, 4, 0}, {0.25F, 0, 0, 0}), {0, 0}, {float(-0.5 - (1.5 / std::numbers::sqrt2)), float(2 + std::numbers::sqrt2)}},
-            {primitive(metal_distance_field_code_ring, {2, 2, 2, 0.5F}), {1.5F, 0}, {-0.5F, 1}},
-            {primitive(metal_distance_field_code_ring, {2, 2, 2, 0.5F}), {0, 0}, {1, 1}},
+            {primitive(metal_distance_field_code_ellipse, {2, 2, 2, 0.5F}), {1.5F, 0}, {-0.5F, 1}},
+            {primitive(metal_distance_field_code_ellipse, {2, 2, 2, 0.5F}), {0, 0}, {1, 1}},
             {primitive(metal_distance_field_code_cross, {3, 2, 0.5F, 0}), {2, 0}, {-1, 2}},
             {primitive(metal_distance_field_code_cross, {3, 2, 0.5F, 0}), {2, 2}, {1, 2}},
             {primitive(metal_distance_field_code_heart, {2, 2, 0, 0}), {0, -heart_middle}, {0, float(std::numbers::sqrt2 / 2) * heart_scale}},
@@ -107,7 +106,10 @@ TEST_CASE_METHOD(shading::Probes, "Smoothed field boundaries minimize the weight
     const auto rows = shading::crossed([](float first, float second, float weight) static { return std::array{first, second, weight}; }, distances, distances, std::array{0.0F, 0.5F, 1.0F});
     const auto fields = rows | std::views::transform([](const auto& row) static { return std::array{row[0], 2.0F, row[1], 4.0F}; }) | std::ranges::to<std::vector>();
     const auto amounts = rows | std::views::elements<2> | std::ranges::to<std::vector<float>>();
-    const auto actual = probe<std::array<float, 2>, magic_enum::enum_values<shading_csg_case>()>("csg_probe", fields.size(), fields, amounts);
+    constexpr std::array steps{
+        metal_distance_field_code_inverted, metal_distance_field_code_union, metal_distance_field_code_difference, metal_distance_field_code_intersection, metal_distance_field_code_morph
+    };
+    const auto actual = probe<std::array<float, 2>, steps>("csg_probe", fields.size(), fields, amounts);
     std::ranges::for_each(actual.zip(rows), [](const auto& observation) static {
         const auto& [row, inverted, joined, difference, intersection, morph] = observation;
         const auto [first, second, weight] = row;
@@ -129,7 +131,7 @@ TEST_CASE_METHOD(shading::Probes, "Smoothed field boundaries minimize the weight
 TEST_CASE_METHOD(shading::Probes, "A morph from an empty field reaches a finite surface only at the final endpoint", "[gpu][shading][fields]") {
     constexpr std::array field{inf, 0.0F, -1.0F, 2.0F};
     constexpr std::array amounts{0.0F, 0.5F, 1.0F};
-    const auto results = probe<std::array<float, 2>, std::array{shading_csg_case_morph}>("csg_probe", amounts.size(), std::array{field, field, field}, amounts);
+    const auto results = probe<std::array<float, 2>, std::array{metal_distance_field_code_morph}>("csg_probe", amounts.size(), std::array{field, field, field}, amounts);
     std::ranges::for_each(std::views::zip(amounts, results), [](const auto& row) static {
         const auto [amount, result] = row;
         CAPTURE(amount);
@@ -250,7 +252,7 @@ TEST_CASE_METHOD(shading::Probes, "A limb traced into a picture covers its share
     const std::array steps{
         primitive(metal_distance_field_code_box, {0.4F, 0.4F, 0, 0}), primitive(metal_distance_field_code_picture, {0.5F, 0.5F, 0, 0}), primitive(metal_distance_field_code_difference)
     };
-    constexpr std::array<std::array<float, 2>, 8> rows{{{0.25F, 1}, {0.25F, 6}, {0.25F, 12}, {0.25F, 24}, {4, 1}, {4, 6}, {4, 12}, {4, 24}}};
+    constexpr std::array<std::array<float, 2>, 10> rows{{{0.25F, 1}, {1, 2}, {1.5F, 2}, {0.25F, 6}, {0.25F, 12}, {0.25F, 24}, {4, 1}, {4, 6}, {4, 12}, {4, 24}}};
     const auto actual = probe<std::array<float, 2>>("traced_probe", rows.size(), steps, rows, std::array{limb});
     std::ranges::for_each(std::views::zip(rows, actual), [](const auto& entry) static {
         const auto& [row, got] = entry;

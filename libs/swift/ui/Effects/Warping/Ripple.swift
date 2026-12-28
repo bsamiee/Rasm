@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 public import Foundation
 internal import ImagingLayout
 internal import MemberwiseInit
@@ -8,8 +9,8 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Ripple: WarpStep, FiniteSurfaceEffect {
-    @MemberwiseInit(.public) public struct Style: Codable, Hashable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct Ripple: WarpStep, FiniteSurfaceEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Style: Hashable, Sendable {
         public static let water = Self()
         public static let subtle = Self(amplitude: 4, wavelength: 44, speed: 520, trail: 88, damping: 2.1, highlight: 0.03)
         public static let shockwave = Self(amplitude: 14, wavelength: 110, speed: 800, trail: 220, damping: 2, highlight: 0.18)
@@ -23,7 +24,7 @@ internal import simd
         public var threshold: CGFloat = 1 / 256
     }
 
-    @MemberwiseInit(.public) public struct Wave: Hashable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Wave: Hashable, Sendable {
         public var style: Style = .water
         public var origin: CGPoint = .zero
         public var startTime: TimeInterval = 0

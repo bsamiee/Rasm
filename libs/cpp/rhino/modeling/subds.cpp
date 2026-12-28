@@ -35,7 +35,6 @@
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
 #include "rhino/pixels.hpp"
-#include "rhino/threads.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
@@ -589,17 +588,14 @@ extern "C" rhino_status rhino_subd_patches_read(const ON_Geometry* subd, uint8_t
 
 extern "C" rhino_status rhino_subd_dynamic_display_set(rhino_object object, const ON_Geometry* _Nullable subd) noexcept {
     return values::boundary([=] {
-        return values::require_main_thread().and_then([=] {
-            return values::document_of(object.document).and_then([=](CRhinoDoc& doc) {
-                return build_from(
-                    [](const CRhinoSubDObject& target, std::optional<std::reference_wrapper<const ON_SubD>> shown) static {
-                        shown ? target.SetDynamicDisplayForExperts(ON_SubDRef::CreateReferenceForExperts(*shown)) : target.ClearDynamicDisplayForExperts();
-                    },
-                    values::object_of(object).and_then([](const CRhinoObject& found) static { return values::as<CRhinoSubDObject>(found); }),
-                    decode_optional(borrowed(subd), [](const ON_Geometry& lent) static { return values::as<ON_SubD>(lent); }))
-                    .transform([&doc] { doc.Regen(); });
-            });
-        });
+        return build_from(
+            [](const CRhinoSubDObject& target, std::optional<std::reference_wrapper<const ON_SubD>> shown, CRhinoDoc& doc) static {
+                shown ? target.SetDynamicDisplayForExperts(ON_SubDRef::CreateReferenceForExperts(*shown)) : target.ClearDynamicDisplayForExperts();
+                doc.Regen();
+            },
+            values::object_of(object).and_then([](const CRhinoObject& found) static { return values::as<CRhinoSubDObject>(found); }),
+            decode_optional(borrowed(subd), [](const ON_Geometry& lent) static { return values::as<ON_SubD>(lent); }),
+            values::document_of(object.document));
     });
 }
 

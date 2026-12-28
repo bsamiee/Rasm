@@ -5,7 +5,7 @@ internal import MemberwiseInit
 public import Rendering
 internal import Synchronization
 internal import ViewportLayout
-public import simd
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -68,7 +68,7 @@ extension SurfacePicture {
             camera: try camera.view(of: picture), plane: chart.plane.record(from: camera.origin), size: SIMD2<Float>(chart.size), opacity: chart.opacity, hidden: chart.hidden, back: chart.back,
             bias: 0.002)
         let inputs = reading([SurfaceRole(viewport_board_role.picture): held.texture, SurfaceRole(viewport_board_role.scene): scene, SurfaceRole(viewport_board_role.nearest): nearest])
-        try graph.encode(Pass.Plan(viewport_board_plan, board, reading: inputs, writing: [SurfaceRole(viewport_board_role.result): .texture(picture)], library: Self.library))
+        try graph.encode(Pass.Plan(unsafe viewport_board_plan, board, reading: inputs, writing: [SurfaceRole(viewport_board_role.result): .texture(picture)], library: Self.library))
     }
 }
 

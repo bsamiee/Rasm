@@ -13,7 +13,9 @@ public struct ModelPlane: Equatable, Sendable {
 
     public init?(origin: SIMD3<Double>, normal: SIMD3<Double>, across: SIMD3<Double>? = nil) {
         let facing = simd_normalize(normal)
-        let up = [across, simd_cross(SIMD3(0, 0, 1), facing), SIMD3(1, 0, 0)].lazy.compactMap(\.self).map { axis in simd_cross(facing, axis) }.first { axis in simd_length(axis) > 1e-3 }
+        let level: SIMD3<Double> = simd_cross(SIMD3(0, 0, 1), facing)
+        let ways: [SIMD3<Double>?] = [across, level, SIMD3(1, 0, 0)]
+        let up = ways.lazy.compactMap(\.self).map { axis -> SIMD3<Double> in simd_cross(facing, axis) }.first { axis in simd_length(axis) > 1e-3 }
         switch up.map(simd_normalize) {
         case let up? where origin.x.isFinite && origin.y.isFinite && origin.z.isFinite: (self.origin, self.normal, self.across) = (origin, facing, simd_cross(up, facing))
         case nil, .some: return nil
@@ -58,8 +60,11 @@ public enum SectionRemoval: Equatable, Sendable {
 
 extension ModelStyle: Ranged {
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
-        let shades = occlusion.refusals + (shadow?.record).refusals + (reflection?.record).refusals + relief.refusals
-        return shades + textures.flatMap(\.refusals) + marks.flatMap(\.refusals) + (lines?.refusals ?? []) + layers.flatMap(\.refusals)
+        let parts: [[RenderingError.Refusal]] = [
+            occlusion.refusals, (shadow?.record).refusals, (reflection?.record).refusals, relief.refusals, textures.flatMap(\.refusals), marks.flatMap(\.refusals), lines?.refusals ?? [],
+            layers.flatMap(\.refusals)
+        ]
+        return parts.flatMap(\.self)
     }
 }
 

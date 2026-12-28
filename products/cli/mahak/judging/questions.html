@@ -49,8 +49,13 @@
       const study = JSON.parse(at("study").textContent);
       const rooms = Object.keys(study.questions);
       const kept = (room) => `${study.study} ${room}`;
+      const started = ({ asked, marks }) => ({
+        ratings: asked.map(([position, attribute]) => ({ position, attribute, picture: `${position}-1.webp`, observation: "", defects: [] })),
+        differences: marks,
+        strengths: [],
+      });
       const drafts = Object.fromEntries(
-        rooms.map((room) => [room, { ...study.questions[room].started, ...JSON.parse(localStorage.getItem(kept(room)) ?? "{}") }]),
+        rooms.map((room) => [room, { ...started(study.questions[room]), ...JSON.parse(localStorage.getItem(kept(room)) ?? "{}") }]),
       );
       const view = { room: rooms[0], full: false, marking: null };
 
@@ -201,6 +206,7 @@
         ],
         marks: (held) => held.ratings.flatMap((rating) => rating.defects),
         done: (held) => held.ratings.every((rating) => rating.grade !== undefined && rating.defects.every((defect) => defect.loss.trim())),
+        given: ({ ratings }) => ({ ratings }),
       };
       const differences = {
         form: (held) => [
@@ -237,7 +243,8 @@
             select("It concerns", attributes, held.adds ?? attributes[0][1], (adds) => (held.adds = adds)),
             text("What is wrong", held, "loss"),
             mark("Mark its place", "candidate", (place) => {
-              held.differences.push({ attribute: held.adds ?? attributes[0][1], defect: { ...place, severity: "medium", loss: held.loss?.trim() || "a loss" }, borne: true });
+              const defect = { ...place, severity: "medium", loss: held.loss?.trim() || "a loss" };
+              held.differences.push({ attribute: held.adds ?? attributes[0][1], defect, candidate: "", reference: "", cause: "", alternative: "", test: "", borne: true });
               held.loss = "";
             }),
           ),
@@ -351,7 +358,7 @@
       at("back").onclick = () => go(rooms[rooms.indexOf(view.room) - 1]);
       at("next").onclick = () => go(rooms[rooms.indexOf(view.room) + 1]);
       at("save").onclick = () => {
-        const answers = Object.fromEntries(rooms.filter(done).map((room) => [room, matter(room).given?.(drafts[room]) ?? drafts[room]]));
+        const answers = Object.fromEntries(rooms.filter(done).map((room) => [room, matter(room).given(drafts[room])]));
         const file = new Blob([JSON.stringify({ saved: new Date().toISOString(), answers, drafts })], { type: "application/json" });
         const link = h("a", { href: URL.createObjectURL(file), download: "answers.json" });
         link.click();

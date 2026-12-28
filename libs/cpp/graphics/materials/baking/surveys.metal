@@ -32,7 +32,7 @@
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
     device Surface_state* states [[buffer(4)]],
-    const device uchar* reached [[buffer(5)]],
+    const device float* reached [[buffer(5)]],
     const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]],
     constant Material_pages& table [[buffer(material_pages_buffer), function_constant(material_has_points)]],
     const device Material_listed* listed [[buffer(material_listed_buffer), function_constant(material_has_points)]],
@@ -115,5 +115,5 @@
         const Surface_state left = has_erosion ? weathered() : held.with<&Surface_state::surroundings>(surrounded(held.surroundings.loose, held.surroundings.water, held.surroundings.worn, 0.0F));
         states[texel.index] = metal::is_null_texture(soil) ? left : wetted(left);
     };
-    (reached != nullptr && reached[texel.index] == 0U) ? void() : surround();
+    (reached != nullptr && reached[texel.index] <= 0.0F) ? void() : surround();
 }

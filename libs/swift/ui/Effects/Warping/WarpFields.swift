@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Encoding
 internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
@@ -14,7 +15,7 @@ internal import simd
 // --- [CENTERED]
 
 extension Warp {
-    @MemberwiseInit(.public) public struct Radial: WarpStep {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Radial: WarpStep {
         public var center: UnitPoint = .center
         public var share: Varying = 1
         public var radius: Float = 0.5
@@ -43,7 +44,7 @@ extension Warp {
         }
     }
 
-    @MemberwiseInit(.public) public struct Poles: WarpStep {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Poles: WarpStep {
         public var poles: [Warp_pole] = []
         public var share: Varying = 1
 
@@ -81,8 +82,8 @@ extension Warp {
         }
     }
 
-    @MemberwiseInit(.public) public struct Drag: WarpStep {
-        public enum Mode: CaseIterable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Drag: WarpStep {
+        public enum Mode: String, Codable, CaseIterable, Sendable {
             case push
             case pinch
             case twirl
@@ -115,7 +116,7 @@ extension Warp {
 // --- [WAVES]
 
 extension Warp {
-    @MemberwiseInit(.public) public struct Waves: WarpStep {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Waves: WarpStep {
         public var center: UnitPoint = .center
         public var share: Varying = 1
         public var profile: metal_wave_profile_code = .sine
@@ -144,7 +145,7 @@ extension Warp {
         public func maps(in frame: EffectFrame) -> [WarpMap] { count > 0 && wavelength.lowerBound > 0 ? [WarpMap(record(at: frame.context.time))] : [] }
     }
 
-    @MemberwiseInit(.public) public struct Turbulence: WarpStep {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Turbulence: WarpStep {
         public var share: Varying = 1
         public var amount: SIMD2<Float> = SIMD2(0.004, 0.0014)
         public var cell: CGSize = CGSize(width: 0.05, height: 0.022)
@@ -160,7 +161,7 @@ extension Warp {
         }
     }
 
-    @MemberwiseInit(.public) public struct EdgeCurl: WarpStep {
+    @DefaultedCodable @MemberwiseInit(.public) public struct EdgeCurl: WarpStep {
         public var band: Float = 0.18
         public var curl: EffectLength = 18
         public var pinch: Float = 0.015
@@ -176,8 +177,8 @@ extension Warp {
 // --- [PLANES]
 
 extension Warp {
-    @MemberwiseInit(.public) public struct Lattice: WarpStep {
-        public enum Nodes: CaseIterable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Lattice: WarpStep {
+        public enum Nodes: String, Codable, CaseIterable, Sendable {
             case landings
             case sources
         }

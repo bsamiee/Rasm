@@ -128,8 +128,8 @@ typedef struct SUBJECT(quality) imaging_codec_stream {
     uint32_t group PARAMETER(parameter_unit_one,
         0U,
         65536U,
-        "Pictures from one whole picture to the next, 0 for none after the first. One that arrives everywhere, with no control that follows a field, starts the stream again, and nothing before it "
-        "counts") USUAL(0.0F, 300.0F);
+        "Pictures from one whole picture to the next, 0 for none after the first. A block that arrives in one starts anew, so a picture comes back after a jump from as many whole ones as may be lost "
+        "in a row") USUAL(0.0F, 300.0F);
     uint32_t frame SUPPLIED("Pictures since the shot began. 0 at a cut, which sends the whole picture");
 } imaging_codec_stream;
 
@@ -212,59 +212,6 @@ typedef struct imaging_codec {
     const void* _Nullable fields MEANING("Chain of the fields its controls follow, as field_graph_lower writes it for the stream with imaging_codec_measurement_type as its first added type");
 } imaging_codec;
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-PRESET imaging_codec_motion imaging_codec_motion_picture = {
-    .field = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .confident = 1U}, .pace = 1.0F, .known = 0.25F, .unknown = imaging_codec_unknown_motion_neighboring
-};
-
-PRESET imaging_codec_motion imaging_codec_motion_clip = {
-    .field = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .confident = 1U, .fit = picture_fit_covering}, .pace = 1.0F, .known = 0.25F, .unknown = imaging_codec_unknown_motion_kept
-};
-
-PRESET imaging_codec_partition imaging_codec_partition_quadtree = {.largest = imaging_codec_limit_block, .smallest = imaging_codec_limit_cell, .spread = 1.0F, .precision = 4.0F};
-
-PRESET imaging_codec_partition imaging_codec_partition_macroblock = {.largest = imaging_codec_limit_macroblock, .smallest = imaging_codec_limit_macroblock, .precision = 2.0F};
-
-PRESET imaging_codec_stream imaging_codec_stream_clean = {
-    .motion = imaging_codec_motion_picture,
-    .drag = imaging_codec_motion_clip,
-    .partition = imaging_codec_partition_quadtree,
-    .correction = {.quality = 40, .color = jpeg_color_code_ratio420},
-    .tolerance = 4.0F,
-    .smoothing = 0.04F,
-    .group = 48U
-};
-
-PRESET imaging_codec_stream imaging_codec_stream_packet_loss = {
-    .motion = imaging_codec_motion_picture,
-    .drag = imaging_codec_motion_clip,
-    .partition = imaging_codec_partition_macroblock,
-    .damage = {.pictures = {0.004F, 0.008F}, .blocks = {0.004F, 0.008F}, .corrections = {0.002F, 0.004F}, .vectors = 0.002F, .heals = 0.02F, .stray = 24.0F, .drift = 0.05F, .slice = 40U},
-    .correction = {.quality = 30, .color = jpeg_color_code_ratio420},
-    .tolerance = 4.0F,
-    .smoothing = 0.04F,
-    .group = 48U
-};
-
-PRESET imaging_codec_stream imaging_codec_stream_stale_color = {
-    .motion = imaging_codec_motion_picture,
-    .drag = imaging_codec_motion_clip,
-    .partition = imaging_codec_partition_quadtree,
-    .damage = {.pictures = {0.0F, 1.0F}, .blocks = {0.0F, 1.0F}, .corrections = {0.0F, 1.0F}},
-    .correction = {.quality = 40, .color = jpeg_color_code_ratio420},
-    .tolerance = 4.0F
-};
-
-PRESET imaging_codec_stream imaging_codec_stream_datamosh = {
-    .motion = imaging_codec_motion_picture,
-    .drag = imaging_codec_motion_clip,
-    .partition = imaging_codec_partition_macroblock,
-    .damage = {.pictures = {1.0F, 1.0F}, .corrections = {1.0F, 1.0F}},
-    .correction = {.quality = 60, .color = jpeg_color_code_ratio420},
-    .tolerance = 8.0F
-};
-
 #pragma clang assume_nonnull end
 
 #endif
@@ -274,6 +221,10 @@ PRESET imaging_codec_stream imaging_codec_stream_datamosh = {
 static inline uint32_t imaging_jpeg_lead(const uint32_t cut, const uint32_t tile) { return (tile - cut % tile) % tile; }
 
 static inline uint32_t imaging_codec_cells(const uint32_t pixels) { return (pixels - 1U) / imaging_codec_limit_cell + 1U; }
+
+MEANING("Pictures since the last one the encoder sent whole, 0 for that one") static inline uint32_t imaging_codec_since(const uint32_t frame, const uint32_t group) {
+    return group > 0U ? frame % group : frame;
+}
 
 #ifndef __METAL_VERSION__
 
@@ -306,6 +257,7 @@ constexpr constant uint tile_blocks = tile_texels / block_samples;
 constexpr constant uint tile_samples = 4U * tile_texels;
 constexpr constant float level = 128.0F;
 constexpr constant float white = 255.0F;
+constexpr constant float3 share(1.0F, 0.5F / 0.886F, 0.5F / 0.701F);
 
 constexpr constant uchar quantization[2][side][side] = {
     {{16, 11, 10, 16, 24, 40, 51, 61},
@@ -344,18 +296,6 @@ constexpr constant metal::array<float, side * side> waves = waves_of(metal::make
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [COLOR]
-
-static inline auto split(const float3 rgb, const float2 shares = rec601_luma_weights.xz) -> float3 {
-    const float luma = rgb.g + metal::dot(rgb.rb - rgb.g, shares);
-    return float3(luma, 0.5F * (rgb.br - luma) / (1.0F - shares.yx));
-}
-
-static inline auto joined(const float3 signal, const float2 shares = rec601_luma_weights.xz) -> float3 {
-    const float2 span = 2.0F * signal.zy * (1.0F - shares);
-    return signal.x + float3(span.x, -metal::dot(shares, span) / (1.0F - shares.x - shares.y), span.y);
-}
-
 struct Coding {
     Jpeg_parameters record;
     uint planes;
@@ -369,12 +309,12 @@ struct Coding {
         const float3 rgb = metal::round(metal::saturate(straight) * white);
         const float black = metal::max3(rgb.r, rgb.g, rgb.b);
         const float3 ink = planes == 4U ? safe_div(rgb * white, float3(black), float3(white)) : rgb;
-        const float3 signal = split(planes == 4U ? white - ink : rgb) + float3(0.0F, level, level);
+        const float3 signal = share * component_signal(planes == 4U ? white - ink : rgb) + float3(0.0F, level, level);
         return metal::clamp(metal::round(float4(differences || planes == 1U ? signal : ink, black)), 0.0F, white);
     }
 
     auto decoded(const float4 samples) const -> float3 {
-        const float3 light = differences ? metal::rint(joined(samples.xyz - float3(0.0F, level, level))) : planes == 1U ? samples.xxx : samples.rgb;
+        const float3 light = differences ? metal::rint(component_code((samples.xyz - float3(0.0F, level, level)) / share)) : planes == 1U ? samples.xxx : samples.rgb;
         const float3 shown = planes == 4U ? (differences ? white - light : light) * (samples.a / white) : light;
         return metal::clamp(metal::round(shown), 0.0F, white) / white;
     }

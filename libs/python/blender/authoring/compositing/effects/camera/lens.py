@@ -32,7 +32,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.textures import MapRange
-from rasm.nodes.expressions.values import combine_color, Component, Expr, Input, math, mix, set_alpha
+from rasm.nodes.expressions.values import combine_color, Expr, Input, math, mix, set_alpha
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.items import MenuItem
 from rasm.rasters.arithmetic import ARRAYS, smoothstep
@@ -113,7 +113,7 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
         seen = switch(radius.at(MenuItem.of(FocusMode.UNIFORM).name), varying, even)
         return Ok(switch(math("LESS_THAN", self.iris.obstruction, 1.0), inputs.color, seen))
 
-    requested = PassRequest(passes=frozenset({"use_pass_z"}), precise=True)
+    requested = PassRequest(passes=frozenset({"use_pass_z"}))
 
     def through(self, camera: bpy.types.CameraDOFSettings) -> Outcome["Defocus"]:
         """Returns the blur by depth through a camera's own f-stop and iris."""
@@ -149,7 +149,7 @@ class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Samples the picture through the lens map or its inverse, once or for each color, then blurs red and blue through the iris."""
+        """Samples the picture through the lens map or its inverse, once or for each color, then blurs red and blue through the iris, each with the coverage it had."""
         frame = inputs.space
         distortion, fit = (inputs.input(item_key(field)) for field in (LensDistortion.distortion, LensDistortion.fit))
         lens = Radial.fitted(distortion, fit, shorter(frame.extent), array_api, aspect=1.0)
@@ -160,12 +160,8 @@ class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
 
         whole = self.sampling.read(inputs.color, seen(0.0), frame)
         lateral = switch(math("GREATER_THAN", self.dispersion, 0.0), whole, dispersed(inputs.color, seen, frame, self.sampling))
-        bokeh = self.iris.image()
-
-        def unfocused(channel: Component, share: float) -> Expr:
-            return iris_convolved(lateral[channel], bokeh, frame.pixels(math("MULTIPLY", self.axial, share)))[channel]
-
-        fringed = combine_color(unfocused("Red", 0.5), lateral["Green"], unfocused("Blue", 1.0), lateral["Alpha"])
+        red, blue = (iris_convolved(lateral, self.iris.image(), frame.pixels(math("MULTIPLY", self.axial, share))) for share in (0.5, 1.0))
+        fringed = combine_color(red["Red"], lateral["Green"], blue["Blue"], (red["Alpha"] + lateral["Alpha"] + blue["Alpha"]) / 3.0)
         return Ok(switch(math("GREATER_THAN", self.axial, 0.0) * math("LESS_THAN", self.iris.obstruction, 1.0), lateral, fringed))
 
     def st_map(self, camera: Raster) -> StMap:

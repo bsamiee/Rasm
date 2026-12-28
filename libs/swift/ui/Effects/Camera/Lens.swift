@@ -1,6 +1,5 @@
 internal import Foundation
 public import ImagingLayout
-public import Rendering
 public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

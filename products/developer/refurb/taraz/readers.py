@@ -31,6 +31,7 @@ from mypy.nodes import (
     ReturnStmt,
     Statement,
     StrExpr,
+    SymbolNode,
     TempNode,
     TupleExpr,
     TypeInfo,
@@ -38,7 +39,7 @@ from mypy.nodes import (
     Var,
 )
 from mypy.semanal_shared import find_dataclass_transform_spec
-from mypy.types import AnyType, Instance, Type, TypeOfAny, TypeType
+from mypy.types import AnyType, CallableType, Instance, Type, TypeOfAny, TypeType
 from mypy.util import correct_relative_import
 
 from refurb_taraz.edits import Edit
@@ -115,8 +116,13 @@ def _hosted(info: TypeInfo, modules: Container[str], /) -> bool:
     )
 
 
+def _narrowed(declared: Type | SymbolNode | None, /) -> tuple[Type | None, Type | None]:
+    """Types a predicate narrows its argument to through `TypeGuard` and `TypeIs`."""
+    return (declared.type_guard, declared.type_is) if isinstance(declared, CallableType) else (None, None)
+
+
 def _forwarded(declaration: Node, /) -> CallExpr | None:
-    """Call a function or method makes as its one step, passing every parameter past its receiver through unchanged and in order, none where it does more."""
+    """Call a function or method makes as its one step, passing every parameter past its receiver through unchanged and in order, none where it does more, as a predicate does that narrows to a type its callee leaves out."""
     function = declaration.func if isinstance(declaration, Decorator) else declaration
     match function, steps(function) if isinstance(function, FuncDef) else ():
         case (
@@ -124,7 +130,7 @@ def _forwarded(declaration: Node, /) -> CallExpr | None:
             [ReturnStmt(expr=(CallExpr() as call) | AwaitExpr(expr=CallExpr() as call)) | ExpressionStmt(expr=(CallExpr() as call) | AwaitExpr(expr=CallExpr() as call))],
         ) if [(argument.variable, argument.kind.is_star()) for argument in arguments[bool(info) and not static :]] == [
             (argument.node if isinstance(argument, NameExpr) else None, kind.is_star()) for argument, kind in zip(call.args, call.arg_kinds)
-        ]:
+        ] and _narrowed(function.type) in {(None, None), _narrowed(typed(call.callee))}:
             return call
         case _:
             return None

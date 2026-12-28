@@ -16,7 +16,7 @@
             "bead": 0.012,
             "beading": 0.45
         },
-        "sealed": { "alteration": [0.86, 0.66, 0.42], "alteration_strength": 0.5, "opacity": 0.8, "band": 0.001, "margin_spread": 1.0, "alteration_reach": 0.004, "alteration_spread": 1.0, "batter": 0.2 },
+        "sealed": { "source": "A mineral that grew on the walls holds them as well as the body does, an estimate", "adhesion": 1.0, "alteration": [0.86, 0.66, 0.42], "alteration_strength": 0.5, "opacity": 0.8, "band": 0.001, "margin_spread": 1.0, "alteration_reach": 0.004, "alteration_spread": 1.0, "batter": 0.2 },
         "golden_calcite": {
             "base": "banded_calcite",
             "body": { "base": "clouded_calcite", "color": [0.55, 0.45, 0.3] },
@@ -47,7 +47,7 @@
             "beading": 0.4
         },
         "dry_check": { "body": { "color": [0.2, 0.12, 0.065], "roughness": 0.96, "ior": 1.5 }, "opacity": 0.7, "batter": 0.2, "open": 0.8 },
-        "pointed": { "body": { "color": [0.3, 0.28, 0.235], "roughness": 0.95, "ior": 1.5 }, "opacity": 1.0, "batter": 0.1 },
+        "pointed": { "source": "Mortar pressed into a crack holds about half as well as the body, an estimate", "adhesion": 0.5, "body": { "color": [0.3, 0.28, 0.235], "roughness": 0.95, "ior": 1.5 }, "opacity": 1.0, "batter": 0.1 },
         "open_joint": { "body": { "color": [0.05, 0.035, 0.022], "roughness": 0.95, "ior": 1.5 }, "opacity": 0.8, "batter": 0.2, "open": 0.5 },
         "settled_silt": { "body": { "color": [0.26, 0.155, 0.075], "roughness": 0.96, "ior": 1.5 }, "margin": { "color": [0.52, 0.31, 0.13], "roughness": 0.96, "ior": 1.5 }, "opacity": 1.0, "margin_width": 0.005, "margin_spread": 0.7, "batter": 0.2, "open": 0.75 }
     },
@@ -197,7 +197,7 @@
             "spacing": 0.135,
             "growth": 0.667,
             "closest": 3.5,
-            "loss": 0.08,
+            "loss": 0.1,
             "shrunk": 1.0,
             "drying": 1.0,
             "curl": 0.35,
@@ -205,7 +205,7 @@
             "cycles": 3.0,
             "ripening": 4.0,
             "seams": 0.45,
-            "source": "studies/evidence/masonry/ground.md [02]: the first cracks lie 2.9 h^(2/3) apart, 135 mm at 10 mm and 215 mm at 20 mm. Plates that cracked many times close to 3 to 4 depths. The share of walls it parts along is a choice"
+            "source": "studies/evidence/masonry/ground.md [02]: the first cracks lie 2.9 h^(2/3) apart, 135 mm at 10 mm and 215 mm at 20 mm. Plates that cracked many times close to 3 to 4 depths. Cracks open a tenth of a plate, 0.085 to 0.114 in clay layers of 5 to 11 mm and 0.10 on two scanned beds (Poly Haven mud_cracked_dry_riverbed_002 and mud_cracked_dry_03, CC0). The share of walls it parts along is a choice"
         },
         "lake_bed": { "base": "mud", "pattern": { "network": { "walls": { "amplitude": 0.0175 }, "spread": 0.45, "seed": 7 }, "motion": { "rise": 0.00112, "tilt": 0.00284 }, "filling": { "open": 0.4 } }, "depth": 0.05, "loss": 0.045, "curl": 0.05, "cycles": 30.0 },
         "skin": { "base": "mud", "pattern": { "network": { "walls": { "amplitude": 0.0306 }, "spread": 0.8, "seed": 3 }, "motion": { "rise": 0.00015, "tilt": 0.00247 }, "filling": { "base": "dry_check", "open": 1.0 }, "chips": { "share": 0.0 } }, "depth": 0.003, "loss": 0.02, "curl": 0.3, "cycles": 0.0, "seams": 0.0 },
@@ -334,13 +334,13 @@
             "source": "A bowl crazed twice, wide dark lines first and a finer brown net inside each piece, then broken and mended with gold over the chipped lips. Sizes are estimates",
             "stages": [
                 { "stage": "material_mix", "base": "clay_porcelain" },
-                { "stage": "material_ceramic_glazing", "base": "crackle", "glazes": [{ "glaze": { "base": "crackle", "melt": { "cracks": { "pattern": { "filling": { "open": 0.1 } } } } } }] },
+                { "stage": "material_ceramic_glazing", "base": "crackle" },
                 {
                     "stage": "material_fractures",
                     "name": "second_crazing",
                     "base": "stained_crazing",
                     "network": { "spacing": 0.02, "length": 0.02, "finest": 0.0022, "depth": 0.0007, "closing": 0.5, "aperture": 0.00018, "arrest": 1.0, "curving": 0.4, "seed": 77 },
-                    "filling": { "body": { "color": [0.22, 0.12, 0.045] }, "alteration": [0.85, 0.72, 0.52], "alteration_reach": 0.0004, "open": 0.1 }
+                    "filling": { "body": { "color": [0.22, 0.12, 0.045] }, "alteration": [0.85, 0.72, 0.52], "alteration_reach": 0.0004 }
                 },
                 {
                     "stage": "material_fractures",

@@ -32,7 +32,7 @@ final class SharedRays: Sendable {
         let known = standing.filter { _, mesh in mesh.isBuilt || graph.isPrepared(mesh) }
         let fresh = wanted.filter { storage, _ in known[storage] == nil }.map { storage, mesh in (storage: storage, mesh: mesh) }
         let built = try fresh.isEmpty ? nil : graph.build(fresh.map(\.mesh.rayDescriptor), label: "Viewport.MeshRays")
-        let added = built.map { built in zip(fresh, built.structures).map { row, structure in (row.storage, Mesh(structure, in: built.heap, of: row.mesh.storage)) } } ?? []
+        let added = built.map { built in zip(fresh, built.structures).map { row, structure in (row.storage, Mesh(structure, in: built.heap, of: row.mesh.storage.buffer)) } } ?? []
         added.forEach { _, mesh in graph.onSubmission(of: mesh) { mesh.finish() } }
         let meshes = known.merging(added) { _, added in added }
         held.withLock { held in held = meshes.mapValues { mesh in Entry(mesh: mesh) } }
@@ -69,9 +69,9 @@ final class ModelRays: Sendable {
         let shown = zip(bodies.scene.objects, bodies.numbering.members).filter { object, member in
             !object.isHidden && !member.rows.isEmpty && placed.layers.allSatisfy { layer in layer.keepsSurfaces || layer.castsShade || !layer.holds(object.id) }
         }
-        let meshes = try shared.meshes(for: shown.map { object, _ in object.mesh }.keyed { mesh in ObjectIdentifier(mesh.storage) }, graph: &graph)
+        let meshes = try shared.meshes(for: shown.map { object, _ in object.mesh }.keyed { mesh in ObjectIdentifier(mesh.storage.buffer) }, graph: &graph)
         let rows = shown.compactMap { object, member in
-            meshes[ObjectIdentifier(object.mesh.storage)].map { mesh in bodies.rows[member.rows.lowerBound].instance(of: mesh.structure, named: member.firstPart) }
+            meshes[ObjectIdentifier(object.mesh.storage.buffer)].map { mesh in bodies.rows[member.rows.lowerBound].instance(of: mesh.structure, named: member.firstPart) }
         }
         let heaps = meshes.values.map { mesh in mesh.heap as any MTLAllocation }.keyed(by: ObjectIdentifier.init)
         let rays = try rows.isEmpty ? nil : instanced(rows, in: Array(heaps.values), on: device, graph: &graph)

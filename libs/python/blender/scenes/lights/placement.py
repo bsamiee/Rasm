@@ -1,4 +1,4 @@
-"""A rig standing in a scene: its lamps, cards and even sky, which each later call changes where they stand."""
+"""A rig standing in a scene: its lamps, cards and sky, which each later call changes where they stand."""
 
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
@@ -30,18 +30,18 @@ from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import StackEntry, write
 from rasm.image_data.images import read_image
-from rasm.lighting_design.rigs.placement import Background, PlacedCard, PlacedLight, PlacedRig, Rig
+from rasm.lighting_design.rigs.placement import PlacedCard, PlacedLight, PlacedRig, Rig
 from rasm.lighting_design.rigs.presets import Matched
-from rasm.lights.emitters import light_group, tinted, write_light, write_panel
+from rasm.lights.emitters import light_group, write_light, write_panel
+from rasm.lights.environment import sky_surface, world_output
 from rasm.lights.linking import link_light, LINK_SETS, Linked, RECEIVERS, unlink_light
-from rasm.nodes.expressions import values
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.trees.editing import emptied
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.analysis.lighting import Lighting
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.rasters.color.processors import WorkingSpace
-from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, present, Reason
 from rasm.records.fields import Positive
 from rasm.records.names import label
 from rasm.records.transactions import commit
@@ -116,7 +116,7 @@ def place_rig(
         namespace: Name the rig's data-blocks are stored under.
         target: Object the rig lights and follows, with its children. Everything that shades and shows in the scene when left out.
         radius: Meters from the middle of the rig to the edge of what it lights, measured when left out.
-        pose: Middle of the rig, its axes the camera's right, up and back. Left out, it is measured with the radius, and stands in the world's middle seen from -Y where the radius is stated.
+        pose: Middle of the rig, its axes the camera's right, up and back, which its sky follows too. Left out, it is measured with the radius, and stands in the world's middle seen from -Y where the radius is stated.
         receivers: Objects the lamps alone reach. They reach everything when left out.
         gel: Color every lamp and the sky shine through.
         center: Rig to change where its target has several.
@@ -134,7 +134,7 @@ def place_rig(
 
         def frame(depsgraph: bpy.types.Depsgraph) -> Outcome[tuple[Matrix, float]]:
             if pose is None:
-                return rig_frame(depsgraph, members, target=target, axes=RigAxes.WORLD if scene.camera is None else RigAxes.CAMERA)
+                return rig_frame(depsgraph, members, target=target, axes=RigAxes.WORLD if scene.camera is None else RigAxes.CAMERA, upright=rig.outdoors)
             return object_bounds(depsgraph, members).bind(lambda bounds: rig_radius(bounds, pose.to_translation())).map(lambda held: (pose, held))
 
         return evaluated_depsgraph(layer).bind(frame)
@@ -144,7 +144,7 @@ def place_rig(
             combined(
                 rig.place(meters, PyOpenColorIO.GetCurrentConfig(), gel=gel), RIG_COLLECTION.acquire(namespace, lambda: create_collection(name, parent=scene.collection), source=owner, scope=rollback)
             )
-            .bind(lambda placed, home: place_center(home, at, meters).bind(partial(place_parts, placed, home)))
+            .bind(lambda placed, home: place_center(home, at, meters).bind(partial(place_parts, placed, home, at)))
             .bind(lambda standing: purge_rigs(namespace).map(lambda _: standing))
         )
 
@@ -157,8 +157,9 @@ def place_rig(
         held: Outcome[bpy.types.Object] = Ok(center) if center is not None else RIG_EMPTY.acquire(namespace, lambda: create_object(name, None, home), source=owner, scope=rollback)
         return held.bind(lambda item: state.apply(item).map(lambda _: item))
 
-    def place_parts(placed: PlacedRig, home: bpy.types.Collection, middle: bpy.types.Object) -> Outcome[StandingRig]:
+    def place_parts(placed: PlacedRig, home: bpy.types.Collection, at: Matrix, middle: bpy.types.Object) -> Outcome[StandingRig]:
         reached = None if receivers is None else tuple(receivers)
+        surface = None if placed.sky is None else sky_surface(placed.sky, at @ UPRIGHT.inverted())
 
         def facing(location: tuple[float, float, float], values: Mapping[str, Value]) -> ObjectState:
             """Returns the state of an object that keeps facing the middle wherever either moves."""
@@ -203,7 +204,7 @@ def place_rig(
             for item, tag in row.blocks(namespace, source=middle)
             if (count if tag.slot is None else tag.slot) >= count
         )
-        return combined(lights, cards, place_sky(scene, placed.background, middle, namespace, scope=rollback)).bind(
+        return combined(lights, cards, place_sky(scene, surface, middle, namespace, scope=rollback)).bind(
             lambda lamps, flags, _: remove_ids(stale).map(lambda _: StandingRig(center=middle, lights=lamps, cards=flags))
         )
 
@@ -251,6 +252,7 @@ def rig_frame(
     focus: RigFocus = RigFocus.BOUNDS,
     bone: str = "",
     axes: RigAxes = RigAxes.CAMERA,
+    upright: bool = False,
     view: Quaternion | None = None,
 ) -> Outcome[tuple[Matrix, float]]:
     """Measures where a rig stands around some objects.
@@ -262,6 +264,7 @@ def rig_frame(
         focus: Middle of the rig.
         bone: Name of the pose bone a bone focus takes.
         axes: What the rig's angles are counted from.
+        upright: Whether the rig keeps the world's up and only the heading of its axes, as a sun stands over level ground however a camera tilts.
         view: Rotation of a 3D view for view axes, that of the largest open one when left out.
 
     Returns:
@@ -281,14 +284,8 @@ def rig_frame(
             case RigFocus.CURSOR:
                 return Ok(scene.cursor.location.copy())
             case RigFocus.BONE:
-                return (
-                    option
-                    .of_optional(evaluated)
-                    .bind(lambda item: option.of_optional(item.pose))
-                    .bind(lambda armature: option.of_optional(armature.bones.get(bone)))
-                    .map(lambda held: world @ held.head)
-                    .to_result_with(lambda: Fault.of(Reason.ABSENT, target or scene, member=bone or "pose bone"))
-                )
+                held = option.of_optional(evaluated).bind(lambda item: option.of_optional(item.pose)).bind(lambda armature: option.of_optional(armature.bones.get(bone)))
+                return present(target or scene, bone or "pose bone", held).map(lambda found: world @ found.head)
 
     def facing(at: EditorArea) -> Outcome[Matrix]:
         match at.area.spaces.active:
@@ -300,20 +297,21 @@ def rig_frame(
     def orientation() -> Outcome[Matrix]:
         match axes:
             case RigAxes.CAMERA:
-                return (
-                    option
-                    .of_optional(scene.camera)
-                    .map(lambda camera: camera.evaluated_get(depsgraph).matrix_world.to_quaternion().to_matrix())
-                    .to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member="camera"))
-                )
+                return present(scene, "camera", scene.camera).map(lambda camera: camera.evaluated_get(depsgraph).matrix_world.to_quaternion().to_matrix())
             case RigAxes.VIEW:
                 shown = AreaQuery(space=bpy.types.SpaceView3D)
                 return Ok(view.to_matrix()) if view is not None else shown.largest(where=lambda at: at.window.view_layer == depsgraph.view_layer).bind(facing)
             case RigAxes.TARGET | RigAxes.WORLD:
                 return Ok((world.to_quaternion().to_matrix() if axes is RigAxes.TARGET else Matrix.Identity(3)) @ axis_conversion(to_forward="-Z", to_up="Y").transposed())
 
+    def leveled(turned: Matrix) -> Matrix:
+        right = turned.col[0]
+        return Matrix.Rotation(math.atan2(right.y, right.x), 3, "Z") @ UPRIGHT.to_3x3() if upright else turned
+
     def frame(bounds: NDArray[numpy.float64]) -> Outcome[tuple[Matrix, float]]:
-        return combined(middle(bounds), orientation()).bind(lambda center, turned: rig_radius(bounds, center).map(lambda radius: (Matrix.LocRotScale(center[:], turned, None).freeze(), radius)))
+        return combined(middle(bounds), orientation().map(leveled)).bind(
+            lambda center, turned: rig_radius(bounds, center).map(lambda radius: (Matrix.LocRotScale(center[:], turned, None).freeze(), radius))
+        )
 
     return object_bounds(depsgraph, members).bind(frame)
 
@@ -332,8 +330,8 @@ def rig_radius(bounds: NDArray[numpy.float64], center: Vector, /) -> Outcome[flo
 # --- [SKIES]
 
 
-def place_sky(scene: bpy.types.Scene, sky: Background | None, center: bpy.types.Object, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
-    """Shows the sky of a rig over the scene's world and the skies of other rigs, or takes that sky away again when there is none to show."""
+def place_sky(scene: bpy.types.Scene, surface: Expr | None, center: bpy.types.Object, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
+    """Shows the shader of a rig's sky over the scene's world and the skies of other rigs, or takes that sky away again when there is none to show."""
     shown, held, key = scene.world, RIG_WORLD.find(namespace, source=center).to_optional(), property_identifier(namespace, "covered_world")
     name = f"{center.name} Sky"
 
@@ -354,16 +352,12 @@ def place_sky(scene: bpy.types.Scene, sky: Background | None, center: bpy.types.
     def raise_over(world: bpy.types.World) -> Outcome[None]:
         return Ok(None) if shown == world else uncover(world).bind(lambda _: cover(world, shown)).bind(lambda _: show(world))
 
-    def fill(background: Background, world: bpy.types.World) -> Outcome[bpy.types.World]:
-        height = values.math("MAXIMUM", Expr.of(bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector)["Z"], 0.0)
-        strength = background.strength if background.horizon == 1.0 else background.strength * (background.horizon + (1.0 - background.horizon) * height)
-        surface = Expr.of(bpy.types.ShaderNodeBackground, tinted((*background.color, 1.0), background.temperature), strength, socket_type=bpy.types.NodeSocketShader)
-        output = Expr(kind=bpy.types.ShaderNodeOutputWorld, inputs=(("Surface", surface),), members={"is_active_output": True})
-        return reconcile_tree(output, world, namespace, scope=scope).map(lambda _: world)
+    def fill(shown: Expr, world: bpy.types.World) -> Outcome[bpy.types.World]:
+        return reconcile_tree(world_output(shown), world, namespace, scope=scope).map(lambda _: world)
 
-    match sky, held:
-        case Background(), _:
-            return RIG_WORLD.acquire(namespace, lambda: bpy_call(name, bpy.data.worlds.new, name).bind(emptied), source=center, scope=scope).bind(partial(fill, sky)).bind(raise_over)
+    match surface, held:
+        case Expr(), _:
+            return RIG_WORLD.acquire(namespace, lambda: bpy_call(name, bpy.data.worlds.new, name).bind(emptied), source=center, scope=scope).bind(partial(fill, surface)).bind(raise_over)
         case None, bpy.types.World():
             return show(covered(held)) if shown == held else uncover(held)
         case _:
@@ -379,7 +373,7 @@ def match_rig(matched: Matched, reference: bpy.types.Image, /, *, working: Worki
     return (
         read_image(reference, config, working=working)
         .bind(lambda file: Lighting().read(config, file.rgba(), working=file.colorspace))
-        .bind(lambda reading: reading.to_result_with(lambda: Fault.of(Reason.ABSENT, reference, member="light to match")))
+        .bind(lambda reading: present(reference, "light to match", reading))
         .bind(matched.arrange)
     )
 

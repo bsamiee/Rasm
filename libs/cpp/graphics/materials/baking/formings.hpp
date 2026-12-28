@@ -21,7 +21,7 @@ struct Stage_inputs {
     std::vector<std::size_t> named{};
 };
 
-enum class Forming_work : std::uint8_t { start, loss, stage, depths };
+enum class Forming_work : std::uint8_t { start, loss, stage, depths, merge };
 
 struct Forming_step {
     Forming_work work{};
@@ -44,6 +44,7 @@ struct Forming_step {
     std::size_t worn{};
     std::size_t first{};
     std::size_t count{};
+    std::size_t mark{};
 
     auto operator==(const Forming_step&) const -> bool = default;
 

@@ -28,7 +28,6 @@
 
 namespace {
 
-using shading::Base;
 using shading::basis;
 using shading::cap_direction;
 using shading::cone_sample;
@@ -57,7 +56,6 @@ using shading::Seen_lamp;
 using shading::Seen_light;
 using shading::slab_of;
 using shading::Studio;
-using shading::Substance;
 using shading::surface_delta;
 using shading::Surroundings;
 using shading::Tangent_plane;
@@ -172,6 +170,13 @@ struct Exciting_light {
         const float facing = lobe.diffuse ? M_1_PI_F * metal::max(metal::dot(lobe.axis, direction), 0.0F) : 0.0F;
         return {float3(0.0F), facing > 0.0F ? lamp.fluoresced(body, facing * passed) : float3(0.0F)};
     }
+
+    static auto arriving(const Mirror_lobe) -> float3 { return float3(0.0F); }
+
+    template <typename Response>
+    static auto gathered(const float, const Response) -> float3 {
+        return float3(0.0F);
+    }
 };
 
 struct Shown_surface {
@@ -196,6 +201,8 @@ struct Scattering_response {
     [[gnu::noinline]] auto sample(const float3 random) const thread -> Sampled {
         return response.sample(random, [&](const float3 light) { return scattered(light); });
     }
+
+    [[gnu::noinline]] auto glowing(const thread Exciting_light& light) const thread -> float3 { return response.lit(light).radiance; }
 };
 
 template <typename Response>
@@ -388,11 +395,6 @@ auto make_shading_point(const device material_part& part, const Patch patch, con
     return {lit_surface(texel.surface.transmission.a > 0.0F ? parted() : texel, patch.plane, toward, {}, walks), with<&Patch::place>(patch, body)};
 }
 
-auto pane_tint(const thread Lit_surface& at, const float3 direction, const float exterior_ior) -> float3 {
-    const Substance glass = Base{at.surface, at.frame, at.base_slope_covariance}.substance(at.passage(-direction, exterior_ior));
-    return glass.wall(-metal::dot(direction, at.frame[2])).transmitted;
-}
-
 auto flashing(const Flakes flakes, const shading_camera_pose camera, const float2 pixel, const thread Shading_point& met) -> Shading_point {
     const float area = metal::length(metal::cross(met.patch.plane.across, met.patch.plane.down));
     const Glints glints{met.patch.place, pixel_footprint(camera, pixel, met.patch), flakes.thinned(area)};
@@ -416,17 +418,12 @@ auto shown_point(const Formed_rows formed, const device material_tables& tables,
 // --- [SCATTERING]
 
 [[gnu::always_inline]] auto fiber_response(const metal_fiber optics, const thread Shading_point& at, const Passage passage) {
-    const float4 color = at.texel.surface.base;
     const auto spread = Microfacets{at.texel.base_slope_covariance}.tensor(at.texel.frame);
-    const Fiber fiber{optics, Fiber::absorbing(color.rgb * color.a, optics.spread), at.patch.plane.across, at.texel.outward, at.texel.surface.metamerism};
+    const Fiber fiber = Fiber::of(optics, at.texel.surface, at.patch.plane.across, at.texel.outward);
     return Scattering_response{viewed(fiber, with<&Passage::variance>(passage, passage.variance + spread))};
 }
 
 auto diffuse_exit_surface() -> metal_surface_properties { return with<&metal_surface_properties::specular>(dielectric_surface(float3(1.0F), 1.0F), float4(0.0F)); }
-
-[[gnu::noinline]] auto glowing(const thread Lit_surface& at, const float3 toward, const float exterior_ior, const thread Exciting_light& light) -> float3 {
-    return at.viewed_from(toward, exterior_ior).lit(light).radiance;
-}
 
 // --- [PATH_TRACING]
 
@@ -536,7 +533,7 @@ struct Scene {
             const float3 origin = pane.at.lifted(ray.direction);
             const Hit next = met(origin, ray.direction, INFINITY, key);
             return Shown_surface{
-                seen(next, origin, ray.direction), with<&Hit::distance>(next, pane.hit.distance + next.distance), pane.passed * pane_tint(pane.at.texel, ray.direction, view->exterior_ior)
+                seen(next, origin, ray.direction), with<&Hit::distance>(next, pane.hit.distance + next.distance), pane.passed * pane.at.texel.passed(ray.direction, view->exterior_ior)
             };
         };
         return fold(Steps<clear_panes>(), Shown_surface{front, first, float3(1.0F)}, beyond, [](const thread Shown_surface& held) { return !held.hit.missed() && held.at.texel.is_clear_pane(); });
@@ -563,7 +560,10 @@ struct Scene {
             const Environment sky{opens ? view->environment : with<&metal_environment::gain>(view->environment, float3(0.0F))};
             const Masked_room room{sky, Masks{view->masks, opens ? view->mask_count : 0U}, at.patch.point};
             const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view->light_count, before)}, at.patch.point};
-            const auto strand = [&] { return fiber_response(tables->parts[part].fiber, at, at.texel.passage(-ray.direction, view->exterior_ior)).response.lit(around); };
+            const auto strand = [&] {
+                const auto fiber = fiber_response(tables->parts[part].fiber, at, at.texel.passage(-ray.direction, view->exterior_ior)).response;
+                return fiber.lit(around) * at.texel.reaching(fiber.lobes.outgoing.mirrored);
+            };
             const auto layers = [&] {
                 const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
                 return surface.lit(around, -ray.direction, view->exterior_ior, view->white_luminance);
@@ -579,8 +579,7 @@ struct Scene {
     }
 
     template <typename Response, typename... Source>
-    auto illuminated(const thread Scattering_response<Response>& lit, const thread Shading_point& at, const material_path path, const float3 toward, const thread Source&... sources) const
-        -> Seen_light {
+    auto illuminated(const thread Scattering_response<Response>& lit, const thread Shading_point& at, const material_path path, const thread Source&... sources) const -> Seen_light {
         const auto shone = [&](const thread Lit_sample& source) -> Seen_light {
             const Light_sample light = source.light;
             const thread metal_surface_properties& surface = at.texel.surface;
@@ -590,7 +589,7 @@ struct Scene {
                 const float3 share = passed / (scattered.density + light.density);
                 const auto glow = [&] {
                     const Exciting_light exciting{light.direction, passed / light.density, source.lamp};
-                    return glowing(at.texel, toward, view->exterior_ior, exciting);
+                    return lit.glowing(exciting);
                 };
                 const float3 scattering = source.lamp.lit(share * (scattered.value - scattered.mirrored), surface.metamerism);
                 const float3 mirroring = source.lamp.lit(share * scattered.mirrored, float4(0.0F));
@@ -684,13 +683,12 @@ struct Scene {
     // --- [SURFACES]
 
     template <typename Response>
-    auto left(const thread Scattering_response<Response>& lit, const material_path path, const thread Shading_point& at, const float3 toward, const float distance, const metal::float3x4 random) const
-        -> material_path {
+    auto left(const thread Scattering_response<Response>& lit, const material_path path, const thread Shading_point& at, const float distance, const metal::float3x4 random) const -> material_path {
         const Lamps<>::Choice lamp = lamps().sample(at.patch.point, float3(random[1].zw, random[2].w));
         const Light_sample sky = open(at.patch.point, Environment{view->environment}.sample(at.patch.point, random[1].xy));
         const Lit_sample above{sky, {sky.radiance, {}}};
         const Lit_sample shining{lamp.light, lamps().lamp_seen(lamp.lamp)};
-        const Seen_light direct = illuminated(lit, at, path, toward, above, shining);
+        const Seen_light direct = illuminated(lit, at, path, above, shining);
         const float3 found = direct.radiance + float3(path.throughput) * safe_div(lit.response.emitted(), float3(view->white_luminance));
         const bool shown = path.density == INFINITY;
         const material_path lighted = gained(path, {found, shown ? direct.mirrored : float3(path.mirrored) * found});
@@ -735,9 +733,8 @@ struct Scene {
         const Shading_point at = path.bounce == 0U ? flashing(flakes_at(part, met.patch.place), view->view.camera, sample_position(pixel), met) : continued();
         const uint first = 3U * path.bounce + 1U;
         const metal::float3x4 random(draws(first), draws(first + 1U), draws(first + 2U));
-        const float3 toward = emerging ? at.texel.frame[2] : -float3(path.direction);
-        const Passage passage = at.texel.passage(toward, view->exterior_ior);
-        const auto strand = [&] { return left(fiber_response(part.fiber, at, passage), path, at, toward, hit.distance, random); };
+        const Passage passage = at.texel.passage(emerging ? at.texel.frame[2] : -float3(path.direction), view->exterior_ior);
+        const auto strand = [&] { return left(fiber_response(part.fiber, at, passage), path, at, hit.distance, random); };
         const auto layers = [&] {
             const auto& material = at.texel.surface;
             const bool splits = material.dispersion * material.transmission.a * (1.0F - at.texel.walled()) > 0.0F;
@@ -756,7 +753,7 @@ struct Scene {
             };
             const Lit_surface seen = splits ? glass() : at.texel;
             const Scattering_response lit{seen.viewed_along(with<&Passage::spectrum, &Passage::lane>(passage, spectrum, spectral ? lane : wavelength_lanes))};
-            return left(lit, splits && !dispersed ? entered() : path, at, toward, hit.distance, random);
+            return left(lit, splits && !dispersed ? entered() : path, at, hit.distance, random);
         };
         return at.is_strand() ? strand() : layers();
     }
@@ -1156,7 +1153,7 @@ OPENING auto material_shadow_pane(const uint instance [[instance_id]],
     const device material_part& part = tables->parts[shape.first + geometry];
     const float3 heading = safe_normalize(shape.frame.turned(direction));
     const Lit_surface at = make_shading_point(part, triangle_patch(shape, part, primitive, share), -heading).texel;
-    shadow.passed *= metal::mix(float3(1.0F), at.is_clear_pane() ? pane_tint(at, heading, shadow.exterior_ior) : float3(0.0F), at.surface.opacity);
+    shadow.passed *= metal::mix(float3(1.0F), at.is_clear_pane() ? at.passed(heading, shadow.exterior_ior) : float3(0.0F), at.surface.opacity);
     return !metal::any(shadow.passed > 0.0F);
 }
 

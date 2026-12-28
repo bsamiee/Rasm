@@ -149,14 +149,13 @@ struct Foam_cover {
     float2 slope;
 
     [[gnu::always_inline]] static auto of(const effect_water_look look, const float fresh, const float2 origin, const float footprint, const float tile) -> Foam_cover {
-        constexpr float widest_wall = 0.75F;
-        constexpr float softness = 0.2F;
         const auto bubbled = [&] {
+            constexpr float unlike = 0.8F;
             const auto place = placed(origin, footprint);
-            const Cells<> holes{{}, 1.0F, 0.0F};
-            const auto border = tile > 0.0F ? holes(place.repeating(float2(tile), float2(look.foam_scale))).border() : holes(place.scaled(float2(1.0F / look.foam_scale))).border();
-            const float covered = metal::smoothstep(0.0F, softness, (widest_wall + softness) * fresh - border.value);
-            return Foam_cover{covered, -covered * fresh * look.foam_relief * border.slope.xy};
+            const Cells<Euclidean_norm, 1U> holes{{}, 1.0F, unlike};
+            const Cell_walls walls = Cell_walls{0.0F, 0.4F, 0.26F}.covering(fresh, unlike);
+            const auto lace = tile > 0.0F ? walled(holes, walls, place.repeating(float2(tile), float2(look.foam_scale))) : walled(holes, walls, place.scaled(float2(1.0F / look.foam_scale)));
+            return Foam_cover{lace.covered.value, -lace.covered.value * fresh * look.foam_relief * lace.face.slope.xy};
         };
         return fresh > 0.0F ? bubbled() : Foam_cover{0.0F, float2(0.0F)};
     }

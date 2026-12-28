@@ -2,13 +2,16 @@
 
 from collections.abc import Mapping
 import copy
+from functools import partial
+from itertools import chain
 import math
 from typing import Final
 
-from expression import Error, Ok
+from expression import Ok
 import numpy
+from numpy.typing import NDArray
 
-from rasm.mahak.comparisons.comparison import Comparison
+from rasm.mahak.comparisons.comparison import Comparison, uncropped
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import displayed
 from rasm.mahak.views.frames import Frame
@@ -17,7 +20,8 @@ from rasm.mahak.views.matching import crops, cut_alike
 from rasm.mahak.views.shots import Channel
 from rasm.rasters.analysis.texture import Measure, relative_differences, Texture
 from rasm.rasters.color.colorimetry import srgb_eotf
-from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.faults import completed, keyed, Outcome
+from rasm.records.files import read_with
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -45,23 +49,20 @@ def measured(comparison: Comparison, /) -> Comparison:
     Returns:
         Comparison with how far the candidate stands from the reference in each measure, over what tells the reference's own crops apart, which way it lies, and what the candidate's crops hold themselves. Crops that cannot be measured keep nobody from judging, and are named among what is left out.
     """
-    cropped = {own.uncut for own, _ in comparison.matching.pairs if own.crop}
-    pairs = tuple(
-        cut
+    flat = tuple(
+        pair
         for pair in comparison.matching.pairs
-        if comparison.medium is Medium.MATERIAL
-        and not comparison.faults
-        and (pair[0].crop or pair[0].uncut not in cropped)
-        and pair[0].channel is None
-        and pair[0].pitch is not None
-        and pair[0].light in {None, Light.OVERCAST, Light.SUN}
-        for cut in ((pair,) if pair[0].crop else cut_alike(pair, crops(pair[0].columns, pair[0].rows, 4, comparison.seed)))
-        if min(frame.resolution for frame in cut) >= 64
+        if comparison.medium is Medium.MATERIAL and not comparison.faults and pair[0].channel is None and pair[0].pitch is not None and pair[0].light in {"", Light.OVERCAST, Light.SUN}
     )
+    squares = (cut_alike(pair, crops(pair[0].columns, pair[0].rows, 4, comparison.seed)) for pair in uncropped(flat))
+    pairs = tuple(cut for cut in chain((pair for pair in flat if pair[0].crop), *squares) if min(frame.resolution for frame in cut) >= 64)
 
     def held(frame: Frame, /) -> Outcome[Texture]:
         folder = comparison.source(frame).parent
-        planes = {channel: numpy.load(file, mmap_mode="r") for channel in Channel if frame.bounds is None and (file := folder / f"{channel}.npy").is_file()}
+        files = ((channel, folder / f"{channel}.npy") for channel in Channel if frame.bounds is None)
+        return keyed((channel, read_with(partial(numpy.load, mmap_mode="r"), file)) for channel, file in files if file.is_file()).bind(partial(texture, frame))
+
+    def texture(frame: Frame, planes: Mapping[Channel, NDArray[numpy.float32]], /) -> Outcome[Texture]:
         match planes:
             case {Channel.COLOR: color}:
                 return Ok(Texture.of(color, roughness=planes.get(Channel.ROUGHNESS), height=planes.get(Channel.HEIGHT)))
@@ -69,22 +70,16 @@ def measured(comparison: Comparison, /) -> Comparison:
                 return displayed(frame, comparison.source(frame)).map(lambda codes: Texture.of(srgb_eotf(codes / 255.0)))
 
     def compared(textures: tuple[Texture, ...], /) -> Comparison:
-        made, real = textures[::2], textures[1::2]
-        kept = {"fine detail": Measure.EDGES, "tone range": Measure.TONE_RANGE, "hue spread": Measure.PALETTE}
-        apart = {measure: value for measure, value in relative_differences(made, real).items() if math.isfinite(value)}
-
-        def middle(side: tuple[Texture, ...], measure: Measure, /) -> float:
-            return float(numpy.median(tuple(patch.value(measure) for patch in side)))
-
+        made = textures[::2]
+        apart = relative_differences(made, textures[1::2])
+        told = ("fine detail", Measure.EDGES), ("tone range", Measure.TONE_RANGE), ("hue spread", Measure.PALETTE)
+        kept = {name: float(numpy.median([patch.value(measure) for patch in made])) for name, measure in told}
         return copy.replace(
             comparison,
-            measures={str(measure): value for measure, value in apart.items()},
-            readings={str(measure): READINGS[measure][middle(made, measure) <= middle(real, measure)] for measure in apart},
-            statistics={name: value for name, measure in kept.items() if math.isfinite(value := middle(made, measure))},
+            measures={str(measure): abs(value) for measure, value in apart.items()},
+            readings={str(measure): READINGS[measure][value < 0.0] for measure, value in apart.items()},
+            statistics={name: value for name, value in kept.items() if math.isfinite(value)},
         )
 
-    try:
-        found = completed(held(frame) for pair in pairs for frame in pair).map(compared) if pairs else Ok(comparison)
-    except (OSError, ValueError) as error:
-        found = Error(Fault.of(Reason.UNREADABLE, "a crop to measure", error))
+    found = completed(held(frame) for pair in pairs for frame in pair).map(compared) if pairs else Ok(comparison)
     return found.default_with(lambda faults: copy.replace(comparison, omitted=(*comparison.omitted, *(f"measures: {fault.message}" for fault in faults))))

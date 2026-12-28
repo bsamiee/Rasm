@@ -14,6 +14,15 @@ private struct UploadKey: Hashable {
     let holds: field_picture_content
 }
 
+private struct FileKey: Hashable {
+    let url: URL
+    let changed: Date?
+
+    init(_ url: URL) { (self.url, changed) = (url, (try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)))?[.modificationDate] as? Date) }
+}
+
+private let files = Mutex(BoundedCache<FileKey, CGImage>(capacity: 64, costLimit: 256 << 20) { _, image in (cost: image.bytesPerRow * image.height, pinned: false) })
+
 private let uploads = Mutex(BoundedCache<UploadKey, any MTLTexture>(capacity: 64, costLimit: 256 << 20) { _, texture in (cost: texture.allocatedSize, pinned: false) })
 
 private let decoded = Mutex(
@@ -29,26 +38,34 @@ extension FieldPicture {
             try RenderingError.require(texture.device === device, .sameDevice)
             return texture
         case .made(let source): return try made(source)
-        case .image(let image): return try held(on: device) { () throws(RenderingError) in image }
+        case .image, .file:
+            switch try opened() {
+            case let image?:
+                return try uploads.value(forKey: UploadKey(device: device.registryID, picture: .image(image), holds: holds)) { () throws(RenderingError) in
+                    try image.uploaded(to: device, holding: holds)
+                }
+            case nil: throw .unmet(.requiredInput)
+            }
+        }
+    }
+
+    package func opened() throws(RenderingError) -> CGImage? {
+        switch source {
+        case .content, .texture, .made: nil
+        case .image(let image): image
         case .file(let url):
-            return try held(on: device) { () throws(RenderingError) in
-                switch CGImageSourceCreateWithURL(url as CFURL, nil).flatMap({ source in CGImageSourceCreateImageAtIndex(source, 0, nil) }) {
-                case let image?: image
+            try files.value(forKey: FileKey(url)) { () throws(RenderingError) in
+                let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+                switch CGImageSourceCreateWithURL(url as CFURL, nil).flatMap({ source in CGImageSourceCreateImageAtIndex(source, 0, options) }) {
+                case let image?: return image
                 case nil: throw .unreadable(url)
                 }
             }
         }
     }
 
-    package func numbers() -> (texels: Data, width: Int, height: Int)? {
-        switch source {
-        case .image(let image): decoded.value(forKey: source) { image.numbers() }
-        case .content, .texture, .file, .made: nil
-        }
-    }
-
-    private func held(on device: any MTLDevice, _ image: () throws(RenderingError) -> CGImage) throws(RenderingError) -> any MTLTexture {
-        try uploads.value(forKey: UploadKey(device: device.registryID, picture: source, holds: holds)) { () throws(RenderingError) in try image().uploaded(to: device, holding: holds) }
+    package func numbers() throws(RenderingError) -> (texels: Data, width: Int, height: Int)? {
+        try opened().flatMap { image in decoded.value(forKey: .image(image)) { image.numbers() } }
     }
 }
 

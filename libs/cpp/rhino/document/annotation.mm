@@ -33,7 +33,6 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "documents.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
@@ -635,10 +634,10 @@ auto optional_positive(double value) -> std::expected<double, values::Rhino_erro
 auto stacked_text(const rhino_text_run& row, wchar_t separator) -> std::expected<ON_wString, values::Rhino_error> {
     return build_from(
         [separator](const ON_wString& text, const ON_wString& top, const ON_wString& bottom) {
-            const auto written = values::view_of(text);
+            const auto written = values::wide_view(text);
             const bool evaluated = written.contains(L"%<");
             const bool parted = !top.IsEmpty() || !bottom.IsEmpty();
-            return require(evaluated || (parted ? !values::view_of(top).contains(separator) : written.contains(separator)), values::Rhino_error::invalid).transform([&] {
+            return require(evaluated || (parted ? !values::wide_view(top).contains(separator) : written.contains(separator)), values::Rhino_error::invalid).transform([&] {
                 return evaluated || !parted ? text : top + separator + bottom;
             });
         },
@@ -654,7 +653,7 @@ auto append_run(ON_TextRunArray& runs, const rhino_text_run& row, const ON_Font&
     const auto separator = row.stacked_separator == 0U ? ON_StackedText::Empty.m_separator : std::bit_cast<wchar_t>(row.stacked_separator);
     const auto append = [&](const ON_wString& text, const ON_wString& display, const ON_Font& face) {
         static_assert(sizeof(wchar_t) == sizeof(ON__UINT32));
-        const auto points = values::view_of(text) | std::views::transform([](wchar_t unit) static { return std::bit_cast<ON__UINT32>(unit); }) | std::ranges::to<std::vector>();
+        const auto points = values::wide_view(text) | std::views::transform([](wchar_t unit) static { return std::bit_cast<ON__UINT32>(unit); }) | std::ranges::to<std::vector>();
         ON_TextRun* managed = ON_TextRun::GetManagedTextRun();
         ON_TextRun& run = *managed;
         runs.AppendRun(managed);
@@ -795,7 +794,7 @@ extern "C" rhino_status rhino_missing_fonts_read(uint32_t document, uint32_t* mi
     return values::boundary(
         borrowed(missing),
         [document](const rhino_rows& receiver) {
-            return document_at(document).and_then([&receiver](CRhinoDoc& found) {
+            return values::document_of(document).and_then([&receiver](CRhinoDoc& found) {
                 const auto census = missing_census(found);
                 values::Text_rows texts;
                 return traverse(census.names, [&texts](const std::wstring& name) {
@@ -823,7 +822,7 @@ auto dimension_layer_of(const CRhinoDoc& document, const ON_UUID& layer) -> std:
 
 extern "C" rhino_status rhino_dimension_layer_set(uint32_t document, const rhino_uuid* _Nullable next, rhino_uuid* layer) noexcept {
     return values::boundary(borrowed(layer), [document, stated = borrowed(next)] {
-        return document_at(document).and_then([stated](CRhinoDoc& found) {
+        return values::document_of(document).and_then([stated](CRhinoDoc& found) {
             CRhinoDocProperties& properties = found.Properties();
             const auto assign = [&](const rhino_uuid& wanted) {
                 const auto id = std::bit_cast<ON_UUID>(wanted);
@@ -843,10 +842,6 @@ extern "C" rhino_status rhino_dimension_layer_set(uint32_t document, const rhino
 // --- [DISPLAY]
 
 namespace {
-
-auto line_record(const ON_Line& line) -> rhino_line { return {.from = std::bit_cast<rhino_point>(line.from), .to = std::bit_cast<rhino_point>(line.to)}; }
-
-auto arc_record(const ON_Arc& arc) -> rhino_arc { return {.plane = values::plane_record(arc.plane), .radius = arc.radius, .angle_radians = std::bit_cast<rhino_interval>(arc.DomainRadians())}; }
 
 struct Drawing {
     std::array<ON_3dPoint, 4> text{};
@@ -894,8 +889,8 @@ auto display_of(const Drawing& drawn) -> rhino_annotation_display {
     rhino_annotation_display display{};
     std::ranges::transform(drawn.text, std::ranges::begin(display.text), [](const ON_3dPoint& corner) static { return std::bit_cast<rhino_point>(corner); });
     display.has_text = drawn.has_text;
-    display.line_count = encode_drawn(drawn.lines, drawn.lined, std::span{display.lines}, line_record);
-    display.arc_count = encode_drawn(drawn.arcs, drawn.arced, std::span{display.arcs}, arc_record);
+    display.line_count = encode_drawn(drawn.lines, drawn.lined, std::span{display.lines}, values::line_record);
+    display.arc_count = encode_drawn(drawn.arcs, drawn.arced, std::span{display.arcs}, values::arc_record);
     return display;
 }
 

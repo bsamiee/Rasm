@@ -186,7 +186,11 @@ public:
 
     auto record(std::string_view name) const [[clang::lifetimebound]] -> std::optional<const Definition&>;
 
+    auto channel(std::uint32_t property) const [[clang::lifetimebound]] -> std::optional<const material_channel&>;
+
     auto lanes(std::uint32_t property) const -> std::uint32_t;
+
+    auto name(std::uint32_t property) const -> std::string;
 
     auto kept(std::string text) const -> const char*;
 

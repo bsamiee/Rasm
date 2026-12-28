@@ -135,7 +135,7 @@ auto Reaction::field(const State& state, simulation_reaction_quantity quantity, 
         float offset{};
     };
 
-    const std::array<Row, simulation_reaction_quantities> rows{{
+    const std::array<Row, simulation_reaction_quantity_count> rows{{
         {.first = 0U, .unit = parameter_unit_one},
         {.first = 1U, .unit = parameter_unit_one},
         {.first = 0U, .unit = parameter_unit_meter, .scale = state.height},
@@ -143,7 +143,7 @@ auto Reaction::field(const State& state, simulation_reaction_quantity quantity, 
         {.first = 2U, .unit = parameter_unit_second, .scale = -1.0F, .offset = static_cast<float>(time)},
         {.first = 3U, .unit = parameter_unit_meter},
     }};
-    return scheduling::valid({{.holds = quantity < simulation_reaction_quantities, .reason = "a quantity is one simulation_reaction_quantity lists"}})
+    return scheduling::valid({{.holds = quantity < +simulation_reaction_quantity_count, .reason = "a quantity is one simulation_reaction_quantity lists"}})
         .and_then([&] { return required(static_cast<id<MTLTexture>>(state.frames.resource(simulation_reaction_role_state)), nil, "nothing has grown yet", Cause::missing); })
         .transform([&](id<MTLTexture> held) {
             const auto& [first, unit, scale, offset] = rows[quantity];

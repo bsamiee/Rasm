@@ -765,7 +765,9 @@ auto open_sampler(const Sampled_surface& surface, std::uint64_t memory, scheduli
     return outcome.transform([&] { return std::move(sampler); });
 }
 
-auto edit_sampler(material_sampler& sampler, const Sampled_surface& surface) -> std::expected<void, Failure> { return sampler.edit(surface.program, surface.owner, std::nullopt); }
+auto edit_sampler(material_sampler& sampler, const Sampled_surface& surface, bool surrounded) -> std::expected<void, Failure> {
+    return sampler.edit(surface.program, surface.owner, surrounded ? std::optional{surface.environment} : std::nullopt);
+}
 
 auto form_rows(material_sampler& sampler, const material_points& points, id<MTLTexture> rows, std::uint64_t row_mask, Progress progress) -> std::expected<void, Failure> {
     return sampler.write(points, {}, {.points = points_of(points, sampler.domain().owner), .output = {.rows = rows, .row_mask = row_mask}}, progress).transform([](const auto&) static {});

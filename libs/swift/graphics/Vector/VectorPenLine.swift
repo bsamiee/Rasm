@@ -34,7 +34,7 @@ extension VectorPenLine {
         }
     }
 
-    fileprivate static func made(_ write: (UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>) -> Int) throws(RenderingError) -> [Self] {
+    @safe fileprivate static func made(_ write: (UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>) -> Int) throws(RenderingError) -> [Self] {
         var refusal = unsafe scheduling_refusal()
         let storage = unsafe UnsafeMutableRawBufferPointer.allocate(byteCount: max(write(nil, 0, &refusal), 1), alignment: RecordArena.alignment)
         defer { unsafe storage.deallocate() }
@@ -95,9 +95,13 @@ extension vector_hand {
 
 extension VectorLine {
     public init(_ line: VectorPenLine, width: Float, color: SIMD4<Float>, medium: vector_medium? = nil, pressed: (SIMD2<Float>) -> Float = { _ in 1 }) {
-        let leans = line.samples.map { sample in cos(sample.altitude) * SIMD2(cos(sample.azimuth), sin(sample.azimuth)) }
+        let leans = line.samples.map { sample -> SIMD2<Float> in
+            let across: Float = cos(sample.altitude)
+            return across * SIMD2<Float>(cos(sample.azimuth), sin(sample.azimuth))
+        }
+        let leaned = leans.reduce(SIMD2<Float>.zero) { sum, lean in sum + lean }
         self.init(
             line.samples.map { sample in Point(sample.place, width: sample.pressure * pressed(sample.place)) }, stroke: VectorStroke(width: width), color: color, medium: medium,
-            lean: leans.reduce(.zero, +) / Float(max(leans.count, 1)))
+            lean: leaned / Float(max(leans.count, 1)))
     }
 }

@@ -6,6 +6,7 @@ from contextlib import aclosing, closing, contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass, field
 from enum import StrEnum
 import inspect
+from io import BufferedRandom, BufferedWriter
 from itertools import accumulate
 import json
 import os
@@ -27,7 +28,6 @@ from rasm.records.faults import Fault, Faults, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_CLOSED_PIPE: Final = 128 + 13
 _STATUSES: Final[Mapping[StrEnum, int]] = MappingProxyType({
     Reason.UNMET: 1,
     Reason.OUTSIDE: sysexits.EX_DATAERR,
@@ -97,7 +97,7 @@ class Output:
         """
         match self.refusal:
             case BrokenPipeError():
-                return _CLOSED_PIPE
+                return 128 + 13
             case OSError():
                 reason: StrEnum = Reason.UNWRITABLE
             case None if self.faults:
@@ -127,11 +127,11 @@ class Output:
 
     def _settled(self, result: object, /) -> int:
         match result:
-            case bool() as met:
+            case bool(met):
                 return int(not met)
-            case int() as status:
+            case int(status):
                 return status
-            case tuple() as items:
+            case tuple(items):
                 self._write(*items)
             case Iterator() as items:
                 with closing(items) if isinstance(items, Generator) else nullcontext():
@@ -186,7 +186,7 @@ def _refused(stream: TextIO, lines: bytes, taken: list[int | None], /) -> OSErro
     Returns:
         The error that refused the lines.
     """
-    write: Callable[[bytes], int | None] = getattr(stream.buffer, "raw", stream.buffer).write
+    write: Callable[[bytes], int | None] = (held.raw if isinstance(held := stream.buffer, BufferedWriter | BufferedRandom) else held).write
     with _interrupting(signal.default_int_handler):
         try:
             for flush in (stream.buffer.flush, stream.flush):
@@ -229,7 +229,7 @@ def _uninterrupted() -> Generator[None]:
         with _interrupting(lambda _number, frame: waiting.append(frame)):
             yield
     finally:
-        if waiting and callable(handler := signal.getsignal(signal.SIGINT)):
+        if waiting and not isinstance(handler := signal.getsignal(signal.SIGINT), int | None):
             handler(signal.SIGINT, waiting[0])
 
 

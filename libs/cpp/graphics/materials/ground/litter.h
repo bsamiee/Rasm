@@ -72,7 +72,7 @@ ROWS(material_debris);
 typedef struct ROLE(wear, 0.5F) SUBJECT(pattern) material_litter {
     material_fallen_leaf_rows leaves MEANING("Kinds of leaf, needle and grass, each with its own share of the ground");
     material_debris_rows debris MEANING("Kinds of twig, bark, chip and straw among them");
-    float age PARAMETER(parameter_unit_year, 0.0F, 100.0F, "Years since the first of them fell, those on top having come last") USUAL(0.0F, 3.0F);
+    float age PARAMETER(parameter_unit_year, -100.0F, 100.0F, "Years since the first of them fell, those on top having come last, below 0 while they are yet to") USUAL(0.0F, 3.0F);
     float moisture PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of their pores water fills. Wet ones lie flat on what is beneath, dry ones curl away from it");
     float blown PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the leaves wind or a broom took away again, leaving their stain");
     packed_float3 tannin COLOR("Color a white ground takes from what leaches out of them");
@@ -258,7 +258,7 @@ inline auto material_litter::operator()(const Surface_state ground) const -> Sur
         const auto laid = [&] { return chosen(piece.kind, [&](const device auto& matter) { return matter.over(held.state, piece, fallen); }); };
         return Laying{spread && portion <= 0.0F ? held.state : laid(), held.covered + portion};
     };
-    return fold(Steps<field_rows_limit>(spreads + count), Laying{damp, 0.0F}, laying).state;
+    return age < 0.0F ? ground : fold(Steps<field_rows_limit>(spreads + count), Laying{damp, 0.0F}, laying).state;
 }
 
 #endif

@@ -112,12 +112,15 @@ auto drawable(ON_2iSize size) -> bool {
     return size.cx > 0 && size.cy > 0 && static_cast<std::uint64_t>(size.cx) * static_cast<std::uint64_t>(size.cy) <= max_pixels;
 }
 
-auto deliver_image(const CRhinoDib& image, const rhino_rows& receiver, std::optional<ON_2iSize> size) -> std::expected<void, values::Rhino_error> {
+auto read_picture(const CRhinoDib& image, std::optional<ON_2iSize> size, const std::function<std::expected<void, values::Rhino_error>(const rhino_pixels&)>& read)
+    -> std::expected<void, values::Rhino_error> {
     return values::read_dib_pixels(image, std::nullopt, [&](const rhino_pixels& block) {
-        return require(!size || (block.region.width == size->cx && block.region.height == size->cy), values::Rhino_error::mismatched).transform([&] {
-            values::deliver(receiver, std::views::single(block));
-        });
+        return require(!size || (block.region.width == size->cx && block.region.height == size->cy), values::Rhino_error::mismatched).and_then([&] { return read(block); });
     });
+}
+
+auto deliver_image(const CRhinoDib& image, const rhino_rows& receiver, std::optional<ON_2iSize> size) -> std::expected<void, values::Rhino_error> {
+    return read_picture(image, size, [&receiver](const rhino_pixels& block) { return values::answer(receiver, block); });
 }
 
 auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplayPipelineAttributes& attributes, ON_2iSize size, const rhino_frame_mask& request)
@@ -329,6 +332,10 @@ auto clip_planes_of(const CRhinoDisplayPipeline& pipeline) -> std::vector<rhino_
            | std::ranges::to<std::vector>();
 }
 
+auto attributes_in(const CRhinoDisplayPipeline& pipeline, std::optional<const rhino_uuid&> mode) -> std::expected<std::reference_wrapper<const CDisplayPipelineAttributes>, values::Rhino_error> {
+    return mode ? values::display_attributes_of(*mode) : present(pipeline.DisplayAttrs(), values::Rhino_error::declined);
+}
+
 auto read_image(CRhinoDisplayPipeline& pipeline, const rhino_frame_image& image, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     CRhinoDib drawn;
     return values::visit_enumerator(image.kind,
@@ -346,7 +353,7 @@ auto read_image(CRhinoDisplayPipeline& pipeline, const rhino_frame_image& image,
             },
             [&](magic_enum::enum_constant<rhino_frame_image_kind_mask>) {
                 const ON_2iSize size{image.width, image.height};
-                return (image.mode == nullptr ? present(pipeline.DisplayAttrs(), values::Rhino_error::declined) : values::display_attributes_of(*image.mode))
+                return attributes_in(pipeline, borrowed(image.mode))
                     .and_then([&](const CDisplayPipelineAttributes& attributes) { return draw_mask(pipeline, drawn, attributes, size, image.mask); })
                     .and_then([&] { return deliver_image(drawn, receiver, size); });
             }
@@ -355,33 +362,32 @@ auto read_image(CRhinoDisplayPipeline& pipeline, const rhino_frame_image& image,
 
 }
 
+auto read_frame(CRhinoDisplayPipeline& pipeline, double tolerance, bool draws, std::optional<rhino_frame_pass&> pass) -> std::expected<rhino_frame, values::Rhino_error> {
+    return all(values::require_main_thread(), values::positive(tolerance))
+        .and_then([&] { return draws ? drawing_frame_of(pipeline, tolerance) : std::expected<rhino_frame, values::Rhino_error>{frame_of(pipeline, tolerance)}; })
+        .transform([&](const rhino_frame& read) {
+            std::ranges::for_each(pass, [&](rhino_frame_pass& out) {
+                out = pass_of(pipeline);
+                out.attachments = draws ? rhino_frame_attachment_source_inferred : rhino_frame_attachment_source_unavailable;
+            });
+            return read;
+        });
+}
+
 extern "C" rhino_status rhino_frame_read(CRhinoDisplayPipeline* pipeline, double tolerance, bool draws, rhino_frame* frame, rhino_frame_pass* _Nullable pass, rhino_rows clip_planes) noexcept {
     std::ranges::fill(borrowed(pass), rhino_frame_pass{});
     return values::boundary(
         borrowed(frame),
         [=](CRhinoDisplayPipeline& target) {
-            return all(values::require_main_thread(), values::positive(tolerance))
-                .and_then([&] { return draws ? drawing_frame_of(target, tolerance) : std::expected<rhino_frame, values::Rhino_error>{frame_of(target, tolerance)}; })
-                .transform([&](const rhino_frame& read) {
-                    std::ranges::for_each(borrowed(pass), [&](rhino_frame_pass& out) {
-                        out = pass_of(target);
-                        out.attachments = draws ? rhino_frame_attachment_source_inferred : rhino_frame_attachment_source_unavailable;
-                    });
-                    std::ranges::for_each(values::receiver_of(clip_planes), [&](const rhino_rows& receiver) { values::deliver(receiver, clip_planes_of(target)); });
-                    return read;
-                });
+            return read_frame(target, tolerance, draws, borrowed(pass)).and_then([&](const rhino_frame& read) {
+                return values::answer(clip_planes, clip_planes_of(target)).transform([&read] { return read; });
+            });
         },
         borrowed(pipeline));
 }
 
 extern "C" rhino_status rhino_frame_image_read(CRhinoDisplayPipeline* pipeline, const rhino_frame_image* image, rhino_rows pixels) noexcept {
-    return values::boundary(
-        [](CRhinoDisplayPipeline& target, const rhino_frame_image& request, const rhino_rows& receiver) static {
-            return values::require_main_thread().and_then([&] { return read_image(target, request, receiver); });
-        },
-        borrowed(pipeline),
-        borrowed(image),
-        values::receiver_of(pixels));
+    return values::boundary(values::main_thread_only(read_image), borrowed(pipeline), borrowed(image), values::receiver_of(pixels));
 }
 
 // --- [DRAWING]
@@ -389,8 +395,7 @@ extern "C" rhino_status rhino_frame_image_read(CRhinoDisplayPipeline* pipeline, 
 namespace {
 
 auto draw_nested(CRhinoDisplayPipeline& pipeline, const rhino_frame_nested& nested) -> std::expected<void, values::Rhino_error> {
-    const auto mode = borrowed(nested.mode);
-    return (mode ? values::display_attributes_of(*mode) : present(pipeline.DisplayAttrs(), values::Rhino_error::declined)).and_then([&](const CDisplayPipelineAttributes& found) {
+    return attributes_in(pipeline, borrowed(nested.mode)).and_then([&](const CDisplayPipelineAttributes& found) {
         CDisplayPipelineAttributes stated{found};
         return require(pipeline.DrawNestedFrame(&stated, pipeline.m_pChannelAttrs, CSupportChannels{nested.channels}, nested.level, nested.active), values::Rhino_error::declined);
     });
@@ -407,16 +412,11 @@ auto draw_captured(CRhinoDisplayPipeline& pipeline, const ON_Viewport& destinati
 }
 
 extern "C" rhino_status rhino_frame_draw_nested(CRhinoDisplayPipeline* pipeline, const rhino_frame_nested* nested) noexcept {
-    return values::boundary(
-        [](CRhinoDisplayPipeline& target, const rhino_frame_nested& request) static { return values::require_main_thread().and_then([&] { return draw_nested(target, request); }); },
-        borrowed(pipeline),
-        borrowed(nested));
+    return values::boundary(values::main_thread_only(draw_nested), borrowed(pipeline), borrowed(nested));
 }
 
 extern "C" rhino_status rhino_frame_draw_captured(CRhinoDisplayPipeline* pipeline, const ON_Viewport* destination, bool refresh) noexcept {
-    return values::boundary([refresh](CRhinoDisplayPipeline& target, const ON_Viewport& view) { return values::require_main_thread().and_then([&] { return draw_captured(target, view, refresh); }); },
-        borrowed(pipeline),
-        borrowed(destination));
+    return values::boundary(values::main_thread_only(std::bind_back(draw_captured, refresh)), borrowed(pipeline), borrowed(destination));
 }
 
 // --- [STARTS]
@@ -664,11 +664,7 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
 }
 
 extern "C" rhino_status rhino_frame_push(CRhinoDisplayPipeline* pipeline, const rhino_frame_projection* projection, rhino_prior_frame* _Nullable* _Nonnull prior) noexcept {
-    return values::boundary(
-        borrowed(prior),
-        [](CRhinoDisplayPipeline& target, const rhino_frame_projection& change) static { return values::require_main_thread().and_then([&] { return push_frame(target, change); }); },
-        borrowed(pipeline),
-        borrowed(projection));
+    return values::boundary(borrowed(prior), values::main_thread_only(push_frame), borrowed(pipeline), borrowed(projection));
 }
 
 extern "C" rhino_status rhino_frame_pop(CRhinoDisplayPipeline* pipeline, rhino_prior_frame* _Nullable prior) noexcept {

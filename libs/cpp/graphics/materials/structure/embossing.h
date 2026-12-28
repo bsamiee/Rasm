@@ -181,7 +181,7 @@ struct Nearest_shape {
     const float around = 2.0F * math_tau / sector * half_side;
     const float area = 0.5F * core * around + radius * (around + M_PI_F * radius) + 4.0F * half_width * drawn - 4.0F * taper * half_width * (half_width + drawn) / 3.0F;
 
-    const Nearest_shape figure = outline.field != 0U ? Nearest_shape{.outside = outline(at), .key = branch(rows.seed, 2U)} : Nearest_shape{};
+    const Nearest_shape figure = outline.field != 0U ? Nearest_shape{.outside = outline.edge(at), .key = branch(rows.seed, 2U)} : Nearest_shape{};
     const auto lined = [&] {
         const float visible = frequency_clamp(2.0F * at.footprint() / metal::min(step.x, step.y));
         const float2 measure = float2(metal::max(area, 0.0F), around + math_tau * radius + 4.0F * drawn) * safe_div(members, step.x * step.y);
@@ -262,7 +262,10 @@ struct Nearest_shape {
     return share > 0.0F ? stencil(held) * (pitch > 0.0F ? resisted() : Dual<2>(share)) : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_etching::lost(const Surface_state held) const -> Dual<2> { return depth > 0.0F ? bitten(held) * depth : Dual<2>(); }
+[[gnu::always_inline]] inline auto material_etching::lost(const Surface_state held) const -> Surface_loss {
+    const Dual<2> open = depth > 0.0F ? bitten(held) : Dual<2>();
+    return {open * depth, open.value};
+}
 
 [[gnu::always_inline]] inline auto material_etching::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
     const Dual<2> open = bitten(held);

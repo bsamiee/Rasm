@@ -1,5 +1,6 @@
 #pragma once
 
+#include "displays.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -34,17 +35,14 @@ typedef enum __attribute__((enum_extensibility(closed))) Video_wiring : uint32_t
 
 // --- [STANDARD]
 
-typedef enum __attribute__((enum_extensibility(closed))) Video_scan_mode : uint32_t { video_scan_mode_progressive = 1U, video_scan_mode_top_first, video_scan_mode_bottom_first } Video_scan_mode;
-
 typedef struct SUBJECT(tone) Video_raster {
     float line PARAMETER(parameter_unit_second, 1e-6F, 1e-3F, "Time from one line to the next, the width of every signal texture");
     float picture PARAMETER(parameter_unit_second, 1e-6F, 1e-3F, "Part of a line that holds picture");
     float lead PARAMETER(parameter_unit_second, 0.0F, 1e-3F, "Time from the sync edge, where a line starts, to the picture");
     float sync PARAMETER(parameter_unit_second, 0.0F, 1e-3F, "Length of the sync pulse");
     uint32_t lines PARAMETER(parameter_unit_one, 0U, video_line_limit, "Lines of a frame, blanked ones among them, the height of every signal texture");
-    uint32_t active PARAMETER(parameter_unit_one, 0U, video_line_limit, "Lines of a frame that hold picture, the last ones of each field");
+    imaging_raster_lines active MEANING("Lines of a frame that hold picture, the last ones of each field");
     uint32_t field_sync PARAMETER(parameter_unit_one, 0U, 64U, "Lines of long sync pulses that open a field");
-    Video_scan_mode scan MEANING("Progressive scan or the order of interlaced fields");
 } Video_raster;
 
 typedef struct Video_carrier {
@@ -227,8 +225,8 @@ typedef struct SUBJECT(tone) Video_path {
     uint32_t seed MEANING("Draw of noise and dropouts");
 } Video_path;
 
-static_assert(sizeof(Video_standard) == 72U && alignof(Video_standard) == 4U);
-static_assert(sizeof(Video_signal) == 88U && alignof(Video_signal) == 4U);
+static_assert(sizeof(Video_standard) == 76U && alignof(Video_standard) == 4U);
+static_assert(sizeof(Video_signal) == 92U && alignof(Video_signal) == 4U);
 static_assert(sizeof(Video_camera) == 44U && alignof(Video_camera) == 4U);
 static_assert(sizeof(Video_patch) == 56U && alignof(Video_patch) == 4U);
 static_assert(sizeof(Video_channel) == 48U && alignof(Video_channel) == 4U);
@@ -237,7 +235,7 @@ static_assert(sizeof(Video_receiver) == 96U && alignof(Video_receiver) == 4U);
 static_assert(sizeof(Video_transport) == 68U && alignof(Video_transport) == 4U);
 static_assert(sizeof(Video_tape) == 184U && alignof(Video_tape) == 4U);
 static_assert(sizeof(Video_link) == 296U && alignof(Video_link) == 4U);
-static_assert(sizeof(Video_path) == 2588U && alignof(Video_path) == 4U);
+static_assert(sizeof(Video_path) == 2592U && alignof(Video_path) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -247,7 +245,7 @@ constexpr constant float sync_level = -0.4F;
 constexpr constant float carrier_depth = 0.625F;
 constexpr constant float burst_level = 0.2F;
 constexpr constant float2 burst_span(5.3e-6F, 7.8e-6F);
-constexpr constant float2 color_scale(0.492F, 0.877F);
+constexpr constant float3 color_scale(1.0F, 0.492F, 0.877F);
 constexpr constant float2 secam_rest(4.25e6F, 4.40625e6F);
 constexpr constant float2 secam_deviation(2.3e5F * 1.505F / 0.492F, 2.8e5F * -1.902F / 0.877F);
 constexpr constant float secam_level = 0.115F;
@@ -263,8 +261,6 @@ static inline auto phasor(const float turns) -> float2 {
     const float sine = metal::fast::sincos(math_tau * (turns - metal::rint(turns)), cosine);
     return float2(cosine, sine);
 }
-
-static inline auto turned(const float2 color, const float2 turn) -> float2 { return float2(metal::dot(color, float2(turn.x, -turn.y)), metal::dot(color, turn.yx)); }
 
 static inline auto floored(const int numerator, const int denominator) -> int { return numerator >= 0 ? numerator / denominator : -((denominator - 1 - numerator) / denominator); }
 
@@ -358,17 +354,17 @@ struct Raster_clock {
 
     // --- [LINES]
 
-    auto fields() const -> uint { return signal.standard.raster.scan == video_scan_mode_top_first || signal.standard.raster.scan == video_scan_mode_bottom_first ? 2U : 1U; }
+    auto fields() const -> uint { return imaging_raster_fields(signal.standard.raster.active); }
 
-    auto field_start(const uint field) const -> uint { return field * ((signal.standard.raster.lines + fields() - 1U) / fields()); }
+    auto field_start(const uint field) const -> uint { return (field * signal.standard.raster.lines + fields() - 1U) / fields(); }
 
-    auto field(const uint line) const -> uint { return uint(fields() > 1U && line >= field_start(1U)); }
+    auto field(const uint line) const -> uint { return line * fields() / signal.standard.raster.lines; }
 
-    auto field_lines(const uint field) const -> uint { return (field + 1U < fields() ? field_start(1U) : signal.standard.raster.lines) - field_start(field); }
+    auto field_lines(const uint field) const -> uint { return field_start(field + 1U) - field_start(field); }
 
-    auto parity(const uint field) const -> uint { return field ^ uint(signal.standard.raster.scan == video_scan_mode_bottom_first); }
+    auto parity(const uint field) const -> uint { return (field + signal.standard.raster.active.first) % fields(); }
 
-    auto top(const uint field) const -> uint { return field_lines(field) - (signal.standard.raster.active + fields() - 1U - parity(field)) / fields(); }
+    auto top(const uint field) const -> uint { return metal::subsat(field_lines(field), (signal.standard.raster.active.count + fields() - 1U - parity(field)) / fields()); }
 
     auto within(const uint line) const -> uint { return line - field_start(field(line)); }
 
@@ -517,16 +513,6 @@ struct Signal_line {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LEVELS]
-
-static inline auto component_of(const float3 rgb) -> float3 {
-    const float luma = metal::dot(rec601_luma_weights, rgb);
-    return float3(luma, color_scale * (rgb.br - luma));
-}
-
-static inline auto rgb_of(const float3 component) -> float3 {
-    const float2 chroma = component.yz / color_scale;
-    return component.x + float3(chroma.y, -metal::dot(rec601_luma_weights.zx, chroma) / rec601_luma_weights.y, chroma.x);
-}
 
 static inline auto folded_level(const float level, const float limit) -> float {
     const float share = metal::fract(level / (4.0F * limit) + 0.25F);
@@ -771,13 +757,13 @@ struct Oscillators {
     }
 
     [[gnu::always_inline]] auto running(const Raster_clock clock, const Video_receiver receiver) const -> Oscillators {
-        const auto lasting = [&](const uint swept) { return float(clock.field_lines(swept)) + receiver.vertical_slip; };
-        const float round = lasting(0U) + (clock.fields() > 1U ? lasting(1U) : 0.0F);
+        const auto lasting = [&](const float swept) { return float(clock.field_lines(uint(swept))) + receiver.vertical_slip; };
+        const float round = float(clock.signal.standard.raster.lines) + float(clock.fields()) * receiver.vertical_slip;
         const ulong ticks = ulong(metal::max(round, 1.0F) * float(ticks_per_line));
         const float passed = float(clock.order(0U) * ticks_per_line % ticks) / float(ticks_per_line);
-        const uint swept = uint(clock.fields() > 1U && passed >= lasting(0U));
-        const auto free = [&] { return Oscillators{phase, passed - (swept == 0U ? 0.0F : lasting(0U)) - 1.0F, lasting(swept), swept, levels, burst, before, false}; };
-        return heard ? *this : free();
+        const auto over = [&](const uint, const float2 held) { return float2(held.x - lasting(held.y), held.y + 1.0F); };
+        const float2 free = fold(Steps<display_field_limit>(clock.fields() - 1U), float2(passed, 0.0F), over, [&](const float2 held) { return held.x >= lasting(held.y); });
+        return heard ? *this : Oscillators{phase, free.x - 1.0F, lasting(free.y), uint(free.y), levels, burst, before, false};
     }
 
     static auto depth(const float2 levels) -> float { return metal::max(levels.y - levels.x, 0.02F); }
@@ -823,9 +809,9 @@ struct Oscillators {
         const float strength = metal::length(burst);
         const float share = strength / burst_level;
         const float gain = receiver.color_gain > 0.0F ? metal::min(1.0F / metal::max(share, FLT_EPSILON), receiver.color_gain) : 1.0F;
-        const float2 turn = turned(float2(wanted.x, wanted.y), float2(burst.x, -burst.y)) / metal::max(strength * burst_level, FLT_EPSILON);
+        const float2 turn = rotation(float2(burst.x, -burst.y)) * wanted / metal::max(strength * burst_level, FLT_EPSILON);
         const bool carried = clock.signal.wiring != video_wiring_component && !clock.sequential();
-        return carried ? (share < receiver.killer ? float2(0.0F) : gain * turned(turn, bearing(-receiver.hue))) : float2(1.0F, 0.0F);
+        return carried ? (share < receiver.killer ? float2(0.0F) : gain * (rotation(-receiver.hue) * turn)) : float2(1.0F, 0.0F);
     }
 };
 
@@ -836,7 +822,7 @@ template <typename Read>
     const float4 held = clock.between()(place, [&](const int column) { return signal(column, int(drawn.x)); });
     const float contrast = metal::exp2(receiver.contrast);
     const float luma = metal::fma((held.x - drawn.w) * drawn.z, contrast, receiver.brightness);
-    const float3 drive = rgb_of(float3(luma, turned(held.yz, color.xy) * contrast * metal::exp2(receiver.saturation)));
+    const float3 drive = component_code(float3(luma, contrast * metal::exp2(receiver.saturation) * (rotation(color.xy) * held.yz)) / color_scale);
     return color.z > 0.0F ? metal::powr(metal::max(drive, 0.0F), receiver.gamma) : float3(0.0F);
 }
 

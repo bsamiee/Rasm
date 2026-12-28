@@ -24,7 +24,7 @@ extension SurfaceTerrain {
             try graph.texture(SurfacePlanes.descriptor(format, width: width, height: height, usage: [.shaderRead, .shaderWrite]), label: "Viewport.Terrain")
         }
         try graph.encode(plan(from: camera, writing: [.positions: planes[0], .normals: planes[1], .identities: planes[2]]))
-        return SurfacePicture(points: .positions(planes[0]), normals: planes[1], identities: planes[2], camera: try camera ?? overhead(), pixel: pixel)
+        return SurfacePicture(points: .positions(planes[0]), normals: planes[1], identities: planes[2], camera: try eye(camera), pixel: pixel)
     }
 
     public func plan(
@@ -36,7 +36,7 @@ extension SurfaceTerrain {
             case let target?: target
             case nil: throw RenderingError.unmet(.requiredInput)
             }
-        let seen = try camera ?? overhead()
+        let seen = try eye(camera)
         let view = try seen.view(of: target)
         let ground = viewport_terrain(
             camera: view, plane: plane.record(from: seen.origin), cell: SIMD2<Float>(cell), rise: rise, steps: UInt32(clamping: steps), identity: viewport_identity(object: object, material: material, cut: 0))
@@ -50,6 +50,13 @@ extension SurfaceTerrain {
                 let stated = unsafe viewport_terrain_view(suns: suns.baseAddress, terrain: ground, exposure: light, columns: columns, rows: rows, mapped: mapped)
                 return withUnsafePointer(to: stated) { stated in unsafe viewport_terrain_plan(stated, request, storage, size, refusal) }
             }
+        }
+    }
+
+    private func eye(_ camera: Camera?) throws(RenderingError) -> Camera {
+        switch camera {
+        case let camera?: camera
+        case nil: try overhead()
         }
     }
 

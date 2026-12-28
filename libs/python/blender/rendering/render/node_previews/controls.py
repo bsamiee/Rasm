@@ -7,7 +7,7 @@ from typing import Annotated, ClassVar, Final
 
 from bl_ui.space_node import NODE_MT_context_menu
 import bpy
-from expression import Error, NOTHING, Ok, Option, option
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 import PyOpenColorIO
@@ -21,6 +21,7 @@ from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form
 from rasm.addons.layout.items import Content
 from rasm.addons.layout.properties import DataPath, Property
+from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.menus import Append
 from rasm.addons.operators.files import SaveFile
 from rasm.addons.operators.operator import Call, Operator
@@ -28,7 +29,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.addons.theme import display_color, Metrics, Spacing
+from rasm.addons.theme import display_color, Spacing
 from rasm.datablocks.rna.conditions import Condition, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
@@ -52,6 +53,8 @@ from rasm.render.previews.scene import PreviewScene
 ACTIVE_NODE: Final = DataPath(bpy.types.SpaceNodeEditor, "edit_tree.nodes.active")
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+type Thumbnails = tuple[NodePreviews, tuple[tuple[Cell, Option[Picture]], ...]]
 
 
 class ThumbnailExport(bpy.types.PropertyGroup):
@@ -82,8 +85,12 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def _switch(self, call: Call, name: str, /) -> Outcome[None]:
         """Turns a preference over and draws the editors by it."""
-        turned = NODE_PREVIEWS.read(call.addon).bind(lambda held: write(held, {name: not getattr(held, name)}))
-        return turned.bind(lambda _: self.pictures.changed(call.addon).fired()).map(lambda _: self.pictures.refresh(call.addon))
+        return NODE_PREVIEWS.read(call.addon).bind(lambda held: write(held, {name: not getattr(held, name)})).bind(lambda _: self._followed(call.addon))
+
+    def _followed(self, addon: Addon, /) -> Outcome[None]:
+        """Draws the editors by the preferences as they are now, and makes what they newly show."""
+        self.pictures.refresh(addon)
+        return self.pictures.changed(addon).fired()
 
     @cached_property
     def toggle(self) -> Operator:
@@ -190,6 +197,20 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             header=header,
         )
 
+    def shown(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[Thumbnails]]:
+        """Reads the settings and the cells of the node editor being drawn, each with its picture once there is one, nothing while previews are off."""
+        match context.space_data, context.scene:
+            case bpy.types.SpaceNodeEditor() as space, bpy.types.Scene() as scene:
+
+                def held(settings: NodePreviews, editor: Option[Editor]) -> Option[Thumbnails]:
+                    cells = (cell for cell in self.pictures.requests(addon) if editor == Some(cell.target.editor))
+                    drawn = tuple((cell, self.pictures.shown(addon, cell).bind(lambda made: made.to_option())) for cell in cells)
+                    return Some((settings, drawn)).filter(lambda _: settings.enabled)
+
+                return combined(NODE_PREVIEWS.read(addon), Editor.of(space, scene)).map(held)
+            case _:
+                return Ok(NOTHING)
+
     # --- [REGISTRATION]
 
     @property
@@ -198,71 +219,53 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return (self.preview, SETTING, CONTENTS, NODE_PREVIEWS, CLAY, SWATCH, self.pictures)
 
     def declarations(self, addon: Addon) -> Declarations:
-        """Returns the commands with their shortcuts and menu entries, and the drawing over the editors."""
-        thumbnails = NodeThumbnails(addon=addon, pictures=self.pictures)
+        """Returns the commands with their shortcuts and menu entries, and the drawing over the editors, which follows the preferences."""
         return (
             Keymap("Node Editor", ((Chord(type="P", ctrl=1, alt=1), self.toggle), (Chord(type="Z", ctrl=1, alt=1), self.enlarge), (Chord(type="R", ctrl=1, alt=1), self.refresh))),
             self.clear,
             Append(target=NODE_MT_context_menu, items=(Button(mark_node_previews), Button(self.export), Button(self.refresh)), condition=self.condition),
-            Overlay(area=NODE_EDITORS, read=thumbnails.read, draw=thumbnails.drawn, draw_type="POST_VIEW", triggers=(self.pictures.changed(addon),)),
+            Overlay(area=NODE_EDITORS, read=self.shown, draw=draw_thumbnails, draw_type="POST_VIEW", triggers=(self.pictures.changed(addon),)),
+            Subscription(NODE_PREVIEWS, None, partial(self._followed, addon)),
         )
 
 
-class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
-    """Pictures of the node editor being drawn."""
-
-    addon: Addon
-    pictures: PictureFeed[Cell, Thumbnail, Picture]
-
-    def read(self, _metrics: Metrics, /) -> Outcome[Option[tuple[NodePreviews, tuple[Cell, ...]]]]:
-        """Reads the preview settings and the editor's cells while previews show."""
-        match bpy.context.space_data, bpy.context.scene:
-            case bpy.types.SpaceNodeEditor() as space, bpy.types.Scene() as scene:
-
-                def shown(settings: NodePreviews, editor: Option[Editor]) -> Option[tuple[NodePreviews, tuple[Cell, ...]]]:
-                    return editor.map(lambda found: (settings, tuple(cell for cell in self.pictures.requests(self.addon) if cell.target.editor == found))).filter(lambda _: settings.enabled)
-
-                return combined(NODE_PREVIEWS.read(self.addon), Editor.of(space, scene)).map(shown)
-            case _:
-                return Ok(NOTHING)
-
-    def drawn(self, state: tuple[NodePreviews, tuple[Cell, ...]], canvas: Canvas) -> None:
-        """Draws each node's pictures, the active node's last so they lie on top when enlarged."""
-        (settings, shown), metrics = state, canvas.metrics
-        colors, pad = metrics.theme.node_editor, metrics.spaced(Spacing.BUTTON_Y)
-        plain = TextStyle(shadow=None)
-
-        def cell(item: Cell, rect: Rect, *, labeled: bool) -> None:
-            inner = Rect(rect.x + pad, rect.y + pad, rect.width - 2 * pad, rect.height - 2 * pad)
-            canvas.boxes(RoundedRect(rect=rect, fill=display_color(colors.node_backdrop), edge=display_color(colors.wire)))
-            if settings.checker:
-                canvas.checkered(inner)
-            for picture, value in self.pictures.shown(self.addon, item).bind(lambda made: made.to_option()).to_list():
-                canvas.image(picture, inner)
-                for text in value.filter(lambda _: settings.show_values).map(lambda number: f"{number:.4g}").to_list():
-                    if canvas.text_size(text, plain)[0] <= inner.width:
-                        canvas.text(text, rect.center, color=canvas.theme.text_hi, anchor=(0.5, 0.0))
-            if labeled:
-                canvas.clipped(rect, lambda: canvas.text(item.label, (inner.x, inner.y), style=plain), in_view=True)
-
-        def pictures(node: bpy.types.Node, cells: tuple[Cell, ...]) -> None:
-            frame, side = settings.placed(node, len(cells), metrics)
-            for index, item in enumerate(cells):
-                row, column = divmod(index, 2)
-                cell(item, Rect(frame.x + column * side, frame.top - (row + 1) * side, side, side), labeled=len(cells) > 1)
-
-        match canvas.space:
-            case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree):
-                cells = grouped((item.target.node, item) for item in shown)
-                active = tuple(option.of_optional(tree.nodes.active).to_list())
-                seq.iter(lambda node: pictures(node, cells[node.name]))(
-                    node for node in (*(node for node in tree.nodes if node not in active), *active) if node.name in cells and node.width * metrics.scale >= metrics.unit / 2
-                )
-            case _:
-                pass
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def draw_thumbnails(state: Thumbnails, canvas: Canvas, /) -> None:
+    """Draws each node's pictures, the active node's last so they lie on top when enlarged."""
+    (settings, shown), metrics = state, canvas.metrics
+    colors, pad = metrics.theme.node_editor, metrics.spaced(Spacing.BUTTON_Y)
+    plain = TextStyle(shadow=None)
+
+    def framed(cell: Cell, made: Option[Picture], rect: Rect, *, labeled: bool) -> None:
+        inner = Rect(rect.x + pad, rect.y + pad, rect.width - 2 * pad, rect.height - 2 * pad)
+        canvas.boxes(RoundedRect(rect=rect, fill=display_color(colors.node_backdrop), edge=display_color(colors.wire)))
+        if settings.checker:
+            canvas.checkered(inner)
+        for picture, value in made.to_list():
+            canvas.image(picture, inner)
+            for text in value.filter(lambda _: settings.show_values).map(lambda number: f"{number:.4g}").to_list():
+                if canvas.text_size(text, plain)[0] <= inner.width:
+                    canvas.text(text, rect.center, color=canvas.theme.text_hi, anchor=(0.5, 0.0))
+        if labeled:
+            canvas.clipped(rect, lambda: canvas.text(cell.label, (inner.x, inner.y), style=plain), in_view=True)
+
+    def pictures(node: bpy.types.Node, cells: tuple[tuple[Cell, Option[Picture]], ...]) -> None:
+        frame, side = settings.placed(node, len(cells), metrics)
+        for index, (cell, made) in enumerate(cells):
+            row, column = divmod(index, 2)
+            framed(cell, made, Rect(frame.x + column * side, frame.top - (row + 1) * side, side, side), labeled=len(cells) > 1)
+
+    match canvas.space:
+        case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree):
+            cells = grouped((cell.target.node, (cell, made)) for cell, made in shown)
+            active = tuple(option.of_optional(tree.nodes.active).to_list())
+            seq.iter(lambda node: pictures(node, cells[node.name]))(
+                node for node in (*(node for node in tree.nodes if node not in active), *active) if node.name in cells and node.width * metrics.scale >= metrics.unit / 2
+            )
+        case _:
+            pass
 
 
 @Operator.of(condition=NodePreview.condition & Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "edit_tree.is_editable", bpy.types.BoolProperty)))

@@ -1,6 +1,6 @@
 """Properties forwarding a member another object already holds."""
 
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 import enum
 import functools
 import operator
@@ -33,7 +33,7 @@ from refurb.checks.common import is_equivalent
 
 from refurb_taraz.modules import Module
 from refurb_taraz.rules import Rule
-from refurb_taraz.symbols import fullname
+from refurb_taraz.symbols import classed, fullname
 from refurb_taraz.traversal import steps
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -60,11 +60,22 @@ def _forwarded(value: Expression, owner: str, /, *, cached: bool) -> bool:
             return False
 
 
+def _named(value: Expression, owner: str, name: str, modules: Container[str], /) -> bool:
+    """Whether a getter names what a member of a library value its own object holds means there, as `key` does for `self.path.stem`."""
+    match value:
+        case MemberExpr(name=read, expr=MemberExpr(expr=NameExpr(name=holder)) as held) if holder == owner and read != name:
+            return (info := classed(held)) is not None and info.module_name not in modules
+        case _:
+            return False
+
+
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorForwardingProperty(Rule):
     """Property returning a member another object holds, unchanged, so one value has two names.
+
+    A property that gives a member of a held library value the name it has in the project (`key` for `self.path.stem`) states what the library cannot and passes.
 
     Bad:
 
@@ -127,6 +138,7 @@ class ErrorForwardingProperty(Rule):
                 case [parameter], (ReturnStmt(expr=Expression() as returned),) if (
                     all(isinstance(decorator, RefExpr) and (decorator.fullname in _PROPERTIES or decorator.fullname in OVERRIDE_DECORATOR_NAMES) for decorator in decorators)
                     and _forwarded(returned, parameter.variable.name, cached=any(isinstance(decorator, RefExpr) and decorator.fullname == _CACHED for decorator in decorators))
+                    and not _named(returned, parameter.variable.name, function.name, file.project.modules)
                     and (not function.is_explicit_override or (isinstance(returned, SuperExpr) and returned.name == function.name))
                     and all(plain(returned, other) for other in others)
                 ):

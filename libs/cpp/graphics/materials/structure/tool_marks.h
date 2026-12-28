@@ -228,6 +228,7 @@ static_assert(sizeof(material_abrasion) == 32U && alignof(material_abrasion) == 
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 
 struct Tool_path {
     Strand_guide guide;
@@ -1037,7 +1038,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     const auto surveyed = [&] {
         const auto& around = held.surroundings;
         const float2 weighed = unrolled<0, material_shape_scales>(float2(0.0F), [&](const int scale, const float2 sum) {
-            const float reach = around.finest * metal::exp2(float(material_shape_octaves * scale));
+            const float reach = around.narrowest * metal::exp2(float(material_shape_octaves * scale));
             const float2 convexity = around.shapes[uint(scale)].convexity;
             return sum + metal::abs(convexity.x + convexity.y) * reach * reach * float2(reach, 1.0F);
         });
@@ -1058,10 +1059,10 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     return with<&Tool_contact::crest>(Tool_contact(relief), shape.y);
 }
 
-[[gnu::always_inline]] inline auto material_abrasion::lost(const Surface_state held) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_abrasion::lost(const Surface_state held) const -> Surface_loss {
     const Tool_contact face = met(held).whole(held);
     const Abraded own = worked(held, face);
-    return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(own.loss, metal::fdim(own.relief.height.variance, face.relief.height.variance), own.relief.height.slope_covariance);
+    return {with<&Dual<2>::variance, &Dual<2>::slope_covariance>(own.loss, metal::fdim(own.relief.height.variance, face.relief.height.variance), own.relief.height.slope_covariance), own.renewed};
 }
 
 [[gnu::always_inline]] inline auto material_abrasion::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
@@ -1097,20 +1098,37 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 // --- [SCRATCHES]
 
 inline auto material_scratches::cut(const Surface_state held) const -> Strand_sample {
+    struct Bearing_down {
+        float run MEANING("Meters over which a hand bears harder and lets go");
+
+        MEANING("Stray of the pressure from its mean at that place of a stroke") auto operator()(const Dual<2>, const Dual<2> along, const Dual<2>, const uint key) const -> Strand_texture {
+            const float seen = frequency_clamp(metal::length(along.slope) / run);
+            return {.tone = 0.5F * seen * Strand_sway::drawn(key, along.value / run).value.x};
+        }
+    };
+
     constexpr float sinking = 0.85F;
+    constexpr float widths = 40.0F;
     const material_tool_marks tool{.grit = {.grooves = strokes, .grades = 1U}, .lay = lay};
     const Tool_path path = tool.path(held, held.site, strokes.seed);
-    const Strand_sample marks = strokes.sampled(path.guide);
-    return with<&Strand_sample::height>(marks, path.gathered(marks.height, held.site) * path.weight * yielding(held.hardness.without_unresolved_variance(), reference, sinking));
+    const Strand_sample marks = strokes.sampled(path.guide, Bearing_down{widths * strokes.width});
+    const float pressed = metal::max(1.0F + safe_div(marks.texture.tone, marks.coverage()), 0.0F);
+    return with<&Strand_sample::height, &Strand_sample::clear, &Strand_sample::edge>(marks,
+        path.gathered(marks.height, held.site) * path.weight * yielding(held.hardness.without_unresolved_variance(), reference, sinking) * pressed,
+        metal::saturate(1.0F - marks.coverage() * pressed),
+        marks.edge * pressed);
 }
 
-inline auto material_scratches::lost(const Surface_state held) const -> Dual<2> { return max(-cut(held).height, 0.0F); }
+inline auto material_scratches::lost(const Surface_state held) const -> Surface_loss {
+    const Strand_sample marks = cut(held);
+    return {max(-marks.height, 0.0F), marks.coverage()};
+}
 
 inline auto material_scratches::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const Strand_sample marks = cut(held);
     const Dual<2> rise = (taken + marks.height).without_unresolved_variance();
     return held.with<&Surface_state::height, &Surface_state::coat>(held.height + rise * (1.0F - held.surface.coat.a), held.coat + rise)
-        .replaced(beneath(held.surface, float3(splinters)), filling * marks.coverage(), held.constituent, held.pores);
+        .replaced(shading::lying_on(held.surface, beneath(held.surface, float3(splinters)), shading::grain_light(float3(splinters), 0.0F)), filling * marks.coverage(), held.constituent, held.pores);
 }
 
 #endif

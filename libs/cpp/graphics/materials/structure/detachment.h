@@ -245,7 +245,13 @@ inline auto material_detachment::profile(const Layer_loss gone, const Dual<2> th
 
 // --- [RIND]
 
-inline auto material_rind::lost(const Surface_state held) const -> Dual<2> { return thickness > 0.0F ? loss.removed(loss.lost(held), thickness) : Dual<2>(); }
+inline auto material_rind::lost(const Surface_state held) const -> Surface_loss {
+    const auto parted = [&]() -> Surface_loss {
+        const Layer_loss gone = loss.lost(held);
+        return {loss.removed(gone, thickness), gone.share.value};
+    };
+    return thickness > 0.0F ? parted() : Dual<2>();
+}
 
 inline auto material_rind::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const auto skin = recolored(held.surface, tinted(held.surface.base.rgb, float3(tint)));

@@ -1,15 +1,13 @@
 """The views a producer without a picture to follow takes of every medium, each with its scale, camera, lights, settings, count and cadence, and the attributes it shows."""
 
-from enum import auto, StrEnum
 from itertools import product
 import math
-from typing import Annotated, Final, Literal
+from typing import Final
 
 import msgspec
 
 from rasm.mahak.rubric.attributes import Attribute
-from rasm.mahak.views.lights import Light, Rig
-from rasm.records.fields import Finite, NonNegative, Positive
+from rasm.mahak.views.lights import Light
 from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -22,11 +20,13 @@ SPAN: Final = math.sqrt(10.0)
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Form(StrEnum):
-    """What stands in front of the camera: a flat panel, or an object of the form the substance has in use with a broken edge."""
+class Form(FieldEnum):
+    """What stands in front of the camera: a flat panel, or an object of the form the substance has in use with a broken edge, each with how many times the longer side of its picture a camera that sees it in perspective stands off."""
 
-    PANEL = auto()
-    OBJECT = auto()
+    PANEL = "panel", 8.0
+    OBJECT = "object", 3.0
+
+    away: float
 
 
 class Channel(FieldEnum):
@@ -39,27 +39,19 @@ class Channel(FieldEnum):
     attributes: tuple[Attribute, ...]
 
 
-class Scale(StrEnum):
-    """How the width of a picture is known: by a person, a file beside it or an instrument, from the lens and focus of its camera, or by nobody."""
-
-    STATED = auto()
-    ESTIMATED = auto()
-    ASSUMED = auto()
-
-
 class Shot(msgspec.Struct, frozen=True, kw_only=True):
     """What one view shows of a thing and how it is taken where no picture stands opposite.
 
-    `across` is the meters it spans, `whole` how often it spans the thing's own size in their place, and neither
-    leaves the scale to whoever frames it. `elevation` is the camera's height above the plane in degrees, None for
-    a camera of its own. It is taken once in each of its `lights`, `channels` and `settings`, at `places` places.
-    A view with a `rate` is a clip of that many pictures a second and `seconds` long, that closes in to `closes`
-    meters across or turns its lamps by `turn` degrees. `mirrored` stands the first lamp where the plane mirrors it
-    into the camera, and `pixels` are its columns and rows.
+    `across` is the meters it spans, 0 where the thing's own size or whoever frames it decides, and `whole` how often it
+    spans that size. `elevation` is the camera's height above the plane in degrees, None for a camera of its own. It is
+    taken once in each of its `lights`, `channels` and `settings`, at `places` places, and a view with none of them has one
+    setting without a name. A view with a `rate` is a clip of that many pictures a second and `seconds` long, that ends on
+    `closes` of its first width or turns its lamps by `turn` degrees. `mirrored` stands the first lamp where the plane
+    mirrors it into the camera, and `pixels` are its columns and rows.
     """
 
     attributes: tuple[Attribute, ...] = tuple(Attribute)
-    across: float | None = None
+    across: float = 0.0
     whole: int = 0
     elevation: float | None = 90.0
     form: Form | None = Form.PANEL
@@ -68,20 +60,16 @@ class Shot(msgspec.Struct, frozen=True, kw_only=True):
     settings: tuple[str, ...] = ()
     places: int = 1
     seconds: float = 0.0
-    rate: float | None = None
-    closes: float | None = None
+    rate: float = 0.0
+    closes: float = 1.0
     turn: float = 0.0
     mirrored: bool = False
     pixels: tuple[int, int] = (STILL, STILL)
 
     @property
     def square(self) -> bool:
-        """Whether its camera looks straight down on a lit surface."""
-        return bool(self.lights) and self.elevation == 90.0
-
-    def closing(self, share: float, /) -> float:
-        """Share of its first width a clip still spans once a share of it has passed, by equal steps of scale."""
-        return math.pow(self.closes / self.across, share) if self.closes is not None and self.across is not None else 1.0
+        """Whether its camera looks straight down on a lit surface, as one does that nobody says more of."""
+        return bool(self.lights) and self.elevation in {90.0, None}
 
 
 class View(FieldEnum):
@@ -112,14 +100,18 @@ class View(FieldEnum):
     OBJECT = (
         "object",
         Shot(
-            across=0.1, elevation=35.0, form=Form.OBJECT, lights=(Light.STUDIO, Light.SUN, Light.TRANSMITTED), attributes=(Attribute.RELIEF, Attribute.SHINE, Attribute.LIGHT_WITHIN, Attribute.BEAUTY)
+            across=0.1,
+            elevation=35.0,
+            form=Form.OBJECT,
+            lights=(Light.STUDIO, Light.SUN, Light.DUSK, Light.TRANSMITTED),
+            attributes=(Attribute.RELIEF, Attribute.SHINE, Attribute.LIGHT_WITHIN, Attribute.BEAUTY),
         ),
     )
     MOVING_LIGHT = (
         "moving-light",
         Shot(across=0.1, lights=(Light.RAKING,), seconds=6.0, rate=60.0, turn=360.0, pixels=(CROP, CROP), attributes=(Attribute.SHINE, Attribute.MOTION, Attribute.HISTORY)),
     )
-    APPROACH = "approach", Shot(across=4.0, lights=(Light.SUN,), seconds=6.0, rate=60.0, closes=0.1, pixels=(CROP, CROP), attributes=(Attribute.MOTION,))
+    APPROACH = "approach", Shot(across=4.0, lights=(Light.SUN,), seconds=6.0, rate=60.0, closes=0.025, pixels=(CROP, CROP), attributes=(Attribute.MOTION,))
     SAMPLES = "samples", Shot(across=1.0, lights=(Light.OVERCAST,), places=4, pixels=(CROP, CROP), attributes=(Attribute.VARIETY,))
     MAPS = "maps", Shot(across=1.0, channels=tuple(Channel), pixels=(CROP, CROP), attributes=(Attribute.COLOR, Attribute.RELIEF, Attribute.SHINE, Attribute.FORMATION))
 
@@ -131,18 +123,25 @@ class View(FieldEnum):
 
     # --- [SCENES]
 
-    CAMERA_PATH = "camera-path", Shot(elevation=None, form=None, seconds=10.0, rate=24.0)
+    CAMERA_PATH = "camera-path", Shot(elevation=None, form=None, settings=("",), seconds=10.0, rate=24.0)
     ESTABLISHING = (
         "establishing",
-        Shot(elevation=None, form=None, places=2, attributes=(Attribute.COLOR, Attribute.RELIEF, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.VARIETY, Attribute.HISTORY, Attribute.BEAUTY)),
+        Shot(
+            elevation=None,
+            form=None,
+            settings=("",),
+            places=2,
+            attributes=(Attribute.COLOR, Attribute.RELIEF, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.VARIETY, Attribute.HISTORY, Attribute.BEAUTY),
+        ),
     )
-    SUBJECT = "subject", Shot(elevation=None, form=None, places=3, attributes=tuple(attribute for attribute in Attribute if attribute is not Attribute.MOTION))
+    SUBJECT = "subject", Shot(elevation=None, form=None, settings=("",), places=3, attributes=tuple(attribute for attribute in Attribute if attribute is not Attribute.MOTION))
     CLOSE = (
         "close",
         Shot(
             across=0.1,
             elevation=None,
             form=None,
+            settings=("",),
             places=3,
             attributes=(Attribute.COLOR, Attribute.RELIEF, Attribute.SHINE, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.DETAIL, Attribute.HISTORY),
         ),
@@ -158,68 +157,3 @@ class View(FieldEnum):
     )
 
     shot: Shot
-
-
-class Conditions(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """What decides which pictures may stand beside each other, None for what nobody states.
-
-    `specimen` names the piece a picture shows, which all crops of one photograph share. `index` counts the pictures
-    of a clip, `time` its seconds and `slowdown` how many times slower than life it plays. `width` is the meters its
-    columns span, as `scale` knows them, `distance` those from the camera to its middle and `thickness` those light
-    crosses in it. `elevation` is the camera's height above the surface in degrees, and `rig` states lamps that stand
-    apart from those of its `light`. `white` is the linear Rec.709 a white surface reads that lies in the plane of the
-    thing with its face to the lamps, which holds both exposure and color balance. A renderer states it, and a card in
-    a photograph settles it. `estimated` names what is stated here and only guessed, which settles nothing.
-    """
-
-    specimen: str = ""
-    view: View | None = None
-    light: Light | None = None
-    rig: Rig | None = None
-    channel: Channel | None = None
-    setting: Annotated[str, msgspec.Meta(max_length=64, pattern=r"^[\w.-]*$")] = ""
-    index: int | None = None
-    time: NonNegative | None = None
-    rate: Positive | None = None
-    slowdown: Positive | None = 1.0
-    form: Form | None = None
-    width: Positive | None = None
-    scale: Scale = Scale.STATED
-    elevation: Annotated[float, msgspec.Meta(ge=-90, le=90)] | None = None
-    distance: Positive | None = None
-    thickness: Positive | None = None
-    white: tuple[Positive, Positive, Positive] | None = None
-    origin: tuple[Finite, Finite] | None = None
-    estimated: tuple[Literal["exposure", "light", "lamps", "elevation", "distance", "thickness", "cadence", "speed"], ...] = ()
-
-    @property
-    def names(self) -> tuple[str, ...]:
-        """What a person calls it by: its view, then its light, map and setting as far as it states them."""
-        return tuple(filter(None, (self.view, self.light, self.channel, self.setting)))
-
-    @property
-    def amounts(self) -> tuple[str, ...]:
-        """What is measured of it, each number with its unit."""
-        slowdown = None if self.slowdown == 1.0 else self.slowdown
-        numbers = (self.width, self.elevation, self.thickness, self.time, self.rate, slowdown, self.index)
-        units = ("m across", "° elevation", "m thick", "s", "fps", "times slower than life", "frame")
-        return tuple(f"{number:g} {unit}" for number, unit in zip(numbers, units, strict=True) if number is not None)
-
-    @property
-    def shot(self) -> Shot:
-        """The shot of its view, or one that can show anything where it names none and shows no map."""
-        view = self.view or (None if self.channel is None else View.MAPS)
-        return Shot(elevation=None, form=None) if view is None else view.shot
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def taken_in(view: View, /, *, opaque: bool = False) -> tuple[Conditions, ...]:
-    """The conditions a view is taken in, one for each of its lights, maps and settings, without light behind the flat panel of an opaque thing."""
-    shot = view.shot
-    return (
-        *(Conditions(view=view, light=light) for light in shot.lights if not (opaque and light is Light.TRANSMITTED and shot.form is Form.PANEL)),
-        *(Conditions(view=view, channel=channel) for channel in shot.channels),
-        *(Conditions(view=view, setting=setting) for setting in shot.settings),
-    ) or (Conditions(view=view),)

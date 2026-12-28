@@ -91,6 +91,13 @@ struct Track {
     auto station_at(double fraction) const -> std::optional<double>;
 };
 
+struct Snap_track {
+    rhino_snap_curve row;
+    Track track;
+    ON_NurbsCurve placed{};
+    int form{};
+};
+
 struct Track_key {
     std::uint64_t defined;
     std::uint64_t values;
@@ -174,8 +181,6 @@ auto station_of(const Reader& reader, const rhino_motion& motion) -> ON_Plane;
 auto pull_of(const Reader& reader) -> ON_2dVector;
 
 auto motion_of(const Reader& reader, const rhino_motion& motion, std::span<const double> values) -> ON_Xform;
-
-auto framing_of(const Reader& reader) -> ON_Xform;
 
 auto part_frame_of(const Reader& reader, const View& view) -> Part_frame;
 

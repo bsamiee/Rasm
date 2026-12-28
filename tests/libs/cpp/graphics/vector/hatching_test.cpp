@@ -55,10 +55,10 @@ struct Hatched_plate {
 
     static auto of(const Plate& plate, const vector_hatch& hatch) -> Hatched_plate {
         const auto area = plate.outline();
-        const auto size = vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_evenodd, nullptr, 0U, nullptr);
+        const auto size = vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_even_odd, nullptr, 0U, nullptr);
         REQUIRE(size > 0U);
         Hatched_plate made{.storage = std::vector<std::max_align_t>(size / sizeof(std::max_align_t) + 1U)};
-        REQUIRE(vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_evenodd, made.storage.data(), size, nullptr) == size);
+        REQUIRE(vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_even_odd, made.storage.data(), size, nullptr) == size);
         return made;
     }
 

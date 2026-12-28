@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "graphics/imaging/video/codecs.h"
+#include "graphics/imaging/video/presets.h"
 #include "graphics/session/session.h"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
@@ -40,6 +41,7 @@ auto earlier(std::uint32_t x, std::uint32_t y) -> std::array<float, 4> { return 
 
 auto lossless() -> imaging_codec {
     auto stream = imaging_codec_stream_clean;
+    stream.motion.field = motion_field_displacement(-1);
     stream.partition = {.largest = 16U, .smallest = 8U, .spread = 0.5F, .precision = 1, .form = 0};
     stream.correction = {.quality = 100, .color = jpeg_color_code_ratio444, .steps = {}};
     stream.tolerance = 255;

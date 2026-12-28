@@ -48,7 +48,7 @@ struct ModelBodies: Sendable {
         return viewport_body(
             positions: addresses.positions, triangles: addresses.triangles, normals: addresses.normals, slots: addresses.slots, materials: member.materials, parts: part == nil ? addresses.parts : 0,
             colors: addresses.colors, x: axis(x), y: axis(y), z: axis(z), origin: axis(place - SIMD4(origin, 0)), object: member.firstPart + (part?.id ?? 0), material: member.material,
-            cut_material: cut, precedence: member.rank, fill: filling, count: UInt32(part?.triangles.count ?? object.mesh.triangleCount), by_vertex: [], reserved: 0)
+            cut_material: cut, precedence: member.rank, fill: filling, count: UInt32(part?.triangles.count ?? object.mesh.triangleCount), by_vertex: object.mesh.byVertex, reserved: 0)
     }
 
     // --- [EDGES]
@@ -100,8 +100,7 @@ struct ModelBodies: Sendable {
         case true: return []
         case false:
             let (former, latter) = (earlier.objects.elements, scene.objects.elements)
-            let isNumbered =
-                former.count == latter.count && earlier.materials.ids == scene.materials.ids && zip(former, latter).allSatisfy { former, latter in latter.differsOnlyInPlace(from: former) }
+            let isNumbered = former.count == latter.count && earlier.materials.ids == scene.materials.ids && zip(former, latter).allSatisfy { former, latter in latter.isDrawnAlike(former) }
             return isNumbered ? former.indices.filter { index in former[index].transform != latter[index].transform } : nil
         }
     }

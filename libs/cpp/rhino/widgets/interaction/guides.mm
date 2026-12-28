@@ -183,14 +183,14 @@ auto shape_of(std::span<const rhino_motion> motions, std::span<const Motion_star
 
 auto guide_of(const Reader& reader, std::span<const Motion_start> starts, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document) -> std::expected<Guide, values::Rhino_error> {
     const Rows& rows = reader.rows();
-    const ON_Xform outer = motions * framing_of(reader);
-    const auto points = [&](rhino_range places) { return places_of(reader, places) | std::views::transform([&outer](const ON_3dPoint& point) { return outer * point; }); };
+    const Reader world = reader.in_world();
+    const auto points = [&](rhino_range places) { return places_of(world, places) | std::views::transform([&motions](const ON_3dPoint& point) { return motions * point; }); };
     const auto moved = [&](const rhino_drag& drag, const Guide& stated) {
-        const auto constraint = drag.guide.constraint.kind == rhino_constraint_kind_none
-                                    ? shape_of(slice(rows.motions, drag.motions), starts, start).and_then([&motions](Constraint shape) { return transform_constraint(std::move(shape), motions); })
-                                    : transform_constraint(stated.constraint, outer);
-        const auto drawn = decode_optional(
-            stated.draw_bounds, [&outer](const ON_BoundingBox& bounds) { return filled(bounds, values::Rhino_error::invalid, [&outer](ON_BoundingBox& held) { return held.Transform(outer); }); });
+        const auto shape =
+            drag.guide.constraint.kind == rhino_constraint_kind_none ? shape_of(slice(rows.motions, drag.motions), starts, start) : std::expected<Constraint, values::Rhino_error>{stated.constraint};
+        const auto constraint = shape.and_then([&motions](const Constraint& held) { return transform_constraint(held, motions); });
+        const auto drawn = decode_optional(stated.draw_bounds,
+            [&motions](const ON_BoundingBox& bounds) { return filled(bounds, values::Rhino_error::invalid, [&motions](ON_BoundingBox& held) { return held.Transform(motions); }); });
         return build_from(
             [&](Constraint shape, std::optional<ON_BoundingBox> bounds) {
                 const auto base = points(drag.base);
@@ -198,7 +198,7 @@ auto guide_of(const Reader& reader, std::span<const Motion_start> starts, const 
                     .constraint = std::move(shape),
                     .base = base.empty() ? std::nullopt : std::optional{base.front()},
                     .base_object = stated.base_object,
-                    .distance = drag.distance.count == 0U ? std::nullopt : std::optional{evaluate(reader, rows.scalars[drag.distance.first])},
+                    .distance = drag.distance.count == 0U ? std::nullopt : std::optional{evaluate(world, rows.scalars[drag.distance.first])},
                     .excluded = stated.excluded,
                     .draw_bounds = bounds,
                     .snap_points = points(drag.snap_points) | std::ranges::to<std::vector>(),
@@ -225,6 +225,19 @@ auto guide_of(const Reader& reader, std::span<const Motion_start> starts, const 
             return guide_of(drag.guide, geometry).and_then([&](const Guide& stated) { return moved(drag, stated); });
         })
         .value_or(Guide{});
+}
+
+auto snap_tracks_of(const Reader& reader, const ON_Xform& motions) -> std::vector<Snap_track> {
+    const Rows& rows = reader.rows();
+    const auto placed = [&, world = reader.in_world()](const rhino_snap_curve& row) {
+        return track_of(world, row.rail).and_then([&](const Track& track) {
+            Snap_track held{.row = row, .track = track};
+            held.form = track.curve->GetNurbForm(held.placed);
+            const bool moved = held.form != 0 && held.placed.ChangeDimension(3) && held.placed.Transform(motions);
+            return moved ? std::optional{std::move(held)} : std::nullopt;
+        });
+    };
+    return drag_slice(rows, reader.part(), rows.snap_curves, &rhino_drag::snap_curves) | std::views::transform(placed) | std::views::join | std::views::as_rvalue | std::ranges::to<std::vector>();
 }
 
 // --- [GETTERS]

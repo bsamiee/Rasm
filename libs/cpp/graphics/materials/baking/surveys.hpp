@@ -193,7 +193,7 @@ struct Surveys {
     }
 
     auto measured_before(std::size_t surface) const -> bool {
-        const auto measures = [=, this](std::size_t index) { return sites[index + 1U].input || !sites[index + 1U].fields.empty() || (index + 1U < surface && sites[index + 1U].output); };
+        const auto measures = [surface, this](std::size_t index) { return sites[index + 1U].input || !sites[index + 1U].fields.empty() || (index + 1U < surface && sites[index + 1U].output); };
         return (surface > 0U && sites[0].output) || std::ranges::any_of(nodes_[surface], measures);
     }
 

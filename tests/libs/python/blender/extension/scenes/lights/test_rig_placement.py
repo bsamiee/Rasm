@@ -5,17 +5,20 @@ from pathlib import Path
 
 import bpy
 import numpy
+from numpy.typing import NDArray
 import pytest
 
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import use_cycles
-from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Area, Card, Light, Spot, Sun
+from rasm.lighting_design.rigs.emitters import Angle, Area, Card, Light, Spot, Sun
 from rasm.lighting_design.rigs.placement import Rig
+from rasm.lighting_design.rigs.skies import ClearSky, OvercastSky
 from rasm.lights.placement import place_rig, remove_rig
 from rasm.testing.outcomes import settled
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+CLEAR = ClearSky(sun=Angle(azimuth=1.0, elevation=math.radians(40.0)))
 GRAY = 0.18
 OVERHEAD = Angle(elevation=math.pi / 2.0)
 SQUARE_ACROSS_60_DEGREES = 4.0 / math.pi * math.sin(math.pi / 6.0) * math.atan(math.sin(math.pi / 6.0))
@@ -60,7 +63,7 @@ def gray_card(camera_scene: bpy.types.Scene) -> bpy.types.Object:
                     Light(emitter=Sun(), azimuth=2.0, elevation=math.radians(50.0), size=math.radians(40.0), stops=math.log2(0.5)),
                     Light(emitter=Sun(), azimuth=-1.0, elevation=math.radians(35.0), size=math.radians(40.0), stops=math.log2(0.3)),
                 ),
-                ambient=AmbientLight(stops=math.log2(0.2)),
+                sky=OvercastSky(stops=math.log2(0.2)),
             ),
             1.0,
             id="two wide lamps and a sky",
@@ -69,13 +72,14 @@ def gray_card(camera_scene: bpy.types.Scene) -> bpy.types.Object:
             Rig(lights=(Light(emitter=Area(shape="RECTANGLE", aspect=0.25, edge=0.35, fade=0.25), azimuth=1.0, elevation=math.radians(70.0), size=math.radians(10.0)),)), 1.0, id="fading strip"
         ),
         pytest.param(Rig(lights=(Light(emitter=Spot(), azimuth=1.0, elevation=math.radians(50.0), size=math.radians(5.0), normalize=False),)), 1.0, id="spot"),
-        pytest.param(Rig(lights=(), ambient=AmbientLight(), cards=(Card(elevation=math.pi / 2.0, size=math.radians(60.0)),)), 1.0 - SQUARE_ACROSS_60_DEGREES, id="sky behind a flag"),
+        pytest.param(Rig(lights=(), sky=OvercastSky(horizon=1.0), cards=(Card(elevation=math.pi / 2.0, size=math.radians(60.0)),)), 1.0 - SQUARE_ACROSS_60_DEGREES, id="sky behind a flag"),
+        pytest.param(Rig(lights=(), sky=CLEAR), CLEAR.light[1] / (CLEAR.light[1] @ (0.2126, 0.7152, 0.0722)), id="clear sky"),
     ],
 )
-def test_a_level_gray_card_shows_the_stated_light_under_any_rig(rig: Rig, white: float, gray_card: bpy.types.Object, camera_scene: bpy.types.Scene, tmp_path: Path) -> None:
+def test_a_level_gray_card_shows_the_stated_light_under_any_rig(rig: Rig, white: float | NDArray[numpy.float64], gray_card: bpy.types.Object, camera_scene: bpy.types.Scene, tmp_path: Path) -> None:
     """Put the stated lux on a card facing up from lamps at any angle, size and distance, and hide a flag between card and camera from the camera alone."""
     assert gray_card.name in camera_scene.objects
-    metered = Rig(illuminance=2000.0, meter=OVERHEAD, lights=rig.lights, ambient=rig.ambient, cards=rig.cards)
+    metered = Rig(illuminance=2000.0, meter=OVERHEAD, lights=rig.lights, sky=rig.sky, cards=rig.cards)
     use_cycles(camera_scene, samples=256, resolution=(8, 8), film_transparent=False)
     image = camera_scene.render.image_settings
     image.media_type = "IMAGE"
@@ -97,7 +101,7 @@ def test_skies_of_two_rigs_lie_over_one_another_and_over_the_scene_world(scene: 
     first, second = (bpy.data.objects.new(name, None) for name in ("First", "Second"))
     for item in (first, second):
         scene.collection.objects.link(item)
-    lit, dark = Rig(ambient=AmbientLight()), Rig()
+    lit, dark = Rig(sky=OvercastSky()), Rig()
 
     settled(place_rig(scene, lit, namespace="studio", target=first, radius=1.0))
     sky = scene.world

@@ -87,7 +87,10 @@ class ErrorUnorderedEntry(Rule):
         looped = ((found, found.expr) for found in file.nodes(ForStmt) if found.else_body is None and any(isinstance(step, ReturnStmt | BreakStmt) for step in found.body.body))
         listings = chain(((found, _listing(captured(source, *MATERIALIZED) or source)) for found, source in taken), ((found, _listing(source)) for found, source in looped))
         return (
-            cls.at(found, f"Path taken from `{file.line(listing)}` depends on filesystem order, build the known path directly or `match` listed results against `case [<path>]`")
+            cls.at(
+                found,
+                f"Path taken from `{file.line(listing)}` depends on filesystem order, build the known path directly, `match` listed results against `case [<path>]`, or take one by its name through `min`",
+            )
             for found, listing in dict.fromkeys(listings)
             if listing is not None
         )

@@ -79,11 +79,27 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
 #ifdef __METAL_VERSION__
     static constexpr constant float flattest = 1.45F;
 
-    [[gnu::always_inline]] auto closing(const Pattern_period period) const -> material_nap;
+    MEANING("The same nap with its bands as wide as a tile takes them") [[gnu::always_inline]] auto closing(const Pattern_period period) const -> material_nap {
+        const auto fitted = [&]() -> material_swaths {
+            const Repeating_lattice tile = repeating(metal::float2x2(float2(2.0F * swaths.width, 0.0F), float2(0.0F)), period, swaths.direction + M_PI_2_F);
+            const float2 across = metal::transpose(tile.stated)[0];
+            return with<&material_swaths::width, &material_swaths::direction>(swaths, swaths.width / metal::length(across), metal::precise::atan2(across.y, across.x) - M_PI_2_F);
+        };
+        return with<&material_nap::swaths>(*this, swaths.active() && metal::any(period.length > 0.0F) ? fitted() : swaths);
+    }
 
-    [[gnu::always_inline]] auto wetted(const float wet) const -> material_nap;
+    [[gnu::always_inline]] auto wetted(const float wet) const -> material_nap {
+        constexpr float sodden = 1.4F;
+        return with<&material_nap::lean>(*this, metal::mix(lean, metal::max(lean, sodden), wet));
+    }
 
-    auto lost(const float crossed) const -> float;
+    MEANING("Share of the open sky a fiber loses to those it lies under, by how many a level ray crosses above it") auto lost(const float crossed) const -> float {
+        constexpr float bend = 0.79666F;
+        constexpr float middle = 0.92402F;
+        const float depth = metal::max(crossed, 0.0F);
+        const float sky = metal::fma(bend, depth, 1.0F) / (1.0F + depth * (bend + M_PI_2_F + depth * (middle + 0.5F * bend * depth)));
+        return hollow * (1.0F - sky);
+    }
 
     MEANING("The drawn line or the fold of the sheet the fibers part along, whichever lies nearer") [[gnu::always_inline]] auto parted(const struct Nap_ground ground) const -> Surface_fold;
 
@@ -139,9 +155,23 @@ typedef struct SUBJECT(form) material_tufts {
         return tall * slope * metal::mix(metal::rsqrt(1.0F + slope * slope + least * least), T(upright), level);
     }
 
-    [[gnu::always_inline]] auto shorn(const float left) const -> material_tufts;
+    MEANING("As clippers leave them with that share of their length: level, without the tips that draw into points and droop") [[gnu::always_inline]] auto shorn(const float left) const
+        -> material_tufts {
+        const float kept = metal::min(left, 1.0F);
+        const float uneven = metal::max(metal::length(float2(unevenness, height_spread)), 0x1p-6F);
+        const float uncut = normal_survival(metal::clamp((1.0F - left) / uneven, -8.0F, 8.0F));
+        return with<&material_tufts::bunched, &material_tufts::unevenness, &material_tufts::height_spread, &material_tufts::level, &material_tufts::droop>(
+            *this, bunched * kept, unevenness * uncut, height_spread * uncut, metal::mix(1.0F, level, uncut), droop * kept / (1.0F + droop * (1.0F - kept)));
+    }
 
-    [[gnu::always_inline]] auto wetted(const float wet) const -> material_tufts;
+    MEANING("Drawn into points, straightened and pressed flat by water that fills that share of the space between the strands") [[gnu::always_inline]] auto wetted(const float wet) const
+        -> material_tufts {
+        constexpr float clinging = 0.3F;
+        constexpr float pressed = 0.6F;
+        const float held = metal::mix(1.0F, clinging, wet);
+        return with<&material_tufts::bunched, &material_tufts::disorder, &material_tufts::crimp, &material_tufts::compression>(
+            *this, metal::mix(bunched, 1.0F, wet), disorder * held, crimp * held, metal::mix(compression, metal::max(compression, pressed), wet));
+    }
 
     auto width(const float thickness) const -> float { return thickness * metal::rsqrt(float(strands) * (1.0F - compression)); }
 
@@ -211,7 +241,9 @@ struct Nap_lie {
     MEANING("Leaning away from a ridge or a line to both sides, and together over a valley") auto parted(const Surface_fold crease) const -> Nap_lie {
         const Dual<2> away = crease.away.field();
         const float2 aside = away.slope * (metal::tan(crease.tilt) * metal::copysign(1.0F, away.value));
-        const Dual<2> kept = -expm1(squared(away * (1.0F / crease.reach)) * -0.5F);
+        constexpr float slight = 0.1F;
+        const float sharp = crease.tilt * crease.tilt / (crease.tilt * crease.tilt + slight * slight);
+        const Dual<2> kept = 1.0F - exp(squared(away * (1.0F / crease.reach)) * -0.5F) * sharp;
         return {metal::mix(aside, lean, kept.value), change * kept.value + Dual<2>::outer(lean - aside, kept.slope)};
     }
 
@@ -368,10 +400,6 @@ private:
     static auto level_of(const Dual<2> held) -> float { return held.value; }
 };
 
-struct Whole_strand {
-    auto operator()(const Tuft, const Tuft_strand strand) const -> Tuft_strand { return strand; }
-};
-
 template <uint Kept = material_tuft_layers>
 struct Tuft_layers {
     static constexpr constant uint groups = Ranking<Kept>::groups;
@@ -409,6 +437,10 @@ struct Found_strand {
 };
 
 struct Tuft_search {
+    struct Whole {
+        auto operator()(const Tuft, const Tuft_strand strand) const -> Tuft_strand { return strand; }
+    };
+
     material_tufts tufts;
     Tuft_yarn yarn;
     Lattice_repeat grid;
@@ -542,7 +574,7 @@ struct Tuft_search {
         };
     }
 
-    template <uint Kept = material_tuft_layers, typename Grown, typename Shaped = Whole_strand>
+    template <uint Kept = material_tuft_layers, typename Grown, typename Shaped = Whole>
     [[gnu::always_inline]] auto highest(const float2 point, const Grown grown, const Shaped shaped = {}) const -> Tuft_layers<Kept> {
         const auto opened = [&](const uint index) __attribute__((always_inline)) {
             const Tuft own = tuft(index, grown);
@@ -576,7 +608,7 @@ struct Tuft_search {
         return fold_groups(Steps<material_tuft_visits>(), window.count(), Tuft_layers<Kept>{}, opened, offered);
     }
 
-    template <uint Kept, typename Grown, typename State, typename Step, typename Shaped = Whole_strand>
+    template <uint Kept, typename Grown, typename State, typename Step, typename Shaped = Whole>
     [[gnu::always_inline]] auto descended(const float2 point, const Grown grown, const Tuft_layers<Kept> layers, const State start, const Step step, const Shaped shaped = {}) const -> State {
         struct Descent {
             State state;
@@ -667,20 +699,6 @@ inline auto material_swaths::laid(const float2 point, const float pixel) const -
     return {way * (strength * swing * size), Dual<2>::outer(way * turning, side)};
 }
 
-MEANING("The same nap with its bands as wide as a tile takes them") inline auto material_nap::closing(const Pattern_period period) const -> material_nap {
-    const auto fitted = [&]() -> material_swaths {
-        const Repeating_lattice tile = repeating(metal::float2x2(float2(2.0F * swaths.width, 0.0F), float2(0.0F)), period, swaths.direction + M_PI_2_F);
-        const float2 across = metal::transpose(tile.stated)[0];
-        return with<&material_swaths::width, &material_swaths::direction>(swaths, swaths.width / metal::length(across), metal::precise::atan2(across.y, across.x) - M_PI_2_F);
-    };
-    return with<&material_nap::swaths>(*this, swaths.active() && metal::any(period.length > 0.0F) ? fitted() : swaths);
-}
-
-inline auto material_nap::wetted(const float wet) const -> material_nap {
-    constexpr float sodden = 1.4F;
-    return with<&material_nap::lean>(*this, metal::mix(lean, metal::max(lean, sodden), wet));
-}
-
 inline auto material_nap::parted(const Nap_ground ground) const -> Surface_fold {
     const Surface_fold pressed = with<&Surface_fold::away>(ground.fold, ground.fold.away.field().pulled_back(ground.axes));
     const Surface_fold nearest = parting.active() ? pressed.nearer({ground.followed(parting.line), parting.lean, parting.reach}) : pressed;
@@ -759,23 +777,6 @@ inline auto material_nap::farthest(const Nap_lie lie, const Nap_ground ground, c
 
 // --- [TUFTS]
 
-MEANING("As clippers leave them with that share of their length: level, without the tips that draw into points and droop") inline auto material_tufts::shorn(const float left) const -> material_tufts {
-    const float kept = metal::min(left, 1.0F);
-    const float uneven = metal::max(metal::length(float2(unevenness, height_spread)), 0x1p-6F);
-    const float uncut = normal_survival(metal::clamp((1.0F - left) / uneven, -8.0F, 8.0F));
-    return with<&material_tufts::bunched, &material_tufts::unevenness, &material_tufts::height_spread, &material_tufts::level, &material_tufts::droop>(
-        *this, bunched * kept, unevenness * uncut, height_spread * uncut, metal::mix(1.0F, level, uncut), droop * kept / (1.0F + droop * (1.0F - kept)));
-}
-
-MEANING("Drawn into points, straightened and pressed flat by water that fills that share of the space between the strands") inline auto material_tufts::wetted(const float wet) const
-    -> material_tufts {
-    constexpr float clinging = 0.3F;
-    constexpr float pressed = 0.6F;
-    const float held = metal::mix(1.0F, clinging, wet);
-    return with<&material_tufts::bunched, &material_tufts::disorder, &material_tufts::crimp, &material_tufts::compression>(
-        *this, metal::mix(bunched, 1.0F, wet), disorder * held, crimp * held, metal::mix(compression, metal::max(compression, pressed), wet));
-}
-
 MEANING("The tuft of one cell, by where it stands and the key its other draws come from") inline auto material_tufts::rooted(const float2 place, const Lattice_repeat grid, const uint seed) const
     -> Tuft {
     const uint4 key = grid.key(place, seed, 1U);
@@ -823,7 +824,7 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     -> Tuft_canopy {
     constexpr float uniform = 0.28867513F;
     const float2 pitch = grid.pitch;
-    const float told = frequency_clamp(noise_footprint(footprint) / metal::min(pitch.x, pitch.y));
+    const float told = frequency_clamp(footprint_width(footprint) / metal::min(pitch.x, pitch.y));
     const metal::float2x2 sides(float2(grid.count.x * pitch.x, 0.0F), float2(0.0F, grid.count.y * pitch.y));
     const Shot_noise number = shot_noise(point, footprint, sides, pitch, 1.0F, safe_div(1.0F + told, 1.0F - told), growth.draw);
     const float2 lean = growth.lean + growth.disorder * number.aside;
@@ -863,6 +864,8 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     const float clear = metal::exp(-layers);
     const float overlapping = 1.0F + cut * metal::length(lean) * stand.value / metal::min(pitch.x, pitch.y);
     const float evenly = 4.1F * (1.0F - mixing) / metal::max(many * share.x * share.y, 1.0F);
+    const float apart = 0.49F * extent.x * extent.y;
+    const float even = cut * safe_div(apart, (disorder * disorder + growth.disorder * growth.disorder) * stand.value * stand.value * many + apart);
     const float pressed = safe_div(1.0F - trodden, kept) * metal::sqrt(growth.standing * (1.0F - growth.standing));
     const float leaning = free * free * (metal::powr(1.0F + straying, 0.25F) - 1.0F);
     const float longer = metal::length_squared(float3(height_spread, unevenness, pressed));
@@ -882,7 +885,7 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
         .stand = stand + 0.5F * cut * swing(pitch),
         .lean = lean,
         .layers = layers,
-        .clumping = metal::max(0.45F * (1.0F - 1.0F / many) / overlapping - evenly, -0.9F / metal::max(layers, 1.0F)),
+        .clumping = metal::max((0.45F * (1.0F - 1.0F / many) * (1.0F - even) - 0.9F * even) / overlapping - evenly, -0.9F / metal::max(layers, 1.0F)),
         .gathering = 2.0F * bunched * cut / overlapping + growth.looped * float(strands > 1U),
         .rounding = rounding,
         .splay = splay * cut,
@@ -894,14 +897,6 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
 }
 
 // --- [SHADE]
-
-MEANING("Share of the open sky a fiber loses to those it lies under, by how many a level ray crosses above it") inline auto material_nap::lost(const float crossed) const -> float {
-    constexpr float bend = 0.79666F;
-    constexpr float middle = 0.92402F;
-    const float depth = metal::max(crossed, 0.0F);
-    const float sky = metal::fma(bend, depth, 1.0F) / (1.0F + depth * (bend + M_PI_2_F + depth * (middle + 0.5F * bend * depth)));
-    return hollow * (1.0F - sky);
-}
 
 inline auto material_nap::operator()(const Surface_state held) const -> Surface_state {
     const auto raised = [&] {

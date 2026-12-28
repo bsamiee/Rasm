@@ -76,7 +76,7 @@ extension SurfacePicture {
             SurfaceRole(viewport_texture_role.under): texture.isRaised ? nil : color.map { color in .texture(color) }
         ]
         return Pass.Plan(
-            viewport_texture_plan,
+            unsafe viewport_texture_plan,
             viewport_texturing(
                 texture: record, sheet: texture.plane?.sheet ?? upright, scene: (camera.origin.x, camera.origin.y, camera.origin.z), columns: UInt32(texture.picture.width),
                 rows: UInt32(texture.picture.height)), size: SIMD2(laid.width, laid.height), reading: reading().merging(own) { _, own in own },

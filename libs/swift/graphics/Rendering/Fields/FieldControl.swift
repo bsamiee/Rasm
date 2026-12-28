@@ -1,4 +1,4 @@
-internal import Encoding
+package import Encoding
 internal import MemberwiseInit
 public import ShadingLayout
 
@@ -132,12 +132,12 @@ extension FieldResponse.Knot {
 }
 
 extension Following: Codable {
-    internal func stated(by parts: DesignParts, lanes: Int = 4) throws(RenderingError) -> [String: JSONValue] {
+    package func stated(by parts: DesignParts, lanes: Int = 4) throws(RenderingError) -> [String: JSONValue] {
         let answer = ["field": try parts.stated(field), "lane": lane == .x ? nil : lane.stated, "reach": reach == .texel ? nil : reach.stated].compactMapValues(\.self)
         return answer.merging(response.stated(lanes: lanes)) { answer, _ in answer }
     }
 
-    internal init(_ stated: [String: JSONValue], by parts: DesignParts) throws(RenderingError) {
+    package init(_ stated: [String: JSONValue], by parts: DesignParts) throws(RenderingError) {
         let field = try parts.field(stated["field"] ?? .object(stated))
         self.init(field, lane: try parts.choice("lane", of: stated) ?? .x, reach: try parts.choice("reach", of: stated) ?? .texel, response: try FieldResponse(stated, by: parts))
     }

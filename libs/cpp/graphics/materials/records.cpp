@@ -115,11 +115,6 @@ auto is_title(const material_parameter& parameter) -> bool { return parameter.ki
 
 auto is_supplied(const material_parameter& parameter) -> bool { return (parameter.flags & material_parameter_flags_supplied) != 0U; }
 
-auto word_number(std::string_view word) -> std::uint32_t {
-    const auto held = std::ranges::fold_left(word, 0U, [](std::uint32_t sum, char byte) static { return sum * 31U + std::bit_cast<std::uint8_t>(byte); });
-    return held != 0U ? held : 1U;
-}
-
 auto is_list(const material_parameter& parameter) -> bool { return parameter.count > 0U || parameter.kind == material_parameter_kind_rows; }
 
 auto entry_size(const material_parameter& parameter, const Definition* _Nullable part) -> std::size_t {
@@ -1014,7 +1009,6 @@ struct Record_decoder {
 
 struct Writer {
     std::reference_wrapper<const Numbering> numbering;
-    std::string_view stage;
     bool limited{true};
     Record_bytes made{};
     std::vector<const Control*> unlisted{};
@@ -1075,10 +1069,12 @@ struct Writer {
                        : found != names.end() ? std::expected<std::uint32_t, Refusal>{static_cast<std::uint32_t>(found - names.begin() + 1)}
                                               : refused(material_refusal_unknown, place, std::format("is {}, no entry of {}. {}", quoted(held.name), parameter.part, offered(held.name, names)));
             };
+            const auto spoken = [&] -> std::expected<std::uint32_t, Refusal> {
+                unlisted.insert(unlisted.end(), is_title(parameter) ? 0U : 1U, &held);
+                return word_number(held.name);
+            };
             const auto number = [&] {
-                return parameter.kind == material_parameter_kind_surface ? numbering.get().surface(held.name, place)
-                       : parameter.kind == material_parameter_kind_word  ? std::expected<std::uint32_t, Refusal>{word_number(held.name)}
-                                                                         : entry();
+                return parameter.kind == material_parameter_kind_surface ? numbering.get().surface(held.name, place) : parameter.kind == material_parameter_kind_word ? spoken() : entry();
             };
             return limited ? number().transform([&](std::uint32_t found) { write(0U, found); }) : accepted();
         };
@@ -1089,9 +1085,9 @@ struct Writer {
             const auto spot = parameter.lanes == follower.lanes ? place : indexed(place, follower.first);
             const auto field = joined(spot, "field");
             const auto offset = at.offset - row.start + follower.first * word;
-            const bool marked = (parameter.flags & (material_parameter_flags_piece | material_parameter_flags_surface)) != 0U;
-            const bool once = marked || (row.list == 0U && lays_out(stage, offset));
-            const bool whole = follower.reach == field_reach_surface || (marked && ((parameter.flags | row.flags) & material_parameter_flags_surface) != 0U);
+            const bool once = (parameter.flags & (material_parameter_flags_piece | material_parameter_flags_surface)) != 0U;
+            const bool whole = follower.reach == field_reach_surface || (once && ((parameter.flags | row.flags) & material_parameter_flags_surface) != 0U);
+            const auto reach = whole ? field_reach_surface : once ? field_reach_piece : follower.reach;
             const auto fitting = [&](std::uint32_t number) -> std::expected<std::uint32_t, Refusal> {
                 const auto laid = numbering.get().fields();
                 const auto reads = reads_of(laid, number);
@@ -1102,7 +1098,7 @@ struct Writer {
                 return at.list != 0U && varies(laid, number)
                            ? refused(material_refusal_unfit, field, "varies over the surface. One list serves the whole surface, so its controls follow what is the same all over")
                        : whole && reads.reader != 0U                         ? refuse("takes one number for the whole surface", reads.reader, "the surface or its pieces")
-                       : once && reads.uneven != 0U                          ? refuse("takes one number for a whole piece", reads.uneven, "what changes inside one. Follow the field that formed it")
+                       : reach == field_reach_piece && reads.uneven != 0U    ? refuse("takes one number for a whole piece", reads.uneven, "what changes inside one. Follow the field that formed it")
                        : measure == field_measure_piece                      ? refused(material_refusal_unfit, spot, "has a knot at a share of the pieces, which no bake counts yet")
                        : measure == field_measure_area && reads.reader != 0U ? refuse("has a knot at a share of the surface, measured before there is one", reads.reader, "the surface or its pieces")
                                                                              : std::expected<std::uint32_t, Refusal>{number};
@@ -1120,9 +1116,7 @@ struct Writer {
                                     .measure = follower.response.measure},
                             .field = number,
                             .lane = follower.lane,
-                            .reach = whole  ? field_reach_surface
-                                     : once ? field_reach_piece
-                                            : follower.reach,
+                            .reach = reach,
                             .offset = static_cast<std::uint32_t>(offset),
                             .lanes = follower.lanes,
                             .scalar = parameter.scalar,
@@ -1237,11 +1231,11 @@ auto look_json(const Catalog& catalog, const Definition& definition, const glz::
                        : std::nullopt;
         };
         const auto each_lane = parameter.lanes > 1U ? member(row, "follows").and_then(lanes) : std::nullopt;
-        return each_lane.or_else([&] { return stated("values", at).transform(number); })
+        return each_lane.or_else([&] { return stated("names", at); })
+            .or_else([&] { return stated("values", at).transform(number); })
             .or_else([&] { return stated("follows", at).transform(driven); })
             .or_else([&] { return stated("responses", at); })
-            .or_else([&] { return stated("pictures", at); })
-            .or_else([&] { return stated("names", at); });
+            .or_else([&] { return stated("pictures", at); });
     };
     const auto one = [&](const material_parameter& parameter, const Definition* _Nullable part, const std::string& at) {
         const auto inner = [&] -> std::optional<glz::generic> {
@@ -1394,6 +1388,11 @@ auto offered(std::string_view wanted, std::vector<std::string> names) -> std::st
 auto shown(const glz::generic& value) -> std::string {
     const auto whole = value.dump().value_or(std::string{});
     return whole.size() > 64U ? whole.substr(0U, 61U) + "..." : whole;
+}
+
+auto word_number(std::string_view word) -> std::uint32_t {
+    const auto held = std::ranges::fold_left(word, 0U, [](std::uint32_t sum, char byte) static { return sum * 31U + std::bit_cast<std::uint8_t>(byte); });
+    return held != 0U ? held : 1U;
 }
 
 auto is_name(std::string_view text) -> bool { return !text.empty() && !text.contains('.') && !text.contains('[') && !text.contains(']'); }
@@ -1590,10 +1589,15 @@ auto Importer::step(const material_node& node, const std::string& place) const -
                             with_scalar(parameter.scalar, [&]<typename Number> { return static_cast<double>(got<Number>(own.subspan((std::size_t{index} * parameter.lanes + lane) * word))); });
                     });
                     const auto number = static_cast<std::uint32_t>(one.lanes[0]);
-                    const auto listed = [&] { return entry_at(is_list(parameter) ? indexed(at, index) : at).transform([&](const material_entry& held) { return text(held.name); }); };
-                    one.name = parameter.kind == material_parameter_kind_surface && number > 0U && surface ? surface(number)
-                               : parameter.kind == material_parameter_kind_entry && number == 0U           ? listed().value_or(std::string{})
-                                                                                                           : std::string{};
+                    const bool entry = parameter.kind == material_parameter_kind_entry;
+                    const auto listed = [&](const material_entry& held) {
+                        const auto name = text(held.name);
+                        return (entry ? number == 0U : !name.empty() && number == word_number(name)) ? name : std::string{};
+                    };
+                    const auto told = [&] { return entry_at(is_list(parameter) ? indexed(at, index) : at).transform(listed).value_or(std::string{}); };
+                    one.name = entry || parameter.kind == material_parameter_kind_word                       ? told()
+                               : parameter.kind == material_parameter_kind_surface && number > 0U && surface ? surface(number)
+                                                                                                             : std::string{};
                     one.lanes[0] = one.name.empty() ? one.lanes[0] : 0.0;
                     return one;
                 }) | std::ranges::to<std::vector>());
@@ -1727,7 +1731,7 @@ auto blank(const Definition& definition) -> Record {
 
 auto node_of(const Catalog& catalog, const Record& record, const std::string& place, const Numbering& numbering) -> std::expected<Node, Refusal> {
     const auto written = [&](const Record& held, bool limited) {
-        Writer writer{.numbering = numbering, .stage = held.definition->name, .limited = limited};
+        Writer writer{.numbering = numbering, .limited = limited};
         writer.made.record.resize(held.definition->size);
         return writer.record(held, place, {}, {}, nullptr).transform([&] { return std::move(writer); });
     };

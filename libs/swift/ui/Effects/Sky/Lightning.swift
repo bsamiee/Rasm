@@ -1,5 +1,6 @@
 internal import Darwin
 internal import EffectsLayout
+internal import Encoding
 public import Foundation
 internal import Imaging
 internal import Interface
@@ -10,7 +11,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Lightning: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct Lightning: DrawnEffect {
     public var start: UnitPoint = UnitPoint(x: 0.5, y: 0)
     public var end: UnitPoint = UnitPoint(x: 0.5, y: 1)
     public var way: [field_branch_station] = []

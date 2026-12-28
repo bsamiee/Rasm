@@ -51,12 +51,21 @@ from rasm.render.sets.commands import (
 )
 from rasm.render.sets.locks import SETTING_LOCKS
 from rasm.render.sets.members import CATEGORIES, Category, Form, KEY, Members, MemberScope, Membership, OWNERSHIP, SceneMembership, Sets
-from rasm.render.sets.setups import Capture, SetupScope
+from rasm.render.sets.setups import Capture, setup_presets
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+def _command(step: Callable[[Members, Call], Outcome[OperatorResult]], icon: "rna_enums.IconItems", invoke: Popup | None = None) -> "cached_property[Operator]":
+    """States a command of a render set that runs a step over its members."""
+
+    def made(held: "RenderSet") -> Operator:
+        return Operator.of(icon=icon, invoke=invoke)(with_service(held.bound, step))
+
+    return cached_property(made)
 
 
 class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -92,43 +101,14 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
     # --- [COMMANDS]
 
-    def _command(self, step: Callable[[Members, Call], Outcome[OperatorResult]], icon: "rna_enums.IconItems") -> Operator:
-        return Operator.of(icon=icon)(with_service(self.bound, step))
-
-    @cached_property
-    def add(self) -> Operator:
-        """Command that copies the source scene as a member."""
-        return self._command(render_set_add, "ADD")
-
-    @cached_property
-    def add_cameras(self) -> Operator:
-        """Command that gives each camera a member of its own."""
-        return self._command(render_set_cameras, "CAMERA_DATA")
-
-    @cached_property
-    def adopt(self) -> Operator:
-        """Command that takes the other scenes of the file in as members."""
-        return self._command(render_set_adopt, "IMPORT")
-
-    @cached_property
-    def restore(self) -> Operator:
-        """Command that removes every copied member."""
-        return self._command(render_set_restore, "SCENE_DATA")
-
-    @cached_property
-    def remove(self) -> Operator:
-        """Command that removes the member shown."""
-        return self._command(render_set_remove, "REMOVE")
-
-    @cached_property
-    def share_contents(self) -> Operator:
-        """Command that links the world and new objects of a member to the others."""
-        return self._command(render_set_share_contents, "LINKED")
-
-    @cached_property
-    def unsync(self) -> Operator:
-        """Command that takes back what syncing wrote."""
-        return self._command(render_set_unsync, "LOOP_BACK")
+    add = _command(render_set_add, "ADD")
+    add_cameras = _command(render_set_cameras, "CAMERA_DATA")
+    adopt = _command(render_set_adopt, "IMPORT")
+    restore = _command(render_set_restore, "SCENE_DATA")
+    remove = _command(render_set_remove, "REMOVE")
+    share_contents = _command(render_set_share_contents, "LINKED")
+    unsync = _command(render_set_unsync, "LOOP_BACK")
+    lock = _command(render_set_lock, "LOCKED", Popup.dialog(message="Unlocking never-synced member copies every category from source", suppressible=True))
 
     @cached_property
     def convert(self) -> Operator[Converting]:
@@ -142,19 +122,12 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         return Operator.of(Converting, icon="ARROW_LEFTRIGHT", invoke=invoke)(with_service(self.bound, render_set_convert))
 
     @cached_property
-    def lock(self) -> Operator:
-        """Command that keeps a member from edits of the others, or lets them through again."""
-        invoke = Popup.dialog(message="Unlocking never-synced member copies every category from source", suppressible=True)
-        return Operator.of(icon="LOCKED", invoke=invoke)(with_service(self.bound, render_set_lock))
-
-    @cached_property
     def syncs(self) -> tuple[Operator, ...]:
         """One sync command per category, keyed by its category and confirmed with its change counts."""
 
         def message(category: Category, call: Call) -> Outcome[str]:
             def transfers(members: Members) -> Outcome[tuple[Mapping[str, Value], ...]]:
-                owners = MemberScope(members=members, owner_type=category.root, unlocked=True).owners(call.context)
-                return combined(members.captured(category, call.context), owners).bind(partial(members.transfers, category))
+                return combined(members.captured(category, call.context), MemberScope(members, category.root).owners(call.context)).bind(partial(members.transfers, category))
 
             def counted(rows: tuple[Mapping[str, Value], ...]) -> str:
                 return f"Writes {sum(map(len, rows))} {category.title} settings across {sum(map(bool, rows))} render sets"
@@ -173,13 +146,12 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
     @staticmethod
     def _presets(members: Members, category: Category) -> Menu:
         paths = tuple(descriptor.path for descriptor in members.categories[category])
-        return PresetList.settings(category.preset, MemberScope(members=members, owner_type=category.root, unlocked=True), paths).menu()
+        return PresetList.settings(category.preset, MemberScope(members, category.root), paths).menu()
 
     def rows(self, members: Members) -> tuple[Content, ...]:
         """Capture rows, member lists, and one settings matrix per category with its setting locks."""
-        scope = SetupScope(members=members, capture=self.capture)
         return (
-            *self.capture.rows(members, scope),
+            *self.capture.rows(members, setup_presets(members, self.capture)),
             Property(DataPath(bpy.types.WindowManager, f"{members.sets.name}.across")),
             UIList(
                 key="render_set_scenes",
@@ -203,7 +175,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                     key=category.key,
                     items=(
                         Table.settings(
-                            MemberScope(members=members, owner_type=category.root, unlocked=False),
+                            MemberScope(members, category.root, unlocked=False),
                             tuple(descriptor.path for descriptor in members.categories[category]),
                             beside=lambda setting: SETTING_LOCKS.row(setting.path),
                         ),
@@ -221,12 +193,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         return Panel(
             key=self.key,
             items=(Layout(build=lambda addon: self.controls[addon].map(lambda built: built[1]), prerequisites=(self,)),),
-            header=(
-                Layout(
-                    build=lambda addon: self.controls[addon].map(lambda built: (Button(SetupScope(members=built[0], capture=self.capture).listing.menu(), text="", icon="PRESET"),)),
-                    prerequisites=(self,),
-                ),
-            ),
+            header=(Layout(build=lambda addon: self.controls[addon].map(lambda built: (Button(setup_presets(built[0], self.capture).menu(), text="", icon="PRESET"),)), prerequisites=(self,)),),
             default_closed=True,
         )
 
@@ -261,7 +228,6 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                         )
                     )
 
-                listing = SetupScope(members=members, capture=self.capture).listing
                 return (
                     OWNERSHIP,
                     SETTING_LOCKS.operator,
@@ -275,7 +241,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                         items=(
                             *map(Button, (self.add, self.add_cameras, self.adopt, self.restore, self.share_contents, *self.syncs, self.unsync)),
                             Button(self.convert),
-                            Button(listing.menu()),
+                            Button(setup_presets(members, self.capture).menu()),
                             *(Button(self._presets(members, category)) for category in self.categories),
                         ),
                     ),

@@ -28,7 +28,7 @@ typedef struct material_followed {
     uint64_t samples MEANING("GPU address of one Field_sample for each texel of the tile");
 #endif
     field_lane lane;
-    uint32_t reserved;
+    uint32_t each MEANING("Samples from one texel to the next, 0 where one serves the whole surface");
 } material_followed;
 
 ROWS(field_control);
@@ -62,11 +62,12 @@ struct Stage_controls {
     constant material_following& following;
     uint texel;
 
-    auto level(const uint entry) const -> Dual<2> {
+    auto sampled(const uint entry) const -> Field_sample {
         const material_followed followed = following.followed.first[entry];
-        const Field_sample sample = followed.samples[texel];
-        return sample.lane(followed.lane);
+        return followed.samples[followed.each * texel];
     }
+
+    auto level(const uint entry) const -> Dual<2> { return sampled(entry).lane(following.followed.first[entry].lane); }
 
     static auto change(const Dual<2> level) -> float { return metal::sqrt(metal::length_squared(level.slope) + level.slope_variance()); }
 
@@ -80,7 +81,7 @@ struct Stage_controls {
     auto hidden_share() const -> float {
         return fold(Steps<field_controls_limit>(following.controls.count), 0.0F, [&](const uint index, const float held) {
             const field_control control = following.controls.first[index];
-            const auto found = [&] { return control.hidden(following.followed.first[control.field - 1U].samples[texel], [&](const uint knot) { return control.response.knots.first[knot]; }); };
+            const auto found = [&] { return control.hidden(sampled(control.field - 1U), [&](const uint knot) { return control.response.knots.first[knot]; }); };
             return control.offset == __builtin_offsetof(Stage, share) && control.rows == 0U ? found() : held;
         });
     }
@@ -91,7 +92,7 @@ struct Stage_controls {
         each(Steps<field_controls_limit>(following.controls.count), [&](const uint index) {
             const field_control control = following.controls.first[index];
             const uint entry = control.field - 1U;
-            const Field_sample sample = following.followed.first[entry].samples[texel];
+            const Field_sample sample = sampled(entry);
             const auto knots = [&](const uint knot) { return control.response.knots.first[knot]; };
             const bool moves = entry == moved && control.scalar == parameter_scalar_float32;
             control.store(control(sample, knots, moves ? step : 0.0F), bytes);
@@ -105,8 +106,9 @@ struct Surface_places {
     Surface_location stock;
     Surface_location within;
 
-    MEANING("Where a surface is read: at its texel, or in the middle of the piece there or of the whole, by steps as wide as either") [[gnu::always_inline]] static auto of(
-        const thread Surface_state& held, const field_reach reach, const constant Material_region& region) -> Surface_places {
+    MEANING("Where a surface is read: at its texel, or in the middle of the piece there or of the whole, by steps as wide as either. The whole of an object is read at its origin")
+    [[gnu::always_inline]] static auto
+    of(const thread Surface_state& held, const field_reach reach, const constant Material_region& region) -> Surface_places {
         const Surface_location within = held.unit.within;
         const float2 half_extent = float3(held.unit.half_extent).xy;
         const auto piece = [&]() __attribute__((always_inline)) -> Surface_places {
@@ -122,7 +124,8 @@ struct Surface_places {
             return {over(held.site), over(held.stock), over(within)};
         };
         const auto surface = [&]() __attribute__((always_inline)) -> Surface_places {
-            const float2 size = size_of(region);
+            const bool solid = region.solid != 0U || held.surroundings.rightward * held.site.outward < 0.0F;
+            const float2 size = solid ? float2(0.0F) : size_of(region);
             const Surface_location whole = tiled(placed(planar(float3(0.5F * size, 0.0F), size), region), region);
             return {whole, whole, whole * float3(1.0F, -1.0F, 1.0F)};
         };
@@ -184,7 +187,7 @@ struct Material_host {
     MEANING("A property its relief was measured for within a radius, with what is known of the object there. The sky holds the share open in its fourth lane") [[gnu::always_inline]] auto measured(
         const metal_table_texture map, const uint property, const float radius) const -> Field_sample {
         const Surface_location site = places().site;
-        const Raster_place seat = once() ? Raster_place::of(within(site, region), region) : raster_place(texel.pixel, site, region);
+        const Raster_place seat = raster_place(texel.pixel, site, region);
         const bool opens = property == uint(material_property_sky);
         const auto over = [&] {
             const auto held = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
@@ -262,7 +265,7 @@ template <auto... Part, typename Stage>
     return fold(Steps<field_controls_limit>(controls.carried()), depth, [&](const uint entry, const Dual<2> sum) __attribute__((always_inline)) {
         const Dual<2> level = controls.level(entry);
         const float step = controls.step(level);
-        const auto moved = [&]() __attribute__((always_inline)) { return sum + level.mapped(0.0F, (depth_in(stated<Part...>(controls.at(entry, step)).lost(held)).value - depth.value) / step); };
+        const auto moved = [&]() __attribute__((always_inline)) { return sum + level.mapped(0.0F, (stated<Part...>(controls.at(entry, step)).lost(held).depth.value - depth.value) / step); };
         return controls.change(level) > 0.0F ? moved() : sum;
     });
 }
@@ -313,9 +316,9 @@ template <typename Stage, auto... Part>
     const uint index = Bake_pixel{region}.index;
     const Surface_state held = before[index];
     const auto controls = [&] { return Stage_controls<Stage>{record, following, index}; };
-    const auto loss = material_is_varied ? stated<Part...>(controls().at(~0U, 0.0F)).lost(held) : stated<Part...>(Stage(record)).lost(held);
-    losses[index] = Stored_loss::of(material_is_varied ? depth_following<Part...>(controls(), held, depth_in(loss)) : depth_in(loss));
-    keep_place(loss, places, index);
+    const Surface_loss loss = material_is_varied ? stated<Part...>(controls().at(~0U, 0.0F)).lost(held) : stated<Part...>(Stage(record)).lost(held);
+    losses[index] = Stored_loss::of(material_is_varied ? depth_following<Part...>(controls(), held, loss.depth) : loss.depth, loss.struck);
+    Stage::moves ? void(places[index] = loss.site) : void();
 }
 
 template <typename... Type>
@@ -338,7 +341,8 @@ template <typename... Type>
         const Surface_state held = material_has_losses ? past().given(before[texel.index]) : before[texel.index];
         const Material_host<decltype(pages)> host{held, surfaces, region, Field_textures::behind(chain, size_of(region)), texel, pages, supplies, reach};
         fields_taken(chain, Field_types<Type...>{}, Field_site(host.places().site), host, [&](const uint index, const Field_sample found) {
-            after[index * region.stride * region.stride + texel.index] = host.once() ? Field_sample(found.value) : found;
+            const uint samples = reach == field_reach_surface ? 1U : region.stride * region.stride;
+            after[index * samples + texel.index] = host.once() ? Field_sample(found.value) : found;
         });
     };
     const bool skips = material_has_losses ? past().skipped() : false;
@@ -355,12 +359,20 @@ template <typename Record>
 
 #define MATERIAL_SPACINGS(record) INSTANTIATE(#record "_spacings", kernel, material_stated_steps, record)
 
+template <typename Record>
+[[kernel]] void material_stated_span(const device Record& record [[buffer(0)]], device float& span [[buffer(1)]]) {
+    const Record own = record;
+    span = own.spanned();
+}
+
+#define MATERIAL_SPAN(record) INSTANTIATE(#record "_span", kernel, material_stated_span, record)
+
 #define MATERIAL_STAGE(stage, ...) INSTANTIATE(#stage, kernel, material_formed, stage, false __VA_OPT__(, ) __VA_ARGS__)
 
 #if __has_include(<metal_kernels>)
 template <typename Stage>
 [[kernel]] void material_loss_kind(device Material_loss& kind [[buffer(0)]]) {
-    kind = displaces<Stage>() ? material_loss_broken : material_loss_worn;
+    kind = Stage::moves ? material_loss_broken : material_loss_worn;
 }
 
 #define MATERIAL_LOSS_KIND(stage) \
@@ -382,5 +394,7 @@ template <typename Stage>
 #define MATERIAL_LOSS(stage, ...) typedef stage material_lost_##stage __VA_OPT__(ANNOTATED("parts", #__VA_ARGS__))
 
 #define MATERIAL_SPACINGS(record)
+
+#define MATERIAL_SPAN(record)
 
 #endif

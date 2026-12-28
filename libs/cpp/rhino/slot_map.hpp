@@ -33,6 +33,8 @@ class Slot_map {
     } || (std::is_move_constructible_v<Value> && std::is_invocable_r_v<std::expected<Value, Rhino_error>, Make, Args...>);
 
 public:
+    static constexpr decltype(Key::pool) pool_count{1U};
+
     explicit Slot_map(decltype(Key::pool) serial) noexcept(std::is_nothrow_default_constructible_v<decltype(slots_)>)
         : serial_{serial} {}
 

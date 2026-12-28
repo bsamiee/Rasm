@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ankerl/unordered_dense.h>
+#include <boost/scope/scope_exit.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -122,6 +123,11 @@ private:
     std::atomic_bool registered_{};
 };
 
+struct Lease {
+    std::shared_ptr<const void> held;
+    std::function<std::expected<void, Rhino_error>()> restore{};
+};
+
 template <typename Value>
 class Process_slots {
 public:
@@ -140,6 +146,24 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <std::invocable End>
+    requires std::copy_constructible<End>
+auto held_until(End end) -> std::shared_ptr<const void> {
+    const auto finish = [release = std::move(end)] noexcept { contain(release); };
+    return std::make_shared<const boost::scope::scope_exit<std::remove_const_t<decltype(finish)>>>(finish);
+}
+
+template <typename Value, std::invocable Make>
+auto shared_while_held(std::weak_ptr<Value>& current, Make make) -> std::shared_ptr<Value> {
+    const auto start = [&] {
+        std::shared_ptr<Value> made = std::invoke(make);
+        current = made;
+        return made;
+    };
+    auto held = current.lock();
+    return held ? std::move(held) : start();
+}
 
 constexpr auto require_callbacks(const Callback_table auto& callbacks) noexcept -> std::expected<void, Rhino_error> { return data::outcomes::require(callbacks.on != nullptr, Rhino_error::invalid); }
 

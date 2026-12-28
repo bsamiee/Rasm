@@ -1,14 +1,16 @@
 internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
-public import SwiftUI
+public import Rendering
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct PixelLoupe: DrawnEffect {
-    @MemberwiseInit(.public) public struct Lens: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct PixelLoupe: DrawnEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Lens: Equatable, Sendable {
         public var center: LayerPosition
         public var zoom: CGFloat
         public var outline: LayerOutline = .rounded()
@@ -18,7 +20,7 @@ public import SwiftUI
     }
 
     public var lenses: [Lens]
-    public var picture: Image? = nil
+    public var picture: FieldPicture? = nil
     public var squares: ClosedRange<Float> = 5...7
     public var grid: EffectColor? = nil
     public var mark: EffectColor = .white
@@ -41,7 +43,7 @@ public import SwiftUI
         record.line = Float(line.map(frame.points) ?? (isIncreased ? 2 : 1) * Double(context.pixelLength))
         (record.lenses, record.pictured) = (UInt32(records.count), picture == nil ? 0 : 1)
         let (reach, spread) = placed.reduce((CGSize.zero, CGSize.zero)) { held, lens in (held.0.covering(lens.reach), held.1.covering(lens.spread)) }
-        let shown = (placed.map(\.edge.image) + [picture]).shared
+        let shown = (placed.map(\.edge.picture) + [picture]).shared
         return EffectDraw(
             record, payload: placed.map(\.edge).joined(source: .regions).rows(after: RecordRows(records)), picture: shown.picture, reach: picture == nil ? reach : .zero, spread: spread,
             refusal: shown.refusal)

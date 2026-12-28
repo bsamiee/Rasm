@@ -33,17 +33,6 @@ def place_effect(extension: Extension, addon: Addon) -> EffectPlacement:
 
 
 @pytest.fixture
-def image_area(scene: bpy.types.Scene) -> tuple[bpy.types.Window, bpy.types.Area]:
-    """Turns the largest area of the window that shows the scene into an Image Editor."""
-    manager = bpy.context.window_manager
-    assert manager is not None
-    (window,) = (window for window in manager.windows if window.scene == scene)
-    area = max(window.screen.areas, key=lambda entry: entry.width * entry.height)
-    area.type = "IMAGE_EDITOR"
-    return window, area
-
-
-@pytest.fixture
 def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterator[Callable[[Path, RenderScope, RunSettings], tuple[RenderQueue, Run, HostCommands]]]:
     """Owns the preference mutations and preparation subprocess for one case."""
     row = extension.module("queue").batch

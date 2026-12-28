@@ -31,7 +31,6 @@ from rasm.rasters.sampling.noise import stream, Stripes
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -216,8 +215,6 @@ class FilmDamage(StagedEffect, frozen=True, kw_only=True):
             .bind(lambda film: kept(self.gate, lambda part: averaged(partial(part.opened, namespace, extent, seed=seed)), precision).bind(partial(projected, film)))
         )
 
-    requested = PassRequest(precise=True)
-
 
 class LightLeak(CompositorRecord, frozen=True, kw_only=True):
     """Warm light spilling in from one side of the frame.
@@ -246,8 +243,6 @@ class LightLeak(CompositorRecord, frozen=True, kw_only=True):
         density, _ = self.texture.sampled(frame.point, stream=stream(LightLeak))
         light = falling * falling * (1.0 - (1.0 - density) * self.unevenness) * math("POWER", 2.0, self.intensity)
         return Ok(add_light(inputs.color, vector_math("SCALE", self.color, light)))
-
-    requested = PassRequest(precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

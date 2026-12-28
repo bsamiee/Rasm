@@ -26,6 +26,8 @@ from mypy.nodes import (
     GDEF,
     GeneratorExpr,
     IfStmt,
+    Import,
+    ImportFrom,
     ListComprehension,
     ListExpr,
     MemberExpr,
@@ -144,11 +146,18 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
 
     @cached_property
     def reexports(self) -> frozenset[StrExpr]:
-        """Exported items naming an imported module or a declaration whose fullname lies outside the module."""
+        """Exported items naming an imported module or a declaration whose fullname lies outside the module, less what the module imports in a `with` block, under settings each consumer would have to repeat."""
+        guarded = frozenset(
+            alias or name.partition(".")[0]
+            for block in self.nodes(WithStmt)
+            for found in walked(block.body, Import, ImportFrom)
+            for name, alias in (found.ids if isinstance(found, Import) else found.names)
+        )
         return frozenset(
             item
             for item in self.exports
-            if (symbol := self.tree.names.get(item.value)) is not None
+            if item.value not in guarded
+            and (symbol := self.tree.names.get(item.value)) is not None
             and symbol.node is not None
             and (isinstance(symbol.node, MypyFile) or symbol.node.fullname != f"{self.tree.fullname}.{item.value}")
         )

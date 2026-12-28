@@ -1,16 +1,29 @@
 {
-    "imaging_codec_motion": {
-        "picture": { "source": "Settings chosen by eye", "pace": 1.0, "known": 0.25, "unknown": "neighboring" },
-        "clip": { "source": "Settings chosen by eye", "pace": 1.0, "known": 0.25, "unknown": "kept" }
-    },
+    "imaging_codec_motion": { "picture": { "source": "Settings chosen by eye", "pace": 1.0, "known": 0.25, "unknown": "neighboring" }, "clip": { "source": "Settings chosen by eye", "pace": 1.0, "known": 0.25, "unknown": "kept" } },
     "imaging_codec_partition": {
         "quadtree": { "source": "Blocks of 8 to 64 pixels and vectors of a quarter pixel, as in HEVC", "largest": 64, "smallest": 8, "spread": 1.0, "precision": 4.0 },
         "macroblock": { "source": "Macroblocks of 16 pixels and vectors of half a pixel, as in MPEG-2", "largest": 16, "smallest": 16, "precision": 2.0 }
     },
     "imaging_codec_stream": {
         "clean": { "source": "Settings chosen by eye", "motion": "picture", "drag": "clip", "partition": "quadtree", "correction": { "quality": 40, "color": "ratio420" }, "tolerance": 4.0, "smoothing": 0.04, "group": 48 },
-        "packet_loss": { "base": "clean", "source": "Settings chosen by eye", "partition": "macroblock", "damage": { "pictures": [0.004, 0.008], "blocks": [0.004, 0.008], "corrections": [0.002, 0.004], "vectors": 0.002, "heals": 0.02, "stray": 24.0, "drift": 0.05, "slice": 40 }, "correction": { "quality": 30, "color": "ratio420" } },
+        "packet_loss": {
+            "base": "clean",
+            "source": "Settings chosen by eye",
+            "partition": "macroblock",
+            "damage": { "pictures": [0.004, 0.008], "blocks": [0.004, 0.008], "corrections": [0.002, 0.004], "vectors": 0.002, "heals": 0.02, "stray": 24.0, "drift": 0.05, "slice": 40 },
+            "correction": { "quality": 30, "color": "ratio420" }
+        },
         "stale_color": { "base": "clean", "source": "Settings chosen by eye", "damage": { "pictures": [0.0, 1.0], "blocks": [0.0, 1.0], "corrections": [0.0, 1.0] }, "smoothing": 0.0, "group": 0 },
-        "datamosh": { "base": "clean", "source": "Settings chosen by eye", "synonyms": ["pixel bleeding", "compression artifact"], "partition": "macroblock", "damage": { "pictures": [1.0, 1.0], "corrections": [1.0, 1.0] }, "correction": { "quality": 60, "color": "ratio420" }, "tolerance": 8.0, "smoothing": 0.0, "group": 0 }
+        "datamosh": {
+            "base": "clean",
+            "source": "Settings chosen by eye",
+            "synonyms": ["pixel bleeding", "compression artifact"],
+            "partition": "macroblock",
+            "damage": { "pictures": [1.0, 1.0], "corrections": [1.0, 1.0] },
+            "correction": { "quality": 60, "color": "ratio420" },
+            "tolerance": 8.0,
+            "smoothing": 0.0,
+            "group": 0
+        }
     }
 }

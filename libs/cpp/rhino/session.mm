@@ -55,6 +55,7 @@
 #include "rhino/widgets/interaction/gestures.hpp"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hpp"
+#include "slot_map.hpp"
 #include "threads.hpp"
 
 using data::outcomes::all;
@@ -71,23 +72,22 @@ namespace {
 
 struct Session final : values::Protected_region::Retire_node {
     std::stop_source closing{};
-    const std::unique_ptr<rhino::document::Leases> document;
+    values::Slot_map<values::Lease> leases;
     const std::unique_ptr<rhino::events::Watchers> events;
-    const std::unique_ptr<rhino::render::Display_updates> render;
     const std::unique_ptr<rhino::render::Realtime_modes> realtime;
     const std::shared_ptr<rhino::viewport::Displays> viewport;
     const std::unique_ptr<rhino::shading::Shadings> shading;
     const std::unique_ptr<rhino::widgets::State> widgets;
 
-    explicit Session(const ON_UUID& product);
+    Session(const ON_UUID& product, std::uint32_t& next_pool);
     ~Session() noexcept;
 };
 
 class Sessions {
 public:
     static auto open(const ON_UUID& product) -> rhino_session* {
-        const auto owner = std::make_shared<Session>(product);
         auto& sessions = registry();
+        const auto owner = std::make_shared<Session>(product, sessions.next_pool_);
         return sessions.gate_.run([&] {
             auto* const identity = std::bit_cast<rhino_session*>(++sessions.last_);
             sessions.live_.emplace(identity, owner);
@@ -122,6 +122,7 @@ private:
     }
 
     std::uintptr_t last_{};
+    std::uint32_t next_pool_{1U};
     ankerl::unordered_dense::map<const rhino_session*, std::shared_ptr<Session>> live_{};
     values::Unfair_lock gate_{};
 };
@@ -132,22 +133,20 @@ private:
 
 namespace {
 
-auto reserve_pools(std::uint32_t count) -> std::uint32_t {
-    static constinit std::uint32_t next{1U};
-    const auto end = values::bounded_count<std::uint32_t>(std::uint64_t{next} + count).value();
-    return std::exchange(next, end);
+template <typename Owner>
+auto pools_of(std::uint32_t& next) -> std::uint32_t {
+    return std::exchange(next, next + Owner::pool_count);
 }
 
 }
 
-Session::Session(const ON_UUID& product)
-    : document{std::make_unique<rhino::document::Leases>(reserve_pools(rhino::document::Leases::pool_count))},
-      events{std::make_unique<rhino::events::Watchers>(product, reserve_pools(rhino::events::Watchers::pool_count), closing.get_token())},
-      render{std::make_unique<rhino::render::Display_updates>(reserve_pools(rhino::render::Display_updates::pool_count))},
-      realtime{std::make_unique<rhino::render::Realtime_modes>(reserve_pools(rhino::render::Realtime_modes::pool_count), closing.get_token())},
-      viewport{std::make_shared<rhino::viewport::Displays>(reserve_pools(rhino::viewport::Displays::pool_count), closing.get_token())},
-      shading{std::make_unique<rhino::shading::Shadings>(reserve_pools(rhino::shading::Shadings::pool_count), closing.get_token())},
-      widgets{std::make_unique<rhino::widgets::State>(product, viewport, reserve_pools(rhino::widgets::State::pool_count))} {}
+Session::Session(const ON_UUID& product, std::uint32_t& next_pool)
+    : leases{pools_of<values::Slot_map<values::Lease>>(next_pool)},
+      events{std::make_unique<rhino::events::Watchers>(product, pools_of<rhino::events::Watchers>(next_pool), closing.get_token())},
+      realtime{std::make_unique<rhino::render::Realtime_modes>(pools_of<rhino::render::Realtime_modes>(next_pool), closing.get_token())},
+      viewport{std::make_shared<rhino::viewport::Displays>(pools_of<rhino::viewport::Displays>(next_pool), closing.get_token())},
+      shading{std::make_unique<rhino::shading::Shadings>(pools_of<rhino::shading::Shadings>(next_pool), closing.get_token())},
+      widgets{std::make_unique<rhino::widgets::State>(product, viewport, pools_of<rhino::widgets::State>(next_pool))} {}
 
 Session::~Session() noexcept = default;
 
@@ -158,9 +157,8 @@ auto release(Session& session, rhino_handle handle) -> std::expected<void, value
         return [&component, handle](
                    values::Rhino_error refusal) { return refusal == values::Rhino_error::mismatched ? component.release(handle) : std::expected<void, values::Rhino_error>{std::unexpected{refusal}}; };
     };
-    return session.document->release(handle)
+    return all(session.leases.take(handle))
         .or_else(otherwise(*session.events))
-        .or_else(otherwise(*session.render))
         .or_else(otherwise(*session.realtime))
         .or_else(otherwise(*session.viewport))
         .or_else(otherwise(*session.shading))
@@ -191,6 +189,11 @@ auto entry(const rhino_session* _Nullable session, std::optional<Out&> out, Work
     return values::boundary(out, with_session<Path...>(session, std::forward<Work>(work)), lent...);
 }
 
+template <auto Open, typename... Args>
+auto lease(const rhino_session* _Nullable session, rhino_handle* _Nullable handle, Args... args) noexcept -> rhino_status {
+    return entry(session, borrowed(handle), [args...](Session& held) { return held.leases.add([&] { return Open(args...); }); });
+}
+
 }
 
 // --- [INTERFACE]
@@ -217,23 +220,20 @@ extern "C" rhino_status rhino_session_release(rhino_session* session, rhino_hand
 
 // --- [DOCUMENT_STATE]
 
-extern "C" rhino_status rhino_snapshot_temporary_save(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept {
-    return entry<&Session::document>(session, borrowed(handle), std::bind_back(&document::Leases::save_snapshot, document));
-}
+extern "C" rhino_status rhino_snapshot_temporary_save(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept { return lease<document::save_snapshot>(session, handle, document); }
 
 extern "C" rhino_status rhino_snapshot_temporary_restore(rhino_session* session, rhino_handle handle) noexcept {
-    return entry<&Session::document>(session, std::bind_back(&document::Leases::restore_snapshot, handle));
+    return entry(session, [handle](const Session& held) {
+        return held.leases.copy(handle).and_then(
+            [](const values::Lease& saved) static { return require(static_cast<bool>(saved.restore), values::Rhino_error::mismatched).and_then([&saved] { return saved.restore(); }); });
+    });
 }
 
-extern "C" rhino_status rhino_history_recording_pause(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept {
-    return entry<&Session::document>(session, borrowed(handle), std::bind_back(&document::Leases::pause_history, document));
-}
+extern "C" rhino_status rhino_history_recording_pause(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept { return lease<document::pause_history>(session, handle, document); }
 
 // --- [EVENTS]
 
-extern "C" rhino_status rhino_main_loop_hold_add(rhino_session* session, rhino_handle* handle) noexcept {
-    return entry<&Session::events>(session, borrowed(handle), &events::Watchers::continue_main_loop);
-}
+extern "C" rhino_status rhino_main_loop_hold_add(rhino_session* session, rhino_handle* handle) noexcept { return lease<events::continue_main_loop>(session, handle); }
 
 extern "C" rhino_status rhino_watch_register(rhino_session* session, const rhino_watch* watch, rhino_watch_callbacks callbacks, rhino_handle* handle) noexcept {
     return entry<&Session::events>(session, borrowed(handle), std::bind_back(&events::Watchers::watch, callbacks), borrowed(watch));
@@ -242,7 +242,7 @@ extern "C" rhino_status rhino_watch_register(rhino_session* session, const rhino
 // --- [RENDER_UPDATES]
 
 extern "C" rhino_status rhino_content_hold_add(rhino_session* session, int32_t expected_changes, bool wait_cursor, rhino_handle* handle) noexcept {
-    return entry<&Session::render>(session, borrowed(handle), std::bind_back(&render::Display_updates::begin, expected_changes, wait_cursor));
+    return lease<render::hold_content_changes>(session, handle, expected_changes, wait_cursor);
 }
 
 // --- [REALTIME_MODES]
@@ -388,7 +388,7 @@ extern "C" rhino_status rhino_host_lists_read(rhino_session* session, rhino_obje
     return entry<&Session::widgets>(
         session,
         [object](widgets::State& held, const rhino_rows& receiver) {
-            return values::object_of(object).transform([&](const CRhinoObject& found) { values::deliver(receiver, widgets::widgets_of(held, found)); });
+            return values::object_of(object).and_then([&](const CRhinoObject& found) { return values::answer(receiver, widgets::widgets_of(held, found)); });
         },
         values::receiver_of(handles));
 }

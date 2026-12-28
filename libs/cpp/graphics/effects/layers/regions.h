@@ -143,8 +143,8 @@ struct Region_shape {
     }
 
     auto place(const float2 local, const Shape_contour contour) const -> Outline_place {
-        const float outer = metal::abs(shape_sample(whole, local).distance);
-        const float inner = hole > 0.0F ? metal::abs(shape_sample(opening(), local).distance) : INFINITY;
+        const float outer = metal::abs(whole(local.x, local.y).distance);
+        const float inner = hole > 0.0F ? metal::abs(opening()(local.x, local.y).distance) : INFINITY;
         const auto swept = [&]() -> Outline_place {
             const float radius = metal::min(whole.half_size.x, whole.half_size.y);
             const float opened = hole * radius;
@@ -184,23 +184,6 @@ static inline auto region_outside(const float2 point, const effect_layer_region 
     return metal::max(metal::max(beyond.x, beyond.y) - region.growth, 0.0F);
 }
 
-static inline auto region_traced(const Site at, const effect_layer_region region) -> Shape_contour {
-    const float2 point = at.position - at.bounds.xy;
-    const float4 part = region.part[2] > 0.0F ? float4(region.part) : float4(0.0F, 0.0F, 1.0F, 1.0F);
-    const float2 inset = metal::min(0.5F / metal::max(at.image.size() * part.zw, 1.0F), 0.5F);
-    const auto measured = [&](const float2 local) {
-        const float2 place = metal::clamp((local - region.rectangle.xy) / region.rectangle.zw, inset, 1.0F - inset);
-        const float3 levels = at.image.sample(part.xy + part.zw * place).rgb;
-        const float held = region.tracing == effect_layer_tracing_multichannel ? metal::median3(levels.r, levels.g, levels.b) : levels.r;
-        const float distance = region.range * (region.tracing == effect_layer_tracing_level ? 2.0F * held - 1.0F : held);
-        const float beyond = region_outside(local, with<&effect_layer_region::growth>(region, 0.0F));
-        return beyond > 0.0F ? metal::max(distance, 0.0F) + beyond : distance;
-    };
-    const float2 step(at.pixel, 0.0F);
-    const float2 rise(measured(point + step) - measured(point - step), measured(point + step.yx) - measured(point - step.yx));
-    return {measured(point), rise / (2.0F * at.pixel)};
-}
-
 static inline auto region_contour(const Site at, const effect_layer_region region) -> Shape_contour {
     const float2 point = at.position - at.bounds.xy;
     const auto walled = [&]() -> Shape_contour {
@@ -213,8 +196,23 @@ static inline auto region_contour(const Site at, const effect_layer_region regio
         const Outline_side nearest = walked.side();
         return {nearest.level, nearest.normal};
     };
+    const auto traced = [&]() -> Shape_contour {
+        const float4 part = region.part[2] > 0.0F ? float4(region.part) : float4(0.0F, 0.0F, 1.0F, 1.0F);
+        const float2 inset = metal::min(0.5F / metal::max(at.image.size() * part.zw, 1.0F), 0.5F);
+        const auto measured = [&](const float2 local) {
+            const float2 place = metal::clamp((local - region.rectangle.xy) / region.rectangle.zw, inset, 1.0F - inset);
+            const float3 levels = at.image.sample(part.xy + part.zw * place).rgb;
+            const float held = region.tracing == effect_layer_tracing_multichannel ? metal::median3(levels.r, levels.g, levels.b) : levels.r;
+            const float distance = region.range * (region.tracing == effect_layer_tracing_level ? 2.0F * held - 1.0F : held);
+            const float beyond = region_outside(local, with<&effect_layer_region::growth>(region, 0.0F));
+            return beyond > 0.0F ? metal::max(distance, 0.0F) + beyond : distance;
+        };
+        const float2 step(at.pixel, 0.0F);
+        const float2 rise(measured(point + step) - measured(point - step), measured(point + step.yx) - measured(point - step.yx));
+        return {measured(point), rise / (2.0F * at.pixel)};
+    };
     const auto shaped = [&] { return Shape_contour::of(Region_shape::of(region), point - region_middle(region)); };
-    const auto drawn = [&] { return region.sides > 0U ? walled() : region.tracing != effect_layer_tracing_none ? region_traced(at, region) : shaped(); };
+    const auto drawn = [&] { return region.sides > 0U ? walled() : region.tracing != effect_layer_tracing_none ? traced() : shaped(); };
     return metal::all(region.rectangle.zw > 0.0F) ? drawn().grown(region.growth) : Shape_contour{INFINITY, float2(0.0F), 0.0F};
 }
 

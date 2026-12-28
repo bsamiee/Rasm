@@ -59,7 +59,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_paper {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the fibers and their size") USUAL(0.4F, 0.9F);
     float diffuse_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the diffuse falloff by loose fibers") USUAL(0.2F, 0.8F);
     float brightener PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ultraviolet the sheet takes in that a brightener gives back as blue light") USUAL(0.0F, 0.6F);
-    float remaining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet still there, below 1 where it was cut or eaten away");
+    float missing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet cut or eaten away. A picture or shape draws the hole");
     uint32_t seed MEANING("Draw of the vat");
 #ifdef __METAL_VERSION__
     auto spacings() const -> metal::array<Pattern_steps, 1> { return {{mold.wires.step()}}; }
@@ -179,13 +179,13 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
         &metal_surface_properties::opacity>(shading::lit_through(dielectric_surface(float3(1.0F), roughness), strewn.light[0] * 0.5F + strewn.light[1] * 0.5F),
         diffuse_roughness,
         float4(float3(caliper), 1.0F),
-        caliper * mass.value,
+        caliper * mass.value + grade.pressed * thinned.value,
         float4(brightener_light, brightener),
-        remaining * shape_coverage(rim).value);
+        (1.0F - missing) * shape_coverage(rim).value);
     return held.replaced(sheet, 1.0F, held.constituent)
         .with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::edge, &Surface_state::boundary_distance, &Surface_state::element>(
             open * (1.0F - sizing), mass * caliper, max(held.edge, rim), metal::min(held.boundary_distance, metal::max(-rim.value, 0.0F)), strewn.element)
-        .raised(gathered * (0.5F * caliper) + tooth(at, branch(seed, 1U)) - thinned + web.height * pulp.lift + strewn.rise);
+        .raised(gathered * (0.5F * caliper) + tooth(at, branch(seed, 1U)) - thinned * (1.0F - grade.pressed) + web.height * pulp.lift + strewn.rise);
 }
 
 // --- [COATING]
@@ -202,7 +202,7 @@ inline auto material_paper_coating::operator()(const Surface_state held) const -
         const float share = 1.0F / (1.0F + metal::exp(metal::clamp(2.0F * leveling * standing.value / depth, -farthest, farthest)));
         const float taken = 4.0F * leveling * share * (1.0F - share);
         const float laid = 2.0F * depth * share;
-        const Dual<2> left = max(standing.mapped(laid, -taken, 2.0F * leveling * taken * (1.0F - 2.0F * share) / depth) - held.surroundings.worn, 0.0F);
+        const Dual<2> left = standing.mapped(laid, -taken, 2.0F * leveling * taken * (1.0F - 2.0F * share) / depth) * (1.0F - held.surroundings.bared(laid));
         const Dual<2> face = added(held.height, left, -1.0F);
         const float covered = metal::saturate(2.0F * left.value / depth);
         const auto lit = [&](const float thick) { return shading::layer_light(Pigment::from(float3(color), scattering) * (density * thick)); };

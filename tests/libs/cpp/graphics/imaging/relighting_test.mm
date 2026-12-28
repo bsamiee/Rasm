@@ -13,6 +13,7 @@
 
 extern "C" {
 #include "graphics/imaging/relighting.h"
+#include "graphics/shading/light/sources.h"
 }
 
 namespace imaging {
@@ -31,7 +32,7 @@ TEST_CASE("Relighting sums the first and last lamps of a full table, reads one l
         const auto relit = [&](std::uint32_t count, std::regular_invocable<std::uint32_t> auto share, float retained = 1.0F) {
             const auto lamps = std::views::indices(count) | std::views::transform([&](std::uint32_t row) {
                 const float held = std::invoke(share, row);
-                return Relighting_lamp{.light = imaging_irradiance_lamp(metal_light_shape_distant, {.x = 0.3F, .y = 0.2F, .z = 1.0F}, 0.0F, {.x = 0.8F * held, .y = 0.6F * held, .z = 0.4F * held})};
+                return Relighting_lamp{.light = metal_light_facing(metal_light_shape_distant, {.x = 0.3F, .y = 0.2F, .z = 1.0F}, 0.0F, {.x = 0.8F * held, .y = 0.6F * held, .z = 0.4F * held})};
             }) | std::ranges::to<std::vector>();
             const Relit_scene asked{
                 .relighting =

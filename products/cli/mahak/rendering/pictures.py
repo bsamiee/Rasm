@@ -21,11 +21,11 @@ from rasm.mahak.rendering.settings import formed, Machines, Selection, Sources
 from rasm.mahak.rendering.shaders import Shaders
 from rasm.mahak.subjects.sources import Evidence, Subject
 from rasm.mahak.tasks import gathered
-from rasm.mahak.views.frames import Frame, requested, Side
+from rasm.mahak.views.frames import Conditions, Frame, requested, Side, STANDARD
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.shots import Form, STILL, View
+from rasm.mahak.views.shots import STILL, View
 from rasm.mahak.views.windows import placed
-from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, read_bytes
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
@@ -44,7 +44,7 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     subject: str
     view: View | None = None
     width: float
-    light: Light
+    light: str
     thickness: float | None = None
     backdrop: float | None = None
     revision: str = ""
@@ -70,7 +70,7 @@ class Piece(msgspec.Struct, frozen=True, kw_only=True):
     def file(self, frame: Frame, seed: int, /) -> str:
         """Names a picture by its subject, view or width, light, place and revision, and by a few digits of all its pixels follow from, which tell apart two designs of one name."""
         subject = re.sub(r"[^\w+.]+", "-", self.subject).strip("-")[:120]
-        content = content_hash(Picture, self.drawing.name, frame.columns, frame.lighting, seed).hex()[:6]
+        content = content_hash(Picture, self.drawing.name, frame.columns, frame.rig, seed).hex()[:6]
         place = f"place{frame.place}" if frame.place else ""
         return f"{'-'.join(filter(None, (subject, frame.view, frame.setting, frame.light, place, self.revision, content)))}.png"
 
@@ -90,18 +90,21 @@ class Piece(msgspec.Struct, frozen=True, kw_only=True):
         return (await to_thread.run_sync(lambda: evidence.bind(kept))).default_with(lambda faults: (Error(faults),))
 
     def _picture(self, frame: Frame, file: Path, held: Evidence, /) -> Outcome[Picture]:
-        whole = frame.view.shot.whole if frame.view is not None else 0
-        match frame.light, frame.width or (whole * self.drawing.bounds[0] if self.drawing.bounds is not None else 0.0), self.drawing.bounds:
-            case Light() as light, float(width), _ if width and file.is_file():
-                return Ok(
-                    Picture(subject=self.subject, view=frame.view, width=width, light=light, thickness=frame.thickness, backdrop=frame.backdrop, revision=self.revision, file=file, faults=held.faults)
-                )
-            case _, float(width), (across, down) if not whole and width > min(across, down):
-                return Error(Fault.of(Reason.OUTSIDE, self.subject, f"{width:g}", member=f"a width up to {min(across, down):g} m"))
-            case _, float(width), None if not width:
+        whole, bounds = frame.shot.whole, self.drawing.bounds
+        match bounds:
+            case None if whole:
                 return Error(Fault.of(Reason.OUTSIDE, self.subject, frame.view, member="views of a stated width, as it has no end"))
-            case _:
+            case (across, down) if not whole and frame.width > min(across, down):
+                return Error(Fault.of(Reason.OUTSIDE, self.subject, f"{frame.width:g}", member=f"a width up to {min(across, down):g} m"))
+            case _ if not file.is_file():
                 return Error(Fault.of(Reason.ABSENT, self.subject, "; ".join(held.omitted) or None, member=f"picture {file.name}"))
+            case _:
+                width = whole * bounds[0] if whole and bounds is not None else frame.width
+                return Ok(
+                    Picture(
+                        subject=self.subject, view=frame.view, width=width, light=frame.light, thickness=frame.thickness, backdrop=frame.backdrop, revision=self.revision, file=file, faults=held.faults
+                    )
+                )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -146,12 +149,7 @@ async def draw(
             yield Error(Fault.of(Reason.UNMET, "draw", member="--width or --view"))
             return
         case _:
-            lamps, taken = dict.fromkeys(chosen.light or (Light.OVERCAST,)), requested(Side.CANDIDATE, dict.fromkeys(chosen.view), thickness=chosen.thickness)
-            stills = (frame for frame in taken if frame.light in (chosen.light or Light) and not frame.moving)
-            frames = (
-                *(framed(across, lamp, pixels=chosen.pixels or STILL, thickness=chosen.thickness, backdrop=backdrop) for across, lamp in product(dict.fromkeys(width), lamps)),
-                *(copy.replace(frame, columns=chosen.pixels or frame.columns, rows=chosen.pixels or frame.rows) for frame in stills),
-            )
+            pass
     looked, drawing = sources or Sources(), machines or Machines()
     catalog = looked.catalog(folders.cache)
 
@@ -160,11 +158,20 @@ async def draw(
             read = tuple(named.bind(partial(prepared, library)) for named in chain.from_iterable(map(catalog.subjects, subjects)))
         return tuple(piece for outcome in read for piece in (tuple(map(Ok, outcome.ok)) if isinstance(outcome, Ok) else (outcome,)))
 
-    match await drawing.opened(folders.cache):
+    def asked(lights: tuple[Conditions, ...], /) -> tuple[Frame, ...]:
+        above = lights if chosen.light else STANDARD[:1]
+        stills = (frame for frame in requested(Side.CANDIDATE, dict.fromkeys(chosen.view), lights, thickness=chosen.thickness) if frame.light and not frame.moving)
+        return (
+            *(framed(across, stated, pixels=chosen.pixels or STILL, thickness=chosen.thickness, backdrop=backdrop) for across, stated in product(dict.fromkeys(width), above)),
+            *(copy.replace(frame, columns=chosen.pixels or frame.columns, rows=chosen.pixels or frame.rows) for frame in stills),
+        )
+
+    lights = await to_thread.run_sync(chosen.lights, folders.cache)
+    match combined(lights, await drawing.opened(folders.cache)).map(lambda lights, renderer: (asked(lights), renderer)):
         case Error(faults):
             yield Error(faults)
             return
-        case Ok(renderer):
+        case Ok((frames, renderer)):
             pieces = await to_thread.run_sync(ready)
 
     async def pictured(piece: Outcome[Piece], /) -> tuple[Outcome[Picture], ...]:
@@ -179,22 +186,12 @@ async def draw(
             yield outcome
 
 
-def framed(across: float, light: Light, /, *, pixels: int, thickness: float | None, backdrop: float | None) -> Frame:
-    """States one square picture taken straight above a panel, its setting named by the lengths that decide it."""
-    slab, grid = (thickness, backdrop) if light is Light.TRANSMITTED else (None, None)
+def framed(across: float, stated: Conditions, /, *, pixels: int, thickness: float | None, backdrop: float | None) -> Frame:
+    """States one square picture taken straight above a panel in a light, its setting named by the lengths that decide it."""
+    slab, grid = (thickness, backdrop) if stated.light == Light.TRANSMITTED else (None, None)
     lengths = ((across, ""), (slab, "-thick"), (grid, "-to-grid"))
-    return Frame(
-        side=Side.CANDIDATE,
-        light=light,
-        setting="-".join(f"{f'{meters:g}m' if meters >= 1.0 else f'{1000.0 * meters:g}mm'}{use}" for meters, use in lengths if meters is not None),
-        form=Form.PANEL,
-        width=across,
-        elevation=90.0,
-        thickness=slab,
-        backdrop=grid,
-        columns=pixels,
-        rows=pixels,
-    )
+    setting = "-".join(f"{f'{meters:g}m' if meters >= 1.0 else f'{1000.0 * meters:g}mm'}{use}" for meters, use in lengths if meters is not None)
+    return Frame.of(Side.CANDIDATE, copy.replace(stated, setting=setting, width=across, thickness=slab, backdrop=grid), (pixels, pixels))
 
 
 def prepared(library: Outcome[Shaders], subject: Subject, /) -> Outcome[tuple[Piece, ...]]:

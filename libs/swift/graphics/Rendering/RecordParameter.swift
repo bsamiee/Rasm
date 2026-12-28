@@ -9,7 +9,19 @@ public protocol ListedRecord: Ranged where Frame == Void {
     static var layout: RecordLayout { get }
 }
 
-public struct RecordParameter: Equatable, Sendable {
+public protocol ListedParameter: Sendable {
+    var name: String { get }
+    var title: String { get }
+    var meaning: String { get }
+    var unit: parameter_unit { get }
+    var code: String { get }
+    var limits: ClosedRange<Double> { get }
+    var usual: ClosedRange<Double> { get }
+    var isWhole: Bool { get }
+    var isSeed: Bool { get }
+}
+
+public struct RecordParameter: Equatable, ListedParameter {
     public enum Kind: String, Decodable, Sendable { case number, color, choice, part, picture, guide, response, rows, entry, surface, word, field }
 
     public struct Case: Decodable, Equatable, Sendable {
@@ -25,6 +37,9 @@ public struct RecordParameter: Equatable, Sendable {
     public let subject: String?
     public let kind: Kind
     public let unit: parameter_unit
+    public let code: String
+    public let isWhole: Bool
+    public let isSeed: Bool
     public let limits: ClosedRange<Double>
     public let usual: ClosedRange<Double>
     public let cases: [Case]
@@ -34,14 +49,16 @@ public struct RecordParameter: Equatable, Sendable {
 
 extension RecordParameter: Decodable {
     private enum Key: String, CodingKey {
-        case path, title, meaning, subject, kind, unit, scalar, least, most, cases
+        case path, title, meaning, subject, kind, unit, code, scalar, seed, least, most, cases
         case usualLeast = "usual_least"
         case usualMost = "usual_most"
     }
 
     public init(from decoder: any Decoder) throws(any Error) {
         let row = try decoder.container(keyedBy: Key.self)
-        let isSingle = try row.decodeIfPresent(String.self, forKey: .scalar) == "float32"
+        let scalar = try row.decodeIfPresent(String.self, forKey: .scalar)
+        let isSingle = scalar == "float32"
+        (code, isWhole, isSeed) = try (row.decodeIfPresent(String.self, forKey: .code) ?? "1", scalar?.contains("int") == true, row.contains(.seed))
         func number(_ key: Key) throws(any Error) -> Double? { try row.decodeIfPresent(Double.self, forKey: key).map { number in isSingle ? Double(Float(number).description) ?? number : number } }
         (name, title, kind) = try (row.decode(String.self, forKey: .path), row.decode(String.self, forKey: .title), row.decode(Kind.self, forKey: .kind))
         (meaning, subject) = try (row.decodeIfPresent(String.self, forKey: .meaning) ?? "", row.decodeIfPresent(String.self, forKey: .subject))
@@ -59,7 +76,24 @@ extension RecordParameter: Decodable {
     }
 }
 
-extension RecordParameter {
+extension ListedParameter {
+    public var displayUnit: Dimension? {
+        switch unit {
+        case parameter_unit_meter: usual.upperBound < 1 ? UnitLength.millimeters : UnitLength.meters
+        case parameter_unit_radian: UnitAngle.degrees
+        case parameter_unit_kelvin: UnitTemperature.celsius
+        default: unit.dimension
+        }
+    }
+
+    public var symbol: String { displayUnit?.symbol ?? (code == "1" ? "" : code) }
+
+    public func shown(_ number: Double) -> Double { displayUnit.flatMap { unit in number.isFinite ? measurement(number)?.converted(to: unit).value : nil } ?? number }
+
+    public func shown(_ range: ClosedRange<Double>) -> ClosedRange<Double> { shown(range.lowerBound)...shown(range.upperBound) }
+
+    public func stored(_ number: Double) -> Double { displayUnit.flatMap { unit in self.number(Measurement(value: number, unit: unit)) } ?? number }
+
     public func measurement(_ number: Double) -> Measurement<Dimension>? { unit.dimension.map { dimension in Measurement(value: number, unit: dimension) } }
 
     public func number<Unit: Dimension>(_ measurement: Measurement<Unit>) -> Double? { (unit.dimension as? Unit).map { dimension in measurement.converted(to: dimension).value } }

@@ -34,21 +34,20 @@ public enum SurfaceMeasure: Equatable, Sendable {
     public var levels: SIMD2<Float> = SIMD2(0.25, 1)
 }
 
-extension metal_light { public static func == (lhs: Self, rhs: Self) -> Bool { unsafe identical(lhs, rhs) } }
-
 // --- [LIGHTS] --------------------------------------------------------------------------
 
 extension SurfaceLight {
     public init(from suns: [(toward: SIMD3<Double>, weight: Float)], ground: SIMD3<Double>? = SIMD3(0, 0, 1), ambient: Float = 0, aspect: Float = 1, angularRadius: Angle = .radians(0.00465)) {
         let shone = Self.shining(suns)
-        let whole = shone.reduce(0) { sum, sun in sum + sun.weight }
+        let whole: Float = shone.reduce(0) { sum, sun in sum + sun.weight }
         let radius = Float(angularRadius.radians)
-        let covered = .pi * sin(radius) * sin(radius)
+        let height: Float = sin(radius)
+        let covered: Float = .pi * height * height
         let lamps = shone.map { sun in
-            var lamp = unsafe metal_light()
-            unsafe (lamp.shape, lamp.angular_radius) = (metal_light_shape_distant, radius)
-            unsafe (lamp.center, lamp.radiance) = (packed_float3(SIMD3<Float>(simd_normalize(sun.toward))), packed_float3(SIMD3(repeating: sun.weight / (whole * covered))))
-            return unsafe lamp
+            var lamp = metal_light()
+            (lamp.shape, lamp.angular_radius) = (metal_light_shape_distant, radius)
+            (lamp.center, lamp.radiance) = (packed_float3(SIMD3<Float>(simd_normalize(sun.toward))), packed_float3(SIMD3<Float>(repeating: sun.weight / (whole * covered))))
+            return lamp
         }
         self.init(lamps, ground: ground, ambient: ambient, aspect: aspect)
     }
@@ -59,23 +58,28 @@ extension SurfaceLight {
 
     fileprivate func placed(in camera: Camera) throws(RenderingError) -> [metal_light] {
         let offset = SIMD3<Float>(origin - camera.origin)
-        try RenderingError.require(lamps.allSatisfy { lamp in unsafe offset == .zero || lamp.mask_count == 0 || lamp.shape == metal_light_shape_distant }, .parameters)
-        return unsafe lamps.map { lamp in
-            var placed = unsafe lamp
-            let center = unsafe SIMD3(lamp.center.x, lamp.center.y, lamp.center.z)
-            unsafe placed.center = lamp.shape == metal_light_shape_distant ? lamp.center : packed_float3(center + offset)
-            return unsafe placed
+        try RenderingError.require(lamps.allSatisfy { lamp in offset == .zero || lamp.mask_count == 0 || lamp.shape == metal_light_shape_distant }, .parameters)
+        return lamps.map { lamp in
+            var placed = lamp
+            let center = SIMD3(lamp.center.x, lamp.center.y, lamp.center.z)
+            placed.center = lamp.shape == metal_light_shape_distant ? lamp.center : packed_float3(center + offset)
+            return placed
         }
     }
 }
 
 extension SurfaceShade {
     public static func hill(_ suns: [(toward: SIMD3<Double>, weight: Float)], up: SIMD3<Double> = SIMD3(0, 0, 1), ambient: Float = 0.25, strength: Float = 1, aspect: Float = 0.25) -> Self {
-        let depth = min(max(strength, 0), 1) * (1 - min(max(ambient, 0), 1))
-        let shone = SurfaceLight.shining(suns)
-        let whole = shone.reduce(0) { sum, sun in sum + sun.weight }
-        let flat = shone.reduce(0) { sum, sun in sum + sun.weight * Float(max(simd_dot(simd_normalize(sun.toward), simd_normalize(up)), 0)) }
-        return Self(SurfaceLight(from: suns, ground: up, ambient: 1e-6, aspect: aspect), levels: SIMD2(1 - depth, whole > 0 ? 1 - depth + depth * flat / whole : 1))
+        let lit: Float = 1 - min(max(ambient, 0), 1)
+        let depth: Float = min(max(strength, 0), 1) * lit
+        let (shone, risen) = (SurfaceLight.shining(suns), simd_normalize(up))
+        let whole: Float = shone.reduce(0) { sum, sun in sum + sun.weight }
+        let flat: Float = shone.reduce(0) { sum, sun in
+            let facing: Double = simd_dot(simd_normalize(sun.toward), risen)
+            return sum + sun.weight * Float(max(facing, 0))
+        }
+        let level: Float = whole > 0 ? 1 - depth + depth * flat / whole : 1
+        return Self(SurfaceLight(from: suns, ground: up, ambient: 1e-6, aspect: aspect), levels: SIMD2(1 - depth, level))
     }
 }
 
@@ -99,9 +103,10 @@ extension SurfaceMeasure {
             (record.origin, record.reach, record.tolerance) = (packed_float3(surface.camera.scene(origin ?? surface.camera.origin)), Float(reach), tolerance)
             return record.plan(over: surface, behind: scene, into: values)
         }
+        func level(_ way: SIMD3<Double>, across axis: SIMD3<Double>) -> SIMD3<Double> { way - axis * simd_dot(way, axis) }
         return switch self {
         case .angle(let axis): try read(.angle, against: axis)
-        case .heading(let axis, let north): try read(.heading, against: axis, north: north - simd_normalize(axis) * simd_dot(north, simd_normalize(axis)))
+        case .heading(let axis, let north): try read(.heading, against: axis, north: level(north, across: simd_normalize(axis)))
         case .reflection(let axis): try read(.reflection, against: axis)
         case .height(let axis, let origin): try read(.height, against: axis, origin: origin)
         case .depth: try read(.depth)
@@ -139,11 +144,15 @@ extension ColorScale {
     public static func reflectionLines(
         _ cycles: Float = 12, softness: Float = 0.12, dark: EffectColor = .light(SIMD4(0.08, 0.08, 0.08, 1)), light: EffectColor = .light(SIMD4(0.95, 0.95, 0.95, 1))
     ) -> Self {
-        let (turns, fade) = (min(max(cycles, 1), Float(field_rows_limit / 16)), min(max(softness, 0), 0.25))
+        let turns: Float = min(max(cycles, 1), Float(field_rows_limit / 16))
+        let fade: Float = min(max(softness, 0), 0.25)
         let last = Int(2 * turns)
-        let stops = (-last...last).reversed().flatMap { edge in
-            [(Float(edge) / 2 + fade, edge), (Float(edge) / 2 - fade, edge - 1)].map { phase, stripe in
-                Stop(share: acos(min(max(phase / turns, -1), 1)) / .pi, color: stripe.isMultiple(of: 2) ? dark : light)
+        let stops = (-last...last).reversed().flatMap { edge -> [Stop] in
+            let middle = Float(edge) / 2
+            let sides: [(phase: Float, stripe: Int)] = [(middle + fade, edge), (middle - fade, edge - 1)]
+            return sides.map { side in
+                let height: Float = min(max(side.phase / turns, -1), 1)
+                return Stop(share: acos(height) / .pi, color: side.stripe.isMultiple(of: 2) ? dark : light)
             }
         }
         return Self(scale: value_scale(from: 0, to: .pi), stops: stops, blend: .linear)

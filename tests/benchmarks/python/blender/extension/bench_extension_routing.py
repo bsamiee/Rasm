@@ -22,22 +22,22 @@ from rasm.testing.outcomes import settled
 def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Registered, scene: bpy.types.Scene, render_output_directory: Path) -> None:
     """Time pass routing when one delivery changes from layered to separate EXRs."""
     addon = registered((ScenePaths(), FileOutputs()))
-    routing = settled(FileOutputs.bound(addon))
+    routing = settled(FileOutputs.settings.bound(addon))
     settled(write(scene.render, {"engine": "CYCLES"}))
     subject = scene.view_layers[0]
     subject.name = "Hero"
     for name in ("Characters", "Set", "Atmosphere", "Holdouts", "Reflections"):
         scene.view_layers.new(name)
     for layer in scene.view_layers:
-        chosen = routing.routing.struct(layer)
+        chosen = routing.struct(layer)
         chosen.split = FileSplit.CLASSES.name
         chosen.totals = {Family.DIFFUSE.name}
         chosen.derived = {Derived.DEPTH_MAP.name}
 
     path = settled(OutputPath.of(scene, "{layer}/{pass}/{frame:4}", folder=render_output_directory))
-    settled(routing.set_up(scene, path))
-    tree = routing.held(scene).value
-    edited = routing.routing.struct(subject)
+    settled(FileOutputs.set_up(addon, scene, path))
+    tree = FileOutputs.ownership.find(addon.manifest.id, source=scene).value
+    edited = routing.struct(subject)
 
     def outputs_by_layer() -> dict[bpy.types.CompositorNodeOutputFile, tuple[str, tuple[str, ...]]]:
         return {
@@ -49,7 +49,7 @@ def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Regist
         }
 
     def reconcile() -> bool:
-        return settled(routing.reconciled(scene, Ok(path)))
+        return settled(FileOutputs.reconcile(addon, scene, Ok(path)))
 
     def split_delivery() -> None:
         edited.split = FileSplit.CLASSES.name

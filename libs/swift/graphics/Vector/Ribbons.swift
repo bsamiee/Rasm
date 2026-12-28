@@ -69,9 +69,11 @@ extension VectorRibbons {
         (mark.usage, mark.storageMode) = (.renderTarget, .memoryless)
         let gathers = gathers && names == nil
         descriptor.colorAttachments[1]?.texture = try gathers ? graph.texture(mark, label: label) : nil
-        (descriptor.colorAttachments[1]?.loadAction, descriptor.colorAttachments[1]?.storeAction) = (gathers ? .clear : .dontCare, .dontCare)
+        descriptor.colorAttachments[1]?.loadAction = gathers ? .clear : .dontCare
+        descriptor.colorAttachments[1]?.storeAction = .dontCare
         descriptor.colorAttachments[2]?.texture = names
-        (descriptor.colorAttachments[2]?.loadAction, descriptor.colorAttachments[2]?.storeAction) = names == nil ? (.dontCare, .dontCare) : (.load, .store)
+        descriptor.colorAttachments[2]?.loadAction = names == nil ? .dontCare : .load
+        descriptor.colorAttachments[2]?.storeAction = names == nil ? .dontCare : .store
         return .render(descriptor: descriptor, label: label) { runs.map { ribbons, grid in command(ribbons, grid, gathers: gathers, isIdentified: names != nil) } }
     }
 
@@ -80,8 +82,9 @@ extension VectorRibbons {
         func constant(_ constant: vector_ribbon_constant, _ isHeld: Bool) -> (Int, FunctionConstantValue) { (Int(constant.rawValue), .bool(isHeld)) }
         let isSketched = strokes.contains { stroke in stroke.sketch != nil }
         let isInked = strokes.contains { stroke in stroke.medium != nil }
-        let firsts = zip(strokes.map(\.style.dashes.count).reductions(0, +), strokes.map(\.style.widths.count).reductions(0, +))
-        let records = zip(strokes, firsts).map { stroke, first in stroke.style.record(width: stroke.width, firstDash: first.0, firstWidth: first.1).held }
+        let firstDashes = strokes.map(\.style.dashes.count).reductions(0, +)
+        let firstWidths = strokes.map(\.style.widths.count).reductions(0, +)
+        let records = zip(strokes, zip(firstDashes, firstWidths)).map { stroke, first in stroke.style.record(width: stroke.width, firstDash: first.0, firstWidth: first.1).held }
         let (dashes, widths) = (strokes.flatMap(\.style.dashes), strokes.flatMap(\.style.profile).map(\.held))
         let paints = paints.map { color in
             var paint = vector_paint()

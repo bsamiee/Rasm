@@ -22,7 +22,7 @@
     const float gamma = clock.signal.standard.gamma;
     const auto scene = clock.field(at.y) != 0U && !metal::is_null_texture(later) ? later : picture;
     const float2 texels = float2(texture_extent(scene));
-    const float2 step(1.0F / (raster.picture * clock.rate), 1.0F / float(raster.active));
+    const float2 step(1.0F / (raster.picture * clock.rate), 1.0F / float(raster.active.count));
     const float2 center(clock.along(column), (float(clock.row(at.y)) + 0.5F) * step.y);
     const auto light = [&](const float2 place) { return metal::max(unpremultiply(area_average(scene, place * texels, step * texels)).rgb, 0.0F); };
     const auto registered = [&](const float2 place) {
@@ -32,7 +32,7 @@
         return apart ? float3(light(place - share * float2(camera.red)).r, green.g, light(place - share * float2(camera.blue)).b) : green;
     };
     const auto lagging = [&](const float3 seen) {
-        const float3 held = metal::powr(metal::max(video::rgb_of(prior.read(at).xyz), 0.0F), gamma);
+        const float3 held = metal::powr(metal::max(component_code(prior.read(at).xyz / video::color_scale), 0.0F), gamma);
         return metal::mix(seen, held, metal::exp(-raster.line * float(raster.lines) / camera.lag));
     };
     const auto taken = [&](const float2 place) {
@@ -49,7 +49,7 @@
         const float3 level = taken(center);
         const float3 drawn = camera.detail > 0.0F ? outlined(level) : level;
         const float3 cut = metal::max(camera.clip > 0.0F ? metal::min(drawn, camera.clip) : drawn, 0.0F);
-        return video::component_of(cut + camera.noise * clock.grain(video::Disturbance::camera, column, at.y).xyz);
+        return video::color_scale * component_signal(cut + camera.noise * clock.grain(video::Disturbance::camera, column, at.y).xyz);
     };
     const auto raised = [&] { return encoded() * (1.0F - camera.setup) + float3(camera.setup, 0.0F, 0.0F); };
     signal.write(clock.seen(column, at.y) ? float4(raised(), 1.0F) : clock.blank(column, at.y), at);
@@ -183,7 +183,7 @@ INSTANTIATE("imaging_tape_play", kernel, line_stage, Video_tape, video::played);
             timing.write(float4(float(line), next.phase, gain, set.leveling * next.levels.y), uint2(1U, uint(row)));
             timing.write(float4(next.color(clock, set), 1.0F, 1.0F), uint2(2U, uint(row)));
         };
-        (row >= 0 && row < int(raster.active)) ? draw() : void();
+        (row >= 0 && row < int(raster.active.count)) ? draw() : void();
         return next;
     });
     timing.write(float4(last.phase, last.down, float(last.field), last.end), uint2(0U, 0U));
