@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/detachment.h"
@@ -279,7 +280,8 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
     constexpr float measured = 0.0125F;
     constexpr float2 rates(0.6F, 0.45F);
     const float2 wider = metal::powr(float2(thick / measured), rates);
-    return with<&material_spots::size, &material_spots::running>(shoot, shoot.size * wider.y, metal::max((1.0F + shoot.running) * wider.x / wider.y - 1.0F, 0.0F));
+    const material_marks grown = shoot.marks;
+    return with<&material_spots::marks>(shoot, with<&material_marks::size, &material_marks::stretch>(grown, grown.size * wider.x, metal::max(grown.stretch + metal::log2(wider.x / wider.y), 0.0F)));
 }
 
 // --- [HEALING]

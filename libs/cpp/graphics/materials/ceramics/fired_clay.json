@@ -1,21 +1,23 @@
 {
     "material_spots": {
-        "pebbles": { "source": "An estimate", "color": [0.42, 0.33, 0.24], "dark": [0.02, 0.02, 0.022], "opacity": 1.0, "size": 0.0042, "share": 0.3, "relief": 0.12, "raggedness": 0.2, "roughness": 0.75, "halvings": 2, "seed": 14 },
+        "pebbles": { "source": "An estimate", "color": [0.42, 0.33, 0.24], "dark": [0.02, 0.02, 0.022], "opacity": 1.0, "marks": { "base": "specks", "share": 0.3567, "size": 0.0042, "depth": -0.06, "raggedness": 0.2, "halvings": 2, "seed": 14 }, "roughness": 0.75 },
         "fired_pores": {
             "source": "studies/evidence/masonry/clay.md, commercial_pores: single pores up to 1.45 mm in section. Share and relief are estimates",
             "color": [0.19, 0.078, 0.045],
             "dark": [0.108, 0.044, 0.024],
             "opacity": 0.55,
             "opening": 0.7,
-            "size": 0.003,
-            "share": 0.012,
-            "relief": -0.26,
-            "raggedness": 0.2,
-            "roughness": 0.78,
-            "halvings": 2,
-            "seed": 5
+            "marks": { "base": "specks", "share": 0.01207, "size": 0.003, "depth": 0.13, "raggedness": 0.2, "halvings": 2, "seed": 5 },
+            "roughness": 0.78
         },
-        "ironstone": { "source": "Iron nodules that melted and bled where they broke the face. An estimate", "color": [0.62, 0.5, 0.38], "dark": [0.07, 0.018, 0.008], "opacity": 0.95, "size": 0.0034, "share": 0.035, "relief": -0.2, "raggedness": 0.3, "roughness": 0.45, "halvings": 2, "seed": 14 }
+        "ironstone": {
+            "source": "Iron nodules that melted and bled where they broke the face. An estimate",
+            "color": [0.62, 0.5, 0.38],
+            "dark": [0.07, 0.018, 0.008],
+            "opacity": 0.95,
+            "marks": { "base": "specks", "share": 0.03563, "size": 0.0034, "depth": 0.1, "raggedness": 0.3, "halvings": 2, "seed": 14 },
+            "roughness": 0.45
+        }
     },
     "material_skin": { "die": { "source": "Fines a wet die drew over the grains. Estimates", "thickness": 0.0001, "leveling": 0.7, "burnish": 0.15 }, "pressed": { "source": "Fines a polished steel mold closed. Estimates", "thickness": 0.00018, "leveling": 0.66, "burnish": 0.1 } },
     "material_grading": {
@@ -249,21 +251,28 @@
             "source": "A stiff column pushed through a wet die and cut at its ends. Estimates",
             "name": "extruded",
             "marks": ["die", { "base": "wire", "sides": 2 }],
-            "pores": { "base": "fired_pores", "size": 0.0026, "share": 0.009, "relief": -0.45, "raggedness": 0.25 },
+            "pores": { "base": "fired_pores", "marks": { "share": 0.009041, "size": 0.0026, "depth": 0.225, "raggedness": 0.25 } },
             "swell": { "amplitude": 0.0002, "wavelength": 0.09, "hurst": 1.0, "ductility": 1.0 },
             "lamination": 0.004,
             "seed": 2
         },
-        "dragged": { "base": "extruded", "source": "The same column scored by a blade across its face. Estimates", "name": "dragged", "marks": ["comb"], "pores": { "base": "fired_pores", "size": 0.002, "share": 0.01, "relief": -0.5, "raggedness": 0.25, "halvings": 1 } },
-        "wirecut": { "base": "extruded", "source": "The same column cut by wires on every face shown. Estimates", "name": "wirecut", "marks": ["wire"], "pores": { "base": "fired_pores", "size": 0.0045, "share": 0.035, "relief": -0.45, "raggedness": 0.25 }, "swell": { "amplitude": 0.0003, "wavelength": 0.06 } },
+        "dragged": { "base": "extruded", "source": "The same column scored by a blade across its face. Estimates", "name": "dragged", "marks": ["comb"], "pores": { "base": "fired_pores", "marks": { "share": 0.01005, "size": 0.002, "depth": 0.25, "raggedness": 0.25, "halvings": 1 } } },
+        "wirecut": {
+            "base": "extruded",
+            "source": "The same column cut by wires on every face shown. Estimates",
+            "name": "wirecut",
+            "marks": ["wire"],
+            "pores": { "base": "fired_pores", "marks": { "share": 0.03563, "size": 0.0045, "depth": 0.225, "raggedness": 0.25 } },
+            "swell": { "amplitude": 0.0003, "wavelength": 0.06 }
+        },
         "pressed": { "source": "Nearly dry clay stamped in a steel mold. Estimates", "name": "pressed", "marks": ["plate"], "pores": "fired_pores", "swell": { "amplitude": 0.00016, "wavelength": 0.055, "hurst": 1.0, "ductility": 1.0 }, "lamination": 0.0025, "seed": 2 },
         "handmade": {
             "source": "A clot thrown by hand into a sanded mold. Estimates",
             "name": "handmade",
             "marks": ["crease", "deep_fold"],
-            "sand": { "color": [0.22500001, 0.11550001, 0.08100001], "dark": [0.075, 0.035, 0.024750002], "opacity": 0.35, "size": 0.0008, "share": 0.3, "relief": 0.3, "raggedness": 0.2, "roughness": 0.88, "halvings": 1, "seed": 6 },
+            "sand": { "color": [0.22500001, 0.11550001, 0.08100001], "dark": [0.075, 0.035, 0.024750002], "opacity": 0.35, "marks": { "base": "specks", "share": 0.3567, "size": 0.0008, "depth": -0.15, "raggedness": 0.2, "halvings": 1, "seed": 6 }, "roughness": 0.88 },
             "bare": { "share": 0.345, "size": 0.05, "hurst": 1.0, "seed": 8 },
-            "pores": { "base": "fired_pores", "size": 0.004, "share": 0.025, "relief": -0.5, "raggedness": 0.25 },
+            "pores": { "base": "fired_pores", "marks": { "share": 0.02532, "size": 0.004, "depth": 0.25, "raggedness": 0.25 } },
             "swell": { "amplitude": 0.0009, "wavelength": 0.05, "hurst": 1.0, "ductility": 1.0 },
             "crack": { "share": 0.03, "gape": 0.0008, "run": 0.05, "wander": 0.002, "seed": 7 },
             "seed": 2
@@ -273,8 +282,8 @@
             "source": "Soft clay pressed by machine into sanded molds. Estimates",
             "name": "sandfaced",
             "marks": ["grain", "fold"],
-            "sand": { "color": [0.288, 0.12276, 0.07776], "dark": [0.072, 0.0279, 0.01782], "opacity": 0.55, "size": 0.0013, "share": 0.67, "relief": 0.48, "roughness": 0.86, "halvings": 2 },
-            "pores": { "base": "fired_pores", "size": 0.0032, "share": 0.022, "relief": -0.34, "raggedness": 0.32 },
+            "sand": { "color": [0.288, 0.12276, 0.07776], "dark": [0.072, 0.0279, 0.01782], "opacity": 0.55, "marks": { "share": 1.109, "size": 0.0013, "depth": -0.24, "halvings": 2 }, "roughness": 0.86 },
+            "pores": { "base": "fired_pores", "marks": { "share": 0.02225, "size": 0.0032, "depth": 0.17, "raggedness": 0.32 } },
             "swell": { "amplitude": 0.00058 },
             "crack": { "share": 0.02, "gape": 0.0006 }
         },
@@ -283,13 +292,13 @@
             "source": "Soft clay let out of a mold wetted in place of sanded. Estimates",
             "name": "waterstruck",
             "marks": ["slip", "slight_fold"],
-            "sand": { "share": 0.0 },
+            "sand": { "marks": { "share": 0.0 } },
             "bare": { "share": 0.0 },
-            "pores": { "base": "fired_pores", "share": 0.008, "relief": -0.4, "raggedness": 0.25 },
+            "pores": { "base": "fired_pores", "marks": { "share": 0.008032, "depth": 0.2, "raggedness": 0.25 } },
             "swell": { "amplitude": 0.0012, "wavelength": 0.07 },
             "crack": { "share": 0.02, "gape": 0.0006 }
         },
-        "rubbed": { "source": "Cut to a template and rubbed on a stone. Estimates", "name": "rubbed", "pores": { "base": "fired_pores", "size": 0.0012, "share": 0.006 }, "swell": { "amplitude": 6e-5, "wavelength": 0.08, "hurst": 1.0, "ductility": 1.0 }, "seed": 2 }
+        "rubbed": { "source": "Cut to a template and rubbed on a stone. Estimates", "name": "rubbed", "pores": { "base": "fired_pores", "marks": { "share": 0.006018, "size": 0.0012 } }, "swell": { "amplitude": 6e-5, "wavelength": 0.08, "hurst": 1.0, "ductility": 1.0 }, "seed": 2 }
     },
     "material_flame": {
         "lick": {
@@ -423,7 +432,7 @@
             "kiln": { "lots": [{ "name": "voussoir", "clay": "rubbing", "forming": "rubbed", "spread": 8.0, "stray": 0.03 }, { "name": "red" }, { "name": "salmon" }, { "name": "brown" }, { "name": "burnt" }] }
         },
         "molded": { "base": "handmade", "units": "brick", "formings": ["sandfaced"], "kiln": { "base": "even", "lots": { "run": { "spread": 14.0, "stray": 0.05 } }, "drift": 8.0 } },
-        "sandfaced": { "base": "molded", "units": { "bond": "flemish" }, "clays": ["limy"], "formings": { "sandfaced": { "sand": { "color": [0.63, 0.46, 0.29], "dark": [0.25, 0.16, 0.08], "size": 0.0009 } } }, "kiln": "hot_clamp" },
+        "sandfaced": { "base": "molded", "units": { "bond": "flemish" }, "clays": ["limy"], "formings": { "sandfaced": { "sand": { "color": [0.63, 0.46, 0.29], "dark": [0.25, 0.16, 0.08], "marks": { "size": 0.0009 } } } }, "kiln": "hot_clamp" },
         "square_brick": { "base": "handmade", "source": "Buff brick of a lime clay, of which the plateau has most. Clay and kiln are estimates, as no Persian brick was measured", "units": "square_brick", "clays": ["limy"], "kiln": "hot_clamp" },
         "mended_square_brick": {
             "base": "square_brick",

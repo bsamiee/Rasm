@@ -102,7 +102,7 @@
             "base": "melting",
             "fall": 0.2,
             "age": 0.1,
-            "snow": { "pitch": 0.03, "relief": 0.004, "moisture": 0.2, "mottle": 0.6, "spots": { "color": [0.12, 0.1, 0.08], "dark": [0.03, 0.028, 0.026], "opacity": 0.9, "size": 0.006, "share": 0.1, "relief": 0.3, "raggedness": 0.3, "roughness": 0.9, "halvings": 3, "seed": 15 } },
+            "snow": { "pitch": 0.03, "relief": 0.004, "moisture": 0.2, "mottle": 0.6, "spots": { "color": [0.12, 0.1, 0.08], "dark": [0.03, 0.028, 0.026], "opacity": 0.9, "marks": { "base": "specks", "share": 0.1054, "size": 0.006, "depth": -0.15, "raggedness": 0.3, "halvings": 3, "seed": 15 }, "roughness": 0.9 } },
             "density": 0.5,
             "dirt": [30.0, 42.0, 60.0],
             "synonyms": ["dirty snow", "roadside snow", "plowed bank"],
@@ -242,8 +242,8 @@
         "half_thawed_snow": {
             "width": 2.5,
             "synonyms": ["patchy snow", "thawing snow", "last snow"],
-            "source": "studies/evidence/masonry/ground.md [05]: four mild days at 2.74 mm of water a degree over two falls. Which day it is, and that a cart and people passed before, are choices",
-            "stages": [{ "chain": "layered_snow" }, { "stage": "material_tracks", "base": "cart", "lanes": { "spacing": 8.0 }, "passes": 1.0 }, { "stage": "material_litter", "base": "winter_grit" }, { "stage": "material_thaw", "base": "mild_night", "melt": 0.012 }]
+            "source": "studies/evidence/masonry/ground.md [05]: two mild days at 3 degrees and 2.74 mm of water a degree over two falls. Which day it is, and that a cart and people passed before, are choices",
+            "stages": [{ "chain": "layered_snow" }, { "stage": "material_tracks", "base": "cart", "lanes": { "spacing": 8.0 }, "passes": 1.0 }, { "stage": "material_litter", "base": "winter_grit" }, { "stage": "material_thaw", "base": "mild_night", "melt": 0.0164 }]
         },
         "driven_slush": {
             "width": 4.0,

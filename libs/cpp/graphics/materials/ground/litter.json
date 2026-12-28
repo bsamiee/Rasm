@@ -175,7 +175,7 @@
                 "mottle": 0.25,
                 "patch": 0.02,
                 "mottle_hurst": 0.74,
-                "spots": { "color": [0.3, 0.27, 0.21], "dark": [0.16, 0.14, 0.11], "opacity": 0.7, "size": 0.0012, "share": 0.05, "relief": 0.3, "raggedness": 0.2, "roughness": 0.85, "halvings": 1, "seed": 3 }
+                "spots": { "color": [0.3, 0.27, 0.21], "dark": [0.16, 0.14, 0.11], "opacity": 0.7, "marks": { "base": "specks", "share": 0.05129, "size": 0.0012, "depth": -0.15, "raggedness": 0.2, "halvings": 1, "seed": 3 }, "roughness": 0.85 }
             },
             "heap": { "share": 0.06, "least": 0.15, "depth": 0.01, "draping": 0.05, "blades": 1, "disorder": 3.1416, "seed": 13 },
             "grain": 4.0,

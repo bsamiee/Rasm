@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/materials/aggregates/embedded_fibers.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/layouts/units.h"
