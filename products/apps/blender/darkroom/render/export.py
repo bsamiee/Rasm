@@ -32,10 +32,12 @@ from rasm.render.delivery.mattes import ids_export, matte_layering
 from rasm.render.execution.slots import RenderSlots
 from rasm.render.files.routing import RoutingRow
 from rasm.render.formats.images import format_listing
+from rasm.render.panels.view_layers import LAYERS, OVERRIDES
 from rasm.render.paths.edits import output_replace, output_version
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.resolution.overscan import camera_border, FrameSize, selection_border
-from rasm.render.view_layers.controls import LayerControls
+from rasm.render.view_layers.collections import COLLECTIONS
+from rasm.render.view_layers.freestyle import FREESTYLE
 from rasm.review.history import HISTORY
 
 from ..catalog import effect_chain
@@ -75,7 +77,6 @@ def _tiff_layers(_addon: Addon, context: bpy.types.Context) -> Iterable[str | Li
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 passes: Final = RoutingRow()
-layers: Final = LayerControls()
 exports: Final = Export(selected=lambda addon, context: HISTORY[addon].selected(context).map(snd), layering=(effect_chain.stack_editor.layering, matte_layering))
 slots: Final = RenderSlots(render=effect_chain.render)
 still: Final = Layout(_still, prerequisites=(exports,))
@@ -98,6 +99,6 @@ declarations: Final = (
     Append(target=CYCLES_RENDER_PT_bake, items=(Button(RenderSlots.bake_presets),)),
     ScenePaths.panel.placed(Subpanel(RENDER_PT_output)),
     passes.panel().placed(Subpanel(VIEWLAYER_PT_layer_passes), Subpanel(CYCLES_RENDER_PT_passes)),
-    layers.panel.placed(Subpanel(VIEWLAYER_PT_layer), subpanels=(layers.overrides, layers.collections)),
-    layers.freestyle.placed(Subpanel(VIEWLAYER_PT_freestyle)),
+    LAYERS.placed(Subpanel(VIEWLAYER_PT_layer), subpanels=(OVERRIDES, COLLECTIONS)),
+    FREESTYLE.placed(Subpanel(VIEWLAYER_PT_freestyle)),
 )
