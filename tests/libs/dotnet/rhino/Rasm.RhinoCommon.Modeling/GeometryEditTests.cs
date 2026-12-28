@@ -11,10 +11,14 @@ namespace Rasm.RhinoCommon.Modeling.Tests;
 public sealed class GeometryEditTests {
     [Fact]
     public async Task ARejectedDomainRollsBackAnEarlierReversalAndIdentifiesTheFailingStep() {
-        using LineCurve line = new(new Line(Point3d.Origin, new Point3d(4, 0, 0)), 0d, 4d);
+        using PolyCurve path = new();
+        Assert.True(path.Append(new Line(Point3d.Origin, new Point3d(4, 0, 0))));
+        Assert.True(path.Append(new Line(new Point3d(4, 0, 0), new Point3d(4, 6, 0))));
+        Interval original = path.Domain;
         EditSequence<Curve> edit = new(CurveEdit.Reverse, new CurveEdit.Reparameterize(new Interval(5, 1)));
-        Assert.Equal(Some(1), (await Expect.FailReasonAsync(edit.Run(ModelGrid.Model, line), RhinoReason.Declined)).Index);
-        Assert.Equal((new Interval(0, 4), Point3d.Origin), (line.Domain, line.PointAtStart));
+        Assert.Equal(Some(1), (await Expect.FailReasonAsync(edit.Run(ModelGrid.Model, path), RhinoReason.Declined)).Index);
+        Assert.Equal((original, Point3d.Origin, new Point3d(4, 6, 0)), (path.Domain, path.PointAtStart, path.PointAtEnd));
+        Assert.Equal(new Point3d(4, 0, 0), path.PointAt(path.SegmentDomain(1).T0));
     }
 
     [Fact]

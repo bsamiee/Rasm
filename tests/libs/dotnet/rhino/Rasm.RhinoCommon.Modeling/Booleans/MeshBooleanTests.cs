@@ -11,10 +11,12 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Booleans;
 public sealed class MeshBooleanTests {
     [Theory]
     [InlineData(HostSetting.Enabled, HostSetting.Kept, false)]
+    [InlineData(HostSetting.Kept, HostSetting.Disabled, false)]
+    [InlineData(HostSetting.Disabled, HostSetting.Kept, true)]
     [InlineData(HostSetting.Kept, HostSetting.Enabled, true)]
     public async Task BooleansRefuseOverridesThatRequireTheSplitKernel(HostSetting coplanar, HostSetting ngons, bool split) {
         using Mesh solid = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
-        using Mesh cutter = Mesh.CreateFromBox(new BoundingBox(1, -1, -1, 3, 4, 3), 1, 1, 1);
+        using Mesh cutter = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(1, -1, -1, 3, 4, 3), 1, 1, 1));
         MeshBoolean operation = new(split ? SetOperation.Split : SetOperation.Union) {
             Cutting = new MeshCutting { SplitAtCoplanar = coplanar, CreateNgons = ngons },
             ResolveSelfIntersections = split,

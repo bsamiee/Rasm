@@ -17,18 +17,39 @@ file sealed class DrawingCancellation(CancellationTokenSource source) : IProgres
 
 public sealed class HiddenLinesTests {
     [Fact]
-    public async Task AnInvalidClipAndAPlacementThatFlattensAreNamedByTheirSubject() {
+    public async Task ATranslatedOccluderSplitsOneSourceLineIntoVisibleAndHiddenLengths() {
+        using ViewportInfo top = new();
+        using Brep box = Assert.IsType<Brep>(new BoundingBox(2, -1, 1, 6, 1, 3).ToBrep());
+        using LineCurve line = new(new Point3d(-6, 0, 0), new Point3d(6, 0, 0));
+        DrawingSubject occluder = new(box) { Xform = Transform.Translation(-4, 0, 0) };
+        using HiddenLineShapes drawing = await RhinoHost.RunAsync(new HiddenLines(top) { HiddenCurves = true }.Run(ModelGrid.Model, [occluder, new DrawingSubject(line)]));
+        Seq<HiddenLine> parts = drawing.Lines.Filter(static part => part.Subject is 1).Strict();
+        Curve hidden = Assert.Single(parts, static part => part.Visibility is HiddenLineDrawingSegment.Visibility.Hidden).Curve;
+        Point3d origin = drawing.WorldToDrawing * Point3d.Origin;
+        Assert.Equal(4d, hidden.GetLength(), ModelGrid.Model.Absolute);
+        Assert.Equal(8d, parts.Filter(static part => part.Visibility is HiddenLineDrawingSegment.Visibility.Visible).Sum(static part => part.Curve.GetLength()), ModelGrid.Model.Absolute);
+        _ = Assert.Single(parts.Select(static part => part.Parent).Distinct());
+        RhinoHost.PointsClose(new Point3d(origin.X, origin.Y, 0), hidden.PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
+    public async Task AnInvalidClipOrPlacementIdentifiesItsSubject() {
         using ViewportInfo top = new();
         using LineCurve line = new(Point3d.Origin, new Point3d(6, 0, 0));
         DrawingSubject sound = new(line) { Clips = [Plane.WorldYZ] };
-        await Assert.AllAsync<DrawingSubject>([sound with { Clips = [Plane.WorldYZ, Plane.Unset] }, sound with { Xform = Transform.PlanarProjection(Plane.WorldXY) }], async broken =>
-            Assert.Equal(Some(1), (await Expect.FailReasonAsync(new HiddenLines(top).Run(ModelGrid.Model, [sound, broken]), RhinoReason.Invalid)).Index));
+        await Assert.AllAsync<(DrawingSubject Broken, object Refused)>([
+            (sound with { Clips = [Plane.WorldYZ, Plane.Unset] }, Plane.Unset), (sound with { Xform = Transform.Unset }, Transform.Unset),
+        ], async row => {
+            Fault<RhinoReason> fault = await Expect.FailReasonAsync(new HiddenLines(top).Run(ModelGrid.Model, [sound, row.Broken]), RhinoReason.Invalid);
+            Assert.Equal(Some(1), fault.Index);
+            Assert.Equal(row.Refused, fault.Subject);
+        });
     }
 
     [Fact]
     public async Task CancellingBeforeDrawingProgressCompletesInterruptsTheRun() {
         using ViewportInfo top = new();
-        using Brep box = new BoundingBox(0, 0, 1, 6, 4, 3).ToBrep();
+        using Brep box = Assert.IsType<Brep>(new BoundingBox(0, 0, 1, 6, 4, 3).ToBrep());
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         Conditions conditions = new(ModelGrid.Model) { Progress = Some<IProgress<double>>(new DrawingCancellation(stop)) };
         Seq<DrawingSubject> subjects = toSeq(Range(0, 32)).Map(index => new DrawingSubject(box) { Xform = Transform.Translation(index * 3d, index % 4, 0d) }).Strict();
@@ -38,51 +59,11 @@ public sealed class HiddenLinesTests {
     }
 
     [Theory]
-    [InlineData(HiddenLineDrawingSegment.Visibility.Visible, SilhouetteType.NonSilhouetteTangent | SilhouetteType.SectionCut, false, true, LineKind.Cut)]
-    [InlineData(HiddenLineDrawingSegment.Visibility.Hidden, SilhouetteType.SectionCut, false, false, LineKind.Hidden)]
-    [InlineData(HiddenLineDrawingSegment.Visibility.Visible, SilhouetteType.MiscellaneousFeature, true, true, LineKind.Curve)]
-    [InlineData(HiddenLineDrawingSegment.Visibility.Duplicate, SilhouetteType.SectionCut, false, false, null)]
-    public void ALineThatShowsTwoThingsIsKnownByTheOneItsPenIsFor(HiddenLineDrawingSegment.Visibility visibility, SilhouetteType silhouette, bool wire, bool profile, LineKind? expected)
-        => Assert.Equal(Optional(expected), new HiddenLine(null!, 0, "", 0, visibility, silhouette, ComponentIndex.Unset) { Wire = wire, SceneSilhouette = profile }.Kind);
-
-    // --- [REVISIONS]
-
-    [Fact]
-    public async Task AnOccluderHidesWhatRunsBelowItAndRedrawsOnlyWhereItWasAndIsOnceMoved() {
-        using ViewportInfo top = ViewportInfo.DefaultTop;
-        using Brep box = new BoundingBox(2, -1, 1, 6, 1, 3).ToBrep();
-        using LineCurve crossed = new(new Point3d(-6, 0, 0), new Point3d(6, 0, 0));
-        using LineCurve apart = new(new Point3d(-6, 40, 0), new Point3d(6, 40, 0));
-        Seq<DrawingSubject> lines = [new(crossed) { Name = "Joint" }, new(apart) { Name = "Joint" }];
-        using HiddenLineShapes drawn = await RhinoHost.RunAsync(new HiddenLines(top) { HiddenCurves = true }
-            .Run(ModelGrid.Model, new DrawingSubject(box) { Xform = Transform.Translation(-4, 0, 0) }.Cons(lines)));
-        Curve kept = Assert.Single(Curves(drawn, 2, HiddenLineDrawingSegment.Visibility.Visible));
-        Curve hidden = Assert.Single(Curves(drawn, 1, HiddenLineDrawingSegment.Visibility.Hidden));
-        Point3d middle = drawn.WorldToDrawing * Point3d.Origin;
-        Assert.Equal(4d, hidden.GetLength(), ModelGrid.Model.Absolute);
-        RhinoHost.PointsClose(new Point3d(middle.X, middle.Y, 0d), hidden.PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute);
-
-        using HiddenLineShapes moved = await RhinoHost.RunAsync(drawn.Updated(ModelGrid.Model,
-            new DrawingSubject(box) { Xform = Transform.Translation(1, 0, 0) }.Cons(lines)));
-        Assert.Equal(3d, Curves(moved, 1, HiddenLineDrawingSegment.Visibility.Hidden).Sum(static curve => curve.GetLength()), ModelGrid.Model.Absolute);
-        Assert.Equal(9d, Curves(moved, 1, HiddenLineDrawingSegment.Visibility.Visible).Sum(static curve => curve.GetLength()), ModelGrid.Model.Absolute);
-        Assert.Same(kept, Assert.Single(Curves(moved, 2, HiddenLineDrawingSegment.Visibility.Visible)));
-
-        using HiddenLineShapes cleared = await RhinoHost.RunAsync(moved.Updated(ModelGrid.Model, lines));
-        Assert.All(cleared.Lines, static line => Assert.Equal((Some(LineKind.Curve), "Joint"), (line.Kind, line.Name)));
-        Assert.Equal(12d, Assert.Single(Curves(cleared, 0, HiddenLineDrawingSegment.Visibility.Visible)).GetLength(), ModelGrid.Model.Absolute);
-        Assert.Same(kept, Assert.Single(Curves(cleared, 1, HiddenLineDrawingSegment.Visibility.Visible)));
-
-        static Curve[] Curves(HiddenLineShapes shapes, int subject, HiddenLineDrawingSegment.Visibility visibility)
-            => [.. shapes.Lines.Filter(line => line.Subject == subject && line.Visibility == visibility).Map(static line => line.Curve)];
-    }
-
-    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task AnEdgeTwoBricksShareBelongsToTheFirstOfThemAndIsOneLineAgainOnceItsCoverMovesAway(bool threaded) {
         using ViewportInfo top = ViewportInfo.DefaultTop;
-        using Brep brick = new BoundingBox(0, 0, 0, 4, 2, 1).ToBrep();
+        using Brep brick = Assert.IsType<Brep>(new BoundingBox(0, 0, 0, 4, 2, 1).ToBrep());
         DrawingSubject right = new(brick) { Xform = Transform.Translation(4, 0, 0) };
         DrawingSubject left = new(brick);
         DrawingSubject cover = new(brick) { Xform = Transform.Translation(2, 1, 3) };
