@@ -686,7 +686,28 @@ template <uint Rows = shaded_rows>
     const auto parted = [&]() __attribute__((always_inline)) {
         const float4 met = row_at(part, patch.place, material_property_wall / 4U);
         const float4 reach = row_at(part, patch.place, material_property_wall_depth / 4U);
-        return with<&material_texel::wall, &material_texel::wall_lean, &material_texel::wall_roughness, &material_texel::wall_depth, &material_texel::wall_share, &material_texel::wall_from>(texel,
+        const float4 other = row_at(part, patch.place, material_property_second_wall / 4U);
+        const float4 extent = row_at(part, patch.place, material_property_second_wall_depth / 4U);
+        const float4 gap = row_at(part, patch.place, material_property_drop_slope / 4U);
+        const auto liquid = [&] {
+            const Tangent_plane plane = patch.plane.turned(toward);
+            const bool behind = patch.plane.is_behind(toward);
+            const float glass = behind ? metal::fdim(texel.surface.thickness, extent.w + gap.z) : gap.z;
+            const float2 shift = glass * plane.shift(0.0F, toward, texel.surface.ior) + (behind ? 0.0F : extent.w) * plane.shift(0.0F, toward, 1.0F);
+            return row_at(part, patch.place + shift, material_property_drop_slope / 4U);
+        };
+        const float4 wet = extent.w > 0.0F && metal::any(toward != 0.0F) ? liquid() : gap;
+        const material_texel inside = with<&material_texel::second_wall,
+            &material_texel::second_wall_lean,
+            &material_texel::second_wall_roughness,
+            &material_texel::second_wall_depth,
+            &material_texel::second_wall_share,
+            &material_texel::second_wall_from,
+            &material_texel::cavity,
+            &material_texel::drop_slope,
+            &material_texel::front_glass,
+            &material_texel::drop_index>(texel, packed_float2(other.xy), other.z, other.w, extent.x, extent.y, extent.z, extent.w, packed_float2(wet.xy), gap.z, wet.w);
+        return with<&material_texel::wall, &material_texel::wall_lean, &material_texel::wall_roughness, &material_texel::wall_depth, &material_texel::wall_share, &material_texel::wall_from>(inside,
             packed_float2(met.xy),
             met[material_property_wall_lean % 4U],
             met[material_property_wall_roughness % 4U],
@@ -1138,7 +1159,7 @@ struct Scene {
         const bool found = !shown.hit.missed();
         const bool changed = found && shape.changed > view->seen;
         const auto put = [&](const auto picture, const auto value) { metal::is_null_texture(picture) ? void() : picture.write(value(), target); };
-        const auto projected = [&](const shading_camera_pose from, const float3 point) { return camera_pixel(from, found ? float4(point, 1.0F) : float4(ray.direction, 0.0F)); };
+        const auto projected = [&](const auto& from, const float3 point) { return camera_pixel(from, found ? float4(point, 1.0F) : float4(ray.direction, 0.0F)); };
         const Projected now = projected(camera.camera, at.patch.point);
         const auto moved = [&] {
             const float3 offset = at.patch.point - shape.frame.placed(at.patch.local);

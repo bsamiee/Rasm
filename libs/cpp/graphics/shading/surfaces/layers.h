@@ -10,6 +10,7 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "lobes.h"
 #include "properties.h"
+#include "sheets.h"
 
 namespace shading {
 
@@ -28,6 +29,7 @@ struct Inner_wall {
     float share = 0.0F;
     float passed = 0.0F;
     float variance = 0.0F;
+    float front_glass MEANING("Share of the glass before an air gap, 0 for a single pane") = 0.0F;
 
     auto open() const -> float { return 1.0F - share; }
 
@@ -118,6 +120,7 @@ struct Interface {
     Film film = {};
     Seen_bundle light = {};
     bool split = false;
+    bool cavity = false;
 
     static constexpr constant float least_contrast = 0x1p-14F;
 
@@ -133,7 +136,13 @@ struct Interface {
         const float weighted = (1.0F + amplitude) / (1.0F - amplitude);
         const float inner = passage.ior * metal::mix(metal::max(weighted, 1.0F / weighted), weighted, metal::max(surface.transmission.a, float(within)));
         const Film film{surface.film_weight * float(inner_film(surface) == 0.0F), {.thickness = surface.film_thickness, .index = surface.film_ior}};
-        return Interface{.beneath = metal::select(inner, passage.ior, within), .ambient = metal::select(passage.ior, inner, within), .film = film}.lit(passage, dispersed);
+        return Interface{
+            .beneath = metal::select(inner, passage.ior, within),
+            .ambient = metal::select(passage.ior, inner, within),
+            .film = film,
+            .cavity = passage.walked && passage.inner.front_glass > 0.0F && surface.thin_wall == 0.0F
+        }
+            .lit(passage, dispersed);
     }
 
     [[gnu::always_inline]] auto lit(const thread Passage& passage, const bool dispersed = false) const -> Interface {
@@ -144,7 +153,8 @@ struct Interface {
 
     auto operator()(const float cosine, const float scale = 1.0F) const -> float3 {
         const float index = beneath * scale;
-        return film(cosine, ambient, [=](const Wavelengths) { return Phasor(index); }, light, split, float3(dielectric_fresnel(cosine, index, ambient)));
+        const float3 face = film(cosine, ambient, [=](const Wavelengths) { return Phasor(index); }, light, split, float3(dielectric_fresnel(cosine, index, ambient)));
+        return cavity ? 3.0F * face / (1.0F + 2.0F * face) : face;
     }
 
     auto entered(const Visible_facets at) const -> float3 { return 1.0F - (1.0F - at.lost) * (*this)(at.cosine); }
@@ -264,7 +274,12 @@ struct Substance {
     auto through(const float cosine) const -> float3 { return metal::exp(-depth * metal::mix(1.0F, slant(index, cosine), walled)); }
 
     [[gnu::always_inline]] auto wall(const float cosine) const -> Sheet {
-        return by_reference([&]() __attribute__((always_inline)) { return Sheet::clear(interface(cosine), through(cosine)); });
+        return by_reference([&]() __attribute__((always_inline)) {
+            const float3 face = interface(cosine);
+            const float3 distance = depth * metal::mix(1.0F, slant(index, cosine), walled);
+            const auto pane = [&](const float fraction) { return Sheet::clear(face, metal::exp(-fraction * distance)); };
+            return inner.front_glass > 0.0F ? laid_over(pane(inner.front_glass), pane(1.0F - inner.front_glass)) : pane(1.0F);
+        });
     }
 
     auto wall_facets(const float added = 0.0F) const -> Hazy_facets { return facets.scaled(crossing_spread(index - 1.0F), added); }

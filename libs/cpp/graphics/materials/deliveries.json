@@ -11,7 +11,9 @@
         "fluorescence.3": { "always": ["fluorescence", "fluorescence_band"] },
         "glint_density": { "changed": ["glint_roughness", "coarse_glint_density"] },
         "coarse_glint_density": { "changed": ["coarse_glint_roughness", "coarse_glint_share"] },
-        "wall_depth": { "changed": ["wall", "wall_lean", "wall_roughness", "wall_share", "wall_from"] }
+        "wall_depth": { "changed": ["wall", "wall_lean", "wall_roughness", "wall_share", "wall_from"] },
+        "second_wall_depth": { "changed": ["second_wall", "second_wall_lean", "second_wall_roughness", "second_wall_share", "second_wall_from"] },
+        "cavity": { "changed": ["front_glass", "drop_slope", "drop_index"] }
     },
     "models": {
         "standard_surface": {
@@ -129,6 +131,16 @@
                 "wall_depth": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_share": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_from": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "second_wall": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_lean": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_roughness": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_depth": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_share": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_from": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "cavity": [{ "fidelity": "dropped", "reason": "The inner faces of a double pane and liquid between them are absent here" }],
+                "front_glass": [{ "fidelity": "dropped", "reason": "The inner faces of a double pane and liquid between them are absent here" }],
+                "drop_slope": [{ "fidelity": "dropped", "reason": "The inner faces of a double pane and liquid between them are absent here" }],
+                "drop_index": [{ "fidelity": "dropped", "reason": "The inner faces of a double pane and liquid between them are absent here" }],
                 "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
             }
         },
@@ -218,6 +230,16 @@
                 "wall_depth": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_share": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_from": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "second_wall": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_lean": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_roughness": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_depth": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_share": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_from": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "cavity": [{ "fidelity": "dropped", "reason": "The inner faces of a double pane and liquid between them are absent here" }],
+                "front_glass": [{ "fidelity": "dropped", "reason": "The inner faces of a double pane and liquid between them are absent here" }],
+                "drop_slope": [{ "fidelity": "dropped", "reason": "The inner faces of a double pane and liquid between them are absent here" }],
+                "drop_index": [{ "fidelity": "dropped", "reason": "The inner faces of a double pane and liquid between them are absent here" }],
                 "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
             }
         },
@@ -341,6 +363,16 @@
                 "wall_depth": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_share": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_from": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "second_wall": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_lean": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_roughness": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_depth": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_share": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "second_wall_from": [{ "fidelity": "dropped", "reason": "Only the outside of the clear body catches light here" }],
+                "cavity": [{ "fidelity": "dropped", "reason": "The inner faces of a double pane and liquid between them are absent here" }],
+                "front_glass": [{ "fidelity": "dropped", "reason": "The inner faces of a double pane and liquid between them are absent here" }],
+                "drop_slope": [{ "fidelity": "dropped", "reason": "The inner faces of a double pane and liquid between them are absent here" }],
+                "drop_index": [{ "fidelity": "dropped", "reason": "The inner faces of a double pane and liquid between them are absent here" }],
                 "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
             }
         }

@@ -318,6 +318,14 @@ MATERIAL_SCENE_OPERATIONS(MATERIAL_DECLARATION, MATERIAL_DECLARATION)
         .wall_depth = texel.wall_depth,
         .wall_share = texel.wall_share,
         .wall_from = texel.wall_from,
+        .second_wall = float4(float2(texel.second_wall), texel.second_wall_lean, texel.second_wall_roughness),
+        .second_wall_depth = texel.second_wall_depth,
+        .second_wall_share = texel.second_wall_share,
+        .second_wall_from = texel.second_wall_from,
+        .cavity = texel.cavity,
+        .front_glass = texel.front_glass,
+        .drop_slope = float2(texel.drop_slope),
+        .drop_index = texel.drop_index,
     };
     return shading::Lit_surface::facing(texel.surface, relief, plane, toward, glints, walks);
 }

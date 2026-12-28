@@ -142,7 +142,17 @@
     SEEN(wall_depth, 176U, 1, (0.0F), front, walled ? wall.depth : 0.0F, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth that wall reaches below the face, 0 where none is near and the largest number where it goes through the body")) \
     SEEN(wall_share, 177U, 1, (1.0F), front, wall.share, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of that wall that stands open and mirrors, less than 1 where a crack closed again")) \
     SEEN(wall_from, 178U, 1, (0.0F), front, walled ? wall.from : 0.0F, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth below the face that wall begins at, 0 for one that meets the face and more in a second ply or a far pane")) \
-    AROUND(dustfall, 179U, 1, (1.0F), area, float, PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of the dust, soot and sand falling on a free face there that arrives"))
+    AROUND(dustfall, 179U, 1, (1.0F), area, float, PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of the dust, soot and sand falling on a free face there that arrives")) \
+    SEEN(second_wall, 180U, 2, (0.0F, 0.0F), front, other, TRANSFORM(gradient) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Way to the right and down to the second wall inside the body, as a crack, a cut edge or a cleft")) \
+    SEEN(second_wall_lean, 182U, 1, (0.0F), front, second.lean, PARAMETER(parameter_unit_radian, -1.5707964F, 1.5707964F, "Angle that wall leans from square to the face, above 0 where its foot lies farther off than its mouth")) \
+    SEEN(second_wall_roughness, 183U, 1, (0.0F), front, second.roughness, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of that wall, 0 for a clean break")) \
+    SEEN(second_wall_depth, 184U, 1, (0.0F), front, paired ? second.depth : 0.0F, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth that wall reaches below the face, 0 where none is near and the largest number where it goes through the body")) \
+    SEEN(second_wall_share, 185U, 1, (1.0F), front, second.share, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of that wall that stands open and mirrors, less than 1 where a crack closed again")) \
+    SEEN(second_wall_from, 186U, 1, (0.0F), front, paired ? second.from : 0.0F, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth below the face that wall begins at, 0 for one that meets the face and more in a second ply or a far pane")) \
+    SEEN(cavity, 187U, 1, (0.0F), front, held.cavity, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of the gas between panes, 0 for one pane")) \
+    SEEN(drop_slope, 188U, 2, (0.0F, 0.0F), front, float2(held.drop_slope), TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Slope of liquid on the far face of the cavity")) \
+    SEEN(front_glass, 190U, 1, (0.0F), front, held.front_glass, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Thickness of the pane before the cavity")) \
+    SEEN(drop_index, 191U, 1, (1.0F), front, held.drop_index, PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of liquid on the far face of the cavity"))
 
 #define MATERIAL_DERIVED(DERIVED) \
     DERIVED(color, 256U, 4, material_property_base, (material_property_base, material_property_conductor, material_property_conductor_weight, material_property_haze, material_property_haze_within, material_property_geometry_opacity), float4(sent_back(), held(material_property_geometry_opacity).x), COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity")) \

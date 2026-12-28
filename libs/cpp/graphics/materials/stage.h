@@ -189,6 +189,11 @@ struct Surface_wall {
         return distance.value + hiding * metal::max3(aside * from - distance.value, distance.value - aside * metal::min(depth, FLT_MAX), 0.0F);
     }
 
+    auto besides(const Surface_wall met) const -> Surface_wall {
+        return from == met.from && depth == met.depth && distance.value == met.distance.value && metal::all(float2(distance.slope) == float2(met.distance.slope)) && lean == met.lean ? Surface_wall{}
+                                                                                                                                                                                      : *this;
+    }
+
     auto nearer(const Surface_wall other) const -> Surface_wall { return other.away() < away() ? other : *this; }
 
     MEANING("The same wall once the face stands that much higher, as under a pane laid in front, or lower below 0. Its plane meets the new face at another place where it leans") auto raised(
@@ -227,6 +232,8 @@ struct Surface_pieces {
     Surface_piece within MEANING("Between those that end inside the body"){};
     Surface_wall crack MEANING("Middle of the nearest crack that stands open"){};
 
+    Surface_wall next MEANING("Second open wall, including a break in a different ply"){};
+
     auto finest() const -> Surface_piece { return within.key != 0U ? within : through; }
 
     auto met(const float reach) const -> Surface_piece {
@@ -242,12 +249,18 @@ struct Surface_pieces {
 
     [[gnu::always_inline]] auto parted(const uint name, const float depth) const -> Surface_pieces { return parted(Surface_piece{name, depth}); }
 
-    [[gnu::always_inline]] auto cracked(const Surface_wall wall) const -> Surface_pieces { return with<&Surface_pieces::crack>(*this, crack.nearer(wall)); }
+    [[gnu::always_inline]] auto cracked(const Surface_wall another) const -> Surface_pieces {
+        const Surface_wall first = crack.nearer(another);
+        const Surface_wall second = next.besides(first).nearer(crack.besides(first)).nearer(another.besides(first));
+        return with<&Surface_pieces::crack, &Surface_pieces::next>(*this, first, second);
+    }
 
-    auto wall() const -> Surface_wall { return through.wall.nearer(within.wall).nearer(crack); }
+    auto wall() const -> Surface_wall { return through.wall.nearer(within.wall).nearer(crack).nearer(next); }
+
+    auto other_wall(const Surface_wall first) const -> Surface_wall { return through.wall.besides(first).nearer(within.wall.besides(first)).nearer(crack.besides(first)).nearer(next.besides(first)); }
 
     MEANING("The same pieces once the face stands that much higher, or lower below 0") [[gnu::always_inline]] auto raised(const float rise) const -> Surface_pieces {
-        return {with<&Surface_piece::wall>(through, through.wall.raised(rise)), within.raised(rise), crack.raised(rise)};
+        return {with<&Surface_piece::wall>(through, through.wall.raised(rise)), within.raised(rise), crack.raised(rise), next.raised(rise)};
     }
 };
 
@@ -348,6 +361,10 @@ struct Surface_state {
     uint lot MEANING("Name of the lot the piece came from") = 0U;
     Surface_rind rind MEANING("Matter of another hardness that lies over the body, as charcoal over sound wood"){};
     Surface_pieces pieces{};
+    float cavity MEANING("Width of the gas between clear panes") = 0.0F;
+    float front_glass MEANING("Thickness of the pane before the gas") = 0.0F;
+    metal::packed_float2 drop_slope MEANING("Slope of liquid on the face behind the gas"){0.0F, 0.0F};
+    float drop_index MEANING("Refractive index of that liquid") = 1.0F;
     Surface_unit unit{};
     Surface_object object{};
 
@@ -664,6 +681,9 @@ MEANING("Relief once its openings rise by that much, which takes that many times
         const Surface_wall wall = held.pieces.wall();
         const bool walled = metal::isfinite(wall.distance.value);
         const float2 way = walled ? metric_relief(held.site, wall.distance.field()).slope * -wall.distance.value : float2(FLT_MAX);
+        const Surface_wall second = held.pieces.other_wall(wall);
+        const bool paired = metal::isfinite(second.distance.value);
+        const float2 other = paired ? metric_relief(held.site, second.distance.field()).slope * -second.distance.value : float2(0.0F);
         const material_texel texel = {.surface = surface, MATERIAL_PROPERTIES(HELD_TEXEL, AROUND_TEXEL, SEEN_TEXEL)};
         return with<&material_texel::height, &material_texel::coat_height>(texel, body.value, outermost.value);
     });

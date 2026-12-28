@@ -64,6 +64,50 @@ struct Surface_relief {
     float wall_depth = 0.0F;
     float wall_share = 1.0F;
     float wall_from = 0.0F;
+    float4 second_wall = float4(0.0F);
+    float second_wall_depth = 0.0F;
+    float second_wall_share = 1.0F;
+    float second_wall_from = 0.0F;
+    float cavity = 0.0F;
+    float front_glass = 0.0F;
+    float2 drop_slope = float2(0.0F);
+    float drop_index = 1.0F;
+};
+
+struct Glass_ray {
+    float3 place;
+    float3 way;
+    float share = 0.0F;
+    float variance = 0.0F;
+    uint met = 0U;
+
+    auto advanced(const float3 upright, const float depth) const -> Glass_ray {
+        const float run = safe_div(depth + metal::dot(place, upright), -metal::dot(way, upright));
+        return with<&Glass_ray::place>(*this, place + run * way);
+    }
+
+    auto bent(const float3 normal, const float index) const -> Glass_ray { return with<&Glass_ray::way, &Glass_ray::share>(*this, refracted(way, normal, index), 1.0F); }
+};
+
+struct Glass_wall {
+    float3 normal;
+    float distance;
+    float from;
+    float to;
+    float share;
+    float roughness;
+
+    auto crossing(const Glass_ray ray, const float3 upright, const float end) const -> float {
+        const float run = safe_div(distance - metal::dot(ray.place, normal), metal::dot(ray.way, normal), -1.0F);
+        const float depth = -metal::dot(ray.place + run * ray.way, upright);
+        return run > 0.0F && depth >= from && depth < metal::min(to, end) && metal::dot(ray.way, upright) < 0.0F ? run : INFINITY;
+    }
+
+    auto reflected(const Glass_ray ray, const float run, const float index, const uint bit) const -> Glass_ray {
+        const float mirrored = share * dielectric_fresnel(metal::abs(metal::dot(ray.way, normal)), 1.0F / index);
+        const float slope = roughness * roughness;
+        return {ray.place + run * ray.way, metal::reflect(ray.way, normal), ray.met == 0U ? mirrored : ray.share * mirrored, ray.variance + slope * slope, ray.met | bit};
+    }
 };
 
 static inline auto is_opaque(const float transmission, const float metalness, const float thin_wall) -> bool { return thin_wall < 0.5F && transmission * (1.0F - metalness) <= 0.0F; }
@@ -91,7 +135,7 @@ struct Lit_surface {
     static constexpr constant float grazing_cosine = 0x1p-7F;
 
     [[gnu::always_inline]] static auto facing(
-        const thread shading_surface_properties& surface, const Surface_relief relief, const Tangent_plane held, const float3 toward, const Glints glints = {}, const bool walks = false)
+        const thread shading_surface_properties& surface, const Surface_relief& relief, const Tangent_plane held, const float3 toward, const Glints glints = {}, const bool walks = false)
         -> Lit_surface {
         const Tangent_plane plane = is_opaque(surface.transmission.a, surface.conductor.a, surface.thin_wall) ? held.turned(toward) : held;
         const float pooled = surface.coat_thickness > 0.0F && relief.coat_depth > 0.0F ? relief.coat_depth / surface.coat_thickness : 1.0F;
@@ -119,31 +163,48 @@ struct Lit_surface {
         };
         const auto parted = [&]() -> Inner_wall {
             const float3 upright = side * geometric_normal;
-            const float3 way = relief.wall.x * plane.across + relief.wall.y * plane.down;
-            const float3 heading = safe_normalize(way);
-            const float steep = metal::tan(relief.wall.z);
-            const float3 inside = refracted(toward, upright, surface.ior);
-            const float rate = -metal::dot(inside, heading) / metal::max(metal::dot(inside, upright), Mirror_lobe::narrowest) - side * steep;
-            const float depth = safe_div(metal::length(way) + float(side < 0.0F) * surface.thickness * steep, rate, -1.0F);
-            const float reached = side > 0.0F ? depth : surface.thickness - depth;
-            const float deepest = walks && surface.thickness <= 0.0F ? INFINITY : surface.thickness;
-            const auto mirrored = [&]() -> Inner_wall {
-                const float3 face = metal::cos(relief.wall.z) * heading + metal::sin(relief.wall.z) * geometric_normal;
-                const float3 ray = metal::reflect(-inside, face);
-                const float fall = -metal::dot(ray, upright);
-                const float3 level = surface.ior * (ray + fall * upright);
-                const float rising = 1.0F - metal::length_squared(level);
-                const float roughness = relief.wall.w * relief.wall.w * (walks ? 2.0F / (1.0F - 1.0F / Interface::bending(surface.ior)) : surface.ior);
-                return {
-                    walks ? face : safe_normalize(toward + level - metal::sqrt(metal::max(rising, 0.0F)) * upright),
-                    relief.wall_share * dielectric_fresnel(metal::abs(metal::dot(inside, face)), 1.0F / surface.ior),
-                    float(fall > 0.0F && (walks || rising > 0.0F)),
-                    roughness * roughness
-                };
+            const bool behind = side < 0.0F;
+            const float thickness = walks && surface.thickness <= 0.0F ? INFINITY : surface.thickness;
+            const float index = surface.ior;
+            const float3 inside = refracted(toward, upright, index);
+            const auto wall = [&](const float4 field, const float from, const float depth, const float share) {
+                const float3 way = field.x * plane.across + field.y * plane.down;
+                const float3 normal = metal::cos(field.z) * safe_normalize(way) + metal::sin(field.z) * geometric_normal;
+                const float distance = metal::cos(field.z) * metal::length(way) + (behind ? surface.thickness * metal::sin(field.z) : 0.0F);
+                return Glass_wall{normal, distance, behind ? thickness - depth : from, behind ? thickness - from : depth, depth > 0.0F ? share : 0.0F, field.w};
             };
-            return depth > 0.0F && depth < deepest && reached >= relief.wall_from && reached < relief.wall_depth ? mirrored() : Inner_wall{};
+            const Glass_wall first = wall(relief.wall, relief.wall_from, relief.wall_depth, relief.wall_share);
+            const Glass_wall second = wall(relief.second_wall, relief.second_wall_from, relief.second_wall_depth, relief.second_wall_share);
+            const auto next = [&](const Glass_ray ray, const float end) {
+                const float a = first.share > 0.0F && (ray.met & 1U) == 0U ? first.crossing(ray, upright, end) : INFINITY;
+                const float b = second.share > 0.0F && (ray.met & 2U) == 0U ? second.crossing(ray, upright, end) : INFINITY;
+                return a < b ? first.reflected(ray, a, index, 1U) : metal::isfinite(b) ? second.reflected(ray, b, index, 2U) : ray;
+            };
+            const auto through = [&](const Glass_ray ray, const float end) {
+                const Glass_ray met = next(ray, end);
+                return met.met != ray.met && met.met != 3U ? next(met, end) : met;
+            };
+            const bool separated = relief.cavity > 0.0F && relief.front_glass > 0.0F && thickness > relief.front_glass + relief.cavity;
+            const float near = behind ? thickness - relief.front_glass - relief.cavity : relief.front_glass;
+            const Glass_ray pane = through(Glass_ray{float3(0.0F), -inside}, separated ? near : thickness);
+            const auto crossed = [&] {
+                const float3 drop = side * plane.tilted(relief.drop_slope);
+                const bool wet = relief.drop_index > 1.0F && metal::any(relief.drop_slope != 0.0F);
+                const Glass_ray at = pane.advanced(upright, near);
+                const auto dry = [&](const Glass_ray ray, const float ratio) { return with<&Glass_ray::way>(ray, refracted(ray.way, upright, ratio)); };
+                const Glass_ray gas = wet && behind ? at.bent(upright, relief.drop_index / index).bent(drop, 1.0F / relief.drop_index) : dry(at, 1.0F / index);
+                const Glass_ray far = gas.advanced(upright, near + relief.cavity);
+                const Glass_ray entered = wet && !behind ? far.bent(drop, relief.drop_index).bent(upright, index / relief.drop_index) : dry(far, index);
+                return through(entered, thickness);
+            };
+            const Glass_ray ray = separated && metal::dot(pane.way, upright) < 0.0F ? crossed() : pane;
+            const float3 out = walks ? ray.way : refracted(ray.way, upright, 1.0F / index);
+            const float scale = walks ? 2.0F / (1.0F - 1.0F / Interface::bending(index)) : index;
+            const float3 turn = (walks ? inside : toward) + out;
+            return {safe_normalize(turn), ray.share, float(metal::dot(out, upright) < 0.0F), ray.variance * scale * scale, separated ? near / (thickness - relief.cavity) : 0.0F};
         };
-        const bool holds_wall = metal::min(surface.transmission.a, relief.wall_depth) > 0.0F && metal::any(toward != 0.0F) && (side > 0.0F || !walks);
+        const bool holds_wall =
+            surface.transmission.a > 0.0F && metal::max3(relief.wall_depth, relief.second_wall_depth, relief.cavity) > 0.0F && metal::any(toward != 0.0F) && (side > 0.0F || !walks);
         const auto base = framed(relief.base.mean);
         const auto coat = framed(relief.coat.mean);
         return {

@@ -296,7 +296,7 @@ inline auto material_glass::dyed(const Surface_state& held) const -> material_co
 }
 
 MEANING("A pane in front of what stands there. A solid ground lies under it as under a coat. A clear one joins it to a single body with the gas between them, its walls as much deeper, and "
-        "the light its drops turn aside goes on as a mist") [[gnu::always_inline]] static inline auto
+        "drops too small to resolve scatter light forward") [[gnu::always_inline]] static inline auto
 glazed(const Surface_state held, const Surface_state pane, const float cavity) -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float bending = 0.3F;
@@ -305,15 +305,15 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
         const auto& behind = held.surface;
         const Clear_matter near = Clear_matter::of(pane.surface);
         const Clear_matter far = Clear_matter::of(behind);
-        const float sunk = near.thickness + cavity * near.medium.index();
+        const float sunk = near.thickness + cavity;
+        const Dual<2> beads = metric_relief(held.site, held.coat - held.height);
         const auto joined = [&] {
             const float beyond = far.thickness * behind.opacity;
             const float whole = sunk + beyond;
             const float rate = safe_div(1.0F, whole);
             const auto glass = Constituent_mixture{}.joined(near.medium, near.thickness).joined(far.medium, beyond).settled(0.0F);
             const float filled = rate * (near.thickness + beyond);
-            const Dual<2> beads = metric_relief(held.site, held.coat - held.height);
-            const float misted = densest * behind.coat.a * -expm1(-(metal::length_squared(beads.slope) + beads.slope_variance()) / (bending * bending));
+            const float misted = densest * behind.coat.a * -expm1(-beads.slope_variance() / (bending * bending));
             const float turned = -rate * metal::log(1.0F - misted);
             const float3 own = filled * float3(glass.scattering);
             return glass.attenuating(filled * float3(glass.absorption), own + turned, metal::mix(glass.asymmetry, forward, safe_div(turned, turned + shading::channel_mean(own))))
@@ -326,11 +326,23 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
         const Dual<2> top = max((metal::isfinite(held.bed.value) ? held.bed : Dual<2>()) + pane.coat + (near.thickness + cavity), held.coat);
         const Dual<2> face = mix(held.coat, top, inside);
         const bool fronted = inside.value > 0.5F;
-        return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::pieces>(
-            phase_mixed(behind, clear > 0.0F ? phase_mixed(over, joined(), clear) : over, inside.value),
+        const Surface_wall first = pane.pieces.wall();
+        const bool separated = fronted && clear > 0.5F && cavity > 0.0F && far.thickness * behind.opacity > 0.0F;
+        return held.with<&Surface_state::surface,
+            &Surface_state::height,
+            &Surface_state::coat,
+            &Surface_state::pieces,
+            &Surface_state::cavity,
+            &Surface_state::front_glass,
+            &Surface_state::drop_slope,
+            &Surface_state::drop_index>(phase_mixed(behind, clear > 0.0F ? phase_mixed(over, joined(), clear) : over, inside.value),
             fronted && clear > 0.5F ? face : held.height,
             face,
-            fronted ? held.pieces.raised(sunk).cracked(pane.pieces.wall()) : held.pieces);
+            fronted ? held.pieces.raised(sunk).cracked(first).cracked(pane.pieces.other_wall(first)) : held.pieces,
+            separated ? cavity : held.cavity,
+            separated ? near.thickness : held.front_glass,
+            separated ? metal::packed_float2(beads.slope) : held.drop_slope,
+            separated ? metal::mix(1.0F, behind.coat_ior, behind.coat.a) : held.drop_index);
     });
 }
 
