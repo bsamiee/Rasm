@@ -35,7 +35,8 @@ using test::metal::Picture_size;
 using test::metal::Supplied;
 
 constexpr imaging_mosaic_setting flat{
-    .grout = {0.1F, 0.2F, 0.3F, 1.0F},
+    .grout = {.x = 0.1F, .y = 0.2F, .z = 0.3F},
+    .covering = 1.0F,
     .joint_roughness = 1.0F,
     .metal = 1.0F,
     .stone = {.roughness = 1.0F},
@@ -58,7 +59,7 @@ auto numbered(const Operation_stage& stage, std::span<const std::uint32_t> value
     return made;
 }
 
-auto pieces_of(const Operation_stage& stage, const imaging_mosaic_work& work, std::initializer_list<Supplied> supplied) -> std::vector<std::uint32_t> {
+auto pieces_of(const Operation_stage& stage, const imaging_mosaic& work, std::initializer_list<Supplied> supplied) -> std::vector<std::uint32_t> {
     const auto drawn = numbered(stage, stage.size);
     stage.run(imaging_mosaic_plan, work, {.role = imaging_mosaic_role_pieces, .object = drawn}, supplied);
     std::vector<std::uint32_t> numbers(drawn.width * drawn.height);
@@ -68,14 +69,8 @@ auto pieces_of(const Operation_stage& stage, const imaging_mosaic_work& work, st
 
 constexpr auto along(float angle) -> std::array<float, 4> { return {0.5F * (1.0F - std::cos(2.0F * angle)), -0.5F * std::sin(2.0F * angle), 0.5F * (1.0F + std::cos(2.0F * angle)), 1.0F}; }
 
-constexpr auto rows_of(packed_float2 piece) -> imaging_mosaic_work {
-    return {
-        .arrangement = imaging_mosaic_arrangement_rows,
-        .piece = piece,
-        .rows = {.following = 1.0F, .middle = 1.0F, .reach = 1.0F, .ground = 1.0F},
-        .fitting = {.settled = 1.0F, .fitted = 0.0F, .slack = 0.1F},
-        .setting = flat
-    };
+constexpr auto rows_of(packed_float2 piece) -> imaging_mosaic {
+    return {.arrangement = imaging_mosaic_arrangement_rows, .piece = piece, .rows = {.following = 1.0F, .finest = 1.0F}, .fitting = {.settled = 1.0F, .fitted = 0.0F, .slack = 0.1F}, .setting = flat};
 }
 
 }
@@ -96,7 +91,7 @@ TEST_CASE("The color of a piece is the mean of the pixels it covers, at the edge
             return {share * static_cast<float>(x) / 32.0F, share * static_cast<float>(y) * 100.0F, share * -0.25F, share};
         };
         const auto picture = stage.plane(light);
-        const imaging_mosaic_work work{
+        const imaging_mosaic work{
             .arrangement = imaging_mosaic_arrangement_lattice,
             .piece = {static_cast<float>(width) / (columns * height), 1.0F / rows},
             .cuts = {.scatter = scatter, .exponent = 2.0F, .seed = {.seed = 7}},
@@ -132,7 +127,7 @@ TEST_CASE("A piece on both sides of a seam takes one color, one without a visibl
         const auto edges = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array<float, 4>{1.0F, 1.0F, 0.0F, 0.0F}; });
         const auto pieces = numbered(stage, row);
         const auto hand = stage.plane({.width = glasses.size(), .height = 1U}, [&](std::uint32_t x, std::uint32_t) { return glasses[x]; });
-        const imaging_mosaic_work work{.numbers = 3U, .setting = flat};
+        const imaging_mosaic work{.numbers = 3U, .setting = flat};
         const std::initializer_list<Supplied> laid{{imaging_mosaic_role_picture, picture}, {imaging_mosaic_role_pieces, pieces}, {imaging_mosaic_role_edges, edges}};
         const std::initializer_list<Supplied> stocked{
             {imaging_mosaic_role_picture, picture}, {imaging_mosaic_role_pieces, pieces}, {imaging_mosaic_role_edges, edges}, {imaging_mosaic_role_glasses, hand}
@@ -148,7 +143,7 @@ TEST_CASE("A flat face under light from all sides keeps its color, and the joint
     @autoreleasepool {
         const Operation_stage stage{side, side};
         const auto picture = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array<float, 4>{0.6F, 0.4F, 0.2F, 1.0F}; });
-        imaging_mosaic_work work{.arrangement = imaging_mosaic_arrangement_lattice, .piece = {0.5F, 1.0F}, .setting = flat};
+        imaging_mosaic work{.arrangement = imaging_mosaic_arrangement_lattice, .piece = {0.5F, 1.0F}, .setting = flat};
         work.setting.joint = 4.0F / side;
         const auto shown = stage.picture(imaging_mosaic_plan, work, imaging_mosaic_role_shown, {{imaging_mosaic_role_picture, picture}});
         std::ranges::for_each(std::views::enumerate(shown), [](const auto& row) static {
@@ -173,7 +168,7 @@ TEST_CASE("Rows of an even form give tesserae of the stated size, and tenths of 
         const Operation_stage stage{side, side};
         const auto even = [&](std::array<float, 4> texel) { return stage.plane([texel](std::uint32_t, std::uint32_t) { return texel; }); };
         auto work = rows_of({length / side, length / side});
-        work.rows = {.stagger = 0.5F, .following = 1.0F, .crowding = {1.0F, 1.0F}, .middle = 0.1F, .reach = 10.0F, .tone = {0.9F, 0.0F, 0.0F, 0.0F}, .ground = 0.1F};
+        work.rows = {.stagger = 0.5F, .following = 1.0F, .finest = 10.0F, .crowding = {1.0F, 1.0F}, .weights = {1.0F, 0.0F, 0.0F, 0.0F}};
         const auto numbers = pieces_of(stage,
             work,
             {{imaging_mosaic_role_picture, even({0.5F, 0.5F, 0.5F, 1.0F})}, {imaging_mosaic_role_form, even(along(angle))}, {imaging_mosaic_role_detail, even({white, 0.0F, 0.0F, 1.0F})}});
@@ -200,8 +195,7 @@ TEST_CASE("No tessera lies across a contour of the picture, and a part drawn on 
         work.smoothing = 2.0F / side;
         work.contrast = 0.1F;
         work.rounds = 1U;
-        work.texels[0] = grid.width;
-        work.texels[1] = grid.height;
+        work.texels = {.x = grid.width, .y = grid.height};
         work.setting.joint = 2.0F / side;
         const std::initializer_list<Supplied> given{{imaging_mosaic_role_picture, picture}, {imaging_mosaic_role_form, form}};
         std::map<std::uint32_t, std::set<bool>> sides;
@@ -222,8 +216,7 @@ TEST_CASE("No tessera lies across a contour of the picture, and a part drawn on 
         const auto whole = stage.picture(imaging_mosaic_plan, work, imaging_mosaic_role_shown, given);
         const Operation_stage window{across, across};
         work.origin = origin;
-        work.width = side;
-        work.height = side;
+        work.whole = {.x = side, .y = side};
         const auto part = window.picture(imaging_mosaic_plan,
             work,
             imaging_mosaic_role_shown,
@@ -262,9 +255,7 @@ TEST_CASE("A drawing gives glass its distance to the lead or to the glass it tou
     constexpr auto middle = 5UZ;
     @autoreleasepool {
         const Operation_stage stage{row.size(), 1U};
-        const imaging_mosaic_work work{
-            .arrangement = imaging_mosaic_arrangement_drawing, .leading = {.line = 3.0F, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}, .numbers = 3U, .setting = flat
-        };
+        const imaging_mosaic work{.arrangement = imaging_mosaic_arrangement_drawing, .leading = {.line = 3.0F}, .numbers = 3U, .setting = flat};
         const std::initializer_list<Supplied> given{
             {imaging_mosaic_role_picture, stage.plane([](std::uint32_t, std::uint32_t) static { return std::array<float, 4>{1, 1, 1, 1}; })}, {imaging_mosaic_role_drawing, numbered(stage, row)}
         };

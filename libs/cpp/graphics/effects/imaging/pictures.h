@@ -49,7 +49,7 @@ typedef struct effect_glyph_mosaic {
 static_assert(sizeof(effect_image) == 4U && alignof(effect_image) == 2U);
 static_assert(sizeof(effect_grade) == 4U && alignof(effect_grade) == 4U);
 static_assert(sizeof(effect_display) == 88U && alignof(effect_display) == 4U);
-static_assert(sizeof(effect_mosaic) == 144U && alignof(effect_mosaic) == 4U);
+static_assert(sizeof(effect_mosaic) == 152U && alignof(effect_mosaic) == 4U);
 static_assert(sizeof(effect_glyph_mosaic) == 12U && alignof(effect_glyph_mosaic) == 4U);
 
 #ifdef __METAL_VERSION__
@@ -233,7 +233,8 @@ template <typename Layer>
         const uint2 number = uint2((cell.center - site.bounds.xy) / cell.pitch);
         const float2 slope = Mosaic_piece::visibility(metal::min(size.x, size.y)) * (beside ? float2(inward.x, 0.0F) : float2(0.0F, inward.y));
         const Mosaic_piece piece{1U + number.y * uint(metal::rint(site.extent().x / cell.pitch.x)) + number.x, beside ? edge.x : edge.y, slope, 0.0F};
-        const imaging_mosaic_setting setting = with<&imaging_mosaic_setting::grout>(record.setting, packed_float4(site.ink(0U)));
+        const float4 grout = site.ink(0U);
+        const imaging_mosaic_setting setting = with<&imaging_mosaic_setting::grout, &imaging_mosaic_setting::covering>(record.setting, packed_float3(grout.rgb), grout.a);
         const float4 mean = unpremultiply(area_mean<6U>(at, cell.center, cell.pitch));
         return site.shown(associated(float4(Set_piece::of(piece, setting, float4(mean.rgb, setting.metal), site.side() / site.pixel, site.centered() / site.side()).light(), site.color.a)));
     };

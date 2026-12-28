@@ -10,13 +10,14 @@ public import ShadingLayout
 extension imaging_mosaic_setting {
     public init(grout: SIMD4<Float> = SIMD4(0, 0, 0, 1), joint: Float = 0, bevel: Float = 0, incline: Float = 0.5, from light: SIMD2<Float> = .zero) {
         self.init()
-        (self.grout, self.joint, self.bevel, self.incline) = (grout, joint, bevel, incline)
+        (self.grout, covering) = (.init(x: grout.x, y: grout.y, z: grout.z), grout.w)
+        (self.joint, self.bevel, self.incline) = (joint, bevel, incline)
         (joint_roughness, stone.roughness, gold.roughness) = (1, 1, 1)
         lamp = Sheet_light(toward: .init(x: light.x, y: light.y, z: 1), ambient: 0.2, spread: 0, polarized: 1, behind: 0)
     }
 }
 
-extension imaging_mosaic_work {
+extension imaging_mosaic {
     public init(piece: SIMD2<Float>, cuts: imaging_mosaic_cuts = .init(), setting: imaging_mosaic_setting = .init()) {
         self.init()
         (arrangement, self.piece, self.cuts, self.setting) = (.lattice, piece, cuts, setting)
@@ -26,7 +27,7 @@ extension imaging_mosaic_work {
         of picture: any MTLTexture, reading laid: [imaging_mosaic_role: any MTLTexture] = [:], into shown: (any MTLTexture)? = nil, writing results: [imaging_mosaic_role: any MTLTexture] = [:]
     ) -> Pass.Plan {
         var record = self
-        (laid[.tesserae] ?? laid[.points]).map { table in record.texels = (UInt32(table.width), UInt32(table.height)) }
+        (laid[.tesserae] ?? laid[.points]).map { table in record.texels = .init(x: UInt32(table.width), y: UInt32(table.height)) }
         let written = shown.map { target in results.merging([.shown: target]) { _, target in target } } ?? results
         return Pass.Plan(
             imaging_mosaic_plan, record, size: SIMD2(picture.width, picture.height), reading: laid.merging([.picture: picture]) { _, picture in picture }.mapValues { .texture($0) },
@@ -42,7 +43,9 @@ extension imaging_glyph_page {
         shaping: Float = 1, evenness: Float = 0, follow: Float = 0
     ) {
         self.init()
-        (self.text, self.paper, self.luminance, self.coloring, self.cell) = (text, paper, luminance, coloring, cell)
+        (self.text, inking) = (.init(x: text.x, y: text.y, z: text.z), text.w)
+        (self.paper, covering) = (.init(x: paper.x, y: paper.y, z: paper.z), paper.w)
+        (self.luminance, self.coloring, self.cell) = (luminance, coloring, cell)
         (self.areas, self.shaping, self.evenness, self.follow) = (areas, shaping, evenness, follow)
     }
 

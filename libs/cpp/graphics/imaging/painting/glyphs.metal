@@ -19,7 +19,7 @@ struct Glyph_parts {
     float2 shown;
 
     explicit Glyph_parts(const imaging_glyph_page page)
-        : side(metal::clamp(page.areas, 1U, uint(imaging_glyph_areas))), shown(float2(page.cell) / metal::max(page.cell.x, page.cell.y)) {}
+        : side(metal::clamp(page.areas, 1U, uint(imaging_glyph_areas))), shown(float2(page.aspect, 1.0F) / metal::max(page.aspect, 1.0F)) {}
 
     auto count() const -> uint { return side * side; }
 
@@ -188,8 +188,7 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     const imaging_glyph_page page = settings;
     const Glyph_parts parts(page);
     const float3 luminance(page.luminance);
-    const float4 text(page.text);
-    const float4 paper(page.paper);
+    const float3 text(page.text);
     const uint field = seeded(page.seed);
     const int4 key = int4(int2(cell), 0, 0);
     const float4 gray = unit_draws(key, branch(field, 0U));
@@ -215,8 +214,8 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
         return held + colors[part];
     });
     const float3 mean = unpremultiply(sum).rgb;
-    const float beneath = metal::mix(0.5F, metal::dot(luminance, paper.rgb), paper.a);
-    const bool darkens = page.coloring == glyph_coloring_code_text && metal::dot(luminance, text.rgb) < beneath;
+    const float beneath = metal::mix(0.5F, metal::dot(luminance, float3(page.paper)), page.covering);
+    const bool darkens = page.coloring == glyph_coloring_code_text && metal::dot(luminance, text) < beneath;
     const auto toned = [&](const float level) { return darkens ? 1.0F - metal::saturate(level) : metal::saturate(level); };
     const float tone = toned(metal::dot(luminance, mean));
     const float level = metal::saturate(tone + page.jitter * (gray.x - 0.5F));
@@ -264,13 +263,13 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
         case glyph_coloring_code_input:
             return mean;
         case glyph_coloring_code_text:
-            return text.rgb;
+            return text;
         case glyph_coloring_code_per_cell:
             return metal::mix(float3(gray.y), unit_draws(key, branch(field, 1U)).xyz, page.saturation);
         }
     };
     choices.write(float4(float(best.glyph), heading, 1.0F), cell);
-    inks.write(float4(colored(), text.a), cell);
+    inks.write(float4(colored(), page.inking), cell);
 }
 
 [[kernel]] void imaging_glyph_tiles(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -280,7 +279,7 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     metal::texture2d<float, metal::access::read> inks [[texture(4)]],
     constant imaging_glyph_page& page [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const uint2 pixels(page.width, page.height);
+    const uint2 pixels(page.whole.x, page.whole.y);
     const uint2 cells = texture_extent(choices);
     const float4 source = picture.read(position);
     const auto printed = [&] {
@@ -305,8 +304,7 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
             return 0.25F * (cover(local - across - down) + cover(local + across - down) + cover(local - across + down) + cover(local + across + down));
         };
         const float4 ink = inks.read(cell);
-        const float4 paper = page.paper;
-        const float3 beneath = metal::mix(unpremultiply(source).rgb, paper.rgb, paper.a);
+        const float3 beneath = metal::mix(unpremultiply(source).rgb, float3(page.paper), page.covering);
         return associated(float4(metal::mix(beneath, ink.rgb, ink.a * (stretch > 1.0F ? filtered() : cover(local))), source.a));
     };
     output.write(source.a > 0.0F ? printed() : source, position);

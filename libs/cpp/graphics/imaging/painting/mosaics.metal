@@ -558,7 +558,7 @@ inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
     const uint2 position = grid_position();
     const int2 extent = int2(texture_extent(numbers));
     const uint own = numbers.read(position).x;
-    const auto continued = [](const metal_wrap_mode_code wrap) { return wrap == metal_wrap_mode_code_periodic ? wrap : metal_wrap_mode_code_clamp; };
+    const auto continued = [](const uint repeats) { return repeats != 0U ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_clamp; };
     const auto meets = [&](const int2 step) {
         const int2 at = int2(position) + step;
         const uint other = numbers.read(uint2(int2(wrapped_index(continued(record.leading.across), at.x, extent.x), wrapped_index(continued(record.leading.down), at.y, extent.y)))).x;
@@ -660,14 +660,14 @@ inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
         };
         const float4 nearest = table_entry(glasses, matched(0.0F, float3(0.0F)).glass);
         const Match beside = matched(1.0F, nearest.rgb);
-        return unit_draws(piece, setting.seed).x < setting.mingling * beside.share ? table_entry(glasses, beside.glass) : nearest;
+        return unit_draws(piece, seeded(setting.seed)).x < setting.mingling * beside.share ? table_entry(glasses, beside.glass) : nearest;
     };
     colors.write(light.a > 0.0F ? (metal::is_null_texture(glasses) ? float4(mean, setting.metal) : on_hand()) : float4(0.0F), position);
 }
 
 // --- [SETTING]
 
-[[kernel]] void imaging_mosaic(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_mosaic")]] [[kernel]] void mosaic(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     metal::texture2d<uint, metal::access::read> pieces [[texture(2)]],
     metal::texture2d<float, metal::access::read> edges [[texture(3)]],

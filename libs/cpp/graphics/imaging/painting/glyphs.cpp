@@ -31,10 +31,9 @@ using scheduling::within;
 auto fitted(std::uint32_t pixels, float size) -> std::uint32_t { return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / size), 1.0F, static_cast<float>(pixels))); }
 
 auto placed(imaging_glyph_page page, const scheduling_request& request) -> imaging_glyph_page {
-    const bool part = page.width != 0U && page.height != 0U;
+    const bool part = page.whole.x != 0U && page.whole.y != 0U;
     page.origin = part ? page.origin : metal_grid_origin{};
-    page.width = part ? page.width : request.width;
-    page.height = part ? page.height : request.height;
+    page.whole = part ? page.whole : metal_grid_origin{.x = request.width, .y = request.height};
     return page;
 }
 
@@ -49,19 +48,20 @@ auto carried(const imaging_glyph_page& page, const scheduling_request& request, 
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     constexpr double characters = 16384.0;
     constexpr double longest = 8.0;
-    const bool part = page.width != request.width || page.height != request.height;
-    const double pixel = 1.0 / std::max(std::min(page.width, page.height), 1U);
+    constexpr double proportions = 16.0;
+    const bool part = page.whole.x != request.width || page.whole.y != request.height;
+    const double pixel = 1.0 / std::max(std::min(page.whole.x, page.whole.y), 1U);
     const auto needs = [&](bool wanted, imaging_glyph_role role, const char* control) { return within(control, plan.holds(role) ? 1.0 : 0.0, wanted ? 1.0 : 0.0, 1.0); };
     return every(within("width", request.width, 1.0, widest),
         within("height", request.height, 1.0, widest),
-        within("origin.x", page.origin.x, 0.0, static_cast<double>(page.width) - request.width),
-        within("origin.y", page.origin.y, 0.0, static_cast<double>(page.height) - request.height),
+        within("origin.x", page.origin.x, 0.0, static_cast<double>(page.whole.x) - request.width),
+        within("origin.y", page.origin.y, 0.0, static_cast<double>(page.whole.y) - request.height),
         needs(true, imaging_glyph_role_picture, "picture"),
         needs(true, imaging_glyph_role_sheet, "sheet"),
         needs(part, imaging_glyph_role_choices, "choices"),
         needs(part, imaging_glyph_role_inks, "inks"),
-        within("cell.x", page.cell.x, pixel, longest),
-        within("cell.y", page.cell.y, pixel, longest),
+        within("size", page.size, pixel, longest),
+        within("aspect", page.aspect, 1.0 / proportions, proportions),
         within("side", page.side, 1.0, imaging_glyph_side),
         within("count", page.count, 1.0, characters),
         within("areas", page.areas, 1.0, imaging_glyph_areas));
@@ -74,9 +74,9 @@ auto planned(const imaging_glyph_page& page, const scheduling_request& request) 
         const auto image = plan.picture(scheduling_format_any);
         const auto picture = plan.supplied(imaging_glyph_role_picture, image);
         const auto sheet = plan.supplied(imaging_glyph_role_sheet, plane(scheduling_format_any, 0U, 0U));
-        const auto shorter = static_cast<float>(std::min(page.width, page.height));
-        const auto columns = fitted(page.width, shorter * page.cell.x);
-        const auto rows = fitted(page.height, shorter * page.cell.y);
+        const auto shorter = static_cast<float>(std::min(page.whole.x, page.whole.y));
+        const auto columns = fitted(page.whole.x, shorter * page.size * page.aspect);
+        const auto rows = fitted(page.whole.y, shorter * page.size);
         const auto parts = averaged(plan, picture, request, columns * page.areas, rows * page.areas);
         const auto covered = static_cast<float>(page.side * page.side) / static_cast<float>(page.areas * page.areas);
         const auto shapes = plan.run({.function = "imaging_glyph_shapes", .weight = covered},
