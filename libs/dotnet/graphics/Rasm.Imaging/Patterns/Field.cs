@@ -196,7 +196,7 @@ public class Field {
 
     internal static Fin<Response<Vector4>> Ramped(ColorRamp ramp)
         => from _ in Fault.Unless(!ramp.Stops.IsEmpty, ImagingReason.NoSamples, ramp)
-           from stops in ramp.Dense(Light, Near, linear: static (_, space) => space == ColourSpace.RgbLinear).ToFin(Fault.Of(ImagingReason.Unsupported, ramp))
+           from stops in ramp.Dense(Light, Near, linear: static (_, space) => space is ColourSpace.RgbLinear).ToFin(Fault.Of(ImagingReason.Unsupported, ramp))
            let colors = stops.Map(static stop => new Knot<Vector4>((float)stop.At, stop.Color)).Strict()
            let under = ramp.Under.ToSeq().Bind(color => Seq(new Knot<Vector4>(0d, Light(color)), colors[0] with { At = 0d }))
            let over = ramp.Over.ToSeq().Bind(color => Seq(colors[^1] with { At = 1d }, new Knot<Vector4>(1d, Light(color))))
