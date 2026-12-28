@@ -74,6 +74,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
 inline auto material_frost::operator()(const Surface_state held) const -> Surface_state {
     constexpr float densest = 1.0F - 0x1p-10F;
     constexpr float hours_a_year = 8766.0F;
+    constexpr float thinnest = 1.0e-6F;
 
     struct Branch {
         Dual<2> along;
@@ -145,8 +146,9 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
             return phase_mixed(held.surface, ice, stopped);
         };
         const auto crystal = held.surface.thickness * held.surface.transmission.a > 0.0F ? seen_through() : held.surface.thin_wall > 0.0F ? sheeted() : solid();
-        return held.replaced(crystal, front.covered * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent, matter.porosity)
-            .raised((grown.ridge + grown.hidden) * thin * (height * front.covered));
+        const Dual<2> rise = ((grown.ridge + grown.hidden) * thin * height + thinnest) * front.covered;
+        const Dual<2> cover = front.covered * ((1.0F - (1.0F - dusted) * (1.0F - feathered)) * (1.0F - held.surroundings.bared(rise.value)));
+        return held.strewn(max(rise - held.surroundings.worn, 0.0F), crystal, cover, matter.porosity);
     };
     return metal::min3(hours, growth.sites.spacing, growth.sites.speed) > 0.0F ? crystallized() : held;
 }
