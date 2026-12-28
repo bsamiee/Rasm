@@ -1014,7 +1014,7 @@ template <typename State, typename Rich, typename Sight, typename Step>
 template <bool Clear, typename Rich, typename... Around>
 [[gnu::always_inline]] inline auto material_packing::met(const Surface_location& at, const Particle_exposure& wash, const Rich rich, const float richest, const Around... around) const
     -> metal::conditional_t<Clear, Embedded_body, Packed> {
-    const auto intersect = [&]() __attribute__((always_inline)) -> metal::conditional_t<Clear, Embedded_body, Packed> {
+    return by_reference([&]() __attribute__((always_inline)) -> metal::conditional_t<Clear, Embedded_body, Packed> {
         struct Hit {
             Site site;
             float distance = INFINITY;
@@ -1527,16 +1527,7 @@ template <bool Clear, typename Rich, typename... Around>
                 safe_div(revealed.shade * deepest_shade * metal::sqrt(leaning), available.x)
             };
         }
-    };
-
-    struct Cut {
-        metal::conditional_t<Clear, Embedded_body, Packed> result;
-
-        [[gnu::noinline]] explicit Cut(const thread decltype(intersect)& read)
-            : result(read()) {}
-    };
-
-    return Cut{intersect}.result;
+    });
 }
 
 // --- [MINERAL_COMPOSITION]
