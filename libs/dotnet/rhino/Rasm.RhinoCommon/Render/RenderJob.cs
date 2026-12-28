@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using Microsoft.VisualStudio.Threading;
@@ -68,6 +69,9 @@ public closed record RenderStart {
                     });
                 }).Bracket()).Bind(crop => body(port, crop))).OnMainThread;
     }
+
+    [Description("The camera a render from here draws with, cropped to the region it renders")]
+    public IO<CameraView> Opening(RhinoDoc doc, Option<CameraView> camera = default) => Within(doc, camera, static source => source.WithCamera<CameraView>(IO.pure));
 
     internal IO<T> Within<T>(RhinoDoc doc, Option<CameraView> camera, Func<RenderSource, IO<T>> render)
         => this switch {
@@ -288,7 +292,7 @@ public sealed unsafe record RenderJob {
                     Steps = pixels.Map(static fixedSize => new RenderSize.Fixed(fixedSize).Chosen).ToSeq(),
                 });
 
-    internal IO<T> Inspect<T>(RhinoDoc doc, Func<Size, RenderSettings, IO<T>> read)
+    public IO<T> Inspect<T>(RhinoDoc doc, Func<Size, RenderSettings, IO<T>> read)
         => (from valid in IO.lift(Framing)
             from settings in use(RenderSettingsSource.Snapshot(doc))
             from edited in EditStage.InPlace<RenderSettings>().Apply(settings, Steps)

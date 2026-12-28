@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
@@ -194,6 +195,10 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
         using ViewportInfo camera = new(viewport);
         return edit(camera).Bind(_ => Applied(viewport, camera, record));
     }
+
+    internal static unsafe Fin<Unit> Applied(ViewportRef row, rhino_viewport_edit edit, object held)
+        => Native.Value<Unit>(row.Target, _ => Native.Sent<rhino_viewport_edit, rhino_status>(edit,
+            stated => HostNative.rhino_viewport_edit_apply((CRhinoViewport*)Interop.NativeNonConstPointer(row.Viewport), stated)), row.Viewport, held);
 
     internal static Fin<Unit> Applied(RhinoViewport viewport, ViewportInfo camera, bool record = false)
         => from unlocked in Fault.Unless(!viewport.LockedProjection, RhinoReason.Declined, viewport.Name)
