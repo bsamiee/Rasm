@@ -28,7 +28,7 @@ from rasm.addons.settings.definitions import property_definitions, PropertyCallb
 from rasm.addons.theme import Metrics
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.conditions import Condition
-from rasm.datablocks.rna.structs import BpyStruct, path_from_context
+from rasm.datablocks.rna.structs import BpyStruct, path_from_context, RnaCollection
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Filter[Item: BpyStruct] = Callable[[Addon, bpy.types.Context, bpy.types.UIList, bpy.types.bpy_prop_collection[Item]], Outcome[Iterable[bool]]]
+type Filter[Item: BpyStruct] = Callable[[Addon, bpy.types.Context, bpy.types.UIList, RnaCollection[Item]], Outcome[Iterable[bool]]]
 
 
 @dataclass(slots=True, kw_only=True)
@@ -264,7 +264,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                     grip.draw(row, context, addon)
 
             def filter_items(ui: bpy.types.UIList, context: bpy.types.Context, data: BpyStruct, member: str) -> tuple[list[int], list[int]]:
-                items: bpy.types.bpy_prop_collection[Item] = getattr(data, member)
+                items: RnaCollection[Item] = getattr(data, member)
                 size, rows, ranked = len(items), self._rows(addon, context, ui, items, title), title if ui.use_filter_sort_alpha else order
                 flags = [ui.bitflag_item_never_show] * size if len(rows) < size else []
                 for row in rows if flags else ():
@@ -298,7 +298,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
 
         return combined(_item_property(prop, self.icon_value, bpy.types.IntProperty), _item_property(prop, self.sort_by, bpy.types.Property)).map(classed)
 
-    def _rows(self, addon: Addon, context: bpy.types.Context, ui: bpy.types.UIList, items: "bpy.types.bpy_prop_collection[Item]", title: bpy.types.Property | None, /) -> tuple[int, ...]:
+    def _rows(self, addon: Addon, context: bpy.types.Context, ui: bpy.types.UIList, items: RnaCollection[Item], title: bpy.types.Property | None, /) -> tuple[int, ...]:
         """Returns the items that `where` and the typed name leave, none where the filter refuses."""
         size = len(items)
         named = [] if title is None else bpy.types.UI_UL_list.filter_items_by_name(ui.filter_name, 1, items, title.identifier, reverse=ui.use_filter_invert) or []
@@ -369,7 +369,7 @@ def _pointer_index(collection: ResolvedPath[bpy.types.CollectionProperty], activ
     """Defines the index of the item a pointer holds. It is remembered per item and checked at each read, as Blender reads it for every row it draws."""
     known: LRUCache[int, int] = LRUCache(64)
 
-    def items(owner: BpyStruct) -> "Option[bpy.types.bpy_prop_collection[BpyStruct]]":
+    def items(owner: BpyStruct) -> Option[RnaCollection[BpyStruct]]:
         return collection.at(bpy.context, owner).map(lambda place: getattr(*place))
 
     def get(owner: BpyStruct) -> int:

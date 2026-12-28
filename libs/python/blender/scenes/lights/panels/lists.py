@@ -26,7 +26,7 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.scopes import active_object, Scenes
-from rasm.datablocks.rna.structs import bpy_type, context_member
+from rasm.datablocks.rna.structs import bpy_type, context_member, RnaCollection
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
@@ -117,7 +117,7 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _shown(addon: Addon, items: "bpy.types.bpy_prop_collection[bpy.types.Object]", scene: bpy.types.Scene, /) -> list[bool]:
+def _shown(addon: Addon, items: RnaCollection[bpy.types.Object], scene: bpy.types.Scene, /) -> list[bool]:
     """Returns which objects of the scene emit, found once until an edit, as a scene can hold thousands and the list asks at each redraw."""
     found, scene_uid = EMITTERS[addon], scene.session_uid
     if scene_uid not in found:

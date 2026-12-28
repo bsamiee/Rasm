@@ -23,6 +23,7 @@ from rasm.datablocks.evaluation.depsgraph import dynamic_overrides, evaluated_de
 from rasm.datablocks.evaluation.geometry import evaluated_mesh
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import member_values
+from rasm.datablocks.rna.structs import PropertyArray
 from rasm.datablocks.rna.values import length_scale
 from rasm.nodes.trees.links import nested
 from rasm.physics.settings import BODY, BoxSide, FluidBody, FluidDomain, FluidFuel, FluidPart, FluidRole, FluidShape, FluidSource, Medium, PART, SOURCE, SourceKind
@@ -526,7 +527,7 @@ def _cut(mesh: bpy.types.Mesh, placement: Matrix, box: Box, /) -> tuple[NDArray[
         return points, numpy.asarray([[vertex.index for vertex in face.verts] for face in held.faces], dtype=numpy.uint32).reshape(-1, 3)
 
 
-def _three(values: "Color | Vector | NDArray[numpy.float64] | bpy.types.bpy_prop_array[float]", /) -> tuple[float, float, float]:
+def _three(values: Color | Vector | NDArray[numpy.float64] | PropertyArray[float], /) -> tuple[float, float, float]:
     return float(values[0]), float(values[1]), float(values[2])
 
 

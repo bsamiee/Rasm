@@ -18,7 +18,7 @@ from rasm.blend_files.paths import external_files, ExternalFile
 from rasm.datablocks.animation import animated_paths
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.structs import bpy_type, BpyStruct, property_at, rna_definition, struct_at
+from rasm.datablocks.rna.structs import bpy_type, BpyStruct, property_at, rna_definition, RnaCollection, struct_at
 from rasm.datablocks.rna.values import DTYPES, Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.pixels import read_pixels
@@ -381,7 +381,7 @@ def _image(image: bpy.types.Image, /) -> Outcome[_Content]:
 # --- [NUMBERS]
 
 
-def _numbers[T: BpyStruct](items: "bpy.types.bpy_prop_collection[T]", *names: str) -> Iterator[Numbers]:
+def _numbers[T: BpyStruct](items: RnaCollection[T], *names: str) -> Iterator[Numbers]:
     """Copies each numeric member of every item at once, those of the names alone when given, without what an editor selects or hides."""
     for prop in items[0].bl_rna.properties if len(items) else ():
         if type(prop) in DTYPES and (prop.identifier in names if names else not prop.identifier.startswith(("hide", "select"))):

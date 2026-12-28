@@ -31,6 +31,7 @@ from rasm.addons.theme import display_color
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.image_data.pixels import write_pixels
 from rasm.materials.designs.definitions import LIBRARY
 from rasm.rasters.files.buffers import reduced
@@ -105,7 +106,7 @@ class MarkedPhotograph:
             update=lambda held, _context: held.reframe(),
         ),
     ]
-    colors: Annotated["bpy.types.bpy_prop_collection_idprop[PhotographColor]", bpy.props.CollectionProperty(name="Colors", type=PhotographColor, options={"HIDDEN"})]
+    colors: Annotated[PropertyCollection[PhotographColor], bpy.props.CollectionProperty(name="Colors", type=PhotographColor, options={"HIDDEN"})]
 
     @property
     def region(self) -> SurfacePart:

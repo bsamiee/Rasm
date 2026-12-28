@@ -19,7 +19,7 @@ from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna import paths
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.structs import BpyStruct, rna_definition
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition, RnaCollection
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import StackEntry, write
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason, typed
@@ -200,7 +200,7 @@ def _kinds[K: str](entries: Mapping[str, StackEntry[K]] | None, /) -> dict[str, 
 
 
 def _restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constraint | bpy.types.ShaderFx, K: str | None](
-    stack: "bpy.types.bpy_prop_collection[T]",
+    stack: RnaCollection[T],
     wanted: Mapping[str, K] | None,
     remove: Callable[[T], object],
     create: Callable[[str, K], T | None],

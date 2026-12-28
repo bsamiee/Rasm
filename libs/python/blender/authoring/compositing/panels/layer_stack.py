@@ -38,7 +38,7 @@ from rasm.compositing.stacks.looks import LastLook, Look, SceneLook
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.enums import EnumItem
-from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
+from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id, RnaCollection
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.color import display_view
 from rasm.nodes.interfaces.controls import item_key
@@ -279,7 +279,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def tree(addon: Addon, context: bpy.types.Context) -> Option[bpy.types.NodeTree]:
             return self.running(addon, context).bind(lambda stack: stack.group).to_option()
 
-        def shown(_addon: Addon, _context: bpy.types.Context, _ui: bpy.types.UIList, items: "bpy.types.bpy_prop_collection[bpy.types.NodeTreeInterfaceItem]") -> Outcome[tuple[bool, ...]]:
+        def shown(_addon: Addon, _context: bpy.types.Context, _ui: bpy.types.UIList, items: RnaCollection[bpy.types.NodeTreeInterfaceItem]) -> Outcome[tuple[bool, ...]]:
             return Ok(tuple(isinstance(item, bpy.types.NodeTreeInterfacePanel) and item.parent is not None and item.parent.parent is None for item in items))
 
         def row(layout: bpy.types.UILayout, context: bpy.types.Context, item: BpyStruct, addon: Addon) -> None:

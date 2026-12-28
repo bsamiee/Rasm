@@ -15,8 +15,10 @@ from rasm.records.faults import Outcome, present
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type BpyStruct = bpy.types.bpy_struct[object]
+type PropertyArray[T: bool | int | float] = bpy.types.bpy_prop_array[T]
 type PropertyCollection[T] = bpy.types.bpy_prop_collection_idprop[T]
-type RnaOwner = BpyStruct | bpy.types.bpy_prop_collection[BpyStruct]
+type RnaCollection[T: BpyStruct] = bpy.types.bpy_prop_collection[T]
+type RnaOwner = BpyStruct | RnaCollection[BpyStruct]
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -112,7 +114,7 @@ def collection_items(owner: RnaOwner, prop: bpy.types.CollectionProperty, /, *, 
     return tuple((item(key), entry) for key, entry in zip(names if all(names) and len(set(names)) == len(held) else held, held.values(), strict=True))
 
 
-def is_collection(owner: RnaOwner | None, /) -> "TypeIs[bpy.types.bpy_prop_collection[BpyStruct]]":
+def is_collection(owner: RnaOwner | None, /) -> TypeIs[RnaCollection[BpyStruct]]:
     """Distinguishes a live RNA collection from a struct without losing the item type."""
     return isinstance(owner, bpy.types.bpy_prop_collection)
 
@@ -268,7 +270,9 @@ def find_struct[K: BpyStruct](holder: BpyStruct, kind: type[K], /) -> Outcome[K]
 
 __all__ = [
     "BpyStruct",
+    "PropertyArray",
     "PropertyCollection",
+    "RnaCollection",
     "RnaOwner",
     "bpy_type",
     "collection_items",

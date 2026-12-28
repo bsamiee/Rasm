@@ -246,7 +246,7 @@ def followers(document: Mapping[str, object], path: str = "", /) -> Iterator[tup
     """Yields every control and guide of a record that follows a field, by its path with its answer."""
     for name, held in document.items():
         for place, row in _rows(held, joined(path, name)):
-            if "field" in row:
+            if row.get("field"):
                 yield place, row
             elif "stage" not in row:
                 yield from followers(row, place)

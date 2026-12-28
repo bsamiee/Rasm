@@ -42,7 +42,7 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.enums import DescribedEnum, enum_items
-from rasm.datablocks.rna.structs import BpyStruct
+from rasm.datablocks.rna.structs import BpyStruct, PropertyCollection
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.storage import RecordProperty
@@ -158,7 +158,7 @@ class PictureFile(bpy.types.PropertyGroup):
 class TilePicture(Photographed, MarkedPhotograph, bpy.types.PropertyGroup):
     """A photograph of the surface, or the files of one scan of it."""
 
-    files: Annotated["bpy.types.bpy_prop_collection_idprop[PictureFile]", bpy.props.CollectionProperty(name="Files", type=PictureFile)]
+    files: Annotated[PropertyCollection[PictureFile], bpy.props.CollectionProperty(name="Files", type=PictureFile)]
 
     @override
     def spans(self, width: float, /) -> None:
@@ -178,7 +178,7 @@ class TilePicture(Photographed, MarkedPhotograph, bpy.types.PropertyGroup):
 class PhotographedTile(RepeatingTile, bpy.types.PropertyGroup):
     """What a material is laid from."""
 
-    pictures: Annotated["bpy.types.bpy_prop_collection_idprop[TilePicture]", bpy.props.CollectionProperty(name="Pictures", type=TilePicture)]
+    pictures: Annotated[PropertyCollection[TilePicture], bpy.props.CollectionProperty(name="Pictures", type=TilePicture)]
 
 
 class TileChoice(Photographed, RepeatingTile, bpy.types.PropertyGroup):

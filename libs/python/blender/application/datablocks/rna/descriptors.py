@@ -20,7 +20,22 @@ from numpy.typing import NDArray
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.paths import element, item, joined, prefixes, split
-from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member, defined, definition_at, disabled, effective, is_collection, property_at, rna_definition, RnaOwner, struct_at, target_type
+from rasm.datablocks.rna.structs import (
+    bpy_type,
+    BpyStruct,
+    context_member,
+    defined,
+    definition_at,
+    disabled,
+    effective,
+    is_collection,
+    property_at,
+    PropertyArray,
+    rna_definition,
+    RnaOwner,
+    struct_at,
+    target_type,
+)
 from rasm.datablocks.rna.values import Assignable, DTYPES, float_bounds, is_stored, scalar_value, snapshot_value, storable, Value
 from rasm.records.faults import combined, converted_value, Outcome, present, typed
 from rasm.records.transactions import unwrap
@@ -200,7 +215,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
 
     # --- [ACCESS]
 
-    def _array(self, owner: BpyStruct, /) -> "tuple[bpy.types.bpy_prop_array[bool | int | float], tuple[int, ...]]":
+    def _array(self, owner: BpyStruct, /) -> tuple[PropertyArray[bool | int | float], tuple[int, ...]]:
         """Returns the owner's uncoerced array with its shape, raising `TypeError` for a member that is no array."""
         held: object = property_at(owner, self.identifier)
         if not _is_array(held):
@@ -397,7 +412,7 @@ class CustomProperty(msgspec.Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _is_array(value: object, /) -> TypeIs["bpy.types.bpy_prop_array[bool | int | float]"]:
+def _is_array(value: object, /) -> TypeIs[PropertyArray[bool | int | float]]:
     """Distinguishes a live numeric array from any other member value."""
     return isinstance(value, bpy.types.bpy_prop_array)
 

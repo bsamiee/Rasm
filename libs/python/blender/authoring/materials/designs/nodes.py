@@ -19,7 +19,7 @@ import msgspec
 import numpy
 
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.rna.structs import PropertyCollection
+from rasm.datablocks.rna.structs import PropertyArray, PropertyCollection
 from rasm.datablocks.rna.values import length_scale
 from rasm.materials.designs.controls import control_value, hold, is_usual, plain, plain_value
 from rasm.materials.designs.drafts import DRAFT, Draft, DraftSlot, draw_draft, is_drawing
@@ -337,7 +337,7 @@ class SurfaceSocket(bpy.types.NodeSocket):
 
     @override
     @classmethod
-    def draw_color_simple(cls) -> "bpy.types.bpy_prop_array[float]":
+    def draw_color_simple(cls) -> PropertyArray[float]:
         return cls.color  # ty: ignore[invalid-explicit-return]
 
 
