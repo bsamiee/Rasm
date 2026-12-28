@@ -110,6 +110,7 @@ internal static class StudioPanel {
         Clock = TimeProvider.System,
         Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Materials),
         Model = static state => Placement.Model(state) + MixEditor.Model(state) + BondEditor.Model(state) + Laying.Model(state) + RepairBrush.Outlined(state) + Reach.Outlined(state),
+        InViewport = Some(Comparison.Divided),
         Subjects = static state => state.Selected.Map(static row => row.Bounds),
         Drafted = Some(StudioState.Drafted),
         Observe = StudioState.Observe,
