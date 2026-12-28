@@ -34,25 +34,13 @@ public sealed record PoseHold : IEffect<PoseHold> {
     };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.Shot.Filter(shot => !shot.Unstated && context.Time.IsSome && context.Number >= 0 && !Idle)
-            .Traverse(shot => Streamed(input, context, shot.Rate)).As()
+        => context.Playback.Filter(_ => !Idle).Traverse(shot => StreamFrame.Streamed(this, input, context, shot.Rate, static (settings, picture, known) =>
+            from objects in known.Required(settings.Objects)
+            from camera in settings.Camera.Traverse(known.Required).As()
+            from plate in settings.Plate.Traverse(known.Required).As()
+            let poses = settings.Poses.Choose(pose => pose.Owner.Match(Some: known.Owners.Find, None: () => Some(pose.Object)).Map(index => pose with { Object = index }))
+            select (StreamFrame)new PoseFrame(known.Decoded(picture), poses, objects, camera, plate))).As()
             .Map(frame => frame.Map<EffectResult>(held => context.Encoded(context.Generated(held))));
-
-    private Fin<StreamFrame> Streamed(Picture input, EffectContext context, double rate) {
-        NodaTime.Duration Moment(int number) => NodaTime.Duration.FromSeconds(number / rate);
-        return StreamFrame.Keys(context, [], context.Number + 1, Moment).Bind(keys => {
-            Fin<StreamFrame> Frame(int number, PoseHold settings, Picture picture, EffectContext known)
-                => from objects in known.Required(settings.Objects)
-                   from camera in settings.Camera.Traverse(known.Required).As()
-                   from plate in settings.Plate.Traverse(known.Required).As()
-                   let poses = settings.Poses.Choose(pose => pose.Owner.Match(Some: known.Owners.Find, None: () => Some(pose.Object)).Map(index => pose with { Object = index }))
-                   select (StreamFrame)new PoseFrame(known.Decoded(picture), poses, objects, camera, plate) {
-                       Number = number, Key = keys[number], Time = Moment(number), Interval = Some(Moment(1)),
-                       Earlier = earlier => context.Ahead(earlier, None).Bind(held => Frame(earlier, (PoseHold)held.State, held.Input, held.Context)),
-                   };
-            return Frame(context.Number, this, input, context);
-        });
-    }
 }
 
 public sealed record PoseFrame(Picture Picture, Seq<PoseDuration> Poses, Picture Objects, Option<Picture> Camera, Option<Picture> Plate) : StreamFrame(Picture);

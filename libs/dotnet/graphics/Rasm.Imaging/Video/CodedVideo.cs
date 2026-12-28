@@ -56,6 +56,23 @@ public closed record StreamFrame(Picture Picture) : PictureGenerator {
     [Description("Size it is drawn at on the way to a later picture. None for the size of that picture, which one that shows what was on screen before needs")]
     public Option<PixelExtent> Passing { get; init; }
 
+    internal static Fin<StreamFrame> Streamed<T>(T state, Picture input, EffectContext context, double rate, Func<T, Picture, EffectContext, Fin<StreamFrame>> draw) where T : class, IEffect<T> {
+        return Keys(context, [], context.Number + 1, Moment).Bind(keys => {
+            return Frame(context.Number, state, input, context);
+
+            Fin<StreamFrame> Frame(int number, T settings, Picture picture, EffectContext known)
+                => draw(settings, picture, known).Map(frame => frame.Runs ? frame with {
+                    Number = number,
+                    Key = keys[number],
+                    Time = Moment(number),
+                    Interval = Some(Moment(1)),
+                    Earlier = earlier => context.Ahead(earlier, None).Bind(held => Frame(earlier, (T)held.State, held.Input, held.Context)),
+                } : frame);
+        });
+
+        NodaTime.Duration Moment(int number) => NodaTime.Duration.FromSeconds(number / rate);
+    }
+
     [Description("Names of the pictures of a stream, whose times in the shot are given by number. Each names all before it and the pictures its clips show")]
     internal static Fin<Seq<UInt128>> Keys(EffectContext context, Seq<Clip> clips, int count, Func<int, NodaTime.Duration> times)
         => clips.Traverse(clip => context.Clip(clip).Map(held => (Clip: clip, Held: held))).As().Map(played => toSeq(Range(0, count)).Map(times)
