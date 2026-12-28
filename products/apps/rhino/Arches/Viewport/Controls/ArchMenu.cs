@@ -287,9 +287,8 @@ internal static class ArchMenu {
 
     private static IO<Unit> TransformSelection(WidgetState<ArchState> state, Seq<GumballSubject> subjects, Guid viewport, string name, bool copy) {
         RhinoDoc document = state.Document;
-        Rhino.Geometry.Plane datum = state.Value.Arch.Span.Frame;
         ViewportTarget.Id target = new(viewport);
-        GumballPlacement placement = new() { Basis = new GumballBasis.Fixed(datum), Pivot = new GumballPivot.Fixed(datum.Origin), Viewport = target };
+        GumballPlacement placement = new() { Basis = Some<GumballBasis>(state.Value.Arch.Span.Frame), Viewport = target };
         return from frame in GumballFrames.Resolve(document, subjects, placement)
                from moved in Viewports.With(document, target, row => Prompt.Of(name, GumballRequest.For(frame) with {
                    Whole = true,
