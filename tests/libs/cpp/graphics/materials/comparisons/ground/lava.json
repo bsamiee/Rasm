@@ -8,15 +8,15 @@
             {
                 "stage": "material_lava",
                 "base": "molten",
-                "swell": { "amplitude": 0.009, "wavelength": 1.1, "hurst": 0.77 },
-                "crust": { "body": { "roughness": 0.61 }, "relief": 0.00042 },
-                "folds": { "wavelength": 0.017, "run": 13, "spread": 0.13, "steepness": 0.19, "sharpness": -0.24 },
-                "refolding": 7.8,
-                "drag": 0.113,
-                "lobe": 1.32,
-                "cooling": 51,
-                "renewal": 2.85,
-                "core": 1429
+                "swell": { "amplitude": 0.008, "wavelength": 0.81, "hurst": 0.87 },
+                "crust": { "body": { "roughness": 0.61 }, "relief": 0.00021, "spots": { "marks": { "share": 0.039 } } },
+                "folds": { "wavelength": 0.034, "run": 22, "spread": 0.14, "steepness": 0.054, "sharpness": -0.82 },
+                "refolding": 6.6,
+                "drag": 0.079,
+                "lobe": 1.64,
+                "cooling": 5.6,
+                "renewal": 1.96,
+                "core": 1451
             }
         ]
     },
@@ -29,15 +29,15 @@
             {
                 "stage": "material_lava",
                 "base": "crusting",
-                "swell": { "amplitude": 0.011, "wavelength": 0.9, "hurst": 0.71 },
-                "crust": { "body": { "roughness": 0.55 }, "relief": 0.00028 },
-                "folds": { "wavelength": 0.022, "run": 11, "spread": 0.11, "steepness": 0.21, "sharpness": -0.46 },
-                "refolding": 6.8,
+                "swell": { "amplitude": 0.007, "wavelength": 0.71, "hurst": 0.91 },
+                "crust": { "body": { "roughness": 0.55 }, "relief": 0.00019, "spots": { "marks": { "share": 0.071 } } },
+                "folds": { "wavelength": 0.029, "run": 19, "spread": 0.18, "steepness": 0.076, "sharpness": -0.63 },
+                "refolding": 5.2,
                 "drag": 0.086,
-                "lobe": 0.89,
-                "cooling": 85,
-                "renewal": 3.28,
-                "core": 1418
+                "lobe": 1.38,
+                "cooling": 19.3,
+                "renewal": 3.97,
+                "core": 1438
             }
         ]
     }
