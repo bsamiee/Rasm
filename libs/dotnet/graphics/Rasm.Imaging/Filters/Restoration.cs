@@ -294,10 +294,10 @@ public closed record Deblurring : IEffect<Deblurring> {
         };
         int times = int.Max(1, (int)double.Ceiling(across / (ImageFilter.Deblurred.MostTaps - 1)));
         return (this switch {
-            Focus focus => new PointSpread.Bokeh(focus.Pupil, new Vector4((float)focus.Radius.Pixels(context.Canvas) / times)).Drawn(context.Canvas),
-            Shake shake => PointSpread.Shaken((float)shake.Length.Pixels(context.Canvas) / times * new Vector2(float.Cos((float)shake.Direction.Radians), float.Sin((float)shake.Direction.Radians))),
-            Pictured { Path: var path } => path.ToFin(Fault.Of(ImagingReason.Missing, nameof(Pictured.Path))).Bind(context.Image).Map(frame => Picture.Of(frame, context.Encoding)),
-        }).Map(spread => (times, new ImageFilter.Deblurred(spread) {
+            Focus focus => new PointSpread.Bokeh(focus.Pupil, new Vector4((float)focus.Radius.Pixels(context.Canvas) / times)).Drawn(context.Canvas).Map(static Blur (spread) => spread),
+            Shake { Direction: var direction } => Fin.Succ<Blur>((float)(across / times) * new Vector2(float.Cos((float)direction.Radians), float.Sin((float)direction.Radians))),
+            Pictured { Path: var path } => path.ToFin(Fault.Of(ImagingReason.Missing, nameof(Pictured.Path))).Bind(context.Image).Map(Blur (frame) => Picture.Of(frame, context.Encoding)),
+        }).Map(blur => (times, new ImageFilter.Deblurred(blur) {
             Noise = Noise, Smoothness = Smoothness, Overshoot = Overshoot, Clipping = Clipping.IfNone(float.PositiveInfinity), Rounds = Rounds,
         }));
     }

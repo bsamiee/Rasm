@@ -71,10 +71,14 @@ internal static class Restoration {
 
     [Description("The plan once its filter and its spread are prepared, as they are read whole and the picture is not")]
     internal static Fin<PlannedOperation> Planned(ImageFilter.Deblurred filter) {
-        return from taps in Size(filter.Spread).ToFin(Fault.Of(ImagingReason.Unsupported, filter.Spread.GetType()))
+        return from settings in filter.Blur switch {
+            Picture spread => Size(spread).ToFin(Fault.Of(ImagingReason.Unsupported, spread.GetType())).Map(taps => Settings(filter, Some(taps))),
+            Vector2 => Fin.Succ(Settings(filter, None)),
+        }
                from extent in Widest
-               select PlannedOperation.Asked(nameof(Planners.imaging_deconvolution_plan), Settings(filter, taps), extent, imaging_deconvolution_role.restored, [
+               select PlannedOperation.Asked(nameof(Planners.imaging_deconvolution_plan), settings, extent, imaging_deconvolution_role.restored, [
                    imaging_deconvolution_role.picture, imaging_deconvolution_role.filter, imaging_deconvolution_role.spectrum,
+                   .. filter.Blur is Picture ? Seq(imaging_deconvolution_role.spread) : [],
                ]);
 
         static Option<PixelExtent> Size(Picture picture)
@@ -179,16 +183,19 @@ internal static class Restoration {
     // --- [LENS_AND_LAMP]
 
     internal static IO<Unit> Deblurred(Target target, ImageFilter.Deblurred filter)
-        => from spread in target.Scope.Image(filter.Spread)
-           from taps in spread.Colored
+        => from spread in (filter.Blur is Picture picture ? Some(picture) : None).Traverse(target.Scope.Image).As()
+           from taps in IO.lift(spread.Traverse(static image => image.Dimensions).As())
            from restored in target.Scope.Record(nameof(Planners.imaging_deconvolution_plan), _ => Settings(filter, taps), (imaging_deconvolution_role.restored, target.Destination),
                [(imaging_deconvolution_role.picture, target.Source), (imaging_deconvolution_role.spread, spread)])
            select restored;
 
-    private static imaging_deconvolution Settings(ImageFilter.Deblurred filter, PixelExtent taps)
+    private static imaging_deconvolution Settings(ImageFilter.Deblurred filter, Option<PixelExtent> taps)
         => new() {
-            filter = new imaging_restoring_filter { width = (uint)taps.Width, height = (uint)taps.Height, noise = filter.Noise, smoothness = filter.Smoothness },
+            filter = new imaging_restoring_filter {
+                width = taps.Map(static size => (uint)size.Width).IfNone(0u), height = taps.Map(static size => (uint)size.Height).IfNone(0u), noise = filter.Noise, smoothness = filter.Smoothness,
+            },
             overshoot = filter.Overshoot, clipping = filter.Clipping, rounds = (uint)filter.Rounds, across = filter.Border.Code, down = filter.Border.Code,
+            shake = filter.Blur is Vector2 way ? way : Vector2.Zero,
         };
 
     internal static IO<Unit> Defringed(Target target, ImageFilter.FringeRemoval filter)
