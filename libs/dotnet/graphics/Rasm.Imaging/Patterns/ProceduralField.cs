@@ -43,7 +43,11 @@ public closed record ProceduralField {
     public sealed record DensityLayer(
         NoiseSource Source, NoiseSource Bend, float Warp, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding,
         Option<VortexField> Vortex, Option<FieldEnvelope> Envelope, Option<float> Extinction, float Contrast, Vector2 Lighting, float Shadow,
-        float Lit, float Risen, float Level, float Bank) : ProceduralField;
+        float Lit, float Risen, float Level, float Bank) : ProceduralField {
+        [Description("Lengths the matter is carried to the right for each it stands higher")] public float Lean { get; init; }
+        [Description("Place of a sun behind it and the distance of the eye before it, in lengths of the matter, with the light added around that sun and how closely it gathers there")]
+        public Option<(Vector3 Sun, float Light, float Gathering)> Backlight { get; init; }
+    }
 
     // --- [GUIDES]
 

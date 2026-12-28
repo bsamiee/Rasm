@@ -61,17 +61,17 @@ internal static class Patterns {
         imaging_density_picture picture = new() {
             paint = new imaging_density_transfer {
                 extinction = new Vector3(layer.Extinction.IfNone(-1f)), absorbed = 1f, toward = new Vector3(layer.Lighting, 0f), shadow = layer.Shadow,
-                lit = layer.Lit, risen = layer.Risen, level = layer.Level,
+                lit = layer.Lit, risen = layer.Risen, level = layer.Level, forward = layer.Backlight.Map(static sun => sun.Light).IfNone(0f), lean = layer.Backlight.Map(static sun => sun.Gathering).IfNone(0f),
             },
             cover = 1f,
             matter = new imaging_noise_density {
-                noise = layer.Source.At(layer.Time, layer.Seed), bend = layer.Bend.At(layer.Time, layer.Seed), bend_reach = layer.Warp,
+                noise = layer.Source.At(layer.Time, layer.Seed), bend = layer.Bend.At(layer.Time, layer.Seed), bend_reach = layer.Warp, lean = new Vector2(layer.Lean, 0f),
                 vortex_radius = vortex.Radius, vortex_twist = (float)vortex.Twist.Revolutions, vortex_tunnel = vortex.Tunnel, vortex_turns = vortex.Turns(layer.Time),
                 vortex_arms = (uint)vortex.Arms,
                 envelope = layer.Envelope.Map(static envelope => new Vector3(Vector2.One / new Vector2(envelope.Width, envelope.Height), 0f)).IfNone(Vector3.Zero),
                 contrast = layer.Contrast, bank = layer.Bank,
             },
-            frame = layer.Frame,
+            frame = layer.Frame, sun = layer.Backlight.Map(static sun => sun.Sun).IfNone(Vector3.Zero),
         };
         return Work.Draw((
             Picture: picture, Colors: ColorKernels.Table(layer.Colors.Samples.AsSpan(), layer.Encoding.Transfer),
