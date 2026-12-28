@@ -29,15 +29,13 @@ def channel(name: str, lanes: int, transform: Transform, *, color: bool = False,
 
 
 LISTING = Listing(
-    formations=(),
-    components=(),
     properties=(
         channel("height", 1, Transform.HEIGHT),
         channel("color", 3, Transform.NONE, color=True),
         channel("geometry_normal", 3, Transform.DIRECTION_UP),
         channel("slope", 2, Transform.GRADIENT),
         channel("element", 2, Transform.IDENTITY, most=65535.0),
-    ),
+    )
 )
 
 

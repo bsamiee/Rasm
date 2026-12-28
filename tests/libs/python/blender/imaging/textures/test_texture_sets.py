@@ -206,7 +206,9 @@ def test_a_set_reads_back_as_the_surface_it_was_written_from(name: str, listing:
     assert (returned.pitch, returned.uv_map, returned.repeats) == (pytest.approx(0.002), None, (True, True))
     expected = {"base_color": color, "specular_roughness": whole["joined_roughness"], "geometry_normal": whole["geometry_normal"], "specular_ior": values["specular_ior"]}
     for held, plane in (expected | ({"height": heights} if "height" in profile.properties else {})).items():
-        numpy.testing.assert_allclose(*numpy.broadcast_arrays(returned[held], plane), atol=1e-6 if held == "height" else 8e-3, err_msg=held)
+        read, stated = numpy.broadcast_arrays(returned[held], plane)
+        numpy.testing.assert_allclose(read, stated, atol=1e-6 if held == "height" else 8e-3, err_msg=held)
     if "emission_color" in profile.properties:
-        numpy.testing.assert_allclose(*(light["emission_color"][..., :3] * light["emission_color"][..., 3:] for light in (returned, whole)), atol=0.5)
+        read, stated = (light["emission_color"][..., :3] * light["emission_color"][..., 3:] for light in (returned, whole))
+        numpy.testing.assert_allclose(read, stated, atol=0.5)
     assert not returned["haze"][..., 3].any()

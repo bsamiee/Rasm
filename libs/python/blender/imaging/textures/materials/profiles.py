@@ -157,7 +157,7 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
 
     def _sheets(self, scope: ExitStack, whole: MaterialMaps, brightness: float | None, folder: Path, stem: str, /) -> Outcome[tuple[_Sheet, ...]]:
         """Starts every texture, with what it states of itself as text."""
-        density = {} if not whole.pitch else {"XResolution": _INCH / whole.pitch, "YResolution": _INCH / whole.pitch, "ResolutionUnit": "in"}
+        density = {} if whole.pitch is None or whole.pitch <= 0.0 else {"XResolution": _INCH / whole.pitch, "YResolution": _INCH / whole.pitch, "ResolutionUnit": "in"}
         shared = {**whole.fields(HIGHLIGHT if self._joins else ()), **({} if brightness is None else {BRIGHTNESS: str(brightness)}), **density}
 
         def sheet(file: TextureFile, /) -> Outcome[_Sheet]:
