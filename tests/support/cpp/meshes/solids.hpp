@@ -15,6 +15,7 @@
 
 #include "geometry/meshes/atlas.h"
 #include "geometry/meshes/body.h"
+#include "geometry/meshes/drainage.h"
 #include "geometry/meshes/lines.h"
 #include "geometry/meshes/scene.h"
 #include "graphics/shading/primitives.h"
@@ -68,6 +69,8 @@ struct Release {
     static auto operator()(mesh_atlas* _Nullable atlas) noexcept -> void { mesh_atlas_destroy(atlas); }
 
     static auto operator()(mesh_lines* _Nullable lines) noexcept -> void { mesh_lines_destroy(lines); }
+
+    static auto operator()(mesh_drainage* _Nullable drainage) noexcept -> void { mesh_drainage_destroy(drainage); }
 };
 
 struct Stage {
@@ -133,7 +136,7 @@ inline auto staged(std::span<const Solid> solids, const mesh_frame& placed = upr
     auto shapes = made | std::views::transform([](mesh_shape* shape) static { return std::unique_ptr<mesh_shape, Release>{shape}; }) | std::ranges::to<std::vector>();
     const auto place = [&] {
         const auto placements =
-            shapes | std::views::transform([&](const auto& shape) { return mesh_placement{.shape = shape.get(), .frame = placed, .identity = 7U, .reserved = 0U}; }) | std::ranges::to<std::vector>();
+            shapes | std::views::transform([&](const auto& shape) { return mesh_placement{.shape = shape.get(), .frame = placed, .identity = 7U, .shelters = 0U}; }) | std::ranges::to<std::vector>();
         mesh_scene* scene{};
         const auto opened = mesh_scene_create(placements.data(), placements.size(), nullptr, nullptr, nullptr, &scene);
         return owned(opened, scene).transform([&](std::unique_ptr<mesh_scene, Release> held) { return Stage{.shapes = std::move(shapes), .scene = std::move(held)}; });
@@ -141,8 +144,8 @@ inline auto staged(std::span<const Solid> solids, const mesh_frame& placed = upr
     return status == mesh_status_done ? place() : std::unexpected{status};
 }
 
-inline auto charted(const mesh_shape& shape, std::uint32_t width, std::uint32_t height) -> std::expected<Chart_sheet, mesh_status> {
-    const mesh_raster raster{.slot = none, .corner = {}, .width = width, .height = height, .reserved = 0U};
+inline auto charted(const mesh_shape& shape, std::uint32_t width, std::uint32_t height, std::uint32_t reach = 0U) -> std::expected<Chart_sheet, mesh_status> {
+    const mesh_raster raster{.slot = none, .corner = {}, .width = width, .height = height, .reach = reach};
     float pitch{};
     mesh_atlas* made{};
     const auto status = mesh_atlas_create(&shape, &raster, &pitch, &made);

@@ -70,6 +70,8 @@ struct Bake {
     std::vector<mesh_site> sites;
     std::uint32_t side;
 
+    auto whole() const -> mesh_window { return {.x = 0U, .y = 0U, .width = side, .height = side}; }
+
     auto column(std::size_t index) const -> float { return extent * (static_cast<float>(index % side) + 0.5F) / static_cast<float>(side); }
 };
 
@@ -130,7 +132,7 @@ auto sites_case(benchmark::State& state) -> void {
     const std::array solids{Ground{.rise = 0.25F, .wave = 0.1F}.solid(cells_of(state))};
     std::vector<mesh_site> found(static_cast<std::size_t>(state.range(1)));
     const auto read = [&](const Bake& bake) {
-        const mesh_window whole{.x = 0U, .y = 0U, .width = bake.side, .height = bake.side};
+        const auto whole = bake.whole();
         return mesh_atlas_sites_read(bake.charts.atlas.get(), &whole, 0U, found.data(), nullptr);
     };
     over_texels(state, baked(solids, state.range(1)), read, 1.0e-3, [&](const Bake&) { return 1.0 - mean(found | std::views::transform(&mesh_site::coverage)); });
@@ -142,7 +144,8 @@ auto curvature_case(benchmark::State& state) -> void {
     const std::array solids{ground.solid(cells_of(state))};
     std::vector<packed_float2> found(radii.size() * static_cast<std::size_t>(state.range(1)));
     const auto bend = [&](const Bake& bake) {
-        return mesh_curvature_measure(bake.stage.scene.get(), bake.sites.data(), bake.sites.size(), radii.data(), radii.size(), mesh_space_scene, found.data(), nullptr);
+        const auto whole = bake.whole();
+        return mesh_atlas_curvature_measure(bake.charts.atlas.get(), &whole, radii.data(), radii.size(), 0.01F, 0.0F, nullptr, nullptr, found.data());
     };
     const auto error = [&](const Bake& bake) {
         return mean(std::views::indices(found.size()) | std::views::transform([&](std::size_t index) { return std::abs(found[index].x + found[index].y - ground.curvature(bake.column(index))); }))
@@ -175,10 +178,13 @@ auto openness_case(benchmark::State& state) -> void {
     const std::array solids{
         Ground{.rise = 0.0F, .wave = 0.0F}.solid(1U), test::meshes::sheet(cells, cells, [](float u, float v) static { return packed_float3{.x = 0.0F, .y = 80.0F * u - 40.0F, .z = shelter * v}; })
     };
-    const mesh_openness sky{.toward = {.z = 1.0F}, .spread = 0.5F * std::numbers::pi_v<float>, .reach = 0.0F, .samples = 32U, .space = mesh_space_scene};
+    const mesh_openness sky{.toward = {.z = 1.0F}, .spread = 0.5F * std::numbers::pi_v<float>, .reach = 0.0F, .error = 0.01F, .space = mesh_space_raster};
     std::vector<packed_float4> open(static_cast<std::size_t>(state.range(1)));
     std::vector<float> received(open.size());
-    const auto look = [&](const Bake& bake) { return mesh_openness_measure(bake.stage.scene.get(), bake.sites.data(), bake.sites.size(), &sky, open.data(), received.data()); };
+    const auto look = [&](const Bake& bake) {
+        const auto whole = bake.whole();
+        return mesh_atlas_openness_measure(bake.charts.atlas.get(), bake.stage.scene.get(), 0U, &whole, &sky, 0.1F, nullptr, nullptr, open.data(), received.data());
+    };
     const auto error = [&](const Bake& bake) {
         return mean(std::views::indices(std::size_t{bake.side}) | std::views::transform([&](std::size_t column) {
             const float away = bake.column(column);
@@ -192,9 +198,15 @@ auto openness_case(benchmark::State& state) -> void {
 auto drainage_case(benchmark::State& state) -> void {
     constexpr Ground ground{.rise = 0.25F, .wave = 0.1F};
     const std::array solids{ground.solid(cells_of(state))};
-    const mesh_rain rain{.up = {.z = 1.0F}, .fall = {}, .gusts = 0.0F, .spacing = 0.0F, .cling = 0.3F, .absorption = 0.0F, .splash = 0.0F, .rebound = 0.0F, .seed = 1U};
+    const mesh_rain rain{.up = {.z = 1.0F}, .fall = {}, .gusts = 0.0F, .spacing = 0.0F, .cling = 0.3F, .absorption = 0.0F, .splash = 0.0F, .rebound = 0.0F};
     std::vector<packed_float2> runoff(static_cast<std::size_t>(state.range(1)));
-    const auto flow = [&](const Bake& bake) { return mesh_drainage_measure(bake.stage.scene.get(), 0U, bake.charts.atlas.get(), &rain, nullptr, nullptr, runoff.data(), nullptr, nullptr); };
+    const auto flow = [&](const Bake& bake) {
+        const auto whole = bake.whole();
+        mesh_drainage* made{};
+        const auto status = mesh_drainage_create(bake.stage.scene.get(), &rain, nullptr, nullptr, nullptr, &made);
+        const std::unique_ptr<mesh_drainage, test::meshes::Release> drainage{made};
+        return status == mesh_status_done ? mesh_atlas_drainage_measure(bake.charts.atlas.get(), drainage.get(), 0U, &whole, 0.01F, 0.0F, nullptr, nullptr, runoff.data(), nullptr, nullptr) : status;
+    };
     const auto error = [&](const Bake& bake) {
         return mean(std::views::indices(std::size_t{bake.side}) | std::views::transform([&](std::size_t row) {
             const auto first = row * bake.side;

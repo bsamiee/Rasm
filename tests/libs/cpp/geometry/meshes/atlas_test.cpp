@@ -9,8 +9,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <limits>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "geometry/meshes/atlas.h"
@@ -77,18 +77,37 @@ TEST_CASE("a texel past the border goes on in the turned chart, in this tile pai
     auto strip = cut_strip();
     std::ranges::for_each(strip.coordinates | std::views::drop(6), [&](packed_float2& place) { place.x += static_cast<float>(tile); });
     const auto stage = required(staged(std::array{strip}));
-    const auto atlas = required(charted(*stage.shapes.front(), 64U, 64U)).atlas;
-    std::vector<mesh_continuation> found(4096UZ);
+    std::array<packed_float2, 4> tiles{};
+    std::size_t covered{};
+    REQUIRE(mesh_shape_tiles_read(stage.shapes.front().get(), none, tiles.data(), tiles.size(), &covered) == mesh_status_done);
+    CHECK(covered == 1UZ + tile);
+    CHECK_THAT(tiles[tile].x, Catch::Matchers::WithinAbs(tile, 0.0));
+
+    const auto atlas = required(charted(*stage.shapes.front(), 64U, 64U, 3U)).atlas;
     const mesh_window all{.x = 0U, .y = 0U, .width = 64U, .height = 64U};
-    REQUIRE(mesh_atlas_continue(atlas.get(), &all, 3U, found.data()) == mesh_status_done);
-    const auto& next = found[40UZ * 64UZ + 20UZ];
-    CHECK_THAT(next.texel.x, Catch::Matchers::WithinAbs(48.5 + 64.0 * tile, 0.01));
-    CHECK_THAT(next.texel.y, Catch::Matchers::WithinAbs(47.5, 0.01));
-    CHECK_THAT(next.right.y, Catch::Matchers::WithinAbs(-1.0, 1.0e-3));
-    CHECK_THAT(next.down.x, Catch::Matchers::WithinAbs(1.0, 1.0e-3));
+    std::vector<mesh_continuation> found(4096UZ);
+    std::vector<std::uint32_t> mutual(4096UZ);
+    std::size_t count{};
+    REQUIRE(mesh_atlas_continue(atlas.get(), &all, found.data(), mutual.data(), found.size(), &count) == mesh_status_done);
+    const auto rows = std::span{found}.first(count);
+    const auto at = [&](std::uint32_t column, std::uint32_t row) { return std::ranges::find_if(rows, [&](const mesh_continuation& held) { return held.column == column && held.row == row; }); };
+    const auto next = at(20U, 40U);
+    REQUIRE(next != rows.end());
+    CHECK_THAT(next->texel.x, Catch::Matchers::WithinAbs(48.5 + 64.0 * tile, 0.01));
+    CHECK_THAT(next->texel.y, Catch::Matchers::WithinAbs(47.5, 0.01));
+    CHECK_THAT(next->right.y, Catch::Matchers::WithinAbs(-1.0, 1.0e-3));
+    CHECK_THAT(next->down.x, Catch::Matchers::WithinAbs(1.0, 1.0e-3));
     constexpr auto left = 1U << 3U;
-    CHECK(((next.mutual & left) != 0U) == (tile == 0U));
-    CHECK(found[40UZ * 64UZ + 30UZ].texel.x >= std::numeric_limits<float>::max());
+    CHECK(((mutual[static_cast<std::size_t>(std::ranges::distance(rows.begin(), next))] & left) != 0U) == (tile == 0U));
+    CHECK(at(30U, 40U) == rows.end());
+
+    std::vector<mesh_site> sites(4096UZ);
+    REQUIRE(mesh_atlas_sites_read(atlas.get(), &all, 0U, sites.data(), nullptr) == mesh_status_done);
+    packed_float4 place{};
+    REQUIRE(mesh_sites_read(stage.scene.get(), &sites[40UZ * 64UZ + 20UZ], 1UZ, mesh_space_scene, &place, nullptr, nullptr, nullptr) == mesh_status_done);
+    CHECK_THAT(place.x, Catch::Matchers::WithinAbs(1.03125, 1.0e-4));
+    CHECK_THAT(place.y, Catch::Matchers::WithinAbs(0.46875, 1.0e-4));
+    CHECK(place.w < 0.0F);
 }
 
 }

@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "atlas.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "scene.h"
@@ -24,6 +25,19 @@ extern "C" {
     mesh_space space,
     packed_float2* _Nullable convexities,
     packed_float3* _Nullable directions);
+
+[[gnu::nothrow]] MEANING(
+    "The same curvatures under every texel of a window, 0 where no chart lies, a plane for each radius. Flat ground is passed over at once, and elsewhere places are measured no farther "
+    "apart than half the radius or detail. The error is a share of the curvature of a ball of that radius. It holds for every placement of the shape") mesh_status
+    mesh_atlas_curvature_measure(const mesh_atlas* atlas,
+        const mesh_window* window,
+        const float* _Nullable radii,
+        size_t radius_count,
+        float error,
+        float detail,
+        const uint32_t* _Nullable cancelled,
+        double* _Nullable share,
+        packed_float2* _Nullable convexities);
 
 #pragma clang assume_nonnull end
 
