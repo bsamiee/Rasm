@@ -38,7 +38,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             : None;
         bool callout = Arrangement is Arrangement.Sheets { Callout.IsSome: true };
         Option<View> caption = !callout && captioned ? Some(Captioned(held, face, new Text(face.Name) { Role = TypeRole.Label, MaxLines = 1 })) : None;
-        Seq<View> body = Arrangement is not Arrangement.Sheets ? Bodied(face, held, row.Key, Layout, Relaid, Pictures) : [];
+        Seq<View> body = Arrangement is not Arrangement.Sheets ? Bodied(face, held, Pictures) : [];
         Item<T> shown = (captioned, callout || Arrangement is Arrangement.Sheets || film is { CaptionMin.IsSome: true }) switch {
             (false, _) => face with { Note = None, Value = None, On = None, Actions = [] },
             (true, true) => face with { Actions = [], Note = callout ? None : face.Note },
@@ -198,7 +198,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             View shown = new Flex(PhysicalAxis.Vertical, header) {
                 BoxSizing = new BoxSizing(Sizing.Fill, stackedCaption ? Sizing.Content : new Sizing.Fixed(new StyleLength(extent))),
             };
-            Seq<View> body = open ? Bodied(face, held, row.Key, Layout, Relaid, Pictures) + Removal(row, context.Format.Culture).ToSeq() : [];
+            Seq<View> body = open ? Bodied(face, held, Pictures) + Removal(row, context.Format.Culture).ToSeq() : [];
             return new Flex(PhysicalAxis.Vertical, shown.Cons(body)) {
                 Style = ElementStyle.Styled(StyleRole.ListRow, new ViewStyle {
                     Lengths = [(LengthProperty.Inset, new StyleLength(0f)), (LengthProperty.Extent, new StyleLength(0f))],

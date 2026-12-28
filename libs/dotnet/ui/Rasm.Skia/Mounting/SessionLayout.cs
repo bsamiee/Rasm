@@ -1,5 +1,6 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
@@ -40,4 +41,31 @@ public sealed record SessionState(SessionLayout Layout) {
     public Option<Key> Hovered { get; init; }
     public Option<Key> Focused { get; init; }
     public Option<Spot> Spot { get; init; }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class SessionLayouts {
+    extension(Bound<SessionLayout> layout) {
+        public Bound<T> Setting<T>(Key key, string name, Func<SessionLayout, Option<T>> read, Func<SessionLayout, T, SessionLayout> write) where T : notnull
+            => layout.Focused(read, (held, next) => write(held, next)) with { Key = key, Name = name };
+
+        public Bound<bool> Unfolded(Key key)
+            => layout.Member(key, nameof(SessionLayout.Unfolded), static held => held.Unfolded, static (held, keys) => held with { Unfolded = keys });
+
+        public Bound<bool> Pinned(Key key)
+            => layout.Member(key, nameof(SessionLayout.Pinned), static held => held.Pinned, static (held, keys) => held with { Pinned = keys });
+
+        public Bound<bool> Linked(Key key)
+            => layout.Member(key, nameof(SessionLayout.Linked), static held => held.Linked, static (held, keys) => held with { Linked = keys });
+
+        public Bound<string> Query(Key key)
+            => layout.Setting(key, nameof(SessionLayout.Queries), held => held.Queries.Find(key), (held, text) => held with { Queries = held.Queries.AddOrUpdate(key, text) });
+
+        public Bound<HashMap<Key, float>> Sized(Key key)
+            => layout.Setting(key, nameof(SessionLayout.Sized), static held => Some(held.Sized), static (held, sized) => held with { Sized = sized });
+
+        private Bound<bool> Member(Key key, string name, Func<SessionLayout, HashSet<Key>> read, Func<SessionLayout, HashSet<Key>, SessionLayout> write)
+            => layout.Setting(key, name, held => Some(read(held).Contains(key)), (held, on) => write(held, on ? read(held).TryAdd(key) : read(held).Remove(key)));
+    }
 }

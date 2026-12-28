@@ -7,7 +7,6 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -28,8 +27,6 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
     public Option<Func<Option<T>, IO<Unit>>> Hovered { get; init; }
     public Option<Func<T, IO<Unit>>> Activated { get; init; }
     public Option<Func<Key, Edit<T>, IO<Unit>>> Edited { get; init; }
-    public Option<SessionLayout> Layout { get; init; }
-    public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => unitIO;
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     public override View Drawn(Context context) => Items.IsEmpty ? new Layers() : Tiled(context);
@@ -96,7 +93,7 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
     private View Placed(TilePosition cell, SKSize footprint, QuantityFormat format, bool selected) {
         Item<T> face = Face(cell.Item).In(format.Culture);
         Snapshot<T> held = Keyed.Held(Seq(cell.Item), format, Edited.Map<Func<Edit<T>, IO<Unit>>>(edited => edit => edited(cell.Key, edit)));
-        return CollectionView<T>.Card(face, held, CollectionView<T>.Bodied(face, held, cell.Key, Layout, Relaid, Pictures),
+        return CollectionView<T>.Card(face, held, CollectionView<T>.Bodied(face, held, Pictures),
             None, Pictures, Some<View>(new Text(face.Name) { Role = TypeRole.Label }), footprint: Some(footprint)) with {
             BoxSizing = BoxSizing.Content with {
                 Width = Sizing.Fill,

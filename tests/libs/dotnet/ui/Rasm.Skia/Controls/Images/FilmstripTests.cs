@@ -48,7 +48,7 @@ public sealed class FilmstripTests(RasterFixture raster) {
         Items<Catalogued, Tagged> frames = new Items<Catalogued, Tagged>(Property.Of(static (Catalogued state) => state.Rows)) {
             Selected = Some<Field<Catalogued>>(new Field<Catalogued, Seq<Key>>(Property.Of(static (Catalogued state) => state.Chosen))),
         }.Styled(arrangement: new Arrangement.Frames());
-        Form<Catalogued> form = new(new Snapshot<Catalogued>([start], (_, edit) => Observe(changes)(edit)), new Group<Catalogued>(frames)) { Layout = new SessionLayout(RasterFixture.Pane) };
+        Form<Catalogued> form = new(new Snapshot<Catalogued>([start], (_, edit) => Observe(changes)(edit)), new Group<Catalogued>(frames));
         CollectionView<Tagged> strip = Assert.Single(Flattened(form, context).OfType<CollectionView<Tagged>>());
         Bound<Selection> selection = Assert.Single(strip.Chosen.ToSeq());
         Selection current = Assert.Single(selection.Value.ToSeq());
@@ -66,9 +66,7 @@ public sealed class FilmstripTests(RasterFixture raster) {
         Items<Catalogued, Tagged> items = new Items<Catalogued, Tagged>(Property.Of(static (Catalogued row) => row.Rows)) {
             Weight = Some<Func<Catalogued, Tagged, float>>(static (row, item) => item == row.Rows[0] ? 1f : item == row.Rows[1] ? -2f : 3f),
         }.Styled(arrangement: Some<Arrangement>(new Arrangement.Frames { Height = Fixed(60f) }));
-        Form<Catalogued> form = new(new Snapshot<Catalogued>([state], static (_, _) => unitIO), new Group<Catalogued>(items)) {
-            Layout = new SessionLayout(RasterFixture.Pane),
-        };
+        Form<Catalogued> form = new(new Snapshot<Catalogued>([state], static (_, _) => unitIO), new Group<Catalogued>(items));
         Mount mount = raster.Open(form, new SKSize(520f, 240f));
         SKRect first = Framed(mount, new Key.Named(state.Rows[0].Code));
         SKRect last = Framed(mount, new Key.Named(state.Rows[2].Code));

@@ -1,4 +1,3 @@
-using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -20,7 +19,7 @@ namespace Rasm.Skia.Controls.Forms;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record FieldControls<TState>(Snapshot<TState> State) : FieldReader<TState, View> where TState : notnull {
+internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TState, (View Control, Option<View> Link)> where TState : notnull {
     private sealed record ChosenReader(Snapshot<TState> Held) : FieldReader<TState, Option<Bound<Selection>>> {
         public override Option<Bound<Selection>> Read<T>(Field<TState, T> field)
             => field.Member.In(Held) switch {
@@ -36,31 +35,36 @@ internal sealed record FieldControls<TState>(Snapshot<TState> State) : FieldRead
         public override Option<Bound<Selection>> Read<T>(Items<TState, T> items) => None;
     }
 
-    internal FieldControls Controls { get; init => field = value with { Hover = State.Hovered }; } = new() { Hover = State.Hovered };
-    internal HashSet<Type> Within { get; init; } = [typeof(TState)];
+    internal Option<Bound<SessionLayout>> Layout { get; init; }
+    internal Seq<Command<Unit>> Actions { get; init; }
+    private Snapshot<TState> State => Form.State;
 
-    public override View Read<T>(Field<TState, T> field) {
-        Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> samples = field.Samples
-            .Bind(static held => held is FieldSamples<TState> typed ? Some(typed) : None)
-            .Bind(steps => State.Committed.Head.Map(state => {
-                Func<T, Fin<Option<ItemPicture>>> picture = trial => field.Member.Written(state, trial).Map(steps.Picture);
-                return (steps.Count, field.Member.Read(state), picture);
-            }));
-        return Controls.Build(field.Member.In(State), field.Kind, field.Arrangement, Some(Face(field.Face)), field.Presets,
-            field.Drawing,
-            samples,
-            Some(() => !Within.Contains(typeof(T)) && Group.Opened<T>() is { IsEmpty: false } opened
+    public override (View Control, Option<View> Link) Read<T>(Field<TState, T> field) {
+        Option<ValueSamples<T>> samples = from held in field.Samples
+                                          from steps in held is FieldSamples<TState> typed ? Some(typed) : None
+                                          from state in State.Committed.Head
+                                          select new ValueSamples<T>(steps.Count, field.Member.Read(state), trial => field.Member.Written(state, trial).Map(steps.Picture));
+        return new FieldControls {
+            Layout = Layout,
+            Actions = Actions,
+            Hover = State.Hovered,
+            Find = Form.Filter,
+            Results = Form.Results,
+            SharedColumns = Form.SharedColumns,
+            Pictures = Form.Pictures,
+        }.Build(field.Member.In(State) with { Presets = field.Presets }, field.Kind, field.Arrangement, Some(Face(field.Face)), field.Drawing, samples,
+            Some(() => !Form.Within.Contains(typeof(T)) && Group.Opened<T>() is { IsEmpty: false } opened
                 ? Some<View>(Nested(field, opened)) : None));
     }
 
-    public override View Read<T>(Items<TState, T> items) {
+    public override (View Control, Option<View> Link) Read<T>(Items<TState, T> items) {
         Option<TState> target = State.Targets.Head;
-        return new CollectionView<T>(items.Member.In(State), Face(items.Face),
+        return (new CollectionView<T>(items.Member.In(State), Face(items.Face),
             items.Identity.IfNone(static () => static item => Item.KeyOf(item))) {
             Key = items.Member.Key,
-            Arrangement = (Controls.Results || items.Arrangement).IfNone(static () => new Arrangement.List()),
-            Find = Controls.Find,
-            Hover = Controls.Hover,
+            Arrangement = (Form.Results || items.Arrangement).IfNone(static () => new Arrangement.List()),
+            Find = Form.Filter,
+            Hover = State.Hovered,
             Holds = target.Map(head => par(items.Holds, head)).IfNone(static () => static _ => true),
             Weight = Bind(items.Weight),
             Hovered = Bind(items.Hovered),
@@ -71,11 +75,9 @@ internal sealed record FieldControls<TState>(Snapshot<TState> State) : FieldRead
             Removable = items.Removable,
             Added = items.Added.Bind(command => CommandState.Resolve(command, State, items.Member).Action),
             Chosen = items.Selected.Bind(selected => selected.Read(new ChosenReader(State))),
-            Layout = Controls.Layout,
-            Relaid = Controls.Relaid,
-            Pictures = Controls.Pictures,
-            Behavior = Behavior.None with { Menu = Controls.Actions },
-        };
+            Pictures = Form.Pictures,
+            Behavior = Behavior.None with { Menu = Actions },
+        }, None);
 
         Option<Func<TInput, TResult>> Bind<TInput, TResult>(Option<Func<TState, TInput, TResult>> action)
             => from head in target from run in action select par(run, head);
@@ -89,49 +91,16 @@ internal sealed record FieldControls<TState>(Snapshot<TState> State) : FieldRead
         return new Form<TState>(State, field.Kind == Some(ControlKind.Summary)
             ? [new Group<TState>(groups.Map(static Row<TState> (group) => group)) { Name = field.Member.Name, Help = field.Member.Help, Folded = true, Key = field.Member.Key }]
             : groups) {
-            Controls = Controls,
-            Layout = Controls.Layout.IfNone(() => new SessionLayout(field.Member.Key)),
-            Within = Within.TryAdd(typeof(T)),
+            Filter = Form.Filter,
+            Results = Form.Results,
+            SharedColumns = Form.SharedColumns,
+            Pictures = Form.Pictures,
+            Within = Form.Within.TryAdd(typeof(T)),
         };
     }
 }
 
 internal sealed record FieldControls {
-    private sealed record VariationReader<T>(FieldControls Controls, Bound<T> Bound, T Owner, StateMember<T, float> Share, Option<ControlKind> Kind,
-        Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> Steps)
-        : IMemberReader<T, Option<View>> where T : notnull {
-        public Option<View> Read<TLead>(StateMember<T, TLead> member) where TLead : notnull {
-            Property<T, TLead> property = Property.Of<T, TLead>(member.Key);
-            Domain<TLead> domain = property.Domain(Owner);
-            return from current in member.Get(Owner)
-                   from value in Domain.Number(current).Filter(double.IsFinite)
-                   from least in Share.Get(Owner).Filter(float.IsFinite)
-                   let flipped = value * least > value
-                   let scale = Bound.Domain is Domain<T>.Measured { Scale: var outer } ? outer : domain.EffectiveScale
-                   let focused = Bound.Focused(ReadPair, (owner, pair) =>
-                       WritePair(owner, flipped ? pair.Low : pair.High, flipped ? pair.High : pair.Low))
-                   select (View)new Slider<(double Low, double High)>(focused with { Domain = new Domain<(double, double)>.Measured(scale) }) {
-                       Kind = Kind.IfNone(ControlKind.Bar),
-                       Primary = Some(flipped ? 0 : 1),
-                       SharedColumns = Controls.Labels,
-                       Behind = Controls.Samples(Bound.Key, Steps, new Domain<TLead>.Measured(scale), member.Get, member.Write),
-                   };
-
-            Option<(double Low, double High)> ReadPair(T owner)
-                => from primary in member.Get(owner).Bind(Domain.Number).Filter(double.IsFinite)
-                   from share in Share.Get(owner).Filter(float.IsFinite)
-                   let other = primary * share
-                   select other > primary ? (primary, other) : (other, primary);
-
-            Fin<T> WritePair(T owner, double primary, double other)
-                => from before in member.Get(owner).ToFin(Fault.Of(SkiaReason.Missing, member.Key))
-                   from next in Domain.Numbered(Some(before), primary).IfNone(() => Fault.Of(EditingReason.Unfit, member.Key))
-                   from changed in member.Write(owner, next)
-                   from final in Share.Write(changed, primary is 0d ? 0f : float.Clamp((float)(other / primary), -1f, 1f))
-                   select final;
-        }
-    }
-
     private sealed record Present<T>(Bound<T> Value, ControlKind Control, Option<object> Instance) : IShapeReader<View> where T : notnull {
         public View Read<TInner>() where TInner : notnull
             => (Value, Instance.Bind(static seed => seed is TInner made ? Some(Some(made)) : None)) switch {
@@ -145,17 +114,15 @@ internal sealed record FieldControls {
     }
 
     private sealed record Driving<T>(FieldControls Controls, Bound<T> Value, Option<ControlKind> Kind, Option<Arrangement> Arrangement,
-        Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> Steps) : IShapeReader<Option<View>> where T : notnull {
+        Option<ValueSamples<T>> Samples) : IShapeReader<Option<View>> where T : notnull {
         public Option<View> Read<TInner>() where TInner : notnull
             => Value is Bound<Driven<TInner>> driven
                 ? Some<View>(new DriverField<TInner>(driven) {
                     Kind = Kind.Filter(static kind => kind == ControlKind.Pad).IfNone(ControlKind.Bar),
-                    Editor = number => Controls.Build(number, Kind, Arrangement, steps: Steps.Map(step => (step.Count, number.Value, Pictured<TInner>(step.Picture)))),
+                    Editor = number => Controls.Build(number, Kind, Arrangement, samples: Samples.Map(held => new ValueSamples<TInner>(held.Count, number.Value,
+                        sample => new Driven<TInner>(sample) is T whole ? held.Picture(whole) : Fault.Of(EditingReason.Unfit, sample)))).Control,
                 })
                 : None;
-
-        private static Func<TInner, Fin<Option<ItemPicture>>> Pictured<TInner>(Func<T, Fin<Option<ItemPicture>>> picture) where TInner : notnull
-            => sample => new Driven<TInner>(sample) is T whole ? picture(whole) : Fault.Of(EditingReason.Unfit, sample);
     }
 
     private sealed record Many<T>(FieldControls Controls, Bound<T> Values, Option<ControlKind> Kind, Option<Arrangement> Arrangement)
@@ -167,32 +134,26 @@ internal sealed record FieldControls {
             };
     }
 
-    internal Option<SessionLayout> Layout { get; init; }
-    internal Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => unitIO;
+    internal Option<Bound<SessionLayout>> Layout { get; init; }
     internal Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
     internal Option<Arrangement> Results { get; init; }
-    internal Option<Key> Labels { get; init; }
+    internal Option<Key> SharedColumns { get; init; }
     internal Seq<Command<Unit>> Actions { get; init; }
     internal Option<Key> Hover { get; init; }
     internal Search Find { get; init; } = Search.Everything;
-    internal ValidationPlacement Validation { get; init; } = ValidationPlacement.Inline;
-    internal bool Divided { get; init; }
 
-    internal View Build<T>(Bound<T> source, Option<ControlKind> kind, Option<Arrangement> arrangement, Option<Func<T, Item<T>>> face = default,
-        Seq<(string Name, T Value)> presets = default, Option<Func<Bound<T>, View>> custom = default,
-        Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> steps = default,
-        Option<Func<Option<View>>> nested = default) where T : notnull {
-        CultureInfo culture = source.Format.Culture;
+    internal (View Control, Option<View> Link) Build<T>(Bound<T> source, Option<ControlKind> kind, Option<Arrangement> arrangement, Option<Func<T, Item<T>>> face = default,
+        Option<Func<Bound<T>, View>> custom = default, Option<ValueSamples<T>> samples = default, Option<Func<Option<View>>> nested = default) where T : notnull {
         Option<Numbers<T>> numeric = Numbers.Of<T>();
-        Option<(SessionLayout Layout, Numbers<T> Numbers)> link =
-            from held in Layout
+        Option<(Bound<bool> Held, Numbers<T> Numbers)> link =
+            from layout in Layout
             from numbers in numeric
             where !numbers.Ordered && source.Settable && (source.Value || source.Reference).Exists(value => numbers.Read(value).Count > 1)
-            select (held, numbers);
+            select (layout.Linked(source.Key), numbers);
         Bound<T> bound = (from linked in link
-                          where linked.Layout.Linked.Contains(source.Key)
+                          where linked.Held.Value.IfNone(noneValue: false)
                           select source.Focused(static value => Some(value), linked.Numbers.Linked, source.Domain, source.Restored)).IfNone(source) with {
-            Presets = source.Presets + presets,
+            Presets = source.Presets,
             Actions = source.Actions + Actions,
         };
         bool masked = TextField.Masked(bound.Domain, kind);
@@ -200,27 +161,12 @@ internal sealed record FieldControls {
             Some: draw => draw(bound),
             None: () => masked && bound is Bound<string> text
                 ? new TextField(text) { Kind = kind.IfNone(ControlKind.Text) }
-                : Variation(bound, kind, steps).IfNone(() => Chosen(bound, kind, Results || arrangement, face, numeric, steps, nested)));
-        View patched = drawn switch {
-            Slider<T> bar => bar with {
-                Behind = bar.Behind + Samples(bound.Key, steps, bar.Value.Domain, Some, static (_, sample) => sample),
-                SharedColumns = Labels,
-            },
-            _ => drawn,
-        };
-        View control = (from held in link
-                        let lockKey = new Key.Named(nameof(SessionLayout.Linked)).Under(bound.Key)
-                        let linkLabel = Readout.Words.Write(culture, "Value.Link", ("field", bound.Name))
-                        select (View)new View.Flex(PhysicalAxis.Horizontal, patched with { BoxSizing = patched.BoxSizing with { Width = Sizing.Fill } }, new Toggle(
-                            Form.LayoutFlag(bound.Key, linkLabel, held.Layout, Relaid,
-                                static state => state.Linked, static (state, linked) => state with { Linked = linked }) with {
-                                Key = lockKey,
-                            }) {
-                            Key = lockKey,
-                            Kind = ControlKind.Button,
-                            Content = [new View.Layers { Style = StyleRole.Lock }],
-                        })).IfNone(patched).Showing(bound);
-        return control with {
+                : Chosen(bound, kind, Results || arrangement, face, numeric, samples, nested));
+        View control = (drawn is Slider slider ? slider with {
+            Behind = slider.Behind + samples.Bind(held => held.Shown(bound, Pictures)).ToSeq(),
+            SharedColumns = SharedColumns,
+        } : drawn).Showing(bound);
+        return (control with {
             Key = bound.Key,
             Behavior = control.Behavior with {
                 Lift = masked ? None : control.Behavior.Lift || Some(Lift.Text(_ => bound.Text)),
@@ -231,7 +177,13 @@ internal sealed record FieldControls {
             Spoken = control.Spoken with {
                 Value = masked ? None : control.Spoken.Value || bound.Text.Map<AccessValue>(static text => new AccessValue.Text(text)),
             },
-        };
+        }, link.Map<View>(linked => {
+            Bound<bool> held = linked.Held with {
+                Key = new Key.Named(nameof(SessionLayout.Linked)).Under(bound.Key),
+                Name = Readout.Words.Write(source.Format.Culture, "Value.Link", ("field", bound.Name)),
+            };
+            return new Toggle(held) { Key = held.Key, Kind = ControlKind.Button, Content = [new View.Layers { Style = StyleRole.Lock }] };
+        }));
     }
 
     private static Fin<IO<Unit>> Dropped<T>(Bound<T> bound, string typed) where T : notnull
@@ -253,11 +205,11 @@ internal sealed record FieldControls {
     // --- [CHOICE]
 
     private View Chosen<T>(Bound<T> bound, Option<ControlKind> kind, Option<Arrangement> arrangement, Option<Func<T, Item<T>>> face,
-        Option<Numbers<T>> numeric, Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> steps, Option<Func<Option<View>>> nested) where T : notnull
+        Option<Numbers<T>> numeric, Option<ValueSamples<T>> samples, Option<Func<Option<View>>> nested) where T : notnull
         => bound switch {
             Bound<string> { Settable: false, Domain: Domain<string>.Any or Domain<string>.Text } text => new TextField(text) { Kind = kind.IfNone(ControlKind.Text) },
             { Settable: false } => new Readout<T>(bound) { Kind = kind },
-            _ when DrivenValues.InnerShape(typeof(T)) is { IsSome: true } inner => inner.Bind(shape => shape.Read(new Driving<T>(this, bound, kind, arrangement, steps)))
+            _ when DrivenValues.InnerShape(typeof(T)) is { IsSome: true } inner => inner.Bind(shape => shape.Read(new Driving<T>(this, bound, kind, arrangement, samples)))
                 .IfNone(() => new Readout<T>(bound)),
             Bound<bool> flag => new Toggle(flag) { Kind = kind.IfNone(ControlKind.ToggleSwitch) },
             { Domain: Domain<T>.Offered } => Offered(new Chosen<T>.One(bound), bound, kind, arrangement, face),
@@ -292,44 +244,28 @@ internal sealed record FieldControls {
         Option<Func<T, Item<T>>> face = default) where T : notnull
         => new(choices) {
             Kind = kind, Arrangement = arrangement, Face = face.IfNone(static () => Item.Of),
-            Query = Layout.Map(layout => Form.LayoutValue(new Key.Named(nameof(SessionLayout.Queries)).Under(bound.Key),
-                Readout.Words.Write(bound.Format.Culture, "Search"), layout, Relaid,
-                held => held.Queries.Find(bound.Key), (held, text) => held with { Queries = held.Queries.AddOrUpdate(bound.Key, text) }) with { Format = bound.Format }),
-            Pictures = Pictures, Find = Find, Hover = Hover,
+            Query = Layout.Map(layout => layout.Query(bound.Key) with {
+                Key = new Key.Named(nameof(SessionLayout.Queries)).Under(bound.Key),
+                Name = Readout.Words.Write(bound.Format.Culture, "Search"),
+                Format = bound.Format,
+            }),
+            Find = Find, Hover = Hover,
         };
+}
 
-    // --- [VARIATION]
-
-    private Option<View> Variation<T>(Bound<T> bound, Option<ControlKind> kind,
-        Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> steps) where T : notnull {
-        StateShape shape = StateShape.Of<T>();
-        return bound.Settable && shape is StateShape.Record { Lead: var lead } record && record.Stored.Count is 3
-            ? from owner in bound.Value
-              from primary in lead.Bind(static member => member is StateMember<T> { Settable: true } owned ? Some(owned) : None)
-              from share in record.Stored.Choose(member => member is StateMember<T, float> { Settable: true } number && number.Key != primary.Key
-                  && number.Range.Exists(static range => range is (-1d, 1d)) ? Some(number) : None).Head
-              where record.Stored.Exists(member => member.Key != primary.Key && member.Key != share.Key
-                  && member.Shape is StateShape.Maybe && member.Held(owner).Exists(static value => value is IOptional { IsSome: true }))
-              from view in primary.Read(new VariationReader<T>(this, bound, owner, share, kind, steps))
-              select view
-            : None;
+internal sealed record ValueSamples<T>(int Count, Option<T> Current, Func<T, Fin<Option<ItemPicture>>> Picture) where T : notnull {
+    internal Option<View> Shown(Bound<T> bound, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures) {
+        Seq<T> samples = bound.Domain.Spread(Current, Count, centered: true).Strict();
+        return samples.IsEmpty ? None : Some(new View.Flex(PhysicalAxis.Horizontal, samples.Map(sample => Picture(sample).Match(
+            Succ: picture => picture.Map(art => LivePicture.Pictured(art, pictures)).IfNone(static () => new View.Layers { Style = StyleRole.Well }),
+            Fail: error => new View.Layers {
+                Style = new(StyleRole.Well) { States = [StyleState.Refused] },
+                Behavior = Behavior.None with { Help = Some<View>(new View.Text(error.Message)) },
+            }).Grown())) {
+            Style = ElementStyle.Styled(StyleRole.Field, ViewStyle.Unpainted with {
+                Clips = true,
+                Lengths = [(LengthProperty.Gap, new StyleLength(0f)), (LengthProperty.Inset, new StyleLength(0f))],
+            }),
+        }.Grown());
     }
-
-    private Seq<View> Samples<T, TValue>(Key key, Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> steps,
-        Domain<TValue> domain, Func<T, Option<TValue>> read, Func<T, TValue, Fin<T>> write) where T : notnull where TValue : notnull
-        => (from step in steps
-            let samples = domain.Spread(step.Value.Bind(read), step.Count, centered: true).Strict()
-            where !samples.IsEmpty
-            let value = step.Value.ToFin(Fault.Of(SkiaReason.Missing, key))
-            select new View.Flex(PhysicalAxis.Horizontal, samples.Map(sample => value.Bind(owner => write(owner, sample)).Bind(step.Picture).Match(
-                Succ: picture => picture.Map(art => LivePicture.Pictured(art, Pictures)).IfNone(static () => new View.Layers { Style = StyleRole.Well }),
-                Fail: error => new View.Layers {
-                    Style = new(StyleRole.Well) { States = [StyleState.Refused] },
-                    Behavior = Behavior.None with { Help = Some<View>(new View.Text(error.Message)) },
-                }).Grown())) {
-                Style = ElementStyle.Styled(StyleRole.Field, ViewStyle.Unpainted with {
-                    Clips = true,
-                    Lengths = [(LengthProperty.Gap, new StyleLength(0f)), (LengthProperty.Inset, new StyleLength(0f))],
-                }),
-            }.Grown()).ToSeq();
 }

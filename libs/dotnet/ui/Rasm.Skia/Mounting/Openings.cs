@@ -66,6 +66,7 @@ internal sealed record Openings {
                None: () => new Place.Beside(Some(held.Pane))),
                held.Opening.Tier, matches.IfNone(() => held.Opening.Opened.Value)) {
                Entrance = Some<Entrance>(new Entrance.Grow(new Key.Path(held.Anchor))),
+               Layout = held.Anchor.Head.Bind(pane => layout.Content(pane)).Bind(static owner => owner.Layout),
            });
 
     internal static Option<OpenedView> Numbered(HitMap map, Option<Seq<Key>> focused, Option<Seq<Key>> hovered) {

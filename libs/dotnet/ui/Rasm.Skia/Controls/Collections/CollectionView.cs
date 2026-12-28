@@ -56,9 +56,9 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
     public bool Numbered { get; init; }
     public bool Follows { get; init; }
     public Option<Func<HashSet<Key>, IO<Unit>>> Viewed { get; init; }
-    public Option<SessionLayout> Layout { get; init; }
-    public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => IO.pure(unit);
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
+
+    private Option<Bound<SessionLayout>> Layout { get; init; }
 
     private Seq<T> Current => Items.Value.IfNone([]);
 
@@ -72,7 +72,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
         };
 
     public override View Drawn(Context context) {
-        View drawn = (Disabled ? this with {
+        View drawn = ((Disabled ? this with {
             Items = Items with { Settable = false },
             Chosen = Chosen.Map(static bound => bound with { Settable = false }),
             Open = Open.Map(static bound => bound with { Settable = false }),
@@ -83,7 +83,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
             Lifted = None,
             Dropped = None,
             Cancelled = None,
-        } : this).Arranged(context);
+        } : this) with { Layout = context.Layout.Filter(static held => held.Settable) }).Arranged(context);
         View marked = Items.Mixed ? drawn.WithState(StyleState.Mixed) : drawn;
         return Disabled ? marked.WithState(StyleState.Disabled) : marked;
     }
@@ -134,7 +134,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
                     Progress = face.Progress,
                     Pinned = row.Item.Pinned,
                     Terms = face.Terms,
-                }, () => Bodied(face, Held(row), row.Key, Layout, Relaid, Pictures).Head.IfNone(static () => new Layers()));
+                }, () => Bodied(face, Held(row), Pictures).Head.IfNone(static () => new Layers()));
             }), chosen.Focused(held => held.Lead || projection.Keys.Head,
                 static (_, key) => new Selection.One(Some(key)))) {
                 Order = Ordering(projection.Keys),
@@ -182,7 +182,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
                 .Map(row => row.Path.Count is 1 || WithChildren.IsSome ? Applied([row.Path], edit) : IO.fail<Unit>(Fault.Of(EditingReason.ReadOnly, key)))
                 .IfNone(() => IO.fail<Unit>(Fault.Of(SkiaReason.Missing, key)))) : None,
             Editable = key => WithChildren.IsSome || roots.Contains(key),
-            Sized = Layout.Map(layout => Form.Sized(Unfolding(new Key.Named(nameof(SessionLayout.Sized))), layout, Relaid)),
+            Sized = Layout.Map(layout => layout.Sized(Unfolding(new Key.Named(nameof(SessionLayout.Sized))))),
         };
     }
 
@@ -299,7 +299,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
         => Items.Edited(edit.Lifted<Seq<T>>((items, change) => Rewritten(items, paths, item => change(item).Map(Some))));
 
     private bool Opened(Key key)
-        => Open.Bind(static open => open.Value).Map(open => open.Contains(key)).IfNone(() => Layout.Exists(layout => layout.Unfolded.Contains(Unfolding(key))));
+        => Open.Bind(static open => open.Value).Map(open => open.Contains(key)).IfNone(() => Layout.Bind(static layout => layout.Value).Exists(layout => layout.Unfolded.Contains(Unfolding(key))));
 
     private Key Unfolding(Key key) => Key.Map(key.Under).IfNone(key);
 }

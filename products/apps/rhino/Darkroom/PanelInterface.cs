@@ -177,13 +177,11 @@ internal static class PanelInterface {
         View body = form.State.Targets.Head.Map(workspace => ViewportStyleEditor.Body(workspace, layout, form).IfNone(() => page.Key switch {
             var key when key == Views => QueuePlanning.Body(workspace, layout, form),
             var key when key == Files => FileRows.Body(workspace, layout, form),
-            _ when workspace.RenderingPreview => RenderPanel(workspace, form.State, look ? new Form<Workspace>(form.State, new Group<Workspace>(RenderRows.Rendering(workspace, culture))) {
-                Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures,
-            } : form),
+            _ when workspace.RenderingPreview => RenderPanel(workspace, form.State, look ? new Form<Workspace>(form.State, new Group<Workspace>(RenderRows.Rendering(workspace, culture))) { Pictures = form.Pictures } : form),
             _ when !look => RenderPanel(workspace, form.State, new View.Flex(PhysicalAxis.Vertical,
                 workspace.Picture.Frame.IsSome ? form : EmptyPicture(workspace, form.State, look: false),
                 Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Picture.Materials"), workspace => OpenMaterials(workspace.Document, culture)), form.State),
-                new Form<Workspace>(form.State, SceneLightRows.Lights) { Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures }) { Gap = Gap.Group }),
+                new Form<Workspace>(form.State, SceneLightRows.Lights) { Pictures = form.Pictures }) { Gap = Gap.Group }),
             _ when finding && workspace.View.Naming.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
             _ when workspace.Picture.Frame.IsNone => RenderPanel(workspace, form.State, EmptyPicture(workspace, form.State, look: true)),
             _ when layers => new EffectLayers(workspace, form).Grown(),

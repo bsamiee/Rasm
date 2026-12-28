@@ -185,13 +185,13 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             from first in store.Now
             let answered = new TaskCompletionSource<Option<TAnswer>>(TaskCreationOptions.RunContinuationsAsynchronously)
             from dialog in use(Stepped(held => Reshown(held with {
-                Questions = held.Questions.Add(_panes.Questioned(question, first, answered, held.State.Layout, held.Mount)),
+                Questions = held.Questions.Add(_panes.Questioned(question, first, answered, held.Mount)),
             }, held.State, question.Focus.Map(static focus => (Pane: Slots.Question, Node: focus)))).Map(_ => answered), asked => Posted(Stepped(held => Reshown(held with {
                 Questions = held.Questions.Filter(open => !ReferenceEquals(open.Asked, asked)),
             }, held.State, held.Questions.Last.Filter(open => ReferenceEquals(open.Asked, asked)).Bind(static open => open.Returns))))).Uninterrupted
             from following in use(store.Changed.ReduceIO(unit, (_, next) => Posted(Stepped(held => Reshown(held with {
                 Questions = held.Questions.Map(open => ReferenceEquals(open.Asked, dialog)
-                    ? open with { Pane = _panes.Questioned(question, next, dialog, held.State.Layout, held.Mount).Pane } : open),
+                    ? open with { Pane = _panes.Questioned(question, next, dialog, held.Mount).Pane } : open),
             }, held.State))).Map(static _ => Reduced.Continue(unit))).Fork(), static fork => fork.Cancel).Uninterrupted
             from answer in IO.liftAsync(env => dialog.Task.WaitAsync(env.Token))
             select answer).Bracket();

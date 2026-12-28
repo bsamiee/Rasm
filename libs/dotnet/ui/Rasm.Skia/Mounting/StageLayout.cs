@@ -284,12 +284,14 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
                 Fonts,
                 Theme.Host.Format,
                 content.Tier,
-                width) { Hovered = hovered.Filter(path => path.Head == Some(content.Pane)) },
+                width) { Hovered = hovered.Filter(path => path.Head == Some(content.Pane)), Layout = content.Layout },
             static (pass, tree) => pass with {
                 Prior = tree.Index,
                 Shown = tree.Shown,
                 Changed = toHashSet((toHashSet(tree.Pass.Live.Keys).Union(pass.Live.Keys).ToSeq().Filter(path => tree.Pass.Live.Find(path) != pass.Live.Find(path))
-                    + (tree.Pass.Hovered == pass.Hovered ? [] : Seq(tree.Pass.Hovered, pass.Hovered).Somes())).Bind(static path => path.Inits)),
+                    + (tree.Pass.Hovered == pass.Hovered ? [] : Seq(tree.Pass.Hovered, pass.Hovered).Somes())
+                    + (tree.Pass.Layout == pass.Layout ? [] : toSeq(tree.Index.AsIterable()).Filter(static node => node.Value.Scope.Exists(static scope => scope.ReadsLayout))
+                        .Map(static node => node.Key))).Bind(static path => path.Inits)),
             });
 
     private Option<LuminanceRange> Beneath(PaneFrame frame) {

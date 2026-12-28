@@ -6,6 +6,7 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -64,13 +65,14 @@ public sealed partial record CollectionView<T> where T : notnull {
             let key = Unfolding(new Key.Named(nameof(SessionLayout.Sized)))
             from range in AxisRange.Validated(full, 0f).ToOption()
             let plane = new PlotPlane.Track(PhysicalAxis.Vertical, new Axis.Linear(range))
-            let length = layout.Sized.Find(key)
+            let length = layout.Value.Bind(held => held.Sized.Find(key))
             select (View)new Flex(PhysicalAxis.Vertical,
                 length.Bind(static held => StyleLength.Validated(held).ToOption())
                     .Map(held => list with { BoxSizing = list.BoxSizing with { Height = new Sizing.Fixed(held) } }).IfNone(list),
-                (Form.Resizer(Form.Sized(key, layout, Relaid), key, Items.Name, length.IfNone(full), Some(full), plane) with {
-                    Face = static (_, _) => new Layers { Style = StyleRole.Grip }.Stretched(PhysicalAxis.Horizontal),
-                }).Drawn(plane) with {
+                new ResizeHandle(layout.Sized(key), key, length.IfNone(full), plane) {
+                    Name = Readout.Words.Write(Items.Format.Culture, "Item.Resize", ("item", Items.Name)),
+                    Rest = full,
+                    Face = new Layers { Style = StyleRole.Grip }.Stretched(PhysicalAxis.Horizontal),
                     BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Icons = 1f })),
                 }) {
                 BoxSizing = list.BoxSizing,
@@ -88,7 +90,7 @@ public sealed partial record CollectionView<T> where T : notnull {
                 ? Chosen.Filter(static chosen => chosen.Settable).Map(chosen => chosen.Edited(new Edit<Selection>(EditPhase.Commit,
                     selection => selection.Pressed(projection.Keys, key, KeyModifiers.Primary, clicked: true))))
                 : Open.Map(open => Keyed.Toggled(open, key))
-                    .IfNone(() => Layout.Map(_ => Relaid(layout => layout with { Unfolded = layout.Unfolded.SymmetricExcept([Unfolding(key)]) })));
+                    .IfNone(() => Layout.Map(layout => layout.Unfolded(Unfolding(key)).Write(EditPhase.Commit, !Opened(key))));
         bool bodyDisclosure = !face.Body.IsEmpty && (!hierarchical || row.Disclosure == DisclosureState.Leaf);
         DisclosureState disclosure = bodyDisclosure ? DisclosureState.Of(open) : row.Disclosure;
         Seq<View> leading = hierarchical || bodyDisclosure ? (row with { Disclosure = disclosure }).Indented(Toggle, face.Name) : [];
@@ -101,7 +103,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };
         return new(PhysicalAxis.Vertical, line.Cons(
-            (open ? Bodied(face, held, row.Key, Layout, Relaid, Pictures) : []) + (separated ? Seq(Divider(PhysicalAxis.Vertical)) : []))) {
+            (open ? Bodied(face, held, Pictures) : []) + (separated ? Seq(Divider(PhysicalAxis.Vertical)) : []))) {
             BoxSizing = new BoxSizing(Sizing.Fill, list.RowHeight) { Sticks = row.Disclosure.Expanded.Map(static _ => PhysicalAxis.Vertical) },
             Style = ElementStyle.None with { States = Marks(face) },
             Behavior = Behavior.None with { Menu = Acting(projection, face.Actions, row) },
@@ -176,9 +178,8 @@ public sealed partial record CollectionView<T> where T : notnull {
             (false, false) => [],
         };
 
-    internal static Seq<View> Bodied(Item<T> face, Snapshot<T> held, Key key, Option<SessionLayout> layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid,
-        Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)
-        => face.Body.IsEmpty ? [] : [new Form<T>(held, face.Body) { Layout = layout.IfNone(() => new SessionLayout(key)), Relaid = relaid, Pictures = pictures }];
+    internal static Seq<View> Bodied(Item<T> face, Snapshot<T> held, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)
+        => face.Body.IsEmpty ? [] : [new Form<T>(held, face.Body) { Pictures = pictures }];
 
     private static Seq<View> Actioned(Seq<Command<T>> actions, Snapshot<T> held)
         => actions.IsEmpty

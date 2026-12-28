@@ -47,25 +47,21 @@ internal sealed class SessionPanes<TState>(
                 select (open.Property.Key, (Error)Fault.Of(unfit, pane.Key)))),
         };
         SessionLayout layout = state.Layout;
-        Key key = layout.Query;
-        Option<string> text = layout.Queries.Find(key);
-        Bound<string> query = new(key, nameof(SessionLayout.Queries), text, edit =>
-            edit.Phase == EditPhase.Cancel
-                ? relaid(next => next with { Queries = next.Queries.Remove(key) })
-                : IO.lift(() => edit.From(text)).Bind(value => relaid(next => next with { Queries = next.Queries.AddOrUpdate(key, value) }))) {
-            Settable = true, Format = snapshot.Format,
+        Bound<SessionLayout> remembered = new(new Key.Named(nameof(SessionState.Layout)), nameof(SessionState.Layout), Some(layout),
+            edit => IO.lift(edit.From(Some(layout))).Bind(_ => relaid(held => edit.Change(held).IfFail(held)))) { Settable = true };
+        Bound<string> typed = remembered.Query(layout.Query) with { Format = snapshot.Format };
+        Bound<string> query = typed with {
+            Edited = edit => edit.Phase == EditPhase.Cancel ? relaid(next => next with { Queries = next.Queries.Remove(layout.Query) }) : typed.Edited(edit),
         };
         Seq<Group<TState>> Composed(Page<TState> page)
             => (page.Groups + page.Composed.Map(compose => compose(snapshot, view, mount.Theme)).IfNone([]))
                 .Map(group => group with { Rows = group.Rows + group.Content(snapshot, query) });
         Seq<Pane<TState>> visible = Visible(declared, state, view, snapshot);
         Seq<PaneContent> panes = visible.Filter(pane => Opened(snapshot, pane)).Map(pane => {
-            View content = new Form<TState>(snapshot, Composed(pane)) {
-                Layout = layout, Relaid = relaid, Arrangement = pane.Arrangement, Style = pane.Style,
-            };
+            View content = new Form<TState>(snapshot) { Groups = Composed(pane), Arrangement = pane.Arrangement, Style = pane.Style };
             return Kept(pane.Content(state.Hidden ? content.WithState(StyleState.Inactive) : content, state.Spot), layout);
         });
-        return state.Hidden ? panes : Received(declared, snapshot,
+        return (state.Hidden ? panes : Received(declared, snapshot,
             Tools(declared, snapshot, mount, state, view, dockEdge, visible, query, Composed) + panes
             + (toasts.IsEmpty ? Seq<PaneContent>() : Seq(new PaneContent(Slots.Notices, declared.NoticesAt, Tier.Card,
                 new Notices(toasts.Map(toast => (toast.Key, Toast: toast.Toast.In(messages, mount.Theme.Host.Format.Culture), toast.Lifetime)), dismissToast))))
@@ -76,14 +72,13 @@ internal sealed class SessionPanes<TState>(
                 Messages = messages,
                 Query = Some(new Bound<string>(Slots.Search, nameof(Interface<>.Search), Some(open.Query), editSearch) { Settable = true }),
                 Preview = item => Recording(layout, open.Rows, item),
-            })).ToSeq());
+            })).ToSeq())).Map(content => content with { Layout = Some(remembered) });
     }
 
     internal (object Asked, PaneContent Pane, IO<Unit> Dismissed, Option<(Key Pane, Key Node)> Returns) Questioned<TAnswer>(
         Question<TAnswer> question,
         Snapshot<TAnswer> snapshot,
         TaskCompletionSource<Option<TAnswer>> answered,
-        SessionLayout layout,
         Mount mount) where TAnswer : notnull {
         CultureInfo culture = mount.Theme.Host.Format.Culture;
         Question<TAnswer> localized = question.In(messages, culture);
@@ -97,7 +92,7 @@ internal sealed class SessionPanes<TState>(
             [
                 new View.Text(localized.Title) { Role = TypeRole.Title },
                 .. localized.Groups.IsEmpty ? [] : Seq(new View.Scroll(PhysicalAxis.Vertical,
-                    new Form<TAnswer>(snapshot, localized.Groups) { Layout = layout, Relaid = relaid }).Grown()),
+                    new Form<TAnswer>(snapshot, localized.Groups)).Grown()),
                 new View.Flex(PhysicalAxis.Horizontal, cancel.Button(snapshot), accept.Button(snapshot)) {
                     Align = UnitPoint.TopTrailing, Wraps = true,
                 }.Stretched(PhysicalAxis.Horizontal),
@@ -117,7 +112,6 @@ internal sealed class SessionPanes<TState>(
         }, snapshot, Bounded(new Key.Named(nameof(SessionLayout.Tool)), Some(layout.Tool), static (next, tool) => next with { Tool = tool })) {
             Session = view,
             Query = Some(query),
-            Layout = Some(Bounded(new Key.Named(nameof(SessionState.Layout)), Some(layout), static (_, next) => next)),
         };
         Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => (open with { Name = pane.Name }).Styled(keys: pane.Keys)));
         Seq<PaneContent> actions = switches.IsEmpty ? [] : [new PaneContent(Slots.Switches, new Place.Beside(), Tier.Strip, new Toolbar<TState>(switches, snapshot)) {
@@ -164,7 +158,6 @@ internal sealed class SessionPanes<TState>(
                 Place = layout.Moved.Find(content.Pane).Map(at => (Place)(floating with { At = [at] })).IfNone(floating),
                 Width = layout.Sized.Find(content.Pane).Bind(static width => StyleLength.Validated(width).ToOption())
                     .Map(static width => (Sizing)new Sizing.Fixed(width)).IfNone(content.Width),
-                Relaid = relaid,
             },
             Place.Floating or Place.Panel or Place.Beside or Place.Pointer or Place.Modal => content,
         };

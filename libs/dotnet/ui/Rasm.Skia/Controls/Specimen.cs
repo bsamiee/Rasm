@@ -104,12 +104,12 @@ public sealed record Specimen(
 
         return [
             .. Section(nameof(Forms), [
-                new Form<Specimen>(state, groups) { Layout = new SessionLayout(Scoped(nameof(Form<>))) },
+                new Form<Specimen>(state),
                 new ToolPanel<Specimen>(new Interface<Specimen>(new Tool<Specimen>(nameof(Specimen), sentence)), state, Held(nameof(ToolPanel<>), s_root)),
                 new EdgeHandle(Held(nameof(EdgeHandle), PanelState.Docked), Side.Near),
                 new Notices(items.Map(static item => new Toast(item)).Map(toast => (Named(toast.Text), toast, toast.Lifetime(waits))), Refused),
             ], [
-                Show(new Form<Specimen>(state, sentence) { Layout = new SessionLayout(Scoped(nameof(Arrangement.Sentence))) }, nameof(Arrangement.Sentence)),
+                Show(new Form<Specimen>(state, sentence), nameof(Arrangement.Sentence)),
             ]),
             .. Section(nameof(Fields), [
                 new TokenField<string>(tokens),

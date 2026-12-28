@@ -4,7 +4,6 @@ using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
@@ -34,12 +33,6 @@ namespace Rasm.Skia.Tests.Controls;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ControlsTests(RasterFixture ui) {
-    [DefaultProperty(nameof(Value))]
-    internal sealed record Strength([property: System.ComponentModel.DataAnnotations.Range(-10d, 10d)] double Value,
-        [property: System.ComponentModel.DataAnnotations.Range(-1d, 1d)] float Least, Option<Key> Follows);
-
-    internal sealed record Weighted(Strength Amount);
-
     private sealed record TableRow(Key Key, string Name, string Group);
 
     private sealed record TreeItem(string Name, Seq<TreeItem> Children);
@@ -50,12 +43,6 @@ public sealed class ControlsTests(RasterFixture ui) {
         public Seq<Key> Chosen { get; init; }
     }
 
-    internal sealed record Extent(double X, double Y, double Z);
-
-    internal sealed record Scaled(Extent Scale);
-
-    internal sealed record Exposed(double Exposure, string Note, string Opacity);
-
     internal sealed record Switched(bool On);
 
     private static readonly Key s_current = new Key.Named("current");
@@ -63,42 +50,6 @@ public sealed class ControlsTests(RasterFixture ui) {
     private static bool Shows(AccessibilityNode node, Key key)
         => node.Key is Key.Path { Segments: var path }
             && path.Last == Some(key) && !path.Init.Exists(segment => segment == key);
-
-    // --- [CAPTIONS]
-
-    [Fact]
-    public void AFieldRefusalReadsOnceInPlaceOfItsCaptionAndTheControlKeepsItsName() {
-        Error refusal = Error.New("Up to 8.00. Enter takes it");
-        Property<Gauge, double> amount = Property.Of(static (Gauge gauge) => gauge.Amount);
-        Form<Gauge> plain = new(new Snapshot<Gauge>([new Gauge(3d)], static (_, _) => unitIO), [new Group<Gauge>(new Field<Gauge, double>(amount))]) {
-            Layout = new SessionLayout(amount.Key),
-        };
-        Form<Gauge> refused = plain with { State = plain.State with { Refused = HashMap((amount.Key, refusal)) } };
-        Seq<AccessibilityNode> nodes = ui.Open(refused, new SKSize(320f, 200f)).Spoken[RasterFixture.Pane].Flattened;
-        AccessibilityNode note = Assert.Single(nodes, node => node.Spoken.StatusText == Some(refusal.Message));
-        AccessibilityNode control = Assert.Single(nodes, node => node.Spoken.Relations.Bind(static relations => relations.ErrorMessage) == Some(note.Key));
-
-        Assert.Contains(amount.Name, Texts(Flattened(plain, ui.Context)), StringComparer.Ordinal);
-        Assert.DoesNotContain(amount.Name, Texts(Flattened(refused, ui.Context)), StringComparer.Ordinal);
-        Assert.Equal(Some(amount.Name), control.Spoken.Label);
-    }
-
-    [Fact]
-    public void AFieldControlPointsToTheCaptionThatNamesItAndTheCaptionReadsNoSecondName() {
-        Property<Gauge, double> amount = Property.Of(static (Gauge gauge) => gauge.Amount);
-        Form<Gauge> form = new(new Snapshot<Gauge>([new Gauge(3d)], static (_, _) => unitIO), [new Group<Gauge>(new Field<Gauge, double>(amount))]) {
-            Layout = new SessionLayout(amount.Key),
-        };
-        Seq<AccessibilityNode> nodes = ui.Open(form, new SKSize(320f, 200f)).Spoken[RasterFixture.Pane].Flattened;
-        AccessibilityNode control = Assert.Single(nodes, static node => node.Spoken.LabelledBy.IsSome);
-        AccessibilityNode caption = Assert.Single(nodes, node => Some(node.Key) == control.Spoken.LabelledBy);
-
-        Assert.Equal(Some(amount.Name), control.Spoken.Label);
-        Assert.Equal(AccessRole.Text, caption.Role);
-        Assert.True(caption.Spoken.Label.IsNone);
-    }
-
-    private sealed record Gauge(double Amount);
 
     // --- [COMMANDS]
 
@@ -308,78 +259,6 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Equal(edges, Flattened(viewer, ui.Context).OfType<View.Mark>().Count(static mark => mark.Figure is Figure.Label));
     }
 
-    [Fact]
-    public void EditingOneLinkedComponentPreservesBothRatios() {
-        Context context = ui.Context;
-        Scaled held = new(new Extent(2d, 4d, 6d));
-        Atom<Seq<Edit<Scaled>>> edits = Atom(Seq<Edit<Scaled>>());
-        Property<Scaled, Extent> scale = Property.Of<Scaled, Extent>(static model => model.Scale);
-        Form<Scaled> form = new(new Snapshot<Scaled>([held], (_, edit) => Observe(edits)(edit)), new Group<Scaled>(new Field<Scaled, Extent>(scale))) {
-            Layout = new SessionLayout(RasterFixture.Pane) { Linked = [scale.Key] },
-        };
-
-        Seq<View> drawn = Flattened(form.Drawn(context), context);
-        Assert.Single(drawn.OfType<Slider<Extent>>().DistinctBy(static bar => bar.Value.Key)).Value.Write(EditPhase.Commit, new Extent(6d, 4d, 6d)).Run();
-        Assert.Equal(new Extent(6d, 12d, 18d), edits.Value.Last.ToFin(Fault.Of(SkiaReason.Missing, scale.Key))
-            .Bind(edit => edit.Change(held)).Map(static model => model.Scale).ThrowIfFail());
-    }
-
-    // --- [FORMS]
-
-    [Fact]
-    public void SearchingAValueRevealsItsFoldedGroupWithoutKeepingAnUnrelatedField() {
-        Context context = ui.Context;
-        Snapshot<Exposed> state = new([new Exposed(42d, "secret-token", "full")], static (_, _) => unitIO);
-        Field<Exposed, double> exposure = new(Property.Of<Exposed, double>(static model => model.Exposure));
-        Group<Exposed> general = new(exposure, new Field<Exposed, string>(Property.Of<Exposed, string>(static model => model.Opacity)));
-        Group<Exposed> advanced = new(new Field<Exposed, string>(Property.Of<Exposed, string>(static model => model.Note))) { Name = "Advanced", Folded = true };
-
-        Form<Exposed> filtered = new(state, general, advanced) { Layout = new SessionLayout(new Key.Named("form")), Filter = Search.Of("secret") };
-        Seq<string> texts = Texts(Flattened(filtered.Drawn(context), context));
-        Assert.Contains("Advanced", texts, StringComparer.Ordinal);
-        Assert.Contains("Note", texts, StringComparer.Ordinal);
-        Assert.DoesNotContain("Opacity", texts, StringComparer.Ordinal);
-    }
-
-    [Fact]
-    public void HoveringAnOfferedFramePreviewsItsChangeAndLeavingCancelsWithoutCommitting() {
-        Atom<Seq<Edit<Exposed>>> log = Atom(Seq<Edit<Exposed>>());
-        Exposed original = new(-1d, "cover", "full");
-        Command<Exposed>.Choose<double> stops = Row.Choose<Exposed, double>("Exposure", static _ => [-2d, 0d, 2d],
-            static (value, stop) => value with { Exposure = stop }).Styled(arrangement: Some<Arrangement>(new Arrangement.Frames())) with {
-            Face = static (_, stop) => new Item<double>(stop switch { < 0d => "Dark", > 0d => "Bright", _ => "Neutral" }),
-        };
-        Form<Exposed> form = new(new Snapshot<Exposed>([original], (_, edit) => Observe(log)(edit)), new Group<Exposed>(stops)) { Layout = new SessionLayout(RasterFixture.Pane) };
-        Mount start = ui.Open(form, new SKSize(560f, 280f));
-        SKRect bright = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened, static node => node.Spoken.Label == Some("Bright")).Frame;
-        _ = Dispatch(start, (new InputEvent.Hover(Some(new SKPoint(bright.MidX, bright.MidY))), 5, None),
-            (new InputEvent.Hover(Some(new SKPoint(bright.MidX + 1f, bright.MidY))), 10, None),
-            (new InputEvent.Hover(None), 20, None));
-
-        Assert.Equal<EditPhase>([EditPhase.Preview, EditPhase.Cancel], log.Value.Map(static edit => edit.Phase));
-        Assert.Equal(original with { Exposure = 2d }, log.Value[0].Change(original).ThrowIfFail());
-    }
-
-    [Fact]
-    public void AStepStripSamplesTheMiddleOfEachUsualIntervalWithoutEditingTheField() {
-        Scale scale = Scale.Free.Within(0d, 40d) with { Usual = Some((4d, 12d)) };
-        Exposed initial = new(29d, "Sample", "clear");
-        Atom<Seq<Edit<Exposed>>> writes = Atom(Seq<Edit<Exposed>>());
-        Field<Exposed, double> field = new Field<Exposed, double>(Property.Of(static (Exposed item) => item.Exposure) with {
-            Domain = _ => new Domain<double>.Measured(scale),
-        }).Sampled(Some<(int Count, Func<Exposed, Option<ItemPicture>> Picture)>((4, static item =>
-            Some<ItemPicture>(new ItemPicture.Drawn(new View.Mark(new Figure.Points([new Vector2((float)item.Exposure, 0f)])))))));
-        Form<Exposed> form = new(new Snapshot<Exposed>([initial], (_, edit) => Observe(writes)(edit)), new Group<Exposed>(field)) {
-            Layout = new SessionLayout(RasterFixture.Pane),
-        };
-        Slider<double> slider = Assert.Single(Flattened(form, ui.Context).OfType<Slider<double>>());
-        float[] patches = [.. slider.Behind.Bind(view => Flattened(view, ui.Context)).OfType<View.Mark>()
-            .Select(static mark => mark.Figure).OfType<Figure.Points>().SelectMany(static dots => dots.At).Select(static dot => dot.X)];
-
-        Assert.Equal([5f, 7f, 9f, 11f], patches);
-        Assert.Empty(writes.Value);
-    }
-
     // --- [COLLECTIONS]
 
     [Fact]
@@ -501,7 +380,6 @@ public sealed class ControlsTests(RasterFixture ui) {
         CollectionView<Tagged> sheets = new(new Bound<Seq<Tagged>>(s_current, "Sheets", Some(rows), static _ => unitIO),
             item => new Item<Tagged>(item.Name) { Body = [detail] }, static item => new Key.Named(item.Code)) {
             Arrangement = new Arrangement.Sheets(SKMatrix.Identity, new StyleLength(120f), Factor.Unit, Limits.Open),
-            Layout = Some(new SessionLayout(RasterFixture.Pane)),
             Chosen = Some(new Bound<Selection>(new Key.Named(nameof(selection)), "Open", Some<Selection>(selection), static _ => unitIO) { Settable = true }),
         };
         Seq<AccessibilityNode> nodes = ui.Open(sheets, new SKSize(440f, 860f)).Spoken[RasterFixture.Pane].Flattened;
@@ -514,21 +392,6 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.True(first.Top < north.Top && north.Bottom <= middle.Top);
         Assert.True(last.Top < south.Top);
         Assert.DoesNotContain(nodes, node => node.Spoken.Label == Some(rows[1].Code));
-    }
-
-    [Theory]
-    [InlineData(0d, "clear, sky.")]
-    [InlineData(1d, "clear, bright, sky.")]
-    public void AReorderedSentenceKeepsSeparatorsOnlyBetweenVisibleClauses(double exposure, string expected) {
-        Group<Exposed> phrase = new Group<Exposed>(
-            new Display<Exposed, View>(static (item, _) => Some<View>(new View.Text(item.Note))) { Name = nameof(Exposed.Note) },
-            new Display<Exposed, View>(static (_, _) => Some<View>(new View.Text("bright"))) { Name = nameof(Exposed.Exposure), Shown = static item => item.Exposure is not 0d },
-            new Display<Exposed, View>(static (item, _) => Some<View>(new View.Text(item.Opacity))) { Name = nameof(Exposed.Opacity) }) {
-            Template = Some($"{{{nameof(Exposed.Opacity)}}}, {{{nameof(Exposed.Exposure)}}}, {{{nameof(Exposed.Note)}}}."),
-        }.Styled(arrangement: Some<Arrangement>(new Arrangement.Sentence { Separator = ", ", End = "." }));
-        Form<Exposed> form = new(new Snapshot<Exposed>([new Exposed(exposure, "sky", "clear")], static (_, _) => unitIO), phrase) { Layout = new SessionLayout(RasterFixture.Pane) };
-
-        Assert.Equal(expected, string.Concat(Texts(Flattened(form, ui.Context))));
     }
 
     public static TheoryData<View> ZeroWidthCards
@@ -614,40 +477,5 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Contains("Due 03:11", Texts(drawn), StringComparer.Ordinal);
         Assert.Contains("Retry last", Texts(drawn), StringComparer.Ordinal);
         Assert.DoesNotContain("Rename", Texts(drawn), StringComparer.Ordinal);
-    }
-
-    // --- [VARIATION]
-
-    [Theory]
-    [InlineData(-3d, 6d, -0.5f)]
-    [InlineData(-5d, 2d, -1f)]
-    [InlineData(-1d, 0d, 0f)]
-    public void AVariedFieldWritesTheSignedRatioAndKeepsTheSourceWhenTheUpperHandleReachesZero(double low, double high, float share) {
-        Context context = ui.Context;
-        Weighted sample = new(new Strength(4d, -0.25f, Some<Key>(new Key.Named("sky"))));
-        Atom<Seq<Edit<Weighted>>> edits = Atom(Seq<Edit<Weighted>>());
-        Property<Weighted, Strength> amount = Property.Of(static (Weighted model) => model.Amount);
-        Form<Weighted> form = new(new Snapshot<Weighted>([sample], (_, edit) => Observe(edits)(edit)), new Group<Weighted>(new Field<Weighted, Strength>(amount))) {
-            Layout = new SessionLayout(RasterFixture.Pane),
-        };
-        Slider<(double Low, double High)> control = Assert.Single(Flattened(form.Drawn(context), context)
-            .OfType<Slider<(double Low, double High)>>().DistinctBy(static bar => bar.Value.Key));
-
-        control.Value.Write(EditPhase.Commit, (low, high)).Run();
-        Weighted changed = Assert.Single(edits.Value).Change(sample).ThrowIfFail();
-        Assert.Equal(new Strength(high, share, sample.Amount.Follows), changed.Amount);
-    }
-
-    [Fact]
-    public void TheHandlesForNegativeVariationAppearInIncreasingOrder() {
-        Weighted model = new(new Strength(-8d, 0.25f, Some<Key>(new Key.Ordinal(0u))));
-        Property<Weighted, Strength> amount = Property.Of(static (Weighted value) => value.Amount);
-        Form<Weighted> form = new(new Snapshot<Weighted>([model], static (_, _) => unitIO),
-            new Group<Weighted>(new Field<Weighted, Strength>(amount))) { Layout = new SessionLayout(RasterFixture.Pane) };
-
-        Slider<(double Low, double High)> bar = Assert.Single(Flattened(form, ui.Context)
-            .OfType<Slider<(double Low, double High)>>().DistinctBy(static control => control.Value.Key));
-
-        Assert.Equal(Some((-8d, -2d)), bar.Value.Value);
     }
 }

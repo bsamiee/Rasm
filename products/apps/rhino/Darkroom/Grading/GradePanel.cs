@@ -22,6 +22,7 @@ using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -36,19 +37,22 @@ internal static class GradePanel {
     internal static Property<Workspace, float> Contrast { get; } =
         LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade state) => state.Amount));
 
+    private static readonly Key s_tone = new Key.Named("Tone");
     private static readonly Limits s_graph = new(new StyleLength { Controls = 2f }, new StyleLength { Controls = 3f });
 
     private static IO<Unit> Saved(Workspace workspace, LookDraft draft)
         => EffectGallery.Updated(workspace, new LookEdit.Saved(new Looks.Look.Stack(draft.Id, draft.Name.Trim(), draft.Place, draft.Stack) { Basis = draft.Basis, Controls = draft.Controls }), LocalText.Culture)
             >> Workspace.Write(workspace.Document, view => view with { Naming = view.Naming.Filter(active => active.Id != draft.Id) });
 
-    internal static View Of(Workspace workspace, Form<Workspace> form, PhysicalAxis axis) {
+    internal static View Of(Workspace workspace, Form<Workspace> form, PhysicalAxis axis)
+        => new View.Adaptive(context => Of(workspace, form, axis, context.Layout.Map(static layout => layout.Unfolded(s_tone)))).Grown();
+
+    private static View Of(Workspace workspace, Form<Workspace> form, PhysicalAxis axis, Option<Bound<bool>> unfolded) {
         CultureInfo culture = form.State.Format.Culture;
         Seq<Effect> listed = EffectRows.Visible(workspace.Stack).Strict();
         View line = PanelInterface.Rule(PhysicalAxis.Horizontal);
         View space = new View.Layers().Stretched(PhysicalAxis.Horizontal);
-        Key toneKey = new Key.Named(nameof(Tone));
-        bool advanced = form.Layout.Unfolded.Contains(toneKey);
+        bool advanced = unfolded.Bind(static held => held.Value).IfNone(noneValue: false);
         View Section(string name, Seq<View> tail)
             => new View.Flex(PhysicalAxis.Vertical, line,
                 new View.Flex(PhysicalAxis.Horizontal, Seq<View>(new View.Text(name) { Role = TypeRole.Heading, MaxLines = 1 }) + tail) {
@@ -103,12 +107,12 @@ internal static class GradePanel {
         View tone = new View.Flex(PhysicalAxis.Vertical, [
             Section(Wording.Write(culture, "Picture.Tone"), [
                 new View.Layers {
-                    Key = toneKey,
+                    Key = s_tone,
                     Style = new(StyleRole.Chevron) { States = advanced ? [StyleState.Chosen] : [] },
                     Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Expanded = advanced, Label = toneSettings },
                     Behavior = Behavior.None with {
                         Help = new View.Text(toneSettings),
-                        Part = new Part.Press(_ => form.Relaid(layout => layout with { Unfolded = layout.Unfolded.SymmetricExcept([toneKey]) })),
+                        Part = unfolded.Map<Part>(held => new Part.Press(_ => held.Write(EditPhase.Commit, !advanced))),
                     },
                 },
                 space,
@@ -240,7 +244,7 @@ internal static class GradePanel {
     }
 
     private static Form<Workspace> LookFields(Workspace workspace, Form<Workspace> form, Looks.Look.Stack active)
-        => new(form.State, LookRows.Of(workspace, active, form.State.Format)) { Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures };
+        => new(form.State, LookRows.Of(workspace, active, form.State.Format)) { Pictures = form.Pictures };
 
     private static Scale Measured<T>(Domain<T> domain, Scale fallback) where T : notnull
         => domain is Domain<T>.Measured measured ? measured.Scale : fallback;

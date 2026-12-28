@@ -1,5 +1,6 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
@@ -23,7 +24,7 @@ public sealed record PaneContent(Key Pane, Place Place, Tier Tier, View Content)
     public Option<Entrance> Entrance { get; init; }
     public Option<Fraction> WhileHeld { get; init; }
     public bool Captured { get; init; }
-    public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => unitIO;
+    public Option<Bound<SessionLayout>> Layout { get; init; }
 }
 
 public sealed record MountedPane(Key Pane, PanePlane Plane, SKRect Frame, SKRect Clip, float Opacity, Painting Painting) {

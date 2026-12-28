@@ -9,6 +9,7 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -296,11 +297,12 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
            where least < most
            from range in (context.RightToLeft ? AxisRange.Validated(most, least) : AxisRange.Validated(least, most)).ToOption()
            let plane = new PlotPlane.Track(PhysicalAxis.Horizontal, new Axis.Linear(range))
-           select (Form.Resizer(sized, column.Key, column.Name, width, rest, plane) with {
-               Face = static (_, _) => new Layers(new Layers { Style = StyleRole.Grip }) {
+           select (View)new ResizeHandle(sized, column.Key, width, plane) {
+               Name = Readout.Words.Write(context.Format.Culture, "Item.Resize", ("item", column.Name)),
+               Rest = rest,
+               Face = new Layers(new Layers { Style = StyleRole.Grip }) {
                    Style = ElementStyle.Styled(StyleRole.Handle, ViewStyle.Unpainted with { States = [(StyleState.Changed, ViewStyle.Unpainted)] }),
                }.Grown(),
-           }).Drawn(plane) with {
                Key = Slots.Handle.Under(column.Key),
                BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Icons = 1f }), Sizing.Fill),
            };

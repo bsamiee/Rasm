@@ -2,8 +2,10 @@ using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Media;
+using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
@@ -49,6 +51,7 @@ internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior,
     internal HashMap<Seq<Key>, SKRect> Shown { get; init; }
     internal HashSet<Seq<Key>> Changed { get; init; }
     internal Option<Seq<Key>> Hovered { get; init; }
+    internal Option<Bound<SessionLayout>> Layout { get; init; }
     internal HashMap<Key, HashMap<int, float>> SharedColumns { get; init; }
     internal bool Mirrors { get; init; } = Format.Culture.TextInfo.IsRightToLeft;
     internal float Height { get; init; } = float.PositiveInfinity;

@@ -142,6 +142,7 @@ internal static class Layouts {
                 View.Component component => Segments(scope.Map(held => held.Drawn(component, new Context(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, nearby.Width) {
                     Enclosing = inner,
                     Height = nearby.Height,
+                    Layout = pass.Layout,
                     Hovered = pass.Hovered.Filter(hover => hover.StartsWith(path)).Map(hover => hover.Skip(path.Count).Strict()),
                 })).ToSeq()),
                 View.Flex or View.Grid or View.Scroll or View.Layers or View.Fitted or View.Opening or View.Plotted

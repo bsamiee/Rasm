@@ -21,24 +21,22 @@ namespace Rasm.Skia.Panels;
 public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TState> State, Bound<Key> Open) : View.Component where TState : notnull {
     internal Option<SessionView> Session { get; init; }
     public Option<Bound<string>> Query { get; init; }
-    public Option<Bound<SessionLayout>> Layout { get; init; }
     public Seq<View> Footer { get; init; }
     public Seq<Row<TState>> FooterActions { get; init; }
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     public override View Drawn(Context context) {
-        Option<SessionLayout> layout = Layout.Bind(static bound => bound.Value);
-        return layout.Exists(static held => held.Panel == PanelState.Closed)
+        return context.Layout.Bind(static bound => bound.Value).Exists(static held => held.Panel == PanelState.Closed)
             ? new Layers()
             : DrawTools(Declared.Shown(State).Strict());
 
         View DrawTools(Seq<Tool<TState>> tools)
             => (Open.Value.Bind(key => tools.Find(tool => tool.Key == key)) || tools.Head).Match(
-                Some: tool => Paneled(tool, tools, layout.IfNone(() => new SessionLayout(tool.Key)), context),
+                Some: tool => Paneled(tool, tools, context),
                 None: static () => new Layers { Style = StyleRole.Panel });
     }
 
-    private View Paneled(Tool<TState> tool, Seq<Tool<TState>> tools, SessionLayout layout, Context context) {
+    private View Paneled(Tool<TState> tool, Seq<Tool<TState>> tools, Context context) {
         Side declaredSide = Declared.SwitcherSide;
         Side side = declaredSide.Axis == PhysicalAxis.Horizontal && context.Width > 0f && context.Width < context.Theme.Control * 10f
             ? Side.Top
@@ -47,9 +45,8 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         Option<View> tabs = tools.Count > 1 ? Some(Switcher(tools, tool.Key, axis.Cross)) : None;
         Option<string> text = Query.Bind(static query => query.Value);
         Search filter = text.Map(Search.Of).IfNone(Search.Everything);
-        Form<TState> form = new(State, tool.Groups) {
-            Layout = layout,
-            Relaid = change => Layout.Map(bound => bound.Edited(new Edit<SessionLayout>(EditPhase.Commit, held => change(held)))).IfNone(unitIO),
+        Form<TState> form = new(State) {
+            Groups = tool.Groups,
             Filter = filter,
             Results = Declared.SearchArrangement.Filter(_ => !filter.Terms.IsEmpty),
             Pictures = Pictures,
@@ -63,7 +60,8 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
             Submitted = Declared.SearchArrangement.Filter(static arrangement => arrangement is Arrangement.Gallery).Map<Func<string, IO<Unit>>>(gallery => submitted =>
                 Search.Of(submitted) switch {
                     { Terms.IsEmpty: true } => unitIO,
-                    var find => new Result(form with { Filter = find, Results = gallery }, context.Format.Culture).First().IfNone(unitIO),
+                    var find => new Result(form with { Filter = find, Results = gallery }, context.Layout.Bind(static held => held.Value).Map(static held => held.Pinned).IfNone([]), context.Format.Culture)
+                        .First().IfNone(unitIO),
                 }),
         });
         Seq<View> footerItems = FooterActions.IsEmpty ? Footer : Footer.Add(new Toolbar<TState>(FooterActions, State) { Axis = PhysicalAxis.Horizontal }.Styled(new ToolbarStyle { Labels = LabelPresentation.Synchronized }));
@@ -114,14 +112,14 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         }
     }
 
-    private sealed record Result(Form<TState> Form, CultureInfo Culture) : FieldReader<TState, Option<IO<Unit>>> {
+    private sealed record Result(Form<TState> Form, HashSet<Key> Pinned, CultureInfo Culture) : FieldReader<TState, Option<IO<Unit>>> {
         internal Option<IO<Unit>> First()
-            => First(Form.PinnedFields(Form.Groups.Filter(Form.Shown)).Map(static Row<TState> (field) => field))
+            => First(Form.PinnedFields(Form.Groups.Filter(Form.Shown), Pinned).Map(static Row<TState> (field) => field))
                 || First(Form.Groups.Map(static Row<TState> (group) => group));
 
         private Option<IO<Unit>> First(Seq<Row<TState>> rows)
             => rows.Filter(Form.Shown).Choose(row => {
-                Search find = Form.Narrowed(row, Culture);
+                Search find = Form.Filter.Unanswered(row, Culture);
                 Result reader = this with { Form = Form with { Filter = find } };
                 return row switch {
                     Group<TState> group => reader.First(group.Rows),

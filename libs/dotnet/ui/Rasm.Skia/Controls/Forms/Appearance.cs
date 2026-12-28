@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using BitFaster.Caching;
@@ -24,6 +25,8 @@ public sealed record RowAppearance : IconAppearance {
     public Option<Arrangement> Arrangement { get; init; }
     public Option<FieldControl> Control { get; init; }
     public Option<FieldSamples> Samples { get; init; }
+    [Description("Changes to the row a form makes for this field, after those of the form's own style")]
+    public Seq<Func<FieldRow, FieldRow>> Rows { get; init; }
 
     public static RowAppearance Of(Row row)
         => row.Appearance.Map(static held => held switch {
@@ -91,15 +94,17 @@ public static class Appearances {
         internal Option<FieldSamples> Samples => RowAppearance.Of(row).Samples;
     }
 
-    extension<TRow>(TRow row) where TRow : Row {
-        public TRow Styled(Option<Icon> icon = default, Option<Shortcut> keys = default, Option<Arrangement> arrangement = default, Option<ControlKind> control = default) {
-            RowAppearance held = RowAppearance.Of(row);
-            return row with {
+    extension<TRow>(TRow styled) where TRow : Row {
+        public TRow Styled(Option<Icon> icon = default, Option<Shortcut> keys = default, Option<Arrangement> arrangement = default, Option<ControlKind> control = default,
+            Func<FieldRow, FieldRow>? row = null) {
+            RowAppearance held = RowAppearance.Of(styled);
+            return styled with {
                 Appearance = held with {
                     Icon = icon.IsSome ? Some(icon) : held.Icon,
                     Keys = keys || held.Keys,
                     Arrangement = arrangement || held.Arrangement,
                     Control = control.Map<FieldControl>(static kind => new StandardControl(kind)) || held.Control,
+                    Rows = held.Rows + Optional(row).ToSeq(),
                 },
             };
         }

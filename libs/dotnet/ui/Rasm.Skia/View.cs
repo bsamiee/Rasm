@@ -11,6 +11,7 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
@@ -219,10 +220,12 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
         private sealed record Kept<TInputs, TValue>(TInputs Inputs, TValue Value);
 
         private readonly Atom<HashSet<PhysicalAxis>> _read = Atom(HashSet<PhysicalAxis>());
+        private readonly Atom<bool> _readsLayout = Atom(false);
 
         internal LayoutPass Pass { get; private set; } = pass;
         internal Seq<Key> Path { get; } = path;
         internal Atom<HashMap<MethodInfo, object>> Memory => memory;
+        internal bool ReadsLayout => _readsLayout.Value;
 
         internal View Drawn(View.Component component, Context context) {
             try {
@@ -235,6 +238,11 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
         internal float Offered(PhysicalAxis along, float extent) {
             _ = _read.Swap(held => held.TryAdd(along));
             return extent;
+        }
+
+        internal Option<Bound<SessionLayout>> Read(Option<Bound<SessionLayout>> layout) {
+            _ = _readsLayout.Swap(static _ => true);
+            return layout;
         }
 
         internal bool Adapts(SKSize room)
@@ -257,6 +265,9 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
     public float Width { get => Scope.Fold(field, static (width, scope) => scope.Offered(PhysicalAxis.Horizontal, width)); init; } = Width;
     public float Height { get => Scope.Fold(field, static (height, scope) => scope.Offered(PhysicalAxis.Vertical, height)); init; } = float.PositiveInfinity;
 
+    [Description("What a person folded, pinned, sized and typed in this pane, kept by the session showing it")]
+    public Option<Bound<SessionLayout>> Layout { get => Scope.Fold(field, static (layout, scope) => scope.Read(layout)); init; }
+
     public bool RightToLeft => Format.Culture.TextInfo.IsRightToLeft;
 
     public bool IsHovered(Key key)
@@ -276,7 +287,7 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
     public SKSize Measure(View view, Option<SKSize> offered = default) {
         SKSize asked = offered.IfNone(() => new SKSize(Width, Height));
         SKSize room = new(float.MaxNumber(0f, asked.Width), float.MaxNumber(0f, asked.Height));
-        LayoutPass pass = Scope.Map(static held => held.Pass).IfNone(() => new LayoutPass([], [], Theme.Host.Fonts, Format, Tier, Width) { Hovered = Hovered })
+        LayoutPass pass = Scope.Map(static held => held.Pass).IfNone(() => new LayoutPass([], [], Theme.Host.Fonts, Format, Tier, Width) { Hovered = Hovered, Layout = Layout })
             with { Width = float.MinNumber(room.Width, Width), Height = room.Height };
         Seq<Key> path = Scope.Map(static held => held.Path).IfNone([]).Add(view.Key.IfNone(static () => new Key.Position(0)));
         return Layouts.Preferred(pass, Layouts.Built(pass, Cascade, path, view, pass.Prior.Find(path), Some(room)), room);

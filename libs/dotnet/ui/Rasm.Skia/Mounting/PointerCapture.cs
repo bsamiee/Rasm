@@ -193,10 +193,10 @@ internal closed record PointerCapture {
                      }
                      let next = mount with { Laid = laid.Resized(kept) }
                      select next.Arranged(now).IfFail(next)
-                         .WithEffects([content.Relaid(layout => layout with {
+                         .WithEffects(content.Layout.Map(held => held.Edited(new Edit<SessionLayout>(EditPhase.Commit, layout => layout with {
                              Moved = layout.Moved.AddOrUpdate(key, moved.At),
                              Sized = moved.Width.Fold(layout.Sized, (sized, width) => sized.AddOrUpdate(key, width)),
-                         })])).IfNone(mount).Handled,
+                         }))).ToSeq())).IfNone(mount).Handled,
         };
     }
 
