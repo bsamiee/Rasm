@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
