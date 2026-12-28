@@ -624,7 +624,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const Wet_paint arrived = fold(Steps<3U>(), Wet_paint{{}, 0.0F}, [&](const uint beside, const Wet_paint sum) {
         const int lane = own + int(beside) - 1;
         const auto met = [&](const int row) -> Wet_paint {
-            const uint2 cell(uint(lane), uint(row));
+            const uint2 cell = uint2(uint(lane), uint(row));
             const float4 run = gathered.read(cell, 0U);
             const float since = run.x + (rows - float(row)) * lanes.stride;
             const float left = run.y - since;
