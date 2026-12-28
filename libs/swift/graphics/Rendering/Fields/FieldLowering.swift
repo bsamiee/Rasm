@@ -63,7 +63,7 @@ package struct FieldMeasurement: Equatable, Sendable {
     package init(_ field: Field, _ measure: field_measure, distribution: Data) { (self.field, self.measure, self.distribution) = (field, measure, distribution) }
 }
 
-internal struct FieldShare: Hashable, Sendable {
+struct FieldShare: Hashable, Sendable {
     let field: Field
     let measure: field_measure
     var extent: SIMD2<Float>
@@ -141,8 +141,6 @@ package struct LoweredRecord: Equatable, Sendable {
     package func heading<Heading: BitwiseCopyable>(as _: Heading.Type) -> Heading { unsafe heading.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Heading.self) } }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [LISTS]
 
 extension FieldLists {
@@ -163,12 +161,64 @@ extension FieldLists {
     }
 }
 
+// --- [RECORDS]
+
+private struct RecordWriter {
+    let arena = RecordArena()
+    let order: OrderedSet<Field>
+    let pictures: OrderedSet<FieldPicture>
+
+    func number(of field: Field) -> UInt32 { order.firstIndex(of: field).map { index in UInt32(index + 1) } ?? 0 }
+
+    @unsafe func node(_ record: AuthoredRecord, type: UInt32) -> field_node {
+        let controls = unsafe record.members.compactMap { member in unsafe control(member) }
+        return unsafe field_node(type: type, control_count: UInt32(controls.count), record: UnsafeRawPointer(written(record)), controls: arena.list(controls))
+    }
+
+    @unsafe private func written(_ record: AuthoredRecord) -> UnsafeMutableRawPointer {
+        let bytes = unsafe arena.copy(record.bytes)
+        record.members.forEach { member in
+            switch member.content {
+            case .following: ()
+            case .field(let field): unsafe bytes.storeBytes(of: number(of: field), toByteOffset: member.offset, as: UInt32.self)
+            case .picture(let picture): unsafe bytes.storeBytes(of: slot(of: picture), toByteOffset: member.offset, as: field_picture_slot.self)
+            case .rows(let rows, let count):
+                let first = unsafe count == 0 ? nil : UnsafePointer(arena.copy(rows.bytes).assumingMemoryBound(to: field_knot.self))
+                unsafe bytes.storeBytes(of: field_knot_rows(first: first, count: UInt32(count), offset: 0), toByteOffset: member.offset, as: field_knot_rows.self)
+            }
+        }
+        return unsafe bytes
+    }
+
+    @unsafe private func control(_ member: AuthoredRecord.Member) -> field_control? {
+        switch member.content {
+        case .field, .picture, .rows: return nil
+        case .following(let following, let lanes, let scalar):
+            let response = following.response
+            let knots = response.knots.map { knot in field_knot(at: knot.at, value: knot.value) }
+            let rows = unsafe field_knot_rows(first: arena.list(knots).map { first in unsafe UnsafePointer(first) }, count: UInt32(knots.count), offset: 0)
+            return unsafe field_control(
+                response: field_response(knots: rows, blend: response.blend, measure: response.measure), field: number(of: following.field), lane: following.lane, reach: following.reach,
+                offset: UInt32(member.offset), lanes: UInt32(lanes), scalar: scalar, rows: member.row.map { row in UInt32(row.list + 1) } ?? 0, row: member.row.map { row in UInt32(row.index) } ?? 0)
+        }
+    }
+
+    @unsafe private func slot(of picture: FieldPicture) -> field_picture_slot {
+        let token = unsafe picture.source == .content ? nil : pictures.firstIndex(of: picture).flatMap { index in unsafe UnsafeMutableRawPointer(bitPattern: index + 1) }
+        return unsafe field_picture_slot(texture: token, path: nil, content: picture.holds, form: picture.form, slot: 0)
+    }
+
+    @unsafe func picture(in slot: field_picture_slot) -> FieldPicture? { unsafe slot.texture.map { token in pictures[Int(bitPattern: token) - 1] } }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension Field {
     package var readsContent: Bool { FieldConditions().order(of: [self]).contains { field in field.record.pictures.contains { picture in picture.source == .content } } }
 
-    internal var isEverMoving: Bool { (try? AuthoredRecord(UInt32.zero, [.field(self, at: \.self)]).lowered(under: FieldConditions(isSketched: true)))?.isMoving == true }
+    var isEverMoving: Bool { (try? AuthoredRecord(UInt32.zero, [.field(self, at: \.self)]).lowered(under: FieldConditions(isSketched: true)))?.isMoving == true }
 
-    internal var isMeasurable: Bool {
+    var isMeasurable: Bool {
         FieldConditions().order(of: [self]).allSatisfy { field in
             field.record.pictures.allSatisfy { picture in
                 switch picture.source {
@@ -290,54 +340,4 @@ extension AuthoredRecord {
             }
         }
     }
-}
-
-// --- [RECORDS]
-
-private struct RecordWriter {
-    let arena = RecordArena()
-    let order: OrderedSet<Field>
-    let pictures: OrderedSet<FieldPicture>
-
-    func number(of field: Field) -> UInt32 { order.firstIndex(of: field).map { index in UInt32(index + 1) } ?? 0 }
-
-    @unsafe func node(_ record: AuthoredRecord, type: UInt32) -> field_node {
-        let controls = unsafe record.members.compactMap { member in unsafe control(member) }
-        return unsafe field_node(type: type, control_count: UInt32(controls.count), record: UnsafeRawPointer(written(record)), controls: arena.list(controls))
-    }
-
-    @unsafe private func written(_ record: AuthoredRecord) -> UnsafeMutableRawPointer {
-        let bytes = unsafe arena.copy(record.bytes)
-        record.members.forEach { member in
-            switch member.content {
-            case .following: ()
-            case .field(let field): unsafe bytes.storeBytes(of: number(of: field), toByteOffset: member.offset, as: UInt32.self)
-            case .picture(let picture): unsafe bytes.storeBytes(of: slot(of: picture), toByteOffset: member.offset, as: field_picture_slot.self)
-            case .rows(let rows, let count):
-                let first = unsafe count == 0 ? nil : UnsafePointer(arena.copy(rows.bytes).assumingMemoryBound(to: field_knot.self))
-                unsafe bytes.storeBytes(of: field_knot_rows(first: first, count: UInt32(count), offset: 0), toByteOffset: member.offset, as: field_knot_rows.self)
-            }
-        }
-        return unsafe bytes
-    }
-
-    @unsafe private func control(_ member: AuthoredRecord.Member) -> field_control? {
-        switch member.content {
-        case .field, .picture, .rows: return nil
-        case .following(let following, let lanes, let scalar):
-            let response = following.response
-            let knots = response.knots.map { knot in field_knot(at: knot.at, value: knot.value) }
-            let rows = unsafe field_knot_rows(first: arena.list(knots).map { first in unsafe UnsafePointer(first) }, count: UInt32(knots.count), offset: 0)
-            return unsafe field_control(
-                response: field_response(knots: rows, blend: response.blend, measure: response.measure), field: number(of: following.field), lane: following.lane, reach: following.reach,
-                offset: UInt32(member.offset), lanes: UInt32(lanes), scalar: scalar, rows: member.row.map { row in UInt32(row.list + 1) } ?? 0, row: member.row.map { row in UInt32(row.index) } ?? 0)
-        }
-    }
-
-    @unsafe private func slot(of picture: FieldPicture) -> field_picture_slot {
-        let token = unsafe picture.source == .content ? nil : pictures.firstIndex(of: picture).flatMap { index in unsafe UnsafeMutableRawPointer(bitPattern: index + 1) }
-        return unsafe field_picture_slot(texture: token, path: nil, content: picture.holds, form: picture.form, slot: 0)
-    }
-
-    @unsafe func picture(in slot: field_picture_slot) -> FieldPicture? { unsafe slot.texture.map { token in pictures[Int(bitPattern: token) - 1] } }
 }

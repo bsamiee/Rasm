@@ -95,7 +95,7 @@ internal import Synchronization
     }
 }
 
-// --- [LIBRARY] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension denoising_interface {
     private static let name = "librasm-denoising.dylib"

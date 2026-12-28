@@ -32,16 +32,14 @@ public struct DesignCatalog: ExpressibleByDictionaryLiteral, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension DesignCatalog {
     public var names: [String] { Array(types.keys) }
 
     public subscript(name: String) -> Any.Type? { types[name] }
 
-    internal func file(at url: URL) throws(RenderingError) -> (any Sendable)? { try files[url]?.get() }
+    func file(at url: URL) throws(RenderingError) -> (any Sendable)? { try files[url]?.get() }
 
-    internal func tag(of type: Any.Type) -> (name: String, type: String?) {
+    func tag(of type: Any.Type) -> (name: String, type: String?) {
         let words = String(describing: type).prefix { letter in letter != "<" }
         let own = words.reduce("") { name, letter in name + (letter.isUppercase && name.last?.isLowercase == true ? "_" : "") + letter.lowercased() }
         return types.elements.first { _, listed in listed == type }.map { name, _ -> (name: String, type: String?) in (name, nil) } ?? (own, _mangledTypeName(type))

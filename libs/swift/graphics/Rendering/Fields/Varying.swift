@@ -14,8 +14,6 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
     public init(integerLiteral value: Int) { self.init(Double(value)) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Varying: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
         let (stated, parts) = (try JSONValue(from: decoder), DesignParts.of(decoder.userInfo))

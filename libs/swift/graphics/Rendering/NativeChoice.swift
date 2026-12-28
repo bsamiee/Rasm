@@ -2,13 +2,13 @@ internal import Containers
 internal import Encoding
 internal import Synchronization
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public protocol NativeChoice: RawRepresentable, Codable, Sendable where RawValue: FixedWidthInteger { static var listing: String { get } }
+// --- [VALUES] --------------------------------------------------------------------------
 
 private let known = Mutex(BoundedCache<ObjectIdentifier, [RecordParameter.Case]>())
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public protocol NativeChoice: RawRepresentable, Codable, Sendable where RawValue: FixedWidthInteger { static var listing: String { get } }
 
 extension NativeChoice {
     public static var cases: [RecordParameter.Case] { known.value(forKey: ObjectIdentifier(Self.self)) { [RecordParameter.Case](listing: listing, of: Self.self) } }
@@ -37,9 +37,9 @@ extension NativeChoice {
         }
     }
 
-    internal var stated: JSONValue { Self.cases.stated(Int64(rawValue)) }
+    var stated: JSONValue { Self.cases.stated(Int64(rawValue)) }
 
-    internal init(stated: JSONValue) throws(RenderingError) {
+    init(stated: JSONValue) throws(RenderingError) {
         switch Self(Self.cases.number(stated)) {
         case let choice?: self = choice
         case nil:
@@ -49,8 +49,10 @@ extension NativeChoice {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension [RecordParameter.Case] {
-    internal func stated(_ number: Int64) -> JSONValue {
+    func stated(_ number: Int64) -> JSONValue {
         let parts = filter { part in part.value > 0 && part.value & number == part.value }
         let isSum = !parts.isEmpty && parts.reduce(0) { sum, part in sum | part.value } == number
         return switch first(where: { choice in choice.value == number }) {
@@ -59,7 +61,7 @@ extension [RecordParameter.Case] {
         }
     }
 
-    internal func number(_ stated: JSONValue) -> Int64? {
+    func number(_ stated: JSONValue) -> Int64? {
         switch stated {
         case .string(let name): return first { choice in choice.name == name }?.value
         case .integer(let number): return first { choice in choice.value == number }?.value

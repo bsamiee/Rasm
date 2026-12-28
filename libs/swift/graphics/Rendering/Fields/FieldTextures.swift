@@ -25,6 +25,8 @@ private struct NumbersKey: Hashable {
     let most: Int
 }
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 private let images = Mutex(BoundedCache<ImageKey, CGImage>(capacity: 64, costLimit: 256 << 20) { _, image in (cost: image.bytesPerRow * image.height, pinned: false) })
 
 private let uploads = Mutex(BoundedCache<UploadKey, any MTLTexture>(capacity: 64, costLimit: 256 << 20) { _, texture in (cost: texture.allocatedSize, pinned: false) })

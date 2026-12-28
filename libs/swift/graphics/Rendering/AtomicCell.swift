@@ -36,8 +36,6 @@ extension AtomicCell where Value.AtomicRepresentation == UInt64.AtomicRepresenta
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension AtomicCell where Value == UInt32 {
     @safe package static func stopping<Result>(_ work: (UnsafePointer<UInt32>) throws(RenderingError) -> Result) async throws(RenderingError) -> Result {
         try RenderingError.checkCancellation()

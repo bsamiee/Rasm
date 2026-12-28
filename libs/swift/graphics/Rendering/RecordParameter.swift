@@ -35,8 +35,6 @@ public protocol ListedRecord: Ranged where Frame == Void {
     public let cases: [Case]
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [LISTINGS]
 
 extension RecordParameter: Decodable {
@@ -54,19 +52,8 @@ extension RecordParameter: Decodable {
             limits: limits, usual: number(.usualLeast, else: limits.lowerBound)...number(.usualMost, else: limits.upperBound), cases: row.decode(forKey: .cases, default: []))
     }
 
-    internal static func listed(by record: any ListedRecord.Type) -> [String: Self] {
+    static func listed(by record: any ListedRecord.Type) -> [String: Self] {
         Dictionary(uniqueKeysWithValues: [Self](listing: record.listing, of: record).map { parameter in (parameter.name, parameter) })
-    }
-}
-
-extension Array where Element: Decodable {
-    internal init(listing text: String, of type: Any.Type) {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        switch Result(catching: { () throws(any Error) in try decoder.decode(Self.self, from: Data(text.utf8)) }) {
-        case .success(let rows): self = rows
-        case .failure(let error): preconditionFailure("The listing of \(type) cannot be read: \(error)")
-        }
     }
 }
 
@@ -98,7 +85,7 @@ extension RecordParameter {
 
     public func refusal(of number: Double) -> RenderingError.Refusal? { refusal(of: number, at: name) }
 
-    internal func refusal(of number: Double, at place: String) -> RenderingError.Refusal? {
+    func refusal(of number: Double, at place: String) -> RenderingError.Refusal? {
         switch (number.isNaN, limits.contains(number)) {
         case (true, _): .init(.invalid, at: place, stating: "\(title) is not a number")
         case (false, true): nil
@@ -136,4 +123,17 @@ extension ListedRecord where Self: BitwiseCopyable {
     public var held: Self { answered.held }
 
     public func refusals(in _: Void) -> [RenderingError.Refusal] { answered.refusals }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Array where Element: Decodable {
+    init(listing text: String, of type: Any.Type) {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        switch Result(catching: { () throws(any Error) in try decoder.decode(Self.self, from: Data(text.utf8)) }) {
+        case .success(let rows): self = rows
+        case .failure(let error): preconditionFailure("The listing of \(type) cannot be read: \(error)")
+        }
+    }
 }

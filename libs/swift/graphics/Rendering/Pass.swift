@@ -371,12 +371,6 @@ public struct Pass: Sendable {
     }
 }
 
-extension RenderRequest.Attachment {
-    fileprivate static func listed(_ blends: [PipelineBlendMode], _ masks: [MTLColorWriteMask]) -> [Self] {
-        (0..<max(blends.count, masks.count)).map { index in Self(blend: index < blends.count ? blends[index] : .disabled, writeMask: index < masks.count ? masks[index] : .all) }
-    }
-}
-
 @resultBuilder public enum ListBuilder<Element>: Sendable {
     public static func buildExpression(_ element: Element) -> [Element] { [element] }
     public static func buildExpression(_ elements: [Element]) -> [Element] { elements }
@@ -386,4 +380,12 @@ extension RenderRequest.Attachment {
     public static func buildEither(second: [Element]) -> [Element] { second }
     public static func buildArray(_ components: [[Element]]) -> [Element] { components.flatMap(\.self) }
     public static func buildLimitedAvailability(_ component: [Element]) -> [Element] { component }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RenderRequest.Attachment {
+    fileprivate static func listed(_ blends: [PipelineBlendMode], _ masks: [MTLColorWriteMask]) -> [Self] {
+        (0..<max(blends.count, masks.count)).map { index in Self(blend: index < blends.count ? blends[index] : .disabled, writeMask: index < masks.count ? masks[index] : .all) }
+    }
 }

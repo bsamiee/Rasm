@@ -38,7 +38,7 @@ public struct Field: Hashable, Sendable {
     public init<Record: FieldRecord & BitwiseCopyable>(_ record: Record, _ members: FieldMember<Record>...) { self.init(AuthoredRecord(record, members)) }
 
     package var record: AuthoredRecord { node.record }
-    internal var design: (any FieldDesign)? { node.design }
+    var design: (any FieldDesign)? { node.design }
 
     package func record(over extent: SIMD2<Float>) -> AuthoredRecord { node.design?.field(over: extent).record(over: extent) ?? node.record }
 
@@ -56,21 +56,6 @@ public struct Field: Hashable, Sendable {
 
     public func hash(into hasher: inout Hasher) { hasher.combine(node.digest) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension field_combination: FieldRecord {}
-extension field_noise: FieldRecord {}
-extension field_ornament: FieldRecord {}
-extension field_picture: FieldRecord {}
-extension field_pressing: FieldRecord {}
-extension field_ramp: FieldRecord {}
-extension field_scatter: FieldRecord {}
-extension field_shape: FieldRecord {}
-extension field_stroke: FieldRecord {}
-extension field_time: FieldRecord {}
-extension field_touches: FieldRecord {}
-extension field_value: FieldRecord {}
 
 // --- [SOURCES]
 
@@ -138,3 +123,18 @@ extension Field {
         Self(field_time(clock: 0, offset: Float(offset), pace: Float(pace), hold: Float(hold), period: Float(period), returning: returning ? 1 : 0), .field(self, at: \.clock))
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension field_combination: FieldRecord {}
+extension field_noise: FieldRecord {}
+extension field_ornament: FieldRecord {}
+extension field_picture: FieldRecord {}
+extension field_pressing: FieldRecord {}
+extension field_ramp: FieldRecord {}
+extension field_scatter: FieldRecord {}
+extension field_shape: FieldRecord {}
+extension field_stroke: FieldRecord {}
+extension field_time: FieldRecord {}
+extension field_touches: FieldRecord {}
+extension field_value: FieldRecord {}

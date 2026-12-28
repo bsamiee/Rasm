@@ -53,8 +53,6 @@ public struct FieldPicture: Hashable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension PictureSource { public var isMoving: Bool { false } }
 
 extension FieldPicture: Codable {

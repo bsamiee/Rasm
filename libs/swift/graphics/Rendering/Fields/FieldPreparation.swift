@@ -8,6 +8,12 @@ public import ShadingLayout
 internal import Synchronization
 internal import simd
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let distributions = PipelineCache<FieldShare, Data>(limit: 256)
+
+private let earlier = Mutex(BoundedCache<FieldShare, Data>(capacity: 256))
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct FieldBox: Equatable, Sendable {
@@ -60,10 +66,6 @@ public struct FieldTarget: Sendable {
         return Shape(cells: cells, isVolume: texture.textureType == .type3D, turn: earlier.count { target in target.field == field && target.cells == cells })
     }
 }
-
-private let distributions = PipelineCache<FieldShare, Data>(limit: 256)
-
-private let earlier = Mutex(BoundedCache<FieldShare, Data>(capacity: 256))
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

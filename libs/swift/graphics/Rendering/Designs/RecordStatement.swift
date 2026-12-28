@@ -3,7 +3,17 @@ package import Foundation
 internal import OrderedCollections
 internal import ShadingLayout
 
-// --- [NUMBERS] -------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private struct RecordPart {
+    var numbers: [(field: RecordLayout.Field, value: Double)] = []
+    var members: [AuthoredRecord.Member] = []
+    var refusals: [RenderingError.Refusal] = []
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [NUMBERS]
 
 extension RecordLayout.Field {
     fileprivate var cases: [RecordParameter.Case] { parameter?.cases ?? [] }
@@ -22,7 +32,7 @@ extension RecordLayout.Field {
     }
 }
 
-// --- [PLACES] --------------------------------------------------------------------------
+// --- [PLACES]
 
 extension RecordLayout {
     package func name(at offset: Int) -> String? { lanes(in: offset..<(offset + 1)).first?.name }
@@ -78,10 +88,10 @@ extension AuthoredRecord.Member {
     }
 }
 
-// --- [WRITING] -------------------------------------------------------------------------
+// --- [WRITING]
 
 extension RecordLayout {
-    internal func stated(_ bytes: Data, _ members: [AuthoredRecord.Member] = [], of record: String, by parts: DesignParts) throws(RenderingError) -> JSONValue {
+    func stated(_ bytes: Data, _ members: [AuthoredRecord.Member] = [], of record: String, by parts: DesignParts) throws(RenderingError) -> JSONValue {
         let own = members.filter { member in member.row == nil }
         try RenderingError.require(
             own.allSatisfy { member in name(at: member.offset) != nil }, .unfit, at: record, stating: "\(record) reads something behind its own numbers, which a design states apart from it")
@@ -124,16 +134,10 @@ extension RecordLayout {
 
 extension AuthoredRecord { package func stated(by parts: DesignParts) throws(RenderingError) -> [String: JSONValue] { try layout.stated(bytes, members, of: name, by: parts).entries ?? [:] } }
 
-// --- [READING] -------------------------------------------------------------------------
-
-private struct RecordPart {
-    var numbers: [(field: RecordLayout.Field, value: Double)] = []
-    var members: [AuthoredRecord.Member] = []
-    var refusals: [RenderingError.Refusal] = []
-}
+// --- [READING]
 
 extension RecordLayout {
-    internal func read(_ stated: JSONValue, as record: String, by parts: DesignParts) throws(RenderingError) -> (bytes: Data, members: [AuthoredRecord.Member], refusals: [RenderingError.Refusal]) {
+    func read(_ stated: JSONValue, as record: String, by parts: DesignParts) throws(RenderingError) -> (bytes: Data, members: [AuthoredRecord.Member], refusals: [RenderingError.Refusal]) {
         let names = Set(fields.map(\.name))
         let leaves = stated.leaves { place, _ in names.contains(place) }.filter { place, value in names.contains(place) || value.entries == nil && value.list == nil }
         let read = try leaves.map { place, value throws(RenderingError) in try part(value, at: place, of: record, by: parts) }

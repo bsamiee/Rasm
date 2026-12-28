@@ -24,8 +24,6 @@ public struct RecordHolder: Sendable {
     public mutating func hold<Record: BitwiseCopyable>(_ rows: inout [Record]) { refusals += RecordLayout(of: Record.self).hold(&rows) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension RecordGroup {
     private var answered: (held: Self, refusals: [RenderingError.Refusal]) {
         var (group, holder) = (self, RecordHolder())
@@ -39,6 +37,8 @@ extension RecordGroup {
 }
 
 extension Ranged where Frame == Void { public var refusals: [RenderingError.Refusal] { refusals(in: ()) } }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Array: Ranged where Element: Ranged { public func refusals(in frame: Element.Frame) -> [RenderingError.Refusal] { flatMap { element in element.refusals(in: frame) } } }
 

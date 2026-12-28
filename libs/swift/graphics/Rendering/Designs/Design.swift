@@ -53,8 +53,6 @@ public struct Design: Equatable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [VALUES]
 
 extension Design {

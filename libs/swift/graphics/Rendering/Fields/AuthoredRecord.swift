@@ -23,7 +23,7 @@ public struct RecordRows: Equatable, Sendable {
 
     public init<Row: BitwiseCopyable>(_ rows: [Row]) { self.init(rows.withUnsafeBytes { bytes in unsafe Data(bytes) }, of: RecordLayout(of: Row.self), named: String(describing: Row.self)) }
 
-    internal init(_ rows: Data, of layout: RecordLayout, named name: String) {
+    init(_ rows: Data, of layout: RecordLayout, named name: String) {
         var held = rows
         let refusals = unsafe held.withUnsafeMutableBytes { rows in unsafe layout.hold(rows: rows, named: name) }
         self.init(held, refusals)
@@ -50,11 +50,11 @@ public struct AuthoredRecord: Equatable, Sendable {
         package let content: Content
         package let row: Row?
 
-        internal init(offset: Int, _ content: Content, in row: Row? = nil) { (self.offset, self.content, self.row) = (offset, content, row) }
+        init(offset: Int, _ content: Content, in row: Row? = nil) { (self.offset, self.content, self.row) = (offset, content, row) }
 
-        internal func moved(by start: Int) -> Self { Self(offset: row == nil ? offset + start : offset, content, in: row.map { row in Row(list: row.list + start, index: row.index) }) }
+        func moved(by start: Int) -> Self { Self(offset: row == nil ? offset + start : offset, content, in: row.map { row in Row(list: row.list + start, index: row.index) }) }
 
-        internal func placed(in row: Row?) -> Self { Self(offset: offset, content, in: row) }
+        func placed(in row: Row?) -> Self { Self(offset: offset, content, in: row) }
 
         package var read: Field? {
             switch content {
@@ -91,7 +91,7 @@ public struct AuthoredRecord: Equatable, Sendable {
         refusals = own + members.flatMap(\.refusals)
     }
 
-    internal init(name: String, layout: RecordLayout, stating bytes: Data, _ members: [Member], refusals: [RenderingError.Refusal] = []) {
+    init(name: String, layout: RecordLayout, stating bytes: Data, _ members: [Member], refusals: [RenderingError.Refusal] = []) {
         var held = bytes
         let own = unsafe held.withUnsafeMutableBytes { record in unsafe layout.hold(in: record, at: name) }
         self.init(name, layout, held, members, own: own + refusals)
@@ -121,7 +121,7 @@ public struct AuthoredRecord: Equatable, Sendable {
         return Self(name, layout, bytes + Data(count: start - bytes.count) + next.bytes, members + next.members.map { member in member.moved(by: start) }, own: own + next.own)
     }
 
-    internal func showing(_ content: FieldPicture) -> Self {
+    func showing(_ content: FieldPicture) -> Self {
         with(
             members: members.map { member in
                 switch member.content {
@@ -150,8 +150,6 @@ public protocol FieldFollower: Editable {
 
 public struct FieldMember<Record: BitwiseCopyable>: Equatable, Sendable { package let part: AuthoredRecord.Member }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension FieldMember {
     private init(_ content: AuthoredRecord.Member.Content, at member: PartialKeyPath<Record>) { part = AuthoredRecord.Member(offset: MemoryLayout<Record>.place(of: member), content) }
 
@@ -168,14 +166,6 @@ extension FieldMember {
 
     public static func varying<Rows: FieldRows, Number: FieldNumber>(_ member: KeyPath<Rows.Row, Number>, ofRow index: Int, in rows: KeyPath<Record, Rows>, following: Following) -> Self {
         Self(part: FieldMember<Rows.Row>.varying(member, following: following).part.placed(in: AuthoredRecord.Member.Row(list: MemoryLayout<Record>.place(of: rows), index: index)))
-    }
-}
-
-extension RecordLayout {
-    internal func member(over place: Range<Int>, following: Following) -> AuthoredRecord.Member {
-        let lanes = lanes(in: place)
-        let limits = lanes.first?.limits ?? -.infinity ... .infinity
-        return AuthoredRecord.Member(offset: place.lowerBound, .following(following.held(to: limits), lanes: lanes.count, scalar: lanes.first?.number ?? parameter_scalar_float32))
     }
 }
 
@@ -200,6 +190,16 @@ extension FieldFollower {
     public func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { with { holder in holder.members.append(.varying(member, following: following)) } }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RecordLayout {
+    func member(over place: Range<Int>, following: Following) -> AuthoredRecord.Member {
+        let lanes = lanes(in: place)
+        let limits = lanes.first?.limits ?? -.infinity ... .infinity
+        return AuthoredRecord.Member(offset: place.lowerBound, .following(following.held(to: limits), lanes: lanes.count, scalar: lanes.first?.number ?? parameter_scalar_float32))
+    }
+}
+
 extension MemoryLayout where T: BitwiseCopyable {
     package static func place(of member: PartialKeyPath<T>) -> Int {
         switch offset(of: member) {
@@ -210,7 +210,7 @@ extension MemoryLayout where T: BitwiseCopyable {
 }
 
 extension Data {
-    internal mutating func store(_ value: some BitwiseCopyable, at offset: Int) { Swift.withUnsafeBytes(of: value) { bytes in unsafe replaceSubrange(offset..<(offset + bytes.count), with: bytes) } }
+    mutating func store(_ value: some BitwiseCopyable, at offset: Int) { Swift.withUnsafeBytes(of: value) { bytes in unsafe replaceSubrange(offset..<(offset + bytes.count), with: bytes) } }
 }
 
 // --- [NUMBERS]

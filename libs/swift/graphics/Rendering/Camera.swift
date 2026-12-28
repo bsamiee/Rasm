@@ -36,7 +36,7 @@ public enum DepthOrder: Equatable, Sendable {
     }
 }
 
-// --- [LENSES] --------------------------------------------------------------------------
+// --- [LENSES]
 
 public struct CameraLens: Equatable, Sendable {
     public var projection: shading_camera_lens
@@ -100,7 +100,7 @@ public struct CameraLens: Equatable, Sendable {
     }
 }
 
-// --- [POSES] ---------------------------------------------------------------------------
+// --- [POSES]
 
 public struct CameraPose: Equatable, Sendable {
     private static let heights = 1e-9...1e12
@@ -202,7 +202,7 @@ public struct CameraPose: Equatable, Sendable {
     }
 }
 
-// --- [CAMERAS] -------------------------------------------------------------------------
+// --- [CAMERAS]
 
 public struct Camera: Codable, Equatable, Sendable {
     public let origin: SIMD3<Double>

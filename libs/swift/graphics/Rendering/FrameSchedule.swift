@@ -339,6 +339,4 @@ package final class FrameSchedule: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension FrameSchedule.Feedback { static let unmeasured = Self(start: 0, end: 0, error: nil) }

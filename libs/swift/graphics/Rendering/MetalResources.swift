@@ -4,9 +4,21 @@ package import IOSurface
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
-// --- [COMPILERS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private struct DepthKey: Hashable {
+    let device: ObjectIdentifier
+    let compare: MTLCompareFunction
+    let writes: Bool
+}
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 private let compilers = Mutex(BoundedCache<ObjectIdentifier, any MTL4Compiler>())
+
+private let depthStates = Mutex(BoundedCache<DepthKey, any MTLDepthStencilState>())
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTLDevice {
     func sharedCompiler() throws(RenderingError) -> any MTL4Compiler {
@@ -18,16 +30,6 @@ extension MTLDevice {
         }
     }
 }
-
-// --- [DEPTH_STATES] --------------------------------------------------------------------
-
-private struct DepthKey: Hashable {
-    let device: ObjectIdentifier
-    let compare: MTLCompareFunction
-    let writes: Bool
-}
-
-private let depthStates = Mutex(BoundedCache<DepthKey, any MTLDepthStencilState>())
 
 extension MTLDevice {
     package func depthStencilState(_ compare: MTLCompareFunction, writes: Bool = false) throws(RenderingError) -> any MTLDepthStencilState {
@@ -41,8 +43,6 @@ extension MTLDevice {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTL4RenderPassDescriptor {
     public static func color(

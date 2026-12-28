@@ -65,7 +65,7 @@ package final class DesignParts: Sendable {
         return try RenderingError.designing(String(describing: type(of: value))) { try JSONDecoder().decode(JSONValue.self, from: encoder.encode(value)) }
     }
 
-    internal func encoded(_ value: some Encodable, at place: String) throws(RenderingError) -> JSONValue {
+    func encoded(_ value: some Encodable, at place: String) throws(RenderingError) -> JSONValue {
         let steps = DesignStep.steps(to: place)
         switch value {
         case let field as Field where steps.count != 2 || steps.first != .name(Field.section): return try stated(field)
@@ -159,7 +159,7 @@ package final class DesignParts: Sendable {
         }
     }
 
-    internal func settled(_ written: JSONValue) -> JSONValue {
+    func settled(_ written: JSONValue) -> JSONValue {
         let added = added.filter { _, statements in !statements.isEmpty }
         let whole = added.reduce(written) { whole, section in whole.stating([section.key: .object(section.value.merging(whole[section.key]?.entries ?? [:]) { _, held in held })]) }
         let read = named.withLock { named in named.read.keys.map { place in String(place.prefix { letter in letter != "." }) } }
@@ -239,13 +239,13 @@ package final class DesignParts: Sendable {
     package func path(of url: URL) -> String { url.path(from: directory) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension SharedPart {
     package init(stating stated: JSONValue, by parts: DesignParts) throws(RenderingError) { self = try parts.decoded(Self.self, from: stated, at: Self.section) }
 
     package func statement(by parts: DesignParts) throws(RenderingError) -> JSONValue { try parts.encoded(self) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Field: Codable, SharedPart {
     package static var section: String { "fields" }
@@ -283,7 +283,7 @@ extension Field: Codable, SharedPart {
 }
 
 extension JSONValue {
-    internal var mentions: Set<String> {
+    var mentions: Set<String> {
         leaves().reduce(into: []) { (held: inout Set<String>, leaf: (place: String, value: JSONValue)) in
             let steps: [Substring] = leaf.place.hasPrefix("variants.") ? leaf.place.split { (letter: Character) in ".[]".contains(letter) } : []
             held.formUnion(steps.map { (step: Substring) in String(step) })
@@ -293,7 +293,7 @@ extension JSONValue {
 }
 
 extension URL {
-    internal init(naming path: String, relativeTo directory: URL?) { self = URL(filePath: path, directoryHint: .notDirectory, relativeTo: directory).standardizedFileURL }
+    init(naming path: String, relativeTo directory: URL?) { self = URL(filePath: path, directoryHint: .notDirectory, relativeTo: directory).standardizedFileURL }
 
     package func path(from directory: URL?) -> String {
         let (parts, home) = (standardizedFileURL.pathComponents, directory?.standardizedFileURL.pathComponents ?? [])

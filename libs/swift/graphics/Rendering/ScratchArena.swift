@@ -110,8 +110,6 @@ public struct ScratchArena: ~Copyable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ScratchSlice {
     @unsafe fileprivate func copy(_ source: UnsafeRawBufferPointer) {
         let destination = unsafe UnsafeMutableRawBufferPointer(start: buffer.contents().advanced(by: offset), count: source.count)

@@ -235,7 +235,7 @@ public struct RecordLayout: Equatable, Sendable {
     }
 }
 
-// --- [HOST] ----------------------------------------------------------------------------
+// --- [HOST]
 
 private struct Prototype {
     let zero: Any
@@ -303,7 +303,7 @@ extension RecordLayout.Content {
     }
 }
 
-// --- [SHADER] --------------------------------------------------------------------------
+// --- [SHADER]
 
 extension RecordLayout.Content {
     init(_ type: MTLDataType, structure: MTLStructType? = nil, array: MTLArrayType? = nil) {

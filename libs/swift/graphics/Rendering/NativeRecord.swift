@@ -5,10 +5,6 @@ internal import Foundation
 
 public protocol NativeRecord: ListedRecord, Codable, Editable, Equatable { init() }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-package func identical<Value: BitwiseCopyable>(_ left: Value, _ right: Value) -> Bool { withUnsafeBytes(of: left) { lhs in withUnsafeBytes(of: right) { rhs in unsafe lhs.elementsEqual(rhs) } } }
-
 extension NativeRecord { public static var listing: String { "[]" } }
 
 extension NativeRecord where Self: BitwiseCopyable {
@@ -37,3 +33,7 @@ extension NativeRecord where Self: BitwiseCopyable {
 
     public func encode(to encoder: any Encoder) throws(any Error) { try Self.layout.stated(bytes, of: String(describing: Self.self), by: DesignParts.of(encoder.userInfo)).encode(to: encoder) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+package func identical<Value: BitwiseCopyable>(_ left: Value, _ right: Value) -> Bool { withUnsafeBytes(of: left) { lhs in withUnsafeBytes(of: right) { rhs in unsafe lhs.elementsEqual(rhs) } } }

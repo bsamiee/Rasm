@@ -4,7 +4,7 @@ internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum DesignStep: Hashable {
+enum DesignStep: Hashable {
     case name(String)
     case entry(Int)
     case next
@@ -44,7 +44,7 @@ extension JSONValue {
 
     package static func stated(_ number: Float) -> Self { stated(Double(number.description) ?? Double(number)) }
 
-    internal static func stated(_ lanes: [Self]) -> Self { lanes.count == 1 ? lanes[0] : .array(lanes) }
+    static func stated(_ lanes: [Self]) -> Self { lanes.count == 1 ? lanes[0] : .array(lanes) }
 
     package var entries: [String: Self]? { self.object }
 
@@ -60,7 +60,7 @@ extension JSONValue {
 // --- [PLACES]
 
 extension JSONValue {
-    internal func leaves(at place: String = "", endingAt isWhole: (_ place: String, _ value: Self) -> Bool = { _, _ in false }) -> [(place: String, value: Self)] {
+    func leaves(at place: String = "", endingAt isWhole: (_ place: String, _ value: Self) -> Bool = { _, _ in false }) -> [(place: String, value: Self)] {
         let inner: [(place: String, value: Self)] =
             switch self {
             case .object(let entries) where !isWhole(place, self):
@@ -71,7 +71,7 @@ extension JSONValue {
         return inner.isEmpty ? [(place: place, value: self)] : inner
     }
 
-    internal func replacing(under key: String = "", _ change: (_ key: String, _ text: String) -> String) -> Self {
+    func replacing(under key: String = "", _ change: (_ key: String, _ text: String) -> String) -> Self {
         switch self {
         case .string(let text): .string(change(key, text))
         case .object(let entries): .object(entries.mapKeyedValues { name, value in value.replacing(under: name, change) })
@@ -80,7 +80,7 @@ extension JSONValue {
         }
     }
 
-    internal func value(at place: String) -> Self? { value(along: DesignStep.steps(to: place)[...]) }
+    func value(at place: String) -> Self? { value(along: DesignStep.steps(to: place)[...]) }
 
     private func value(along steps: ArraySlice<DesignStep>) -> Self? {
         switch (steps.first, self) {
@@ -91,7 +91,7 @@ extension JSONValue {
         }
     }
 
-    internal func setting(_ value: Self?, at place: String) throws(RenderingError) -> Self? { try setting(value, along: DesignStep.steps(to: place)[...], to: place) }
+    func setting(_ value: Self?, at place: String) throws(RenderingError) -> Self? { try setting(value, along: DesignStep.steps(to: place)[...], to: place) }
 
     private func setting(_ value: Self?, along steps: ArraySlice<DesignStep>, to place: String) throws(RenderingError) -> Self? {
         let rest = steps.dropFirst()
@@ -120,7 +120,7 @@ extension JSONValue {
 // --- [CHANGES]
 
 extension JSONValue {
-    internal func changes(from earlier: Self, at place: String = "") -> [String: Self] {
+    func changes(from earlier: Self, at place: String = "") -> [String: Self] {
         let inner: [[String: Self]]? =
             switch (earlier, self) {
             case _ where earlier == self: []
@@ -135,7 +135,7 @@ extension JSONValue {
         return inner?.reduce([:]) { held, changes in held.merging(changes) { _, change in change } } ?? [place: self]
     }
 
-    internal func keeping(_ held: Self, readAs read: Self) -> Self {
+    func keeping(_ held: Self, readAs read: Self) -> Self {
         func kept(_ made: Self, _ held: Self?, _ read: Self?) -> Self { held.flatMap { held in read.map { read in made.keeping(held, readAs: read) } } ?? made }
         switch (held, read, self) {
         case _ where read == self: return held

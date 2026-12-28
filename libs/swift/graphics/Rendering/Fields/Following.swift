@@ -35,8 +35,6 @@ public struct Following: Editable, Equatable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Following {
     package var answered: Field { Field(field_value(value: .one, least: 0, most: 1, unit: parameter_unit_one), .varying(\.value, following: self)) }
 
@@ -53,7 +51,7 @@ extension Following {
 
     public func combined(_ operation: field_operation = .product, with other: Self) -> Self { Self(answered.combined(operation, with: other.answered)) }
 
-    internal func held(to limits: ClosedRange<Double>) -> Self {
+    func held(to limits: ClosedRange<Double>) -> Self {
         let (least, most) = (SIMD4(repeating: Float(limits.lowerBound)), SIMD4(repeating: Float(limits.upperBound)))
         return with { following in following.response.knots = response.knots.map { knot in .init(knot.at, knot.value.clamped(lowerBound: least, upperBound: most)) } }
     }
