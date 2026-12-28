@@ -157,7 +157,6 @@
     <Folder Name="/tests/products/apps/rhino/">
         <Project Path="tests/products/apps/rhino/Arches/Arches.Tests.csproj" Type="Rhino Tests" />
         <Project Path="tests/products/apps/rhino/Darkroom/Darkroom.Tests.csproj" Type="Rhino Tests" />
-        <Project Path="tests/products/apps/rhino/MaterialStudio/MaterialStudio.Tests.csproj" Type="Rhino Tests" />
     </Folder>
     <Folder Name="/tests/products/developer/rhino/">
         <Project Path="tests/products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.Tests.csproj" />
