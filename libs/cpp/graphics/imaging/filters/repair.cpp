@@ -86,7 +86,8 @@ auto compared(const Donors& donors, Resource picture, Resource holes) -> Reads {
 
 auto spread_out(Plan& plan, const Donors& donors, Resource picture, Resource holes, const scheduling_resource& content, float widest) -> Spread {
     auto levels = halvings(content);
-    levels.resize(widest > 0.0F ? std::min<std::size_t>(levels.size(), std::bit_width(static_cast<std::uint32_t>(std::ceil(0.5F * widest)) + 1U)) : levels.size());
+    const auto to_middle = static_cast<std::size_t>(std::bit_width(static_cast<std::uint32_t>(std::ceil(0.5F * widest)) + 1U));
+    levels.resize(widest > 0.0F ? std::min(levels.size(), to_middle) : levels.size());
     Spread spread{.known = {plan.run({.function = "imaging_repair_differences"}, content, compared(donors, picture, holes))}, .joined = {}};
     std::ranges::for_each(levels | std::views::drop(1),
         [&](const scheduling_resource& level) { spread.known.push_back(plan.run({.function = "imaging_spread_reduced"}, level, {.resources = {spread.known.back()}, .reach = {square(2U)}})); });
