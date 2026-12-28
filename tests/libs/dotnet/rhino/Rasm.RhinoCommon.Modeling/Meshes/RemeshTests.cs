@@ -7,7 +7,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class MeshCombinationTests {
+public sealed class RemeshTests {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task QuadRemeshOfTwoDisconnectedBlocksRetainsBothPlanarRegions() {

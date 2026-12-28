@@ -322,7 +322,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
         public Seq<ComponentIndex> Locked { get; init; }
 
         public IO<(Mesh Mesh, Seq<int> FaceTags, Option<string> Message)> Tagged(Conditions conditions, Mesh subject)
-            => Recipe<Mesh>.Stage.Apply(subject, mesh => Applied(conditions, mesh))
+            => EditSequence<Mesh>.Stage.Apply(subject, mesh => Applied(conditions, mesh))
                 .Map(static made => (made.Value, toSeq(made.Result.FaceTags).Strict(), Conversions.Present(made.Result.Error)));
 
         internal IO<ReduceMeshParameters> Applied(Conditions conditions, Mesh mesh)

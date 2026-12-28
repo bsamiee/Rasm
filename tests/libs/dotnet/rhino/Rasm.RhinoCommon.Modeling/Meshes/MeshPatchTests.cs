@@ -6,7 +6,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class MeshFormTests {
+public sealed class MeshPatchTests {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

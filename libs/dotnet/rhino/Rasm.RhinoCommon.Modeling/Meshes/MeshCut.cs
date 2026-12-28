@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -45,12 +44,6 @@ public sealed record MeshPieces(params Seq<Mesh> Values) : Shapes<Mesh>(Values) 
     public Seq<Point3d> OpenCutEnds { get; init; }
 
     public override Seq<GeometryBase> Geometry => [.. Values, .. Remaining.ToSeq()];
-}
-
-public sealed record WalledMeshes(params Seq<Mesh> Values) : Shapes<Mesh>(Values) {
-    public Seq<int> Walls { get; init; }
-
-    public Seq<ComponentIndex> Moved { get; init; }
 }
 
 public closed record MeshCut : IOperation<Mesh, MeshPieces> {
@@ -119,50 +112,4 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
                 .Bind(held => Calls.Maybe(() => copy.Faces.ExtractFaces(held.Distinct())))),
         });
     }
-}
-
-public closed record MeshThickening : IOperation<Mesh, WalledMeshes> {
-    public sealed record Offset(double Distance) : MeshThickening {
-        public bool Solid { get; init; }
-        public Option<Vector3d> Direction { get; init; }
-    }
-
-    public sealed record Extruded(Seq<ComponentIndex> Components, Transform By) : MeshThickening {
-        public bool AlongNormals { get; init; }
-        public bool EdgeFrames { get; init; }
-        public bool KeepOriginalFaces { get; init; }
-        public Option<MeshExtruderParameterMode> TextureCoordinates { get; init; }
-        public Option<MeshExtruderParameterMode> SurfaceParameters { get; init; }
-        public Option<MeshExtruderFaceDirectionMode> FaceDirection { get; init; }
-    }
-
-    public IO<WalledMeshes> Run(Conditions conditions, Mesh mesh)
-        => Calls.OnGeometry([mesh], this switch {
-            Offset offset => Calls.Of(() => (mesh.Offset(offset.Distance, offset.Solid, Conversions.Unset(offset.Direction), out List<int> walls), walls))
-                .Map(static made => new WalledMeshes(made.Value) { Walls = toSeq(made.Out) }),
-            Extruded extruded =>
-                (from held in IO.lift(() => mesh.Within(extruded.Components))
-                 from modes in IO.lift((
-                     extruded.TextureCoordinates.Traverse(static mode => Conversions.Known(mode)).As(),
-                     extruded.SurfaceParameters.Traverse(static mode => Conversions.Known(mode)).As(),
-                     extruded.FaceDirection.Traverse(static mode => Conversions.Known(mode)).As())
-                     .Apply(static (textures, parameters, direction) => (Textures: textures, Parameters: parameters, Direction: direction)).As())
-                 from extruder in use(() => new MeshExtruder(mesh, held) {
-                     Transform = extruded.By,
-                     UVN = extruded.AlongNormals,
-                     EdgeBasedUVN = extruded.EdgeFrames,
-                     KeepOriginalFaces = extruded.KeepOriginalFaces,
-                 })
-                 from configured in IO.lift(() => {
-                     modes.Textures.Iter(mode => extruder.TextureCoordinateMode = mode);
-                     modes.Parameters.Iter(mode => extruder.SurfaceParameterMode = mode);
-                     modes.Direction.Iter(mode => extruder.FaceDirectionMode = mode);
-                 })
-                 from walled in (from result in Scopes.Captured(() => (Accepted: extruder.ExtrudedMesh(out Mesh moved, out List<ComponentIndex> map), Mesh: moved, Map: map),
-                                     static answer => [answer.Mesh])
-                                 from accepted in IO.lift(Fault.Unless(result.Accepted, RhinoReason.Declined, extruded.Components))
-                                 from moved in Calls.Of(() => result.Mesh)
-                                 select new WalledMeshes(moved) { Moved = Conversions.Rows(result.Map), Walls = Conversions.Rows(extruder.GetWallFaces()) }).BracketFail()
-                 select walled).Bracket(),
-        });
 }
