@@ -345,6 +345,7 @@ internal static class ProofRows {
                 .. (proof.Focus.Bind(focus => file.Sheets.Find(sheet => sheet.Key == focus.Sheet)).Bind(static sheet => sheet.Extent) || file.Extent
                     || located.Bind(static held => held.File is PlannedFile.Print print ? print.Extent : None))
                     .Map(size => Wording.PrintSize(new(size.Width, size.Height), file.Resolution, culture)).ToSeq(),
+                .. Wording.Light(file.Metadata, culture),
             ]), file.Camera.Map<View>(camera => PanelLayout.Button(Wording.Write(culture, "Files.RestoreCamera"),
                 CameraNavigation.Start(workspace.Document, "Files.RestoreCamera", ViewRows.Stand(workspace.Document, camera)))), opened: true)
                 .Cons(Sheets(culture, file.Sheets, file.Extent, proof.Focus, detail => OutputProof.Show(workspace, proof with { Focus = detail }))),

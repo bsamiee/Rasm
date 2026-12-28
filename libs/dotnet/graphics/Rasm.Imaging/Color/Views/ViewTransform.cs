@@ -64,6 +64,9 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
     public static DisplayDevice Rec2100HlgHdr { get; } = Of(new(Gamut.Rec2020, Transfer.Hlg.High));
     public static DisplayDevice Rec2100HlgSdr { get; } = Of(new(Gamut.Rec2020, Transfer.Hlg.Standard), Gamut.StandardRgb);
 
+    [Description("Darkest it shows")]
+    public Luminance Black { get; init; } = Luminance.FromNits(Encoding.Transfer.Range.MinLuminance);
+
     private static readonly Seq<(DisplayDevice Device, string Name)> s_named = [
         (Srgb, "sRGB"), (DisplayP3, "Display P3"), (Rec1886, "Rec. 1886"), (Rec2020, "Rec. 2020"),
         (Rec2100PqHdr, "Rec. 2100 PQ"), (Rec2100PqSdr, "Rec. 2100 PQ, SDR"), (Rec2100HlgHdr, "Rec. 2100 HLG"), (Rec2100HlgSdr, "Rec. 2100 HLG, SDR"),
@@ -76,12 +79,12 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
     public static DisplayDevice Of(ColorEncoding encoding, Option<Gamut> limitingGamut = default)
         => new(encoding, Luminance.FromNits(encoding.Transfer.Range.MaxLuminance), limitingGamut.IfNone(encoding.Gamut));
 
-    [Description("A signal mastered to a peak as this display's own, its light kept and what lies past this peak rolled off by BT.2390")]
-    public ColorTransform From(ColorEncoding signal, Luminance peak, float black = 0f, float kneeOffset = 0.5f)
+    [Description("The signal of a display a picture was graded on as this display's own, its light kept and what lies past this peak rolled off by BT.2390")]
+    public ColorTransform From(DisplayDevice mastered, float black = 0f, float kneeOffset = 0.5f)
         => ColorTransform.Of([
-            signal.To(Encoding),
-            .. peak > Peak || black is not 0f
-                ? Seq(Encoding.Decode, new ColorTransform.Eetf(peak, Peak, Luminance.FromNits(Encoding.Transfer.Range.WhiteLuminance), black, kneeOffset), Encoding.Encode) : [],
+            mastered.Encoding.To(Encoding),
+            .. mastered.Peak > Peak || black is not 0f
+                ? Seq(Encoding.Decode, new ColorTransform.Eetf(mastered.Peak, Peak, Luminance.FromNits(Encoding.Transfer.Range.WhiteLuminance), black, kneeOffset), Encoding.Encode) : [],
         ]);
 }
 

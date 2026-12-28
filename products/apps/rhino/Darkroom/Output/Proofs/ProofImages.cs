@@ -80,8 +80,7 @@ internal static class ProofImages {
         LayerKey.Matte => Some<DisplayMapping>(new DisplayMapping.Color(None)),
         LayerKey.Channel { Source: RenderChannel.Standard source } => toSeq(RenderGuide.Items).Find(guide => guide.Channel == source).Bind(static guide => DisplayMapping.For(guide.Plane))
             || Some<DisplayMapping>(new DisplayMapping.Color(None)),
-        LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage when target.BitDepth.Levels.IsNone
-            || (target is OutputTarget.Heic { Depth: var depth } && depth == OutputDepth.UInt10) || target is OutputTarget.GainMap
+        LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage when target.BitDepth.Levels.IsNone || target.HighRange
             => Some<DisplayMapping>(new DisplayMapping.Color(Some(ViewTransform.PbrNeutral)) { Unstated = Some(ColorEncoding.LinearSrgb) }),
         LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage or LayerKey.Channel => None,
     };

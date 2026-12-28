@@ -97,6 +97,15 @@ internal closed record OutputTarget {
         public OutputDepth Depth { get; init; } = OutputDepth.UInt8;
     }
 
+    internal sealed record Avif(bool Alpha = false, int Quality = 90) : OutputTarget, IDomains<Avif> {
+        public static Seq<DomainRule<Avif>> Domains { get; } = [
+            DomainRule.Of(static (Avif target) => target.Quality, static _ => JpegCodec.Qualities),
+            DomainRule.Of(static (Avif target) => target.Depth, static target => target.OfferedDepths),
+        ];
+
+        public OutputDepth Depth { get; init; } = OutputDepth.UInt10;
+    }
+
     internal sealed record GainMap(ImageFormat Container, int Quality = 90) : OutputTarget, IDomains<GainMap> {
         public static Seq<DomainRule<GainMap>> Domains { get; } = [DomainRule.Of(static (GainMap target) => target.Quality, static _ => JpegCodec.Qualities)];
     }
@@ -105,7 +114,7 @@ internal closed record OutputTarget {
     internal sealed record Targa(bool Alpha = false, bool RunLength = false) : OutputTarget;
 
     public static Seq<OutputTarget> Offered { get; } =
-        [new Png(), new Tiff(OutputDepth.UInt8), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8), new Jpeg(), new Heic(),
+        [new Png(), new Tiff(OutputDepth.UInt8), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8), new Jpeg(), new Heic(), new Avif(),
             new GainMap(ImageFormat.Heic), new GainMap(ImageFormat.Jpeg), new Bmp(), new Targa()];
 
     public OutputTarget Format()
@@ -122,6 +131,7 @@ internal closed record OutputTarget {
             Dng => ImageFormat.Dng,
             Jpeg => ImageFormat.Jpeg,
             Heic => ImageFormat.Heic,
+            Avif => ImageFormat.Avif,
             GainMap { Container: var container } => container,
             Bmp => ImageFormat.Bmp,
             Targa => ImageFormat.Targa,
@@ -135,7 +145,7 @@ internal closed record OutputTarget {
             GainMap { Container: var container } => Wording.Write(culture,
                 container == ImageFormat.Heic ? "Files.Format.HeicGainMap" : "Files.Format.JpegGainMap"),
             Targa => nameof(Targa),
-            Png or Tiff or Exr or Dng or Jpeg or Heic or Bmp => GetType().Name.ToUpperInvariant(),
+            Png or Tiff or Exr or Dng or Jpeg or Heic or Avif or Bmp => GetType().Name.ToUpperInvariant(),
         };
 
     // --- [EDITS]
@@ -146,7 +156,7 @@ internal closed record OutputTarget {
             Exr { HasLayers: false } => (Key)new Key.Named(nameof(Exr.Mattes)),
             Exr { ExtraLayers: false } => new Key.Named(nameof(Exr.ExtraLayers)),
             GainMap => new Key.Named(nameof(GainMap.Container)),
-            Png or Tiff or Exr or Dng or Layered or Jpeg or Heic or Bmp or Targa => new Key.Path([]),
+            Png or Tiff or Exr or Dng or Layered or Jpeg or Heic or Avif or Bmp or Targa => new Key.Path([]),
         });
 
     public Seq<OutputDepth> OfferedDepths
@@ -154,7 +164,7 @@ internal closed record OutputTarget {
             Tiff => FileFormat.Depths.Filter(static depth => depth != OutputDepth.Bit).Strict(),
             Layered => Rasm.Imaging.Files.ImageFile.Document.Depths,
             GainMap => [OutputDepth.UInt16],
-            Png or Exr or Dng or Jpeg or Heic or Bmp or Targa => FileFormat.Depths,
+            Png or Exr or Dng or Jpeg or Heic or Avif or Bmp or Targa => FileFormat.Depths,
         };
 
     public OutputDepth BitDepth
@@ -164,6 +174,7 @@ internal closed record OutputTarget {
             Exr { Depth: var depth } => depth,
             Layered { Depth: var depth } => depth,
             Heic { Depth: var depth } => depth,
+            Avif { Depth: var depth } => depth,
             Dng or Jpeg or GainMap or Bmp or Targa => OfferedDepths[0],
         };
 
@@ -171,6 +182,9 @@ internal closed record OutputTarget {
     public OutputTarget Retyped(OutputTarget kind)
         => Format() == kind.Format() ? this
             : kind.Settings.Fold(kind, (made, setting) => setting.Open(new Carried(setting, this, made))) with { Recipe = Recipe };
+
+    [Description("Whether the file holds light brighter than paper white, as a display of high range shows it")]
+    internal bool HighRange => this is GainMap || (this is Heic or Avif && BitDepth != OutputDepth.UInt8);
 
     internal bool UsesGrade => this is not Dng && (this is not Layered layered || layered.Mode != LayeredMode.MattesOnly);
 
@@ -194,7 +208,7 @@ internal closed record OutputTarget {
                         inverse: layered.Mode != LayeredMode.MattesOnly, position: layered.Position && layered.Mode != LayeredMode.MattesOnly)
                     .Filter(key => layered.Mode != LayeredMode.MattesOnly
                         || key is LayerKey.Matte or LayerKey.Channel { Source: RenderChannel.Standard { Channel: RenderWindow.StandardChannels.DistanceFromCamera } }),
-            Png or Tiff or Dng or Jpeg or Heic or GainMap or Bmp or Targa => Seq<LayerKey>(new LayerKey.Beauty()),
+            Png or Tiff or Dng or Jpeg or Heic or Avif or GainMap or Bmp or Targa => Seq<LayerKey>(new LayerKey.Beauty()),
         };
 
     public Seq<LayerKey> IncludedLayers(EffectChain stack, Option<Seq<RenderChannel>> channels = default)
@@ -231,7 +245,7 @@ internal closed record OutputTarget {
         });
 
     public long EstimatedBytes(PixelExtent extent, EffectChain stack, Option<Seq<RenderChannel>> channels = default) {
-        int color = (this is Layered or Png { Alpha: true } or Tiff { Alpha: true } or Exr { Alpha: true } or Bmp { Alpha: true } or Targa { Alpha: true } ? 4 : 3) * BitDepth.Bits;
+        int color = (this is Layered or Png { Alpha: true } or Tiff { Alpha: true } or Exr { Alpha: true } or Avif { Alpha: true } or Bmp { Alpha: true } or Targa { Alpha: true } ? 4 : 3) * BitDepth.Bits;
         Seq<LayerKey> layers = IncludedLayers(stack, channels);
         int bits = this switch {
             Exr { HasLayers: true } => layers.Sum(layer => layer switch {
@@ -244,7 +258,7 @@ internal closed record OutputTarget {
                 LayerKey.Stage or LayerKey.Effect => color,
             }),
             Layered => color * (1 + layers.Count),
-            Png or Tiff or Exr or Dng or Jpeg or Heic or GainMap or Bmp or Targa => color,
+            Png or Tiff or Exr or Dng or Jpeg or Heic or Avif or GainMap or Bmp or Targa => color,
         };
         return long.CreateSaturating(((Int128)extent.Width * extent.Height * bits + 7) / 8);
     }
@@ -270,21 +284,23 @@ internal closed record OutputTarget {
     private static IO<PrintResolution> Resolution(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => IO.lift(() => PrintResolution.Of(settings)));
 
     private IO<Unit> Write(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, FileMetadata metadata, Stream stream) {
-        IO<Unit> Encode(Rasm.Imaging.Files.ImageFile file) => file.Write(metadata, stream);
-        IO<Unit> Picture(Func<PixelStream, IO<Unit>> encode) => Rendered(print, stack, width).Bind(encode);
         return this switch {
-            Exr exr => ExrDocument(print, stack, width, exr).Bind(Encode),
-            Layered layered => TiffDocument(print, stack, width, layered).Bind(Encode),
-            Png png => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Png(pixels, png.Depth, png.Alpha))),
-            Jpeg jpeg => IO.lift(JpegCodec.Validated(jpeg.Quality, JpegColor.Ratio420)).Bind(codec => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Jpeg(pixels, codec)))),
-            Bmp bmp => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Bmp(pixels, bmp.Alpha))),
-            Targa targa => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Targa(pixels, targa.Alpha, targa.RunLength))),
-            Tiff tiff => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Tiff(pixels, tiff.Depth, tiff.Alpha))),
-            Dng => IO.lift(print.Camera.Imaging).Bind(camera => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Dng(pixels, metadata.Software.IfNone(nameof(DarkroomPlugIn)), None,
-                camera.Focus.Map(static focus => focus.FocalLength), camera.Focus.Map(static focus => focus.FNumber))))),
-            GainMap map => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.GainMap(pixels, map.Container, map.Quality))),
-            Heic heic => Picture(pixels => Encode(new Rasm.Imaging.Files.ImageFile.Heic(pixels, heic.Depth, heic.Quality))),
+            Exr exr => ExrDocument(print, stack, width, exr).Bind(file => file.Write(metadata, stream)),
+            Layered layered => TiffDocument(print, stack, width, layered).Bind(file => file.Write(metadata, stream)),
+            Png png => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Png(pixels, png.Depth, png.Alpha)),
+            Jpeg jpeg => IO.lift(JpegCodec.Validated(jpeg.Quality, JpegColor.Ratio420)).Bind(codec => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Jpeg(pixels, codec))),
+            Bmp bmp => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Bmp(pixels, bmp.Alpha)),
+            Targa targa => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Targa(pixels, targa.Alpha, targa.RunLength)),
+            Tiff tiff => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Tiff(pixels, tiff.Depth, tiff.Alpha)),
+            Dng => IO.lift(print.Camera.Imaging).Bind(camera => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Dng(pixels, metadata.Software.IfNone(nameof(DarkroomPlugIn)), None,
+                camera.Focus.Map(static focus => focus.FocalLength), camera.Focus.Map(static focus => focus.FNumber)))),
+            GainMap map => Picture(pixels => new Rasm.Imaging.Files.ImageFile.GainMap(pixels, map.Container, map.Quality)),
+            Heic heic => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Heic(pixels, heic.Depth, heic.Quality)),
+            Avif avif => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Avif(pixels, avif.Depth, avif.Alpha, avif.Quality)),
         };
+
+        IO<Unit> Picture(Func<PixelStream, Rasm.Imaging.Files.ImageFile> file)
+            => Rendered(print, stack, width).Bind(drawn => file(drawn.Pixels).Write(metadata with { Mastered = drawn.Graded }, stream));
     }
 
     internal static IO<FileMetadata> Metadata(RhinoDoc doc, Option<CameraView> camera = default, Option<PrintResolution> stated = default)
@@ -301,19 +317,22 @@ internal closed record OutputTarget {
 
     private static IO<PixelFrame> Whole(PixelStream pixels) => pixels.Read(pixels.Window);
 
-    private IO<PixelStream> Rendered(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width) {
+    [Description("The picture of a file, with the display it was graded for where its signal is of high range")]
+    private IO<(PixelStream Pixels, Option<DisplayDevice> Graded)> Rendered(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width) {
         EffectChain grade = UsesGrade ? stack : EffectChain.Empty;
         Option<DisplayDevice> display = this switch {
             GainMap => Some(DisplayDevice.Rec2100PqHdr),
-            Heic heic => Some(heic.Depth == OutputDepth.UInt10 ? DisplayDevice.Rec2100PqHdr : DisplayDevice.Srgb),
-            Targa => Some(DisplayDevice.Srgb),
-            Png or Tiff or Exr or Dng or Layered or Jpeg or Bmp => None,
+            Heic or Avif when HighRange => Some(DisplayDevice.Rec2100PqHdr),
+            Heic or Targa => Some(DisplayDevice.Srgb),
+            Png or Tiff or Exr or Dng or Layered or Jpeg or Avif or Bmp => None,
         };
         bool formed = BitDepth.Levels.IsSome;
-        return Raster(print, formed ? grade : grade.Through(EffectStage.SceneLight), width, BitDepth, graph =>
+        return Drawn(print, formed ? grade : grade.Through(EffectStage.SceneLight), width, BitDepth, graph =>
             from pass in formed ? Formed(graph.Root, graph.Context, grade.Formation) : (graph.Root, graph.Context.Encoding)
             let encoding = display.Map(static held => held.Encoding).IfNone(pass.Encoding)
-            select (pass.Pass.Converted(pass.Encoding, encoding), encoding), display);
+            let graded = Conversions.Present(encoding.Transfer is Transfer.Pq or Transfer.Hlg,
+                graph.Context.DisplayReferred ? graph.Context.Display : grade.Formation.Shown(graph.Context.Display))
+            select (Seq((pass.Pass.Converted(pass.Encoding, encoding), encoding)), graded), display).Map(static drawn => (drawn.Pictures[0], drawn.Value));
     }
 
     private static IO<PixelStream> Raster(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, OutputDepth depth,
@@ -353,7 +372,7 @@ internal closed record OutputTarget {
                 TiffImages(layered, stack, graph).Find(row => row.Key == key).ToFin(Fault.Of(FinishingReason.Missing, key))
                     .Bind(row => TiffPicture(stack.Formation, row, layered.Depth.Levels.IsSome, TiffEncoding(layered, stack.Formation, graph.Start.Display, graph.Start.Encoding)))).Bind(Whole),
             (_, LayerKey.Matte or LayerKey.InverseDepth or LayerKey.Position or LayerKey.Channel) => GuideProof(),
-            _ => Rendered(print, stack, width).Bind(Whole),
+            _ => Rendered(print, stack, width).Bind(static drawn => Whole(drawn.Pixels)),
         };
 
         IO<PixelFrame> GuideProof()

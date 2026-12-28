@@ -9,6 +9,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -144,7 +145,7 @@ internal closed record OutputProof(FilePath Path) {
         internal bool Omitted { get; init; }
         internal Seq<Command<Sheet>> Actions { get; init; }
     }
-    internal sealed record Inspection(FileStamp Stamp, Option<CameraView> Camera, Option<PrintResolution> Resolution, Seq<Sheet> Sheets) {
+    internal sealed record Inspection(FileStamp Stamp, FileMetadata Metadata, Option<CameraView> Camera, Option<PrintResolution> Resolution, Seq<Sheet> Sheets) {
         internal Option<PixelExtent> Extent => Sheets.Choose(static sheet => sheet.Extent).Distinct().Strict() is [var only] ? Some(only) : None;
     }
 
@@ -189,12 +190,12 @@ internal closed record OutputProof(FilePath Path) {
 
     private static IO<Inspection> Inspected(Reading file, FileStamp stamp, CultureInfo culture)
         => from accepted in file.Publication.Traverse(published => published.Confirm(file.Path)).As()
-           from metadata in Rasm.Imaging.Files.ImageFile.Metadata(file.Path.To())
+           from metadata in ImageFile.Metadata(file.Path.To())
            from sheets in ProofImages.Read(file, stamp, metadata.Fields.ContainsKey(nameof(OutputExport.StMap)), culture)
            let camera = metadata.Fields.Find(nameof(CameraView)).Bind(static text => RhinoJson.Decoded<CameraView>(nameof(CameraView), text).ToOption())
            let units = metadata.Fields.Find(nameof(Rhino.Render.RenderSettings.ImageUnitSystem)).Bind(static text =>
                Enum.TryParse(text, out UnitSystem held) ? Some(held) : None)
-           select new Inspection(stamp, camera, metadata.Density.Map(density => new PrintResolution(density, units.IfNone(UnitSystem.Inches))), sheets);
+           select new Inspection(stamp, metadata, camera, metadata.Density.Map(density => new PrintResolution(density, units.IfNone(UnitSystem.Inches))), sheets);
 
     // --- [CHOICE]
 

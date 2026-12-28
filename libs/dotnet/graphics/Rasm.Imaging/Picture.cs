@@ -169,7 +169,7 @@ public closed class Picture : KernelResource {
             Guide guide => guide.Role.IsColor ? s_colors : s_values,
             Image image => image.Source switch {
                 ImageSource.Frame { Data: var frame } when frame.Origin.IsEmpty && frame.Size == frame.Extent => Uploaded(frame.Content),
-                ImageSource.Frame { Data.Content: var content } => content.WithAlpha(AlphaConvention.Associated),
+                ImageSource.Frame { Data.Content: var content } => Worked(content.WithAlpha(AlphaConvention.Associated)),
                 ImageSource.Held held => held.Content,
                 ImageSource.Deferred deferred => Uploaded(deferred.Content),
             },
@@ -208,8 +208,11 @@ public closed class Picture : KernelResource {
             InputPass pass => pass.Input.Content,
         };
 
-    private static PixelContent Uploaded(PixelContent content) => content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Straight
-        ? content.WithAlpha(AlphaConvention.Associated) : content;
+    private static PixelContent Uploaded(PixelContent content) => Worked(content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Straight
+        ? content.WithAlpha(AlphaConvention.Associated) : content);
+
+    [Description("Content without the headroom a file states, as any step of a picture can move its brightest light")]
+    private static PixelContent Worked(PixelContent content) => content is PixelContent.Colors { Headroom: > 1f } colors ? colors with { Headroom = 1f } : content;
 
     // --- [ADJUSTMENTS]
 
@@ -264,6 +267,9 @@ public closed class Picture : KernelResource {
 public sealed record PictureSequence(PixelExtent Extent, [property: Description("Pictures a second")] double Rate, Func<int, Picture> Picture) {
     [Description("How many it holds. None where it has no last one")]
     public Option<int> Count { get; init; }
+
+    [Description("What its file states beside the pictures, the light levels of a movie among it")]
+    public FileMetadata Metadata { get; init; } = FileMetadata.Empty;
 
     [Description("Number of the picture that shows at a time, below 0 before the first")]
     public int At(NodaTime.Duration time) => At(time, Rate);
