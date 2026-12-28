@@ -76,7 +76,7 @@ public sealed record FringeRemoval(float Radius, float Contrast, float Amount, f
 public sealed record Deflicker : IEffect<Deflicker> {
     public static Deflicker Default { get; } = new();
 
-    public Fraction Amount { get; init; } = Fraction.MaxValue;
+    [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)] public Fraction Amount { get; init; } = Fraction.MaxValue;
     [Range(0d, double.PositiveInfinity)] public float Limit { get; init; } = 1f;
     [Range(0d, double.PositiveInfinity)] public NodaTime.Duration Rise { get; init; } = NodaTime.Duration.FromMilliseconds(200);
     [Range(0d, double.PositiveInfinity)] public NodaTime.Duration Fall { get; init; } = NodaTime.Duration.FromMilliseconds(200);
