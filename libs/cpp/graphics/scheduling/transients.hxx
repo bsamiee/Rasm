@@ -38,7 +38,22 @@ namespace graphics::scheduling {
 struct Memory {
     id<MTLDevice> device;
     scheduling_memory host{};
+#ifdef __OBJC__
+    NSMutableArray<NSMutableData*>* _Nullable caches{};
+
+    class Registration {
+    public:
+        Registration(const Memory& memory, void* context, void (*release)(void*) noexcept);
+        Registration(Registration&&) = delete("the queue names this cache until its registration ends");
+        ~Registration();
+
+    private:
+        NSMutableArray<NSMutableData*>* _Nullable caches_;
+        NSMutableData* entry_;
+    };
+#else
     std::function<void()> trim{[] static {}};
+#endif
 
     auto room(std::uint64_t bytes) const -> std::uint64_t {
         return host.room != nullptr ? host.room(host.context, bytes) : std::saturating_sub<std::uint64_t>(device.recommendedMaxWorkingSetSize, device.currentAllocatedSize);
@@ -46,13 +61,20 @@ struct Memory {
 
     template <typename Object>
     auto allocate(std::uint64_t length, std::invocable auto make) const -> std::expected<Object, Failure> {
-        const auto fits = [&] { return length <= room(length); };
-        const auto trimmed = [&] {
+        const auto attempt = [&] { return length <= room(length) ? make() : nil; };
+        const auto retry = [&] {
             trim();
-            return fits();
+            return attempt();
         };
-        return required<Object>(length > 0U && (fits() || trimmed()) ? make() : nil, std::format("{} bytes do not fit in memory", length), Cause::out_of_memory);
+        const Object _Nullable made = length > 0U ? attempt() : nil;
+        return required<Object>(made != nil || length == 0U ? made : retry(), std::format("{} bytes do not fit in memory", length), Cause::out_of_memory);
     }
+
+#ifdef __OBJC__
+
+private:
+    auto trim() const -> void;
+#endif
 };
 
 #ifdef __OBJC__

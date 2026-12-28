@@ -127,6 +127,12 @@ Culling can stream 16-byte spheres in an array of their own and hand indices to 
 
 [Metal 4 core API](https://developer.apple.com/documentation/metal/understanding-the-metal-4-core-api), [Residency sets](https://developer.apple.com/documentation/metal/simplifying-gpu-resource-management-with-residency-sets), [Texture optimization](https://developer.apple.com/documentation/metal/optimizing-texture-data).
 
+### [05.1]-[QUEUE_MEMORY]
+
+On an `MTL4CommandQueue`, each library keeps its own scratch allocations and prepared resources. A simulation world keeps planes between steps. The scheduler also reuses command slots. When the host reports too little room or Metal declines an allocation, the scheduler asks each cache on that queue to release idle storage once, then asks for room again before retrying. A stream, a live simulation lease or an outstanding command keeps its storage.
+
+Each copy of the scheduler finds the same list by selector on the queue, independently of the clock. The list holds a C function and context per registration. A change of layout takes a new selector. A request copies the list under its lock and takes one registration at a time after unlocking. Closing removes the registration and clears its context under the same lock a call holds, before the cache releases its members. Allocation and calls into the host run outside cache locks.
+
 ## [06]-[ORDERING]
 
 Metal 4 tracks no hazards, and submission order lets work overlap. Order every overlap with a write by allocation, range, stage and access, the last read before storage takes another view included:

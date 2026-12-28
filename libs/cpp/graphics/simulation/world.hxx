@@ -81,6 +81,7 @@ private:
     mutable std::mutex access_{};
     std::map<Kind, std::vector<Entry>> entries_{};
     std::uint64_t turn_{};
+    scheduling::Memory::Registration registration_;
 };
 
 struct Results {

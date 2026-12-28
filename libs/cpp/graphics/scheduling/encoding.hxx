@@ -110,6 +110,7 @@ struct Commands : std::variant<Latest, Earlier> {
 };
 
 struct Command_slot {
+    Memory memory;
     id<MTL4CommandAllocator> allocator;
     id<MTL4CommandBuffer> commands;
     id<MTLResidencySet> resident;
@@ -127,7 +128,7 @@ struct Command_slot {
     Residents in_flight{};
     Workloads workloads{};
 
-    static auto open(id<MTLDevice> device) -> std::expected<std::unique_ptr<Command_slot>, Failure>;
+    static auto open(const Memory& memory) -> std::expected<std::unique_ptr<Command_slot>, Failure>;
 
     auto begin(Commands given) -> std::expected<void, Failure>;
     auto end(bool holds) -> void;

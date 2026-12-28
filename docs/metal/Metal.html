@@ -246,7 +246,10 @@ h2, h3 { break-after: avoid; }
 <li><a href="#02-metal_4" id="toc-02-metal_4"><span class="num">02</span> Metal 4</a></li>
 <li><a href="#03-address_spaces" id="toc-03-address_spaces"><span class="num">03</span> Address spaces</a></li>
 <li><a href="#04-separable_stencil" id="toc-04-separable_stencil"><span class="num">04</span> Separable stencil</a></li>
-<li><a href="#05-representation_and_residency" id="toc-05-representation_and_residency"><span class="num">05</span> Representation and residency</a></li>
+<li><a href="#05-representation_and_residency" id="toc-05-representation_and_residency"><span class="num">05</span> Representation and residency</a>
+<ul>
+<li><a href="#051-queue_memory" id="toc-051-queue_memory">Queue memory</a></li>
+</ul></li>
 <li><a href="#06-ordering" id="toc-06-ordering"><span class="num">06</span> Ordering</a></li>
 <li><a href="#07-stable_compaction" id="toc-07-stable_compaction"><span class="num">07</span> Stable compaction</a></li>
 <li><a href="#08-fragment_footprints" id="toc-08-fragment_footprints"><span class="num">08</span> Fragment footprints</a></li>
@@ -510,6 +513,11 @@ h2, h3 { break-after: avoid; }
 <div class="sources">
 <p><a href="https://developer.apple.com/documentation/metal/understanding-the-metal-4-core-api">Metal 4 core API</a>, <a href="https://developer.apple.com/documentation/metal/simplifying-gpu-resource-management-with-residency-sets">Residency sets</a>, <a href="https://developer.apple.com/documentation/metal/optimizing-texture-data">Texture optimization</a>.</p>
 </div>
+<section id="051-queue_memory" class="level3">
+<h3><a href="#051-queue_memory">Queue memory</a></h3>
+<p>On an <code>MTL4CommandQueue</code>, each library keeps its own scratch allocations and prepared resources. A simulation world keeps planes between steps. The scheduler also reuses command slots. When the host reports too little room or Metal declines an allocation, the scheduler asks each cache on that queue to release idle storage once, then asks for room again before retrying. A stream, a live simulation lease or an outstanding command keeps its storage.</p>
+<p>Each copy of the scheduler finds the same list by selector on the queue, independently of the clock. The list holds a C function and context per registration. A change of layout takes a new selector. A request copies the list under its lock and takes one registration at a time after unlocking. Closing removes the registration and clears its context under the same lock a call holds, before the cache releases its members. Allocation and calls into the host run outside cache locks.</p>
+</section>
 </section>
 <section id="06-ordering" class="level2">
 <h2><span class="num">06</span> <a href="#06-ordering">Ordering</a></h2>

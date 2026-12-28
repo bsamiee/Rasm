@@ -16,6 +16,11 @@ constexpr auto minimum_buffer_length = 16UZ;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Cache_entry {
+    void* _Nullable context;
+    void (*release)(void*) noexcept;
+};
+
 struct Heap_block {
     std::size_t length;
     std::size_t alignment;
@@ -63,6 +68,40 @@ auto pack(std::span<Heap_block> blocks) -> void {
     });
 }
 
+}
+
+// --- [CACHES]
+
+Memory::Registration::Registration(const Memory& memory, void* context, void (*release)(void*) noexcept)
+    : caches_{memory.caches} {
+    const Cache_entry cache{context, release};
+    entry_ = [NSMutableData dataWithBytes:&cache length:sizeof(cache)];
+    @synchronized(caches_) {
+        [caches_ addObject:entry_];
+    }
+}
+
+Memory::Registration::~Registration() {
+    @synchronized(caches_) {
+        [caches_ removeObjectIdenticalTo:entry_];
+    }
+    @synchronized(entry_) {
+        entry_.length = 0U;
+    }
+}
+
+auto Memory::trim() const -> void {
+    NSArray<NSMutableData*>* entries = nil;
+    @synchronized(caches) {
+        entries = [caches copy];
+    }
+    [entries enumerateObjectsUsingBlock:[](NSMutableData* entry, NSUInteger, BOOL*) {
+        @synchronized(entry) {
+            Cache_entry cache{};
+            [entry getBytes:&cache length:entry.length];
+            std::ranges::for_each(filled(cache.context), cache.release);
+        }
+    }];
 }
 
 // --- [RESOURCE_ALLOCATION]

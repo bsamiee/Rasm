@@ -35,12 +35,11 @@ namespace graphics::simulation {
 // --- [STORAGE]
 
 Pool::Pool(scheduling::Memory memory)
-    : memory_{std::move(memory)} {
-    memory_.trim = [this, earlier = std::move(memory_.trim)] {
-        earlier();
-        drop([](const Entry& entry) static { return entry.lease.expired(); });
-    };
-}
+    : memory_{std::move(memory)}, registration_{memory_, this, [](void* context) static noexcept {
+                                                    auto& pool = *static_cast<Pool*>(context);
+                                                    const std::unique_lock held{pool.access_};
+                                                    pool.drop([](const Entry& entry) static { return entry.lease.expired(); });
+                                                }} {}
 
 auto Pool::drop(std::predicate<const Entry&> auto spent) -> void {
     std::ranges::for_each(entries_ | std::views::values, [&](std::vector<Entry>& alike) { std::erase_if(alike, spent); });
@@ -61,11 +60,17 @@ auto Pool::resource(const scheduling_resource& content, const Shape& shape, cons
         lease->bytes += entry.resource.allocatedSize;
         return entry.resource;
     };
-    const std::unique_lock held{access_};
-    auto& alike = entries_[kind];
-    const auto idle = std::ranges::find_if(alike, [](const Entry& entry) static { return entry.lease.expired(); });
-    return idle != alike.end() ? std::expected<id<MTLResource>, Failure>{taken(*idle)}
-                               : made().transform([&](id<MTLResource> fresh) { return taken(entries_[kind].emplace_back(Entry{.resource = fresh})); });
+    const auto idle = [&]()->id<MTLResource> _Nullable {
+        const std::unique_lock held{access_};
+        auto& alike = entries_[kind];
+        const auto found = std::ranges::find_if(alike, [](const Entry& entry) static { return entry.lease.expired(); });
+        return found != alike.end() ? taken(*found) : nil;
+    }
+    ();
+    return idle != nil ? std::expected<id<MTLResource>, Failure>{idle} : made().transform([&](id<MTLResource> fresh) {
+        const std::unique_lock held{access_};
+        return taken(entries_[kind].emplace_back(Entry{.resource = fresh}));
+    });
 }
 
 auto Pool::lease(id<MTLAllocation> named) const -> std::optional<std::weak_ptr<const Lease>> {

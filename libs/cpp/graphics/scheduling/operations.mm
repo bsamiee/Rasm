@@ -347,8 +347,14 @@ auto refused(const scheduling_refusal& refusal) -> std::unexpected<Failure> {
 
 class Queue::Cache {
 public:
-    explicit Cache(std::uint64_t limit)
-        : limit_{limit} {}
+    Cache(const Queue& owner, std::uint64_t limit)
+        : limit_{limit}
+#ifdef __OBJC__
+          ,
+          registration_{owner.memory(), this, [](void* context) static noexcept { static_cast<Cache*>(context)->clear(); }}
+#endif
+    {
+    }
 
     auto keeps() const -> bool { return limit_ > 0U; }
 
@@ -406,6 +412,9 @@ private:
     std::mutex lock_{};
     std::vector<Entry> entries_{};
     std::vector<std::vector<std::byte>> plans_{};
+#ifdef __OBJC__
+    Memory::Registration registration_;
+#endif
 };
 
 // --- [LOWERING]
@@ -899,11 +908,13 @@ auto Queue::Lowering::timed(const Queue& queue) const -> std::expected<double, F
 // --- [EXECUTION]
 
 Queue::Queue(std::shared_ptr<State> state, std::uint64_t kept)
-    : state_{std::move(state)}, cache_{std::make_shared<Cache>(kept)} {}
+    : state_{std::move(state)}, cache_{std::make_shared<Cache>(*this, kept)} {}
 
+#ifndef __OBJC__
 auto Queue::trim() const -> std::function<void()> {
     return [cache = cache_] { cache->clear(); };
 }
+#endif
 
 auto Queue::lowered(std::span<const Operation> operations, bool ahead, bool lent) const -> std::expected<std::shared_ptr<Lowering>, Failure> {
     auto lowering = std::make_shared<Lowering>(*this, ahead, lent);

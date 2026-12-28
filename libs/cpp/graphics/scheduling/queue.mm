@@ -1,6 +1,7 @@
 #include "queue.hxx"
 
 #include <dispatch/dispatch.h>
+#import <objc/runtime.h>
 
 #include <algorithm>
 #include <array>
@@ -117,6 +118,18 @@ struct Piece {
     simd_ulong3 part;
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto caches_of(id<MTL4CommandQueue> queue) -> NSMutableArray<NSMutableData*>* {
+    const SEL key = sel_registerName("schedulingCachesV1");
+    @synchronized(queue) {
+        NSMutableArray<NSMutableData*>* const found = objc_getAssociatedObject(queue, key);
+        NSMutableArray<NSMutableData*>* const caches = found != nil ? found : [NSMutableArray new];
+        objc_setAssociatedObject(queue, key, caches, OBJC_ASSOCIATION_RETAIN);
+        return caches;
+    }
+}
+
 }
 
 struct Queue::State {
@@ -124,7 +137,7 @@ struct Queue::State {
     id<MTLFence> _Nullable fence;
     std::unique_ptr<Pipelines> pipelines;
     std::shared_ptr<scheduling_clock> clock;
-    scheduling_memory memory;
+    Memory memory;
     Stopwatch stopwatch;
     std::shared_ptr<Timing> transfers{std::make_shared<Timing>()};
     dispatch_queue_t submissions{dispatch_queue_create(nullptr, DISPATCH_QUEUE_SERIAL)};
@@ -132,13 +145,18 @@ struct Queue::State {
     scheduling_usage usage{};
     std::atomic<bool> revoked{};
     mutable std::mutex lock{};
+    Memory::Registration registration{memory, this, [](void* context) static noexcept {
+                                          auto& state = *static_cast<State*>(context);
+                                          const std::unique_lock held{state.lock};
+                                          state.slots.clear();
+                                      }};
 
     State(id<MTL4CommandQueue> owner, std::unique_ptr<Pipelines> available, scheduling_memory host)
         : queue{owner},
           fence{[owner.device newFence]},
           pipelines{std::move(available)},
           clock{scheduling_clock_of(owner), [owner](scheduling_clock*) { static_cast<void>(owner); }},
-          memory{host},
+          memory{.device = owner.device, .host = host, .caches = caches_of(owner)},
           stopwatch{owner.device} {}
 
     auto works(const auto& steps) const -> std::expected<std::vector<Work>, Failure> {
@@ -147,8 +165,6 @@ struct Queue::State {
 };
 
 namespace {
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto deadline_after(double seconds) -> dispatch_time_t { return dispatch_time(DISPATCH_TIME_NOW, static_cast<std::int64_t>(seconds * static_cast<double>(NSEC_PER_SEC))); }
 
@@ -165,7 +181,7 @@ auto slot_of(const std::shared_ptr<Queue::State>& state) -> std::expected<std::s
         const std::unique_lock held{state->lock};
         state->slots.emplace_back(slot);
     };
-    return (taken != nullptr ? std::expected<std::unique_ptr<Command_slot>, Failure>{std::move(taken)} : Command_slot::open(state->queue.device)).transform([&](std::unique_ptr<Command_slot> owned) {
+    return (taken != nullptr ? std::expected<std::unique_ptr<Command_slot>, Failure>{std::move(taken)} : Command_slot::open(state->memory)).transform([&](std::unique_ptr<Command_slot> owned) {
         return std::shared_ptr<Command_slot>{owned.release(), returned};
     });
 }
@@ -486,7 +502,7 @@ auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::exp
 
 auto Queue::device() const -> id<MTLDevice> { return state_->queue.device; }
 
-auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory, .trim = trim()}; }
+auto Queue::memory() const -> Memory { return state_->memory; }
 
 auto Queue::usage() const -> scheduling_usage {
     const std::unique_lock held{state_->lock};

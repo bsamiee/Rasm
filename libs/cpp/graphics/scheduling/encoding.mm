@@ -515,15 +515,14 @@ private:
 
 auto stored(Command_slot& frame, std::span<const std::byte> contents) -> std::expected<Range, Failure> {
     const auto length = aligned(std::max(contents.size(), 1UZ), constant_alignment);
-    const Memory memory{.device = frame.constants.device};
     const auto separate = [&] {
-        return buffer(memory, contents).transform([&](id<MTLBuffer> made) {
+        return buffer(frame.memory, contents).transform([&](id<MTLBuffer> made) {
             frame.retain(made);
             return Range{.buffer = made};
         });
     };
     const auto grown = [&] {
-        return buffer(memory, constant_bytes, MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
+        return buffer(frame.memory, constant_bytes, MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
             frame.retain(made);
             frame.constants = made;
             frame.constant_offset = 0U;
@@ -844,7 +843,8 @@ auto storages(std::span<const Access> accesses, std::size_t step) -> std::vector
 
 // --- [COMMAND_SLOTS]
 
-auto Command_slot::open(id<MTLDevice> device) -> std::expected<std::unique_ptr<Command_slot>, Failure> {
+auto Command_slot::open(const Memory& memory) -> std::expected<std::unique_ptr<Command_slot>, Failure> {
+    const auto device = memory.device;
     MTL4ArgumentTableDescriptor* const slots = [MTL4ArgumentTableDescriptor new];
     slots.maxBufferBindCount = buffer_slots;
     slots.maxTextureBindCount = texture_slots;
@@ -853,15 +853,17 @@ auto Command_slot::open(id<MTLDevice> device) -> std::expected<std::unique_ptr<C
     const id<MTL4CommandAllocator> allocator = [device newCommandAllocator];
     const id<MTL4CommandBuffer> commands = [device newCommandBuffer];
     const id<MTLResidencySet> resident = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&error];
-    const id<MTLBuffer> constants = [device newBufferWithLength:constant_bytes options:MTLResourceStorageModeShared];
     const auto opened = [&](std::size_t) {
         const id<MTL4ArgumentTable> table = [device newArgumentTableWithDescriptor:slots error:&error];
         return required<id<MTL4ArgumentTable>>(table, error, "command memory ran out", Cause::out_of_memory);
     };
-    return (allocator != nil && commands != nil && resident != nil && constants != nil ? std::expected<void, Failure>{} : failure(error, "command memory ran out", Cause::out_of_memory))
+    return (allocator != nil && commands != nil && resident != nil ? std::expected<void, Failure>{} : failure(error, "command memory ran out", Cause::out_of_memory))
         .and_then([&] { return data::outcomes::traverse(std::views::indices(std::tuple_size_v<decltype(tables)>), opened); })
-        .transform([&](const std::vector<id<MTL4ArgumentTable>>& made) {
-            return std::make_unique<Command_slot>(Command_slot{.allocator = allocator, .commands = commands, .resident = resident, .tables = {made[0], made[1], made[2]}, .constants = constants});
+        .and_then([&](const std::vector<id<MTL4ArgumentTable>>& made) {
+            return buffer(memory, constant_bytes, MTLResourceStorageModeShared).transform([&](id<MTLBuffer> constants) {
+                return std::make_unique<Command_slot>(
+                    Command_slot{.memory = memory, .allocator = allocator, .commands = commands, .resident = resident, .tables = {made[0], made[1], made[2]}, .constants = constants});
+            });
         });
 }
 
