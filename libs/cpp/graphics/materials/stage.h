@@ -339,11 +339,9 @@ struct Surface_unit {
 struct Surface_sheet {
     float4 face = 0.0F;
     float4 back = 0.0F;
-    float top = 0.0F;
-    float bottom = 0.0F;
+    float2 height = 0.0F;
+    float2 roughness = 0.0F;
     float cover = 0.0F;
-    float finish = 0.0F;
-    float roughness = 0.0F;
     float ior = 1.0F;
 
     auto mixed(const Surface_sheet& other, const float share) const -> Surface_sheet {
@@ -351,11 +349,9 @@ struct Surface_sheet {
         return {
             visible.mean(face, other.face),
             visible.mean(back, other.back),
-            visible.mean(top, other.top),
-            visible.mean(bottom, other.bottom),
-            metal::mix(cover, other.cover, share),
-            visible.mean(finish, other.finish),
+            visible.mean(height, other.height),
             visible.mean(roughness, other.roughness),
+            metal::mix(cover, other.cover, share),
             visible.mean(ior, other.ior)
         };
     }
@@ -408,10 +404,11 @@ struct Surface_state {
         return ::with<Member...>(*this, values...);
     }
 
-    [[gnu::always_inline]] auto supporting(const shading_surface_properties& face, const shading_surface_properties& back, const float top, const float thickness, const float cover) const
+    [[gnu::always_inline]] auto supporting(const shading_surface_properties& face, const shading_surface_properties& back, const float underside, const float thickness, const float cover) const
         -> Surface_state {
         const auto color = [](const shading_surface_properties& side) { return float4(metal::mix(side.base.rgb, side.conductor.rgb, side.conductor.a), side.conductor.a); };
-        return with<&Surface_state::sheet>(sheet.mixed({color(face), color(back), top, top - thickness, 1.0F, face.roughness, back.roughness, face.ior}, metal::saturate(cover)));
+        const Surface_sheet raised{color(face), color(back), float2(underside + thickness, underside), float2(face.roughness, back.roughness), 1.0F, face.ior};
+        return with<&Surface_state::sheet>(sheet.mixed(raised, metal::saturate(cover) * float(thickness > 0.0F)));
     }
 
     auto shape(float reach) const -> Surface_shape;

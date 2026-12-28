@@ -540,19 +540,22 @@ template <typename Body, typename Top>
             Film_roll roll MEANING("Broadest strip that rolled back");
             uint back MEANING("Coat it shows the back of");
             uint lowest MEANING("Coat that lies on the ground");
+            float depth MEANING("Dry thickness laid so far");
+            float base MEANING("Dry thickness below the lifted coats");
         };
 
         const Steps<field_rows_limit> laid(coats.count);
-        const auto covering = [&](const uint index) { return fold(laid, 0.0F, [&](const uint next, const float held) { return next > index ? held + coats.first[next].film.total() : held; }); };
-        const Painted all = fold(laid, Painted{bare, bare, through, through, {}, 0U, coats.count}, [&](const uint index, const Painted below) __attribute__((always_inline)) -> Painted {
+        const float stack = fold(laid, 0.0F, [&](const uint index, const float depth) { return depth + coats.first[index].film.total(); });
+        const Painted all = fold(laid, Painted{bare, bare, through, through, {}, 0U, coats.count, 0.0F, 0.0F}, [&](const uint index, const Painted below) __attribute__((always_inline)) -> Painted {
             const material_coating stated = coats.first[index];
             const auto coat = with<&material_coating::seed>(stated, branch(stated.seed, index));
             const auto coated = [&]() __attribute__((always_inline)) -> Painted {
+                const float depth = below.depth + coat.film.total();
                 const Layer_loss gone = torn(top, coats.count - 1U - index);
                 const Film_laying flowed = index > 0U ? laid_over(below.sealed, coat.film) : laying;
                 const Coating_sample own = coat.applied(
                     below.sealed,
-                    with<&Film_laying::worn, &Film_laying::load>(flowed, max(laying.worn - covering(index), 0.0F), flowed.load * (1.0F - spared)),
+                    with<&Film_laying::worn, &Film_laying::load>(flowed, max(laying.worn - (stack - depth), 0.0F), flowed.load * (1.0F - spared)),
                     [&](const Dual<2> thickness) __attribute__((always_inline)) { return coat.pigments.mixture(coat.film.ior, thickness); },
                     [](const Surface_state& painted, const Dual<2>) __attribute__((always_inline)) { return painted; },
                     gone);
@@ -561,9 +564,10 @@ template <typename Body, typename Top>
                 const Dual<2> bared = opened - below.opened;
                 const Surface_state seen = bared.value > 0.0F ? covered(below.seen, own.bared, saturate(bared / (opened - through))) : below.seen;
                 const uint lowest = metal::min(below.lowest, index);
-                const bool broader = own.roll.share.value > below.roll.share.value;
-                const uint back = own.roll.whole && undercoat >= 1.0F ? lowest : index;
-                return {own.sealed, seen, failed, opened, broader ? own.roll : below.roll, broader ? back : below.back, lowest};
+                const bool whole = own.roll.whole && undercoat >= 1.0F;
+                const Painted current{own.sealed, seen, failed, opened, below.roll, below.back, lowest, depth, below.base};
+                const auto lifted = [&] { return with<&Painted::roll, &Painted::back, &Painted::base>(current, own.roll, whole ? lowest : index, whole ? 0.0F : below.depth); };
+                return own.roll.share.value > below.roll.share.value ? lifted() : current;
             };
             return coat.film.thickness > 0.0F && spared < 1.0F ? coated() : below;
         });
@@ -575,9 +579,8 @@ template <typename Body, typename Top>
             const Layer_section strip{1.0F, coat.film.total()};
             const Surface_state shown =
                 coat.filmed(all.sealed, {}, strip, all.roll.rise, [&](const Dual<2> thickness) __attribute__((always_inline)) { return coat.pigments.mixture(coat.film.ior, thickness); });
-            const float thickness = metal::max(strip.thickness.value + covering(all.back) - laying.worn.value, 0.0F);
-            const float underside = all.sealed.coat.value + all.roll.rise.value;
-            return ground.supporting(shown.surface, all.sealed.surface, underside + thickness, thickness, all.roll.share.value * float(thickness > 0.0F));
+            const float thickness = stack - all.base - laying.worn.value;
+            return ground.supporting(shown.surface, all.sealed.surface, all.sealed.coat.value + all.roll.rise.value, thickness, all.roll.share.value);
         };
         return all.roll.share.value > 0.0F ? rolled() : ground;
     });

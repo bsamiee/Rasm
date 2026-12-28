@@ -157,11 +157,11 @@
     SEEN(open_pores, 192U, 1, (0.0F), area, held.opened().value, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face open to a filler, excluding fine cells")) \
     SEEN(stage, 193U, 1, (0.0F), front, named(held.formed_by), TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 16777215.0F, "Node of the last visible material at a sampled point, counting from 1, 0 for none or outside point sampling")) \
     SEEN(sheet_ior, 194U, 1, (1.0F), suspended, held.sheet.ior, PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index at the free sheet")) \
-    SEEN(reverse_roughness, 195U, 1, (0.0F), suspended, held.sheet.roughness, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness on the underside of the sheet")) \
-    SEEN(sheet_height, 196U, 1, (0.0F), suspended, held.sheet.top, TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the sheet above the reference plane, independently of the continuous surface")) \
-    SEEN(reverse_height, 197U, 1, (0.0F), suspended, held.sheet.bottom, TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the underside of the sheet")) \
-    SEEN(sheet_coverage, 198U, 1, (0.0F), footprint, held.sheet.cover, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share under the sheet, 0 at an opening and where no sheet hangs over the relief")) \
-    SEEN(sheet_roughness, 199U, 1, (0.0F), suspended, held.sheet.finish, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the top face of the sheet")) \
+    SEEN(reverse_roughness, 195U, 1, (0.0F), suspended, held.sheet.roughness.y, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness on the underside of the sheet")) \
+    SEEN(sheet_height, 196U, 1, (0.0F), suspended, held.sheet.height.x, TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the outer face above the reference plane")) \
+    SEEN(reverse_height, 197U, 1, (0.0F), suspended, held.sheet.height.y, TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the underside of the sheet")) \
+    SEEN(sheet_coverage, 198U, 1, (0.0F), footprint, held.sheet.cover, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Projected area fraction of suspended material")) \
+    SEEN(sheet_roughness, 199U, 1, (0.0F), suspended, held.sheet.roughness.x, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the top face of the sheet")) \
     SEEN(sheet_color, 200U, 3, (0.0F, 0.0F, 0.0F), suspended, held.sheet.face.rgb, COLORED PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Color of the sheet from above, linear Rec.709")) \
     SEEN(sheet_metalness, 203U, 1, (0.0F), suspended, held.sheet.face.a, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Metal share of the sheet face")) \
     SEEN(reverse_color, 204U, 3, (0.0F, 0.0F, 0.0F), suspended, held.sheet.back.rgb, COLORED PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Color of the sheet from below and along its cut, linear Rec.709")) \

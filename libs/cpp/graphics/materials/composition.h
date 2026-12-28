@@ -471,8 +471,6 @@ MEANING("One property stated without a second surface, an identity by its name")
 [[gnu::always_inline]] inline auto material_layer::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const float carried = 1.0F - leveling;
-        const Dual<2> lift = held.coat * carried + thickness - held.surroundings.worn;
-        const Dual<2> covering = area * (1.0F - held.surroundings.pierced(second.coat + thickness - held.coat * leveling, blend)) * second.surface.opacity;
         const Surface_state whole = second.with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(second.surface, 1.0F));
         const auto lying = [&]() __attribute__((always_inline)) {
             const auto around = with<&Surface_surroundings::loose, &Surface_surroundings::matter>(second.surroundings, held.surroundings.loose, held.surroundings.matter);
@@ -484,13 +482,16 @@ MEANING("One property stated without a second surface, an identity by its name")
             const auto& face = over.surface;
             const float4 tint(metal::any(float3(backing) > 0.0F) ? float3(backing) : float3(1.0F), 1.0F);
             const auto back = with<&shading_surface_properties::base, &shading_surface_properties::conductor>(face, face.base * tint, face.conductor * tint);
-            const float top = clearance + lift.value + over.coat.value;
-            const float span = metal::max(thickness + over.coat.value - held.surroundings.worn.value, 0.0F);
-            return held.supporting(face, back, top, span, area.value * second.surface.opacity * float(span > 0.0F));
+            const float underside = clearance + held.coat.value * carried;
+            return held.supporting(face, back, underside, thickness + over.coat.value - held.surroundings.worn.value, area.value * second.surface.opacity);
         };
-        return clearance > 0.0F   ? suspended()
-               : gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift)
-                                  : covered(held, over.raised(lift), covering, carried);
+        const auto bonded = [&]() __attribute__((always_inline)) {
+            const Dual<2> covering = area * (1.0F - held.surroundings.pierced(second.coat + thickness - held.coat * leveling, blend)) * second.surface.opacity;
+            const Dual<2> lift = held.coat * carried + thickness - held.surroundings.worn;
+            return gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift)
+                                   : covered(held, over.raised(lift), covering, carried);
+        };
+        return clearance > 0.0F ? suspended() : bonded();
     });
 }
 
