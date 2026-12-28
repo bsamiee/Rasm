@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.RhinoCommon.Widgets.Styling;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
@@ -232,7 +233,7 @@ internal static class CameraRows {
         View Placing(string key, Point3d from, int at, CameraPath.FromPoints proposed) {
             Fin<CameraPath.FromPoints> Moved(Point3d position) => proposed.Moved(at, position, doc.ModelAbsoluteTolerance);
             return Started(doc, key, CameraMotion.Picking(doc, CameraMotion.Point(doc, "Camera.PlacePoint", new PointRequest { Base = Some(from) }
-                    .Previewed(pick => CameraGuides.RailGuide(Moved(pick.Point).IfFail(proposed), at, path.Target))))
+                    .Previewed(pick => CameraHandles.Rail(Moved(pick.Point).IfFail(proposed), path.Target, Some(at)))))
                 .Bind(position => IO.lift(() => Moved(position)).OnMainThread).Bind(next => CameraMotion.Changed(workspace, entry, path.Redrawn(next))));
         }
     }

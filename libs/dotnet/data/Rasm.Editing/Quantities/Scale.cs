@@ -239,6 +239,27 @@ public sealed record Scale(Notation Notation) {
             .Map(value => centered ? Bounded(value) : Caught(Settled(value, grain)))).IfNone([]);
     }
 
+    [Description("Samples around a value at the given spacing, shifting the window at either limit and keeping the value in its nearest slot")]
+    public Seq<double> Around(double value, double spacing, int count) {
+        (double low, double high) = Limits;
+        return count switch {
+            <= 0 => [],
+            _ when !double.IsFinite(value) || Passed(value).IsSome || spacing is not (> 0d and < double.PositiveInfinity) => [],
+            1 => [value],
+            _ => Window(count - 1),
+        };
+
+        Seq<double> Window(int intervals) {
+            double pitch = double.Min(spacing, (high - low) / intervals);
+            int before = int.CreateSaturating(double.Floor((value - low) / pitch));
+            int after = int.CreateSaturating(double.Floor((high - value) / pitch));
+            int first = int.Clamp(intervals / 2, int.Max(0, intervals - after), int.Max(intervals - after, before));
+            double step = first > before ? (value - low) / first : pitch;
+            return toSeq(Range(0, count)).Map(index => double.FusedMultiplyAdd(index - first, step, value))
+                .Filter(at => double.IsFinite(at) && Passed(at).IsNone).Distinct();
+        }
+    }
+
     public double Moved(double value, double share, StepSize size) {
         double grid = Endless && Grasped.IsSome ? Grain(Ends) * StepSize.Fine.Factor : Grain(value);
         return double.IsFinite(value)

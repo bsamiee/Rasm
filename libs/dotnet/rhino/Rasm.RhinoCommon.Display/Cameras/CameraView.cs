@@ -204,6 +204,22 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
             from projected in Fault.Unless(pixels is > 0d and < double.PositiveInfinity, RhinoReason.Declined, point)
             select (new Point2d(at.X / Pixels.Width, at.Y / Pixels.Height), pixels));
 
+    [Description("Unit direction on the picture plane of a point receding along level ground at the given camera depth")]
+    public Option<Vector3d> Receding(Point3d origin, UnitsNet.Length depth) {
+        Vector3d forward = -Frame.ZAxis;
+        Vector3d level = new(forward.X, forward.Y, 0d);
+        double span = Quantities.As(depth, Unit);
+        Vector3d ray = origin - Frame.Origin;
+        double at = ray * forward;
+        return from screen in Map(CoordinateSystem.World, CoordinateSystem.Screen).ToOption()
+               where span is > 0d and < double.PositiveInfinity && at > RhinoMath.ZeroTolerance && !level.IsTiny(RhinoMath.ZeroTolerance)
+               let seen = Lens is CameraLens.Parallel ? origin + forward * (span - at) : Frame.Origin + ray * (span / at)
+               let movement = screen * (seen + level / level.Length * span) - screen * seen
+               let projected = Frame.XAxis * movement.X - Frame.YAxis * movement.Y
+               where projected.IsValid && !projected.IsTiny(RhinoMath.ZeroTolerance)
+               select projected / projected.Length;
+    }
+
     public Fin<Line> Sight(Point2d normalized)
         => Read(camera => normalized.IsValid
             ? Viewports.Sight(camera.GetFrustumLine(normalized.X * Pixels.Width, normalized.Y * Pixels.Height), camera.CameraZ).ToFin(Fault.Of(RhinoReason.Declined, normalized))

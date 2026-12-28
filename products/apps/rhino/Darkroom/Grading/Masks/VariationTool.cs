@@ -121,7 +121,7 @@ internal static class VariationTool {
                     (state, next) => state.Edited(effect.Id, current => Varied(current, setting).Bind(found => found.WithLayers(next.Cons(found.Layers.Skip(1))))))
                 let ends = workspace.Of(Held(effect.Id, EffectVariation.EndsOf(varied.Setting)))
                 let scale = ends.Domain.Measure.IfNone(Scale.Free)
-                select CoverageControls.Drawn(layer, frame,
+                select CoverageControls.In(format.Culture).Drawn(layer, frame,
                     (at, first) => Wording.Write(format.Culture, "Vary.AtDistance", ("value", format.Write(scale.Notation, first ? held.First : held.Second)), ("distance", at)),
                     (at, first) => End(ends, scale, at, first))).IfNone(Widget.Empty);
 

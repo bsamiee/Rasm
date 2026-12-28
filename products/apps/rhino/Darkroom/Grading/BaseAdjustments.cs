@@ -14,21 +14,18 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Skies;
-using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns.Input;
-using Rasm.RhinoCommon.Units;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
-using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -174,7 +171,9 @@ internal static class BaseAdjustments {
                 Tooltip = white.Map(_ => balance),
             });
         Option<Widget> haze = frame.Channels.Exists(static channel => channel == RenderGuide.Depth.Channel) ? Some<Widget>(Arrow(workspace, Haze, plane,
-            HazeDirection(frame.Camera, plane.Origin, sample.Bind(static read => read.Distance)), pixels, ArrowLength - 10d, 190d,
+            sample.Bind(static read => read.Distance).Bind(distance => frame.Camera.Receding(plane.Origin, distance))
+                .Filter(direction => double.Abs(direction * plane.XAxis) >= 0.25d)
+                .IfNone(() => -plane.XAxis * double.Cos(double.Pi / 5d) - plane.YAxis * double.Sin(double.Pi / 5d)), pixels, ArrowLength - 10d, 190d,
             (from read in sample
              from distance in read.Distance
              from fog in (state.Stack.Effects.Find(IsHaze) || Some(s_haze)).Bind(static effect => effect is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None)
@@ -319,25 +318,4 @@ internal static class BaseAdjustments {
             .. neutral.Map(static balance => Mark(balance.White.Cct, "Light.Neutral")).ToSeq()];
 
     private static Detent Mark(double at, string key) => new(at, Wording.Write(LocalText.Culture, key));
-
-    private static Vector3d HazeDirection(CameraView camera, Point3d origin, Option<UnitsNet.Length> distance) {
-        Vector3d forward = -camera.Frame.ZAxis;
-        Vector3d flat = new(forward.X, forward.Y, 0d);
-        Plane plane = camera.Frame;
-        return (from measure in distance
-                where !flat.IsTiny(RhinoMath.ZeroTolerance)
-                let span = Quantities.As(measure, camera.Unit)
-                let ray = origin - plane.Origin
-                let at = ray * forward
-                where at > RhinoMath.ZeroTolerance
-                let seen = camera.Lens is CameraLens.Parallel ? origin + forward * (span - at) : plane.Origin + ray * (span / at)
-                let next = seen + flat / flat.Length * span * 0.25d
-                from screen in camera.Map(CoordinateSystem.World, CoordinateSystem.Screen).ToOption()
-                let movement = screen * next - screen * seen
-                let projected = plane.XAxis * movement.X - plane.YAxis * movement.Y
-                where !projected.IsTiny(RhinoMath.ZeroTolerance)
-                let direction = projected / projected.Length
-                where double.Abs(direction * plane.XAxis) >= 0.25d
-                select direction).IfNone(() => -plane.XAxis * double.Cos(double.Pi / 5d) - plane.YAxis * double.Sin(double.Pi / 5d));
-    }
 }

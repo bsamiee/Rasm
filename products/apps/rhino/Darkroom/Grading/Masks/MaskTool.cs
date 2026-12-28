@@ -88,7 +88,7 @@ internal static class MaskTool {
             CoverageSource.Ramp or CoverageSource.Shape or CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Soil or CoverageSource.Image or CoverageSource.Light
                 or CoverageSource.Peaks or CoverageSource.Dust or CoverageSource.Sky or CoverageSource.Distance or CoverageSource.Elevation or CoverageSource.Facing
                 or CoverageSource.Subject or CoverageSource.Regions => (workspace.Under(key, state => state.Stack.Find(tool.Effect).Bind(held => Placed(Held(held.Where, tool), tool)), (state, next) => Edited(state, tool, _ => next))
-                .Map(layer => CoverageControls.Drawn(layer, frame,
+                .Map(layer => CoverageControls.In(culture).Drawn(layer, frame,
                     (at, _) => layer.Value.Source is CoverageSource.Distance ? Wording.Write(culture, layer.Value.Inverted ? "Part.WithinDistance" : "Part.BeyondDistance", ("distance", at)) : at,
                     (at, first) => new WidgetPart(new Primitive.Label(format.Write(Scale.Percent.Notation, (float)layer.Value.At(first ? Fraction.MinValue : Fraction.MaxValue)),
                         frame.Camera.Sheet.PointAt(at)) { Places = LabelPlace.Beside }) { Role = WidgetRole.Label })).IfNone(Widget.Empty), None),
@@ -167,8 +167,8 @@ internal static class MaskTool {
     private static LevelRange Banded(LevelRange range)
         => (float.IsFinite(range.Low), float.IsFinite(range.High)) switch {
             (true, true) => range with { High = float.PositiveInfinity },
-            (false, true) => range with { Low = Metering.Light(CoverageControls.StopsAt(range.High, by: -2d)) },
-            (true, false) => range with { High = Metering.Light(CoverageControls.StopsAt(range.Low, by: 2d)) },
+            (false, true) => range with { Low = Metering.Light(CoverageHandles.StopsAt(CoverageControls.LightStops, range.High, by: -2d)) },
+            (true, false) => range with { High = Metering.Light(CoverageHandles.StopsAt(CoverageControls.LightStops, range.Low, by: 2d)) },
             (false, false) => new LevelRange(Metering.Light(-2d), Metering.Light(2d)),
         };
 

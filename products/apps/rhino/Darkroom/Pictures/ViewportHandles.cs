@@ -59,7 +59,7 @@ internal static class ViewportHandles {
                 + Monoid.combine(Focus(effect.Id, static held => Some(held.Where), static (held, where) => held with { Where = where })
                     .Each(static where => where.Layers, static (_, layers) => new Coverage(layers))
                     .Filter(static layer => layer.Value.Source is CoverageSource.Ramp or CoverageSource.Shape)
-                    .Map(layer => CoverageControls.Drawn(layer, Frame, static (at, _) => at, static (_, _) => Widget.Empty)));
+                    .Map(layer => CoverageControls.In(LocalText.Culture).Drawn(layer, Frame, static (at, _) => at, static (_, _) => Widget.Empty)));
 
         private WidgetState<TPart> Focus<TPart>(Guid id, Func<Effect, Option<TPart>> read, Func<Effect, TPart, Fin<Effect>> write) where TPart : notnull
             => Room.Under(workspace => workspace.Stack.Find(id).Bind(read), (workspace, part) => workspace.Edited(id, held => write(held, part)));
@@ -339,7 +339,7 @@ internal static class ViewportHandles {
         Widget Light(FrameKey.Light light) {
             Bound<double> stops = Keyed<FrameKey.Light>().Of(Property.Of(static (FrameKey.Light key) => key.Stops)
                 .Mapped(static value => (double)value, static value => (float)value) with { Domain = static _ => new Domain<double>.Measured(CoverageControls.LightStops) });
-            return CoverageControls.LightBar(sheet, (stops, None)) + Caption("Compare.WhereLight", ("stops", stops.Format.Write(CoverageControls.LightStops.Notation, light.Stops)));
+            return CoverageHandles.LightBar(CoverageControls.LightStops, sheet, (stops, None)) + Caption("Compare.WhereLight", ("stops", stops.Format.Write(CoverageControls.LightStops.Notation, light.Stops)));
         }
 
         WidgetPart Caption(string key, (string Name, MessageValue Value) reading)
@@ -419,10 +419,10 @@ internal static class ViewportHandles {
         return workspace.Chosen.Filter(_ => workspace.View.ShowViewport && workspace.View.CameraPlayback.IsNone).Map(entry => {
             Option<KeyPlanSnapshot> plan = KeyPlanSnapshot.Held(workspace);
             return CameraGuides.RailHandles(state, entry, guides: plan.ForAll(static snapshot => snapshot.Tracks.IsEmpty)) + plan.Map(snapshot =>
-                CameraGuides.Traces(snapshot.Tracks) + CameraGuides.CueStations(workspace, entry, snapshot.Cues)
+                Monoid.combine(snapshot.Tracks.Map(static trace => CameraHandles.Rail(new CameraPath.FromPoints(trace.Points), trace.Aim))) + CameraGuides.CueStations(workspace, entry, snapshot.Cues)
                 + snapshot.Displayed(workspace.View).Find(camera => camera.Key == PanelInterface.KeyOf(entry.Id))
                     .Filter(camera => !workspace.Picture.LiveCamera.Exists(live => camera.Camera.SameProjection(live)))
-                    .Map(static camera => CameraGuides.Frustum(camera.Camera)).IfNone(Widget.Empty)).IfNone(Widget.Empty);
+                    .Map(static camera => CameraHandles.Frustum(camera.Camera)).IfNone(Widget.Empty)).IfNone(Widget.Empty);
         }).IfNone(Widget.Empty);
     }
 

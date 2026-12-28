@@ -48,6 +48,7 @@ internal sealed record TestBand(Key Id, string Label, Fin<Option<EffectChain>> G
 }
 
 internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(Key Id, long Started)> Filling = default) {
+    private const int BandCount = 5;
     private static readonly Property<Effect, float> s_exposure = Effect.Setting(static (SceneExposure exposure) => exposure.Stops);
     private static readonly Seq<float> s_shares = [0f, 0.25f, 0.5f, 0.75f, 1f];
 
@@ -84,7 +85,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
         double range = high - low;
         double divisions = Source is StripSource.Strengths { Setting: var setting } && setting == s_exposure.Key ? 16d : 9d;
         double initial = double.IsFinite(range) ? range / divisions : double.Max(scale.Step, 1d);
-        return double.Min(double.Max(double.ScaleB(initial, StepZoom), double.Min(scale.Step, initial)), (scale.High.At - scale.Low.At) / 4d);
+        return double.Min(double.Max(double.ScaleB(initial, StepZoom), double.Min(scale.Step, initial)), (scale.High.At - scale.Low.At) / (BandCount - 1));
     }
 
     internal static Option<Property<Effect>> Strength(Effect effect, Key setting)
@@ -155,16 +156,12 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
     }
 
     private static Seq<TestBand> Around(Workspace workspace, Effect effect, Property<Effect> property, QuantityFormat format, Scale scale, double center, double step) {
-        const int Count = 5;
-        const int Intervals = Count - 1;
-        double low = double.Clamp(center - Intervals * step / 2d, scale.Low.At, double.Max(scale.Low.At, scale.High.At - Intervals * step));
-        int nearest = int.CreateSaturating(double.Round((center - low) / step, MidpointRounding.ToEven));
         Key subject = property.Key.Under(PanelInterface.KeyOf(effect.Id)).Under(new Key.Named(nameof(StripSource.Strengths)));
         TestBand baseline = effect.On ? Unchanged(workspace, Valued(center).Under(subject), property.Said(effect, format))
             : Unchanged(workspace, new Key.Named(nameof(Effect.On)).Under(subject), Wording.Write(format.Culture, "Strip.AsItIs"));
-        Seq<TestBand> bands = toSeq(toSeq(Range(0, Count)).Choose(index => index == nearest && effect.On
+        Seq<TestBand> bands = toSeq(scale.Around(center, step, BandCount).Choose(sample => sample.Equals(center) && effect.On
             ? Some(baseline)
-            : from changed in property.Changed(effect, _ => index == nearest ? center : low + index * step).Bind(static made => made.ToOption())
+            : from changed in property.Changed(effect, _ => sample).Bind(static made => made.ToOption())
               let edit = new EffectEdit.Replace(changed with { On = true })
               from value in property.Number(edit.Effect)
               where !effect.On || !value.Equals(center)
