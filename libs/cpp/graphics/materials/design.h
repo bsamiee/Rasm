@@ -127,9 +127,11 @@ typedef struct material_edit {
         material_status, \
         (const material_design* design, const char* place MEANING("As an edit takes it"), material_design* _Nullable* _Nonnull part, const material_error* _Nullable* _Nullable error), \
         MEANING("Makes a design of the stage or list at a place with the fields and chains it uses")) \
-    OPERATION(design_graph_read, const material_graph* _Nonnull, (const material_design* design [[clang::lifetimebound]]), MEANING("Graph of the design, which lives as long as it")) \
-    OPERATION( \
-        design_text_read, const char* _Nonnull, (const material_design* design [[clang::lifetimebound]]), MEANING("Text stating every value. Reading it and writing it again gives the same bytes")) \
+    OPERATION(design_graph_read, const material_graph* _Nonnull, (const material_design* design __attribute__((lifetimebound))), MEANING("Graph of the design, which lives as long as it")) \
+    OPERATION(design_text_read, \
+        const char* _Nonnull, \
+        (const material_design* design __attribute__((lifetimebound))), \
+        MEANING("Text stating every value. Reading it and writing it again gives the same bytes")) \
     OPERATION(design_weave_read, \
         material_status, \
         (const material_design* design, const char* place MEANING("Weave, as an edit takes it"), const char* _Nullable* _Nonnull text, const material_error* _Nullable* _Nullable error), \

@@ -73,7 +73,7 @@ auto pack(std::span<Heap_block> blocks) -> void {
 // --- [CACHES]
 
 Memory::Registration::Registration(const Memory& memory, void* context, void (*release)(void*) noexcept)
-    : caches_{memory.caches}, entry_{[NSMutableData dataWithLength:sizeof(Entry)]} {
+    : caches_{memory.caches}, entry_{static_cast<NSMutableData* _Nonnull>([NSMutableData dataWithLength:sizeof(Entry)])} {
     std::construct_at(static_cast<Entry*>(entry_.mutableBytes), context, release);
     @synchronized(caches_) {
         [caches_ addObject:entry_];

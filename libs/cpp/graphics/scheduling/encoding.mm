@@ -535,7 +535,7 @@ auto stored(Command_slot& frame, std::span<const std::byte> contents) -> std::ex
 #pragma clang unsafe_buffer_usage begin
         std::ranges::copy(contents, static_cast<std::byte*>(frame.constants.contents) + start);
 #pragma clang unsafe_buffer_usage end
-        return Range{.buffer = frame.constants, .offset = start};
+        return Range{.buffer = static_cast<id<MTLBuffer> _Nonnull>(frame.constants), .offset = start};
     };
     const bool fits = length <= frame.constants.length - frame.constant_offset;
     return length > constant_bytes ? separate() : data::outcomes::require(fits, grown).transform(packed).or_else([&](const Failure&) { return separate(); });
@@ -1060,7 +1060,7 @@ auto demand(std::span<const Work> works) -> Demand {
 
 auto Demand::fits(scheduling_pace pace) const -> bool {
     const auto resolved = scheduling_pace_resolve(pace);
-    return unmeasured == 0U && seconds <= std::min<double>(resolved.timeout, std::fmax(static_cast<double>(resolved.command), indivisible));
+    return unmeasured == 0U && seconds <= std::min(double{resolved.timeout}, std::fmax(double{resolved.command}, indivisible));
 }
 
 auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>&, const Pass& pass) -> std::expected<Work, Failure> {

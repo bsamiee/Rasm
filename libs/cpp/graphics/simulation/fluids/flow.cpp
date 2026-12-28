@@ -446,9 +446,9 @@ auto joined(std::vector<Region> boxes, std::size_t axis) -> std::vector<Region> 
     std::ranges::sort(boxes, {}, [&](const Region& box) { return std::pair{key(box), box.first[axis]}; });
     const auto beside = [&](const Region& a, const Region& b) { return key(a) == key(b) && a.first[axis] + a.cells[axis] == b.first[axis]; };
     return boxes | std::views::chunk_by(beside) | std::views::transform([&](const auto& row) {
-        auto whole = row.front();
-        whole.cells[axis] = row.back().first[axis] + row.back().cells[axis] - whole.first[axis];
-        return whole;
+        auto cells = row.front().cells;
+        cells[axis] = row.back().first[axis] + row.back().cells[axis] - row.front().first[axis];
+        return Region{.first = row.front().first, .cells = cells};
     }) | std::ranges::to<std::vector>();
 }
 

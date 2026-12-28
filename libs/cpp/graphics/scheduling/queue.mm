@@ -223,7 +223,9 @@ public:
         constexpr auto open = [](const Work& work) static { return work.tried && work.encode != nullptr; };
         trial_ = true;
         return record([&] {
-            return state_->works(steps, pace_.timeout).and_then([&](const std::vector<Work>& works) { return each(works | std::views::filter(open), [&](const Work& work) { return grow(work); }); });
+            return state_->works(steps, double{pace_.timeout}).and_then([&](const std::vector<Work>& works) {
+                return each(works | std::views::filter(open), [&](const Work& work) { return grow(work); });
+            });
         });
     }
 
@@ -274,7 +276,7 @@ private:
         return work.enqueue             ? enqueue(work)
                : !work.encode           ? std::expected<void, Failure>{}
                : work.timing == nullptr ? apart(charge)
-                                        : work.admitted(pace_.timeout, false).and_then([&] { return within_budget(charge, {}, work.extent); });
+                                        : work.admitted(double{pace_.timeout}, false).and_then([&] { return within_budget(charge, {}, work.extent); });
     }
 
     auto grow(const Work& work) -> std::expected<void, Failure> {
@@ -330,7 +332,7 @@ private:
             const auto seconds = scheduling_cost_estimate(cost, amount);
             const bool full = !slot.workloads.entries.empty() && (probing || crowded(charge) || slot.workloads.predicted + seconds > budget);
             const bool waiting = crowded(charge) && !sent_.empty();
-            const auto halves = whole && (!known(cost) || seconds <= pace_.timeout) ? std::nullopt : work.halves(part, budget, pace_.timeout);
+            const auto halves = whole && (!known(cost) || seconds <= double{pace_.timeout}) ? std::nullopt : work.halves(part, budget, double{pace_.timeout});
             const auto split = [&](const Halves& cut) { return within_budget(charge, first, cut.near).and_then([&] { return within_budget(charge, first + cut.step, cut.far); }); };
             const auto again = [&] { return within_budget(charge, first, part, whole); };
             const auto account = [&] {
@@ -558,7 +560,7 @@ auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, F
 
 auto Queue::prepare(std::span<const Step> steps, const Submission& submission) const -> std::expected<Demand, Failure> {
     const auto estimate = [&] {
-        return state_->works(steps, scheduling_pace_resolve(submission.pace).timeout).transform([](const std::vector<Work>& works) static { return scheduling::demand(works); });
+        return state_->works(steps, double{scheduling_pace_resolve(submission.pace).timeout}).transform([](const std::vector<Work>& works) static { return scheduling::demand(works); });
     };
     const auto tried = [&](const Demand& needed) {
         const auto run = [&] {

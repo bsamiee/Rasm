@@ -48,7 +48,7 @@ auto barriers(float temperature) -> packed_float2 {
     const auto& left = *std::prev(right);
     const auto share = std::log(cold / left.cold) / std::log(right->cold / left.cold);
     const auto between = [&](float low, float high) { return 0.01F * low * std::pow(high / low, share); };
-    return {.x = between(left.prism, right->prism), .y = between(left.basal, right->basal)};
+    return {between(left.prism, right->prism), between(left.basal, right->basal)};
 }
 
 auto planned(const simulation_crystal_step& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

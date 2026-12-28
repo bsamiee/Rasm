@@ -949,7 +949,7 @@ auto Queue::Lowering::timed(const Queue& queue, const Submission& trial, const S
     const auto measure = [&](const Step& step) {
         const auto measured = [&](const Demand& demand) -> std::expected<Demand, Failure> {
             const auto grow = [&] { return data::outcomes::require(!demand.constrained, smaller).and_then([&] { return ahead_ ? blank() : std::expected<Demand, Failure>{demand}; }); };
-            const bool expensive = demand.indivisible > scheduling_pace_resolve(trial.pace).timeout;
+            const bool expensive = demand.indivisible > double{scheduling_pace_resolve(trial.pace).timeout};
             return demand.unmeasured != 0U ? grow()
                    : expensive             ? failure(Cause::unsupported, std::format("'{}' cannot be divided to finish before the timeout", stated.function))
                                            : std::expected<Demand, Failure>{demand};
