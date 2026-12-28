@@ -9,19 +9,12 @@
 
 typedef struct ROLE(wear, 0.3F) material_dust {
     packed_float3 color COLOR("Color of the dust, linear Rec.709");
-    float fall PARAMETER(parameter_unit_milligram_per_square_meter_day,
-        0.0F,
-        100000.0F,
-        "Dust that settles in a day on a level face open to the sky or the ceiling: 3 in a quiet room, 50 in a lived-in house, over 350 beside a works") USUAL(1.0F, 400.0F);
+    float fall PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 100000.0F, "Dust that settles in a day on a level face: 3 in a clean room, 350 by a works") USUAL(1.0F, 400.0F);
     float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time since the face was last cleaned") USUAL(0.01F, 10.0F);
     float rains PARAMETER(parameter_unit_one, 0.0F, 366.0F, "Days of rain in a year") USUAL(0.0F, 180.0F);
-    float washed PARAMETER(parameter_unit_one,
-        0.0F,
-        1.0F,
-        "Share of the layer one such day takes off a face its rain reaches, each millimeter leaving about half: 0.98 for 5.5 mm and 0 under shelter. A field shows where rain blew in");
+    float washed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer such a day takes, each millimeter leaving half: 0.98 for 5.5 mm, 0 under shelter. A field shows where rain blew in");
     float blown PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Times a year the wind takes as much as lies there, 0 indoors and near 70 on an open roof") USUAL(0.0F, 70.0F);
-    float covering PARAMETER(parameter_unit_square_meter_per_kilogram, 0.0F, 10000.0F, "Shadow a kilogram of it casts, the finer the more: 40 for city grit and 100 for house dust")
-        USUAL(20.0F, 200.0F);
+    float covering PARAMETER(parameter_unit_square_meter_per_kilogram, 0.0F, 10000.0F, "Shadow a kilogram of it casts: 40 for city grit, 100 for house dust") USUAL(20.0F, 200.0F);
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 1.0F, 10000.0F, "Weight of the settled layer with the air between its grains") USUAL(100.0F, 1000.0F);
     packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction that was up while it settled, out of the face for a piece that lay flat, 0 for the way the object stands");
     float settling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Dust clings everywhere alike at 0 and lies on what faces up into open sky at 1");

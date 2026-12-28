@@ -9,16 +9,9 @@
 typedef struct ROLE(wear, 0.3F) material_fading {
     packed_float3 undyed COLOR("Color left once light took all it can, linear Rec.709");
     float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time the face stood in the light, a face opened later having had less") USUAL(0.0F, 50.0F);
-    float brightness PARAMETER(parameter_unit_one,
-        0.0F,
-        10.0F,
-        "Light that reaches the place over open daylight, 30000 lux for 3000 hours a year: 1 outdoors, 0.17 beside a window, 0.017 on an office wall, 0.0017 in a gallery") USUAL(0.001F, 1.0F);
+    float brightness PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Light that reaches the place over open daylight: 1 outdoors, 0.17 beside a window, 0.0017 in a gallery") USUAL(0.001F, 1.0F);
     float filtered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ultraviolet kept from it, near half by window glass and all by a museum's filter");
-    packed_float3 lightfastness PARAMETER(parameter_unit_one,
-        0.0F,
-        12.0F,
-        "Blue Wool class of what takes up red, green and blue light, as the cyan, magenta and yellow of a print do. 1 pales in a day of open daylight, 4 in two weeks and 8 in a year or more")
-        USUAL(1.0F, 8.0F);
+    packed_float3 lightfastness PARAMETER(parameter_unit_one, 0.0F, 12.0F, "Blue Wool class of what takes up red, green and blue light: 1 pales in a day outdoors, 8 in a year") USUAL(1.0F, 8.0F);
     float hidden PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that time something hung or stood before the face. A field paints its outline");
     float chalking PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time in open daylight after which the binder at the face has perished and left it matte, 0 for one that lasts") USUAL(0.0F, 20.0F);
     float sun PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that comes straight from the sun, the rest from open sky") USUAL(0.0F, 0.8F);

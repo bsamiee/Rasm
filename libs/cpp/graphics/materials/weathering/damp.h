@@ -13,17 +13,9 @@ enum { material_tide_years = 64 };
 
 typedef struct material_capillary_rise {
     float thickness PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Thickness of the wall. A thick one feeds its faces longer, so water climbs with the root of it") USUAL(0.1F, 1.0F);
-    float suction PARAMETER(parameter_unit_meter,
-        0.0F,
-        0.1F,
-        "Depth of water a dry piece of the wall draws up in its first minute on a wet tray, units and joints together. 0.0003 for a dense limestone, 0.001 for brick in lime, 0.002 for a soft molded "
-        "brick") USUAL(0.0001F, 0.003F);
+    float suction PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of water dry wall draws up in its first minute: 0.0003 in dense limestone, 0.001 in brick and lime") USUAL(0.0001F, 0.003F);
     float water_content PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Share of its volume that water fills where it is soaked, near 0.85 of its open pores") USUAL(0.15F, 0.35F);
-    packed_float2 evaporation PARAMETER(parameter_unit_meter,
-        0.0F,
-        20.0F,
-        "Depth of water the air takes in a year from an open wet face, the one in view and then the one behind it: 0.55 for an English garden, 0.85 for Rome, 0.1 for a room and 0.05 for a closed "
-        "cellar") USUAL(0.05F, 2.0F);
+    packed_float2 evaporation PARAMETER(parameter_unit_meter, 0.0F, 20.0F, "Depth of water the air takes in a year from the wet face in view and the one behind: 0.55 in England") USUAL(0.05F, 2.0F);
     packed_float2 open PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that each face lets through: 1 for a bare one, 0.1 under a tight render and 0 against earth");
     float season PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that rate midsummer adds and midwinter takes away") USUAL(0.0F, 0.8F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Deviation of the logarithm of that rate between years") USUAL(0.0F, 0.4F);
@@ -41,15 +33,11 @@ typedef struct ROLE(wear, 1.5F) material_rising_damp {
     float reach PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Distance over which the line rises and falls") USUAL(0.3F, 3.0F);
     float fringe PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Height over which the face passes from damp to dry at the line") USUAL(0.01F, 0.15F);
     float salinity PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 1000.0F, "Salt in the water it draws: 0.06 from clean ground, 1 from a farmyard, 30 from the sea") USUAL(0.02F, 30.0F);
-    float solubility PARAMETER(parameter_unit_kilogram_per_cubic_meter,
-        0.0001F,
-        10000.0F,
-        "Salt that water can hold, the more soluble drying closer under the line: 2.6 for gypsum, 195 for sodium sulfate, 360 for common salt, 876 for sodium nitrate") USUAL(0.01F, 900.0F);
+    float solubility PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0001F, 10000.0F, "Salt that water can hold: 2.6 of gypsum, 195 of sodium sulfate, 360 of common salt") USUAL(0.01F, 900.0F);
     float bloom PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share that dries on the face, most of it where the air is still and damp. The rest dries within and bursts the wall");
     float lifetime PARAMETER(parameter_unit_year, 0.0F, 10000.0F, "Mean time a bloom stays on the face before wind, rain or a brush takes it") USUAL(0.1F, 100.0F);
     float deliquescence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share that melts in water it draws from the air and keeps the wall dark, as nitrates and chlorides do in a damp room");
-    float bursting PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Depth of matter as hard as limestone broken loose by each depth of solid salt within, more from softer matter and less from harder")
-        USUAL(0.0F, 20.0F);
+    float bursting PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Depth of limestone each depth of salt within breaks loose, more of softer matter and less of harder") USUAL(0.0F, 20.0F);
     float flake PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Thickness of the scales it breaks away in, 0 for sand") USUAL(0.0F, 0.002F);
     float softening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its hardness the matter behind that break lost");
     float soaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its hardness the wall lacks while water fills its pores, half for bare earth and none for fired clay");
@@ -111,6 +99,8 @@ struct Risen_damp {
     metal::array<Dual<2>, 3> draws;
     Dual<2> supply MEANING("Meters of solid salt a year leaves on each meter of line and face");
 
+    static constexpr constant float crystal_density = 2200.0F;
+
     auto beneath(const float height, const float2 own = 0.0F) const -> Dual<2> {
         constexpr float alike = 0.95F;
         const Dual<2> stray = draws[0] * alike + draws[1] * own.x + draws[2] * own.y;
@@ -133,7 +123,6 @@ struct Risen_damp {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_rising_damp::risen(const Surface_state held) const -> Risen_damp {
-    constexpr float crystal_density = 2200.0F;
     constexpr float wettest_year = 5.2F;
     constexpr float highest_place = 4.0F;
     const Surface_location at = held.site;
@@ -141,6 +130,7 @@ struct Risen_damp {
     const float swing = material_capillary_swing(wall);
     const float highest = material_capillary_height(wall, years, wettest_year, swing) * (1.0F + highest_place * unevenness);
     const bool wet = highest > 0.0F && above.value < highest + fringe && held.pores.value > 0.0F;
+    const float salted = salinity * wall.evaporation.x * wall.open.x / Risen_damp::crystal_density;
     const auto strayed = [&](const uint lane) { return ground_noise(at, held.period.length, reach, brownian, branch(seed, 8U + lane)).without_unresolved_variance(); };
     return {
         .damp = *this,
@@ -149,8 +139,7 @@ struct Risen_damp {
         .drying = material_capillary_drying(wall, 0.0F),
         .above = above,
         .draws = wet && unevenness > 0.0F ? collected<3U>(strayed) : metal::array<Dual<2>, 3>{},
-        .supply =
-            wet ? min(held.pores * (1.0F / wall.water_content), 1.0F) * (uneven(at, patch, patchiness, branch(seed, 3U)) * wall.evaporation.x * wall.open.x * salinity / crystal_density) : Dual<2>()
+        .supply = wet ? min(held.pores / wall.water_content, 1.0F) * (uneven(at, patch, patchiness, branch(seed, 3U)) * salted) : Dual<2>()
     };
 }
 
@@ -182,7 +171,6 @@ struct Risen_damp {
         Dual<2> bloomed;
     };
 
-    constexpr float crystal_density = 2200.0F;
     constexpr float surface_dry = 0.3F;
     constexpr float unlike = 0.31225F;
     const Risen_damp found = risen(held);
@@ -220,7 +208,7 @@ struct Risen_damp {
         const Tide_marks marks = fold(Steps<material_tide_years + 1>(metal::ceil(years)), Tide_marks{.kept = 1.0F - found.reached(depth - height * found.saturated(years), fringe)}, passed);
 
         const Dual<2> bloomed = marks.bloomed * found.supply * ((1.0F - deliquescence) * safe_div(bloom, 1.0F - salt.porosity));
-        const Dual<2> brine = marks.dried * found.supply * (2.0F * deliquescence * crystal_density / (solubility * wall.water_content * wall.thickness));
+        const Dual<2> brine = marks.dried * found.supply * (2.0F * deliquescence * Risen_damp::crystal_density / (solubility * wall.water_content * wall.thickness));
         const Dual<2> crumbs = saturating_growth(taken.without_unresolved_variance(), clinging);
         const Deposit film{saturating_growth(bloomed, clinging), safe_div(marks.aged, marks.bloomed.value), {}, 0.0F};
         const Dual<2> clung = crumbs + film.depth;

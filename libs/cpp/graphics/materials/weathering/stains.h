@@ -13,14 +13,12 @@ typedef struct ROLE(wear, 0.3F) material_stain {
     float front PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Distance inside one more wetted place, as a corner or an edge a shape or stroke draws, 0 and below where that water never came");
     float strength PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Matter left inside a spill against a full stain") USUAL(0.05F, 1.0F);
     float tide PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Matter drying carried to the edge") USUAL(0.0F, 2.0F);
-    float washing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the body's own color, as browning, size or loose dye, that the liquid dissolved and drying carried to the edge")
-        USUAL(0.0F, 0.4F);
+    float washing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the body's own browning, size or dye the liquid dissolved and carried to the edge") USUAL(0.0F, 0.4F);
     float rim PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Width of that edge") USUAL(0.0005F, 0.004F);
     float inset PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance inside the edge at which that matter gave out, near 0 for sugar and more for gum, size and salt") USUAL(0.0F, 0.004F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the edge strays, over the radius") USUAL(0.05F, 0.4F);
     uint32_t rewettings PARAMETER(parameter_unit_one, 0, 7, "Further times each place was wetted and dried");
-    float shrinking PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Reach of each such time over the one before. A smaller one leaves its line inside, a larger one takes up the lines it covers")
-        USUAL(0.5F, 1.1F);
+    float shrinking PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Reach of each such time over the one before, a larger one taking up the lines it covers") USUAL(0.5F, 1.1F);
     float wet PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores inside that still hold the liquid");
     uint32_t seed MEANING("Draw of the spills");
 #ifdef __METAL_VERSION__
