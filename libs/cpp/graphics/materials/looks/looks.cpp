@@ -1,6 +1,8 @@
 #include "looks.hpp"
 
-#include <glaze/glaze.hpp>
+#include <glaze/json/generic.hpp>
+#include <glaze/json/read.hpp>
+#include <glaze/json/write.hpp>
 #include <webp/encode.h>
 #include <webp/types.h>
 
@@ -184,20 +186,20 @@ auto digest_of(const material_library& library, const Shown& shown, std::string_
     return design_of(library, shown.design).transform(digest).value_or(std::string{});
 }
 
-auto numbers(const auto& lanes) -> glz::generic {
-    return lanes | std::views::transform([](float lane) static { return glz::generic{static_cast<double>(lane)}; }) | std::ranges::to<glz::generic::array_t>();
+auto numbers(std::ranges::input_range auto lanes) -> glz::generic {
+    return std::move(lanes) | std::views::transform([](float lane) static { return glz::generic{static_cast<double>(lane)}; }) | std::ranges::to<glz::generic::array_t>();
 }
 
 auto measured(const Appearance_measurement& seen) -> glz::generic {
-    const auto colors = std::span{seen.colors}.first(seen.color_count)
-                        | std::views::transform([](const Appearance_color& held) static { return std::bit_cast<std::array<float, sizeof(held) / sizeof(float)>>(held); })
-                        | std::views::join;
-    const auto octaves = std::span{seen.octaves}.first(seen.octave_count)
-                         | std::views::transform([](const Appearance_octave& held) static { return std::bit_cast<std::array<float, sizeof(held) / sizeof(float)>>(held); })
-                         | std::views::join;
+    auto colors = std::span{seen.colors}.first(seen.color_count)
+                  | std::views::transform([](const Appearance_color& held) static { return std::bit_cast<std::array<float, sizeof(held) / sizeof(float)>>(held); })
+                  | std::views::join;
+    auto octaves = std::span{seen.octaves}.first(seen.octave_count)
+                   | std::views::transform([](const Appearance_octave& held) static { return std::bit_cast<std::array<float, sizeof(held) / sizeof(float)>>(held); })
+                   | std::views::join;
     glz::generic::object_t made{};
-    made["colors"] = numbers(colors);
-    made["octaves"] = numbers(octaves);
+    made["colors"] = numbers(std::move(colors));
+    made["octaves"] = numbers(std::move(octaves));
     made["finest"] = static_cast<double>(seen.finest);
     made["width"] = static_cast<double>(seen.width);
     return made;
@@ -243,7 +245,7 @@ auto write_looks(const material_library& library, const std::filesystem::path& f
     std::ifstream source{listed, std::ios::binary};
     const auto earlier = glz::read_json<glz::generic>(std::string{std::istreambuf_iterator<char>{source}, {}}).value_or(glz::generic{});
     const auto kept = [&](const Shown& shown, std::string_view digest) {
-        const auto of = [](std::string_view key) static { return [key](const glz::generic& held [[clang::lifetimebound]]) { return member(held, key); }; };
+        const auto of = [](std::string_view key [[clang::lifetimebound]]) static { return [key](const glz::generic& held [[clang::lifetimebound]]) { return member(held, key); }; };
         const auto group = shown.stage.empty() ? member(earlier, "chains") : member(earlier, "stages").and_then(of(shown.stage));
         return group.and_then(of(shown.name)).and_then([&](const glz::generic& look [[clang::lifetimebound]]) {
             const bool same = text_in(look, "digest") == digest && std::filesystem::exists(pictures / text_in(look, "picture"));
