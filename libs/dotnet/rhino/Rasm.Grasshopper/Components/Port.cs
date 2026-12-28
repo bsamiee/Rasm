@@ -83,11 +83,7 @@ public abstract record Port {
         };
 
     private static bool Holds(IDataAccess access, int index)
-        => access.AccessIn(index) switch {
-            Access.Item => access.GetIPear(index, out IPear pear) && pear is not null,
-            Access.Twig => access.GetITwig(index, out ITwig twig) && twig is { LeafCount: > 0 },
-            Access.Tree => access.GetITree(index, out ITree tree) && tree is { LeafCount: > 0 },
-        };
+        => IterationInputs.Held(access, index) is IPear or ITwig { LeafCount: > 0 } or ITree { LeafCount: > 0 };
 
     internal abstract Fin<object?> Setting(Component owner, Solving? at = null);
 
