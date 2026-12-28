@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -93,38 +94,13 @@ extern "C" {
 
 // --- [COLORS]
 
-static inline packed_float3 appearance_cones(const packed_float3 rgb) {
-    const packed_float3 cones = {
-        __builtin_cbrtf(__builtin_fmaxf(0.4122214708F * rgb.x + 0.5363325363F * rgb.y + 0.0514459929F * rgb.z, 0.0F)),
-        __builtin_cbrtf(__builtin_fmaxf(0.2119034982F * rgb.x + 0.6806995451F * rgb.y + 0.1073969566F * rgb.z, 0.0F)),
-        __builtin_cbrtf(__builtin_fmaxf(0.0883024619F * rgb.x + 0.2817188376F * rgb.y + 0.6299787005F * rgb.z, 0.0F))
-    };
-    return cones;
-}
-
-static inline packed_float3 appearance_lab(const packed_float3 cones) {
-    const packed_float3 lab = {
-        0.2104542553F * cones.x + 0.7936177850F * cones.y - 0.0040720468F * cones.z,
-        1.9779984951F * cones.x - 2.4285922050F * cones.y + 0.4505937099F * cones.z,
-        0.0259040371F * cones.x + 0.7827717662F * cones.y - 0.8086757660F * cones.z
-    };
-    return lab;
-}
-
 static inline packed_float3 appearance_lit(const packed_float3 lab, const packed_float3 light) {
     const packed_float3 cones = {
         light.x * (lab.x + 0.3963377774F * lab.y + 0.2158037573F * lab.z),
         light.y * (lab.x - 0.1055613458F * lab.y - 0.0638541728F * lab.z),
         light.z * (lab.x - 0.0894841775F * lab.y - 1.2914855480F * lab.z)
     };
-    return appearance_lab(cones);
-}
-
-static inline float appearance_apart(const packed_float3 first, const packed_float3 second) {
-    const float lightness = first.x - second.x;
-    const float red = 2.0F * (first.y - second.y);
-    const float yellow = 2.0F * (first.z - second.z);
-    return __builtin_sqrtf(lightness * lightness + red * red + yellow * yellow);
+    return shading_oklab_of_cones(cones);
 }
 
 static inline int32_t appearance_step(const float value, const int32_t steps) {
@@ -137,7 +113,7 @@ static inline int32_t appearance_nearest(const Appearance_color* _Nonnull const 
     int32_t nearest = 0;
     float least = __FLT_MAX__;
     for (int32_t at = 0; at < count; at++) {
-        const float apart = appearance_apart(colors[at].lab, lab);
+        const float apart = shading_oklab_difference(colors[at].lab, lab);
         nearest = apart < least ? at : nearest;
         least = apart < least ? apart : least;
     }
@@ -175,7 +151,7 @@ static inline int32_t appearance_farthest(const Appearance_color* _Nonnull const
     int32_t farthest = 0;
     float most = -1.0F;
     for (int32_t at = 0; at < count; at++) {
-        const float apart = held > 0 ? appearance_apart(colors[appearance_nearest(colors, held, bins[at].lab)].lab, bins[at].lab) : 1.0F;
+        const float apart = held > 0 ? shading_oklab_difference(colors[appearance_nearest(colors, held, bins[at].lab)].lab, bins[at].lab) : 1.0F;
         const float worth = bins[at].share * apart * apart;
         farthest = worth > most ? at : farthest;
         most = worth > most ? worth : most;
@@ -218,7 +194,7 @@ static inline int32_t appearance_gathered(const Appearance_color* _Nonnull const
         float least = alike;
         for (int32_t at = 1; at < held; at++) {
             const int32_t near = appearance_nearest(colors, at, colors[at].lab);
-            const float apart = appearance_apart(colors[near].lab, colors[at].lab);
+            const float apart = shading_oklab_difference(colors[near].lab, colors[at].lab);
             into = apart < least ? near : into;
             from = apart < least ? at : from;
             least = apart < least ? apart : least;
@@ -456,7 +432,7 @@ static inline packed_float4 appearance_leveled(const packed_float4* _Nonnull con
         const packed_float4 pixel = pixels[at];
         const float share = __builtin_fabsf(pixel.x + pixel.y + pixel.z) <= __FLT_MAX__ ? pixel.w : 0.0F;
         const packed_float3 rgb = {share > 0.0F ? pixel.x : 0.0F, share > 0.0F ? pixel.y : 0.0F, share > 0.0F ? pixel.z : 0.0F};
-        const packed_float3 lab = appearance_lab(appearance_cones(rgb));
+        const packed_float3 lab = shading_oklab_of_cones(shading_oklab_cones(rgb));
         planes[at] = lab.x;
         planes[count + at] = lab.y;
         planes[2 * count + at] = lab.z;
@@ -550,7 +526,7 @@ static inline float appearance_moved(const Appearance_color* _Nonnull const lit,
         const int32_t row = at / sides;
         const int32_t column = at % sides;
         flow[at] = 0.0F;
-        costs[at] = row < rows && column < columns ? appearance_apart(lit[row].lab, second->colors[column].lab) : row == rows && column == columns ? refused : 0.0F;
+        costs[at] = row < rows && column < columns ? shading_oklab_difference(lit[row].lab, second->colors[column].lab) : row == rows && column == columns ? refused : 0.0F;
     }
     for (int32_t at = 0; at < sides; at++) {
         left[at] = at < rows ? first->colors[at].share : at == rows ? unmatched : 0.0F;
