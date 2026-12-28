@@ -108,7 +108,7 @@ MEANING("What a piece of work gives. The compiler may leave it a real call howev
     struct Delivery {
         decltype(work()) value;
 
-        [[gnu::noinline]] explicit Delivery(const thread Work& operation)
+        explicit Delivery(const thread Work& operation)
             : value(operation()) {}
     };
 
