@@ -9,7 +9,7 @@ internal import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @safe public final class MaterialSampler: Sendable {
-    @MemberwiseInit(.public) public struct Points: Sendable {
+    @MemberwiseInit(.public) public struct Points: LibraryRecord, Sendable {
         public var places: any MTLTexture
         public var steps: any MTLTexture
         public var slots: (any MTLTexture)? = nil
@@ -17,11 +17,10 @@ internal import ShadingLayout
         public var spacing: Float = 1
         public var contents: UInt64 = 0
 
-        @unsafe fileprivate func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_points> {
-            let points = try unsafe material_points(
+        @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_points {
+            try unsafe material_points(
                 places: library.opaque(places), steps: library.opaque(steps), slots: slots.map(library.opaque), objects: arena.buffer(objects), object_count: objects.count, spacing: spacing,
                 reserved: 0, contents: contents)
-            return unsafe arena.copy(CollectionOfOne(points))
         }
     }
 
@@ -41,8 +40,7 @@ internal import ShadingLayout
         let library = program.library
         let arena = RecordArena()
         defer { withExtendedLifetime((program, domain, instance, environment, arena)) {} }
-        let given = try unsafe arena.stored(instance.map { instance throws(RenderingError) in try unsafe instance.record(in: library, arena: arena) })
-        let surroundings = try unsafe arena.stored(environment.map { environment throws(RenderingError) in try unsafe environment.record(in: library, arena: arena) })
+        let (given, surroundings) = try unsafe (arena.lowered(instance, in: library), arena.lowered(environment, in: library))
         let grid = try unsafe arena.copy(CollectionOfOne(domain.record(in: library, arena: arena)))
         self.library = library
         unsafe handle = try library.runtime.made { sampler, error in unsafe library.runtime.sampler_create(program.handle, given, grid, surroundings, bytes, pace, sampler, error) }
@@ -59,8 +57,7 @@ internal import ShadingLayout
         try await turns.withLock { () throws(RenderingError) in
             let arena = RecordArena()
             defer { withExtendedLifetime((self, program, instance, environment, arena)) {} }
-            let given = try unsafe arena.stored(instance.map { instance throws(RenderingError) in try unsafe instance.record(in: library, arena: arena) })
-            let surroundings = try unsafe arena.stored(environment.map { environment throws(RenderingError) in try unsafe environment.record(in: library, arena: arena) })
+            let (given, surroundings) = try unsafe (arena.lowered(instance, in: library), arena.lowered(environment, in: library))
             try unsafe library.runtime.settled { error in unsafe library.runtime.sampler_edit(handle, program.handle, given, surroundings, error) }
         }
     }
@@ -70,14 +67,13 @@ internal import ShadingLayout
     ) async throws(RenderingError) -> Findings {
         let arena = RecordArena()
         defer { withExtendedLifetime((self, points, planes, rows, arena)) {} }
-        let seen = try unsafe points.record(in: library, arena: arena)
-        let stated = try unsafe planes.map { plane throws(RenderingError) in try unsafe plane.record(in: library, arena: arena) }
-        let (outputs, texels) = try unsafe (arena.buffer(stated), rows.map(library.opaque))
+        let seen = try unsafe arena.copy(CollectionOfOne(points.record(in: library, arena: arena)))
+        let (outputs, texels) = try unsafe (arena.lowered(planes, in: library), rows.map(library.opaque))
         var findings = Findings()
         try await turns.advance(reporting: progress) { parts, cancelled, share throws(RenderingError) in
             try unsafe library.runtime.settled { error in
                 unsafe library.runtime.sampler_write(
-                    handle, seen, outputs, stated.count, texels, rows == nil ? 0 : rowMask, parts, cancelled, share, &findings.measure, &findings.mean, error)
+                    handle, seen, outputs.first, outputs.count, texels, rows == nil ? 0 : rowMask, parts, cancelled, share, &findings.measure, &findings.mean, error)
             }
         }
         return findings

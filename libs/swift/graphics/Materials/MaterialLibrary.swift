@@ -273,7 +273,22 @@ extension MaterialLibrary.Channel {
 
 // --- [NATIVE] --------------------------------------------------------------------------
 
+protocol LibraryRecord {
+    associatedtype Record: BitwiseCopyable
+
+    @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> Record
+}
+
 extension RecordArena {
+    @unsafe func lowered<Value: LibraryRecord>(_ value: Value?, in library: MaterialLibrary) throws(RenderingError) -> UnsafePointer<Value.Record>? {
+        try unsafe stored(value.map { value throws(RenderingError) in try unsafe value.record(in: library, arena: self) })
+    }
+
+    @unsafe func lowered<Value: LibraryRecord>(_ values: [Value], in library: MaterialLibrary) throws(RenderingError) -> (first: UnsafePointer<Value.Record>?, count: Int) {
+        let records = try unsafe values.map { value throws(RenderingError) in try unsafe value.record(in: library, arena: self) }
+        return unsafe (buffer(records), records.count)
+    }
+
     @unsafe func copy<Value: BitwiseCopyable>(_ elements: some Collection<Value>) -> UnsafePointer<Value> {
         let count = elements.count
         let first = unsafe room(count * MemoryLayout<Value>.stride).bindMemory(to: Value.self, capacity: count)

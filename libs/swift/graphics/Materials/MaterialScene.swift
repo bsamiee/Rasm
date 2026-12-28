@@ -37,8 +37,8 @@ public enum MaterialSurface: Sendable {
         case .program(let program, let extent, let corner, let texels, let environment, let instance):
             try library.require(program.library)
             unsafe surface.program = program.handle
-            unsafe surface.environment = try arena.stored(environment.map { environment throws(RenderingError) in try unsafe environment.record(in: library, arena: arena) })
-            unsafe surface.instance = try arena.stored(instance.map { instance throws(RenderingError) in try unsafe instance.record(in: library, arena: arena) })
+            unsafe surface.environment = try arena.lowered(environment, in: library)
+            unsafe surface.instance = try arena.lowered(instance, in: library)
             unsafe surface.extent = extent
             unsafe surface.corner = corner
             unsafe surface.texels = UInt32(clamping: texels)
@@ -217,7 +217,7 @@ extension MaterialSurface: Equatable {
         }
     }
 
-    public struct Shape: Sendable {
+    public struct Shape: LibraryRecord, Sendable {
         public enum Form: Sendable {
             case plane
             case sphere
@@ -251,7 +251,7 @@ extension MaterialSurface: Equatable {
 
         fileprivate var library: MaterialLibrary? { surfaces.lazy.compactMap(\.library).first }
 
-        @unsafe fileprivate func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_shape {
+        @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_shape {
             let records = try unsafe surfaces.enumerated().map { entry throws(RenderingError) in
                 try unsafe entry.element.record(in: library, identity: identities.indices.contains(entry.offset) ? identities[entry.offset] : 0, arena: arena)
             }
@@ -325,10 +325,10 @@ extension MaterialSurface: Equatable {
             }
         let arena = RecordArena()
         defer { withExtendedLifetime((library, arena, shapes)) {} }
-        let records = try unsafe shapes.map { shape throws(RenderingError) in try unsafe shape.record(in: library, arena: arena) }
+        let records = try unsafe arena.lowered(shapes, in: library)
         self.library = library
         handle = try await AtomicCell.stopping { signal throws(RenderingError) in
-            try unsafe library.runtime.made { scene, error in unsafe library.runtime.scene_create(library.handle, arena.buffer(records), records.count, signal, scene, error) }
+            try unsafe library.runtime.made { scene, error in unsafe library.runtime.scene_create(library.handle, records.first, records.count, signal, scene, error) }
         }
     }
 
@@ -337,9 +337,9 @@ extension MaterialSurface: Equatable {
     @concurrent public func edit(_ shapes: [Shape]) async throws(RenderingError) {
         let arena = RecordArena()
         defer { withExtendedLifetime((self, arena, shapes)) {} }
-        let records = try unsafe shapes.map { shape throws(RenderingError) in try unsafe shape.record(in: library, arena: arena) }
+        let records = try unsafe arena.lowered(shapes, in: library)
         try await AtomicCell.stopping { signal throws(RenderingError) in
-            try unsafe library.runtime.settled { error in unsafe library.runtime.scene_edit(handle, arena.buffer(records), records.count, signal, error) }
+            try unsafe library.runtime.settled { error in unsafe library.runtime.scene_edit(handle, records.first, records.count, signal, error) }
         }
     }
 
