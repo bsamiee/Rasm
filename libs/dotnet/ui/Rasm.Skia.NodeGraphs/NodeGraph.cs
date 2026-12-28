@@ -143,7 +143,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                     next.Nodes.Count == Graph.Nodes.Count && next.Frames.Count == Graph.Frames.Count) ? "Graph.Move" : "Graph.Delete"), edit)) {
                     Settable = Editor.Arranges || Editor.Rewires || Editor.Chosen.IsSome,
                 },
-                new Grips<Graph>(Gripped, (held, targets, _) => Moved(held, targets)) { Removed = Some<Func<Graph, Seq<Key>, Option<GripEdit<Graph>>>>(Removed) }) {
+                new Grips<Graph>(Gripped, (held, targets, _) => Moved(held, targets)) { Removed = Some(Removed) }) {
                 Chosen = Selecting,
                 Walks = true,
                 Marquee = Editor.Marquee,
@@ -411,7 +411,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
             Accessibility = Told(key) with {
                 Role = AccessibilityRole.Link,
                 Label = Say("Graph.Connection", Ends(wire)),
-                Value = (wire.Description || wire.Label || route.Match<Option<string>>(Succ: static _ => None, Fail: error => Worded(error))),
+                Value = wire.Description || wire.Label || route.Match<Option<string>>(Succ: static _ => None, Fail: error => Worded(error)),
             },
         };
     }

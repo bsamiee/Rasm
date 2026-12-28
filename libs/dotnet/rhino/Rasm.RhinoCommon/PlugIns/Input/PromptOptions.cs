@@ -45,7 +45,7 @@ internal static class PromptOptions {
                    from listed in items.Member.Read(Owner.State)
                    where !listed.IsEmpty
                    let name = items.Name.IfNone(items.Member.Name)
-                   select Worked<T>(name, (getter, doc, word) => Plain(getter, word, None, hidden: false, () => Prompt.Of(name, new ValueRequest<string>(new Domain<string>.Text(new TextRules()))).Ask(doc)
+                   select Worked(name, (getter, doc, word) => Plain(getter, word, None, hidden: false, () => Prompt.Of(name, new ValueRequest<string>(new Domain<string>.Text(new TextRules()))).Ask(doc)
                        .Bind(typed => IO.lift(listed.Find(item => string.Equals(items.Face(Owner.State, item).Name, typed.Trim(), StringComparison.OrdinalIgnoreCase)).ToFin(Fault.Of(RhinoReason.Missing, typed))))
                        .Bind(item => activate(Owner.State, item)).Bind(_ => resumed())));
         }
@@ -99,7 +99,7 @@ internal static class PromptOptions {
             .Bind(static options => Conversions.Unique(options, static entry => entry.Name.English, StringComparer.OrdinalIgnoreCase)).Match(
             Succ: options => options.Map(entry => new PromptRoute<T>(GetResult.Option, (getter, _) =>
                 Shown(getter, entry.Name).Bind(name => Plain(getter, name, None, hidden: false, () => chosen(entry.Item))))).Strict(),
-            Fail: _ => [Worked<T>(prompt, (getter, _, name) => ListedValues(getter, name, items, current, chosen))]);
+            Fail: _ => [Worked(prompt, (getter, _, name) => ListedValues(getter, name, items, current, chosen))]);
 
     internal static Seq<TValue> Offered<TValue>(Domain<TValue> domain) where TValue : notnull
         => domain switch {
@@ -126,7 +126,7 @@ internal static class PromptOptions {
                 use(() => new OptionColor(Conversions.Unset(start), allowAlpha: true)).Bind(holder => Held(name, () => getter.AddOptionColor(name, ref holder),
                     IO.lift(() => holder.CurrentValue).Bind(value => Committed(color, state, value, doc, changed)))))),
             (Property<TState, Unicolour> color, _, not Domain<Unicolour>.Offered, _) =>
-                Lowered(color.Mapped(static held => RhinoTheme.ToColor(held), static (System.Drawing.Color picked) => RhinoTheme.ToUnicolour(picked)), state, changed, targets),
+                Lowered(color.Mapped(static held => RhinoTheme.ToColor(held), static picked => RhinoTheme.ToUnicolour(picked)), state, changed, targets),
             (Property<TState, string> text, Option<string> start, Domain<string>.Text, _) => Some(Row((getter, doc, name) =>
                 use(() => new OptionString(Conversions.Unset(start))).Bind(holder => Held(name, () => getter.AddOptionString(name, ref holder),
                     IO.lift(() => holder.CurrentValue).Bind(value => Committed(text, state, value, doc, changed)))))),
@@ -262,7 +262,7 @@ internal static class PromptOptions {
     // --- [WORDS]
 
     private static IO<LocalizeStringPair> Shown(GetBaseClass getter, Fin<LocalizeStringPair> word)
-        => IO.lift(() => word.Map(name => s_shown.GetValue(getter, static _ => new(StringComparer.CurrentCultureIgnoreCase)).TryAdd(name.Local, name)
+        => IO.lift(() => word.Map(name => s_shown.GetValue(getter, static _ => [with(StringComparer.CurrentCultureIgnoreCase)]).TryAdd(name.Local, name)
             ? name : new LocalizeStringPair(name.English, name.English)));
 
     internal static IO<Unit> Cleared(GetBaseClass getter)

@@ -11,7 +11,6 @@ using GrasshopperIO.DataBase;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.PlugIns;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Bindings;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;

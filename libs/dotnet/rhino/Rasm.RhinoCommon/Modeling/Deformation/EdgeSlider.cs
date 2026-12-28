@@ -43,7 +43,6 @@ public static unsafe class EdgeSlider {
                 (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry), edge, (nuint)edges.Length, vertex, (nuint)vertices.Length, minimumEdgeLength, (rhino_edge_slider**)made);
         }
     }
-
 }
 
 public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase {

@@ -223,7 +223,7 @@ internal sealed unsafe class ShapeArguments {
         }, [held, .. owners]);
     }
 
-    internal T* Of<T>(Option<T> value) where T : unmanaged => value.IsSome ? Pinned<T>([value.IfNone(default(T))]) : null;
+    internal T* Of<T>(Option<T> value) where T : unmanaged => value.IsSome ? Pinned([value.IfNone(default(T))]) : null;
 
     internal rhino_text Of(Option<string> prompt) => prompt.Map(text => Text(LocalText.Of(text).Local)).IfNone(default(rhino_text));
 
@@ -321,7 +321,7 @@ public static class StockRequest {
         => Of(configure, static getter => Acquired(getter.Get(out NurbsSurface ellipsoid), ellipsoid, identity));
 
     public static Request<(Mesh Shape, MeshDensity Density)> Ellipsoid(MeshDensity density, Option<bool> quadCaps = default, Action<GetEllipsoid>? configure = null)
-        => Meshed<GetEllipsoid, Mesh>(density, configure, getter => quadCaps.Match<MeshGetter<Mesh>>(
+        => Meshed(density, configure, getter => quadCaps.Match<MeshGetter<Mesh>>(
             Some: quads => (ref vertical, ref around, out shape) => getter.GetMesh(ref vertical, ref around, ref quads, out shape),
             None: () => getter.GetMesh));
 

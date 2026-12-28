@@ -22,7 +22,7 @@ public sealed class Owned<T> {
 
     public IO<Unit> Release => IO.liftVAsync(environment => _owner.Release(this).RunAsync(environment)).Uninterrupted;
 
-    internal IO<Unit> End => IO.lift(() => Scope.Source.Cancel()).Ensuring(IO.lift(Scope.DisposeResources)).Ensuring(IO.lift(Scope.DisposeNonResources));
+    internal IO<Unit> End => IO.lift(Scope.Source.Cancel).Ensuring(IO.lift(Scope.DisposeResources)).Ensuring(IO.lift(Scope.DisposeNonResources));
 }
 
 file sealed class Lease<T>(T value, Func<T, IO<Unit>> release) {

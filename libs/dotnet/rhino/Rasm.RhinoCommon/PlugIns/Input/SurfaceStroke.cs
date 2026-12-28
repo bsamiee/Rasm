@@ -123,7 +123,7 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
         };
 
     public SurfaceStroke Reduced() {
-        return Points.Count < 3 ? this : this with { Points = (Points[0].Cons(Kept(0, Points.Count - 1)).Add(Points[^1])).Strict() };
+        return Points.Count < 3 ? this : this with { Points = Points[0].Cons(Kept(0, Points.Count - 1)).Add(Points[^1]).Strict() };
 
         Seq<StrokePoint> Kept(int from, int to) {
             (int at, double strays) = toSeq(Range(from + 1, to - from - 1)).Map(index => (At: index, Strays: Strays(Points[index], Points[from], Points[to])))
@@ -282,10 +282,8 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
                 .Filter(static run => run.Key).Map(static run => new Polyline(toSeq(run).Somes())).Filter(static run => run.Count > 1).Strict()
             : [];
 
-        Option<Point3d> On(Point3d at) {
-            return face.ClosestPoint(at, out double x, out double y) && face.IsPointOnFace(x, y) is not PointFaceRelation.Exterior
+        Option<Point3d> On(Point3d at) => face.ClosestPoint(at, out double x, out double y) && face.IsPointOnFace(x, y) is not PointFaceRelation.Exterior
                 ? Projected(face.PointAt(x, y), at, face.NormalAt(x, y)) : None;
-        }
 
         Option<Point3d> Projected(Point3d projected, Point3d target, Vector3d normal) {
             Vector3d away = target - projected;

@@ -140,7 +140,7 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
                 Read = at => inlet.Ports.Map(port => at.Ports.Bound(Side.Input, port)).Strict() switch {
                     var ports => (ports.ForAll(static port => port.IsSettled) ? true
                             : ports.Traverse(port => port.Arrives(at)).As().Map(static held => held.Exists(static arrived => arrived)))
-                        .Bind(supplied => supplied ? inlet.Read(at) : Fin.Succ<object?>(absent.ValueUnsafe())),
+                        .Bind(supplied => supplied ? inlet.Read(at) : Fin.Succ(absent.ValueUnsafe())),
                 },
             }
             : inlet;

@@ -222,7 +222,7 @@ file sealed class HostedNode(HostedExtension extension, NodeDefinition definitio
     public override void AddUiSections(ICollapsibleSectionHolder holder)
         => (_commands.Closed ? [] : Definition.Sections)
             .Choose(static section => section.Built(_ => new DocumentSource.Modeless().Use(IO.pure).Map(doc => new RowScope(section.Identity, Some(doc)))))
-            .Iter(section => holder.Add(section));
+            .Iter(holder.Add);
 
     public override void HighlightInView(DisplayPipeline displayPipeline, uint channel, DisplayPen pen)
         => ignore(Definition.Highlight.Filter(_ => !_commands.Closed).Map(draw => Session.Run(draw(displayPipeline, channel, pen))));

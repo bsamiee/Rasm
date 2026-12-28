@@ -320,7 +320,7 @@ public sealed partial class ArchType {
         Pin = s_crowning,
         Marking = static profile => [
             SettingOut.Across(ArchProfile.Foot),
-            .. profile.Arcs.At(1).Filter(static arc => !arc.IsLine).Map(static arc => arc.Center).Filter(static center => center.Imaginary > -1.7).Map(static center => Seq<Mark>(
+            .. profile.Arcs.At(1).Filter(static arc => !arc.IsLine).Map(static arc => arc.Center).Filter(static center => center.Imaginary > -1.7).Map(static center => Seq(
                 new Mark.Trace(center.Real, center) { Line = MarkLine.Guide },
                 SettingOut.Across(-Complex.Conjugate(center)))).IfNone([]),
         ],

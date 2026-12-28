@@ -15,7 +15,7 @@ namespace Rasm.RhinoCommon.Display.Modes;
 
 internal sealed record ModeAppearance(Guid Id, Preference<Option<ViewportStyle>> Edits, Option<Preference<Option<ViewportStyle>>> Definition) {
     private static readonly Ref<HashMap<Guid, Owned<ModeAppearance>>> s_modes = Ref(HashMap<Guid, Owned<ModeAppearance>>());
-    private static readonly System.Threading.AsyncLocal<Guid> s_applying = new();
+    private static readonly AsyncLocal<Guid> s_applying = new();
 
     internal IO<ViewportStyle> Over(ViewportStyle stated)
         => Edits.Read.Map(edits => edits.Map(change => change.Rebased(new ViewportStyle(), stated)).IfNone(stated));
@@ -89,8 +89,8 @@ internal static class ModeStore {
                 Contours = read.Settings.has_iso ? ViewportContours.Read(read.Settings.iso) : new ViewportContours { Enabled = false },
                 Rendering = new() {
                     SsaoRadiusMultiplier = read.Settings.ssao_radius_multiplier,
-                    CustomRenderMeshes = Some<bool>(read.Settings.custom_render_meshes),
-                    PostGamma = Some<bool>(read.Settings.post_gamma),
+                    CustomRenderMeshes = Some(read.Settings.custom_render_meshes),
+                    PostGamma = Some(read.Settings.post_gamma),
                 },
             }), read.Settings)))
             : Rows(draft).Bind(rows => IO.lift(() => (ModeSettings.Read(draft.DisplayAttributes, rows, new ViewportStyle()), default(rhino_mode_settings))))).OnMainThread;

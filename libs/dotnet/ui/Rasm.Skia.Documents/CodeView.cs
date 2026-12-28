@@ -165,7 +165,7 @@ internal sealed class CodeLines(CodeView view, BuildContext context, Reader read
         }.Grown();
         return view.Wrap ? rows : new View.Scroll(PhysicalAxis.Horizontal, rows) { Follows = Shared(PhysicalAxis.Horizontal) }.Grown();
 
-        Option<Seq<Key>> Shared(PhysicalAxis axis) => follows.Map(key => Seq<Key>(key, new Key.Ordinal((uint)axis.Key)));
+        Option<Seq<Key>> Shared(PhysicalAxis axis) => follows.Map(key => Seq(key, new Key.Ordinal((uint)axis.Key)));
     }
 
     internal float Height()

@@ -3,13 +3,11 @@ using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Rasm.ClangSharp;
 using static Rasm.Geometry.Meshes.MeshCalls;
-
-namespace Rasm.Geometry.Meshes;
 
 using UnitsNet;
 
+namespace Rasm.Geometry.Meshes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
@@ -40,7 +38,7 @@ public sealed record MeshWater(ReadOnlyMemory<Vector2> Runoff, ReadOnlyMemory<fl
     }
 }
 
-public unsafe closed record MeshPlaces {
+public closed unsafe record MeshPlaces {
     public sealed record Sites(MeshScene Scene, ReadOnlyMemory<mesh_site> Held) : MeshPlaces;
 
     public sealed record Texels(MeshAtlas Atlas) : MeshPlaces {
@@ -129,10 +127,10 @@ public unsafe closed record MeshPlaces {
 
 public static class MeshParameters {
     extension(NonCryptographicHashAlgorithm hash) {
-        public void Append(MeshOpenness openness) => hash.Append(MemoryMarshal.AsBytes<mesh_openness>([openness.Parameters()]));
+        public void Append(MeshOpenness openness) => hash.Append(MemoryMarshal.AsBytes([openness.Parameters()]));
 
-        public void Append(MeshThickness thickness) => hash.Append(MemoryMarshal.AsBytes<mesh_thickness>([thickness.Parameters()]));
+        public void Append(MeshThickness thickness) => hash.Append(MemoryMarshal.AsBytes([thickness.Parameters()]));
 
-        public void Append(MeshRain rain) => hash.Append(MemoryMarshal.AsBytes<mesh_rain>([rain.Parameters()]));
+        public void Append(MeshRain rain) => hash.Append(MemoryMarshal.AsBytes([rain.Parameters()]));
     }
 }

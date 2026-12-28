@@ -192,7 +192,7 @@ public sealed record ViewportCapture(ViewportSet Views) {
                 .Map(_ => picture));
 
     private IO<Bitmap> Hosted(ViewportRef row, Guid mode, CameraView camera)
-        => (IO.lift(Fault.Unless(IncludesPlugInDrawing, RhinoReason.Unsupported, nameof(IncludesPlugInDrawing)))
+        => IO.lift(Fault.Unless(IncludesPlugInDrawing, RhinoReason.Unsupported, nameof(IncludesPlugInDrawing)))
             .Bind(_ => Styled(mode, draft =>
                 from id in draft is null ? IO.pure(mode) : Scopes.Acquired(IO.lift(() => {
                     draft.InMenu = false;
@@ -211,7 +211,7 @@ public sealed record ViewportCapture(ViewportSet Views) {
                     PagePrint.ScaleItems(settings, ScaleScreenItems ? Enlarged(camera.Pixels, row.Viewport.Size) : 1d);
                 })
                 from bitmap in Calls.Of(() => ViewCapture.CaptureToBitmap(settings))
-                select bitmap, Samples))).Bracket().OnMainThread;
+                select bitmap, Samples)).Bracket().OnMainThread;
 }
 
 [SupportedOSPlatform("macos")]
@@ -237,7 +237,7 @@ public sealed class ViewTile {
         => Rendered(rhino_view_layer.picture, image => Kept(image, picture => read(picture, (Conversions.Present(!image.post_processed, image.gamma), Taken(image)))));
 
     public IO<T> Light<T>(Func<ReadOnlySpan2D<Vector4>, Option<int>, T> read)
-        => Rendered<T>(rhino_view_layer.light, image => image.pixels.format is rhino_pixel_format.rgba32f
+        => Rendered(rhino_view_layer.light, image => image.pixels.format is rhino_pixel_format.rgba32f
             ? Kept(image, light => read(MemoryMarshal.Cast<byte, Vector4>(light.Bytes)
                 .AsSpan2D(0, light.Size.Height, light.Size.Width, light.Stride / light.Format.Bytes - light.Size.Width), Taken(image)))
             : Fault.Of(RhinoReason.Mismatched, image.pixels.format));
@@ -279,7 +279,7 @@ public sealed class ViewTile {
     // --- [HOST]
 
     private static unsafe Fin<T> Image<T>(object subject, ViewInfo view, rhino_view_capture request, Func<rhino_view_image, Fin<T>> read, DisplayModeDescription? draft = null)
-        => Native.Rows<rhino_view_image, Fin<T>>(subject, read, rows => {
+        => Native.Rows(subject, read, rows => {
             rhino_view_capture capture = Stated(view, request, draft);
             return NativeMethods.rhino_view_capture_read(&capture, *rows);
         }, view, draft).Bind(images => images.Head.ToFin(Fault.Of(RhinoReason.Missing, subject))).Bind(identity);

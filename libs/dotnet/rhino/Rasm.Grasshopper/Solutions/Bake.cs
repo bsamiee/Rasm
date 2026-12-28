@@ -146,7 +146,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
                 Changed = changed + beside.Map(static row => row.Id),
                 Removed = stale,
                 Edited = left.Map(static pair => pair.Held.Id).Filter(id => !absent.Contains(id)).Strict() + toSeq(loose),
-                Deleted = left.Map(static pair => pair.Held.Id).Filter(id => absent.Contains(id)).Strict(),
+                Deleted = left.Map(static pair => pair.Held.Id).Filter(absent.Contains).Strict(),
                 Losses = resources.Losses,
             }, settled.Cleared)).Bracket();
 

@@ -6,7 +6,6 @@ using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Forming;
 using Rasm.Metal;
@@ -24,7 +23,7 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
             0 => NativeLibrary.Load(library, typeof(MetalMaterials).Assembly, searchPath: null),
             var bundled => bundled,
         };
-        var verify = (delegate* unmanaged<ulong, scheduling_status>)NativeLibrary.GetExport(image, nameof(NativeMethods.material_interface_verify));
+        delegate* unmanaged<ulong, scheduling_status> verify = (delegate* unmanaged<ulong, scheduling_status>)NativeLibrary.GetExport(image, nameof(NativeMethods.material_interface_verify));
         return Matched(verify(NativeMethods.InterfaceDigest), () => (nint)((delegate* unmanaged<material_interface*>)NativeLibrary.GetExport(image, nameof(NativeMethods.material_interface_read)))());
     });
 

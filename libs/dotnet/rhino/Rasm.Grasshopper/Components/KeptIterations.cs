@@ -17,7 +17,7 @@ namespace Rasm.Grasshopper.Components;
 internal sealed record IterationInputs(Seq<object?> Values) {
     internal static IterationInputs Of(IDataAccess access, Seq<Guid> pins)
         => new((toSeq(Enumerable.Range(0, access.CountIn)).Map(index => access.AccessIn(index) is Access.Tree ? null : Held(access, index))
-            + pins.Map<object?>(pin => access.GetItem(pin, out object value) ? value : null)).Strict());
+            + pins.Map(pin => access.GetItem(pin, out object value) ? value : null)).Strict());
 
     internal static object? Held(IDataAccess access, int index)
         => access.AccessIn(index) switch {
@@ -90,7 +90,7 @@ internal sealed class KeptGeneration {
     internal KeptGeneration(KeptIterations owner, IterationInputs shared, ImmutableArray<KeptIteration?> prior, int count) {
         (_owner, _shared, _prior, _answered) = (owner, shared, prior, new bool[count]);
         _entries = new KeptIteration?[count];
-        prior.AsSpan(0, int.Min(count, prior.Length)).CopyTo(_entries);
+        prior.AsSpan(..int.Min(count, prior.Length)).CopyTo(_entries);
         _moved = new(() => prior.OfType<KeptIteration>().ToLookup(static entry => entry.Inputs));
     }
 
@@ -151,6 +151,7 @@ internal sealed class KeptIterations {
             next = _state.Latest.Next(count, shared);
             _state = (next, false);
         }
+
         return Superseded().Return(next);
     }
 

@@ -7,7 +7,6 @@ using Rasm.Editing;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Parameters;
-using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;

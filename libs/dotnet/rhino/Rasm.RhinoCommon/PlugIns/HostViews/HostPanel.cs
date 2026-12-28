@@ -49,7 +49,7 @@ public sealed record HostPanel(Guid Id) {
     public IO<Seq<Guid>> DockBars => IO.lift(Bars).OnMainThread;
 
     public IO<bool> Visible(Option<RhinoDoc> doc = default, bool isSelectedTab = true)
-        => IO.lift(() => doc.Match<Fin<bool>>(Some: open => Visibility(open, isSelectedTab), None: () => Rhino.UI.Panels.IsPanelVisible(Id, isSelectedTab))).OnMainThread;
+        => IO.lift(() => doc.Match(Some: open => Visibility(open, isSelectedTab), None: () => Rhino.UI.Panels.IsPanelVisible(Id, isSelectedTab))).OnMainThread;
 
     private unsafe Fin<bool> Visibility(RhinoDoc doc, bool isSelectedTab)
         => IsApplication

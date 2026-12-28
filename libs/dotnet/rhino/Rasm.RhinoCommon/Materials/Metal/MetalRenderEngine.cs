@@ -13,7 +13,6 @@ using Rasm.Materials;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Display.Cameras;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.Render.Materials;
@@ -129,7 +128,7 @@ internal sealed class ModelScene {
 
     private IO<uint> Gathered(Model model, RenderPass pass, float[] pixels) {
         SceneLighting light = model.Scene.Light;
-        int limit = (int)ShadingTypes.shading_most_lamps - (light.Surroundings is SceneSurroundings.Panorama ? 1 : 0);
+        int limit = ShadingTypes.shading_most_lamps - (light.Surroundings is SceneSurroundings.Panorama ? 1 : 0);
         Seq<SceneLamp[]> more = toSeq(light.Lamps.Skip(limit).Chunk(limit)).Strict();
         Option<SceneShape> shadow = model.Ground.Filter(floor => model.Grounded && floor.IsShadowOnly)
             .Map(floor => new SceneShape(new SceneForm.Mesh(_levels((floor.Altitude, None))), Plain().Shown));
@@ -198,13 +197,14 @@ internal sealed class ModelScene {
             Vector3 background = Vector3.Lerp(top, bottom, (row + 0.5f) / size.Height);
             Span<Vector4> line = rows.GetRowSpan(row);
             for (int x = 0; x < line.Length; x++) {
-                int index = (row * size.Width) + x;
+                int index = row * size.Width + x;
                 float behind = 1f - line[x].W;
-                Vector3 light = line[x].AsVector3() + (behind * background);
+                Vector3 light = line[x].AsVector3() + behind * background;
                 Vector3 lost = open.IsEmpty ? Vector3.Zero : Loss(open[index], held[index]);
-                line[x] = new Vector4(light * (Vector3.One - (behind * lost)), 1f);
+                line[x] = new Vector4(light * (Vector3.One - behind * lost), 1f);
             }
         }
+
         return unit;
 
         static Vector3 Loss(Vector4 lit, Vector4 shade) => lit.W * Vector3.Clamp(
@@ -375,9 +375,9 @@ internal sealed class ModelScene {
         }, None: static () => IO.pure(Seq<SceneShape>()));
 
     private static Vector3 Within(Vector3d normal, Transform placement) => new(
-        (float)((normal.X * placement.M00) + (normal.Y * placement.M10) + (normal.Z * placement.M20)),
-        (float)((normal.X * placement.M01) + (normal.Y * placement.M11) + (normal.Z * placement.M21)),
-        (float)((normal.X * placement.M02) + (normal.Y * placement.M12) + (normal.Z * placement.M22)));
+        (float)(normal.X * placement.M00 + normal.Y * placement.M10 + normal.Z * placement.M20),
+        (float)(normal.X * placement.M01 + normal.Y * placement.M11 + normal.Z * placement.M21),
+        (float)(normal.X * placement.M02 + normal.Y * placement.M12 + normal.Z * placement.M22));
 
     private Seq<Polyline> Sawn(Shape shape, Rhino.Geometry.Plane cut) {
         lock (shape.Cache)
@@ -387,7 +387,7 @@ internal sealed class ModelScene {
     private IO<Seq<(MeshBody Body, Point3d Middle)>> Closed(uint id, Seq<(uint Id, Shape Shape)> parts, Transform placement, SceneClip clip) {
         return (from back in IO.lift(Fin<Transform> () => placement.TryGetInverse(out Transform inverse) ? inverse : Fault.Of(RhinoReason.Invalid, placement))
                 let normal = Within(clip.Plane.ZAxis, placement)
-                let ends = Seq((At: clip.Plane.Origin, Out: normal)) + clip.Depth.Map(depth => (At: clip.Plane.Origin + (depth * clip.Plane.ZAxis), Out: -normal)).ToSeq()
+                let ends = Seq((At: clip.Plane.Origin, Out: normal)) + clip.Depth.Map(depth => (At: clip.Plane.Origin + depth * clip.Plane.ZAxis, Out: -normal)).ToSeq()
                 from closed in ends.MapM(end => Cap(back, end.At, end.Out))
                 select closed.Flatten().Strict()).Bracket();
 
@@ -427,7 +427,7 @@ internal sealed class ModelScene {
             Coordinates = ground.Laid.Map(laid => {
                 Point3d start = laid * middle;
                 Transform repeat = Transform.Translation(-double.Floor(start.X), -double.Floor(start.Y), 0d) * laid;
-                return new CornerValues<Vector2>(MemoryMarshal.ToEnumerable(level.Positions).Select(corner => Repeated(repeat, middle + (new Vector3d(corner.X, corner.Y, 0d) / _meters))).ToArray(), level.Triangles);
+                return new CornerValues<Vector2>(MemoryMarshal.ToEnumerable(level.Positions).Select(corner => Repeated(repeat, middle + new Vector3d(corner.X, corner.Y, 0d) / _meters)).ToArray(), level.Triangles);
             }).IfNone(default(CornerValues<Vector2>)),
         };
     }
@@ -469,7 +469,7 @@ internal sealed class ModelScene {
         }
     }
 
-    private static unsafe Unit Filled(IMTLTexture texture, MaterialMaps maps, ulong mask) {
+    private static Unit Filled(IMTLTexture texture, MaterialMaps maps, ulong mask) {
         material_texel shared = maps.Values.Texel;
         ReadOnlySpan<Vector4> values = MemoryMarshal.Cast<material_texel, Vector4>(MemoryMarshal.CreateReadOnlySpan(in shared, 1));
         int width = maps.Extent.Width;
@@ -480,7 +480,7 @@ internal sealed class ModelScene {
             int row = BitOperations.TrailingZeroCount(left);
             layer.Span.Fill(values[row]);
             foreach (PropertyPlane plane in maps.Planes) {
-                int start = (int)plane.Property - (row * 4);
+                int start = (int)plane.Property - row * 4;
                 for (int lane = int.Max(0, -start); lane < int.Min(plane.Property.Lanes, 4 - start); lane++) {
                     ReadOnlySpan2D<float> source = plane.Lane(lane).Span;
                     Span2D<Vector4> target = layer.Span.AsSpan2D(height, width);
@@ -492,9 +492,11 @@ internal sealed class ModelScene {
                     }
                 }
             }
+
             fixed (Vector4* first = layer.Span)
                 texture.ReplaceRegion(MTLRegion.Create3D(0, 0, 0, width, height, 1), 0, (nuint)BitOperations.PopCount(mask ^ left), (nint)first, stride, stride * (nuint)height);
         }
+
         return unit;
     }
 

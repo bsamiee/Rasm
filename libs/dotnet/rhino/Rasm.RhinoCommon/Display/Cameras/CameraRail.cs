@@ -44,7 +44,7 @@ public sealed class CameraRail {
     public static Fin<CameraRail> Recorded(Seq<Point3d> positions, bool closed = false, double tolerance = RhinoMath.ZeroTolerance)
         => closed
             ? Fault.Unless(!positions.IsEmpty && positions.ForAll(static point => point.IsValid), RhinoReason.Invalid, positions).Map(_ => {
-                Point3d[] keys = positions.ToArray();
+                Point3d[] keys = [.. positions];
                 return new CameraRail(new Polyline(positions + positions.Head.ToSeq()).Length, closed: true, Circled(keys, tolerance).IfNone(() => Cycled(keys)),
                     positions.Map((_, index) => (double)index / keys.Length).Strict());
             })
@@ -161,10 +161,10 @@ public sealed class CameraRail {
                let count = (int)double.Clamp(double.Ceiling(Samples * Length / stride), Samples, ushort.MaxValue)
                let shares = MathNet.Numerics.Generate.LinearSpaced(count + 1, 0d, 1d)
                from path in toSeq(shares).Traverse(_at).As()
-               from struck in Struck(ground, path.ToArray(), rise, stride, tolerance)
+               from struck in Struck(ground, [.. path], rise, stride, tolerance)
                let followed = Followed(struck, shares, Level(path[0]))
                from found in Fault.Unless(followed.Count > 2, RhinoReason.Missing, (ground.Count, path[0]))
-               let level = CubicSpline.InterpolatePchipSorted(followed.Map(static step => step.Share).ToArray(), Averaged(followed.Map(static step => step.Level).ToArray()))
+               let level = CubicSpline.InterpolatePchipSorted([.. followed.Map(static step => step.Share)], Averaged([.. followed.Map(static step => step.Level)]))
                let reach = new Interval(followed[0].Share, followed[^1].Share)
                select new CameraRail(Length, IsClosed, share => _at(share).Map(point =>
                    point + (level.Interpolate(double.Clamp(share, reach.T0, reach.T1)) + height - Level(point)) * rise), Marks);

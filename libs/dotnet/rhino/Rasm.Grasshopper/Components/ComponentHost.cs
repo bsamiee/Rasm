@@ -20,7 +20,6 @@ using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
@@ -48,7 +47,7 @@ internal sealed class ComponentHost {
         (Owner, _definition, Ports) = (owner, definition, ports);
         _kept = definition.Keeps(ports) ? Some(new KeptIterations(owner)) : None;
         _selections = Atom(owner.Parameters is null ? HashMap<GrasshopperIO.Name, int>() : Selections);
-        _widgets = new(() => toHashMap(ports.Widgets.Map(seat => (Id: seat.Id, Instances: seat.Widget.Shown(owner, seat, _pose)))
+        _widgets = new(() => toHashMap(ports.Widgets.Map(seat => (seat.Id, Instances: seat.Widget.Shown(owner, seat, _pose)))
             + (ports.HasPreview || ports.Outputs.Exists(static port => TypeAssistantServer.FindByType(port.Codec.Item) is IModelParts { Shades: true })
                 ? Seq<(string Id, WidgetInstances Instances)>((GrasshopperIO.Name.Empty.ToString(), new SolvedPreview(owner))) : [])));
         _ = owner.Parameters is null ? unit : Declared(marker, created);
@@ -192,8 +191,8 @@ internal sealed class ComponentHost {
             .. run.Layout.Inputs.Map<object?>(static input => (input.InstanceId, input.Access,
                 input is IntegerParameter { IsIndex: true } index ? index.Indexing : IndexModifier.None)),
             .. Ports.Inputs.Filter(static port => port.Placement is Placement.Panel or Placement.Pinned)
-                .Map<object?>(port => port.Setting(Owner).IfFail(static error => error)),
-            .. (toSeq(Enumerable.Range(0, first.CountIn)).Filter(index => first.AccessIn(index) is Access.Tree) + Ports.Common.Bind(port => run.Layout.Inlets(port)))
+                .Map(port => port.Setting(Owner).IfFail(static error => error)),
+            .. (toSeq(Enumerable.Range(0, first.CountIn)).Filter(index => first.AccessIn(index) is Access.Tree) + Ports.Common.Bind(run.Layout.Inlets))
                 .Map(index => IterationInputs.Held(first, index)),
             .. Ports.IsWhole && !_definition.KeepsIterations ? toSeq(iterations).Map<object?>(access => IterationInputs.Of(access, Ports.Pins)) : [],
         ]);

@@ -70,8 +70,10 @@ internal static partial class GdiPrinting {
                         || DrawHeaderAndFooter(info, dc) is not 0, RhinoReason.Declined, area).ThrowIfFail();
                 });
             }
+
             printer.DrawImageUnscaled(bitmap, area.Location);
         }
+
         GC.KeepAlive(settings);
     }
 

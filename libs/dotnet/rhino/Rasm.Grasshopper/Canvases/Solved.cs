@@ -30,14 +30,14 @@ internal interface IStateHost {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ObjectState {
-    private sealed record Field(Grasshopper2.Components.Side Side, StateShape Shape, Seq<StateMember> Members, Option<Port> Port, Seq<Field> Children) {
+    private sealed record Field(Side Side, StateShape Shape, Seq<StateMember> Members, Option<Port> Port, Seq<Field> Children) {
         internal Key Path { get; } = Members.Fold(s_input, static (outer, member) => member.Key.Under(outer));
         internal bool Compact { get; } = Shape is StateShape.Sequence { Element: not StateShape.Maybe } && Slot.Element(Shape.Type).IsNone;
         internal Func<object?, Fin<object?>>? Read { get; } = Port.IsSome ? Inlet.Plain(Shape.Type, new Slot()).Project : null;
-        internal Func<object?, Fin<object?>>? Write { get; } = Port.IsSome && Side is Grasshopper2.Components.Side.Input ? Outlet.Projection(Shape) : null;
+        internal Func<object?, Fin<object?>>? Write { get; } = Port.IsSome && Side is Side.Input ? Outlet.Projection(Shape) : null;
         internal Seq<Field> Leaves => Children.IsEmpty ? [this] : Children.Bind(static child => child.Leaves).Strict();
 
-        internal static Field Of(StateShape shape, Seq<Port> ports, Grasshopper2.Components.Side side, Seq<StateMember> members = default) {
+        internal static Field Of(StateShape shape, Seq<Port> ports, Side side, Seq<StateMember> members = default) {
             Seq<string> chain = members.Map(static member => member.Key.Identifier).Strict();
             Option<Port> match = members switch {
                 [] when ports is [var only] && (only.ValueType == shape.Type || shape is StateShape.Sequence or StateShape.Maybe || Slot.Element(shape.Type).IsSome) => Some(only),
@@ -78,7 +78,7 @@ internal static class ObjectState {
                 Placement.Panel or Placement.Pinned => Port.Setting(Owner),
                 Placement.Repeated => Port.Codec.Unpacked(Garden.ITwigFromPears(Targets.Select(static target => target.Data as IPear))),
                 Placement.Wired or Placement.Optional or Placement.Viewport => Port.Codec.Unpacked(Targets[0].Data),
-            }).Bind(value => value is null && Field.Side is Grasshopper2.Components.Side.Input && Port.HasDefault ? Port.Setting(Owner) : Fin.Succ(value))
+            }).Bind(value => value is null && Field.Side is Side.Input && Port.HasDefault ? Port.Setting(Owner) : Fin.Succ(value))
             .Bind(Fin<Option<object>> (value) => (value, Field.Read) switch {
                 (null, _) when Field.Shape is not StateShape.Maybe => Fin.Succ<Option<object>>(None),
                 (_, { } read) => read(value).Map(static held => Optional(held)),
@@ -141,8 +141,8 @@ internal static class ObjectState {
     private static StateSource<Solved<TInput, TOutput>> Solving<TInput, TOutput>(ComponentHost host, Func<Port, Option<Site>>? focus)
         where TInput : notnull where TOutput : notnull {
         Component owner = host.Owner;
-        Field input = Field.Of(StateShape.Of<TInput>(), host.Ports.Inputs, Grasshopper2.Components.Side.Input);
-        Field output = Field.Of(StateShape.Of<TOutput>(), host.Ports.Outputs, Grasshopper2.Components.Side.Output);
+        Field input = Field.Of(StateShape.Of<TInput>(), host.Ports.Inputs, Side.Input);
+        Field output = Field.Of(StateShape.Of<TOutput>(), host.Ports.Outputs, Side.Output);
         Seq<Field> members = input.Leaves;
         Seq<Field> outputs = output.Leaves;
         Atom<(Option<TInput> Input, Option<TOutput> Output)> kept = Atom((Option<TInput>.None, Option<TOutput>.None));

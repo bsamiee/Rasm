@@ -93,7 +93,7 @@ public sealed class FrameArchive : IRenderedFrame {
         => Deferred(nameof(Subject), new PixelContent.Values(), None, this.Plane(RenderChannel.Rgba, FrameImaging.Light(Working)).Bind(static light => FrameImaging.Subject(light.Rebased())));
 
     private Picture.Image Deferred(string plane, PixelContent content, Option<Rectangle> region, IO<PixelFrame> read)
-        => new Picture.Image(new PixelSource.Deferred(new XxHash128().Integer(Key).Text(plane)
+        => new(new PixelSource.Deferred(new XxHash128().Integer(Key).Text(plane)
             .Optional(region, static (digest, area) => digest.Integer(area.X).Integer(area.Y).Integer(area.Width).Integer(area.Height)).GetCurrentHashAsUInt128(),
             content, read.Map(static frame => (PixelReader)frame)));
 

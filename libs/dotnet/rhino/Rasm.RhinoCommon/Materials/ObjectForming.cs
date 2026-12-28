@@ -9,7 +9,6 @@ using Rasm.Materials.Forming;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;

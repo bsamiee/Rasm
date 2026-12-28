@@ -166,7 +166,7 @@ public sealed class DepthReading {
                from picture in snapshot.color is null ? Option<Bitmap>.None : PixelView.Read(*snapshot.color, static color => color.ToBitmap()).Bind(identity).Map(Some)
                select new DepthReading(new Size(pass.frame_width, pass.frame_height), area, maps.ToWorld, maps.ToCamera, depths) {
                    Picture = picture,
-                   Viewport = Some((Guid)pass.viewport),
+                   Viewport = Some(pass.viewport),
                    Pass = Some((snapshot.serial, pass.channel, pass.render_pass, pass.nest_level, pass.dpi_scale, pass.viewport_port, FrameScreenPort.Read(pass.screen_port),
                        new Rectangle(pass.framebuffer_origin, new Size(pass.framebuffer_width, pass.framebuffer_height)))),
                };

@@ -21,7 +21,7 @@ public sealed class PlugInBody {
     public PlugInBody(PlugIn host, Assembly assembly, PlugInDefinition definition) {
         _definition = definition;
         Owner = SessionLogger.Open(host, assembly, definition.Logger(host, assembly), owner =>
-            _stop.Exchange(_ => Some<Func<Fin<Unit>>>(() => SessionLogger.Told(owner, "Closing").Return(owner.Shutdown()))).Map(unit)
+            _stop.Exchange(_ => Some(() => SessionLogger.Told(owner, "Closing").Return(owner.Shutdown()))).Map(unit)
             >> RhinoProcess.Ending.Subscribe(_ => ignore(Stop()))).ThrowIfFail();
     }
 

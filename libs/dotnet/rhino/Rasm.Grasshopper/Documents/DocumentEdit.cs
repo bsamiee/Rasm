@@ -437,7 +437,7 @@ public sealed class DocumentEdit {
 
     private static Fin<(IParameter Source, IParameter Target, WireData Wire)> Existing(Document document, WireEnds ends)
         => WireGraph.Endpoints(document, ends)
-            .Bind(pair => Conversions.Present(WireData.TryCreate(pair.Source, pair.Target, out WireData wire), (pair.Source, pair.Target, Wire: wire)))
+            .Bind(static pair => Conversions.Present(WireData.TryCreate(pair.Source, pair.Target, out WireData wire), (pair.Source, pair.Target, Wire: wire)))
             .ToFin(Fault.Of(RhinoReason.Missing, ends));
 
     private static Fin<Unit> Cut(Document document, WireData wire, ActionList actions) => Fault.Unless(wire.TryDisconnect(document, actions), RhinoReason.Declined, wire);

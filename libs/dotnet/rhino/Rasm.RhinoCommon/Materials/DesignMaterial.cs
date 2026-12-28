@@ -13,7 +13,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Settings;
@@ -111,12 +110,12 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
            from material in bake.Match(
                Some: held => held.Physical(doc, finish, Conversions.Present(Name)),
                None: () => Scopes.Acquired(Calls.Of(() => ConvertToPhysicallyBased(textures)?.Material))
-                   .Bind(simulation => Scopes.Transfer(Calls.Of(() => RenderMaterial.FromMaterial(simulation, doc)), created =>
+                   .Bind(simulation => Scopes.Transfer(Calls.Of(() => FromMaterial(simulation, doc)), created =>
                        Contents.Edit(created, DesignMaterial.Remember(finish)).Map(_ => created))).Bracket().OnMainThread)
            select material;
 
     private protected Fin<Unit> Written(Option<MaterialBake> held, TState state, Material simulation, RenderTexture.TextureGeneration generation)
-        => (from bake in held from finish in Worn(state).ToOption() select (Bake: bake, Finish: finish)).Match<Fin<Unit>>(
+        => (from bake in held from finish in Worn(state).ToOption() select (Bake: bake, Finish: finish)).Match(
             Some: row => row.Bake.Written(simulation, DocumentAssoc, row.Finish, generation is not RenderTexture.TextureGeneration.Skip),
             None: () => fun(simulation.ToPhysicallyBased)());
 
@@ -156,7 +155,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     private readonly Atom<Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>> _settled = Atom(Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>.None);
 
     public static Fin<DesignForming> Forming
-        => s_host.Value.Bind(static host => host.Forming).Match<Fin<DesignForming>>(Some: static forming => forming, None: static () => MaterialLibrary.Default.RunSafe().Map(static _ => s_processor));
+        => s_host.Value.Bind(static host => host.Forming).Match(Some: static forming => forming, None: static () => MaterialLibrary.Default.RunSafe().Map(static _ => s_processor));
 
     public static IO<MaterialPreview> Preview(RhinoDoc doc) => MaterialPreview.Open(doc, Forming.ToOption().Bind(forming => forming.Painter(doc)));
 
@@ -229,7 +228,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
                 static (finish, directory) => finish with { Reading = finish.Reading with { Origin = Conversions.Present(directory) } }),
             ContentField.Of<MaterialFinish, string>(Design, static finish => finish.Design.To(), Reconstructed),
             ContentField.Of<MaterialFinish, string>("state", static finish => Conversions.Unset(finish.Design.State),
-                static (finish, state) => Conversions.Present(state).Match<Fin<MaterialFinish>>(
+                static (finish, state) => Conversions.Present(state).Match(
                     Some: name => finish.Design.In(name).Map(design => finish with { Design = design }),
                     None: () => finish with { Design = finish.Design.Whole() })),
             ContentField.Of<MaterialFinish, double>("scale", static finish => finish.Scale, static (finish, value) => finish with { Scale = value }),

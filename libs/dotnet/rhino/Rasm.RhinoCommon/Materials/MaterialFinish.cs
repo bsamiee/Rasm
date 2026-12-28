@@ -103,7 +103,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
         => from design in IO.lift(MaterialDesign.Of(edit))
            let side = double.Max(view.Size.X, view.Size.Y)
            select new MaterialFinish(design) {
-               Placed = Some(UnitsNet.Length.FromMeters(Quantities.Exact(side))), Up = 1d - (view.Size.Y / side), Texels = int.Max(view.Extent.Width, view.Extent.Height),
+               Placed = Some(UnitsNet.Length.FromMeters(Quantities.Exact(side))), Up = 1d - view.Size.Y / side, Texels = int.Max(view.Extent.Width, view.Extent.Height),
            };
 
     public static Fin<Option<MaterialFinish>> Of(RenderMaterial material)
@@ -122,7 +122,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             Vector3d sum = (Vector3d)corners[0] + (Vector3d)corners[1] + (Vector3d)corners[2];
             Vector3d normal = Vector3d.CrossProduct(corners[1] - corners[0], corners[2] - corners[0]);
             _ = normal.Unitize();
-            return toSeq(corners).Map(corner => (Point3d.Origin + ((1d - (3d * Inset)) * (Vector3d)corner) + (Inset * sum), normal)).Strict();
+            return toSeq(corners).Map(corner => (Point3d.Origin + (1d - 3d * Inset) * (Vector3d)corner + Inset * sum, normal)).Strict();
         }).Strict();
         return (from laid in TexturePlacement.Of(placed, MappingChannel)
                 from placement in IO.lift(laid.ToFin(Fault.Of(RhinoReason.Missing, MappingChannel)))
@@ -131,7 +131,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
                 select toSeq(found.Chunk(3)).Bind(read => {
                     Seq<Vector3d> inner = toSeq(read).Map(row => (Vector3d)(local * row.Texture)).Strict();
                     Vector3d sum = inner[0] + inner[1] + inner[2];
-                    return inner.Map(at => Point3d.Origin + ((at - (Inset * sum)) / (1d - (3d * Inset)))).Strict();
+                    return inner.Map(at => Point3d.Origin + (at - Inset * sum) / (1d - 3d * Inset)).Strict();
                 }).Strict()).Bracket();
     }
 
@@ -160,7 +160,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             (Vector3d across, Vector3d up) = (at[1] - at[0], at[2] - at[0]);
             Seq<(Point3d Read, Point3d Flat)> far = [(at[3], at[0] + across + up), (at[4], at[2]), (at[5], at[1])];
             (double along, double rise) = (repeat / part.Width, repeat / part.Height);
-            double area = double.Abs(along * rise * ((across.X * up.Y) - (across.Y * up.X)));
+            double area = double.Abs(along * rise * (across.X * up.Y - across.Y * up.X));
             return Conversions.Present(area is > 0d and < double.PositiveInfinity && far.ForAll(corner => corner.Read.DistanceTo(corner.Flat) * Texels <= 1d),
                 Transform.Identity with {
                     M00 = along * across.X,

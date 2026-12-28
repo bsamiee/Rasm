@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Metal;
-using ObjCRuntime;
 using Rasm.Imaging.Shading;
 using Rasm.Materials;
 using Rasm.RhinoCommon.Bindings;

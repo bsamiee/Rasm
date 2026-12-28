@@ -43,7 +43,7 @@ public sealed record DrawState {
 
     public Func<DisplayPipeline, Fin<Unit>> Around(Func<DisplayPipeline, Fin<Unit>> draw)
         => (Seq(
-            Conversions.Present(Projection.IsSome || Lights.IsSome || ClipTesting.IsSome || Side.IsSome || !StandsFor.IsEmpty || Flags is not rhino_frame_push_flags.none, Pushed<nint>(PushFrame, PopFrame)),
+            Conversions.Present(Projection.IsSome || Lights.IsSome || ClipTesting.IsSome || Side.IsSome || !StandsFor.IsEmpty || Flags is not rhino_frame_push_flags.none, Pushed(PushFrame, PopFrame)),
             Conversions.Present(!Attributes.IsEmpty, Pushed(
                 pipeline => EditStage.InPlace<DisplayPipelineAttributes>().Apply(pipeline.DisplayPipelineAttributes, Attributes).Map(unit).RunSafe(), static (_, _) => unit)),
             Conversions.Present(Projection2d, Pushed(static pipeline => Try.lift(pipeline.Flush).Run().Bind(_ => Try.lift(pipeline.Push2dProjection).Run()),

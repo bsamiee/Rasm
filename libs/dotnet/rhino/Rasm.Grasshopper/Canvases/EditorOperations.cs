@@ -12,7 +12,6 @@ using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
 using Rasm.Grasshopper.PlugIns;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
 

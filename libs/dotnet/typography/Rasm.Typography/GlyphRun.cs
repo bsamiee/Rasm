@@ -151,7 +151,7 @@ public sealed record GlyphRun {
         GlyphRun Elongated() {
             using SKFont font = Font();
             ushort glyph = font.GetGlyph(Justification.Kashida);
-            float advance = font.GetGlyphWidths((ReadOnlySpan<ushort>)[glyph])[0];
+            float advance = font.GetGlyphWidths([glyph])[0];
             Seq<float> kashidas = joins.Filter(_ => advance > 0f).Bind(gap => {
                 float covered = gap.Width + Size / 25f;
                 int count = int.Max(1, (int)float.Ceiling(covered / advance));

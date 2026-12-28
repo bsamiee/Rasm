@@ -84,7 +84,7 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
             ? Optional(solid.Document).Match(Some: Remembered, None: () => _codec.Read(solid.Geometry)) : Option<CutSolid<T>>.None;
 
         Fin<Option<CutSolid<T>>> Remembered(RhinoDoc doc) {
-            var rows = _read.GetValue(doc, static _ => Atom(HashMap<Guid, (uint Serial, Lazy<Fin<Option<CutSolid<T>>>> Held)>()));
+            Atom<HashMap<Guid, (uint Serial, Lazy<Fin<Option<CutSolid<T>>>> Held)>> rows = _read.GetValue(doc, static _ => Atom(HashMap<Guid, (uint Serial, Lazy<Fin<Option<CutSolid<T>>>> Held)>()));
             Guid id = solid.Id;
             uint serial = solid.RuntimeSerialNumber;
             return rows.Swap(known => known.Find(id).Exists(row => row.Serial == serial)

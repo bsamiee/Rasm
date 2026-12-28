@@ -117,7 +117,7 @@ public static unsafe class DocumentEvents {
 
         public IO<Owned<T>> Follow<T>(IO<T> body)
             => from state in atomIO((Life: Option<Owned<T>>.None, Closed: false))
-               from life in Scopes.Owned<T>(
+               from life in Scopes.Owned(
                        from scope in IO.env
                        from closing in Closing.In(doc).Within(_ => state.SwapIO(static held => (held.Life, true))
                            .Bind(held => held.Life.Match(Some: static owned => owned.Release, None: () => IO.lift(scope.Source.Cancel))))

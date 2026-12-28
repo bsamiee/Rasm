@@ -6,7 +6,6 @@ using Grasshopper2.Bake;
 using Grasshopper2.Parameters.Special;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;

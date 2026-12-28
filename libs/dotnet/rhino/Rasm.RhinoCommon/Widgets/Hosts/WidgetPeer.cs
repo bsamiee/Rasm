@@ -113,7 +113,6 @@ internal sealed unsafe class WidgetPeer<TState>(
     private readonly WidgetFocus _field = new(source.Field);
     private DisplayList? _spare;
     private readonly Lock _editGate = new();
-    private EditSamples? _edits;
     private object _requested = new();
     private ulong _nativeDefinition;
     private ulong _fieldHold;
@@ -128,7 +127,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     private EditSamples Edits {
         get {
             lock (_editGate)
-                return _edits ??= new EditSamples(source.Together, Sampled);
+                return field ??= new EditSamples(source.Together, Sampled);
         }
     }
 

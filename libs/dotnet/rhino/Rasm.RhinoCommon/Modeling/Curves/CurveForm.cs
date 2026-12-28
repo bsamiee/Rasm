@@ -185,7 +185,7 @@ public closed record CurveFit : ISingleOperation<Seq<Point3d>, Curve> {
     public static CurveFit BestFitLine { get; } = new Plain(nameof(BestFitLine), static points => Calls
         .Accepted(() => (Line.TryFitLineToPoints(points, out Line fitted), fitted))
         .Bind(static fitted => Calls.Of<Curve>(() => new LineCurve(fitted))));
-    public static CurveFit Arc { get; } = new Plain(nameof(Arc), static points => ByThree(points, static (start, middle, end) => new ArcCurve(new Rhino.Geometry.Arc(start, middle, end))));
+    public static CurveFit Arc { get; } = new Plain(nameof(Arc), static points => ByThree(points, static (start, middle, end) => new ArcCurve(new Arc(start, middle, end))));
     public static CurveFit BestFitCircle { get; } = new Plain(nameof(BestFitCircle), static points => Calls
         .Accepted(() => (Circle.TryFitCircleToPoints(points, out Circle fitted), fitted))
         .Bind(static fitted => Calls.Of<Curve>(() => new ArcCurve(fitted))));

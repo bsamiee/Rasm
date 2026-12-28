@@ -102,7 +102,7 @@ public sealed class CameraTrack {
 
     public Seq<Seq<CameraView>> Runs(int samples) {
         const double Before = 1e-9;
-        double[] cuts = Cuts.ToArray();
+        double[] cuts = [.. Cuts];
         Seq<double> shares = toSeq(Enumerable.Range(0, samples)).Map(index => (double)index / int.Max(1, samples - 1)) + Marks + Cuts + Cuts.Map(static cut => cut - Before);
         return toSeq(shares.Distinct().Order().GroupBy(share => System.Array.BinarySearch(cuts, share) switch { < 0 and var missing => ~missing, var cut => cut + 1 }))
             .Choose(run => toSeq(run).Traverse(At).As().ToOption()).Filter(static run => run.Count > 1).Strict();

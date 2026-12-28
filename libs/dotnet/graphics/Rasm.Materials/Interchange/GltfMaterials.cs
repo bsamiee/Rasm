@@ -165,6 +165,7 @@ internal sealed class GltfAsset {
                 ["index"] = relief.LogicalIndex, ["channel"] = "g", ["scaleMeters"] = height.Scale.Y, ["offsetMeters"] = height.Bias.Y,
             };
         }
+
         material.Extras = extras;
         material.Alpha = _maps.Range(MaterialProperty.GeometryOpacity).Least.X is 1f ? AlphaMode.OPAQUE
             : _maps.Any(MaterialProperty.GeometryOpacity, [], static (_, opacity) => opacity.X is > 0f and < 1f) ? AlphaMode.BLEND : AlphaMode.MASK;

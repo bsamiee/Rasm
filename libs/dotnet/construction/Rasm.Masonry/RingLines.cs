@@ -49,6 +49,7 @@ internal sealed class RingLines {
                 Complex level = ProfileLine.Inclined(at, -_profile.Line.Slope);
                 return bed.Left ? level : -Complex.Conjugate(level);
             }
+
             Complex origin = Local(bed.At);
             return arcs.NearestCrossing(origin, Local(bed.Outward), origin).Map(hit => bed.Left ? hit.Station : 2d - hit.Station).IfNone(along);
         });
@@ -190,7 +191,7 @@ internal sealed class RingLines {
             { Crown: true } => edge.End / 2d,
             { Along: 0d or 2d } => bed.Along * edge.End / 2d,
             _ when distance == RingDistance.Soffit => _soffit(bed.Along),
-            _ => edge.Arcs.Match(Some: chain => Struck(chain), None: () => Drawn()),
+            _ => edge.Arcs.Match(Some: Struck, None: Drawn),
         };
 
         double Struck(ArcChain chain) {

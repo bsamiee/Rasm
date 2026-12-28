@@ -5,7 +5,6 @@ using Grasshopper2.Doc;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
 using Rhino;
@@ -39,7 +38,7 @@ internal sealed record IterationResult(Func<Solving, Fin<Unit>> Write) {
         };
 
     internal Fin<IterationResult> Row(int place)
-        => Rows.Match<Fin<IterationResult>>(
+        => Rows.Match(
             Some: rows => place is not 0 ? rows[place] : rows[0].Match<Fin<IterationResult>>(
                 Succ: row => row.With(Write),
                 Fail: error => new IterationResult(at => Write(at).Bind(_ => Fin.Fail<Unit>(error)))),
@@ -49,7 +48,7 @@ internal sealed record IterationResult(Func<Solving, Fin<Unit>> Write) {
         => Rows.ForAll(rows => rows.Count == count) ? this : Fault.Of(RhinoReason.Mismatched, (count, Rows.Map(static rows => rows.Count)));
 
     private Fin<IterationResult> After(IterationResult coarser)
-        => coarser.Rows.Match<Fin<IterationResult>>(
+        => coarser.Rows.Match(
             Some: held => Matching(held.Count).Map(finer => finer with {
                 Rows = finer.Rows.Map(rows => rows.Zip(held, static (next, prior) => next.BindFail(error => prior.Map(row => row.Stopped(error)))).Strict()),
             }),

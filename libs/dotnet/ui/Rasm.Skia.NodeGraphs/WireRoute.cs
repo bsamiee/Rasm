@@ -149,7 +149,7 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
 
     private Seq<(Course Course, Seq<Vector2> Points)> Cornered(bool avoids, float clearance, Seq<Course> courses, CancellationToken token) {
         lock (_gate) {
-            if (!_routers.TryGetValue((avoids, clearance), out var cached)) {
+            if (!_routers.TryGetValue((avoids, clearance), out (RectilinearEdgeRouter Router, HashMap<PortKey, FloatingPort> Ends) cached)) {
                 cached = Built(avoids, clearance);
                 _routers.Add((avoids, clearance), cached);
             }

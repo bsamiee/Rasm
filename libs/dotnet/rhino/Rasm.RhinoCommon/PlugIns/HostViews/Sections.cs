@@ -1,7 +1,6 @@
 using System.Drawing;
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rhino;

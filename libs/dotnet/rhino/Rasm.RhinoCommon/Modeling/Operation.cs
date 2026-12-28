@@ -91,7 +91,7 @@ public static class Operations {
     internal static IO<TOut> Abandonable<T, TOut>(Seq<T> sources, Func<Seq<T>, IO<TOut>> work, Func<Seq<T>, IO<TOut>>? owned = null) where T : GeometryBase where TOut : IDisposable
         => IO.env.Bind(scope => RhinoApp.IsOnMainThread || !scope.Token.CanBeCanceled
             ? Detached(sources, work)
-            : (from size in Calls.OnGeometry([.. sources], IO.lift(() => sources.Sum(static source => (long)source.MemoryEstimate())))
+            : (from size in Calls.OnGeometry([.. sources], IO.lift(() => sources.Sum(static source => source.MemoryEstimate())))
                from room in IO.liftAsync(() => RoomAsync(size, scope.Token))
                from copies in Scopes.Transfer(sources.Map(static source => Calls.Copied(source))).Scoped(Some(scope))
                from running in Session.Detached(IO.pure(copies).Bind(owned ?? work).Ensuring(ended =>

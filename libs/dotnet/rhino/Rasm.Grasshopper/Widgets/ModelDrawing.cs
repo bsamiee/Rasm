@@ -140,7 +140,6 @@ internal sealed class ModelDrawing {
            from released in prior.Traverse(static held => held.Release).As()
            select unit;
 
-
     private static IO<Unit> Opened<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, Seq<TKey> wanted, Func<TKey, IO<T>> open)
         => slots.ValueIO.Bind(held => wanted.Distinct().Filter(key => !held.ContainsKey(key)).Strict().MapM(key => Scopes.Replace(slots, key, open(key)).Map(unit)
             | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error, nameof(ModelDrawing)))))).Map(unit);

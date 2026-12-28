@@ -234,7 +234,7 @@ public static unsafe class ObjectEdits {
             => IO.env.Bind(parent => use(IO.liftAsync(env => turn.EnterAsync(env.Token))).Bind(_ =>
                 Live(owner).Bind(stage.Copy).OnMainThread.Scoped(Some(parent))).Bracket());
 
-        IO<T> Live(ObjectRevision owner) => IO.lift<T>(() => Current(doc, owner).Bind(found => Conversions.Cast<T>(found.Geometry, owner.Id)));
+        IO<T> Live(ObjectRevision owner) => IO.lift(() => Current(doc, owner).Bind(found => Conversions.Cast<T>(found.Geometry, owner.Id)));
 
         IO<T> Made(T copy)
             => IO.liftAsync(env => Task.Run(() => edit(copy).Bind(made => Edited(copy, made)).RunAsync(env).AsTask(), env.Token));

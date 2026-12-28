@@ -17,10 +17,7 @@ using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
 using Rasm.Metal;
 using Rasm.Metal.Textures;
-using Rasm.RhinoCommon.Bindings;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Blocks;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.Render;
@@ -250,7 +247,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
     private static void Seen(Span<float> pixels, PixelExtent extent, Func<Vector3d, Vector4> light) {
         for (int y = 0; y < extent.Height; y++)
             for (int x = 0; x < extent.Width; x++) {
-                (double across, double up) = (((2 * x) + 1d) / extent.Width - 1d, 0.5d - (y + 0.5d) / extent.Height);
+                (double across, double up) = ((2 * x + 1d) / extent.Width - 1d, 0.5d - (y + 0.5d) / extent.Height);
                 light(new Vector3d(double.CosPi(across) * double.CosPi(up), -double.SinPi(across) * double.CosPi(up), double.SinPi(up))).CopyTo(pixels[(4 * (y * extent.Width + x))..]);
             }
     }

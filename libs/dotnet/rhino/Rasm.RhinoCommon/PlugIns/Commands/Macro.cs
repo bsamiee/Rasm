@@ -125,7 +125,7 @@ internal readonly union ScriptValue(ScriptWord, string, double, Point3d, BaseQua
     private sealed record MaybeValue(object Value) : IShapeReader<ScriptValue> {
         public ScriptValue Read<TInner>() where TInner : notnull
             => Value switch {
-                Option<TInner> option => option.Match<ScriptValue>(Some: Of, None: static () => ScriptWord.None),
+                Option<TInner> option => option.Match(Some: Of, None: static () => ScriptWord.None),
                 TInner inner => Of(inner),
                 _ => ScriptWord.None,
             };

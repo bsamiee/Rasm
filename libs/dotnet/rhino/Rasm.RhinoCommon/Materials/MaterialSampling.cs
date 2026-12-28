@@ -112,7 +112,7 @@ public static class MaterialSampling {
     private static Channel Normal(TextureType role, MaterialProperty input, params Seq<string> names)
         => new(role, input, names) {
             Read = static (_, sample) => Packed(sample.AsVector3()),
-            Restored = input, Restore = static (_, packed, _) => new Vector4(Vector3.Normalize((packed.AsVector3() * 2f) - Vector3.One), 0f),
+            Restored = input, Restore = static (_, packed, _) => new Vector4(Vector3.Normalize(packed.AsVector3() * 2f - Vector3.One), 0f),
         };
 
     private static Channel Tint(TextureType role, MaterialProperty input, string name)
@@ -217,7 +217,7 @@ public static class MaterialSampling {
     private static Fin<ColorEncoding> Power(float gamma) => Transfer.Gamma.Of(gamma).Map(static curve => new ColorEncoding(Gamut.StandardRgb, curve));
 
     internal static Fin<PixelFrame> Encoded(PixelFrame light, float gamma)
-        => light.Content.Encoding.Match<Fin<PixelFrame>>(
+        => light.Content.Encoding.Match(
             Some: _ => Power(gamma).Bind(light.Straight.Converted).Map(static coded => coded.As(new PixelContent.Values())),
             None: () => light);
 

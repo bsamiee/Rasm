@@ -107,7 +107,7 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
             [var first, var second] => [(first, second)],
             _ => Edges(),
         };
-        return pairs.Bind(static pair => Seq(pair, (From: pair.To, To: pair.From))).ToLookup(static pair => pair.Item1, static pair => pair.Item2);
+        return pairs.Bind(static pair => Seq(pair, (From: pair.To, To: pair.From))).ToLookup(static pair => pair.From, static pair => pair.To);
 
         Seq<(Coordinate From, Coordinate To)> Edges() {
             DelaunayTriangulationBuilder builder = new();

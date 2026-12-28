@@ -84,7 +84,7 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
         (ReadOnlyMemory<Vector3> positions, ReadOnlyMemory<uint> triangles) = (Positions, Triangles);
         (ReadOnlyMemory<Vector3> normals, ReadOnlyMemory<Vector2> coordinates) = (Normals.Corners, Coordinates.Corners);
         Corner[] kept = [.. Enumerable.Range(0, triangles.Length / 3).SelectMany(triangle => {
-            Corner[] outline = [.. Enumerable.Range(0, 3).SelectMany(at => Side((3 * triangle) + at, (3 * triangle) + ((at + 1) % 3)))];
+            Corner[] outline = [.. Enumerable.Range(0, 3).SelectMany(at => Side(3 * triangle + at, 3 * triangle + (at + 1) % 3))];
             return Enumerable.Range(1, int.Max(outline.Length - 2, 0)).SelectMany(at => new[] { outline[0], outline[at], outline[at + 1] });
         })];
         return kept.Length is 0 ? None : this with {
@@ -136,13 +136,13 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
             (int start, int next, int last) = ((int)corners[0], (int)corners[1], (int)corners[2]);
             (Vector3 first, Vector3 second) = (positions.Span[next] - positions.Span[start], positions.Span[last] - positions.Span[start]);
             (Vector2 near, Vector2 far) = (coordinates.Span[next] - coordinates.Span[start], coordinates.Span[last] - coordinates.Span[start]);
-            float turn = float.Sign((near.X * far.Y) - (far.X * near.Y));
+            float turn = float.Sign(near.X * far.Y - far.X * near.Y);
             foreach (uint corner in corners)
-                sums[corner] = (sums[corner].Across + (turn * ((first * far.Y) - (second * near.Y))), sums[corner].Up + (turn * ((second * near.X) - (first * far.X))));
+                sums[corner] = (sums[corner].Across + turn * (first * far.Y - second * near.Y), sums[corner].Up + turn * (second * near.X - first * far.X));
         }
 
         return sums.Zip(MemoryMarshal.ToEnumerable(Normals.Values), static (sum, normal) => {
-            Vector3 across = sum.Across - (normal * Vector3.Dot(normal, sum.Across));
+            Vector3 across = sum.Across - normal * Vector3.Dot(normal, sum.Across);
             Vector3 tangent = Vector3.Normalize(across.LengthSquared() > 0f ? across : Vector3.Cross(normal, float.Abs(normal.X) < 0.9f ? Vector3.UnitX : Vector3.UnitY));
             return new Vector4(tangent, Vector3.Dot(Vector3.Cross(normal, tangent), sum.Up) < 0f ? -1f : 1f);
         }).ToArray();

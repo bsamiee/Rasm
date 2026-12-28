@@ -9,7 +9,6 @@ using Grasshopper2.UI.Skinning;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
 

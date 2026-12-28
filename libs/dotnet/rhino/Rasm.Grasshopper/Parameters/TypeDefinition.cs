@@ -50,7 +50,7 @@ public abstract record TypeDefinition(Guid Id) {
         private static readonly Atom<Option<Installation>> s_plan = Atom(Option<Installation>.None);
         internal static TypeDefinition Definition { get; } = TMarker.Definition;
 
-        private static Fin<Installation> Plan => s_plan.Value.Match<Fin<Installation>>(Some: static ready => ready, None: Definition.Prepare<TMarker>);
+        private static Fin<Installation> Plan => s_plan.Value.Match(Some: static ready => ready, None: Definition.Prepare<TMarker>);
 
         private static Fin<Installation> Added(Installation plan, (object Subject, Func<Fin<Unit>> Add) step)
             => Try.lift(step.Add).Run().MapFail(error => Fault.Of(RhinoReason.Declined, (step.Subject, plan.Installed), inner: error))
@@ -78,7 +78,7 @@ public abstract record TypeDefinition(Guid Id) {
     internal static Option<TypeDefinition<T>> Declared<T>() where T : notnull => Assistant<T>().Map(static assistant => assistant.Definition);
 
     internal static string Explained<T>(string? info) where T : notnull
-        => Conversions.Present(string.Join(System.Environment.NewLine, Conversions.Present(info).ToSeq() + Assistant<T>().Map(static assistant => assistant.Accepts).IfNone([])))
+        => Conversions.Present(string.Join(Environment.NewLine, Conversions.Present(info).ToSeq() + Assistant<T>().Map(static assistant => assistant.Accepts).IfNone([])))
             .IfNone(static () => Naming.Format<T>(casing: Prose.GrammarCasing.Upper));
 
     public static Option<Func<Parameter<T>, Control>> Slider<T>() where T : notnull, IMinMaxValue<T> => DerivedDefaults<T>.Ranged(T.MinValue, T.MaxValue);

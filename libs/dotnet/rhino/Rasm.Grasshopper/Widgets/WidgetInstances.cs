@@ -5,7 +5,6 @@ using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
-using Grasshopper2.Undo;
 using Rasm.Editing;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;

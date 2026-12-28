@@ -55,7 +55,7 @@ public sealed record ParameterDefinition<T>(Guid Id) : ValueDefinition<T>(Id) wh
     public Seq<ParameterSetting<T>> Settings { get; init; }
     public Option<Grip<T>> Grip { get; init; }
     public Func<Tree<T>, IO<Tree<T>>> Collected { get; init; } = s_identity;
-    public Option<System.Action<Tree<T>, DisplayBag, CancellationToken>> Display { get; init; }
+    public Option<Action<Tree<T>, DisplayBag, CancellationToken>> Display { get; init; }
     public Func<Bake, Option<Bake>> Bakes { get; init; } = static bake => Some(bake);
 
     internal bool HandlesCollection => !ReferenceEquals(Collected, s_identity);
@@ -88,7 +88,7 @@ public abstract record ParameterSetting<T>(IIcon Icon) where T : notnull {
 public sealed record ParameterSetting<T, TValue>(Port<TValue> Value, IIcon Icon, Func<T, TValue, Fin<T>> Apply) : ParameterSetting<T>(Icon) where T : notnull where TValue : notnull {
     internal override Port Port => Value;
 
-    public System.Action<IDocumentObject> At(TValue value) => owner => owner.Hold(Value.Saved, value);
+    public Action<IDocumentObject> At(TValue value) => owner => owner.Hold(Value.Saved, value);
 
     internal override Option<Func<T, Fin<T>>> Change(IDocumentObject owner)
         => Value.Default.Bind(initial => Some(owner.Held(Value.Saved, initial)).Filter(held => !EqualityComparer<TValue>.Default.Equals(held, initial)))

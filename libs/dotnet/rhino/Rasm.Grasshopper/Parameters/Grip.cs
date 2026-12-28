@@ -17,7 +17,6 @@ using Rasm.RhinoCommon.Widgets;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
-using Rhino.Input.Custom;
 
 namespace Rasm.Grasshopper.Parameters;
 
@@ -182,7 +181,7 @@ public static class GripTool {
         => from scope in IO.env
            from hovered in atomIO(Option<(Guid Viewport, uint Projection, DragHit Hit)>.None)
            let window = new PointRequest { Guide = new Guide { Permits = GuidePermits.None } }
-               .OnMouseMove((GetPointMouseEventArgs args) => IO.lift(() => Hit(args.Viewport, args.WindowPoint, document, parameter, scope.Token)
+               .OnMouseMove(args => IO.lift(() => Hit(args.Viewport, args.WindowPoint, document, parameter, scope.Token)
                    .Map(hit => (args.Viewport.Id, args.Viewport.ChangeCounter, hit))).Bind(hit => hovered.SwapIO(_ => hit)).Map(unit))
                .OnDynamicDraw(args => IO.lift(() => hovered.Value
                    .Filter(held => held.Viewport == args.Viewport.Id && held.Projection == args.Viewport.ChangeCounter

@@ -177,10 +177,10 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
            select (camera, picture);
 
     private static IO<ReadOnlyMemory2D<double>> Depths(Seq<GeometryBase> shapes, CameraView view)
-        => (Scopes.Acquired(IO.lift(() => view.Projection()).OnMainThread)
+        => Scopes.Acquired(IO.lift(() => view.Projection()).OnMainThread)
             .Bind(projection => DepthReading.Read(
                 new DepthSource.Computed(projection, shapes.Map(static shape => (Id: 1u, Geometry: shape, Mesh: Option<MeshingParameters>.None)).Strict(), view.Pixels) { IncludeIds = false },
-                static reading => IO.pure(reading.Depths)))).Bracket();
+                static reading => IO.pure(reading.Depths))).Bracket();
 
     private static Picture Metered(PixelExtent extent, float meters, Func<int, int, double> depth) {
         float[] depths = GC.AllocateUninitializedArray<float>(extent.Width * extent.Height);

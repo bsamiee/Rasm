@@ -9,7 +9,6 @@ using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Settings;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.Input;
@@ -193,7 +192,7 @@ internal sealed record MenuRows<TState>(StateSource<TState> Source, TState State
 
     internal Seq<Seq<CommandItem<IO<Unit>>>> Groups(Seq<Row<TState>> rows) {
         Seq<Row<TState>> shown = rows.Filter(row => row.Shown(State)).Strict();
-        return shown.Filter(static row => !Parts(row)).Choose(row => Line(row)).Cons(shown.Filter(Parts).Bind(group => Groups(group.Children)));
+        return shown.Filter(static row => !Parts(row)).Choose(Line).Cons(shown.Filter(Parts).Bind(group => Groups(group.Children)));
 
         static bool Parts(Row<TState> row) => row is Group<TState> { Name.IsNone: true };
     }

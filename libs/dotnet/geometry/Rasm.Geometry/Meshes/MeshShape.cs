@@ -5,10 +5,9 @@ using Rasm.ClangSharp;
 using Rasm.Traversals;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
-namespace Rasm.Geometry.Meshes;
-
 using UnitsNet;
 
+namespace Rasm.Geometry.Meshes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed unsafe class MeshShape : IDisposable {
@@ -96,7 +95,7 @@ internal static unsafe class MeshCalls {
     }
 
     public static IO<Unit> Loaded
-        => IO.lift(() => Checked(NativeMethods.mesh_interface_verify(NativeMethods.InterfaceDigest), typeof(NativeMethods)))
+        => IO.lift(static () => Checked(NativeMethods.mesh_interface_verify(NativeMethods.InterfaceDigest), typeof(NativeMethods)))
             .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MeshReason.Missing, typeof(NativeMethods), inner: error) : error);
 
     public static uint Chosen(Option<int> stated) => stated.Match(Some: static index => (uint)index, None: static () => uint.MaxValue);

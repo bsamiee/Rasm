@@ -10,7 +10,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Forming;
 using Rasm.Materials.Maps;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -93,7 +92,7 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
     internal static IO<float> Decoding(Option<RhinoDoc> document)
         => document.Match(
             Some: static doc => Lights.PreProcessGamma(doc),
-            None: () => use(static () => new LinearWorkflow()).Map(static flow => flow.PreProcessGammaOn ? flow.PreProcessGamma : 1f).Bracket().OnMainThread);
+            None: static () => use(static () => new LinearWorkflow()).Map(static flow => flow.PreProcessGammaOn ? flow.PreProcessGamma : 1f).Bracket().OnMainThread);
 
     internal static IO<MaterialBake> Kept(MaterialBake asked, IO<MaterialMaps> maps) {
         UInt128 key = Digest().Integer(asked.Identity).Integer(asked.Build).Single(asked.Gamma).GetCurrentHashAsUInt128();

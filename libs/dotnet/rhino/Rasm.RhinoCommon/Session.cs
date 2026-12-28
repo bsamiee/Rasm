@@ -392,7 +392,7 @@ public static class Session {
     public static Unit Failed(Error error, [CallerMemberName] string operation = "") => ResolvePrimary().Iter(bound => bound.Logger.Failed(error, operation));
 
     public static IO<T> Waited<T>(AsyncLazy<T> pending, [CallerMemberName] string operation = "")
-        => pending.IsValueFactoryCompleted ? IO.lift(scope => pending.GetValue(scope.Token)) : Waited<T>(pending.GetValueAsync, operation);
+        => pending.IsValueFactoryCompleted ? IO.lift(scope => pending.GetValue(scope.Token)) : Waited(pending.GetValueAsync, operation);
 
     public static IO<T> Waited<T>(Func<CancellationToken, Task<T>> wait, [CallerMemberName] string operation = "")
         => IO.lift(() => Fault.Unless(
@@ -403,7 +403,7 @@ public static class Session {
             .Bind(_ => IO.liftAsync(environment => wait(environment.Token)));
 
     public static IO<Task<Fin<T>>> Detached<T>(IO<T> work)
-        => IO.lift(environment => OutcomeAsync(Begin<T>(nameof(Detached), None, async held => {
+        => IO.lift(environment => OutcomeAsync(Begin(nameof(Detached), None, async held => {
             using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
                 environment.Token, held.Map(static owner => owner.Scope.Token).IfNone(CancellationToken.None));
             try {

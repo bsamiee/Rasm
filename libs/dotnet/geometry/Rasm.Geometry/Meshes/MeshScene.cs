@@ -4,10 +4,9 @@ using Rasm.ClangSharp;
 using Rasm.Traversals;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
-namespace Rasm.Geometry.Meshes;
-
 using UnitsNet;
 
+namespace Rasm.Geometry.Meshes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MeshPlacement(MeshShape Shape) {

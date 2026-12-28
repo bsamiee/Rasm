@@ -9,7 +9,6 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Display.Drawing;
 
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record DrawnLength {
@@ -141,7 +140,7 @@ public static class FrameDrawing {
     // --- [PIXELS]
 
     extension(PostProcessFrameBufferEventArgs args) {
-        public unsafe Fin<Unit> Read(Action<PixelView> read, bool alpha = false, bool bottomUp = false) {
+        public Fin<Unit> Read(Action<PixelView> read, bool alpha = false, bool bottomUp = false) {
             if (args.FrameBufferSize is not { Width: > 0, Height: > 0 } size)
                 return Fault.Of(RhinoReason.Missing, args.FrameBufferSize);
             DisplayPixelFormat format = DisplayPixelFormat.Bgra8;

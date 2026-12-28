@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -149,7 +148,7 @@ internal sealed class Reader {
 
     internal View Searched(View body, Seq<(Bound<TextSelection> Into, System.Range At)> hits, Seq<View> beside = default) {
         Option<int> current = Standing(static (hit, held) => (hit.Start.Value, hit.End.Value) == held.Range);
-        return _query.Map<View>(query => new View.Flex(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Horizontal, [
+        return _query.Map(query => new View.Flex(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Horizontal, [
             new TextField(query) { Kind = ControlKind.Search, Submitted = Some<Func<string, IO<Unit>>>(_ => Step(1).IfNone(unitIO)) }.Stretched(PhysicalAxis.Horizontal),
             .. query.Value.Exists(static text => text.Length > 0) ? Counted().Cons(Steps("Find.Previous", "Find.Next", Step)) : [],
             .. beside,

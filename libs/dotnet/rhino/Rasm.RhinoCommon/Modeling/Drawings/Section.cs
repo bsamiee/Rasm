@@ -188,10 +188,9 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
              from pieces in placed.Pieces.MapM(piece => Prepared(piece, tolerances.Absolute, cache, token))
              let clips = ClipCuts ? placed.Subject.Clips.Distinct().Strict() : []
              from rows in stations.Map(static (station, at) => (station.Frame, Index: at)).MapM(row => {
-                 IO<(Seq<Curve> Curves, Seq<Point3d> Points)> cut = pieces.MapM((Func<Plane, (bool Accepted, Curve[] Curves, Point3d[] Points)> intersect) =>
-                     from raw in Scopes.Captured(() => intersect(row.Frame), static result => result.Curves ?? [])
+                 IO<(Seq<Curve> Curves, Seq<Point3d> Points)> cut = pieces.MapM(intersect => from raw in Scopes.Captured(() => intersect(row.Frame), static result => result.Curves ?? [])
                      from accepted in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(raw.Accepted, RhinoReason.Declined, (index, row.Frame), row.Index))
-                     from curves in Calls.Many<Curve>(() => raw.Curves, minimum: 0)
+                     from curves in Calls.Many(() => raw.Curves, minimum: 0)
                      select (Curves: curves, Points: Conversions.Rows(raw.Points))).Map(static made => (made.Bind(static piece => piece.Curves).Strict(), made.Bind(static piece => piece.Points).Strict()));
                  return (clips.IsEmpty ? cut : Clipped(cut, clips, tolerances.Absolute)).Bind(visible => visible.Curves.IsEmpty && visible.Points.IsEmpty
                      ? IO.pure(Option<SectionProfile>.None)
@@ -248,7 +247,7 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
 
     private static IO<Hatch> Hatched(Plane plane, SectionHatch pattern, Brep cap, int face, EnvIO parent, CancellationToken token)
         => from active in token.Active
-           from made in Scopes.Acquired(Calls.Of<Hatch>(() => Hatch.CreateFromBrep(cap, face, pattern.PatternIndex, 0d, pattern.Scale, plane.Origin))).Scoped(Some(parent))
+           from made in Scopes.Acquired(Calls.Of(() => Hatch.CreateFromBrep(cap, face, pattern.PatternIndex, 0d, pattern.Scale, plane.Origin))).Scoped(Some(parent))
            from rotated in IO.lift(() => {
                Vector3d direction = double.Cos(pattern.Rotation) * plane.XAxis + double.Sin(pattern.Rotation) * plane.YAxis;
                made.PatternRotation = double.Atan2(direction * made.Plane.YAxis, direction * made.Plane.XAxis);

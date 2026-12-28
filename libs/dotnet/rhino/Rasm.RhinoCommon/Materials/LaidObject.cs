@@ -15,7 +15,6 @@ using Rasm.Materials.Forming;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents.Attachments;
-using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
@@ -83,7 +82,7 @@ internal sealed record LaidObject {
     }
 
     private static float Turn(ReadOnlySpan<Vector2> corners, int face)
-        => Vector2.Cross(corners[(3 * face) + 1] - corners[3 * face], corners[(3 * face) + 2] - corners[3 * face]);
+        => Vector2.Cross(corners[3 * face + 1] - corners[3 * face], corners[3 * face + 2] - corners[3 * face]);
 
     // --- [LAYING]
 
@@ -214,7 +213,7 @@ internal sealed record LaidObject {
 
     private IO<Rectangle> Changed(Chart before, Chart after, MaterialProgram program, Vector4[] points, int finer, UnitsNet.Length pitch) {
         int width = after.Part.Area.Width;
-        double reach = double.Max(program.Radii.Map(static radius => radius.Meters.ToDouble()).Max(0d), program.Width.Meters.ToDouble() / 16d) + (Margin * finer * pitch.Meters.ToDouble());
+        double reach = double.Max(program.Radii.Map(static radius => radius.Meters.ToDouble()).Max(0d), program.Width.Meters.ToDouble() / 16d) + Margin * finer * pitch.Meters.ToDouble();
         return from bricks in before.Overrides.Units == after.Overrides.Units && before.Overrides.Lots == after.Overrides.Lots
                    ? IO.pure(Seq<BoundingBox>()) : Units()
                let area = (bricks + Marks(before, after) + Marks(after, before)).Fold(BoundingBox.Empty, static (box, mark) => BoundingBox.Union(box, mark))
@@ -277,7 +276,7 @@ internal sealed record LaidObject {
            from charts in IO.lift(() => new uint[points.Length])
            from onward in Written(atlas, 1, part.Area, () => new Span2D<Vector4>(points, part.Area.Height, part.Area.Width), () => new Span2D<uint>(charts, part.Area.Height, part.Area.Width))
            select (ContentKeys.Of("LaidDomain", hash => hash.Integer(_stated).Integer(Overrides.Seed.To()).Rows(part.Zones, static (rows, zone) => rows.Integer(zone.Digest))
-               .Bytes(MemoryMarshal.AsBytes<int>([
+               .Bytes(MemoryMarshal.AsBytes([
                    finer, part.Area.Width, part.Area.Height, part.Window.X - part.Area.X, part.Window.Y - part.Area.Y, part.Window.Width, part.Window.Height,
                ])).Bytes(MemoryMarshal.AsBytes(points.AsSpan())).Bytes(MemoryMarshal.AsBytes(charts.AsSpan())).Bytes(MemoryMarshal.AsBytes(onward.Span))
                .Rows(known, static (rows, plane) => rows.Integer((int)plane.Property).Single(plane.Radius).Integer(plane.Values.Digest))), points);
@@ -292,12 +291,12 @@ internal sealed record LaidObject {
     private int[] Faces(Rectangle window, PixelExtent extent) {
         Vector2 At(int corner) => _body.Coordinates.Values.Span[(int)_body.Triangles.Span[corner]];
         return [.. Enumerable.Range(0, _body.Triangles.Length / 3).Where(face => {
-            Vector2 middle = (At(3 * face) + At((3 * face) + 1) + At((3 * face) + 2)) / 3f;
+            Vector2 middle = (At(3 * face) + At(3 * face + 1) + At(3 * face + 2)) / 3f;
             return window.Contains((int)(extent.Width * middle.X), (int)(extent.Height * (1f - middle.Y))) && Triangle(face).Area > 0d;
         })];
     }
 
-    private Triangle3d Triangle(int face) => new(_corners[3 * face], _corners[(3 * face) + 1], _corners[(3 * face) + 2]);
+    private Triangle3d Triangle(int face) => new(_corners[3 * face], _corners[3 * face + 1], _corners[3 * face + 2]);
 
     // --- [STROKES]
 
@@ -318,7 +317,7 @@ internal sealed record LaidObject {
                 return (Face: row, Along: weights.X, Beside: weights.Y, Above: height, Past: distance);
             }).MinBy(static row => row.Past);
             Vector2 start = _places[3 * face];
-            return new Vector3(start + ((float)along * (_places[(3 * face) + 1] - start)) + ((float)beside * (_places[(3 * face) + 2] - start)), (float)(-above * meters));
+            return new Vector3(start + (float)along * (_places[3 * face + 1] - start) + (float)beside * (_places[3 * face + 2] - start), (float)(-above * meters));
         };
     }
 
@@ -340,11 +339,11 @@ internal sealed record LaidObject {
     private static (Complex X, Complex Y, Complex Origin, double Away) Under<T>(Placed<T> drawing, Bounds bounds, Func<Point3d, Vector3> place) {
         (Complex middle, double reach) = (bounds.Center.Planar, double.Max(bounds.HalfSize.X, bounds.HalfSize.Y));
         if (reach is not (> 0d and < double.PositiveInfinity)) return (Complex.One, Complex.ImaginaryOne, Complex.Zero, double.PositiveInfinity);
-        (Vector3 center, Vector3 across, Vector3 up) = (At(middle), At(middle + reach), At(middle + (Complex.ImaginaryOne * reach)));
+        (Vector3 center, Vector3 across, Vector3 up) = (At(middle), At(middle + reach), At(middle + Complex.ImaginaryOne * reach));
         (Complex x, Complex y) = ((Upright(across) - Upright(center)) / reach, (Upright(up) - Upright(center)) / reach);
-        return (x, y, Upright(center) - (middle.Real * x) - (middle.Imaginary * y), float.Max(float.Abs(center.Z), float.Max(float.Abs(across.Z), float.Abs(up.Z))));
+        return (x, y, Upright(center) - middle.Real * x - middle.Imaginary * y, float.Max(float.Abs(center.Z), float.Max(float.Abs(across.Z), float.Abs(up.Z))));
 
-        Vector3 At(Complex at) => place(drawing.Origin + (at.Real * drawing.X) + (at.Imaginary * drawing.Y));
+        Vector3 At(Complex at) => place(drawing.Origin + at.Real * drawing.X + at.Imaginary * drawing.Y);
 
         static Complex Upright(Vector3 at) => new(at.X, -at.Y);
     }
@@ -372,14 +371,14 @@ internal sealed record LaidObject {
     private (bool Faced, Transform Round) Round(WallStone stone, int[] faces) {
         const double Same = 0.999d;
         Point3d At(int index) => Measured.Placement * _corners[index];
-        Seq<(Point3d A, Point3d B, Point3d C)> parts = toSeq(faces).Map(face => (A: At(3 * face), B: At((3 * face) + 1), C: At((3 * face) + 2))).Strict();
+        Seq<(Point3d A, Point3d B, Point3d C)> parts = toSeq(faces).Map(face => (A: At(3 * face), B: At(3 * face + 1), C: At(3 * face + 2))).Strict();
         Seq<Vector3d> normals = parts.Map(static part => Vector3d.CrossProduct(part.B - part.A, part.C - part.A)).Strict();
         Vector3d normal = normals.Fold(Vector3d.Zero, static (sum, part) => sum + part);
-        Point3d middle = Point3d.Origin + parts.Zip(normals).Fold(Vector3d.Zero, static (sum, part) => sum + (part.Second.Length / 3d * (Vector3d)(part.First.A + part.First.B + part.First.C))) / normals.Sum(static part => part.Length);
+        Point3d middle = Point3d.Origin + parts.Zip(normals).Fold(Vector3d.Zero, static (sum, part) => sum + part.Second.Length / 3d * (Vector3d)(part.First.A + part.First.B + part.First.C)) / normals.Sum(static part => part.Length);
         _ = normal.Unitize();
         (double toward, Rhino.Geometry.Plane face) = (stone.Face.ZAxis * normal, new Rhino.Geometry.Plane(stone.Face.Origin, stone.Face.XAxis, Vector3d.CrossProduct(-stone.Face.ZAxis, stone.Face.XAxis)));
         Vector3d along = double.Abs(stone.Face.XAxis * normal) < double.Sqrt(0.5d) ? stone.Face.XAxis : stone.Face.ZAxis;
-        Rhino.Geometry.Plane side = new(middle, along - (along * normal * normal), Vector3d.CrossProduct(normal, along));
+        Rhino.Geometry.Plane side = new(middle, along - along * normal * normal, Vector3d.CrossProduct(normal, along));
         double broad = 2d * parts.Bind(static part => Seq(part.A, part.B, part.C)).Map(point => double.Abs((point - middle) * side.YAxis)).Max(0d);
         return (double.Abs(toward) > Same, toward < -Same ? Transform.Identity
             : Transform.PlaneToPlane(face, side) * (toward > Same ? Transform.Identity : Transform.Scale(face.Origin, double.Max(1d, broad / stone.Width))));
@@ -394,7 +393,7 @@ internal sealed record LaidObject {
     private IO<ReadOnlyMemory<imaging_continuation>> Written(MeshAtlas atlas, int finer, Rectangle area, Func<Span2D<Vector4>> points, Func<Span2D<uint>> charts) {
         const int Band = 1 << 22;
         int width = finer * area.Width;
-        return toSeq(Enumerable.Range(0, finer * area.Height).Chunk(int.Max(1, Band / width))).Map(band => (Rows: band, Window: new Rectangle(finer * area.X, (finer * area.Y) + band[0], width, band.Length))).MapM(band =>
+        return toSeq(Enumerable.Range(0, finer * area.Height).Chunk(int.Max(1, Band / width))).Map(band => (Rows: band, Window: new Rectangle(finer * area.X, finer * area.Y + band[0], width, band.Length))).MapM(band =>
             from read in new MeshPlaces.Texels(atlas) { Window = band.Window }.Surface(MeshRows.Sites | MeshRows.Charts)
             from written in IO.lift(environment => ignore(Parallel.ForEach(band.Rows, new ParallelOptions { CancellationToken = environment.Token }, row => {
                 int first = (row - band.Rows[0]) * width;
@@ -415,7 +414,7 @@ internal sealed record LaidObject {
 
     private static Vector2 On(ReadOnlySpan<Vector2> corners, mesh_site site) {
         ReadOnlySpan<Vector2> face = corners.Slice(3 * (int)site.triangle, 3);
-        return face[0] + (site.weights.X * (face[1] - face[0])) + (site.weights.Y * (face[2] - face[0]));
+        return face[0] + site.weights.X * (face[1] - face[0]) + site.weights.Y * (face[2] - face[0]);
     }
 }
 
@@ -455,7 +454,7 @@ internal sealed record LaidSheet {
     }
 
     internal Point2d At(Rectangle place, Point2d at)
-        => new((place.X + (at.X * place.Width)) / _extent.Width, 1d - ((place.Y + ((1d - at.Y) * place.Height)) / _extent.Height));
+        => new((place.X + at.X * place.Width) / _extent.Width, 1d - (place.Y + (1d - at.Y) * place.Height) / _extent.Height);
 
     // --- [MAPS]
 

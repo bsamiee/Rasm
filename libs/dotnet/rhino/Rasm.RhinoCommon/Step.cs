@@ -169,7 +169,7 @@ public static class Step {
         public Fin<Seq<ComponentIndex>> Within(Seq<ComponentIndex> components) {
             FrozenDictionary<ComponentIndexType, Option<Func<int, bool>>> tests = components.Map(static component => component.ComponentIndexType).Distinct()
                 .ToFrozenDictionary(static kind => kind, kind => Tested(geometry, kind));
-            return Calls.Each(components, (component, at) => tests[component.ComponentIndexType].Match<Fin<ComponentIndex>>(
+            return Calls.Each(components, (component, at) => tests[component.ComponentIndexType].Match(
                 Some: holds => Fault.Unless(holds(component.Index), RhinoReason.OutOfRange, (component, Geometry: geometry.ObjectType), at).Map(_ => component),
                 None: () => Fault.Of(RhinoReason.Mismatched, (Component: component.ComponentIndexType, Geometry: geometry.ObjectType), at)));
         }

@@ -154,7 +154,7 @@ public sealed record DocumentView(string Source) : View.Component {
                 .Bind(static width => width is [.. var share, '%'] && float.TryParse(share, CultureInfo.InvariantCulture, out float percent) ? Some(percent) : None)
                 .Map<Sizing>(static percent => new Sizing.Share(Fraction.Clamped(percent / 100f))).IfNone(Sizing.Content)).Strict();
             View grid = new Grid(new Tracks(toSeq(Range(0, columns)).Map(index => widths.At(index).IfNone(Sizing.Content)).Strict()),
-                lines.Map(line => toSeq(line.Cells).Map<View>(Cell).Strict()).Strict()) {
+                lines.Map(line => toSeq(line.Cells).Map(Cell).Strict()).Strict()) {
                 Accessibility = new() { Role = AccessibilityRole.Grid, Grid = new AccessibilityGrid { RowCount = lines.Count, ColumnCount = columns } },
             };
             return Optional(table.Caption).Map<View>(caption => new Flex(PhysicalAxis.Vertical, Stacked(caption), grid)).IfNone(grid);

@@ -66,7 +66,7 @@ internal sealed class ViewportArea : IDisposable {
     private ViewportArea(RhinoDoc doc, OverlayHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets, IO<Seq<BoundingBox>> subjects,
         Ref<HashMap<uint, CameraSample>> pictures) {
         (_doc, _host, _viewports, _targets, _subjects, _pictures) = (doc, host, viewports, targets, subjects, pictures);
-        Frames = new FramedPanes(doc, viewports, Sent, key => _placed.Value.Targets.Find(key));
+        Frames = new FramedPanes(doc, viewports, Sent, _placed.Value.Targets.Find);
     }
 
     internal FramedPanes Frames { get; }
@@ -205,7 +205,7 @@ internal sealed class ViewportArea : IDisposable {
     }
 
     private static Seq<SKRect> Placed(Seq<BoundingBox> subjects, RhinoView view, StageRegion region)
-        => subjects.Filter(box => view.ActiveViewport.IsVisible(box)).Map(box => SKRect.Intersect(region.Frame, Placed(view, region, box)))
+        => subjects.Filter(view.ActiveViewport.IsVisible).Map(box => SKRect.Intersect(region.Frame, Placed(view, region, box)))
             .Filter(static frame => frame.Width > 0f || frame.Height > 0f).Strict();
 
     private static SKRect Placed(RhinoView view, StageRegion region, BoundingBox box) {

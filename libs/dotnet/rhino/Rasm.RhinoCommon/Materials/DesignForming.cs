@@ -3,12 +3,10 @@ using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Forming;
 using Rasm.Materials.Maps;
-using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Materials;
 using Rhino;
 
@@ -60,6 +58,6 @@ public class DesignForming {
         return maps.Evaluate(new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb), MaterialProperty.Color, [MaterialProperty.CoatSlope],
             (texel, color) => new Vector4(color.AsVector3() * Falling(Vector3.Normalize(new Vector3(-texel.coat_slope.X, texel.coat_slope.Y, 1f))) / facing, color.W));
 
-        Vector3 Falling(Vector3 normal) => lamps.Aggregate(sky, (held, lamp) => held + (float.Max(0f, Vector3.Dot(normal, lamp.Toward)) * lamp.Light));
+        Vector3 Falling(Vector3 normal) => lamps.Aggregate(sky, (held, lamp) => held + float.Max(0f, Vector3.Dot(normal, lamp.Toward)) * lamp.Light);
     }
 }

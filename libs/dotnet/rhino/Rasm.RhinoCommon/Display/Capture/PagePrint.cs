@@ -70,7 +70,7 @@ public sealed record PagePrint {
         (UnitsNet.Length Width, UnitsNet.Length Height) page, SheetBounds area, Seq<PrintPaper> papers, ScaleSeries series, double density) {
         Seq<PagePrint> media = toSeq(papers.Choose(paper => Validated(paper, density, page: page).ToOption())
             .OrderBy(static print => print.Paper.Width * print.Paper.Height)
-            .ThenByDescending(print => print.Paper.Width > print.Paper.Height == page.Width > page.Height));
+            .ThenByDescending(print => (print.Paper.Width > print.Paper.Height) == (page.Width > page.Height)));
         return toSeq(series.Members.OrderDescending()).Choose(scale => media.Map(print => print with { Scale = scale }).Find(print => print.Keeps(area))).Head;
     }
 

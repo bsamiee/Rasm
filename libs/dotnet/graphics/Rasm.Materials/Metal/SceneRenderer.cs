@@ -15,7 +15,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Forming;
-using Rasm.Materials.Interchange;
 using Rasm.Metal;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pipelines;
@@ -124,7 +123,7 @@ public sealed class SceneRenderer : IDisposable {
 
     public IO<Option<SceneFrame>> Follow(object subject, MaterialScene scene, SceneTarget target, Func<SceneFrame, IO<Unit>>? shown = null, SceneSampling? sampling = null, WorkPace? pace = null, int steps = int.MaxValue)
         => (from stream in use(IO.lift(() => Kept(_streams, subject, _ => new SceneStream(Library, _opened))))
-            from asked in IO.lift(() => stream.Value.Ask())
+            from asked in IO.lift(stream.Value.Ask)
             from frame in Apart(Library.Renderer.Bind(renderer => stream.Value.Follow(new(renderer, scene, target, sampling ?? SceneSampling.Moving, pace ?? WorkPace.Shared) { Shown = shown, Steps = steps }, asked)))
             select frame).Bracket();
 

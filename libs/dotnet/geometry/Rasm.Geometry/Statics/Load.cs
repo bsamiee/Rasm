@@ -100,7 +100,7 @@ public sealed record Load(Complex At, Complex Force) {
         Seq<(int Block, double Volume, Complex Moment)> Between(double from, double to, (double At, double Height, double Depth) first, (double At, double Height, double Depth) last) {
             (double enter, double leave) = ((from - first.At) / (last.At - first.At), (to - first.At) / (last.At - first.At));
             (double Start, double End) top = (double.Lerp(first.Height, last.Height, enter), double.Lerp(first.Height, last.Height, leave));
-            (double Start, double End) depth = (double.Lerp(first.Depth, last.Depth, enter), double.Lerp(first.Depth, last.Depth, leave));
+            (double Start, double End) = (double.Lerp(first.Depth, last.Depth, enter), double.Lerp(first.Depth, last.Depth, leave));
             Seq<(int Block, double Start, double End)> under = toSeq(index.Query(new Envelope(from, to, 0d, 0d))).Filter(floor => floor.Start.Real <= from && floor.End.Real >= to)
                 .Map(floor => (floor.Block, Height(floor, from), Height(floor, to))).Strict();
             Seq<(double Start, double End)> lines = top.Cons(under.Map(static row => (row.Start, row.End))).Strict();
@@ -113,7 +113,7 @@ public sealed record Load(Complex At, Complex Force) {
                     .Map(row => Seq(0, 1).Fold((row.Block, Volume: 0d, Moment: Complex.Zero), (sum, node) => {
                         double at = double.Lerp(part.First, part.Second, s_columns.GetAbscissa(node));
                         (double above, double below) = (double.Lerp(top.Start, top.End, at), double.Lerp(row.Start, row.End, at));
-                        double volume = s_columns.GetWeight(node) * (part.Second - part.First) * (to - from) * (above - below) * double.Lerp(depth.Start, depth.End, at);
+                        double volume = s_columns.GetWeight(node) * (part.Second - part.First) * (to - from) * (above - below) * double.Lerp(Start, End, at);
                         return (sum.Block, sum.Volume + volume, sum.Moment + volume * new Complex(double.Lerp(from, to, at), (above + below) / 2d));
                     }));
             });

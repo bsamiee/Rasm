@@ -29,7 +29,7 @@ public sealed record DefinitionSummary(PluginRequirements Requirements, Seq<(Gui
 
     private static readonly Guid s_scribble = GrasshopperIO.IO.GetIoId(typeof(ScribbleObject));
     private static readonly HashMap<Guid, Seq<string>> s_pathKeys = HashMap(
-        (GrasshopperIO.IO.GetIoId(typeof(ImageSamplerObject)), Seq<string>(nameof(ImageSamplerObject.ImageUri))),
+        (GrasshopperIO.IO.GetIoId(typeof(ImageSamplerObject)), Seq(nameof(ImageSamplerObject.ImageUri))),
         (GrasshopperIO.IO.GetIoId(typeof(DataFromFile)), toSeq(Enum.GetNames<FileSlot>()).Map(static slot => $"Slot{slot}").Strict()));
 
     private static readonly Seq<(FileContents Part, string Entry)> s_entries = [

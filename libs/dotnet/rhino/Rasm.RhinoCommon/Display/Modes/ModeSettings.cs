@@ -79,8 +79,8 @@ internal static class ModeSettings {
         Host(static style => style.Shading.HatchPixels, static host => Hatch(host).Pixels, static (host, value) => Hatch(host, (Hatch(host).Strength, value))),
         Row(static style => style.Shading.ParallelLines, new ModeKey(Shading, "ShadingEffect"), static text => ModeValue.Number<int>(text).Map(static effect => effect is 1),
             static on => on ? 1 : 0),
-        Row(static style => style.Shading.ParallelLinePixels, new ModeKey(Shading, "ParallelLineWidth"), ModeValue.Number<byte>, static value => (int)value),
-        Row(static style => style.Shading.ParallelLineSeparation, new ModeKey(Shading, "ParallelLineSeparation"), ModeValue.Number<byte>, static value => (int)value),
+        Row(static style => style.Shading.ParallelLinePixels, new ModeKey(Shading, "ParallelLineWidth"), ModeValue.Number<byte>, static value => value),
+        Row(static style => style.Shading.ParallelLineSeparation, new ModeKey(Shading, "ParallelLineSeparation"), ModeValue.Number<byte>, static value => value),
         Row(static style => style.Shading.ParallelLineRotation, new ModeKey(Shading, "ParallelLineRotation"), ModeValue.Number<int>, static value => value),
         Limited(static style => style.Front.Source, [ViewportFaceSource.Object, ViewportFaceSource.RenderMaterial, ViewportFaceSource.SingleColor, ViewportFaceSource.CustomMaterial], static field => Host(field,
             static host => (host.UseAssignedObjectMaterial, host.UseCustomObjectMaterial, host.UseCustomObjectColor) switch {
@@ -401,7 +401,7 @@ internal static class ModeSettings {
     private static ModeSetting Limited<T>(Property<ViewportStyle, Option<T>> field, Seq<T> values, ModeSetting setting) where T : notnull
         => setting with {
             Choices = DomainRule.Of<ViewportStyle, Option<T>>(field.Key, _ => new Domain<Option<T>>.Offered([None, .. values.Map(Some)])),
-            Write = (change, attributes) => field.Read(change).Flatten().Filter(value => !values.Exists(allowed => EqualityComparer<T>.Default.Equals(allowed, value))).Match<Fin<HashMap<ModeKey, ModeValue>>>(
+            Write = (change, attributes) => field.Read(change).Flatten().Filter(value => !values.Exists(allowed => EqualityComparer<T>.Default.Equals(allowed, value))).Match(
                 Some: value => Fault.Of(RhinoReason.Unsupported, (field.Key, Value: value)),
                 None: () => setting.Write(change, attributes)),
         };
@@ -440,7 +440,7 @@ internal static class ModeSettings {
 
     private static ModeSetting Pixels(Expression<Func<ViewportStyle, Option<float>>> field, Expression<Func<DisplayPipelineAttributes, int>> member) {
         (Func<DisplayPipelineAttributes, int> read, Action<DisplayPipelineAttributes, int> write) = Opened(member);
-        return Host(field, attributes => (float)read(attributes), (attributes, value) => write(attributes, PixelCount(value)));
+        return Host(field, attributes => read(attributes), (attributes, value) => write(attributes, PixelCount(value)));
     }
 
     private static int PixelCount(float width) => width > 0f ? int.Max(1, int.CreateSaturating(float.Round(width, MidpointRounding.AwayFromZero))) : 0;

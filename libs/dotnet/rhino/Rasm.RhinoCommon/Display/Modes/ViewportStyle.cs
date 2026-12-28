@@ -149,10 +149,10 @@ public sealed record ViewportStyle : IDomains<ViewportStyle> {
 
 public enum RendererBackground {
     ByDocument = -1,
-    SolidColor = (int)BackgroundStyle.SolidColor,
-    Wallpaper = (int)BackgroundStyle.WallpaperImage,
-    Gradient = (int)BackgroundStyle.Gradient,
-    Environment = (int)BackgroundStyle.Environment,
+    SolidColor = BackgroundStyle.SolidColor,
+    Wallpaper = BackgroundStyle.WallpaperImage,
+    Gradient = BackgroundStyle.Gradient,
+    Environment = BackgroundStyle.Environment,
 }
 
 public sealed record ViewportBackground {
@@ -611,7 +611,7 @@ public sealed record ViewportContours {
     internal static ViewportContours Read(rhino_mode_iso effect)
         => new() {
             Enabled = true, Mode = (IsoDrawMode)effect.mode, Frequency = effect.frequency, Bands = toSeq(effect.bands[..effect.used_band_count].ToArray()).Map(Native.Argb).Strict(),
-            GapColor = Native.Argb(effect.gap_color), GapSize = effect.gap_size, DiscardGap = Some<bool>(effect.discard_gap), Falloff = effect.falloff,
+            GapColor = Native.Argb(effect.gap_color), GapSize = effect.gap_size, DiscardGap = Some(effect.discard_gap), Falloff = effect.falloff,
             RotationRadians = effect.rotation_radians, Point = effect.point, Direction = effect.direction,
         };
 

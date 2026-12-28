@@ -189,7 +189,7 @@ public static class SceneImaging {
         public static IO<LightingSetup> Around(RhinoDoc doc, RigTarget target, RigBasis basis)
             => from lights in LightRig.Standing(doc, target, basis)
                from shining in IO.lift(Fault.Unless(!lights.IsEmpty, RhinoReason.Missing, nameof(LightRig)))
-               from gamma in Documents.Objects.Lights.PreProcessGamma(doc)
+               from gamma in Lights.PreProcessGamma(doc)
                select LightingSetup.Around(lights, gamma);
 
         public static LightingSetup Around(Seq<RigLight> lights, float gamma)

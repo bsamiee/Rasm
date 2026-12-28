@@ -26,7 +26,7 @@ namespace Rasm.RhinoCommon.PlugIns.Commands;
 
 public sealed record CommandDefinition {
     public CommandDefinition(string englishName, Func<CommandRun, IO<Unit>> body)
-        : this(englishName, (CommandBody owner) => Hosted<DocumentHost>(owner, body)) { }
+        : this(englishName, owner => Hosted<DocumentHost>(owner, body)) { }
 
     private CommandDefinition(string englishName, Func<CommandBody, Command> host) => (EnglishName, Host) = (englishName, host);
 
@@ -56,18 +56,18 @@ public sealed record CommandDefinition {
         Seq<Property<TSettings>> options = default, Option<Seq<Property<TSettings>>> remembered = default, Func<TSettings, Fin<Unit>>? ready = null, Seq<Row<TSettings>> rows = default)
         where TSettings : notnull {
         CommandOptions<TSettings> held = new((options.IsEmpty && rows.IsEmpty ? Property.Derived<TSettings>() : options).Map(static Row<TSettings> (property) => Row.Of(property)) + rows, Some(start), Optional(ready));
-        return new(englishName, (CommandRun run) => held.Run(run, start, remembered.IfNone(held.Properties), body)) { Options = held };
+        return new(englishName, run => held.Run(run, start, remembered.IfNone(held.Properties), body)) { Options = held };
     }
 
     public static CommandDefinition Selecting(
         string englishName, Func<RhinoObject, bool> filter, Func<RhinoObject, Seq<ComponentIndex>>? parts = null, Action<SelCommand>? configure = null)
-        => new(englishName, (CommandBody owner) => Hosted<SelectionHost>(owner, filter, parts ?? (static _ => []))) {
+        => new(englishName, owner => Hosted<SelectionHost>(owner, filter, parts ?? (static _ => []))) {
             Configure = Optional(configure).Map<Action<Command>>(static apply => command => apply((SelCommand)command)),
         };
 
     public static CommandDefinition Transforming(string englishName, string prompt, Func<CommandRun, TransformObjectList, IO<(Transform Xform, bool Copy)>> body,
         ObjectType filter = ObjectType.AnyObject, bool autoHistory = true, bool resetGripsOnCopy = false)
-        => new(englishName, (CommandBody owner) => Hosted<TransformationHost>(owner, prompt, body, filter, autoHistory, resetGripsOnCopy));
+        => new(englishName, owner => Hosted<TransformationHost>(owner, prompt, body, filter, autoHistory, resetGripsOnCopy));
 
     public CommandDefinition Offering<TState>(params Seq<Property<TState>> properties) where TState : notnull => Offering(properties.Map(static Row<TState> (property) => Row.Of(property)));
 
@@ -206,9 +206,9 @@ internal sealed record CommandOptions<TState>(Seq<Row<TState>> Rows, Option<TSta
                 from value in given is T typed ? Some(typed) : None
                 from word in PromptOptions.WordOf(PromptOptions.Offered(domain), value, state.Map<Func<T, string>>(held => item => field.Face(held, item).Name))
                 select (value, word);
-            return from entered in chosen.Match<Fin<Option<T>>>(Some: static held => Some(held.Value), None: () => step.Value.Decoded(domain, state.Bind(property.Read), option))
+            return from entered in chosen.Match(Some: static held => Some(held.Value), None: () => step.Value.Decoded(domain, state.Bind(property.Read), option))
                    from next in (from held in known from typed in entered select property.Written(held, typed)).Traverse(static made => made).As()
-                   from text in chosen.Match<Fin<string>>(Some: static held => $"_{held.Word}", None: () => step.Value.Text(domain.EffectiveScale.Notation))
+                   from text in chosen.Match(Some: static held => $"_{held.Word}", None: () => step.Value.Text(domain.EffectiveScale.Notation))
                    select (next || state, text);
         }
     }

@@ -5,13 +5,11 @@ using LanguageExt.Traits.Domain;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.PlugIns.Input;
-using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Storage.Digests;
 using Rhino;
 using Rhino.DocObjects;
@@ -119,7 +117,7 @@ public sealed record MaterialOverrides(MaterialSeed Usual) {
 
     public Fin<MaterialDesign> In(Guid material, MaterialDesign design)
         => States.Find(material).Match(
-            Some: state => state.Match<Fin<MaterialDesign>>(
+            Some: state => state.Match(
                 Some: name => design.States.Exists(row => string.Equals(row.Name, name, StringComparison.Ordinal)) ? design.In(name) : design,
                 None: () => design.Whole()),
             None: () => design);

@@ -2,10 +2,9 @@ using System.Drawing;
 using Rasm.ClangSharp;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
-namespace Rasm.Geometry.Meshes;
-
 using UnitsNet;
 
+namespace Rasm.Geometry.Meshes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed unsafe class MeshAtlas : IDisposable {

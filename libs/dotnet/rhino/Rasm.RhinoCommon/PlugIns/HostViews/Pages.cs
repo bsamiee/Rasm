@@ -1,4 +1,3 @@
-using Eto.Forms;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -76,8 +75,8 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     private IO<Unit> WindowClosed
         => IO.lift(() => Optional(_page.Kind switch {
-            OptionsDialogPage.PageType.Options => RhinoEtoApp.ApplicationPreferencesWindowForPage(this),
-            OptionsDialogPage.PageType.DocumentProperties => RhinoEtoApp.DocumentPropertiesWindowForPage(this),
+            PageType.Options => RhinoEtoApp.ApplicationPreferencesWindowForPage(this),
+            PageType.DocumentProperties => RhinoEtoApp.DocumentPropertiesWindowForPage(this),
         }))
             .Bind(window => window.Traverse(held =>
                 HostEvent.Of<EventArgs>(h => held.Closed += h, h => held.Closed -= h).Within(_ => Settled(_held.Discard))).As())

@@ -89,7 +89,6 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
            from finite in Fault.Unless(local.IsValid && origin.IsValid && window.IsValid, RhinoReason.Invalid, bounds)
            select new CameraView(basis with { Origin = origin }, local.Center, new CameraLens.Parallel(window.ShorterHalf), window, pixels, units);
 
-
     private static Vector2 At(Transform drawn, Point3d point) => At(new Point2d(drawn * point));
 
     private static Vector2 At(Point2d point) => new((float)point.X, (float)point.Y);
@@ -139,9 +138,9 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
             Inked(new Figure.Points([camera.Position]) { Marker = Some(s_ring) }, camera.Key, camera.Key, s_camera, Pointed(timing),
                 Behaving(camera.Key, placed.Filter(peer => Near(peer.Position, camera.Position)).Map(static peer => peer.Key))));
         return new Layers([
-            .. Model.Map<View>(static image => new Image(image).Grown()).ToSeq(),
+            .. Model.Map(static image => new Image(image).Grown()).ToSeq(),
             new Plotted(plane, (fields + traces + keyed + cameras).Map<Positioned>(static view => view) + Legend()) { Width = Sizing.Fill, Height = Sizing.Fill },
-            .. Stations.Map<View>(stations => new Interaction.Drag<Seq<Vector2>>(OnPlan(stations, drawn), Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(plane).Grown()).ToSeq(),
+            .. Stations.Map(stations => new Interaction.Drag<Seq<Vector2>>(OnPlan(stations, drawn), Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(plane).Grown()).ToSeq(),
         ]).Grown();
 
         Seq<View> Grouped<T>(Seq<Placement> shown, Func<Placement, T> key, Func<Placement, Seq<Placement>, View> draw)
@@ -225,7 +224,7 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
         return stations.Focused(
             points => Some(points.Map(point => At(drawn, point)).Strict()),
             (points, placed) => placed.Map((at, index) => points.Find(point => At(drawn, point) == at)
-                .Match<Fin<Point3d>>(Some: static point => point, None: () => Located(at, points.At(index) || points.Last))).Traverse(identity).As().Map(static moved => moved.Strict()));
+                .Match(Some: static point => point, None: () => Located(at, points.At(index) || points.Last))).Traverse(identity).As().Map(static moved => moved.Strict()));
 
         Fin<Point3d> Located(Vector2 at, Option<Point3d> beside)
             => from sight in Plan.Sight(new Point2d(at.X / Extent.Width, at.Y / Extent.Height))
@@ -281,5 +280,5 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
     }
 
     private static Marker Symbol(float size, Func<IconGrid, float, string> outline)
-        => new(new Rasm.Skia.Media.Icon.Outlined(new Shape.Icon(IconGrid.Lucide, Shape.Outlined.Validated(outline(IconGrid.Lucide, IconGrid.Lucide.Size / 2f)).ThrowIfFail())), size);
+        => new(new Skia.Media.Icon.Outlined(new Shape.Icon(IconGrid.Lucide, Shape.Outlined.Validated(outline(IconGrid.Lucide, IconGrid.Lucide.Size / 2f)).ThrowIfFail())), size);
 }

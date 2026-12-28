@@ -14,7 +14,7 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 
 internal sealed class GraphicScene : IDisposable {
     private sealed class Painting(Func<DisplayPipeline, Fin<Unit>> paint) {
-        private LanguageExt.HashSet<Error> _told = LanguageExt.HashSet<Error>.Empty;
+        private LanguageExt.HashSet<Error> _told = [];
 
         internal void Draw(DisplayPipeline pipeline)
             => Try.lift(() => paint(pipeline)).Run().Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error))
@@ -157,7 +157,7 @@ file sealed class GraphicDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, Rec
                 .Map(static parts => parts.Flatten().Strict())
                 .Map<Func<DisplayPipeline, Fin<Unit>>>(meshes => pipeline => pipeline.DrawPattern(meshes, pattern)),
             Finish.Gradient fill when !fill.Value.Enabled => Batch(drawn.Shapes, piece => piece.DuplicateFaces(drawn.Faces).Bind(part => (part, fill.Boundary.ToSeq()) switch {
-                (Hatch hatch, [var pen]) => Batch<bool>([true, false], outer => Framed(() => hatch.Get3dCurves(outer), pen, drawn.Width)),
+                (Hatch hatch, [var pen]) => Batch([true, false], outer => Framed(() => hatch.Get3dCurves(outer), pen, drawn.Width)),
                 (LineCurve line, [var pen]) => Curves([line], pen, drawn.Width),
                 (Hatch or LineCurve or Mesh, _) => IO.pure<Func<DisplayPipeline, Fin<Unit>>>(static _ => unit),
                 _ => Unsupported(part.GetType()),

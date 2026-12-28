@@ -211,7 +211,7 @@ public sealed class MaterialPreview {
     }
 
     private static Graphic.Held Placed(Transform placement, Seq<Guid> path, Graphic graphic)
-        => new Graphic.Held(new DrawState { ModelTransform = Conversions.Present(!placement.IsIdentity, placement), StandsFor = path }, [graphic]);
+        => new(new DrawState { ModelTransform = Conversions.Present(!placement.IsIdentity, placement), StandsFor = path }, [graphic]);
 
     private static IO<Seq<Graphic>> Shaded(Seq<ReachedSurface> rows, DisplayMaterial shading, HashMap<Guid, TexturePlacement> laid, bool listed, Option<Relief> relief) {
         (uint Object, Seq<ComponentIndex> Faces, Transform Placement) Key(ReachedSurface row)

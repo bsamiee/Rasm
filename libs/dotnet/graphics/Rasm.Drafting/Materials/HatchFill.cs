@@ -53,7 +53,7 @@ public sealed record LineFamily(
             let way = HatchFill.Millimeters(corner)
             select new Direction(family, way / Complex.Abs(way), Complex.Abs(way), HatchFill.Millimeters(family.Step))).Strict();
         return lines.Map(static line => (From: HatchFill.Millimeters(line.From), To: HatchFill.Millimeters(line.To))).Filter(line => Complex.Abs(line.To - line.From) > slack)
-            .Traverse(line => Placed(line)).As().Map(placed => toSeq(placed.GroupBy(static line => line.Way)).Bind(alike => toSeq(alike.OrderBy(static line => line.Across))
+            .Traverse(Placed).As().Map(placed => toSeq(placed.GroupBy(static line => line.Way)).Bind(alike => toSeq(alike.OrderBy(static line => line.Across))
                 .Fold(Seq<Seq<(Direction Way, double Across, double From, double To)>>(), (held, line) => held.Last.Filter(near => line.Across - near[^1].Across <= slack).Match(
                     Some: near => held.Init.Add(near.Add(line)), None: () => held.Add([line])))
                 .Map(course => Coursed(alike.Key, course))).Strict());

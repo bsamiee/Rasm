@@ -167,7 +167,7 @@ internal sealed class ViewportPaneHost : IPaneHost {
                    select unit;
         }
 
-        return (from ready in IO.lift(() => ignore(_drop = Some<Func<DataTransfer, EditPhase, IO<bool>>>(Drop)))
+        return (from ready in IO.lift(() => ignore(_drop = Some(Drop)))
                 from host in IO.lift(() => Optional(Rhino.UI.RhinoEtoApp.MainWindowForDocument(doc)))
                 from watched in host.Traverse(Listening).As()
                 select unit).OnMainThread;

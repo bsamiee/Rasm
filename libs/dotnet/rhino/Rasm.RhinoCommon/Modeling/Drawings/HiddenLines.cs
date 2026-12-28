@@ -354,7 +354,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
     private Fin<Seq<Seq<Unit>>> Added(HiddenLineDrawingParameters parameters, Seq<PlacedSubject> subjects, Seq<Plane> global, bool clipped)
         => Calls.Each(subjects, (row, index) => {
             bool occluding = OccludingSections || row.Subject.OccludingSections;
-            List<Plane> own = (global + row.Subject.Clips).Distinct().ToList();
+            List<Plane> own = [.. (global + row.Subject.Clips).Distinct()];
             return Calls.Each(row.Pieces, (piece, _) => Fault.Unless(clipped
                 ? parameters.AddGeometryAndPlanes(piece.Shape, piece.Xform, index, occluding, own)
                 : parameters.AddGeometry(piece.Shape, piece.Xform, index, occluding), RhinoReason.Unsupported, piece.Shape.ObjectType, index));

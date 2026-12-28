@@ -139,7 +139,7 @@ public static class PlacedRecord {
     private static Atom<HashMap<Guid, Guid>> Filed(RhinoObject member) => member.Document.RuntimeData.GetValue(typeof(PlacedRecord), static _ => Atom(HashMap<Guid, Guid>()));
 
     internal static IO<Unit> Load(Func<IEnumerable<InstanceDefinition>> blocks) {
-        return IO.lift(() => toSeq(blocks().DistinctBy(static block => block.Id).Where(Unread)).Strict()).OnMainThread.Bind(static unread => unread.IterM(static (InstanceDefinition block) => (
+        return IO.lift(() => toSeq(blocks().DistinctBy(static block => block.Id).Where(Unread)).Strict()).OnMainThread.Bind(static unread => unread.IterM(static block => (
                 IO.lift(() => FilePath.From(block.SourceArchive)).Bind(path => Archives.Use(path,
                     model => IO.lift(() => Matched(model, block, Conversions.Rows(model.Objects).Filter(static item => !item.Attributes.IsInstanceDefinitionObject).Strict())).OnMainThread,
                     Some((File3dm.TableTypeFilter.InstanceDefinition | File3dm.TableTypeFilter.ObjectTable, File3dm.ObjectTypeFilter.Any))))

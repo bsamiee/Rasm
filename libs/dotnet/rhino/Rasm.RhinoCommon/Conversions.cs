@@ -157,7 +157,7 @@ public static class Conversions {
         => (held, wanted) switch {
             (Color left, Color right) => left.ToArgb() == right.ToArgb() || (left.A is 0 && right.A is 0),
             (Rhino.DocObjects.Font left, Rhino.DocObjects.Font right) => Face(left) == Face(right),
-            (System.Array left, System.Array right) => StructuralComparisons.StructuralEqualityComparer.Equals(left, right),
+            (Array left, Array right) => StructuralComparisons.StructuralEqualityComparer.Equals(left, right),
             (null, string { Length: 0 }) or (string { Length: 0 }, null) => true,
             _ => EqualityComparer<T>.Default.Equals(held, wanted),
         };

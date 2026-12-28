@@ -165,7 +165,7 @@ public static unsafe class Native {
 
     public static Fin<T> Archived<TObject, T>(Option<TObject> value, Func<rhino_archive, T> call) where TObject : CommonObject
         => value.Match(
-            Some: held => RhinoArchive.FromObject(held).Map(archive => Pinned<byte, T>(archive.Data, data =>
+            Some: held => RhinoArchive.FromObject(held).Map(archive => Pinned(archive.Data, data =>
                 call(new() { data = data, count = (nuint)archive.Data.Length, version = archive.Version, opennurbs = archive.OpenNurbs }))),
             None: () => call(default));
 

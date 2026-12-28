@@ -160,7 +160,7 @@ public static class Details {
                 : ClippingPlanes.FillsStyled(doc, new ObjectTarget.Ids(planes), viewport)
             let worn = cut.Filter(static row => row.Style.Visible).Strict()
             let filled = worn.Map(static row =>
-                (Id: row.Piece.Owner.Id, PatternIndex: row.Style.Section.HatchIndex, SectionPen: Some(PlotWeight.FromHost(row.Style.Section.HatchPatternPlotWeightMillimeters))))
+                (row.Piece.Owner.Id, PatternIndex: row.Style.Section.HatchIndex, SectionPen: Some(PlotWeight.FromHost(row.Style.Section.HatchPatternPlotWeightMillimeters))))
             select ((drawn + filled).Distinct().Choose(row => Optional(doc.HatchPatterns.FindIndex(row.PatternIndex))
                 .Map(pattern => new DetailHatch(row.Id, pattern, row.SectionPen, FollowsPaper(doc, pattern)))).Strict(),
                 worn.Map(static row => row.Style.Section.Name).Distinct().Strict())).Bracket().OnMainThread;

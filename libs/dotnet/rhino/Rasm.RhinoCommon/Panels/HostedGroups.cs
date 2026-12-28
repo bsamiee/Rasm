@@ -3,7 +3,6 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Settings;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.HostViews;
@@ -44,8 +43,8 @@ public static class HostedGroups {
             from listed in atomIO(first)
             from followed in HostEvent.Of(presets.Changed).PerTurn().Within(_ => presets.Read.Bind(latest => listed.SwapIO(_ => latest)).Map(unit) >> refresh)
             select Seq<Command<TState>>(
-                Row.Change<TState>("Back", Stepped(listed, -1)) with { Resource = s_presets },
-                Row.Change<TState>("Next", Stepped(listed, 1)) with { Resource = s_presets },
+                Row.Change("Back", Stepped(listed, -1)) with { Resource = s_presets },
+                Row.Change("Next", Stepped(listed, 1)) with { Resource = s_presets },
                 Row.Choose<TState, PresetEntry<T>>("Presets", _ => listed.Value, Applied) with {
                     Resource = s_presets,
                     Face = static (_, preset) => new Item<PresetEntry<T>>(preset.Name),
