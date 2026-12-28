@@ -150,7 +150,7 @@ class Bar(Box, frozen=True, kw_only=True):
         filled, half = math("MULTIPLY", self.width, self.completion), math("MULTIPLY", self.width, 0.5)
         clip = menu_switch(self.growth, {BarGrowth.START: point["X"] - filled + half, BarGrowth.CENTER: abs(point["X"]) - filled * 0.5, BarGrowth.EDGES: half - filled * 0.5 - abs(point["X"])})
         shown = switch(clip.at(MenuItem.of(BarGrowth.EDGES).name), filled, filled * 0.5)
-        return Region(distance=math("MAXIMUM", box(point, self.width, self.height, self.roundness).distance, clip), width=math("MINIMUM", shown, self.height))
+        return Region(distance=math("MAXIMUM", super().field(point).distance, clip), width=math("MINIMUM", shown, self.height))
 
 
 class Grid(msgspec.Struct, frozen=True, kw_only=True):
@@ -187,7 +187,7 @@ class Ring(Ellipse, frozen=True, kw_only=True):
     @override
     def field(self, point: Expr) -> Region:
         """Signed distance to the band."""
-        return superellipse(point, self.width, self.height, self.exponent).ring(self.thickness)
+        return super().field(point).ring(self.thickness)
 
 
 class Figure(msgspec.Struct, frozen=True, kw_only=True):
@@ -549,19 +549,16 @@ class Gradient(CompositorRecord, frozen=True, kw_only=True):
 
     fill: Fill = Fill(paint=FillPaint.GRADIENT)
 
+    requested = PassRequest(precise=True)
+
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Paints the whole frame, the ramp's own alpha letting the picture through."""
         color, shown = self.fill.painted(inputs.space)
         return Ok(set_alpha(vector_math("SCALE", color, shown), shown))
 
-    requested = PassRequest(precise=True)
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [PAINTING]
-
 
 # --- [LIGHTNING]
 
