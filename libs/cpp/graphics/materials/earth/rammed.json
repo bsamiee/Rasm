@@ -75,65 +75,138 @@
             "source": "studies/evidence/masonry/cement.md, Lifts, density and form: largest gravel of 10 mm, the lower of the sizes specified"
         }
     },
-    "material_rammed_earth": {
+    "material_earth_mix": {
         "ochre": {
-            "source": "studies/evidence/masonry/cement.md, Lifts, density and form: layers of 100 to 150 mm rammed to 60 to 80 mm, a round foot of 28 to 59 mm radius, porosity 0.30 at the top and 0.36 in the middle of a lift from a loose layer near 0.65, tone darker at both seams with 0.04 between lifts, clamps of 19 mm pipe 1.8 to 3.0 m apart and 0.38 to 0.61 m up. Hardness follows the crushing strength of 1 : 0.43 : 0.24 through a lift. Its level, the skin and the swell of a lift are estimates",
+            "source": "studies/evidence/masonry/cement.md, Lifts, density and form: porosity 0.30 at the top and 0.36 in the middle of a lift, from a loose layer near 0.65. Munsell 10YR 6/4. How hard it is under the rammer and how thick its skin is are estimates",
             "soil": { "body": "ochre_soil", "relief": 0.0004, "hurst": 0.74, "speckle": 0.14, "mottle": 0.08, "patch": 0.25, "mottle_hurst": 0.51, "porosity": 0.65, "seed": 1, "pitch": 0.004, "skin": { "thickness": 0.0003, "burnish": 0.1, "leveling": 1.0 } },
             "stones": "ochre_gravel",
-            "lifts": { "height": 0.07, "variation": 0.35, "slump": 0.006, "reach": 0.35, "tone": 0.04, "bleed": -0.15, "depth": 0.012, "seam": 0.0008, "seed": 3 },
-            "ties": { "chips": { "share": 0.35, "size": 0.014, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "spacing": [1.8, 0.61], "origin": [0.6, 0.4], "radius": 0.0095, "taper": 0.95, "depth": 0.08, "tolerance": 0.006, "plug": { "body": "ochre_soil", "porosity": 0.35 }, "seed": 4 },
-            "swell": { "amplitude": 0.00076, "wavelength": 0.5, "hurst": 0.7, "ductility": 1.0 },
-            "compaction": 0.54,
-            "foot": 0.045
+            "compaction": 0.54
         },
-        "sleeved": { "base": "ochre", "ties": "sleeved" },
-        "repaired": { "base": "ochre", "ties": { "plug_rise": -0.004, "plugged": 0.95 }, "settlement": "settlement" },
-        "calcified": { "base": "repaired", "settlement": { "filling": "banded_calcite" } },
-        "cement_stabilized": {
+        "red_cement": {
             "base": "ochre",
-            "source": "studies/evidence/masonry/cement.md, Lift after ramming 150 mm and loss of 0.15 to 0.19 mm a year in Western Australia, holes of 18 to 20 mm, Munsell 2.5YR 4/6. Hardness is an estimate",
+            "source": "studies/evidence/masonry/cement.md, Munsell 2.5YR 4/6 and gravel of 10 mm. Hardness with cement is an estimate",
             "soil": { "body": { "color": [0.262, 0.082, 0.037], "hardness": 0.32 }, "mottle": 0.05, "relief": 0.0002, "skin": { "thickness": 0.0006, "burnish": 0.35 } },
             "stones": "fine_gravel",
-            "lifts": { "height": 0.15, "variation": 0.12, "slump": 0.004, "bleed": -0.12, "depth": 0.02, "seed": 11 },
-            "ties": "sleeved",
-            "foot": 0.07,
             "compaction": 0.58
         },
         "loess": {
             "base": "ochre",
-            "source": "studies/evidence/masonry/cement.md, Fine soil without gravel, Munsell 10YR 7/3, clay and silt of 30 to 35% as the most used. Lift height within the 60 to 80 mm of a clayey soil",
+            "source": "studies/evidence/masonry/cement.md, Fine soil without gravel, Munsell 10YR 7/3, clay and silt of 30 to 35% as the most used",
             "soil": { "body": { "color": [0.538, 0.402, 0.257], "hardness": 0.12 }, "relief": 0.00012, "speckle": 0.05, "mottle": 0.05, "pitch": 0.0012, "skin": { "thickness": 0.0005 } },
-            "stones": { "aggregate": { "packing": { "volume": 0.0 } } },
-            "lifts": { "height": 0.08, "variation": 0.2, "slump": 0.004, "tone": 0.03, "seam": 0.0004, "seed": 12 }
+            "stones": { "aggregate": { "packing": { "volume": 0.0 } } }
         },
+        "clayey_gravel": { "base": "ochre", "source": "studies/evidence/masonry/cement.md, Rauch: clayey gravel. Munsell 7.5YR 5/6", "soil": { "body": { "color": [0.355, 0.159, 0.049], "hardness": 0.14 }, "mottle": 0.12, "skin": { "thickness": 0.0002, "burnish": 0.0 } }, "stones": "clayey_gravel", "compaction": 0.52 },
+        "white_lime": {
+            "base": "ochre",
+            "source": "studies/evidence/masonry/cement.md, 5% hydraulic lime lost 0.1 mm a year where plain earth lost 0.32. Munsell 10YR 8/1. Hardness is an estimate",
+            "soil": { "body": { "color": [0.626, 0.569, 0.5], "hardness": 0.24 }, "speckle": 0.08, "skin": { "thickness": 0.0005, "burnish": 0.2 } }
+        },
+        "trass_lime": {
+            "base": "white_lime",
+            "source": "architizer.com/projects/ricola-kraeuterzentrum: volcanic tuff with lime, rammed in the form against rain. Color, height of the line and hardness are estimates",
+            "soil": { "body": { "color": [0.46, 0.42, 0.36], "hardness": 0.42 }, "relief": 0.0002, "porosity": 0.4 },
+            "stones": "fine_gravel",
+            "line": 0.03
+        },
+        "flat_brick": {
+            "base": "trass_lime",
+            "source": "Bricks laid flat in the form, 20 mm before the wall by a search summary of a book on the walls of Martin Rauch, a page nobody opened. Color docs/metal/Surfaces.md, bare red brick. Height and hardness are estimates",
+            "soil": { "body": { "color": [0.21, 0.07, 0.04], "hardness": 0.5 }, "porosity": 0.25, "speckle": 0.05 },
+            "stones": { "aggregate": { "packing": { "volume": 0.0 } } },
+            "line": 0.045,
+            "proud": 0.02
+        }
+    },
+    "material_rammed_earth": {
+        "ochre": {
+            "source": "studies/evidence/masonry/cement.md, Lifts, density and form: strength of 1 : 0.43 : 0.24 at the top, middle and foot of a lift and porosity of 0.30 and 0.36 at the first two, measured on lifts of about 100 to 150 mm. Lifts of 120 mm under a foot of 37 mm radius give 1 : 0.44 : 0.25, 0.30 and 0.37. Clamps of 19 mm pipe 1.8 to 3.0 m apart and 0.38 to 0.61 m up. Tone between lifts and at their tops, seams and swell are estimates, as no real wall gave them",
+            "mixes": [{ "name": "earth", "base": "ochre" }],
+            "lifts": { "height": 0.12, "variation": 0.25, "slump": 0.006, "reach": 0.35, "tone": 0.04, "bleed": -0.15, "depth": 0.02, "seam": 0.0008, "seed": 3 },
+            "ties": { "chips": { "share": 0.35, "size": 0.014, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "spacing": [1.8, 0.61], "origin": [0.6, 0.4], "radius": 0.0095, "taper": 0.95, "depth": 0.08, "tolerance": 0.006, "plug": { "body": "ochre_soil", "porosity": 0.35 }, "seed": 4 },
+            "swell": { "amplitude": 0.00076, "wavelength": 0.5, "hurst": 0.7, "ductility": 1.0 },
+            "foot": 0.037,
+            "seed": 1
+        },
+        "sleeved": { "base": "ochre", "ties": "sleeved" },
+        "repaired": { "base": "ochre", "ties": { "plug_rise": -0.004, "plugged": 0.95 }, "settlement": "settlement" },
+        "calcified": { "base": "repaired", "settlement": { "filling": "banded_calcite" } },
+        "climbed": {
+            "base": "ochre",
+            "source": "studies/evidence/masonry/cement.md, Lifts, density and form: a form moved up 600 to 900 mm at a time leaves a level joint. The width of its sheets and what the joint lost are estimates",
+            "synonyms": ["form joints"],
+            "form": {
+                "panels": { "cell": "stack", "size": [2.397, 0.717], "joint": [0.003, 0.003], "depth": 0.0004, "tolerance": { "thickness": 0.0012, "tilt": [0.0008, 0.0008], "wander": 0.0004, "reach": 0.05 }, "edge": "square", "turns": 1, "seed": 24 },
+                "joint": "groove",
+                "opened": 0.6,
+                "run": 0.8,
+                "leakage": 0.012
+            }
+        },
+        "boarded": {
+            "base": "ochre",
+            "source": "Rammed against new sawn boards of 150 mm. How much of their grain earth takes is an estimate",
+            "synonyms": ["board-marked rammed earth"],
+            "form": { "base": "sawn_boards", "joint": "groove", "leak": 0.0, "washout": 0.0, "transfer": 0.6, "thirst": 0.0, "batch": 0.0, "stain": 0.0, "gloss": 0.0, "fibers": 0.0 }
+        },
+        "cement_stabilized": {
+            "base": "ochre",
+            "source": "studies/evidence/masonry/cement.md, Lift after ramming 150 mm and loss of 0.15 to 0.19 mm a year in Western Australia, holes of 18 to 20 mm. The foot of an air rammer is an estimate",
+            "mixes": [{ "name": "earth", "base": "red_cement" }],
+            "lifts": { "height": 0.15, "variation": 0.12, "slump": 0.004, "bleed": -0.12, "depth": 0.02, "seed": 11 },
+            "ties": "sleeved",
+            "foot": 0.07
+        },
+        "loess": { "base": "ochre", "source": "studies/evidence/masonry/cement.md, Lift height within the 60 to 80 mm of a clayey soil", "mixes": [{ "name": "earth", "base": "loess" }], "lifts": { "height": 0.08, "variation": 0.2, "slump": 0.004, "tone": 0.03, "seam": 0.0004, "seed": 12 } },
         "clayey_gravel": {
             "base": "ochre",
-            "source": "studies/evidence/masonry/cement.md, Rauch: clayey gravel, loose layers of 100 to 150 mm rammed to 60 to 80 mm. Munsell 7.5YR 5/6",
-            "soil": { "body": { "color": [0.355, 0.159, 0.049], "hardness": 0.14 }, "mottle": 0.12, "skin": { "thickness": 0.0002, "burnish": 0.0 } },
-            "stones": "clayey_gravel",
-            "lifts": { "height": 0.08, "variation": 0.45, "slump": 0.012, "tone": 0.07, "seam": 0.0015, "seed": 13 },
+            "source": "studies/evidence/masonry/cement.md, Rauch: loose layers of 100 to 150 mm rammed to 60 to 80 mm",
+            "mixes": [{ "name": "earth", "base": "clayey_gravel" }],
+            "lifts": { "height": 0.07, "variation": 0.45, "slump": 0.012, "tone": 0.07, "seam": 0.0015, "seed": 13 },
             "ties": { "spacing": [0.0, 0.0] },
-            "foot": 0.055,
-            "compaction": 0.52
+            "foot": 0.055
+        },
+        "lime_checked": {
+            "base": "clayey_gravel",
+            "source": "architizer.com/projects/ricola-kraeuterzentrum: a line of trass lime rammed in the form after every eight layers of earth, flush with the wall",
+            "synonyms": ["erosion checks", "calculated erosion"],
+            "mixes": [
+                { "name": "earth", "courses": 7 },
+                { "name": "check", "base": "trass_lime", "courses": 1 }
+            ],
+            "lifts": { "variation": 0.15, "slump": 0.004 }
+        },
+        "brick_checked": {
+            "base": "lime_checked",
+            "source": "The house of Martin Rauch in Schlins has courses of fired clay between its lifts, by a search summary. How many lifts lie between them is an estimate",
+            "synonyms": ["erosion checks"],
+            "mixes": [
+                { "name": "earth", "courses": 5 },
+                { "name": "check", "base": "flat_brick", "courses": 1 }
+            ]
         },
         "pigmented_courses": {
             "base": "ochre",
             "source": "studies/evidence/masonry/cement.md, Dry earth colors: Munsell 5YR 4/4, 2.5YR 4/6, 10YR 6/6, 10YR 8/1 and 10YR 6/1. Shares and lift heights are a designer's choice",
             "mixes": [
-                { "name": "reddish_brown", "color": [0.211, 0.096, 0.05], "share": 0.35 },
-                { "name": "ochre", "color": [0.469, 0.263, 0.08], "share": 0.3 },
-                { "name": "white", "color": [0.626, 0.569, 0.5], "share": 0.2, "hardness": 0.25 },
-                { "name": "gray", "color": [0.327, 0.288, 0.246], "share": 0.15 }
+                { "name": "reddish_brown", "base": "ochre", "soil": { "body": { "color": [0.211, 0.096, 0.05] } }, "stones": "fine_gravel", "share": 0.35 },
+                { "name": "ochre", "base": "ochre", "soil": { "body": { "color": [0.469, 0.263, 0.08] } }, "stones": "fine_gravel", "share": 0.3 },
+                { "name": "white", "base": "white_lime", "stones": "fine_gravel", "share": 0.2 },
+                { "name": "gray", "base": "ochre", "soil": { "body": { "color": [0.327, 0.288, 0.246] } }, "stones": "fine_gravel", "share": 0.15 }
             ],
-            "stones": "fine_gravel",
             "lifts": { "height": 0.1, "variation": 0.8, "slump": 0.02, "reach": 0.9, "tone": 0.03, "seed": 14 },
             "ties": { "spacing": [0.0, 0.0] }
         },
-        "lime_stabilized": {
-            "base": "ochre",
-            "source": "studies/evidence/masonry/cement.md, 5% hydraulic lime lost 0.1 mm a year where plain earth lost 0.32. Munsell 10YR 8/1. Hardness is an estimate",
-            "soil": { "body": { "color": [0.626, 0.569, 0.5], "hardness": 0.24 }, "speckle": 0.08, "skin": { "thickness": 0.0005, "burnish": 0.2 } },
-            "lifts": { "height": 0.1, "tone": 0.03, "seed": 15 }
-        }
+        "banded": {
+            "base": "pigmented_courses",
+            "source": "The same earths laid in an order: four courses of brown, two of ochre, one of white and two of gray, over again. A designer's choice",
+            "mixes": [
+                { "name": "reddish_brown", "courses": 4 },
+                { "name": "ochre", "courses": 2 },
+                { "name": "white", "courses": 1 },
+                { "name": "gray", "courses": 2 }
+            ],
+            "lifts": { "variation": 0.3, "slump": 0.008 }
+        },
+        "lime_stabilized": { "base": "ochre", "source": "studies/evidence/masonry/cement.md, 5% hydraulic lime, 20 years in Grenoble", "mixes": [{ "name": "earth", "base": "white_lime" }], "lifts": { "height": 0.1, "tone": 0.03, "seed": 15 } }
     }
 }

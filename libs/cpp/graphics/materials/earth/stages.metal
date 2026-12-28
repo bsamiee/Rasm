@@ -1,4 +1,5 @@
 #include "graphics/materials/program.h"
+#include "graphics/materials/stated_steps.h"
 #include "mud.h"
 #include "rammed.h"
 
@@ -6,3 +7,5 @@
 
 MATERIAL_STAGE(material_mud);
 MATERIAL_STAGE(material_rammed_earth);
+
+MATERIAL_SPACINGS(material_rammed_earth);
