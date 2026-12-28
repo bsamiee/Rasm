@@ -28,7 +28,6 @@ module MaterialsLayout {
     exclude header "records.hpp"
     exclude header "sampling/pages.hpp"
     exclude header "sampling/relief.hpp"
-    exclude header "spacings.hpp"
     exclude header "unit_lists.hpp"
     export *
 }
