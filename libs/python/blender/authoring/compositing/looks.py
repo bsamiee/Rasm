@@ -26,7 +26,7 @@ from rasm.addons.operators.files import FileHandler, OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
-from rasm.compositing.color.luts import reloaded
+from rasm.compositing.color.transform_nodes import reloaded
 from rasm.compositing.effects.color.colorspace import LUT
 from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.panels.fields import holds_file

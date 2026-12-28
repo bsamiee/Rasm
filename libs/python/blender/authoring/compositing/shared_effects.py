@@ -96,7 +96,6 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         Returns:
             One outcome per target. A target that refuses its copy leaves the others copied.
         """
-
         catalog = self.editor.commands.catalog
 
         def onto(held: Held, target: bpy.types.Scene) -> Outcome[EffectCopy]:

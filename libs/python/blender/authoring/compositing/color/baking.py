@@ -363,4 +363,4 @@ def _written(call: Call[LutFile], transform: PyOpenColorIO.GroupTransform, /) ->
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ColorChain", "ColorState", "ColorSteps", "CorrectionFile", "LutExport", "LutFile"]
+__all__ = ["ColorChain", "ColorState", "ColorSteps", "LutExport", "LutFile"]

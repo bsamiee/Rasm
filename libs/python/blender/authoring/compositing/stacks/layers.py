@@ -9,7 +9,7 @@ import msgspec
 
 from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.effects.catalog import EffectCatalog
-from rasm.compositing.effects.declaration import CompositorRecord, Entry
+from rasm.compositing.effects.declaration import CompositorRecord, Entry, stated
 from rasm.compositing.effects.entries import Pinned
 from rasm.compositing.operations.blending import Blend, BlendMask, keyed
 from rasm.compositing.operations.coordinates import Placement
@@ -198,7 +198,7 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
 
         def scaled(entry: Entry[R]) -> Entry[R]:
             blend = Blend() if entry.blend is None else entry.blend
-            return msgspec.structs.replace(entry, blend=msgspec.structs.replace(blend, opacity=min(msgspec.convert(blend.opacity, float) * share, 1.0)))
+            return msgspec.structs.replace(entry, blend=msgspec.structs.replace(blend, opacity=min(float(stated(blend.opacity)) * share, 1.0)))
 
         return msgspec.structs.replace(self, _layers=tuple(msgspec.structs.replace(layer, _effects=tuple(map(scaled, layer.effects))) for layer in self.layers))
 
@@ -405,7 +405,7 @@ def structure(stack: LayerStack, catalog: EffectCatalog, /) -> Outcome[LayerStac
 def values(stack: LayerStack, catalog: EffectCatalog, /) -> Outcome[dict[Identifier, Value | EditorSettings]]:
     """Returns the input values a stack states, by key. An effect whose blend is left open states none for it."""
 
-    def stated(layer: StackLayer) -> Outcome[dict[Identifier, Value | EditorSettings]]:
+    def given(layer: StackLayer) -> Outcome[dict[Identifier, Value | EditorSettings]]:
         def inputs(entry: Entry) -> Outcome[dict[Identifier, Value | EditorSettings]]:
             running = {} if entry.enables is None else {entry.key: bool(entry.enables)}
             return catalog.find(type(entry.record)).map(lambda effect: running | {item_key(entry.key, key): value for key, value in effect.values(entry).items()})
@@ -420,7 +420,7 @@ def values(stack: LayerStack, catalog: EffectCatalog, /) -> Outcome[dict[Identif
         own = {layer.key: layer.visible, effects_key(layer): layer.use_effects} | shown
         return accumulated(map(inputs, layer.effects)).map(lambda found: own | {key: value for held in found for key, value in held.items()})
 
-    return accumulated(map(stated, stack.layers)).map(lambda found: {key: value for held in found for key, value in held.items()})
+    return accumulated(map(given, stack.layers)).map(lambda found: {key: value for held in found for key, value in held.items()})
 
 
 def filled(stack: LayerStack, held: Mapping[Identifier, Value | EditorSettings], catalog: EffectCatalog, /) -> Outcome[LayerStack]:

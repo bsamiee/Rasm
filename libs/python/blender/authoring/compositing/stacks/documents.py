@@ -5,16 +5,17 @@ from functools import partial
 import bpy
 from expression import Ok, option, try_downcast
 from expression.extra.result import catch
-import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
+from rasm.compositing.effects.declaration import stated
 from rasm.compositing.operations.blending import photoshop
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, LayerStack, StackLayer
 from rasm.compositing.stacks.store import PlacedStack
 from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Coded, Depth, unassociated
@@ -27,7 +28,7 @@ from rasm.render.paths.images import file_output_path
 
 
 def document(stack: PlacedStack, config: PyOpenColorIO.Config, view: DisplayView, frame: Multilayer, depth: Depth) -> Outcome[Document]:
-    """Reads the layers of a stack and of the stacks nested in it, as the files of a saved frame hold them."""
+    """Reads the layers of a stack and of the stacks nested in it from the files of a saved frame, with the values they have at that frame."""
     scene = stack.scene
     number = present(
         frame.path, "Frame", option.of_optional(next(iter(frame.parts.values()), None)).bind(lambda part: option.of_optional(try_downcast(str, part.getattribute("Frame", OpenImageIO.TypeString))))
@@ -59,7 +60,7 @@ def document(stack: PlacedStack, config: PyOpenColorIO.Config, view: DisplayView
                 return formed(name).map(lambda pixels: (depth.coded(pixels[..., :3]), depth.coded(pixels[..., 3])))
 
             def each(layer: StackLayer) -> Outcome[PixelLayer | LayerGroup]:
-                visible, mode, opacity = layer.key in shown, photoshop(str(layer.blend.mode)), msgspec.convert(layer.blend.opacity, float)
+                visible, mode, opacity = layer.key in shown, photoshop(str(layer.blend.mode)), float(stated(layer.blend.opacity))
                 inner = inside.get(nodes.get(layer.node))
                 if isinstance(layer.source, Adjustment):
                     return color(layer.composite_part).map(lambda codes: PixelLayer(name=layer.name, color=codes[0], alpha=codes[1], visible=visible))
@@ -73,7 +74,12 @@ def document(stack: PlacedStack, config: PyOpenColorIO.Config, view: DisplayView
         return path.bind(Multilayer.read).bind(planes)
 
     space = present(config, f"{view.display}/{view.view}", view.colorspace(config))
-    return combined(number.bind(partial(layered, stack)), space).map(
+
+    def evaluated(at: int, graph: bpy.types.Depsgraph) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
+        return present(graph, "scene_eval", graph.scene_eval).bind(lambda held: layered(stack.at(held), at))
+
+    layers = number.bind(lambda at: evaluate_frames(scene.view_layers[0], (SceneFrame(at),), partial(evaluated, at))).map(lambda found: found[0])
+    return combined(layers, space).map(
         lambda held, found: Document(layers=held[0], composite=depth.coded(held[1]), colorspace=found.getName(), density=scene.render.ppm_factor / scene.render.ppm_base)
     )
 
