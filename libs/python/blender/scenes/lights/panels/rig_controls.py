@@ -173,7 +173,7 @@ def write_reference(addon: Addon, context: bpy.types.Context, lighting: Callable
             )
             .acquire(addon.manifest.id, source=holder)
             .bind(lambda image: write(setup, {"reference": image.to_optional()}))
-            .bind(lambda _: REFERENCE_IMAGE.purge(addon.manifest.id))
+            .bind(lambda _: REFERENCE_IMAGE.remove(addon.manifest.id, unused=True))
             .map(lambda _: msgspec.structs.replace(state, reference=recipe))
         )
 
@@ -207,7 +207,7 @@ def rig_place(call: Call) -> Outcome[Finished]:
     """Places the rig about the active object, or about the target of the active rig empty. A rig whose settings can't be read starts from the default ones."""
 
     def placed(target: bpy.types.Object) -> Outcome[Finished]:
-        existing = RIG_EMPTY.find(call.addon.manifest.id, source=Some(target))
+        existing = RIG_EMPTY.find(call.addon.manifest.id, source=target)
         kept = keep_or_reset(call.addon, existing.default_value(target))
         lost = kept.map(lambda held: () if held else (("WARNING", "The settings of the rig could not be read, so it starts from the default ones"),))
         return lost.bind(lambda notes: place_from_settings(target, existing, call.context, call.addon).map(lambda lights: Finished(reports=(("INFO", f"Placed {len(lights)} lights"), *notes))))
@@ -238,7 +238,7 @@ def rig_remove(call: Call) -> Outcome[Finished]:
             context_member(call.context, bpy.types.Scene),
         )
         .bind(lambda rig, scene: remove_rig(scene, namespace=call.addon.manifest.id, center=rig))
-        .bind(lambda count: REFERENCE_IMAGE.purge(call.addon.manifest.id).map(lambda purged: count + purged))
+        .bind(lambda count: REFERENCE_IMAGE.remove(call.addon.manifest.id, unused=True).map(lambda purged: count + purged))
         .map(lambda count: Finished(reports=(("INFO", f"Removed {count} rig data-blocks"),)))
     )
 

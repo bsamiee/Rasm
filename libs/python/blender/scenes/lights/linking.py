@@ -6,10 +6,10 @@ from types import MappingProxyType
 from typing import Final
 
 import bpy
-from expression import NOTHING, Ok, Some
+from expression import Ok
 
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.objects.collections import collection_entries, created, relinked
+from rasm.datablocks.objects.collections import change_members, collection_entries, create_collection
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.writes import write
@@ -49,11 +49,11 @@ def link_light(
     Returns:
         Collection the light holds, the one it already had included.
     """
-    slot, ownership, source = light.light_linking, LINK_SETS[link], Some(owner)
+    slot, ownership = light.light_linking, LINK_SETS[link]
     states = dict(members) if isinstance(members, Mapping) else dict.fromkeys(members, LINK_STATE.prop.default)
 
     def fill(collection: bpy.types.Collection) -> Outcome[bpy.types.Collection]:
-        mine = ownership.tag(namespace, collection).filter(lambda tag: tag.source == source).is_some()
+        mine = ownership.tag(namespace, collection).filter(lambda tag: tag.source == owner).is_some()
         stale = tuple(item for item in collection_entries(collection) if item not in states) if replace and mine else ()
 
         def set_states() -> Outcome[tuple[None, ...]]:
@@ -61,8 +61,7 @@ def link_light(
             return completed(write(entries[item].light_linking, {LINK_STATE.prop.identifier: state}, scope=rollback) for item, state in states.items())
 
         return (
-            relinked(collection, stale, linked=False, scope=rollback)
-            .bind(lambda _: relinked(collection, tuple(states), linked=True, scope=rollback))
+            change_members(collection, link=states, unlink=stale, scope=rollback)
             .bind(lambda _: set_states())
             .bind(lambda _: write(slot, {link.prop.identifier: collection}, scope=rollback))
             .map(lambda _: collection)
@@ -72,7 +71,7 @@ def link_light(
         collection = (
             struct_at(slot, link.path, bpy.types.Collection)
             .map(Ok)
-            .default_with(lambda: ownership.acquire(namespace, lambda: created(NOTHING, f"{owner.name} {link.prop.name}"), source=source, scope=rollback))
+            .default_with(lambda: ownership.acquire(namespace, lambda: create_collection(f"{owner.name} {link.prop.name}"), source=owner, scope=rollback))
         )
         return commit(collection.bind(fill), rollback, scope)
 
@@ -80,7 +79,7 @@ def link_light(
 def unlink_light(light: bpy.types.Object, link: Descriptor, owner: bpy.types.Object, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
     """Lets a light reach everything again where the owner's collection limits it. A collection a person chose stays."""
     slot = light.light_linking
-    mine = struct_at(slot, link.path, bpy.types.Collection).bind(lambda held: LINK_SETS[link].tag(namespace, held)).filter(lambda tag: tag.source == Some(owner))
+    mine = struct_at(slot, link.path, bpy.types.Collection).bind(lambda held: LINK_SETS[link].tag(namespace, held)).filter(lambda tag: tag.source == owner)
     with ExitStack() as rollback:
         return commit(write(slot, {link.prop.identifier: None}, scope=rollback) if mine.is_some() else Ok(None), rollback, scope)
 

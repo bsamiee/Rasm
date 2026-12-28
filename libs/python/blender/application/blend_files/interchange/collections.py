@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import Error, Ok, option, Some
+from expression import Error, Ok, option
 from expression.collections import seq
 import msgspec
 
@@ -57,7 +57,7 @@ def configure_exporters(collection: bpy.types.Collection, exporters: Mapping[str
             def prepared(name: str, settings: HandlerSettings) -> Outcome[bpy.types.CollectionExport | None]:
                 prior = existing.get(name)
                 with ExitStack() as candidate:
-                    override = Some(bpy.context.temp_override(collection=collection))
+                    override = bpy.context.temp_override(collection=collection)
                     match call_operator(bpy.ops.collection.exporter_add, {"name": settings.handler}, override=override, accept=frozenset({"FINISHED"})):
                         case Error() as error:
                             return error
@@ -99,7 +99,7 @@ def run_exporters(
         properties = item.export_properties
 
         def run() -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-            return call_operator(operator, {"index": index}, override=Some(bpy.context.temp_override(collection=collection, scene=scene, view_layer=layer)))
+            return call_operator(operator, {"index": index}, override=bpy.context.temp_override(collection=collection, scene=scene, view_layer=layer))
 
         usd = properties is not None and _operator_name(properties) == operator_idname(bpy.ops.wm.usd_export)
         if usd and hook is not None and not item.filepath:
@@ -129,7 +129,7 @@ def configure_importer(collection: bpy.types.Collection, settings: HandlerSettin
 
     def within(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[bpy.types.CollectionImport]:
         def run(operator: OperatorFunction, owner: bpy.types.Collection, **options: OperatorValue) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-            return call_operator(operator, options, override=Some(bpy.context.temp_override(collection=owner, scene=scene, view_layer=layer)))
+            return call_operator(operator, options, override=bpy.context.temp_override(collection=owner, scene=scene, view_layer=layer))
 
         def configured(owner: bpy.types.Collection) -> Outcome[bpy.types.CollectionImport]:
             fresh = owner.importer is None

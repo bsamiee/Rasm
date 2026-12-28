@@ -17,7 +17,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.objects.creation import owned_object
+from rasm.datablocks.objects.creation import acquire_object
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.writes import write
@@ -133,14 +133,14 @@ def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, addon: Addon, /, *, 
         return (
             catch(bpy.data.materials.new, exception=RuntimeError)(name)
             .map_error(partial(Fault.of, BlenderReason.REFUSED, name))
-            .bind(lambda material: CLOUD_MATERIAL.adopt(addon.manifest.id, material, source=Some(scene), filled=prepared, scope=rollback))
+            .bind(lambda material: CLOUD_MATERIAL.adopt(addon.manifest.id, material, source=scene, fill=prepared, scope=rollback))
             .map(mesh.materials.append)
             .map(lambda _: mesh)
         )
 
     with ExitStack() as rollback:
         return commit(
-            owned_object((CLOUD_OBJECT, CLOUD_MESH), name, partial(bpy.data.meshes.new, name), scene.collection, addon.manifest.id, of=Some(scene), scope=rollback, seeded=meshed).bind(
+            acquire_object((CLOUD_OBJECT, CLOUD_MESH), name, partial(bpy.data.meshes.new, name), scene.collection, addon.manifest.id, source=scene, scope=rollback, fill=meshed).bind(
                 lambda pair: write(pair[0], {"location": tuple(component / meters_per_unit for component in cloud.center)}).map(lambda _: pair[0])
             ),
             rollback,

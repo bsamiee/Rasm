@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Ok
 import msgspec
 
 from rasm.blend_files.interchange.usd import register_hook, translated, untranslated, UsdHookFactory, write_layer
@@ -67,7 +67,7 @@ def export_collection(
         values: dict[str, OperatorValue] = {"collection": "" if collection == scene.collection else collection.name, **options}
 
         def run(target: Path, changes: Mapping[str, bool]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-            return call_operator(operator, {**values, **changes, "filepath": str(target)}, override=Some(bpy.context.temp_override(scene=scene, view_layer=layer)))
+            return call_operator(operator, {**values, **changes, "filepath": str(target)}, override=bpy.context.temp_override(scene=scene, view_layer=layer))
 
         if usd:
             return operator_settings(operator, options).bind(lambda settings: write_layer(path, settings, run, scene=scene, hook=hook)).map(lambda losses: ExportedFile(path=path, translated=losses))
@@ -96,7 +96,7 @@ def import_file(operator: OperatorFunction, path: Path, /, *, view_layer: bpy.ty
     def imported(settings: Mapping[str, object], scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
         with ExitStack() as scope:
             ready = register_hook(scope, hook, scene, settings, reports.__setitem__) if hook is not None and settings["import_materials"] else Ok(None)
-            return ready.bind(lambda _: call_operator(operator, {**options, "filepath": str(path)}, override=Some(bpy.context.temp_override(scene=scene, view_layer=layer))))
+            return ready.bind(lambda _: call_operator(operator, {**options, "filepath": str(path)}, override=bpy.context.temp_override(scene=scene, view_layer=layer)))
 
     usd = operator_idname(operator) == operator_idname(bpy.ops.wm.usd_import)
     ready = _hooked_operator(operator, hook, usd=usd).bind(lambda _: scene_layer(view_layer))

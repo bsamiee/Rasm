@@ -4,7 +4,7 @@ import bpy
 
 from rasm.addons.operators.operator import Call
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.datablocks.objects.collections import relinked
+from rasm.datablocks.objects.collections import change_members
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Outcome
@@ -22,7 +22,7 @@ def share_contents(source: bpy.types.Scene, target: bpy.types.Scene, /) -> Outco
         How many links the target took, its world among them.
     """
     held = source.collection
-    return combined(relinked(target.collection, (*held.children, *held.objects), linked=True), write(target, {"world": source.world})).map(lambda linked, world: len(linked) + world.is_some())
+    return combined(change_members(target.collection, link=(*held.children, *held.objects)), write(target, {"world": source.world})).map(lambda linked, world: len(linked) + len(world))
 
 
 # --- [COMMANDS]

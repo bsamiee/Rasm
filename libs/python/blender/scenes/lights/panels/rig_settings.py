@@ -57,18 +57,13 @@ class RigState(msgspec.Struct, frozen=True, kw_only=True):
 
 def rig_target(addon: Addon, item: bpy.types.Object) -> Outcome[bpy.types.Object]:
     """Resolve the object a rig follows, using the selected object for a new rig."""
-    return (
-        RIG_EMPTY
-        .tag(addon.manifest.id, item)
-        .map(lambda mark: mark.source.map(partial(typed, bpy.types.Object, f"{item!r}.target")).default_with(lambda: Error(Fault.of(Reason.ABSENT, item, member="target"))))
-        .default_value(Ok(item))
-    )
+    return RIG_EMPTY.tag(addon.manifest.id, item).map(lambda mark: typed(bpy.types.Object, f"{item!r}.target", mark.source)).default_value(Ok(item))
 
 
 def active_rig(view_layer: bpy.types.ViewLayer, addon: Addon) -> Outcome[bpy.types.Object]:
     """Find the active rig or the one serving the current object."""
     return active_object(view_layer).map(
-        lambda item: RIG_EMPTY.tag(addon.manifest.id, item).map(lambda _: item).or_else_with(lambda: RIG_EMPTY.find(addon.manifest.id, source=Some(item))).default_value(item)
+        lambda item: RIG_EMPTY.tag(addon.manifest.id, item).map(lambda _: item).or_else_with(lambda: RIG_EMPTY.find(addon.manifest.id, source=item)).default_value(item)
     )
 
 

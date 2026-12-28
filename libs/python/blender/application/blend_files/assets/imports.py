@@ -41,7 +41,7 @@ def import_asset[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: ty
                 return job.poll()
             return Error(Fault.of(Reason.UNMET, path, timeout, member="completed asset download")) if monotonic() >= deadline else Ok(NOTHING)
 
-        override = Some(bpy.context.temp_override(selected_assets=[asset]))
+        override = bpy.context.temp_override(selected_assets=[asset])
         return call_operator(bpy.ops.asset.assets_download, {}, override=override).map(lambda _: FileJob(target=path, poll=downloaded))
 
     if isinstance(local, kind):

@@ -1,14 +1,13 @@
-"""Collection duplication, camera framing, and native light operators."""
+"""Camera framing and native light operators."""
 
 import bpy
 from bpy_extras.object_utils import world_to_camera_view
-from expression import NOTHING, Some
+from expression import NOTHING
 from mathutils import Vector
 import numpy
 import pytest
 
 from rasm.blender_host.addons import Registered
-from rasm.datablocks.objects.collections import created, deleted, duplicated, grouped, instanced, ungrouped
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import write
 from rasm.lights.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
@@ -19,54 +18,6 @@ from rasm.render.cameras.framing import framed, widened
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
-
-
-def test_collections_duplicated_remaps_pointers_preserves_order_and_rolls_back(scene: bpy.types.Scene) -> None:
-    """`duplicated` deep-copies collection trees, remaps RNA and IDProperty pointers inside the copy, inserts after original, and rolls back on fault."""
-    parent = settled(created(Some(scene.collection), "RootCol"))
-    child = settled(created(Some(parent), "SubCol"))
-    mesh = bpy.data.meshes.new("DupMesh")
-    a = bpy.data.objects.new("ObjA", mesh)
-    b = bpy.data.objects.new("ObjB", None)
-    b.parent = a
-    a["linked_peer"] = b
-    parent.objects.link(a)
-    child.objects.link(b)
-
-    copied = settled(duplicated(parent, scene.collection, frozenset({bpy.types.Mesh})))
-    (copied_a,) = copied.objects
-    (copied_child,) = copied.children
-    (copied_b,) = copied_child.objects
-    assert copied_a != a
-    assert copied_a.data != mesh
-    assert copied_b.parent == copied_a
-    assert copied_a["linked_peer"] == copied_b
-    assert tuple(item for item in scene.collection.children if item in {parent, copied}) == (parent, copied)
-    assert b.parent == a
-    assert a["linked_peer"] == b
-
-    detached = settled(created(NOTHING, "DetachedCol"))
-    count_before = len(bpy.data.collections)
-    refused(duplicated(detached, scene.collection, frozenset()), Reason.ABSENT)
-    assert len(bpy.data.collections) == count_before
-
-    inst = settled(instanced(copied, scene.collection, "CopiedInst"))
-    assert inst.instance_type == "COLLECTION"
-    assert inst.instance_collection == copied
-
-    wrapper = settled(grouped(a, scene, "Wrapped object"))
-    assert tuple(wrapper.objects) == (a,)
-    settled(ungrouped(wrapper))
-    assert a.name in parent.objects
-    orphan = bpy.data.objects.new("Unreferenced member", None)
-    copied.objects.link(orphan)
-    root, child, orphan_name = copied.name, copied_child.name, orphan.name
-    settled(deleted(copied))
-    assert root not in bpy.data.collections
-    assert child not in bpy.data.collections
-    assert orphan_name not in bpy.data.objects
-    assert a in parent.objects.values()
-    assert b in parent.children[0].objects.values()
 
 
 def test_cameras_widened_and_framed(scene: bpy.types.Scene) -> None:

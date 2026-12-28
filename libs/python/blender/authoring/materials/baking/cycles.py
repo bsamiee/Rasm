@@ -7,7 +7,7 @@ from itertools import chain
 from typing import overload, TypeIs, Unpack
 
 import bpy
-from expression import Error, identity, Ok, Option, option
+from expression import Error, identity, Ok
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id, copy_id
@@ -180,12 +180,12 @@ def _rendered(
     /,
 ) -> Outcome[bpy.types.Image]:
     kind, source = item.kind, item.source
-    settings: dict[str, OperatorValue | set[str] | Option[OperatorValue]] = {
+    settings: dict[str, OperatorValue | set[str] | None] = {
         **properties,
         **{f"normal_{axis}": value for axis, value in zip("rgb", item.normal_swizzle, strict=True)},
         **({"pass_filter": set(item.pass_filter)} if item.pass_filter is not None else {}),
-        "margin": option.of_optional(item.margin),
-        "margin_type": option.of_optional(item.margin_type),
+        "margin": item.margin,
+        "margin_type": item.margin_type,
         "type": kind,
         "normal_space": item.normal_space,
         "use_clear": item.clear,

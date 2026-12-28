@@ -3,12 +3,11 @@
 from contextlib import ExitStack
 from enum import IntEnum
 from functools import partial
-from itertools import starmap
 from pathlib import Path
 from typing import ClassVar, Literal, Self
 
 import bpy
-from expression import NOTHING, Ok, Some
+from expression import Ok
 from expression.extra.result import catch
 import msgspec
 
@@ -17,10 +16,8 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.scopes import Scenes
-from rasm.datablocks.objects.selection import targets
-from rasm.datablocks.objects.state import ObjectState
-from rasm.datablocks.rna.writes import WriteReport
-from rasm.datablocks.snapshots.records import Snapshot
+from rasm.datablocks.objects.selection import scope_objects
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.materials.surfaces.closures import bsdf
 from rasm.materials.surfaces.outputs import install_surface
@@ -28,7 +25,7 @@ from rasm.materials.texture_maps.sampling import image_texture
 from rasm.materials.texture_maps.sets import Textured
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.trees.editing import emptied, tree_of
-from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.records.faults import accumulated, Fault, Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.records.names import label
 from rasm.records.structs import Case
@@ -118,19 +115,19 @@ def material(setup: ShadingSetup, addon: Addon, scope: ExitStack | None = None) 
         def reused(held: bpy.types.Material) -> Outcome[bpy.types.Material]:
             if scope is None:
                 return Ok(held)
-            return copy_id(held).bind(lambda work: owner.adopt(addon.manifest.id, work, slot=Some(work.session_uid), scope=rollback))
+            return copy_id(held).bind(lambda work: owner.adopt(addon.manifest.id, work, slot=work.session_uid, scope=rollback))
 
         def created() -> Outcome[bpy.types.Material]:
             return (
                 catch(bpy.data.materials.new, exception=RuntimeError)(label(owner.key))
                 .map_error(partial(Fault.of, BlenderReason.REFUSED, owner.key))
-                .bind(lambda fresh: owner.adopt(addon.manifest.id, fresh, filled=emptied, scope=rollback, slot=Some(fresh.session_uid) if scope is not None else NOTHING))
+                .bind(lambda fresh: owner.adopt(addon.manifest.id, fresh, fill=emptied, scope=rollback, slot=fresh.session_uid if scope is not None else None))
             )
 
         def configured(held: bpy.types.Material) -> Outcome[bpy.types.Material]:
             return shaded(held, setup, addon, scope=rollback).bind(lambda _: tree_of(held)).bind(lambda tree: store.write(tree, setup)).map(lambda _: held)
 
-        return commit(owner.reuse(addon.manifest.id).map(reused).default_with(created).bind(configured), rollback, scope)
+        return commit(owner.find(addon.manifest.id).map(reused).default_with(created).bind(configured), rollback, scope)
 
 
 def stored(addon: Addon) -> RecordProperty[ShadingSetup]:
@@ -138,11 +135,9 @@ def stored(addon: Addon) -> RecordProperty[ShadingSetup]:
     return RecordProperty.of(addon.manifest.id, "shading", msgspec.msgpack.Decoder(ShadingSetup))
 
 
-def add_rest_positions(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tuple[WriteReport, ...]]:
+def add_rest_positions(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[None]:
     """Gives every object of a scene the positions its mesh has before it deforms, which the reference pass reads and which are 0 without it."""
-    return combined(ObjectState(values=Some(Snapshot.of(bpy.types.Object, {"add_rest_position_attribute": True}))).prepared(), targets(Scenes(names=(scene.name,)), context)).bind(
-        lambda reconcile, pairs: accumulated(starmap(reconcile, pairs))
-    )
+    return scope_objects(Scenes(names=(scene.name,)), context).bind(lambda items: accumulated(write(item, {"add_rest_position_attribute": True}) for item in items)).map(lambda _: None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

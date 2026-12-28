@@ -87,7 +87,7 @@ class GeneratedImageSettings(NodeSettings, frozen=True, kw_only=True):
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
         def empty() -> Outcome[bool]:
-            return self.image.identity.map(lambda identity: OwnershipTag.read(namespace, live).bind(lambda mark: mark.content) == Some(identity))
+            return self.image.identity.map(lambda identity: OwnershipTag.read(namespace, live).map(lambda mark: mark.content) == Some(identity))
 
         return shown_image(live).map(lambda image: self.image.matches(image, namespace)).default_with(empty)
 

@@ -29,7 +29,7 @@ from rasm.addons.settings.forms import PropertyCallbacks, with_callbacks
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scenes, ViewLayers
-from rasm.datablocks.objects.collections import walked
+from rasm.datablocks.objects.collections import layer_collections
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
@@ -250,7 +250,7 @@ def collection_state(call: Call[Restricting]) -> Outcome[OperatorResult]:
         root = layer.layer_collection
         return (
             option
-            .of_optional(next((node for node, _ in walked(root) if node.collection.session_uid == held.collection), None))
+            .of_optional(next((node for node, _ in layer_collections(root) if node.collection.session_uid == held.collection), None))
             .to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=held.collection))
             .bind(lambda target: restrict_collection(layer, target, held.flag, value=held.value, extent=Extent[held.extent]))
         )
@@ -266,7 +266,7 @@ def collection_state(call: Call[Restricting]) -> Outcome[OperatorResult]:
 def _collection_rows(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[tuple[str, ...], tuple[TableRow, ...]]]:
     """Reads a row per collection and a cell per view layer, each cell pressing the restriction command of its layer and collection."""
     layers = tuple(layer for scene in option.of_optional(context.scene).to_list() for layer in scene.view_layers)
-    cells = tuple({node.collection.session_uid: node for node, _ in reversed(tuple(walked(layer.layer_collection)))} for layer in layers)
+    cells = tuple({node.collection.session_uid: node for node, _ in reversed(tuple(layer_collections(layer.layer_collection)))} for layer in layers)
 
     def toggles(layer: str, cell: bpy.types.LayerCollection, line: bpy.types.UILayout) -> None:
         line.active = cell.is_visible
@@ -283,7 +283,7 @@ def _collection_rows(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[
         tuple(
             TableRow(label=node.collection, depth=len(ancestors) - 1, cells=tuple(celled(layer, held, node.collection).to_optional() for layer, held in zip(layers, cells)))
             for first in layers[:1]
-            for node, ancestors in walked(first.layer_collection)
+            for node, ancestors in layer_collections(first.layer_collection)
             if ancestors
         ),
     ))

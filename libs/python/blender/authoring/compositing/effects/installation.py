@@ -22,7 +22,7 @@ from rasm.compositing.effects.graphs import effect_graph
 from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, entered, entry_values, grouped, restored
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Entry, Mix
 from rasm.compositing.effects.scene_settings import Holds
-from rasm.datablocks.animation.curves import animate, Animation, Keyframes
+from rasm.datablocks.animation.curves import animate, Animation
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import BpyStruct
@@ -94,7 +94,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     main: Identifier | tuple[object, ...] | None = None
     usual: tuple[float, float] | None = None
     derives: tuple[DerivedInputs, ...] = ()
-    animates: Option[Callable[[Addon, bpy.types.Scene, bpy.types.SceneCompositorEffect], Outcome[tuple[Animation[Keyframes], ...]]]] = NOTHING
+    animates: Option[Callable[[Addon, bpy.types.Scene, bpy.types.SceneCompositorEffect], Outcome[tuple[Animation, ...]]]] = NOTHING
     check: Option[Callable[[Addon, bpy.types.Scene, Option[bpy.types.SceneCompositorEffect]], Outcome[None]]] = NOTHING
     source: Callable[[bpy.types.Scene], CompositorRecord] | FromFile | None = None
     holds: Holds = Holds()
@@ -440,7 +440,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
         def installed(group: NodeGroup) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
             own = group.ownership
-            live = own.reuse(addon.manifest.id, source=origin).or_else(tree)
+            live = own.find(addon.manifest.id, source=scene).or_else(tree)
 
             def refresh(target_tree: bpy.types.NodeTree) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
                 return refreshed(group, target_tree, KeyedTree.of(target_tree, addon.manifest.id).sockets)
@@ -450,11 +450,9 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                     def filled(copy: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
                         return codec.remove(copy).bind(lambda _: refresh(copy)).map(lambda _: copy)
 
-                    return (
-                        typed(bpy.types.NodeTree, target, target.copy()).bind(lambda copy: own.adopt(addon.manifest.id, copy, source=origin, scope=scope, filled=filled)).map(lambda copy: (copy, True))
-                    )
+                    return typed(bpy.types.NodeTree, target, target.copy()).bind(lambda copy: own.adopt(addon.manifest.id, copy, source=scene, scope=scope, fill=filled)).map(lambda copy: (copy, True))
 
-                marked_origin = own.tag(addon.manifest.id, target).filter(lambda mark: mark.source == origin).is_some()
+                marked_origin = own.tag(addon.manifest.id, target).filter(lambda mark: mark.source == scene).is_some()
                 if marked_origin and tree != live:
                     return Ok((target, False))
                 can_refresh = marked_origin and preview.is_none() and rasters.is_none() and (own.single or target.users <= 1)

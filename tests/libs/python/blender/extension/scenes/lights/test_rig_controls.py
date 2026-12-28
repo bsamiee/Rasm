@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import bpy
-from expression import Some
 import msgspec
 import numpy
 import pytest
@@ -101,7 +100,7 @@ def test_placing_a_rig_again_replaces_settings_that_no_longer_read(addon: Addon)
 
 
 def _placed(addon: Addon) -> bpy.types.Object:
-    rig = RIG_EMPTY.find(addon.manifest.id, source=Some(bpy.data.objects["Box"])).to_optional()
+    rig = RIG_EMPTY.find(addon.manifest.id, source=bpy.data.objects["Box"]).to_optional()
     assert rig is not None
     return rig
 

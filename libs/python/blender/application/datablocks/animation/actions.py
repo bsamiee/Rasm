@@ -1,11 +1,9 @@
-"""Native action slots and channelbag acquisition for a Blender ID."""
+"""The F-curves and drivers a data-block's animation holds, and what has to exist before the first one."""
 
 from contextlib import ExitStack
 
 import bpy
 from bpy_extras import anim_utils
-
-from rasm.datablocks.rna.structs import struct_at
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -35,7 +33,8 @@ def editable[T: bpy.types.ID](block: T, /) -> T:
 
 def animation_data(owner: bpy.types.ID, rollback: ExitStack, /) -> bpy.types.AnimData:
     """Get or create animation data and arrange to remove new data on rollback."""
-    if (data := struct_at(owner, "animation_data", bpy.types.AnimData).to_optional()) is not None:
+    editable(owner)
+    if isinstance(data := getattr(owner, "animation_data", None), bpy.types.AnimData):
         return data
     if (data := owner.animation_data_create()) is None:
         raise TypeError(owner)
@@ -62,7 +61,7 @@ def key_curves(rollback: ExitStack, owner: bpy.types.ID, path: str, index: int, 
 
 
 def _slot_curves(rollback: ExitStack, owner: bpy.types.ID, slot: bpy.types.ActionSlot, /) -> bpy.types.ActionChannelbagFCurves:
-    action = slot_action(owner, slot)
+    action = editable(slot_action(owner, slot))
     if (bag := anim_utils.action_get_channelbag_for_slot(action, slot)) is not None:
         return bag.fcurves
     layer, strip = _first_strip(action)
@@ -87,7 +86,7 @@ def _remove_new_bag(rollback: ExitStack, action: bpy.types.Action, layer: bpy.ty
 
 
 def _assigned_curve(rollback: ExitStack, owner: bpy.types.ID, data: bpy.types.AnimData, path: str, index: int, /) -> bool:
-    action = _assigned_action(owner, data, rollback)
+    action = editable(_assigned_action(owner, data, rollback))
     layer, strip = _first_strip(action)
     existing = {bag.slot_handle: bag.fcurves.find(path, index=index) for bag in strip.channelbags} if isinstance(strip, bpy.types.ActionKeyframeStrip) else {}
     curve = action.fcurve_ensure_for_datablock(owner, path, index=index)
@@ -125,4 +124,4 @@ def _assigned_action(owner: bpy.types.ID, data: bpy.types.AnimData, rollback: Ex
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["animation_data", "editable", "held_curves", "held_drivers", "key_curves", "slot_action"]
+__all__ = ()

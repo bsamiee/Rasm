@@ -154,7 +154,7 @@ def swapped(row: Ownership[bpy.types.World], values: Mapping[str, Value], scene:
                 predecessor
                 .filter(lambda world: row.tag(addon.manifest.id, world).is_some())
                 .map(Ok)
-                .default_with(lambda: row.acquire(addon.manifest.id, built, source=predecessor, scope=rollback))
+                .default_with(lambda: row.acquire(addon.manifest.id, built, source=predecessor.to_optional(), scope=rollback))
                 .bind(partial(displayed, attached))
             )
 
@@ -167,7 +167,7 @@ def reverted(row: Ownership[bpy.types.World], scene: bpy.types.Scene, addon: Add
         option
         .of_optional(scene.world)
         .bind(lambda world: row.tag(addon.manifest.id, world))
-        .map(lambda mark: write(scene, {"world": mark.source.to_optional()}).bind(lambda _: row.purge(addon.manifest.id)).map(Some))
+        .map(lambda mark: write(scene, {"world": mark.source}).bind(lambda _: row.remove(addon.manifest.id, unused=True)).map(Some))
         .default_value(Ok(NOTHING))
     )
 

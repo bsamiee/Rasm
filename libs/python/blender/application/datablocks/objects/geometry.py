@@ -1,103 +1,141 @@
-"""Read evaluated bounds and write vertex and face arrays to native meshes."""
+"""World-space bounds of evaluated objects, and meshes written from arrays."""
 
 from collections.abc import Iterable, Sequence
 from itertools import chain
-from typing import Final
 
 import bpy
+from expression import Error, Ok
 import numpy
 from numpy.typing import NDArray
 
 from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.evaluation.arrays import member_values
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.records.faults import Outcome
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-VERTEX: Final = Descriptor.of(bpy.types.MeshVertex, "co", bpy.types.FloatProperty).prop
+from rasm.datablocks.rna.limits import storable_floats
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [BOUNDS]
+
 
 def bound_corners(items: Iterable[bpy.types.Object], depsgraph: bpy.types.Depsgraph, /, *, include_instances: bool = True) -> NDArray[numpy.float64]:
-    """Copies evaluated world-space bounds of objects and, by default, instances they generate."""
-    sources = dict.fromkeys(item.original or item for item in items)
+    """Copies the eight corners of each object's evaluated bounds in world space, and by default of every instance the object makes.
 
-    def has_points(item: bpy.types.Object, /) -> bool:
-        match item.data:
-            case bpy.types.Mesh(vertices=points) | bpy.types.PointCloud(points=points) | bpy.types.Curves(points=points) | bpy.types.Lattice(points=points) | bpy.types.Armature(bones=points):
-                return bool(len(points))
-            case bpy.types.Curve(splines=splines):
-                return any(len(spline.points) or len(spline.bezier_points) for spline in splines)
-            case _:
-                return False
+    Returns:
+        A row of three for each corner, none for an object without geometry.
+    """
+    sources = frozenset(item.original or item for item in items)
+    boxes: dict[tuple[int, int], tuple[tuple[float, float, float], ...]] = {}
 
-    direct = ((item, item.matrix_world) for item in (source.evaluated_get(depsgraph) for source in sources))
-    instances = (
-        (
-            (item, instance.matrix_world)
+    def box(item: bpy.types.Object, /) -> tuple[tuple[float, float, float], ...]:
+        corners = tuple(tuple(corner) for corner in item.bound_box)
+        return corners if (any(map(any, corners)) and any(value != -1.0 for corner in corners for value in corner)) or _has_points(item) else ()
+
+    def shared(item: bpy.types.Object, /) -> tuple[tuple[float, float, float], ...]:
+        data = item.data
+        key = (item.original or item).as_pointer(), 0 if data is None else data.as_pointer()
+        return boxes[key] if key in boxes else boxes.setdefault(key, box(item))
+
+    alone = tuple((box(item), item.matrix_world) for source in sources for item in (source.evaluated_get(depsgraph),))
+    made = (
+        tuple(
+            shared(item) if item is not None and instance.is_instance and instance.show_self and parent is not None and (parent.original or parent) in sources else ()
             for instance in depsgraph.object_instances
-            if instance.is_instance and instance.show_self
-            for parent, item in ((instance.parent, instance.object),)
-            if parent is not None and (parent.original or parent) in sources and item is not None
+            for item, parent in ((instance.object, instance.parent),)
         )
         if sources and include_instances
         else ()
     )
-    evaluated = tuple(
-        (box, numpy.asarray(matrix, dtype=numpy.float64))
-        for item, matrix in chain(direct, instances)
-        if ((box := numpy.asarray(item.bound_box, dtype=numpy.float64)).any() and (box != -1.0).any()) or has_points(item)
-    )
-    boxes = numpy.asarray([box for box, _ in evaluated], dtype=numpy.float64).reshape(-1, 8, 3)
-    matrices = numpy.asarray([matrix for _, matrix in evaluated], dtype=numpy.float64).reshape(-1, 4, 4)
-    return (boxes @ matrices[:, :3, :3].transpose(0, 2, 1) + matrices[:, None, :3, 3]).reshape(-1, 3)
+    drawn = numpy.fromiter(map(bool, made), dtype=numpy.bool_, count=len(made))
+    corners = numpy.asarray([held for held in (*(held for held, _ in alone), *made) if held], dtype=numpy.float64).reshape(-1, 8, 3)
+    placed = numpy.asarray([matrix for held, matrix in alone if held], dtype=numpy.float64).reshape(-1, 4, 4)
+    matrices = numpy.concatenate((placed, member_values(depsgraph, "object_instances", "matrix_world", numpy.float64)[drawn])) if drawn.any() else placed
+    return (corners @ matrices[:, :3, :3].transpose(0, 2, 1) + matrices[:, None, :3, 3]).reshape(-1, 3)
 
 
-def shaped(mesh: bpy.types.Mesh, vertices: NDArray[numpy.float32], faces: Iterable[Sequence[int]] | NDArray[numpy.int64], *, edges: Iterable[Sequence[int]] = ()) -> Outcome[None]:
-    """Reconciles coordinates, polygon loops, and explicit edges, keeping attributes when topology is unchanged."""
-
-    def matches[T: numpy.float32 | numpy.int32, V](elements: "bpy.types.bpy_prop_collection[V]", member: str, values: NDArray[T], /, *, stride: int = 1) -> bool:
-        if len(elements) * stride != values.size:
+def _has_points(item: bpy.types.Object, /) -> bool:
+    match item.data:
+        case bpy.types.Mesh(vertices=points) | bpy.types.PointCloud(points=points) | bpy.types.Curves(points=points) | bpy.types.Lattice(points=points) | bpy.types.Armature(bones=points):
+            return bool(len(points))
+        case bpy.types.Curve(splines=splines):
+            return any(len(spline.points) or len(spline.bezier_points) for spline in splines)
+        case _:
             return False
-        live = numpy.empty_like(values)
-        elements.foreach_get(member, live)
-        return numpy.array_equal(live.view(numpy.uint32), values.view(numpy.uint32))
 
-    def edge_topology(explicit: tuple[Sequence[int], ...]) -> bool:
-        loose = numpy.empty(len(mesh.edges), dtype=numpy.bool_)
-        mesh.edges.foreach_get("is_loose", loose)
-        if not explicit:
-            return not loose.any()
-        live = mesh.edge_keys
-        wanted = {tuple(sorted(edge)) for edge in explicit}
-        return {edge for edge, is_loose in zip(live, loose, strict=True) if is_loose} <= wanted <= set(live)
 
-    def applied() -> None:
-        polygons = faces if isinstance(faces, numpy.ndarray) else tuple(faces)
-        explicit = tuple(edges)
-        coordinates = vertices.ravel()
-        if isinstance(polygons, numpy.ndarray) and polygons.ndim == 2:
-            starts = numpy.arange(len(polygons), dtype=numpy.int32) * polygons.shape[1]
-            corners = numpy.asarray(polygons, dtype=numpy.int32).ravel()
-        else:
-            offsets = numpy.cumsum((0, *map(len, polygons)), dtype=numpy.int32)
-            starts = offsets[:-1]
-            corners = numpy.fromiter(chain.from_iterable(polygons), dtype=numpy.int32, count=int(offsets[-1]))
-        if len(mesh.vertices) == len(vertices) and matches(mesh.polygons, "loop_start", starts) and matches(mesh.loops, "vertex_index", corners) and edge_topology(explicit):
-            if not matches(mesh.vertices, VERTEX.identifier, coordinates, stride=3):
-                mesh.vertices.foreach_set(VERTEX.identifier, coordinates)
+# --- [MESHES]
+
+
+def write_mesh(
+    mesh: bpy.types.Mesh,
+    vertices: Sequence[Sequence[float]] | NDArray[numpy.float32 | numpy.float64],
+    faces: Iterable[Sequence[int]] | NDArray[numpy.int32 | numpy.int64],
+    /,
+    *,
+    edges: Iterable[Sequence[int]] | NDArray[numpy.int32 | numpy.int64] = (),
+) -> Outcome[bool]:
+    """Gives a mesh these vertices, faces and loose edges, keeping its attributes and shading when only coordinates differ.
+
+    New faces are shaded flat. A coordinate Blender cannot store, a face of fewer than three corners and an index past the vertices are faults, as Blender crashes on the last.
+
+    Returns:
+        Whether the mesh changed.
+    """
+    corners, sizes = _face_corners(faces)
+    loose = numpy.asarray(edges if isinstance(edges, numpy.ndarray) else tuple(edges), dtype=numpy.int32).reshape(-1, 2)
+    count = len(vertices)
+
+    def same(collection: str, member: str, wanted: NDArray[numpy.int32], /) -> bool:
+        return len(getattr(mesh, collection)) == len(wanted) and numpy.array_equal(member_values(mesh, collection, member, numpy.int32), wanted)
+
+    def same_edges() -> bool:
+        is_loose = member_values(mesh, "edges", "is_loose", numpy.bool_)
+        if not len(loose):
+            return not is_loose.any()
+        held, wanted = (numpy.sort(pairs, axis=1).astype(numpy.int64) @ (count, 1) for pairs in (member_values(mesh, "edges", "vertices", numpy.int32), loose))
+        return bool(numpy.isin(held[is_loose], wanted).all() and numpy.isin(wanted, held).all())
+
+    def written(coordinates: NDArray[numpy.float32]) -> bool:
+        starts = numpy.cumsum(numpy.append(0, sizes), dtype=numpy.int32)[:-1]
+        if len(mesh.vertices) == count and same("polygons", "loop_start", starts) and same("loops", "vertex_index", corners) and same_edges():
+            if changed := not numpy.array_equal(member_values(mesh, "vertices", "co", numpy.float32), coordinates):
+                mesh.vertices.foreach_set("co", coordinates.reshape(-1))
                 mesh.update()
-            return
+            return changed
 
         mesh.clear_geometry()
-        mesh.from_pydata(vertices.tolist(), explicit, polygons.tolist() if isinstance(polygons, numpy.ndarray) else polygons)
-        if not len(polygons) and not explicit:
-            mesh.update()
+        for held, size in ((mesh.vertices, count), (mesh.edges, len(loose)), (mesh.loops, len(corners)), (mesh.polygons, len(sizes))):
+            held.add(size)
+        mesh.vertices.foreach_set("co", coordinates.reshape(-1))
+        mesh.edges.foreach_set("vertices", loose.reshape(-1).view(numpy.uint32))
+        mesh.polygons.foreach_set("loop_start", starts.view(numpy.uint32))
+        mesh.loops.foreach_set("vertex_index", corners.view(numpy.uint32))
+        mesh.shade_flat()
+        mesh.update(calc_edges=bool(len(sizes)), calc_edges_loose=bool(len(loose)))
+        return True
 
-    return bpy_call(mesh, applied)
+    indices = numpy.concatenate((corners, loose.reshape(-1)))
+    return (
+        combined(
+            storable_floats(Descriptor.of(bpy.types.MeshVertex, "co", bpy.types.FloatProperty).prop, numpy.asarray(vertices, dtype=numpy.float64).reshape(-1, 3)),
+            Ok(None) if (sizes >= 3).all() else Error(Fault.of(Reason.OUTSIDE, mesh, int(sizes.min()), member="faces of three or more corners")),
+            Ok(None) if ((indices >= 0) & (indices < count)).all() else Error(Fault.of(Reason.OUTSIDE, mesh, (int(indices.min()), int(indices.max())), member=f"vertex indices below {count}")),
+        )
+        .map(lambda coordinates, *_: coordinates)
+        .bind(lambda coordinates: bpy_call(mesh, written, coordinates))
+    )
+
+
+def _face_corners(faces: Iterable[Sequence[int]] | NDArray[numpy.int32 | numpy.int64], /) -> tuple[NDArray[numpy.int32], NDArray[numpy.int32]]:
+    """Returns the vertex of every corner, face after face, and the corner count of each face."""
+    if isinstance(faces, numpy.ndarray) and faces.ndim == 2:
+        return faces.astype(numpy.int32).reshape(-1), numpy.full(len(faces), faces.shape[1], dtype=numpy.int32)
+    held = tuple(faces)
+    sizes = numpy.fromiter(map(len, held), dtype=numpy.int32, count=len(held))
+    return numpy.fromiter(chain.from_iterable(held), dtype=numpy.int32, count=int(sizes.sum())), sizes
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["bound_corners", "shaped"]
+__all__ = ["bound_corners", "write_mesh"]
