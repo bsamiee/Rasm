@@ -48,7 +48,6 @@ PIXEL_TYPES: Final = MappingProxyType({
 })
 _LOSSLESS: Final = Storage(compression=Deflate())
 _MARKER: Final = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
-_PICTURE_END: Final = 0xD9
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -568,7 +567,7 @@ def opened[T](path: pathlib.Path, use: Callable[[OpenImageIO.ImageInput], Outcom
 
 
 def unbroken(path: pathlib.Path, image: OpenImageIO.ImageInput, /) -> Outcome[OpenImageIO.ImageInput]:
-    """Hands an open picture on once its file is whole. OpenImageIO shows a JPEG cut short in a copy with gray for the rows that are gone, and says nothing.
+    """Hands an open picture on once its file is whole. OpenImageIO shows a JPEG cut short in a copy with gray for the rows that are gone, and says nothing. A whole one holds the marker 0xD9 after its picture.
 
     Returns:
         The reader, or `UNREADABLE` fault.
@@ -576,7 +575,7 @@ def unbroken(path: pathlib.Path, image: OpenImageIO.ImageInput, /) -> Outcome[Op
     if image.format_name() != "jpeg":
         return Ok(image)
     with path.open("rb") as stream, mmap(stream.fileno(), 0, access=ACCESS_READ) as content:
-        return Ok(image) if _PICTURE_END in _markers(content) else Error(Fault.of(Reason.UNREADABLE, path, "It ends before its picture does, so copy it again"))
+        return Ok(image) if 0xD9 in _markers(content) else Error(Fault.of(Reason.UNREADABLE, path, "It ends before its picture does, so copy it again"))
 
 
 def _markers(content: mmap, /) -> Iterator[int]:
