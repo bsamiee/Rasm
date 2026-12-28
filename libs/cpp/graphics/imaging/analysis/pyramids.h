@@ -210,7 +210,8 @@ struct Tile {
     }
 
     auto stored(const uint level, const uint2 cell, const bool owned, const Weighed value) const -> Weighed {
-        owned&& wanted(level) ? levels[level].write(reduction.resolved(value), cell) : void();
+        const bool written = owned && wanted(level);
+        written ? levels[level].write(reduction.resolved(value), cell) : void();
         return value;
     }
 
