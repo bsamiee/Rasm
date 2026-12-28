@@ -449,7 +449,7 @@ template <typename Through>
         const device field_picture& heat = own.stated.temperature;
         const float air = own.stated.air;
         const auto [first, last] = own.box.crossed(sight);
-        const auto summed = [&] {
+        const auto summed = [&, first = first, last = last] {
             const float3 cells = volumes.read.cells(heat.picture.slot);
             const auto refracted = [&](const float3 point) { return frame.view.refractivity * air / metal::max(volumes.value(own.temperature, heat, point), air); };
             const Steps<metal_march_most_samples> steps(frame.view.march.samples);

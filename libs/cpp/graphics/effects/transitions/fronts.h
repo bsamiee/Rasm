@@ -256,7 +256,7 @@ struct Front_passage {
 
     auto moved(const float2 uv, const bool incoming, const float shift) const -> float2 {
         const auto swept = [&] { return flowed(scene.flow, with<&Transition_location::uv>(at, uv), fronts.travel, opening.changed - float(incoming)); };
-        return (scene.front_count > 0U ? swept() : uv) + way.moved[uint(incoming)] + at.shares(fronts.heading() * shift);
+        return (scene.front_count > 0U ? swept() : uv) + way.moved[int(incoming)] + at.shares(fronts.heading() * shift);
     }
 
     template <typename Picture>

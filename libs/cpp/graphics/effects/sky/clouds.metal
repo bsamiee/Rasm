@@ -97,7 +97,7 @@
                 const float3 toward(sight.bodies[body].direction);
                 const Cloud_phase phase = phase_of(here, body);
                 const auto diffusion = shading::diffusion_of(matter, phase.asymmetry());
-                const float3 daylight = sight.exposure * air_seen(atmosphere.direct(point, sight.bodies[body]));
+                const float3 arriving = sight.exposure * air_seen(atmosphere.direct(point, sight.bodies[body]));
                 const metal::float2x4 halves = 2.0F * atmosphere.from_above_and_below(point, sight.bodies[body]);
                 const float4 towns = body == 0U ? 2.0F * atmosphere.shone(point, sight) : float4(0.0F);
                 const auto direct = [&] {
@@ -110,14 +110,14 @@
                         const float inclination = 0.5F * (turned + metal::sqrt(metal::fma(turned, turned, grazing * grazing)));
                         return shading::slab_of(diffusion, shading::Optical_depths<>{through, beyond, inclination}).beam();
                     };
-                    return daylight * shading::scattered_toward(phase, diffusion, shading::Optical_depths<>{through, beyond}, metal::dot(view.direction, toward), march.octaves, beam, segment);
+                    return arriving * shading::scattered_toward(phase, diffusion, shading::Optical_depths<>{through, beyond}, metal::dot(view.direction, toward), march.octaves, beam, segment);
                 };
                 const auto open = shading::slab_of(diffusion, shading::Optical_depths<>{float3(upright.x), float3(upright.y)});
-                const float3 walls = daylight * shading::isotropic_phase * open.above;
+                const float3 walls = arriving * shading::isotropic_phase * open.above;
                 const float3 above = sight.exposure * air_seen(halves[0]) * open.above;
                 const float3 below = (sight.exposure * air_seen(halves[1] + towns) + walls) * open.below;
                 const float3 around = diffusion.redirected * segment.attenuated(diffusion.transport) * (above + below);
-                return around + (metal::any(daylight > 0.0F) ? direct() : float3(0.0F));
+                return around + (metal::any(arriving > 0.0F) ? direct() : float3(0.0F));
             };
             const auto struck = [&](const uint index) {
                 const auto buried = [&](const float3 from, const float3 toward, const float distance) {

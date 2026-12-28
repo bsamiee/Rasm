@@ -307,18 +307,18 @@ struct Shard_pane {
         const uint2 tile = uint2(metal::floor(at.uv * at.extent + grid.origin)) / uint(effect_transition_limit_tile);
         const uint mask = lane < words ? tiles[(tile.y * grid.across + tile.x) * words + lane] : 0U;
         const auto [first, count] = simd_ranked(metal::popcount(mask));
-        fold(Steps<lanes>(metal::popcount(mask)), mask, [&](const uint offset, const uint rest) {
+        fold(Steps<lanes>(metal::popcount(mask)), mask, [&, first = first](const uint offset, const uint rest) {
             layers[first + offset].index = lane * lanes + metal::ctz(rest);
             return rest & (rest - 1U);
         });
         metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
         const Steps<most_words> rounds((count + lanes - 1U) / lanes);
-        const Laid seen = fold(rounds, Laid{}, [&](const uint round, const Laid held) {
+        const Laid seen = fold(rounds, Laid{}, [&, count = count](const uint round, const Laid held) {
             const uint slot = round * lanes + lane;
             const Laid own = slot < count ? laid(at, slot, held, pictures) : held;
             return Laid{own.shade, metal::simd_min(own.opaque)};
         });
-        const auto nearer = [&](const uint, const Stack held) {
+        const auto nearer = [&, count = count](const uint, const Stack held) {
             const uint own = fold(rounds, lane, [&](const uint round, const uint best) {
                 const uint slot = round * lanes + lane;
                 return slot < count && layers[slot].depth < layers[best].depth ? slot : best;
