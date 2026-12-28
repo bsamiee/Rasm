@@ -1,17 +1,15 @@
-"""Reconcile a declared font set from its originals: source, build, check, approve, run and publish each face."""
+"""Keep a declared set of fonts built, checked, approved and published."""
 
 from rasm.cli.application import application
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_COMMANDS = f"{__name__.rpartition('.')[0]}.commands"
 app = application(__name__)
-app.command(f"{_COMMANDS}:source", help="Write UFO sources from the selected originals.")
-app.command(f"{_COMMANDS}:build", help="Compile the selected faces whose inputs changed.")
-app.command(f"{_COMMANDS}:check", help="Verify the selected current builds.")
-app.command(f"{_COMMANDS}:approve", help="Approve shaping for the selected current builds.")
-app.command(f"{_COMMANDS}:run", help="Build and verify the selected faces.")
-app.command(f"{_COMMANDS}:publish", help="Publish verified TrueType and WOFF2 files.")
+_COMMANDS = f"{__name__.rpartition('.')[0]}.commands"
+app.command(f"{_COMMANDS}:build", help="Build every font whose drawings or proportions changed.")
+app.command(f"{_COMMANDS}:check", help="Build what changed and check it.")
+app.command(f"{_COMMANDS}:approve", help="Build what changed and record its shaping as approved.")
+app.command(f"{_COMMANDS}:publish", help="Build and check, then write TrueType and WOFF2 files into a folder.")
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
