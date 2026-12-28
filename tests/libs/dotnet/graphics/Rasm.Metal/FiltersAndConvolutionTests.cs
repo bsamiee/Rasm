@@ -4,6 +4,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
+using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
@@ -144,7 +145,11 @@ public sealed class FiltersAndConvolutionTests {
 
     // --- [LOCAL_FILTERS]
 
-    private static Picture Brushed(Picture picture, ImageFilter.KuwaharaSectors sectors) => picture.Recolored(new Picture.Filtered(picture.Straight, sectors));
+    private static Picture Brushed(Picture picture, PixelExtent extent, double radius, double uniformity, Kuwahara brush, Picture radii)
+        => new Picture.Filtered(picture, new ImageFilter.Flattened(brush with {
+            Radius = ShortSideLength.Of(radius, extent).ThrowIfFail(),
+            Uniformity = ShortSideLength.Of(uniformity, extent).ThrowIfFail(),
+        }) { Radii = Some(radii) });
 
     [Fact]
     public void AThingBeforeTheFocusStaysWholeBeforeABrightBackgroundOutOfFocus() {
@@ -168,7 +173,7 @@ public sealed class FiltersAndConvolutionTests {
         PixelExtent extent = PixelExtent.Validated(24, 9).ThrowIfFail();
         Vector4[] impulses = PixelSamples.Create(extent.Width, extent.Height, static p => p.Y is 4 && p.X is 5 or 18 ? Vector4.One : Vector4.UnitW);
         Picture map = TextureSamples.Pass([Vector4.UnitW, Vector4.One], PixelExtent.Validated(2, 1).ThrowIfFail());
-        Picture filtered = Brushed(TextureSamples.Pass(impulses, extent), new(new VaryingNumber(2f, Coverage: Some(map)), 0d, 16f, 0f, 0f));
+        Picture filtered = Brushed(TextureSamples.Pass(impulses, extent), extent, 2d, 0d, Kuwahara.Classic, map);
 
         PixelFrame image = TestHost.Renderer.Rendered(filtered, extent).Run();
 
@@ -183,7 +188,7 @@ public sealed class FiltersAndConvolutionTests {
         Vector4 gray = new(0.125f, 0.25f, 0.375f, 0.5f);
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, _ => gray);
         Picture source = TextureSamples.Pass(pixels, extent);
-        Picture brush = Brushed(source, new(new VaryingNumber(4f, Coverage: Some(ramp)), 1d, 1f, 1f, 0f));
+        Picture brush = Brushed(source, extent, 4d, 1d, Kuwahara.Default with { Sharpness = 1f }, ramp);
 
         PixelFrame image = TestHost.Renderer.Rendered(brush, extent).Run();
 
@@ -198,7 +203,7 @@ public sealed class FiltersAndConvolutionTests {
         Picture matte = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => p.Y is 7 && p.X is 8 or 23 ? pulse : clearColor);
         Picture input = TextureSamples.Pass(pixels, extent);
-        Picture pass = Brushed(input, new(new VaryingNumber(4f, Coverage: Some(matte)), 1d, 1f, 1f, 0f));
+        Picture pass = Brushed(input, extent, 4d, 1d, Kuwahara.Default with { Sharpness = 1f }, matte);
 
         PixelFrame result = TestHost.Renderer.Rendered(pass, extent).Run();
 

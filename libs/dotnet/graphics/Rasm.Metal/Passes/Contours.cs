@@ -17,7 +17,7 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Contours {
-    internal const MPSImageFeatureChannelFormat Labels = MPSImageFeatureChannelFormat.Unorm16;
+    private const MPSImageFeatureChannelFormat Labels = MPSImageFeatureChannelFormat.Unorm16;
 
     internal static IO<Unit> Line(Target target, ImageFilter.Lines lines)
         => (from valid in IO.lift(Fault.Unless(
@@ -99,7 +99,7 @@ internal static class Contours {
     private static Option<MPSImage> Guide<TMarks>(Seq<(ContourMarks Marks, MPSImage Guide)> guides) where TMarks : ContourMarks
         => guides.Find(static held => held.Marks is TMarks).Map(static held => held.Guide);
 
-    internal static IO<MPSTemporaryImage> Sites(Target target, MPSImage mask, imaging_distance_transform sought)
+    private static IO<MPSTemporaryImage> Sites(Target target, MPSImage mask, imaging_distance_transform sought)
         => from sites in target.Scope.Scratch(target.Extent, format: Labels)
            from found in target.Scope.Record(
                nameof(Planners.imaging_distance_plan), _ => sought with { across = metal_wrap_mode_code.clamp, down = metal_wrap_mode_code.clamp, texel_size = Vector2.One }, target.Extent,

@@ -12,7 +12,6 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
-using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
@@ -26,7 +25,7 @@ namespace Rasm.Metal.Pipelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ShaderFunction {
-    BrushResolve, ChartScaledColors, ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectPrismDelays,
+    ChartScaledColors, ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectPrismDelays,
     EffectPrismPicture, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
     EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingAntialiasSignal, ImagingCoherentLines, ImagingColorMoves,
     ImagingCorrelation, ImagingCubicUpsample, ImagingDefectsFound, ImagingDensity, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte, ImagingEdgeResponse,
@@ -36,12 +35,12 @@ internal enum ShaderFunction {
     ImagingGamutFit, ImagingGlitch, ImagingLineResponse, ImagingMotionChoices, ImagingMotionExtremes, ImagingNoiseDeviations,
     ImagingNoiseFiltered, ImagingNoiseHalved, ImagingNoiseMeasurement, ImagingNoiseMerged, ImagingNoiseRestored, ImagingNoiseStabilized, ImagingOutlineClaim,
     ImagingOverlaid, ImagingPeakKey, ImagingReferencePicture, ImagingRepairDifferences, ImagingRepaired, ImagingResidualRestored,
-    ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen, ImagingSpreadJoined, ImagingSpreadReduced, ImagingStructureTensor,
+    ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen, ImagingSpreadJoined, ImagingSpreadReduced,
     ImagingTransfer, NegativeDesaturation, Opaque, PbrNeutral, PixelConversion, PopulationRelax, Premultiply,
     PresentConvert, PresentConvertArray, PresentCopy, PresentCopyArray, Quantized, RampTotals, Reciprocal, StarInstrumentReach,
-    StarInstrumentSpread, StippleCentroid, StippleDots, StippleLabels, StippleMeasure, StippleSeeds, StippleStamp, ToneCurveLogarithmic, ToneCurveRational,
+    StarInstrumentSpread, ToneCurveLogarithmic, ToneCurveRational,
     ToneCurveSegmented, ToneCurveSigmoid, UnitNormals, Unpremultiply, ViewportMarked, ViewportOccluded, ViewportOcclusionFiltered, ViewportShadowed,
-    WatercolorDried, WatercolorLaid, WatercolorSpread, ImagingWarp, ImagingWarpPlaces, ImagingWarpStrokes,
+    ImagingWarp, ImagingWarpPlaces, ImagingWarpStrokes,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -285,8 +284,6 @@ public static partial class ShaderTypes {
     internal static partial Haze Parameters(this HazeRemoval source, Vector3 air);
 
     internal static partial Tone_equalization Parameters(this ToneEqualization source, float darkest, float range);
-
-    internal static partial Canvas_weave_parameters Parameters(this CanvasWeave source);
 
     internal static partial Adaptive_sharpen_parameters Parameters(this ImageFilter.AdaptiveSharpen source, Light_weights light);
 

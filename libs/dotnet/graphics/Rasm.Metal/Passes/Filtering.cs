@@ -6,7 +6,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
-using Rasm.Imaging.Painting;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
@@ -40,7 +39,7 @@ internal static class Filtering {
     internal static Work Plan(Picture.Filtered pass) {
         (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> extent, Seq<Picture> lights) = Program(pass.Filter);
         return Work.Transform(pass.Input, (pass.Filter, lights), (scope, _, source, destination) => Apply(scope, source, destination, encode),
-            (_, source) => extent(source), stable: pass.Filter is not ImageFilter.Hatched { Motion.IsSome: true });
+            (_, source) => extent(source), stable: pass.Filter is not (ImageFilter.Hatched { Motion.IsSome: true } or ImageFilter.Stippled { Dots.Following: true }));
     }
 
     internal static IO<Unit> Encode(CommandScope scope, ImageFilter filter, MPSImage source, MPSImage destination)
@@ -114,7 +113,7 @@ internal static class Filtering {
                     cutout: imaging_foreground_role.cutout, subject: imaging_foreground_role.subject, backdrop: imaging_foreground_role.backdrop), target.Destination), [
                     ((uint)imaging_foreground_role.picture, Some(target.Source)), ((uint)imaging_foreground_role.matte, Some(matte)),
                 ]))),
-            ImageFilter.KuwaharaSectors sectors => Pass(target => Sectors(target, sectors)),
+            ImageFilter.Flattened flattened => Pass(target => Painting.Flatten(target, flattened)),
             ImageFilter.EdgeResponse response => Pass(target => Respond(target, response.Operator)),
             ImageFilter.Canny canny => Pass(target => target.Scope.Record(nameof(Planners.imaging_edge_trace_plan), _ => new imaging_edge_trace {
                 source = new imaging_edge_source {
@@ -134,7 +133,7 @@ internal static class Filtering {
                 }).Called(ShaderFunction.ImagingEdgeMatte), [target.Source]))),
             ImageFilter.Hatched hatched => Pass(target => Painting.Hatch(target, hatched)),
             ImageFilter.Stippled stippled => Pass(target => Painting.Stipple(target, stippled)),
-            ImageFilter.Watercolor wash => Pass(target => Painting.Wash(target, wash)),
+            ImageFilter.Painted painted => Pass(target => Painting.Paint(target, painted)),
             ImageFilter.ReliefMap relief => Pass(target => Reliefs.Measured(target, relief), source => Reliefs.Halved(source, relief.Measure.Halved)),
             ImageFilter.Outlines outlines => Pass(target => Contours.Outline(target, outlines), lights: outlines.Strokes.Map(static stroke => stroke.Color).Add(outlines.Paper)),
             ImageFilter.Guided guided => Pass(target => Guide(target, guided)),
@@ -289,39 +288,6 @@ internal static class Filtering {
 
     private static IO<Unit> Resampled(Target target, Sampling sampling)
         => WarpMaps.Drawn(target.Scope, target.Source, target.Destination, new Warp { Sampler = new(sampling, WrapMode.Clamp, WrapMode.Clamp), Taps = 256 });
-
-    // --- [KUWAHARA]
-
-    private static IO<Unit> Sectors(Target target, ImageFilter.KuwaharaSectors sectors) {
-        int levels = sectors.Radius.Coverage.IsSome ? 0 : Decimation(sectors.Radius.Magnitude / 2d, target.Extent.ShortSide, WrapMode.Clamp);
-        return (from reduced in Reduced(target, levels, levels)
-                let ratio = (float)reduced.Extent.ShortSide / target.Extent.ShortSide
-                let radius = sectors.Radius with { Value = sectors.Radius.Value * ratio }
-                from tensor in target.Scope.Scratch(reduced.Extent)
-                from structure in target.Scope.Scratch(reduced.Extent)
-                from multiplied in target.Scope.Dispatch(new KernelRecord(ShaderFunction.ImagingStructureTensor), tensor, [reduced.Image])
-                let uniformity = sectors.Uniformity * ratio
-                from smoothed in Blur(new Target(target.Scope, tensor, structure, reduced.Extent), uniformity, uniformity, WrapMode.Clamp)
-                from side in IO.lift((sectors with { Radius = radius }).Taps)
-                from paint in target.Scope.Scratch(reduced.Extent)
-                from filtered in target.Scope.Dispatch(
-                    KernelRecord.Of(bind => new Kuwahara_sectors_parameters {
-                        radius = radius.Parameters(plane => bind(plane)), sharpness = sectors.Sharpness, eccentricity = sectors.Eccentricity,
-                    }), paint, [reduced.Image, structure])
-                from resolved in target.Dispatch(
-                    KernelRecord.Of(new Brush_resolve_parameters {
-                        finish = Finish(sectors.Finish), impasto = sectors.Impasto,
-                        length = 2f * (float)sectors.Radius.Magnitude, bristle = float.Max(1f, (float)sectors.Radius.Magnitude / 4f),
-                    }).Called(ShaderFunction.BrushResolve),
-                    [target.Source, paint, structure])
-                select resolved).Bracket();
-    }
-
-    private static Kuwahara_finish_parameters Finish(Option<KuwaharaFinish> finish)
-        => finish.Map(static settings => new Kuwahara_finish_parameters {
-            hold = settings.Hold, low = settings.Band.Low, high = settings.Band.High, relief = settings.Relief, pitch = settings.Pitch,
-            weave = settings.Weave.Parameters() with { rotation = (float)double.Ieee754Remainder(settings.Weave.Rotation.Radians, double.Tau) },
-        }).IfNone(default(Kuwahara_finish_parameters));
 
     // --- [EDGES]
 

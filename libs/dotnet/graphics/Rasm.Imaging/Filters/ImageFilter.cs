@@ -166,17 +166,11 @@ public closed record ImageFilter {
     public sealed record Foreground(Picture Matte, float Smoothness = 0.005f, float EdgeWeight = 0.1f, int Sweeps = 3) : ImageFilter {
         public ForegroundPart Part { get; init; } = ForegroundPart.Cutout;
     }
-    public sealed record KuwaharaSectors(
-        VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, float Impasto, Option<KuwaharaFinish> Finish = default) : ImageFilter {
-        [Description("Taps across the longest sector, one where nothing blurs")]
-        public Fin<int> Taps {
-            get {
-                double stretch = 1d + Eccentricity;
-                return stretch is > 0d and < double.PositiveInfinity
-                    ? TapsWithin(Radius.Magnitude * double.Max(stretch, 1d / stretch))
-                    : Fault.Of(ImagingReason.Range, Eccentricity);
-            }
-        }
+    [Description("Calm patches along the form of the picture, as a broad dry brush leaves them")]
+    public sealed record Flattened(Kuwahara Brush) : ImageFilter {
+        [Description("Where the brush is as wide as stated, in red. Elsewhere it takes its least share")] public Option<Picture> Radii { get; init; }
+        [Description("Region of each pixel as a whole number. A brush reads its own alone")] public Option<Picture> Regions { get; init; }
+        [Description("Directions the brush lies along. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
     }
     public sealed record EdgeResponse(EdgeOperator Operator) : ImageFilter;
     public sealed record Canny(float Low = 0.05f, float High = 0.1f, Option<float> Sigma = default, Option<int> HysteresisPasses = default, bool Perceptual = false) : ImageFilter {
@@ -205,35 +199,18 @@ public closed record ImageFilter {
         [Description("Share of its distance a row can stray as it moves with the picture before it is laid again")][Range(0f, 1f)] public float Slack { get; init; } = 0.5f;
         public uint Seed { get; init; }
     }
-    public sealed record Stippled(int Dots, float LeastRadius, float GreatestRadius, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
-        [Description("Moves of every dot toward the center of the darkness it stands for")][Range(0, 64)] public int Rounds { get; init; } = 12;
-        [Range(0f, 1f)] public float Jitter { get; init; } = 0.7f;
-        [Description("Share of the way each move goes")][Range(0f, 1f)] public float Relaxation { get; init; } = 0.85f;
-        [Description("Exponent on darkness. Above 1 gathers dots in the shadows")][Range(0f, 16f)] public float Power { get; init; } = 1f;
-        [Description("Share of the greatest dot under which dots fade out")][Range(0f, 1f)] public float Faint { get; init; } = 0.12f;
-        public uint Seed { get; init; }
+    public sealed record Stippled(Stipple Dots, Gamut Working) : ImageFilter {
+        [Description("Directions dots are drawn out along. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
+        [Description("Shape of a dot in red over its square, drawn to the right, in place of a disc")] public Option<Picture> Stamp { get; init; }
     }
-    public sealed record Watercolor(Picture Paper) : ImageFilter {
+    [Description("Paint on a sheet. The picture and the painting are linear light of Rec.709")]
+    public sealed record Painted(PaintedSheet Work) : ImageFilter {
+        [Description("Height of the bare sheet in meters, in place of its tooth")] public Option<Picture> Relief { get; init; }
         [Description("Region of each pixel as a whole number. Paint stays inside its region")] public Option<Picture> Regions { get; init; }
-        [Description("Steps the water runs. What still floats then settles where it is")][Range(0, 512)] public int Steps { get; init; } = 96;
-        [Description("Water laid with the paint, in depths of a usual wash")][Range(0f, 8f)] public float Water { get; init; } = 0.6f;
-        [Description("Share by which the water varies from place to place, whose fronts leave backruns")][Range(0f, 1f)] public float Unevenness { get; init; } = 0.5f;
-        [Description("Pixels between pools of the water")] public float Wavelength { get; init; } = 60f;
-        [Description("Share of the pigment the paper takes at once")][Range(0f, 1f)] public float Staining { get; init; } = 0.6f;
-        [Range(0f, 0.25f)] public float Flow { get; init; } = 0.22f;
-        [Range(0f, 0.25f)] public float Spreading { get; init; } = 0.05f;
-        [Description("Height of the paper, in depths of a usual wash")][Range(0f, 1f)] public float Relief { get; init; } = 0.07f;
-        [Description("Water lost everywhere in one step")][Range(0f, 1f)] public float Drying { get; init; } = 0.004f;
-        [Description("Water lost besides where a wash ends, which draws pigment to a dark edge")][Range(0f, 1f)] public float Rim { get; init; } = 0.08f;
-        [Range(0f, 1f)] public float Settling { get; init; } = 0.012f;
-        [Description("Share by which more settles in the valleys of the paper")][Range(0f, 1f)] public float Granulation { get; init; } = 1f;
-        [Description("Change of density between neighbors, as a share of their density, at which a wash ends")][Range(0.01f, 16f)] public float Ending { get; init; } = 0.25f;
-        [Description("Density under which the paper stays dry")][Range(0f, 1f)] public float Bare { get; init; } = 0.07f;
-        public float PaperRepeat { get; init; } = 1f;
-        public Angle PaperTurn { get; init; } = Angle.Zero;
-        [Description("Linear reflectance of the unpainted paper")] public Vector3 PaperWhite { get; init; } = Vector3.One;
-        [Description("Pigment scattering at unit absorption density")][Range(0f, 8f)] public float Scattering { get; init; }
-        public uint Seed { get; init; }
+        [Description("Directions strokes turn along. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
+        [Description("Air over the wet sheet, in meters per second to the right and down")] public Option<Picture> Air { get; init; }
+        [Description("Drawn strokes a step names by number: the pigment, water, load and coverage each leaves, then where and how the brush touches")]
+        public Seq<(Picture Deposit, Option<Picture> Contact)> Strokes { get; init; }
     }
     [Description("Measures the relief a picture holds, such as its normals, its open sky or the way water runs off it")]
     public sealed record ReliefMap(ReliefGrid Grid, ReliefMeasure Measure) : ImageFilter {

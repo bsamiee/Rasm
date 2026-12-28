@@ -1,10 +1,8 @@
-using Foundation;
-using Metal;
-using MetalPerformanceShaders;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
-using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Painting;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
@@ -43,64 +41,46 @@ internal static class Painting {
             ], stream)
             select drawn).Bracket();
 
-    internal static IO<Unit> Wash(Target target, ImageFilter.Watercolor wash) {
-        KernelRecord Stage(ShaderFunction function) => KernelRecord.Of(new Watercolor {
-            water = wash.Water, unevenness = wash.Unevenness, wavelength = wash.Wavelength, staining = wash.Staining, flow = wash.Flow, spreading = wash.Spreading,
-            relief = wash.Relief, drying = wash.Drying, rim = wash.Rim, settling = wash.Settling, granulation = wash.Granulation, ending = wash.Ending, bare = wash.Bare,
-            paper_repeat = wash.PaperRepeat, paper_angle = (float)wash.PaperTurn.Radians, seed = wash.Seed, paper_white = wash.PaperWhite, scattering = wash.Scattering,
-        }).Called(function) with { Constants = [(InternalMetalTypes.region_constant_numbers, wash.Regions.IsSome.Flag)] };
-        return (from valid in IO.lift(Fault.Unless(
-                    wash.Steps is >= 0 and <= 512 && wash.Wavelength is >= 1f and < float.PositiveInfinity && wash.PaperRepeat is > 0f and < float.PositiveInfinity
-                        && wash.Flow is >= 0f and <= 0.25f && wash.Spreading is >= 0f and <= 0.25f && wash.Ending >= 0.01f, ImagingReason.Range, wash))
-                from paper in target.Scope.Image(wash.Paper)
-                from regions in wash.Regions.Traverse(target.Read).As()
-                from sheet in target.Scratch
-                from first in target.Scratch
-                from stain in target.Scratch
-                from laid in target.Scope.Dispatch(Stage(ShaderFunction.WatercolorLaid), first, [stain, sheet, target.Source, paper])
-                from dried in toSeq(Range(0, wash.Steps)).FoldM((Floating: first, Settled: stain), (held, _) =>
-                    from next in target.Scratch
-                    from settled in target.Scratch
-                    from spread in target.Scope.Dispatch(Stage(ShaderFunction.WatercolorSpread), next, [settled, held.Floating, held.Settled, sheet, regions])
-                    from freed in IO.lift(held.Floating.Free)
-                    from released in IO.lift(held.Settled.Free)
-                    select (Floating: next, Settled: settled))
-                from drawn in target.Scope.Dispatch(Stage(ShaderFunction.WatercolorDried), target.Destination, [target.Source, dried.Floating, dried.Settled])
-                select drawn).Bracket();
-    }
+    internal static IO<Unit> Flatten(Target target, ImageFilter.Flattened flattened)
+        => (from radii in flattened.Radii.Traverse(target.Scope.Image).As()
+            from regions in flattened.Regions.Traverse(target.Read).As()
+            from form in flattened.Form.Traverse(target.Scope.Image).As()
+            from drawn in target.Scope.Record(nameof(Planners.imaging_kuwahara_plan), _ => flattened.Brush.Parameters(labeled: 0u), target.Extent,
+                ((uint)imaging_kuwahara_role.finished, target.Destination), [
+                    ((uint)imaging_kuwahara_role.picture, Some(target.Source)), ((uint)imaging_kuwahara_role.radii, radii),
+                    ((uint)imaging_kuwahara_role.regions, regions), ((uint)imaging_kuwahara_role.form, form),
+                ])
+            select drawn).Bracket();
 
-    internal static IO<Unit> Stipple(Target target, ImageFilter.Stippled stippled) {
-        (int width, int height) = (target.Extent.Width, target.Extent.Height);
-        int columns = int.Clamp((int)double.Ceiling(double.Sqrt((double)stippled.Dots * width / height)), int.Min(width, 1 + (stippled.Dots - 1) / height), width);
-        int rows = 1 + (stippled.Dots - 1) / columns;
-        KernelRecord Stage(ShaderFunction function, params Seq<KernelBuffer> rows) => KernelRecord.Of(new Stippling {
-            ink = stippled.Ink, paper = stippled.Paper, luminance = stippled.Working.Luminance, least_radius = stippled.LeastRadius, greatest_radius = stippled.GreatestRadius,
-            jitter = stippled.Jitter, relaxation = stippled.Relaxation, power = stippled.Power, faint = stippled.Faint, width = (uint)width, height = (uint)height,
-            columns = (uint)columns, rows = (uint)rows, dots = (uint)stippled.Dots, seed = stippled.Seed,
-        }).Called(function) with { Buffers = rows };
-        return (from valid in IO.lift(Fault.Unless(
-                    stippled.Dots > 0 && stippled.Dots <= (long)width * height && stippled.Rounds is >= 0 and <= 64 && stippled.LeastRadius >= 0f
-                        && stippled.GreatestRadius >= stippled.LeastRadius && stippled.GreatestRadius < float.PositiveInfinity && stippled.Power is > 0f and <= 16f, ImagingReason.Range, stippled))
-                from grid in IO.lift(PixelExtent.Validated(columns, rows))
-                from state in target.Scope.Rented(sizeof(uint) * ((nuint)width * (nuint)height + InternalMetalTypes.stipple_sum_words * (nuint)columns * (nuint)rows))
-                from first in target.Scope.Scratch(grid)
-                from started in target.Scope.Dispatch(Stage(ShaderFunction.StippleSeeds), first, [])
-                from settled in toSeq(Range(0, stippled.Rounds)).FoldM(first, (held, _) => target.Scope.Chain(grid, held, (seeds, next) =>
-                    (from labels in Cells(state, seeds)
-                     from measured in target.Scope.Dispatch(Stage(ShaderFunction.StippleMeasure, new BufferRange(state)), target.Source, [labels])
-                     from moved in target.Scope.Dispatch(Stage(ShaderFunction.StippleCentroid, new BufferRange(state)), next, [seeds])
-                     select moved).Bracket()))
-                from cells in Cells(state, settled)
-                from drawn in target.Scope.Dispatch(Stage(ShaderFunction.StippleDots, new BufferRange(state)), target.Destination, [target.Source, cells, settled])
-                select drawn).Bracket();
+    internal static IO<Unit> Stipple(Target target, ImageFilter.Stippled stippled)
+        => (from form in stippled.Form.Traverse(target.Scope.Image).As()
+            from stamp in stippled.Stamp.Traverse(target.Scope.Image).As()
+            from stream in stippled.Dots.Following ? target.Scope.Kept(typeof(ImageFilter.Stippled)).Map(Some) : IO.pure(Option<GraphicsStream>.None)
+            from drawn in target.Scope.Record(nameof(Planners.imaging_stipple_plan), _ => stippled.Dots.Parameters(working: stippled.Working, luminance: stippled.Working.Luminance), target.Extent,
+                ((uint)imaging_stipple_role.finished, target.Destination), [
+                    ((uint)imaging_stipple_role.picture, Some(target.Source)), ((uint)imaging_stipple_role.form, form), ((uint)imaging_stipple_role.stamp, stamp),
+                ], stream)
+            select drawn).Bracket();
 
-        IO<MPSTemporaryImage> Cells(IMTLBuffer state, MPSImage seeds)
-            => from cleared in target.Scope.Stream.Blit(blit => blit.FillBuffer(state, new NSRange(0, (nint)state.Length), 0))
-               from stamped in target.Scope.Dispatch(Stage(ShaderFunction.StippleStamp, new BufferRange(state)), seeds, [])
-               from marks in target.Scope.Scratch(target.Extent, format: Contours.Labels)
-               from labeled in target.Scope.Dispatch(Stage(ShaderFunction.StippleLabels, new BufferRange(state)), marks, [])
-               from sites in Contours.Sites(target, marks, new imaging_distance_transform { first = 0b0001 })
-               from freed in IO.lift(marks.Free)
-               select sites;
+    internal static unsafe IO<Unit> Paint(Target target, ImageFilter.Painted painted) {
+        PaintedSheet work = painted.Work;
+        return (from relief in painted.Relief.Traverse(target.Scope.Image).As()
+                from regions in painted.Regions.Traverse(target.Read).As()
+                from form in painted.Form.Traverse(target.Scope.Image).As()
+                from air in painted.Air.Traverse(target.Scope.Image).As()
+                from strokes in painted.Strokes.MapM(stroke =>
+                    from deposit in target.Read(stroke.Deposit)
+                    from contact in stroke.Contact.Traverse(target.Read).As()
+                    select Seq(Some(deposit), contact)).As()
+                from drawn in target.Scope.Record(nameof(Planners.imaging_paint_plan), pins => new imaging_paint_work {
+                    palette = work.Palette.Parameters(working: Gamut.StandardRgb), sheet = work.Sheet.Parameters(working: Gamut.StandardRgb, pixel: (float)(work.Width.Meters / target.Extent.Width)),
+                    water = work.Water.Parameters(), light = work.Light.Parameters(),
+                    steps = pins.Of<imaging_paint_step>(work.Steps.Map(static step => step.Parameters()).ToArray()), step_count = (uint)work.Steps.Count,
+                }, target.Extent, ((uint)imaging_paint_role.shown, target.Destination), [
+                    ((uint)imaging_paint_role.picture, Some(target.Source)), ((uint)imaging_paint_role.relief, relief), ((uint)imaging_paint_role.regions, regions),
+                    ((uint)imaging_paint_role.form, form), ((uint)imaging_paint_role.air, air),
+                    .. strokes.Flatten().Map(static (plane, index) => ((uint)imaging_paint_role.drawings + (uint)index, plane)),
+                ])
+                select drawn).Bracket();
     }
 }
