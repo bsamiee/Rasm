@@ -43,16 +43,15 @@ inline auto material_netting::operator()(const Surface_state held) const -> Surf
     const float thickness = 2.0F * form.rise;
     const auto turn = rotation(heading);
     const float2 half_mesh = bar * float2(hanging, metal::sqrt(1.0F - hanging * hanging));
-    const Repeating_lattice lattice = repeating(metal::float2x2(turn * half_mesh, turn * float2(-half_mesh.x, half_mesh.y)), held.period.length);
+    const Repeating_lattice lattice = repeating(metal::float2x2(half_mesh, float2(-half_mesh.x, half_mesh.y)), held.period, heading);
     const metal::float2x2 mesh = lattice.cell;
     const float area = metal::abs(metal::determinant(mesh));
-    const metal::float2x2 places = inverted(mesh);
     const uint lanes = metal::clamp(doubled, 1U, uint(material_bar_cords));
     const auto key_of = [&](const int2 site) { return pcg(uint4(as_type<uint2>(lattice.wrapped(site)), seed, 11U)); };
     const auto node = [&](const int2 site) { return mesh * float2(site) + unevenness * bar * normal_quantile(unit_draws(key_of(site)).xy); };
 
     const auto near = [&](const float2 point, const metal::float2x2 footprint) {
-        const float2 place = places * point;
+        const float2 place = lattice.inverse * point;
         const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
         const auto stretched = [&](const uint index, const Cloth_sample stack) {
             const int family = int(index & 1U);

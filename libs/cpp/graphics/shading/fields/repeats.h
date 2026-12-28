@@ -1,52 +1,181 @@
 #pragma once
 
 #include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Pattern_repeat {
-    float count MEANING("Whole times the pattern fits the length at the nearest distance that closes it, 0 where the length is open or nothing repeats");
-    float distance MEANING("That nearest distance in meters, the stated one where the count is 0");
-    float shorter MEANING("Longest length up to this one that holds the stated distance whole times, 0 for none");
-    float longer MEANING("Shortest length from this one on that holds it whole times. Both are this length where the stated distance already closes it");
-} Pattern_repeat;
+typedef struct Pattern_steps {
+    packed_float2 along MEANING("Step in meters after which the pattern comes round again, in its own upright frame, 0 where nothing repeats");
+    packed_float2 up MEANING("Such a step in another direction, 0 for lines that stand one step apart and never end");
+    float angle MEANING("Radians its frame is turned from right and down");
+} Pattern_steps;
 
-static_assert(sizeof(Pattern_repeat) == 16U && alignof(Pattern_repeat) == 4U);
+typedef struct Pattern_reach {
+    float along MEANING("Times the first step is taken from one edge of a tile to the opposite one");
+    float up MEANING("Times the second is");
+    float x MEANING("Meters to the right in the pattern as stated for each meter from edge to edge");
+    float y MEANING("Meters down in it");
+} Pattern_reach;
+
+typedef enum __attribute__((flag_enum)) pattern_side_flags : uint32_t {
+    pattern_side_flags_across = 1U << 0U MEANING("Left meets right"),
+    pattern_side_flags_down = 1U << 1U MEANING("Top meets bottom")
+} pattern_side_flags;
+
+typedef struct Pattern_fit {
+    Pattern_reach across;
+    Pattern_reach down;
+    float change MEANING("Largest share a distance between its lines changes by. A lean counts 4 times its tangent, so 1 degree weighs as much as 7%");
+    uint32_t closes MEANING("pattern_side_flags of the sides the pattern comes round on");
+} Pattern_fit;
+
+typedef struct Pattern_turned {
+    packed_float2 along;
+    packed_float2 up;
+    float cosine;
+    float sine;
+} Pattern_turned;
+
+static_assert(sizeof(Pattern_steps) == 20U && alignof(Pattern_steps) == 4U);
+static_assert(sizeof(Pattern_reach) == 16U && sizeof(Pattern_fit) == 40U && sizeof(Pattern_turned) == 24U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [COUNTS]
+
+MEANING("Whole number whose share of a length lies nearest the length over times")
 
 static inline float pattern_repeat_count(const float times, const float whole) {
     const float count = (times - whole) * (2.0F * whole + 1.0F) > whole ? whole + 1.0F : whole;
     return count < 0x1p24F ? count : 0x1p24F;
 }
 
-#ifndef __METAL_VERSION__
+MEANING("Largest change that still closes a pattern for an author who allows a stretch. At 1 every pattern closes")
 
-static inline Pattern_repeat pattern_repeat_fitted(const float length, const float distance) {
-    const float times = length > 0.0F && distance > 0.0F ? length / distance : 0.0F;
-    const float whole = __builtin_floorf(times);
-    const float count = pattern_repeat_count(times, whole);
-    const float held = count > 0.0F ? length : 0.0F;
-    const bool closes = __builtin_fabsf(times - count) <= times * 0x1p-20F;
-    const Pattern_repeat fitted = {count, count > 0.0F ? length / count : distance, closes ? held : whole * distance, closes ? held : (whole + 1.0F) * distance};
-    return fitted;
+static inline float pattern_most_change(const float stretch) { return stretch < 1.0F ? stretch + 0x1p-14F : 0x1p100F; }
+
+// --- [FITTING]
+
+static inline Pattern_turned pattern_turned(const Pattern_steps steps, const float cosine, const float sine) {
+    const Pattern_turned turned = {
+        {cosine * steps.along.x - sine * steps.along.y, sine * steps.along.x + cosine * steps.along.y}, {cosine * steps.up.x - sine * steps.up.y, sine * steps.up.x + cosine * steps.up.y}, cosine, sine
+    };
+    return turned;
 }
 
-static inline float pattern_repeat_divisor(const float longer, const float shorter, const float least) {
-    const float rest = __builtin_fabsf(__builtin_remainderf(longer, shorter));
-    return rest > least ? pattern_repeat_divisor(shorter, rest, least) : shorter;
+static inline bool pattern_is_crossed(const Pattern_turned lines) { return lines.up.x * lines.up.x + lines.up.y * lines.up.y > 0.0F; }
+
+static inline Pattern_reach pattern_reached(const Pattern_turned lines, const float width, const float height, const float along, const float up) {
+    const float square = lines.along.x * lines.along.x + lines.along.y * lines.along.y;
+    const float slack = along - (width * lines.along.x + height * lines.along.y) / square;
+    const bool crossed = pattern_is_crossed(lines);
+    const float x = crossed ? along * lines.along.x + up * lines.up.x : width + slack * lines.along.x;
+    const float y = crossed ? along * lines.along.y + up * lines.up.y : height + slack * lines.along.y;
+    const Pattern_reach reached = {along, up, x / (width + height), y / (width + height)};
+    return reached;
 }
 
-static inline float pattern_repeat_common(const float first, const float second) {
-    return first > 0.0F && second > 0.0F ? first / pattern_repeat_divisor(first, second, (first + second) * 0x1p-20F) * second : first > second ? first : second;
+static inline float pattern_line_change(const float ahead, const float aside) {
+    const float spacing = __builtin_fabsf(1.0F / __builtin_sqrtf(ahead * ahead + aside * aside) - 1.0F);
+    const float lean = 4.0F * __builtin_fabsf(aside) / ahead;
+    return ahead <= 0.0F ? __FLT_MAX__ : lean > spacing ? lean : spacing;
 }
 
-#else
+static inline Pattern_fit pattern_joined(const Pattern_turned lines, const Pattern_reach across, const Pattern_reach down, const uint32_t closes) {
+    const float c = lines.cosine;
+    const float s = lines.sine;
+    const packed_float2 own = {c * across.x + s * across.y, c * down.x + s * down.y};
+    const packed_float2 other = {c * across.y - s * across.x, c * down.y - s * down.x};
+    const float apart = pattern_line_change(c * own.x + s * own.y, c * own.y - s * own.x);
+    const float over = pattern_is_crossed(lines) ? pattern_line_change(c * other.y - s * other.x, c * other.x + s * other.y) : 0.0F;
+    const float change = apart > over ? apart : over;
+    const Pattern_fit fit = {across, down, across.x * down.y > across.y * down.x ? change : __FLT_MAX__, closes};
+    return fit;
+}
+
+static inline Pattern_fit pattern_closer(const Pattern_fit held, const Pattern_fit next) { return next.change < held.change ? next : held; }
+
+static inline float pattern_row(const Pattern_turned lines, const float x, const float y, const float beside) {
+    return pattern_is_crossed(lines) ? __builtin_rintf((lines.along.x * y - lines.along.y * x) / (lines.along.x * lines.up.y - lines.along.y * lines.up.x)) + beside : 0.0F;
+}
+
+static inline float pattern_column(const Pattern_turned lines, const bool level, const float x, const float y, const float up) {
+    const bool crossed = pattern_is_crossed(lines);
+    const float across = lines.along.x * (crossed && !level ? 16.0F : 1.0F);
+    const float down = lines.along.y * (crossed && level ? 16.0F : 1.0F);
+    return __builtin_floorf(((x - up * lines.up.x) * across + (y - up * lines.up.y) * down) / (lines.along.x * across + lines.along.y * down));
+}
+
+static inline Pattern_fit pattern_across_row(const Pattern_turned lines, const float width, const float x, const float y, const float up, const Pattern_reach down) {
+    const float column = pattern_column(lines, true, x, y, up);
+    const uint32_t both = pattern_side_flags_across | pattern_side_flags_down;
+    return pattern_closer(
+        pattern_joined(lines, pattern_reached(lines, width, 0.0F, column, up), down, both), pattern_joined(lines, pattern_reached(lines, width, 0.0F, column + 1.0F, up), down, both));
+}
+
+static inline Pattern_fit pattern_across_down(const Pattern_turned lines, const float width, const Pattern_reach down) {
+    const float x = width * down.y;
+    const float y = -width * down.x;
+    const Pattern_fit below = pattern_closer(
+        pattern_across_row(lines, width, width, 0.0F, pattern_row(lines, width, 0.0F, -1.0F), down), pattern_across_row(lines, width, width, 0.0F, pattern_row(lines, width, 0.0F, 0.0F), down));
+    const Pattern_fit above = pattern_closer(
+        pattern_across_row(lines, width, width, 0.0F, pattern_row(lines, width, 0.0F, 1.0F), down), pattern_across_row(lines, width, width, 0.0F, pattern_row(lines, width, 0.0F, 2.0F), down));
+    return pattern_closer(pattern_closer(below, above), pattern_across_row(lines, width, x, y, pattern_row(lines, x, y, 0.0F), down));
+}
+
+static inline Pattern_fit pattern_both_row(const Pattern_turned lines, const float width, const float height, const float beside) {
+    const float up = pattern_row(lines, 0.0F, height, beside);
+    const float column = pattern_column(lines, false, 0.0F, height, up);
+    return pattern_closer(
+        pattern_across_down(lines, width, pattern_reached(lines, 0.0F, height, column, up)), pattern_across_down(lines, width, pattern_reached(lines, 0.0F, height, column + 1.0F, up)));
+}
+
+static inline Pattern_fit pattern_both_sides(const Pattern_turned lines, const float width, const float height) {
+    return pattern_closer(pattern_closer(pattern_both_row(lines, width, height, -1.0F), pattern_both_row(lines, width, height, 0.0F)),
+        pattern_closer(pattern_both_row(lines, width, height, 1.0F), pattern_both_row(lines, width, height, 2.0F)));
+}
+
+static inline Pattern_fit pattern_alone(const Pattern_turned lines, const Pattern_reach reach, const bool level) {
+    const Pattern_reach right = {0.0F, 0.0F, 1.0F, 0.0F};
+    const Pattern_reach down = {0.0F, 0.0F, 0.0F, 1.0F};
+    const Pattern_reach turned = {0.0F, 0.0F, level ? -reach.y : reach.y, level ? reach.x : -reach.x};
+    return level ? pattern_closer(pattern_joined(lines, reach, down, pattern_side_flags_across), pattern_joined(lines, reach, turned, pattern_side_flags_across))
+                 : pattern_closer(pattern_joined(lines, right, reach, pattern_side_flags_down), pattern_joined(lines, turned, reach, pattern_side_flags_down));
+}
+
+static inline Pattern_fit pattern_one_row(const Pattern_turned lines, const float width, const float height, const float beside) {
+    const bool level = width > 0.0F;
+    const float up = pattern_row(lines, width, height, beside);
+    const float column = pattern_column(lines, level, width, height, up);
+    return pattern_closer(pattern_alone(lines, pattern_reached(lines, width, height, column, up), level), pattern_alone(lines, pattern_reached(lines, width, height, column + 1.0F, up), level));
+}
+
+static inline Pattern_fit pattern_one_side(const Pattern_turned lines, const float width, const float height) {
+    return pattern_closer(pattern_closer(pattern_one_row(lines, width, height, -1.0F), pattern_one_row(lines, width, height, 0.0F)),
+        pattern_closer(pattern_one_row(lines, width, height, 1.0F), pattern_one_row(lines, width, height, 2.0F)));
+}
+
+MEANING("Nearest pattern that comes round on the sides of a tile, or on one of them, within the change its author allows. A side of 0 stays open")
+
+static inline Pattern_fit pattern_fitted(const Pattern_turned lines, const float width, const float height, const float stretch) {
+    const float most = pattern_most_change(stretch);
+    const bool repeats = lines.along.x * lines.along.x + lines.along.y * lines.along.y > 0.0F;
+    const Pattern_fit open = {{0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, 0.0F, 0U};
+    const Pattern_fit none = {open.across, open.down, __FLT_MAX__, 0U};
+    const Pattern_fit both = repeats && width > 0.0F && height > 0.0F ? pattern_both_sides(lines, width, height) : none;
+    const Pattern_fit across = both.change > most && repeats && width > 0.0F ? pattern_one_side(lines, width, 0.0F) : both;
+    const Pattern_fit down = across.change > most && repeats && height > 0.0F ? pattern_one_side(lines, 0.0F, height) : across;
+    return down.change > most ? open : down;
+}
+
+#ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pattern_period {
     float2 length;
@@ -65,20 +194,23 @@ struct Lattice_repeat {
         const float2 times = metal::select(float2(0.0F), safe_div(period.length, module), period.length > 0.0F && module > 0.0F);
         const float2 whole = metal::floor(times);
         const float2 nearest(pattern_repeat_count(times.x, whole.x), pattern_repeat_count(times.y, whole.y));
-        const bool2 closes = metal::abs(times / metal::max(nearest, 1.0F) - 1.0F) <= period.stretch + 0x1p-20F;
+        const bool2 closes = metal::abs(times / metal::max(nearest, 1.0F) - 1.0F) <= pattern_most_change(period.stretch);
         const float2 count = unit * metal::select(float2(0.0F), nearest, closes);
         return {count, metal::select(pitch, period.length / metal::max(count, 1.0F), count > 0.0F)};
     }
 
-    auto wrapped(const float2 index) const -> float2 { return metal::select(index, index - count * metal::floor(index / metal::max(count, 1.0F)), count > 0.0F); }
+    auto wrapped(const float2 index) const -> float2 { return metal::select(index, index - count * metal::floor((index + 0.5F) / metal::max(count, 1.0F)), count > 0.0F); }
 
     auto key(const float2 index, const uint field, const uint stream) const -> uint4 { return pcg(uint4(as_type<uint2>(int2(wrapped(index))), field, stream)); }
 };
 
 struct Repeating_lattice {
-    metal::float2x2 cell;
-    metal::float2x2 inverse;
-    metal::array<int2, 2> steps;
+    metal::float2x2 cell MEANING("Its two steps on the tile");
+    metal::float2x2 inverse MEANING("Takes a place on the tile to the times each step is taken");
+    metal::float2x2 stated MEANING("Takes a place on the tile to its place in the frame of the pattern as stated");
+    metal::float2x2 laid MEANING("Takes a place in that frame to the tile");
+    float2 period MEANING("Lengths of the sides it closes, 0 for an open one");
+    metal::array<int2, 2> steps MEANING("Times each step is taken from edge to edge, across and down");
 
     auto wrapped(const int2 site, const int halvings = 0) const -> int2 {
         const auto crossed = [](const int2 a, const int2 b) { return long(a.x) * long(b.y) - long(a.y) * long(b.x); };
@@ -94,45 +226,51 @@ struct Repeating_lattice {
         };
         return area != 0 ? site - across * turns(crossed(site, second)) - down * turns(crossed(first, site)) : site;
     }
+
+    auto homed(const float2 own) const -> float2 { return own - stated * (period * metal::floor(safe_div(laid * own, period) + 0x1p-14F)); }
 };
 
-static inline auto repeating(const metal::float2x2 cell, const float2 period) -> Repeating_lattice {
-    struct Fit {
-        metal::float2x2 change;
-        metal::float2x2 steps;
-        float size;
-    };
+struct Repeating_lines {
+    metal::float2x2 stated MEANING("Takes a place on the tile to its place in the frame of the lines, x across them and y along them");
+    int count MEANING("Lines that differ before the tile comes round, 0 where they never do");
 
-    const auto inverted = [](const metal::float2x2 held) { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); };
-    const metal::float2x2 places = inverted(cell);
-    const metal::float2x2 wanted(places[0] * period.x, places[1] * period.y);
-    const auto whole = [&](const int axis, const uint corner) {
-        const float2 low = metal::floor(wanted[axis]);
-        return low + metal::select(float2(0.0F), float2((uint2(corner) >> uint2(0U, 1U)) & 1U), wanted[axis] > low);
+    auto wrapped(const int line) const -> int {
+        const int left = count > 0 ? line % count : line;
+        return left < 0 && count > 0 ? left + count : left;
+    }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); }
+
+static inline auto repeating(const metal::float2x2 cell, const Pattern_period period, const float angle = 0.0F) -> Repeating_lattice {
+    const float2 turn = bearing(angle);
+    const Pattern_steps steps{cell[0], cell[1], angle};
+    const Pattern_fit fit = pattern_fitted(pattern_turned(steps, turn.x, turn.y), period.length.x, period.length.y, period.stretch);
+    const metal::float2x2 reach(float2(fit.across.x, fit.across.y), float2(fit.down.x, fit.down.y));
+    const metal::float2x2 frame = rotation(turn);
+    const metal::float2x2 stated = metal::transpose(frame) * reach;
+    const metal::float2x2 laid = inverted(reach) * frame;
+    const bool2 closed((fit.closes & pattern_side_flags_across) != 0U, (fit.closes & pattern_side_flags_down) != 0U);
+    return {
+        laid * cell,
+        inverted(cell) * stated,
+        stated,
+        laid,
+        metal::select(float2(0.0F), period.length, closed),
+        {{int2(int(fit.across.along), int(fit.across.up)), int2(int(fit.down.along), int(fit.down.up))}}
     };
-    const auto nearest = [](const Fit best, const Fit next) { return next.size < best.size ? next : best; };
-    const Fit none{metal::float2x2(0.0F), metal::float2x2(0.0F), INFINITY};
-    const auto joined = [&](const metal::float2x2 fitted, const metal::float2x2 steps) -> Repeating_lattice { return {fitted, inverted(fitted), {{int2(steps[0]), int2(steps[1])}}}; };
-    const auto both = [&] {
-        const Fit found = fold(Steps<16U>(), none, [&](const uint index, const Fit best) {
-            const metal::float2x2 steps(whole(0, index), whole(1, index >> 2U));
-            const metal::float2x2 change = (wanted - steps) * inverted(steps);
-            return nearest(best, Fit{change, steps, metal::length_squared(change[0]) + metal::length_squared(change[1])});
-        });
-        return joined(cell + cell * found.change, found.steps);
-    };
-    const auto single = [&](const int axis) {
-        const float2 target = axis == 0 ? float2(period.x, 0.0F) : float2(0.0F, period.y);
-        const Fit found = fold(Steps<4U>(), none, [&](const uint index, const Fit best) {
-            const float2 taken = whole(axis, index);
-            const float2 reached = cell * taken;
-            const float2 turn = float2(metal::dot(reached, target), wedge(reached, target)) / metal::length_squared(reached);
-            const metal::float2x2 steps(axis == 0 ? taken : float2(0.0F), axis == 0 ? float2(0.0F) : taken);
-            return nearest(best, Fit{rotation(turn), steps, metal::length_squared(turn - float2(1.0F, 0.0F))});
-        });
-        return joined(found.change * cell, found.steps);
-    };
-    return metal::all(period > 0.0F) ? both() : period.x > 0.0F ? single(0) : period.y > 0.0F ? single(1) : Repeating_lattice{cell, places, {{int2(0), int2(0)}}};
+}
+
+static inline auto repeating_lines(const float spacing, const Pattern_period period, const float angle, const uint unit = 1U) -> Repeating_lines {
+    const float2 turn = bearing(angle);
+    const Pattern_steps steps{float2(spacing * float(unit), 0.0F), float2(0.0F), angle};
+    const Pattern_fit fit = pattern_fitted(pattern_turned(steps, turn.x, turn.y), period.length.x, period.length.y, period.stretch);
+    const metal::float2x2 reach(float2(fit.across.x, fit.across.y), float2(fit.down.x, fit.down.y));
+    const uint2 taken(uint(metal::abs(fit.across.along)), uint(metal::abs(fit.down.along)));
+    const uint shared = fold(Steps<40U>(), taken, [](const uint, const uint2 pair) { return uint2(pair.y, pair.x % pair.y); }, [](const uint2 pair) { return pair.y > 0U; }).x;
+    return {metal::transpose(rotation(turn)) * reach, int(shared * unit)};
 }
 
 #endif
