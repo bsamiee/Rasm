@@ -1,8 +1,5 @@
 using System.Collections.Generic;
-using System.Reflection;
 using System.Reflection.Emit;
-using System.Runtime.CompilerServices;
-using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
@@ -13,8 +10,6 @@ using Rhino.Commands;
 using Rhino.DocObjects;
 using Rhino.PlugIns;
 using Rhino.UI;
-
-[assembly: InternalsVisibleTo(nameof(CommandHosts))]
 
 namespace Rasm.RhinoCommon.Commands;
 
@@ -129,18 +124,7 @@ internal static class CommandHosts {
             CommandInput.Transformation input => Create<TransformationHost>(body, input),
         };
 
-    private static Command Create<THost>(CommandBody body, CommandInput input) where THost : Command {
-        TypeBuilder type = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName(nameof(CommandHosts)), AssemblyBuilderAccess.Run)
-            .DefineDynamicModule(nameof(CommandHosts))
-            .DefineType(body.Definition.EnglishName, TypeAttributes.Public | TypeAttributes.Sealed, typeof(THost));
-        type.SetCustomAttribute(new CustomAttributeBuilder(typeof(CommandStyleAttribute).GetConstructors()[0], [body.Definition.Style]));
-        ConstructorInfo inherited = typeof(THost).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)[0];
-        ILGenerator built = type.DefineConstructor(MethodAttributes.Public, CallingConventions.HasThis, [typeof(CommandBody), input.GetType()]).GetILGenerator();
-        built.Emit(OpCodes.Ldarg_0);
-        built.Emit(OpCodes.Ldarg_1);
-        built.Emit(OpCodes.Ldarg_2);
-        built.Emit(OpCodes.Call, inherited);
-        built.Emit(OpCodes.Ret);
-        return (THost)Activator.CreateInstance(type.CreateType(), body, input)!;
-    }
+    private static Command Create<THost>(CommandBody body, CommandInput input) where THost : Command
+        => (Command)Activator.CreateInstance(HostTypes.Derived<THost>(body.Definition.EnglishName,
+            new CustomAttributeBuilder(typeof(CommandStyleAttribute).GetConstructors()[0], [body.Definition.Style]), body, input))!;
 }
