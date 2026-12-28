@@ -2,15 +2,7 @@ public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
-// --- [EDGES] ---------------------------------------------------------------------------
-
-extension imaging_edge_matte {
-    public func plan(of picture: any MTLTexture, into matte: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_edge_matte_plan, self, reading: [imaging_edge_matte_role.picture: .texture(picture)], writing: [.matte: .texture(matte)], library: .imaging)
-    }
-}
-
-// --- [PLANES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_color_planes: ImageKernel {
     public static let function = "imaging_color_planes_joined"
@@ -20,10 +12,11 @@ extension imaging_color_planes: ImageKernel {
     }
 
     public func passes(splitting source: any MTLTexture, luma: any MTLTexture, chroma: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([source], luma)
-        try RenderingError.requireDisjoint([source, luma], from: chroma)
+        try ImageGPU.match([source], luma, sampling: [chroma])
+        try RenderingError.requireDisjoint([source], from: chroma)
         let limit = Int(imaging_color_planes_limit.ratio.rawValue)
         try RenderingError.require([(source.width, chroma.width), (source.height, chroma.height)].allSatisfy { full, coarse in (1...limit).contains((full - 1) / coarse + 1) }, .matchingExtent)
-        return [ImageGPU.kernel("imaging_color_planes_split", into: luma, alsoWriting: [chroma], reading: [source], buffers: [.value(self)])]
+        let grid = MTLSize(width: max(luma.width, chroma.width), height: max(luma.height, chroma.height), depth: 1)
+        return [ImageGPU.kernel("imaging_color_planes_split", into: luma, alsoWriting: [chroma], reading: [source], buffers: [.value(self)], grid: .threads(grid))]
     }
 }
