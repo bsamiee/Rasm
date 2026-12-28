@@ -12,6 +12,7 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.bindings.library import Handle
+from rasm.bindings.listing import installed
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.textures.materials.appearances import Appearance, Comparison, Difference
@@ -146,7 +147,7 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
             return native.create("material_search_create", "search", library.native.handle, listed, len(rows))
 
         handle = accumulated(map(stated, own)).bind(gathered)
-        return combined(handle, Ok({}) if looks is None else _looks(looks)).map(lambda held, seen: cls(library=library, entries=own, looks=seen, handle=held))
+        return combined(handle, Ok({}) if looks is None else _looks(installed(looks))).map(lambda held, seen: cls(library=library, entries=own, looks=seen, handle=held))
 
     def find(self, text: str = "", /, *, like: Appearance | None = None, comparison: Comparison | None = None, least: float = 0.0) -> Outcome[tuple[Match, ...]]:
         """Finds what answers the words of a text by name, look, control, source or meaning, a misspelled word too, and what looks like a picture.

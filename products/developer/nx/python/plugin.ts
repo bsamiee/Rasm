@@ -493,7 +493,10 @@ const plugin = Plugin({
                 const { builds = [], pure = false, compiles = false } = manifests[member.id] ?? {};
                 const buildable = builds.filter(({ platform }) => platform === undefined || platform === `${process.platform}-${process.arch}`);
                 const wheelBuild = Array.make('uv', 'build', '--project', '.', '--package', member.name, '--no-sources', '--no-create-gitignore', ...flag('--python', range), '--out-dir', posix.relative(root, folder));
-                const packed = buildable.map((build) => ({ ...Struct.pick(build, ['configuration']), projects: [...build.projects], target: context.targetName('build') }));
+                const packed = buildable.map((build) => {
+                    const configuration = Predicate.isString(build.configuration) ? build.configuration : build.configuration?.[process.platform];
+                    return { ...(configuration !== undefined && { configuration }), projects: [...build.projects], target: context.targetName('build') };
+                });
                 const build = packaged
                     ? [
                           {

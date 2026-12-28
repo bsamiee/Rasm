@@ -25,6 +25,9 @@ targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/material_pictures" }
 
 [tool.hatch.build.hooks.custom]
-configuration = "xcode"
+configuration = { darwin = "xcode", linux = "release", win32 = "release" }
 files         = ["{}.json", "{}"]
 projects      = ["rasm-materials-looks"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "hatch_build.py" }, { file = "../../../../../.artifacts/cmake/{release,xcode}/rasm-materials-looks/rasm-materials-looks.json" }] # An editable install holds the pictures a build in this checkout wrote
