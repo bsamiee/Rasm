@@ -52,10 +52,10 @@ public static class EditorOperations {
 
         public IO<Unit> Rebind(Map<string, Keys> shortcuts)
             => editor.Shortcuts.Bind(items => {
-                HashMap<string, MenuItem> unique = toHashMap(toSeq(items.Bind(static entry => (entry.Key.ToSeq() + Conversions.Present(entry.Item.Text).ToSeq()).Distinct()
-                    .Map(name => (Name: name, entry.Item))).GroupBy(static entry => entry.Name, StringComparer.Ordinal))
-                    .Choose(static group => group.Take(2).ToArray() is [var single] ? Some((group.Key, single.Item)) : None));
-                return items.Choose(entry => (entry.Key.Filter(name => unique.ContainsKey(name)).Bind(shortcuts.Find) || Conversions.Present(entry.Item.Text).Filter(name => unique.ContainsKey(name)).Bind(shortcuts.Find))
+                Seq<(MenuItem Item, Seq<string> Names)> rows = items.Map(static entry =>
+                    (entry.Item, (entry.Key.ToSeq() + Conversions.Present(entry.Item.Text).ToSeq()).Distinct())).Strict();
+                Dictionary<string, int> counts = rows.Bind(static row => row.Names).CountBy(static name => name, StringComparer.Ordinal).ToDictionary(StringComparer.Ordinal);
+                return rows.Choose(entry => entry.Names.Filter(name => counts[name] is 1).Choose(shortcuts.Find).Head
                         .Map(shortcut => Scopes.Changed(entry.Item, static item => item.Shortcut, _ => shortcut)))
                     .IterM(identity);
             }).OnMainThread;

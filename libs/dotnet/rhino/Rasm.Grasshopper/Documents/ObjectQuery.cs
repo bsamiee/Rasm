@@ -99,7 +99,7 @@ public readonly union ObjectQuery(IDocumentObject, Seq<IDocumentObject>, Seq<Gui
         return IO.lift(() => Conversions.Known(mode).Map(known => Changed(document, known, query.Find(document)))).OnMainThread;
     }
 
-    private static int Changed(Document document, SelectionMode mode, Seq<IDocumentObject> found) {
+    internal static int Changed(Document document, SelectionMode mode, Seq<IDocumentObject> found) {
         HashSet<Guid> reached = mode is SelectionMode.Promote ? toHashSet(found.Map(static member => member.InstanceId)) : [];
         Seq<(IDocumentObject Object, ObjectSelection Selection)> changes = toSeq(
             from member in mode is SelectionMode.Promote ? document.Objects.PrimaryAndSecondary : found.AsEnumerable()
@@ -123,8 +123,8 @@ public sealed partial class Relationship {
             + Found(document, ids).Choose(Heard));
     public static readonly Relationship Outputs = new("Recipients", static (document, graph, ids) =>
         toSeq(graph.Value.FindNodes(ids).SelectMany(graph.Value.FindImmediateOutputs).Select(static node => node.Id))
-            + Found(document, ids).Filter(static member => member is Shout).Bind(shout => toSeq(document.Objects.Forwards)
-                .Filter(member => Heard(member) == Some(shout.InstanceId)).Map(static listen => listen.InstanceId)));
+            + toSeq(Found(document, ids).OfType<Shout>().Join(document.Objects.Forwards.OfType<Listen>(),
+                static shout => Some(shout.InstanceId), Heard, static (_, listen) => listen.InstanceId)));
     public static readonly Relationship Neighbours = new("Neighbours", static (document, graph, ids) => Inputs.Next(document, graph, ids) + Outputs.Next(document, graph, ids));
     public static readonly Relationship Content = new("Group Content", static (_, graph, ids) =>
         toSeq(graph.Value.FindNodes(ids).OfType<ConnectiveGroup>().SelectMany(static group => group.Contents)));

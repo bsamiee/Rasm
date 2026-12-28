@@ -93,8 +93,8 @@ public static class InstalledPlugins {
                 => holder.Objects.Forwards.Where(member => !selectedOnly || member.Selected).OfType<Cluster>()
                     .Select(static cluster => cluster.InnerDocument).OfType<Document>().SelectMany(static inner => Nested(inner, selectedOnly: false).Prepend(inner));
 
-            return IO.lift(() => Combined(toSeq(PluginRequirements.FromDocument(document, selectedOnly).All
-                .Concat(Nested(document, selectedOnly).SelectMany(static inner => PluginRequirements.FromDocument(inner, selectedOnly: false).All))))).OnMainThread;
+            return IO.lift(() => Combined(PluginRequirements.FromDocument(document, selectedOnly).All
+                .Concat(Nested(document, selectedOnly).SelectMany(static inner => PluginRequirements.FromDocument(inner, selectedOnly: false).All)))).OnMainThread;
         }
 
         public IO<(Seq<Fin<RestoreReport>> Packages, int Objects)> RestorePlugins(bool fleeting = false, Option<IProgress<string>> log = default, ActionList? actions = null)
@@ -104,11 +104,11 @@ public static class InstalledPlugins {
                select (packages, restored);
     }
 
-    internal static PluginRequirements Combined(Seq<PluginRequirement> rows) {
-        ILookup<Guid, PluginRequirement> same = rows.ToLookup(static row => row.Id);
-        return new([.. rows.DistinctBy(static row => row.Id).Select(first => new PluginRequirement(
-            first.Id, first.Name, first.Version, first.Core, [.. same[first.Id].SelectMany(static row => row.Objects).Distinct()]))]);
-    }
+    internal static PluginRequirements Combined(IEnumerable<PluginRequirement> rows)
+        => new([.. rows.GroupBy(static row => row.Id).Select(static group => {
+            PluginRequirement first = group.First();
+            return new PluginRequirement(group.Key, first.Name, first.Version, first.Core, [.. group.SelectMany(static row => row.Objects).Distinct()]);
+        })]);
 
     // --- [RESTORE]
 

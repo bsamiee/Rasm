@@ -27,6 +27,11 @@ public sealed record ReferencedFile(Guid Object, string Recorded, Option<FilePat
 public sealed record DefinitionSummary(PluginRequirements Requirements, Seq<(Guid Object, string Text)> Scribbles, Seq<ReferencedFile> Files) {
     private sealed record StoredObject(Guid Id, Guid Type, Node Blob, Node Content);
 
+    private static readonly Guid s_scribble = GrasshopperIO.IO.GetIoId(typeof(ScribbleObject));
+    private static readonly HashMap<Guid, Seq<string>> s_pathKeys = HashMap(
+        (GrasshopperIO.IO.GetIoId(typeof(ImageSamplerObject)), Seq<string>(nameof(ImageSamplerObject.ImageUri))),
+        (GrasshopperIO.IO.GetIoId(typeof(DataFromFile)), toSeq(Enum.GetNames<FileSlot>()).Map(static slot => $"Slot{slot}").Strict()));
+
     private static readonly Seq<(FileContents Part, string Entry)> s_entries = [
         (FileContents.None, "Notes.txt"),
         (FileContents.Canvas, "canvas.png"),
@@ -61,24 +66,21 @@ public sealed record DefinitionSummary(PluginRequirements Requirements, Seq<(Gui
             .Bind(_ => Try.lift(() => Described(archive)).Run().MapFail(error => Fault.Of(RhinoReason.Unreadable, archive.Location, inner: error)));
 
     private static DefinitionSummary Described(Archive archive) {
+        FrozenSet<string> paths = archive.Paths.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
         Option<T> Entry<T>(FileContents part, Func<string, T?> read) where T : class
-            => s_entries.Find(row => row.Part == part && archive.Paths.Contains(row.Entry, StringComparer.OrdinalIgnoreCase)).Bind(row => Optional(read(row.Entry)));
+            => s_entries.Find(row => row.Part == part && paths.Contains(row.Entry)).Bind(row => Optional(read(row.Entry)));
 
         Option<ReadOnlyMemory<byte>> Picture(FileContents part) => Entry(part, archive.GetData).Map(static bytes => (ReadOnlyMemory<byte>)bytes);
 
-        Guid scribble = GrasshopperIO.IO.GetIoId(typeof(ScribbleObject));
-        HashMap<Guid, Seq<string>> pathKeys = HashMap(
-            (GrasshopperIO.IO.GetIoId(typeof(ImageSamplerObject)), Seq<string>(nameof(ImageSamplerObject.ImageUri))),
-            (GrasshopperIO.IO.GetIoId(typeof(DataFromFile)), toSeq(Enum.GetNames<FileSlot>()).Map(static slot => $"Slot{slot}").Strict()));
         Option<FilePath> host = Conversions.Present(archive.Location).Bind(static location => FilePath.From(location).ToOption());
         Seq<StoredObject> objects = Entry(FileContents.Objects, archive.GetRoot).ToSeq().Bind(static root => toSeq(Stored(root))).Strict();
         return new DefinitionSummary(
             InstalledPlugins.Combined(Entry(FileContents.Plugins, archive.GetRoot).ToSeq()
                 .Bind(static root => toSeq(new PluginRequirements(root).All)) + objects.Choose(Supplier)),
-            objects.Filter(item => item.Type == scribble)
+            objects.Filter(static item => item.Type == s_scribble)
                 .Choose(static item => CustomText(item.Content, ScribbleObject.TextKey).Map(text => (item.Id, text))).Strict(),
             objects.Bind(item => (toSeq(Recorded(item.Content))
-                + pathKeys.Find(item.Type).IfNone([]).Choose(key => CustomText(item.Content, key)).Filter(static path => path is not "default")
+                + s_pathKeys.Find(item.Type).IfNone([]).Choose(key => CustomText(item.Content, key)).Filter(static path => path is not "default")
                     .Map(static path => (Absolute: Some(path), Relative: Option<string>.None)))
                 .Map(path => new ReferencedFile(item.Id, Conversions.Unset(path.Absolute || path.Relative), References.Resolve(path.Absolute, path.Relative, host)))).Strict()) {
             Notes = Entry(FileContents.None, archive.GetText),

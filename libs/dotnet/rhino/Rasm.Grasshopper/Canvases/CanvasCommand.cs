@@ -62,10 +62,7 @@ public sealed record CanvasCommand {
 
     public bool Available(Canvas canvas, Option<SelectionResult> pick = default)
         => Requires(canvas.AllowedActions) && Enabled(canvas)
-            && Action switch {
-                CanvasAction.Picked => pick.IsSome,
-                CanvasAction.Run or CanvasAction.Number or CanvasAction.Toggle or CanvasAction.Group or CanvasAction.Choice => true,
-            }
+            && (Action is not CanvasAction.Picked || pick.IsSome)
             && pick.ForAll(hit => ReferenceEquals(hit.Document, canvas.Document) && EnabledAt(hit) && hit.Kind switch {
                 Pick.None => true,
                 Pick.ForegroundObject or Pick.BackgroundObject => hit.Document.Objects.Find(hit.ObjectUnderPick) is not null,
@@ -91,11 +88,9 @@ public sealed record CanvasCommand {
     internal Seq<CanvasCommand> Leaves => Action is CanvasAction.Group ? Children.Bind(static child => child.Leaves).Strict() : [this];
 
     internal Option<CanvasCommand> Placed(Func<CanvasCommand, bool> included)
-        => (Action, Children.Choose(child => child.Placed(included)).Strict()) switch {
-            (CanvasAction.Group, []) => None,
-            (CanvasAction.Group, var children) => Some(this with { Action = new CanvasAction.Group(children) }),
-            (CanvasAction.Run or CanvasAction.Picked or CanvasAction.Toggle or CanvasAction.Number or CanvasAction.Choice, _) => Conversions.Present(included(this), this),
-        };
+        => Action is CanvasAction.Group
+            ? Children.Choose(child => child.Placed(included)).Strict() switch { [] => None, var children => Some(this with { Action = new CanvasAction.Group(children) }) }
+            : Conversions.Present(included(this), this);
 
     // --- [EFFECT]
 
@@ -202,12 +197,12 @@ public sealed record CanvasCommand {
                     .Match(count => (IResult)Result<int>.Succeed(count, text), error => Result<int>.Fail(error.Message, text)),
                 () => ignore(Session.Run(when(ReferenceEquals(document, canvas.Document), prior.Select(document, SelectionMode.Promote).Map(unit)).As())));
 
-            IO<int> Found(string pattern) {
-                ObjectQuery sought = pattern.Length is 0 ? prior : ObjectQuery.Matching(pattern);
-                return IO.lift(() => Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document.Identity)
-                        .Bind(_ => Fault.Unless(pattern.Length is 0 || !sought.Find(document).IsEmpty, RhinoReason.Missing, pattern)))
-                    .Bind(_ => sought.Select(document, SelectionMode.Promote));
-            }
+            IO<int> Found(string pattern)
+                => IO.lift(() =>
+                    from current in Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document.Identity)
+                    let found = (pattern.Length is 0 ? prior : ObjectQuery.Matching(pattern)).Find(document)
+                    from matched in Fault.Unless(pattern.Length is 0 || !found.IsEmpty, RhinoReason.Missing, pattern)
+                    select ObjectQuery.Changed(document, SelectionMode.Promote, found)).OnMainThread;
         });
 
     // --- [MENUS]

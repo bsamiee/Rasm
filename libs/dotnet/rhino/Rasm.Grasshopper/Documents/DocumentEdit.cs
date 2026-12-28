@@ -288,8 +288,9 @@ public sealed class DocumentEdit {
             from located in Member(document, beside)
             from ends in Conversions.Required(beside.Attributes as IParameterAttributes, subject: beside.Nomen.Name)
             from free in Unwired(inserted)
+            from peers in Peers(document, beside, known)
             from placed in Placed(document, inserted, Beside(inserted, ends, known), actions)
-            from moved in Transferred(document, beside, inserted, known, actions)
+            from moved in Transferred(peers, beside, inserted, known, actions)
             let pair = known is Side.Input ? (Source: inserted, Target: beside) : (Source: beside, Target: inserted)
             from linked in Fault.Unless(Connections.Connect(pair.Source, pair.Target, actions), RhinoReason.Declined, (pair.Source.InstanceId, pair.Target.InstanceId))
             select unit);
@@ -297,8 +298,8 @@ public sealed class DocumentEdit {
     public static DocumentEdit Splice(IParameter middle)
         => Acting((document, actions) =>
             from located in Floating(document, middle)
-            from sources in WireGraph.Ends(document, middle.Inputs).Traverse(source => Existing(document, new WireEnds(source.InstanceId, middle.InstanceId)).Map(_ => source)).As()
-            from targets in WireGraph.Ends(document, middle.Outputs).Traverse(target => Existing(document, new WireEnds(middle.InstanceId, target.InstanceId)).Map(_ => target)).As()
+            from sources in Peers(document, middle, Side.Input)
+            from targets in Peers(document, middle, Side.Output)
             let sourceIds = toHashSet(sources.Map(static source => source.InstanceId))
             from paired in Fault.Unless(sources.Count > 0 && targets.Count > 0 && !targets.Exists(target => sourceIds.Contains(target.InstanceId)),
                 RhinoReason.Invalid, middle.InstanceId)
@@ -312,16 +313,17 @@ public sealed class DocumentEdit {
     public static DocumentEdit Retype(IParameter relay, StateAspects aspects = StateAspects.Revertable)
         => Acting((document, actions) =>
             from located in Floating(document, relay)
-            let sources = WireGraph.Ends(document, relay.Inputs)
-            from typed in Conversions.Required(ObjectProxies.CreateOverlappingParameter(sources.IsEmpty ? WireGraph.Ends(document, relay.Outputs) : sources), subject: relay.InstanceId)
+            from sources in Peers(document, relay, Side.Input)
+            from targets in Peers(document, relay, Side.Output)
+            from typed in Conversions.Required(ObjectProxies.CreateOverlappingParameter(sources.IsEmpty ? targets : sources), subject: relay.InstanceId)
             from copied in Try.lift(() => {
                 typed.UserName = relay.UserName;
                 AbstractParameter.SiphonProperties(relay, typed, aspects);
                 return unit;
             }).Run()
             from placed in Placed(document, typed, relay.Attributes.Bounds.Center, actions)
-            from migrated in Transferred(document, relay, typed, Side.Input, actions)
-            from forwarded in Transferred(document, relay, typed, Side.Output, actions)
+            from migrated in Transferred(sources, relay, typed, Side.Input, actions)
+            from forwarded in Transferred(targets, relay, typed, Side.Output, actions)
             from deleted in Dropped(document, relay, actions)
             select unit);
 
@@ -471,13 +473,17 @@ public sealed class DocumentEdit {
         };
     }
 
-    private static Fin<Unit> Transferred(Document document, IParameter original, IParameter replacement, Side side, ActionList actions)
-        => toSeq((side is Side.Input ? original.Inputs : original.Outputs).Forwards).Strict()
-            .Traverse(id => Conversions.Required(document.Objects.FindParameter(id), subject: id).Bind(other =>
-                Existing(document, side is Side.Input ? new WireEnds(id, original.InstanceId) : new WireEnds(original.InstanceId, id)).Map(_ => other))).As()
-            .Bind(peers => peers.FoldM(unit, (_, peer) => Fault.Unless(side is Side.Input
-                ? Connections.ReplaceTarget(peer, original, replacement, actions)
-                : Connections.ReplaceSource(original, replacement, peer, actions), RhinoReason.Declined, (original.InstanceId, peer.InstanceId))).As());
+    private static Fin<Seq<IParameter>> Peers(Document document, IParameter parameter, Side side)
+        => toSeq((side is Side.Input ? parameter.Inputs : parameter.Outputs).Forwards).Traverse(id =>
+            from peer in Conversions.Required(document.Objects.FindParameter(id), subject: id)
+            let pair = side is Side.Input ? (Source: peer, Target: parameter) : (Source: parameter, Target: peer)
+            from connected in Fault.Unless(WireData.TryCreate(pair.Source, pair.Target, out _), RhinoReason.Missing, new WireEnds(pair.Source.InstanceId, pair.Target.InstanceId))
+            select peer).As();
+
+    private static Fin<Unit> Transferred(Seq<IParameter> peers, IParameter original, IParameter replacement, Side side, ActionList actions)
+        => peers.FoldM(unit, (_, peer) => Fault.Unless(side is Side.Input
+            ? Connections.ReplaceTarget(peer, original, replacement, actions)
+            : Connections.ReplaceSource(original, replacement, peer, actions), RhinoReason.Declined, (original.InstanceId, peer.InstanceId))).As();
 
     // --- [SIDES]
 
