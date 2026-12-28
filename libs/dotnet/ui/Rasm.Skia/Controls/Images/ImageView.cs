@@ -92,9 +92,9 @@ public sealed record ImageView(ItemPicture Picture) : View.Component {
             View Stage(Func<Option<ImageRendering>, View> pictured, Seq<View> dividers, Seq<View> captions) {
                 View pictures = pictured(None);
                 Option<Positioned> lens = from loupe in Loupe
-                                      from sample in loupe.Drawn(loupe.Rendering.IsSome ? pictured(loupe.Rendering) : pictures)
-                                      from pin in InWindow(ImageRegistration.Bounds(loupe.Frame.IfNone(loupe.Lens)), () => sample)
-                                      select Scaled(pin);
+                                          from sample in loupe.Drawn(loupe.Rendering.IsSome ? pictured(loupe.Rendering) : pictures)
+                                          from pin in InWindow(ImageRegistration.Bounds(loupe.Frame.IfNone(loupe.Lens)), () => sample)
+                                          select Scaled(pin);
                 Plotted stage = new(active,
                     Seq(Covered(lens.IsSome ? pictures : Backing.Behind(pictures)))
                     + Overlays.Choose(overlay => overlay switch {
