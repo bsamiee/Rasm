@@ -9,7 +9,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol RenderedTransition: Editable, Sendable { func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) }
+public protocol RenderedTransition: Ranged<TransitionStage>, Editable, Sendable { func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) }
 
 @MemberwiseInit(.public) public struct TransitionMaps: Sendable {
     public var motion: (any MTLTexture)? = nil
@@ -30,6 +30,8 @@ public struct TransitionPair: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RenderedTransition {
+    public func refusals(in _: TransitionStage) -> [RenderingError.Refusal] { [] }
+
     public func encode(
         from source: any MTLTexture, progress: Double, rate: Double? = nil, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil,
         reading maps: TransitionMaps = TransitionMaps(), pixels: (source: metal_pixel_encoding?, destination: metal_pixel_encoding?, output: metal_pixel_encoding?) = (nil, nil, nil),
@@ -63,8 +65,7 @@ extension EffectFrame {
         canvas.flatMap { canvas in
             canvas == bounds
                 ? nil
-                : SIMD4(
-                    Float((bounds.minX - canvas.minX) / canvas.width), Float((bounds.minY - canvas.minY) / canvas.height), Float(bounds.width / canvas.width), Float(bounds.height / canvas.height))
+                : SIMD4(Float((bounds.minX - canvas.minX) / canvas.width), Float((bounds.minY - canvas.minY) / canvas.height), Float(bounds.width / canvas.width), Float(bounds.height / canvas.height))
         }
     }
 }
@@ -78,7 +79,7 @@ extension PictureTransition: RenderedTransition {
 
     internal func encode(_ pair: TransitionPair, stating moments: (any MTLTexture)?, into graph: inout PassGraph) throws(RenderingError) {
         let (stage, maps, output) = (pair.stage, pair.maps, pair.output)
-        var record = stated(in: stage)
+        var record = held(in: stage)
         try RenderingError.require(!stage.changes || Geometry.code != .morph || maps.motion != nil, .requiredInput)
         try RenderingError.require(!stage.changes || record.scene.camera.parallax == .zero || (maps.sourceDepth != nil && maps.destinationDepth != nil), .requiredInput)
         let arriving = try stage.changes ? arrival(record.scene.wipe, over: pair, into: &graph) : nil
@@ -99,8 +100,7 @@ extension PictureTransition: RenderedTransition {
         let second = try pair.destination.map { image throws(RenderingError) in try filtered(image, pair.pixels.destination, &graph) }
         (record.scene.frame.source, record.scene.frame.destination, record.scene.frame.output) = (first.pixels, second?.pixels ?? pair.pixels.destination, pair.pixels.output)
         let fields: [effect_transition_role: (any MTLTexture)?] = [
-            .first: first.texture, .second: second?.texture, .motion: drift, .returning: maps.returning, .first_depth: maps.sourceDepth,
-            .second_depth: maps.destinationDepth, .guide: arriving
+            .first: first.texture, .second: second?.texture, .motion: drift, .returning: maps.returning, .first_depth: maps.sourceDepth, .second_depth: maps.destinationDepth, .guide: arriving
         ]
         let overlaps = fields.values.compactMap(\.self).contains { image in StorageIdentity.overlaps(image, output) }
         let target = try overlaps ? graph.effectTexture(like: output, label: "Transition.Picture") : output

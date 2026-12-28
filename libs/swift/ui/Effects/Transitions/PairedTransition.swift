@@ -58,7 +58,11 @@ public struct TransitionStage: Sendable {
     public var drivers: EffectDriver { transition.drivers }
     public var authoredColors: [EffectColor] { transition.authoredColors }
 
-    public func inlinePass(in frame: EffectFrame) -> InlinePass { transition.layer(in: TransitionStage(progress: progress, rate: rate, frame: frame), to: destination) }
+    private func stage(in frame: EffectFrame) -> TransitionStage { TransitionStage(progress: progress, rate: rate, frame: frame) }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { transition.refusals(in: stage(in: frame)) }
+
+    public func inlinePass(in frame: EffectFrame) -> InlinePass { transition.layer(in: stage(in: frame), to: destination) }
 }
 
 private struct Lane {
@@ -84,6 +88,8 @@ extension PairedTransition {
         TransitionFrame(transition: self, progress: progress, rate: rate, destination: destination)
     }
 
+    public func refusals(in stage: TransitionStage) -> [RenderingError.Refusal] { picture(in: stage).refusals(in: stage) }
+
     public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) { try picture(in: pair.stage).encode(pair, into: &graph) }
 
     internal func layer(in stage: TransitionStage, to destination: Image? = nil, separation: CGFloat = 0, share: TransitionStage.Share = .whole) -> InlinePass {
@@ -102,7 +108,7 @@ extension ClosedRange<Float> { internal var ends: SIMD2<Float> { SIMD2(lowerBoun
 extension PictureTransition {
     internal func posed(in stage: TransitionStage) -> (record: effect_transition, field: Image?) {
         let guided: Result<Image?, RenderingError> = Result { () throws(RenderingError) in try stage.changes ? guide?.field?.image(in: stage.frame) : nil }
-        var record = stated(in: stage)
+        var record = held(in: stage)
         switch guided {
         case .success(let image): return (record, image)
         case .failure:

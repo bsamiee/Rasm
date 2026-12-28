@@ -64,7 +64,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_role 
 // --- [PICTURES]
 
 typedef struct SUBJECT(motion) effect_transition_frame {
-    simd_float4 surround PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light beside a picture that does not fill the frame, linear and premultiplied") USUAL(0.0F, 1.0F);
+    simd_float4 surround TINT("Light beside a picture that does not fill the frame, linear and premultiplied") USUAL(0.0F, 1.0F);
     packed_float4 window PARAMETER(
         parameter_unit_one, -INFINITY, INFINITY, "Rectangle of the output the pictures fill, as origin and size in shares of it, beside which the output stays clear. Empty for the whole output")
         USUAL(0.0F, 1.0F);
@@ -101,7 +101,7 @@ typedef struct SUBJECT(motion) effect_transition_dissolve {
 } effect_transition_dissolve;
 
 typedef struct SUBJECT(motion) effect_transition_camera {
-    simd_float4 veil PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Linear light the pictures pass through at the middle, with its share in alpha") USUAL(0.0F, 1.0F);
+    simd_float4 veil TINT("Linear light the pictures pass through at the middle, with its share in alpha") USUAL(0.0F, 1.0F);
     packed_float2 center PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Point a zoom and a roll hold still, in shares of the frame");
     packed_float2 travel PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Path of the camera across the transition, in frames. 1 lays the pictures side by side");
     packed_float2 parallax PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Shift of the nearest point across the transition, right and down, where the pictures have depth") USUAL(-0.2F, 0.2F);
@@ -150,8 +150,8 @@ typedef struct SUBJECT(motion) effect_transition_wipe {
 } effect_transition_wipe;
 
 typedef struct SUBJECT(motion) effect_transition_front {
-    simd_float4 emission PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Linear light at the front, with the share of the picture it hides in alpha") USUAL(0.0F, 16.0F);
-    simd_float4 stain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color light keeps passing the changed picture, with its amount in alpha");
+    simd_float4 emission TINT("Linear light at the front, with the share of the picture it hides in alpha") USUAL(0.0F, 16.0F);
+    simd_float4 stain COLOR("Color light keeps passing the changed picture, with its amount in alpha");
     float duration PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition one place takes to change");
     float lag PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition this front trails the one before");
     float ahead PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition its light arrives early");
@@ -182,8 +182,8 @@ typedef struct SUBJECT(motion) effect_transition_flow {
 // --- [MATTER]
 
 typedef struct SUBJECT(relief) effect_transition_stock {
-    simd_float4 back PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Back of the sheet, linear, with the share it hides of the picture shining through");
-    simd_float4 edge PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the cut edge, linear, which glass gives the light it lets through, with its share on chipped rims in alpha");
+    simd_float4 back COLOR("Back of the sheet, linear, with the share it hides of the picture shining through");
+    simd_float4 edge COLOR("Color of the cut edge, linear, which glass gives the light it lets through, with its share on chipped rims in alpha");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Thickness of the sheet, the pane or the wet film") USUAL(0.0F, 0.05F);
     float roughness PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Polish of the surface");
     float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of the surface. 1 reflects nothing");
@@ -194,7 +194,7 @@ typedef struct SUBJECT(relief) effect_transition_stock {
 
 typedef struct SUBJECT(light) effect_transition_light {
     simd_float4 direction PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Toward the lamp (right, down, viewer), with its angular radius in radians in w") USUAL(-1.0F, 1.0F);
-    simd_float4 color PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light of the lamp in highlights, linear") USUAL(0.0F, 1.0F);
+    simd_float4 color TINT("Light of the lamp in highlights, linear") USUAL(0.0F, 1.0F);
     float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light arriving from all around");
     float shadow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of cast and contact shadows");
     uint32_t reserved[2];
@@ -241,7 +241,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_edge 
 } effect_transition_edge;
 
 typedef struct SUBJECT(form) effect_transition_prisms {
-    simd_float4 ground PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Wall and floor behind the prisms, linear, clear at alpha 0");
+    simd_float4 ground COLOR("Wall and floor behind the prisms, linear, clear at alpha 0");
     simd_float2 count PARAMETER(parameter_unit_one, 0.0F, effect_transition_limit_prisms, "Prisms across and down, in rows that follow the angle. 0 down for square ones");
     simd_float2 extent SUPPLIED("Size of the drawing surface used to place the prism delays");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading each prism turns toward") USUAL(-3.1415927F, 3.1415927F);
@@ -297,7 +297,7 @@ typedef struct SUBJECT(motion) effect_transition_genie {
 typedef struct SUBJECT(form) effect_transition_container {
     simd_float4 from_rect PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Origin and size at the start, in shares of the frame") USUAL(0.0F, 1.0F);
     simd_float4 to_rect PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Origin and size at the end, in shares of the frame") USUAL(0.0F, 1.0F);
-    simd_float4 shadow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Linear color of the shadow, with its depth in alpha");
+    simd_float4 shadow COLOR("Linear color of the shadow, with its depth in alpha");
     float from_radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Corner at the start") USUAL(0.0F, 0.5F);
     float to_radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Corner at the end") USUAL(0.0F, 0.5F);
     float shadow_feather PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Softness of the shadow") USUAL(0.0F, 0.2F);

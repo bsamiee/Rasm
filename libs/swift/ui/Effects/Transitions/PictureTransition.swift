@@ -16,6 +16,7 @@ public protocol PictureGeometry: Sendable {
     static var code: effect_transition_geometry { get }
 
     var bytes: Data { get }
+    var refusals: [RenderingError.Refusal] { get }
 
     init(of transition: effect_transition)
 
@@ -31,6 +32,7 @@ public struct FlatGeometry: LayerGeometry {
     public static let view = "effect_transition_flat_view"
 
     public var bytes: Data { Data() }
+    public var refusals: [RenderingError.Refusal] { [] }
 
     public init() {}
 
@@ -113,7 +115,15 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
         return record
     }
 
-    internal func stated(in stage: TransitionStage) -> effect_transition {
+    public func refusals(in stage: TransitionStage) -> [RenderingError.Refusal] { stated(in: stage).scene.refusals + geometry.refusals + (guide?.field?.refusals ?? []) + (density?.refusals ?? []) }
+
+    internal func held(in stage: TransitionStage) -> effect_transition {
+        var record = stated(in: stage)
+        record.scene = record.scene.held
+        return record
+    }
+
+    private func stated(in stage: TransitionStage) -> effect_transition {
         let (budget, context) = (stage.frame.budget, stage.frame.context)
         let scaled = { (count: UInt32) in UInt32(max(1, (Double(count) * budget.sampleScale).rounded())) }
         let lamp = light?.seen(from: stage.frame.bounds.size, in: context)
@@ -199,12 +209,12 @@ extension TransitionFieldGrid {
 
 // --- [SHEETS]
 
-extension SheetGeometry where Self: BitwiseCopyable {
+extension SheetGeometry where Self: ListedRecord & BitwiseCopyable {
     public var bytes: Data { RecordRows([self]).bytes }
 
     public init(of transition: effect_transition) { self = transition[keyPath: Self.member] }
 
-    public func place(in transition: inout effect_transition) { transition[keyPath: Self.member] = self }
+    public func place(in transition: inout effect_transition) { transition[keyPath: Self.member] = held }
 }
 
 extension effect_transition_prisms: SheetGeometry, LayerGeometry {
@@ -333,7 +343,7 @@ extension RenderedTransition where Self == PictureTransition<effect_transition_s
 
     public static func shards(_ count: Int = 48, concentration: Float = 0.58, evenness: Float = 0.25, density: Field? = nil) -> Self {
         breakingPane.with { pane in
-            (pane.geometry.sites, pane.geometry.concentration, pane.geometry.evenness) = (UInt32(clamping: max(1, count)), concentration, evenness)
+            (pane.geometry.sites, pane.geometry.concentration, pane.geometry.evenness) = (UInt32(clamping: count), concentration, evenness)
             pane.geometry.cracks.center = .zero
             pane.density = density
         }

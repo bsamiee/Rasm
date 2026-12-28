@@ -17,7 +17,7 @@ public import SwiftUI
     public func picture(in stage: TransitionStage) -> PictureTransition<effect_transition_genie> {
         .dock.with { picture in
             picture.geometry.into = stage.share(of: target)
-            (picture.geometry.near, picture.geometry.far, picture.geometry.kept) = (near.ends, far.ends, min(max(kept, 0), 1))
+            (picture.geometry.near, picture.geometry.far, picture.geometry.kept) = (near.ends, far.ends, kept)
             picture.scene.camera.dissolve.leaving = fade.ends
             picture.geometry.edge =
                 switch edge.physical(in: stage.frame.context.isRTL ? .rightToLeft : .leftToRight) {
