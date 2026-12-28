@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -75,11 +76,9 @@ private:
         std::uint64_t turn{};
     };
 
-    auto drop(std::predicate<const Entry&> auto spent) -> void;
-
     scheduling::Memory memory_;
     mutable std::mutex access_{};
-    std::map<Kind, std::vector<Entry>> entries_{};
+    std::map<Kind, std::list<Entry>> entries_{};
     std::uint64_t turn_{};
     scheduling::Memory::Registration registration_;
 };

@@ -35,16 +35,7 @@ namespace graphics::simulation {
 // --- [STORAGE]
 
 Pool::Pool(scheduling::Memory memory)
-    : memory_{std::move(memory)}, registration_{memory_, this, [](void* context) static noexcept {
-                                                    auto& pool = *static_cast<Pool*>(context);
-                                                    const std::unique_lock held{pool.access_};
-                                                    pool.drop([](const Entry& entry) static { return entry.lease.expired(); });
-                                                }} {}
-
-auto Pool::drop(std::predicate<const Entry&> auto spent) -> void {
-    std::ranges::for_each(entries_ | std::views::values, [&](std::vector<Entry>& alike) { std::erase_if(alike, spent); });
-    std::erase_if(entries_, [](const auto& alike) static { return alike.second.empty(); });
-}
+    : memory_{std::move(memory)}, registration_{memory_, this, [](void* context) static noexcept { static_cast<Pool*>(context)->trim(0U); }} {}
 
 auto Pool::resource(const scheduling_resource& content, const Shape& shape, const std::shared_ptr<Lease>& lease) -> std::expected<id<MTLResource>, Failure> {
     const bool buffered = content.kind == scheduling_resource_kind_buffer;
@@ -81,10 +72,15 @@ auto Pool::lease(id<MTLAllocation> named) const -> std::optional<std::weak_ptr<c
 }
 
 auto Pool::trim(std::uint64_t rest) -> void {
+    std::list<Entry> idle;
     const std::unique_lock held{access_};
     ++turn_;
-    std::ranges::for_each(entries_ | std::views::values | std::views::join, [&](Entry& entry) { entry.turn = entry.lease.expired() ? entry.turn : turn_; });
-    drop([&](const Entry& entry) { return turn_ - entry.turn > rest; });
+    std::ranges::for_each(entries_ | std::views::values, [&](std::list<Entry>& alike) {
+        std::ranges::for_each(alike, [&](Entry& entry) { entry.turn = entry.lease.expired() ? entry.turn : turn_; });
+        const auto expired = std::ranges::partition(alike, [&](const Entry& entry) { return turn_ - entry.turn <= rest; });
+        idle.splice(idle.end(), alike, expired.begin(), expired.end());
+    });
+    std::erase_if(entries_, [](const auto& alike) static { return alike.second.empty(); });
 }
 
 // --- [PLANS]
