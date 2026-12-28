@@ -169,7 +169,7 @@ class _Paint(msgspec.Struct, frozen=True, eq=False):
         return values, self.rows["POINT"]
 
 
-class _Unwrapped(MeshBody, frozen=True, kw_only=True, eq=False):
+class UnwrappedMesh(MeshBody, frozen=True, kw_only=True, eq=False):
     """A mesh with the normal and UV coordinates of every corner and the material slot of every triangle."""
 
     normals: NDArray[numpy.float32]
@@ -178,10 +178,14 @@ class _Unwrapped(MeshBody, frozen=True, kw_only=True, eq=False):
     frame: NDArray[numpy.float64]
 
     @classmethod
-    def of(cls, mesh: bpy.types.Mesh, uv_map: bpy.types.MeshUVLoopLayer, rows: Mapping[str, NDArray[numpy.int32]], stretch: NDArray[numpy.float64], slots: int, /) -> Self:
-        """Reads a mesh, a face past the last slot wearing that one as it does in a render."""
+    def of(
+        cls, mesh: bpy.types.Mesh, uv_map: bpy.types.MeshUVLoopLayer, /, *, stretch: NDArray[numpy.float64] | None = None, slots: int | None = None, rows: Mapping[str, NDArray[numpy.int32]] | None = None
+    ) -> Self:
+        """Reads a mesh in meters or under a stretch into meters, a face past the last slot wearing that one as it does in a render."""
+        rows = rows or _corner_rows(mesh)
+        stretch = numpy.eye(4) if stretch is None else stretch
         normals, coordinates = member_values(mesh, "corner_normals", "vector", numpy.float32), member_values(uv_map, "uv", "vector", numpy.float32)
-        worn = numpy.clip(rows["slot"], 0, max(slots - 1, 0)).astype(numpy.uint32)
+        worn = numpy.clip(rows["slot"], 0, max((len(mesh.materials) if slots is None else slots) - 1, 0)).astype(numpy.uint32)
         body = _body(mesh, rows, stretch)
         return cls(positions=body.positions, triangles=body.triangles, normals=normals[rows["CORNER"]], coordinates=coordinates[rows["CORNER"]], slots=worn, frame=stretch)
 
@@ -212,7 +216,7 @@ class UnwrappedObject:
     _space: Space
     _origin: NDArray[numpy.float32]
     _placed: NDArray[numpy.float64]
-    _mesh: _Unwrapped
+    _mesh: UnwrappedMesh
     _paint: _Paint
     _shape: MeshShape
     _pairs: NDArray[numpy.uint32]
@@ -273,7 +277,7 @@ class UnwrappedObject:
                 return Error(Fault.of(Reason.ABSENT, receiver, member=chart or "face"))
             rows = _corner_rows(mesh)
             stretch, placed = _split(matrix, matrix.translation, unit)
-            body = _Unwrapped.of(mesh, held, rows, stretch, len(materials))
+            body = UnwrappedMesh.of(mesh, held, rows=rows, stretch=stretch, slots=len(materials))
             tiles = body.tiles
             if not tiles:
                 return Error(Fault.of(Reason.ABSENT, receiver, member=f"faces on the UDIM tiles of {held.name}"))
@@ -650,4 +654,4 @@ def _neighbors(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SurfaceDomain"]
+__all__ = ["SurfaceDomain", "UnwrappedMesh"]
