@@ -1,0 +1,47 @@
+#include <math.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct Measured {
+    double value;
+    const char* scalar;
+    const char* truth;
+    bool single;
+} Measured;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#define NUMBER(number) {.value = (double)(number)}
+#define FLOAT(number) {.value = (float)(number), .single = true}
+#define LANE(type, place, lane) {.value = (double)((const type*)&(place))[lane], .single = _Generic((type)0, float: true, default: false)}
+#define TRUTH(holds) {.truth = (holds) ? "true" : "false"}
+#define SCALAR(type) {.value = sizeof(type) * 8, .scalar = _Generic((type)0, float: "float", double: "float", default: (type)-1 < (type)1 ? "int" : "uint")}
+
+static int precision(const float number, const int digits) {
+    char text[32];
+    snprintf(text, sizeof(text), "%.*g", digits, (double)number);
+    return digits == 9 || strtof(text, nullptr) == number ? digits : precision(number, digits + 1);
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+int main(void) {
+@STATE@
+    const Measured measurements[] = {
+@MEASUREMENTS@
+    };
+    for (size_t index = 0; index < sizeof(measurements) / sizeof(measurements[0]); ++index) {
+        const Measured held = measurements[index];
+        held.truth != nullptr    ? printf("%s\n", held.truth)
+        : !isfinite(held.value)  ? printf("null\n")
+        : held.scalar != nullptr ? printf("\"%s%.0f\"\n", held.scalar, held.value)
+        : held.single            ? printf("%.*g\n", precision((float)held.value, 1), held.value)
+                                 : printf("%.17g\n", held.value);
+    }
+    return 0;
+}

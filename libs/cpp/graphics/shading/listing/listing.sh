@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# --- [INPUTS] ---------------------------------------------------------------------------
+
+output=$1
+include=$(realpath -- "$2")
+shift 2
+folder=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -r -- "$work"' EXIT
+compiler=(clang -x c -std=c2y -w "-I${include}")
+cd -- "${include}"
+realpath -- "$@" >"${work}/packages"
+cd -- "${OLDPWD}"
+mapfile -t packages <"${work}/packages"
+
+# --- [DECLARATIONS] ---------------------------------------------------------------------
+
+{
+    find "${packages[@]}" -type f -name '*.h'
+    printf '%s\n' "${packages[@]}" | sed -n '/\.[a-z]*$/p'
+} | LC_ALL=C sort -u | sed 's/.*/#include "&"/' >"${work}/headers.h"
+"${compiler[@]}" -H -fsyntax-only -Xclang -ast-dump=json "${work}/headers.h" >"${work}/declarations.json" 2>"${work}/reached" || {
+    sed -E '/^\.+ /d' "${work}/reached" >&2
+    exit 1
+}
+{
+    printf '%s:' "${output}"
+    sed -nE 's|^\.+ (.*)$| \1|p' "${work}/reached" | tr -d '\n'
+    echo
+} >"${LISTING_DEPFILE:-/dev/null}"
+{
+    find "${packages[@]}" -type d
+    sed -nE 's|^\.+ (.*)/[^/]+\.h$|\1|p' "${work}/reached"
+} | LC_ALL=C sort -u >"${work}/folders"
+mapfile -t folders <"${work}/folders"
+find "${folders[@]}" -maxdepth 1 -name listing.jq -exec dirname {} \; | sed "\\|^${folder}\$|d" >"${work}/extensions"
+mapfile -t extensions <"${work}/extensions"
+filter=(jq "${extensions[@]/#/-L}" "-L${folder}")
+find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec jq -c '{path: input_filename, content: .}' {} + >"${work}/documents.json"
+grep -rHoE --include='*.h' '^\} \w+;' "${packages[@]}" >"${work}/homes" || true
+facts=(--slurpfile documents "${work}/documents.json" --rawfile homes "${work}/homes" --rawfile packages "${work}/packages")
+
+# --- [OUTPUT] ---------------------------------------------------------------------------
+
+case ${output} in
+    *.schema.json)
+        "${filter[@]}" "${facts[@]}" -f "${folder}/schema.jq" "${work}/declarations.json" >"${output}"
+        exit
+        ;;
+    *.h)
+        "${filter[@]}" -r "${facts[@]}" -f "${folder}/constants.jq" "${work}/declarations.json" | cat -- <(echo '#pragma once') "${work}/headers.h" - >"${output}"
+        exit
+        ;;
+esac
+"${filter[@]}" -c "${facts[@]}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" -f "${folder}/records.jq" "${work}/declarations.json" >"${work}/facts.json"
+jq -r --rawfile source "${folder}/measurements.c.in" '
+    .state as $state | ($source | sub("@STATE@"; $state // "") | split("@MEASUREMENTS@")) as [$head, $tail] | $head, (.. | objects | .measured // empty | "\(.),"), $tail
+' "${work}/facts.json" | "${compiler[@]}" -include "${work}/headers.h" - -o "${work}/measurements"
+"${work}/measurements" | "${filter[@]}" -c -f "${folder}/measured.jq" "${work}/facts.json" - >"${output}"

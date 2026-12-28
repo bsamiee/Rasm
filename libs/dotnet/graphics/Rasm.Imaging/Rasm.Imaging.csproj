@@ -60,7 +60,7 @@
     <ItemGroup Label="Material Listing">
         <_MaterialShader Include="$(NativeIncludeRoot)graphics/materials/**/*.metal" />
         <_MaterialHeader Include="$(NativeIncludeRoot)graphics/materials/**/*.h" />
-        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeIncludeRoot)graphics/scheduling/pace.h;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/imaging/relief/*.h;$(NativeIncludeRoot)graphics/materials/listing.*;Materials/presets.jq;$(NativeIncludeRoot)graphics/materials/*.jq;$(NativeIncludeRoot)graphics/materials/**/*.json" />
+        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeIncludeRoot)graphics/scheduling/pace.h;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/imaging/relief/*.h;$(NativeIncludeRoot)graphics/shading/listing/*;Materials/presets.jq;$(NativeIncludeRoot)graphics/materials/listing.jq;$(NativeIncludeRoot)graphics/materials/**/*.json" />
         <EmbeddedResource Include="$(IntermediateOutputPath)materials.json" LogicalName="materials.json" WithCulture="false" />
         <EmbeddedResource Include="$(NativeIncludeRoot)graphics/effects/environment/clouds.json" LogicalName="clouds.json" WithCulture="false" />
         <EmbeddedResource Include="$(RepositoryRoot)libs/python/blender/imaging/textures/materials/profiles.json" LogicalName="profiles.json" WithCulture="false" />
@@ -101,7 +101,7 @@
             <_MaterialPublished Include="@(_MaterialShader)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(FullPath)')), '(?m)^MATERIAL_(FIELD_STAGE|STAGE|JOIN)\b'))" />
         </ItemGroup>
         <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_MaterialPublished->'%(FullPath)')&quot; &quot;-Dinterface_root:PATH=$(RepositoryRoot)&quot; &quot;-Dinterface_include:PATH=$(NativeIncludeRoot)&quot; -Dinterface_output:STRING=materials.digest -Dinterface_content:STRING=@digest@ -P &quot;$(RepositoryRoot).config/cmake/digest.cmake&quot;" WorkingDirectory="$(IntermediateOutputPath)" />
-        <Exec EnvironmentVariables="LISTING_DIGEST=$(IntermediateOutputPath)materials.digest" Command="bash &quot;$(NativeIncludeRoot)graphics/materials/listing.sh&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &quot;$(NativeIncludeRoot)&quot; @(_MaterialPublished->'&quot;%(FullPath)&quot;', ' ')" />
+        <Exec EnvironmentVariables="LISTING_DIGEST=$(IntermediateOutputPath)materials.digest" Command="bash &quot;$(NativeIncludeRoot)graphics/shading/listing/listing.sh&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &quot;$(NativeIncludeRoot)&quot; graphics/materials graphics/shading" />
         <Exec Command="jq --raw-output --from-file &quot;$(MSBuildProjectDirectory)/Materials/presets.jq&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &gt; &quot;$(IntermediateOutputPath)MaterialPresets.g.cs&quot;" />
         <Move SourceFiles="$(IntermediateOutputPath)materials.partial.json" DestinationFiles="$(IntermediateOutputPath)materials.json" />
     </Target>

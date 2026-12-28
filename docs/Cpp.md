@@ -424,11 +424,12 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - Cases run under API and shader validation. Tag a case `[native]` where validation changes what it measures or takes minutes
 - Cases tagged `[ends]` run before every other case of their suite, which wait for them to pass. Use one where a shader can run without end
 - `target_metallib` writes `<target>.metallib` under `CMAKE_RUNTIME_OUTPUT_DIRECTORY`. A `LISTING` function receives the output path, both digests and the published `INTERFACE` sources
-- `libs/cpp/graphics/materials/listing.cmake` declares the listing inputs for the library, its specimen and the portable stage and document suites
+- `libs/cpp/graphics/shading/listing/` lists the records of a package from its headers and the JSON beside them: controls, limits, units, presets, chains and C interface. `package_listing` runs it, and `listing.sh <output> <include root> <package> [<package it draws from>...]` needs only `clang` and `jq`
+- A package adds facts of its own through a `listing.jq` beside its headers, as materials do for stages and channels
 - Presets, checkouts and `nx check` share each compiled shader through one store keyed by the content of every file read and the flags
 - Compiles and clangd take one of `cores / 2` places every run on the machine shares, and two runs asking for one shader share its compile
 - Explicit `SOURCES` use the include roots of all `INCLUDE_TARGETS`. Otherwise each provider's `kernels` set compiles with its own include roots
-- The materials project supplies its stage declarations and public headers in `INTERFACE`. Other shader libraries skip the listing scan
+- The materials project supplies its stage declarations and public headers in `INTERFACE`. Their contents pair the shader library with its listing
 - The precompiled textures module records the SDK modules it imports in its dependency file. Their signatures can change when the system rebuilds the module cache
 - `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`

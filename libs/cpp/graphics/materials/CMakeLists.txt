@@ -24,7 +24,7 @@ list(FILTER relief INCLUDE REGEX "/relief/(erosion|heights|outlines|regions|sky_
 
 add_library(${PROJECT_NAME} SHARED ${implementations})
 target_interface(${PROJECT_NAME})
-target_sources(${PROJECT_NAME} INTERFACE FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${listing_documents})
+target_sources(${PROJECT_NAME} INTERFACE FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${listing_documents} listing.jq)
 target_link_libraries(
     ${PROJECT_NAME}
     PUBLIC rasm-imaging rasm-scheduling-abi rasm-shading rasm-vector
@@ -49,5 +49,3 @@ target_metallib(
 # --- [INSTALL] --------------------------------------------------------------------------
 
 install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
-install(PROGRAMS "${listing_script}" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
-install(FILES "${listing_template}" ${listing_filters} DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")

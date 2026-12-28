@@ -24,6 +24,7 @@
 
 #define PARAMETER(unit, least, most, meaning) ANNOTATED("parameter", unit, least, most, meaning)
 #define USUAL(least, most) ANNOTATED("usual", least, most)
+#define FOLLOWS(unit, least, most) ANNOTATED("follows", unit, least, most)
 #define COLOR(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.0F, meaning)
 #define REFLECTANCE(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.1F, meaning)
 #define TINT(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 16.0F, meaning)
