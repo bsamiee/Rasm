@@ -540,11 +540,12 @@ template <bool Embedded>
             const bool outside = edged && side == 1U && (place.x < -0.5F * pitch.x || place.x > wide + 0.5F * pitch.x);
             const float onward = metal::copysign(1.0F, outside ? place.x : climbing);
             const bool ending = bounded && !outside && unit_draws(strand.key, 14U).x >= raw_edge.crossing[side];
-            const bool turning_back = outside ? selvage.fringe <= 0.0F : ending && raw_edge.looped != 0U;
             const bool leads = (strand.wound.number - 2.0F * metal::floor(0.5F * strand.wound.number) < 0.5F) == (onward > 0.0F);
             const thread Loom_yarn& mate = loom[side][leads ? own + 1U : own - 1U];
+            const bool turning_back = mate.diameter > 0.0F && (outside ? selvage.fringe <= 0.0F : ending && raw_edge.looped != 0U);
             const float axis = turning_back ? 0.5F * (strand.wound.center + mate.wound.center) : strand.wound.center;
-            const float stands_out = raw_edge.length[side] * metal::max(1.0F + raw_edge.spread * normal_quantile(unit_draws(turning_back && !leads ? mate.key : strand.key, 14U).y), 0.0F);
+            const float stands_out =
+                ending ? raw_edge.length[side] * metal::max(1.0F + raw_edge.spread * normal_quantile(unit_draws(turning_back && !leads ? mate.key : strand.key, 14U).y), 0.0F) : 0.0F;
             const Dual<2> beyond_end = outside ? (onward < 0.0F ? -point[0] : point[0] - wide) - 0.5F * pitch.x
                                                : (past + metal::dot(past.slope, sideways) * (axis - point[int(side)].value)) * (1.0F / metal::max(metal::abs(climbing), 0.2F)) - stands_out;
             const bool loosened = ending && !turning_back && beyond_end.value > -(yarn.breaking.fray + width);
