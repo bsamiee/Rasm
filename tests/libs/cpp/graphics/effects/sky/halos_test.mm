@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <numbers>
 #include <ranges>
 #include <utility>
@@ -49,7 +50,7 @@ auto brightest(const std::vector<Sample>& seen, double least, double most, doubl
 
 TEST_CASE("Rain is brightest 42 degrees from the point opposite the sun, red outside and blue inside, and sends light as far forward as Mie's series", "[gpu][halos]") {
     constexpr NSUInteger angles = 2048;
-    const effect_halo_droplets rain{.diameter = 1.0e-3F, .spread = 0.15F, .sizes = 64, .index = {1.3323F, 1.3344F, 1.3384F}};
+    const effect_halo_droplets rain{.diameter = 1.0e-3F, .spread = 0.15F, .sizes = 64, .index = {.x = 1.3323F, .y = 1.3344F, .z = 1.3384F}};
     const auto scattered = imaging::with_image(angles, 1, [&](const imaging::Image& image) { return image.pass("effect_droplet_scattering", {}, {image.uniform(rain)}); });
     const auto table = imaging::with_image(angles, 2, [&](const imaging::Image& image) { return image.pass("effect_phase_table", {image.plane(scattered, angles)}, {image.uniform(0.0F)}); });
     const auto bow = [&](std::size_t channel) {
@@ -71,7 +72,7 @@ TEST_CASE("Tumbling ice is brightest where its prisms turn light least, 22 degre
             .count = 1,
             .elevation = elevation,
             .source = 0,
-            .index = {1.3090F, green, 1.3150F},
+            .index = {.x = 1.3090F, .y = green, .z = 1.3150F},
             .seed = 5
         };
         const auto bins = imaging::checked(image.gpu.upload(std::vector<std::uint32_t>(3 * side * side + 3)));
@@ -83,8 +84,9 @@ TEST_CASE("Tumbling ice is brightest where its prisms turn light least, 22 degre
                 .buffers = {{.index = 0, .buffer = bins}, {.index = 1, .buffer = image.uniform(ice)}, {.index = 2, .buffer = image.uniform(extent)}}
             }});
         const auto sample = [&](std::size_t at) {
+            const auto row = at / side;
             const double azimuth = std::numbers::pi * (static_cast<double>(at % side) + 0.5) / side;
-            const double rise = (2 * (static_cast<double>(at / side) + 0.5) / side) - 1;
+            const double rise = (2 * (static_cast<double>(row) + 0.5) / side) - 1;
             const double toward = (rise * std::sin(double{elevation})) + (std::sqrt(1 - (rise * rise)) * std::cos(azimuth) * std::cos(double{elevation}));
             return Sample{.angle = std::acos(std::clamp(toward, -1.0, 1.0)) / degree, .light = double{light[at][1]}};
         };

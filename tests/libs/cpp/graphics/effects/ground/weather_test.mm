@@ -10,6 +10,8 @@
 #include <limits>
 #include <vector>
 
+#include "graphics/shading/camera.h"
+#include "graphics/shading/weather.h"
 #include "metal/operation.hpp"
 
 extern "C" {
@@ -34,14 +36,14 @@ auto asphalt_from_above(const shading_weather_storm& storm, double hours) -> eff
         .storm = storm,
         .ground =
             {.soil = {.porosity = 0.12F, .depth = 0.006F, .roughness = 0.002F, .hollows = 0.006F, .spacing = 2.5F, .run = 4, .seed = 2},
-                .snow = {.density = 100, .repose = {0.6F, 1.0F}, .drift = 3, .melt_height = -100'000, .feather = 1, .color = {0.9F, 0.9F, 0.9F}},
+                .snow = {.density = 100, .repose = {0.6F, 1.0F}, .drift = 3, .melt_height = -100'000, .feather = 1, .color = {.x = 0.9F, .y = 0.9F, .z = 0.9F}},
                 .turbidity = 5},
         .view =
             {.camera =
                     {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 0, -1, 0}, {0, 1, 0, 0}, {0, 20, 0, 1}}},
                         .lens = {.kind = shading_camera_projection_rectilinear, .width = side, .height = side, .size = {1, 1}}},
                 .depth = {.scale = 1, .empty = std::numeric_limits<float>::infinity()}},
-        .light = {.direction = {0, 1, 0}, .sun = {1, 1, 1}, .sky = {0.3F, 0.3F, 0.3F}},
+        .light = {.direction = {.x = 0, .y = 1, .z = 0}, .sun = {.x = 1, .y = 1, .z = 1}, .sky = {.x = 0.3F, .y = 0.3F, .z = 0.3F}},
         .steps = 16
     };
 }

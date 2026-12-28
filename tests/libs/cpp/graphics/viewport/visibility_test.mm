@@ -14,6 +14,7 @@
 #include <numbers>
 #include <ranges>
 #include <span>
+#include <vector>
 
 #include "metal/operation.hpp"
 #include "scene.hpp"
@@ -144,7 +145,7 @@ TEST_CASE("A slanted mirror shows the block its rays meet, and its surroundings 
     const viewport_reflection settings{
         .camera = scene.camera(),
         .plane = {.origin = {}, .across = {.x = 1, .y = 0, .z = 0}, .up = {.x = 0, .y = 1, .z = 0}},
-        .environment = {.x = 0, .y = 0, .z = 1, .w = 1},
+        .environment = {0, 0, 1, 1},
         .reach = 10,
         .thickness = 2,
         .steps = 128,

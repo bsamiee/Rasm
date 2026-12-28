@@ -29,7 +29,11 @@ namespace {
 constexpr std::uint32_t side = 8U;
 constexpr metal_medium_coefficients fog{.absorption = {.x = 0.01F, .y = 0.02F, .z = 0.1F}, .scattering = {.x = 0.04F, .y = 0.08F, .z = 0.1F}};
 constexpr effect_volume bank{
-    .place = {.origin = {.x = -20, .y = -20, .z = -8}}, .size = {.x = 40, .y = 40, .z = 5}, .amount = 1, .medium = {.code = metal_medium_code_coefficients, .coefficients = fog}, .tint = {1, 1, 1}
+    .place = {.origin = {.x = -20, .y = -20, .z = -8}},
+    .size = {.x = 40, .y = 40, .z = 5},
+    .amount = 1,
+    .medium = {.code = metal_medium_code_coefficients, .coefficients = fog},
+    .tint = {.x = 1, .y = 1, .z = 1}
 };
 
 auto lit_bank(const metal_light& sun, std::uint32_t samples) -> effect_volume_scene {
@@ -41,7 +45,7 @@ auto lit_bank(const metal_light& sun, std::uint32_t samples) -> effect_volume_sc
                                 .lens = {.kind = shading_camera_projection_orthographic, .width = side, .height = side, .size = {2, 2}}},
                         .depth = {.scale = 1, .empty = std::numeric_limits<float>::infinity()}},
                 .march = {.samples = samples, .growth = 1},
-                .up = {0, 1, 0},
+                .up = {.x = 0, .y = 1, .z = 0},
                 .froxels = {.growth = 1},
                 .slices = 1,
                 .pixels = 1,
@@ -66,7 +70,7 @@ TEST_CASE("A lit bank of fog attenuates and scatters by its closed form up to th
     @autoreleasepool {
         constexpr auto radius = 0.00465F;
         const auto radiance = static_cast<float>(2 / (std::numbers::pi * std::pow(std::sin(double{radius}), 2.0)));
-        const metal_light sun{.shape = metal_light_shape_distant, .center = {0, 1, 0}, .angular_radius = radius, .radiance = {radiance, radiance, radiance}};
+        const metal_light sun{.shape = metal_light_shape_distant, .center = {.x = 0, .y = 1, .z = 0}, .angular_radius = radius, .radiance = {.x = radiance, .y = radiance, .z = radiance}};
         const auto scene = lit_bank(sun, samples);
         const test::metal::Operation_stage stage{side, side};
         const auto depth = stage.plane([surface](std::uint32_t, std::uint32_t) { return std::array{surface, 0.0F, 0.0F, 0.0F}; });
@@ -77,13 +81,14 @@ TEST_CASE("A lit bank of fog attenuates and scatters by its closed form up to th
         std::ranges::for_each(std::views::indices(light.size() * 3U), [&](std::size_t place) {
             const auto at = place / 3U;
             const auto index = place % 3U;
+            const auto row = at / side;
             CAPTURE(at, index);
-            const auto channel = [index](const packed_float3& color) { return double{std::array{color.x, color.y, color.z}.at(index)}; };
+            const auto channel = [index](const packed_float3& color) { return double{std::array{color.x, color.y, color.z}[index]}; };
             const auto extinction = channel(fog.absorption) + channel(fog.scattering);
             const auto passed = std::exp(-extinction * length);
-            const auto buried = 19 + (2 * (static_cast<double>(at / side) + 0.5) / side);
-            CHECK_THAT(double{transmission[at].at(index)}, WithinRel(passed, 1e-3));
-            CHECK_THAT(double{light[at].at(index)}, WithinRel(2 / (4 * std::numbers::pi) * channel(fog.scattering) / extinction * (1 - passed) * std::exp(-extinction * buried), 1e-3));
+            const auto buried = 19 + (2 * (static_cast<double>(row) + 0.5) / side);
+            CHECK_THAT(double{transmission[at][index]}, WithinRel(passed, 1e-3));
+            CHECK_THAT(double{light[at][index]}, WithinRel(2 / (4 * std::numbers::pi) * channel(fog.scattering) / extinction * (1 - passed) * std::exp(-extinction * buried), 1e-3));
         });
     }
 }
