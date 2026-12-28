@@ -77,8 +77,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public Option<HashMap<Guid, ushort>> OwnerIds { get; init; }
     public Option<PipelinePosition> Position { get; init; }
 
-    [Description("Depths of the model drawn for this run, by the document and what they look at, which all its windows and pictures share")]
-    private AtomHashMap<(uint Document, SceneSight Sight), (Camera Camera, Picture Depth)> Sighted { get; } = AtomHashMap<(uint Document, SceneSight Sight), (Camera Camera, Picture Depth)>();
+    [Description("The model as the first window of a picture saw it")]
+    private Atom<Option<ModelSights>> Sighted { get; init; } = Atom(Option<ModelSights>.None);
 
     public Fin<EffectChain> Planned => Position.Map(position => position.Sliced(Stack)).IfNone(Stack);
 
@@ -134,7 +134,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                    .Map((role, plane) => Windowed(plane, source, size, Sampled(role), window, loaded)),
            }
            from entered in IO.lift(Position.Fold(Fin.Succ(started), static (held, position) => held.Bind(context => position.Entered(context))))
-           from sighted in Sighting(chain, entered)
+           from sighted in Sighting(chain, entered, window.IsSome)
            from sequence in needs.Shot ? Shot : IO.pure(Option<FrameSequence>.None)
            from shot in sequence.Traverse(frames => FrameArchive.Shot(frames, window.IsSome ? source : size, (frame, asked) => Saved(frame, asked, sighted, source, needs, window, meters))).As()
            from surveyed in IO.lift(overview.Traverse(whole => Overviewed(whole, sighted with { Shot = shot, Subject = foreground.Map(Picture.Of) }, view, source, needs, meters)).As())
@@ -143,15 +143,15 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            select supplied;
 
     [Description("The context with the depths its effects look at the model by. They go without those that cannot be drawn, and the reason is heard")]
-    private IO<EffectContext> Sighting(EffectChain chain, EffectContext context)
-        => (from doc in IO.pure(Document)
-            let sights = doc.Map(held => chain.Sights(context).Map(sight => (Document: held.RuntimeSerialNumber, Sight: sight))).IfNone([]).Strict()
-            from missing in IO.lift(() => sights.Filter(key => !Sighted.ContainsKey(key)).Map(static key => key.Sight).Strict())
-            from drawn in doc.Filter(_ => !missing.IsEmpty).Traverse(held => SightedScene.Read(held, missing).Bind(looks =>
-                IO.lift(() => looks.AsIterable().Iter(row => Sighted.TryAdd((held.RuntimeSerialNumber, row.Key), row.Value))))).As()
-            from found in IO.lift(() => toHashMap(sights.Choose(key => Sighted.Find(key).Map(seen => (key.Sight, seen)))))
-            select context with { Sights = found })
+    private IO<EffectContext> Sighting(EffectChain chain, EffectContext context, bool windowed)
+        => Document.Map(doc => (Document: doc, Sights: chain.Sights(context))).Filter(static row => !row.Sights.IsEmpty)
+            .Traverse(row => (windowed ? First(row.Document) : ModelSights.Of(row.Document)).Bind(model => model.Seen(row.Sights))).As()
+            .Map(found => context with { Sights = found.IfNone([]) })
             | @catch(static error => !error.Is(Errors.Cancelled), error => Noted(error).Map(_ => context));
+
+    [Description("One picture in windows sees one model, also where a person edits it between two of them")]
+    private IO<ModelSights> First(RhinoDoc doc)
+        => Sighted.Value.Match(Some: IO.pure, None: () => ModelSights.Of(doc).Bind(model => Sighted.SwapIO(held => held || Some(model)).Map(held => held.IfNone(model))));
 
     [Description("All of a frame at the size effects read its far light, depth and lamps at, beside a window of it. Other frames of the shot come at that size too")]
     private Fin<(Picture Input, EffectContext Context)> Overviewed(FrameOverview overview, EffectContext context, Option<CameraView> view, PixelExtent source, EffectNeeds needs, Option<float> meters)
@@ -454,7 +454,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         => from planned in IO.lift(Planned)
            from frame in IO.lift(() => given.Source)
            from channels in frame.Channels
-           from run in IO.lift((this with { Working = frame.Working.IfNone(Working), OwnerIds = frame.Owners.Map(RenderOwnerId.Unique) || OwnerIds }).Chained)
+           from run in IO.lift((this with { Working = frame.Working.IfNone(Working), OwnerIds = frame.Owners.Map(RenderOwnerId.Unique) || OwnerIds, Sighted = Atom(Option<ModelSights>.None) }).Chained)
            from opened in run.Opened(renderer, extent, Wanted(planned).Filter(guide => channels.Holds(guide.Channel)).Strict(), Some(frame))
            from drawn in opened.Picture.Through(opened.Chain, window, choose)
            select drawn;
