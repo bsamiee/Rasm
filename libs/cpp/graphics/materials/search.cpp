@@ -1047,8 +1047,8 @@ auto alike(const material_matches& matches, std::span<const Appearance_measureme
     const auto spoken =
         std::ranges::fold_left(std::views::indices(matches.terms.size()) | std::views::filter(answered), 0.0, [&](double sum, std::size_t at) { return sum + matches.terms[at].weight; });
     const auto whole = std::log1p(static_cast<double>(matches.index->looks.size()));
-    const double color{likeness.color};
-    const double texture{likeness.picture.octave_count > 0U ? likeness.texture : 0.0F};
+    const auto color = double{likeness.color};
+    const auto texture = double{likeness.picture.octave_count > 0U ? likeness.texture : 0.0F};
     const auto apart = [&](const Appearance_measurement& look) {
         const auto found = material_appearance_compare(&likeness.picture, &look, likeness.comparison);
         return (color * double{found.color.distance} + texture * double{found.texture.compared > 0U ? found.texture.distance : 1.0F}) / (color + texture);

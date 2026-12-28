@@ -111,7 +111,7 @@ auto cases_of(const material_parameter& parameter) -> std::vector<std::string> {
     return listed_names(borrowed(parameter.cases, parameter.case_count), [](const material_case& held) static { return held.name; });
 }
 
-auto quoted(std::string_view text) -> std::string { return glz::write_json(text).value_or(std::string{}); }
+auto json_string(std::string_view text) -> std::string { return glz::write_json(text).value_or(std::string{}); }
 
 // --- [DEFINITIONS]
 
@@ -330,8 +330,9 @@ auto printed(const glz::generic& value, std::size_t indent) -> std::string {
             return block('[', items, ']', indent);
         },
         [&](const glz::generic::object_t& held) {
-            const auto items =
-                held | std::views::transform([&](const auto& row) { return std::format("{}: {}", quoted(row.first), printed(row.second, indent + indentation)); }) | std::ranges::to<std::vector>();
+            const auto items = held
+                               | std::views::transform([&](const auto& row) { return std::format("{}: {}", json_string(row.first), printed(row.second, indent + indentation)); })
+                               | std::ranges::to<std::vector>();
             return block('{', items, '}', indent);
         }
     });
@@ -514,8 +515,9 @@ auto change_list(std::vector<Entry>& held, const glz::generic::object_t& changes
 auto distinct(const std::vector<Record>& rows, const std::string& place) -> std::expected<void, Refusal> {
     const auto named = listed_names(rows, &Record::name);
     const auto twice = std::ranges::find_if(named, [&](const std::string& name) { return !name.empty() && std::ranges::count(named, name) > 1; });
-    return twice == named.end() ? accepted()
-                                : refused(material_refusal_repeated, indexed(place, static_cast<std::size_t>(twice - named.begin())), std::format("is named {}, as another entry is", quoted(*twice)));
+    return twice == named.end()
+               ? accepted()
+               : refused(material_refusal_repeated, indexed(place, static_cast<std::size_t>(twice - named.begin())), std::format("is named {}, as another entry is", json_string(*twice)));
 }
 
 template <typename Held>
@@ -569,7 +571,7 @@ auto traced(const std::string& path, const std::string& place) -> std::expected<
     };
     return reading.stopped == 0U
                ? std::expected<glz::generic, Refusal>{json_array(rows, listed)}
-               : refused(material_refusal_unfit, place, std::format("is no SVG path data from letter {} on, {}", reading.stopped, quoted(path.substr(reading.stopped - 1U, longest_offer))));
+               : refused(material_refusal_unfit, place, std::format("is no SVG path data from letter {} on, {}", reading.stopped, json_string(path.substr(reading.stopped - 1U, longest_offer))));
 }
 
 auto spelled(const Definition& part, const glz::generic& value, const std::string& place) -> std::optional<std::expected<glz::generic, Refusal>> {
@@ -632,7 +634,7 @@ struct Record_decoder {
         return name != nullptr                                                      ? named()
                : listed                                                             ? listed_field()
                : value.is_object() && (member(value, "stage") || !held.own.empty()) ? placed()
-               : value.is_object() && !held.name.empty() ? refused(material_refusal_unfit, place, std::format("follows {}, which is changed at fields.{}", quoted(held.name), held.name))
+               : value.is_object() && !held.name.empty() ? refused(material_refusal_unfit, place, std::format("follows {}, which is changed at fields.{}", json_string(held.name), held.name))
                                                          : unfit(value, place, ". A field is its name or an object with a stage");
     }
 
@@ -1059,7 +1061,7 @@ struct Writer {
                     return found != rows.end() ? std::expected<std::uint32_t, Refusal>{static_cast<std::uint32_t>(found - rows.begin() + 1)}
                                                : refused(material_refusal_unknown,
                                                      place,
-                                                     std::format("is {}, no entry of {}. {}", quoted(held.name), parameter.part, offered(held.name, listed_names(rows, &Record::name))));
+                                                     std::format("is {}, no entry of {}. {}", json_string(held.name), parameter.part, offered(held.name, listed_names(rows, &Record::name))));
                 };
                 const auto around = entry_rows(parameter, scope);
                 const auto apart = [&] {
@@ -1322,7 +1324,7 @@ auto read_object(const glz::generic::object_t& stated, const std::string& place,
 auto name_in(const material_node& node) -> std::string {
     const auto rows = borrowed(node.entries, node.entry_count);
     const auto whole = std::ranges::find_if(rows, [](const material_entry& row) static { return *row.place == '\0' && row.name != nullptr; });
-    return whole != rows.end() ? std::string{whole->name} : std::string{};
+    return whole != rows.end() ? std::string{text_of(whole->name)} : std::string{};
 }
 
 // --- [DECODER]
