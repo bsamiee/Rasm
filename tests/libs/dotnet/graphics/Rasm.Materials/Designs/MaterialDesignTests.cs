@@ -5,7 +5,7 @@ using Rasm.Materials.Designs;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Materials.Tests;
+namespace Rasm.Materials.Tests.Designs;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

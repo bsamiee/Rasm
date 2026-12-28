@@ -12,7 +12,7 @@ using Rasm.Testing;
 using Xunit;
 using static Rasm.Imaging.Shading.ShadingTypes;
 
-namespace Rasm.Materials.Tests;
+namespace Rasm.Materials.Tests.Interchange;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

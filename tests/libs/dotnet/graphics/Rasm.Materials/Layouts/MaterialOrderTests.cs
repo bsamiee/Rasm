@@ -5,7 +5,7 @@ using Rasm.Materials.Layouts;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Materials.Tests;
+namespace Rasm.Materials.Tests.Layouts;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

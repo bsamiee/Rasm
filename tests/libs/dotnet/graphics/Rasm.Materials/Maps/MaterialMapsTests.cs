@@ -7,7 +7,7 @@ using Rasm.Materials.Maps;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Materials.Tests;
+namespace Rasm.Materials.Tests.Maps;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
