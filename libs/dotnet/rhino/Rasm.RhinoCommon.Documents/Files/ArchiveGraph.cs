@@ -170,9 +170,10 @@ public sealed record ArchiveGraph {
             => vertices.TryGetValue(identity, out ComponentIdentity? found) ? Some(found) : None;
     }
 
-    private static Seq<DanglingLink> Relations(ComponentIdentity identity, ModelComponent component) {
+    internal static Seq<DanglingLink> Relations(ComponentIdentity identity, ModelComponent component) {
         return component switch {
             File3dmObject item => ObjectRelations(item.Attributes, item.Geometry),
+            RhinoObject item => ObjectRelations(item.Attributes, item.Geometry),
             Layer layer => LayerRelations(layer),
             Material material => Links((RelationKind.RenderMaterial, material.RenderMaterialInstanceId)),
             File3dmRenderContent { Parent: { } parent } => Links((RelationKind.ParentContent, parent.Id)),

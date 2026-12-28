@@ -302,13 +302,13 @@ public static class Links {
                Some: id => doc.RenderMaterials.Find(id) is not null ? Some(LayerSteps.Material(doc, Some(id))) : None,
                None: () => Some(LayerSteps.Material(doc, None)))
            select Seq(
-               LayerSteps.Color(authored.Color),
+               Step.Set(static (Layer row) => row.Color, authored.Color),
                LayerSteps.PlotColor(authored.PlotColor),
-               LayerSteps.PlotWeight(PlotWeight.FromHost(authored.PlotWeightMillimeters)),
+               Step.Set(static (Layer row) => row.PlotWeight, authored.PlotWeightMillimeters),
                LayerSteps.Visible(authored.Visible, persistent: authored.PersistentVisibility == authored.Visible),
                LayerSteps.Locked(authored.Locked),
                LayerSteps.ModelVisible(Some(authored.ModelVisible)),
-               LayerSteps.VisibleInNewDetails(authored.VisibleInNewDetails))
+               Step.Set(static (Layer row) => row.PerViewportIsVisibleInNewDetails, authored.VisibleInNewDetails))
                + linetype.ToSeq()
                + section.ToSeq()
                + material.ToSeq();

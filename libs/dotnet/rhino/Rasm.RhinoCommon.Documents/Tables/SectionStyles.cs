@@ -42,14 +42,6 @@ public sealed class SectionStyles : Table<SectionStyle> {
         return (row.HatchIndex == released.HatchIndex || doc.SectionStyles.Modify(released, row.Index, quiet: true)) && doc.SectionStyles.Delete(row.Index, quiet: true);
     }
 
-    protected override Option<Func<RhinoDoc, int>> Unused
-        => Some<Func<RhinoDoc, int>>(doc => Live(doc).Filter(static row => !row.IsReference && !row.InUse).Count(row => Delete(doc, row)));
-
-    internal static Func<T, bool> Uses<T>(RhinoDoc doc, Func<SectionStyle, int> reference) where T : ModelComponent {
-        HashSet<int> referenced = toHashSet(Table.Live(doc).Map(reference));
-        return row => referenced.Contains(row.Index);
-    }
-
     public static IO<SectionStyleUsage> Usage(RhinoDoc doc, ComponentRef<SectionStyle> address)
         => Table.Find(doc, address).Map(row => doc.SectionStyles.InUse(row.Index, out int idefs, out int objects, out int layers)
             ? new SectionStyleUsage(idefs, objects, layers)
@@ -76,13 +68,15 @@ public sealed class SectionStyles : Table<SectionStyle> {
                     Calls.Disposed(bundle.Patterns);
                 })));
 
+    // --- [CONTENT]
+
+    protected override Seq<(Func<SectionStyle, object?> Read, Func<SectionStyle, Step<SectionStyle>> Take)> Contents
+        => [Nested(static row => row.GetBoundaryLinetype(), static (row, linetype) => row.SetBoundaryLinetype(linetype))];
+
     // --- [AUTHORING]
 
     public static Step<SectionStyle> SetHatch(RhinoDoc doc, ComponentRef<HatchPattern> pattern)
         => Step.Write<SectionStyle>(style => HatchPatterns.Table.Find(doc, pattern).Bind(row => IO.lift(() => { style.HatchIndex = row.Index; })));
-
-    public static Step<SectionStyle> ClearHatch()
-        => Step.Set<SectionStyle, int>(static style => style.HatchIndex, static (style, index) => style.HatchIndex = index, RhinoMath.UnsetIntIndex);
 
     public static Step<SectionStyle> SetBoundary(RhinoDoc doc, LinetypeRef linetype)
         => Step.Write<SectionStyle>(style => linetype is Linetype custom
@@ -105,28 +99,20 @@ public sealed class SectionStyles : Table<SectionStyle> {
              })
              select held).Bracket());
 
-    public static Step<SectionStyle> SetBoundaryPlotWeight(Option<PlotWeight> weight)
-        => Step.Set<SectionStyle, Option<PlotWeight>>(static style => PlotWeight.FromSection(style.BoundaryPlotWeightMillimeters),
-            static (style, held) => style.BoundaryPlotWeightMillimeters = PlotWeight.ToSection(held), weight);
-
-    public static Step<SectionStyle> SetHatchPlotWeight(Option<PlotWeight> weight)
-        => Step.Set<SectionStyle, Option<PlotWeight>>(static style => PlotWeight.FromSection(style.HatchPatternPlotWeightMillimeters),
-            static (style, held) => style.HatchPatternPlotWeightMillimeters = PlotWeight.ToSection(held), weight);
-
     public static RowSpec<SectionStyle> Standard(RhinoDoc doc, LineGroup lines) {
-        LineWidth boundary = lines.Stroke(LineRole.Cut).Width;
+        LineWidth boundary = lines.Stroke(LineRole.HatchedCut).Width;
         return new(StyleSets.Sized("ISO 128 section", boundary), [
             Step.Write<SectionStyle>(static style => IO.lift(() => {
                 style.RemoveBoundaryLinetype();
                 (style.SectionFillRule, style.BackgroundFillMode, style.BackgroundFillColor, style.BackgroundFillPrintColor) =
-                    (ObjectSectionFillRule.ClosedCurves, SectionBackgroundFillMode.Viewport, Color.Empty, Color.Empty);
+                    (ObjectSectionFillRule.ClosedCurves, SectionBackgroundFillMode.Viewport, Color.Transparent, Color.Transparent);
                 (style.BoundaryVisible, style.BoundaryWidthScale, style.BoundaryColor, style.BoundaryPrintColor, style.BoundaryLinetypeIndex) =
-                    (true, 1d, Color.Empty, Color.Empty, RhinoMath.UnsetIntIndex);
+                    (true, 1d, Color.Transparent, Color.Transparent, RhinoMath.UnsetIntIndex);
                 (style.HatchScale, style.HatchRotationRadians, style.HatchPatternColor, style.HatchPatternPrintColor) =
-                    (1d, 0d, Color.Empty, Color.Empty);
+                    (1d, 0d, Color.Transparent, Color.Transparent);
             })),
-            SetBoundaryPlotWeight(PlotWeight.Of(boundary)),
-            SetHatchPlotWeight(PlotWeight.Of(lines.Stroke(LineRole.Hatching).Width)),
+            Step.Set(static (SectionStyle style) => style.BoundaryPlotWeightMillimeters, PlotWeight.ToSection(PlotWeight.Of(boundary))),
+            Step.Set(static (SectionStyle style) => style.HatchPatternPlotWeightMillimeters, PlotWeight.ToSection(PlotWeight.Of(lines.Stroke(LineRole.Hatching).Width))),
             SetHatch(doc, HatchPatterns.Name(lines)),
         ]);
     }

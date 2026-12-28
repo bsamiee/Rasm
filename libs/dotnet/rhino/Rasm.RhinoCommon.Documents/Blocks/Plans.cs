@@ -94,15 +94,8 @@ public static class Plans {
     // --- [PLANNING]
 
     public static IO<Seq<RowPlan<InstanceDefinition, PlannedDefinition>>> Plan(RhinoDoc doc, Seq<PlannedDefinition> definitions, Option<Prune> prune = default)
-        => Planned(doc, definitions, prune).Map(static edits => edits.Map(static edit => edit.Step).Strict()).Bracket().OnMainThread;
-
-    public static IO<RowChanges> Reconcile(RhinoDoc doc, Seq<PlannedDefinition> definitions, Option<Prune> prune = default)
-        => Commits.Write(doc,
-            Planned(doc, definitions, prune).Bind(static edits => edits.MapM(static edit => edit.Write).Map(RowChanges.All)).Bracket());
-
-    private static IO<Seq<(RowPlan<InstanceDefinition, PlannedDefinition> Step, IO<RowChanges> Write)>> Planned(RhinoDoc doc, Seq<PlannedDefinition> planned, Option<Prune> prune)
         => (from rows in Definitions.Live(doc)
-            from unique in IO.lift(Conversions.Unique(planned, static spec => spec.Metadata.Name, Names))
+            from unique in IO.lift(Conversions.Unique(definitions, static spec => spec.Metadata.Name, Names))
             let references = unique.ToDictionary(static spec => spec.Metadata.Name, static spec => spec.Nested, Names)
             from ordered in IO.lift(RowPlan.Ordered(unique, static spec => spec.Metadata.Name, spec => references[spec.Metadata.Name], Names))
             let available = rows.Map(static row => row.Name).Concat(references.Keys).ToHashSet(Names)
@@ -110,37 +103,42 @@ public static class Plans {
                 PlannedDefinition.Embedded embedded => Calls.Each(embedded.Members, (member, index) => member.Valid(available, index)).Map(static _ => unit),
                 PlannedDefinition.FromFile source => source.Paths.Beside(doc, source.Path).Map(static _ => unit),
             }).As())
-            let steps = RowPlan.Matched(rows.Filter(static row => !row.IsReference), ordered, static row => row.Name, static spec => spec.Metadata.Name, Names, prune)
-            from writes in steps.MapM(step => step switch {
-                RowPlan<InstanceDefinition, PlannedDefinition>.Create create => IO.pure(Some((Step: step,
-                    Write: Put(doc, None, create.Spec, []).Map(static row => new RowChanges { Created = [ComponentIdentity.Of(row)] })))),
-                RowPlan<InstanceDefinition, PlannedDefinition>.Change change => Stored(doc, change.Row, change.Spec).Map(stored =>
-                    Conversions.Present(!stored.Same || DefinitionMetadata.Of(change.Row) != change.Spec.Metadata,
-                        (Step: step, Write: Changed(doc, change.Row, change.Spec, stored)))),
-                RowPlan<InstanceDefinition, PlannedDefinition>.Remove or RowPlan<InstanceDefinition, PlannedDefinition>.Order =>
-                    IO.pure(Option<(RowPlan<InstanceDefinition, PlannedDefinition> Step, IO<RowChanges> Write)>.None),
-            })
-            let pending = writes.Somes().Strict()
+            from steps in RowPlan.Of(rows.Filter(static row => !row.IsReference), ordered, static row => row.Name, static spec => spec.Metadata.Name, Names, prune,
+                (row, spec) => Stored(doc, row, spec).Map(stored => stored.Same && DefinitionMetadata.Of(row) == spec.Metadata))
+            let pending = steps.Filter(static step => step is not RowPlan<InstanceDefinition, PlannedDefinition>.Remove).Strict()
             let removed = prune.ToSeq().Bind(mode => {
                 System.Collections.Generic.HashSet<string> placed = references.Values.SelectMany(static nested => nested).ToHashSet(Names);
                 HashSet<Guid> retained = toHashSet(ordered.OfType<PlannedDefinition.Embedded>().SelectMany(static spec => spec.Members)
                     .OfType<PlannedMember.Shape>().Select(static member => member.Geometry).OfType<InstanceReferenceGeometry>().Select(static geometry => geometry.ParentIdefId));
                 HashMap<Guid, RowPlan<InstanceDefinition, PlannedDefinition>.Remove> stale = toHashMap(steps.OfType<RowPlan<InstanceDefinition, PlannedDefinition>.Remove>()
                     .Where(remove => !placed.Contains(remove.Row.Name) && !retained.Contains(remove.Row.Id)).Select(static remove => (remove.Row.Id, remove)));
-                HashSet<Guid> rewritten = mode == Prune.Purge ? [] : toHashSet(pending.Map(static write => write.Step)
-                    .OfType<RowPlan<InstanceDefinition, PlannedDefinition>.Change>().Where(static change => change.Spec is PlannedDefinition.Embedded).Select(static change => change.Row.Id));
+                HashSet<Guid> rewritten = mode == Prune.Purge ? [] : toHashSet(pending.OfType<RowPlan<InstanceDefinition, PlannedDefinition>.Change>()
+                    .Where(static change => change.Spec is PlannedDefinition.Embedded).Select(static change => change.Row.Id));
                 return stale.IsEmpty
                     ? Seq<RowPlan<InstanceDefinition, PlannedDefinition>.Remove>()
                     : DefinitionGraph.Of(doc, rows).Removable(toHashSet(stale.Keys), rewritten).Choose(stale.Find);
             })
-            select (pending + removed.Map(remove => (Step: (RowPlan<InstanceDefinition, PlannedDefinition>)remove, Write: Removed(doc, remove)))).Strict()).OnMainThread;
+            select (pending + removed.Map<RowPlan<InstanceDefinition, PlannedDefinition>>(static remove => remove)).Strict()).Bracket().OnMainThread;
 
     // --- [CHANGES]
 
-    private static IO<RowChanges> Changed(RhinoDoc doc, InstanceDefinition live, PlannedDefinition spec, (bool Same, Seq<Option<RhinoObject>> Origins) stored)
-        => from row in stored.Same ? IO.pure(live) : Put(doc, Some(live), spec, stored.Origins)
-           from described in unless(DefinitionMetadata.Of(row) == spec.Metadata, Definitions.Described(doc, row, spec.Metadata)).As()
-           select new RowChanges { Changed = [ComponentIdentity.Of(row)] };
+    public static IO<RowChanges> Apply(RhinoDoc doc, Seq<RowPlan<InstanceDefinition, PlannedDefinition>> plan)
+        => RowPlan.Apply(doc, plan,
+            create: spec => Put(doc, None, spec, []).Map(static row => ComponentIdentity.Of(row)),
+            change: (row, spec) =>
+                from live in Definitions.Local(doc, row.Id)
+                from stored in Stored(doc, live, spec)
+                from written in stored.Same ? IO.pure(live) : Put(doc, Some(live), spec, stored.Origins)
+                from described in unless(DefinitionMetadata.Of(written) == spec.Metadata, Definitions.Described(doc, written, spec.Metadata)).As()
+                select Some(ComponentIdentity.Of(written)),
+            remove: (row, prune) =>
+                from live in Definitions.Local(doc, row.Id)
+                let identity = ComponentIdentity.Of(live)
+                from removed in Definitions.Removed(doc, live.Index, prune)
+                select Some(identity)).OnMainThread;
+
+    public static IO<RowChanges> Reconcile(RhinoDoc doc, Seq<PlannedDefinition> definitions, Option<Prune> prune = default)
+        => Commits.Write(doc, Plan(doc, definitions, prune).Bind(plan => Apply(doc, plan)));
 
     private static IO<InstanceDefinition> Put(RhinoDoc doc, Option<InstanceDefinition> live, PlannedDefinition planned, Seq<Option<RhinoObject>> origins) {
         Option<InstanceDefinition> linked = live.Filter(static row => row.IsLinkedType);
@@ -164,11 +162,6 @@ public static class Plans {
                     from named in IO.lift(Fault.Unless(Names.Equals(made.Name, source.Metadata.Name), RhinoReason.Taken, (source.Path, made.Name)))
                     select made),
         };
-    }
-
-    private static IO<RowChanges> Removed(RhinoDoc doc, RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove) {
-        ComponentIdentity identity = ComponentIdentity.Of(remove.Row);
-        return Definitions.Removed(doc, remove.Row.Index, remove.Prune).Map(_ => new RowChanges { Removed = [identity] });
     }
 
     // --- [COMPARISON]

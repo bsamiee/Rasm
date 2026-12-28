@@ -2,6 +2,7 @@ using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rhino;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -71,6 +72,50 @@ public sealed class LayersTests {
                 Assert.True(valid, log);
             })
             select unit));
+
+    [Fact]
+    public async Task ASwapOfPathsKeepsEachLayersObjectsAndItsRefusalLeavesEveryLayerInPlace()
+        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc => {
+            string separator = ModelComponent.NamePathSeparator;
+            Atom<int> runs = Atom(0);
+            Step<Layer> refusedOnApply = Step.Of<Layer>(_ => runs.Swap(static count => count + 1) is 1);
+            return from site in use(static () => new Layer { Name = "Site" })
+                   let reference = doc.Layers[doc.Layers.AddReferenceLayer(site)].Id
+                   from office in Layers.Table.Put(doc, "Office", [])
+                   from walls in Layers.Table.Put(doc, $"Site{separator}Walls", [])
+                   from glass in Layers.Table.Put(doc, $"Office{separator}Glass", [])
+                   let ids = (Office: office.Id, Walls: walls.Id, Glass: glass.Id)
+                   from solid in use(() => new ObjectAttributes { LayerIndex = walls.Index })
+                   from clear in use(() => new ObjectAttributes { LayerIndex = glass.Index })
+                   let points = (Walls: doc.Objects.AddPoint(Point3d.Origin, solid), Glass: doc.Objects.AddPoint(new Point3d(1, 0, 0), clear))
+                   from current in Layers.Table.MakeCurrent(doc, ids.Walls)
+                   let swapped = Seq(
+                       new RowSpec<Layer>($"Office{separator}Glass", []) { Row = Some<ComponentRef<Layer>>(ids.Walls) },
+                       new RowSpec<Layer>($"Site{separator}Walls", []) { Row = Some<ComponentRef<Layer>>(ids.Glass) })
+                   let before = Placement(doc)
+                   from refused in Layers.Table.Reconcile(doc, swapped.Add(new RowSpec<Layer>("Late", [refusedOnApply]))).Try().Run().As()
+                   from restored in IO.lift(() => {
+                       Expect.FailedReason(refused, RhinoReason.Declined);
+                       Assert.Equal(before, Placement(doc));
+                   })
+                   from applied in Layers.Table.Reconcile(doc, swapped)
+                   from repeated in Layers.Table.Plan(doc, swapped)
+                   from observed in IO.lift(() => {
+                       Assert.Equal(toHashSet(Seq(ids.Walls, ids.Glass)), toHashSet(applied.Changed.Map(static row => row.Id)));
+                       Assert.Empty(repeated);
+                       Assert.Equal(("Glass", ids.Office, "Walls", reference), (Row(ids.Walls).Name, Row(ids.Walls).ParentLayerId, Row(ids.Glass).Name, Row(ids.Glass).ParentLayerId));
+                       Assert.Equal((ids.Walls, ids.Walls, ids.Glass), (doc.Layers.CurrentLayer.Id, Worn(points.Walls), Worn(points.Glass)));
+                   })
+                   select unit;
+
+            Layer Row(Guid id) => Assert.IsType<Layer>(doc.Layers.FindId(id));
+
+            Guid Worn(Guid point) => doc.Layers[Assert.IsType<PointObject>(doc.Objects.FindId(point)).Attributes.LayerIndex].Id;
+
+            static Seq<(Guid Id, string Path, bool Current)> Placement(RhinoDoc held)
+                => toSeq(held.Layers.GetSorted()).Map(index => held.Layers[index]).Filter(static layer => !layer.IsDeleted)
+                    .Map(layer => (layer.Id, layer.FullPath, layer.Index == held.Layers.CurrentLayerIndex)).Strict();
+        }));
 
     // --- [MERGES]
 

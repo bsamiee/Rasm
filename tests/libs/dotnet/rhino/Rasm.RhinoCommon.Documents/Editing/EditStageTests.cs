@@ -1,5 +1,6 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Editing;
@@ -25,7 +26,7 @@ public sealed class EditStageTests {
     [Fact]
     public async Task AResetIsAppliedAfterAnEarlierEditInvalidatesIt() {
         using Point live = new(Point3d.Origin);
-        Step<Point> reset = Step.Set<Point, double>(static point => point.Location.X, static (point, value) => point.Location = point.Location with { X = value }, 0d);
+        Step<Point> reset = Step.Set(static (Point point) => point.Location.X, 0d);
         using Point result = await RhinoHost.RunAsync(EditStage.Geometry<Point>().Apply(live, [
             reset,
             Step.Transformed<Point>(Transform.Translation(3, 5, 7)),
@@ -33,6 +34,19 @@ public sealed class EditStageTests {
         ]));
         Assert.Equal(new Point3d(0, 5, 7), result.Location);
         Assert.Equal(Point3d.Origin, live.Location);
+    }
+
+    [Fact]
+    public async Task AValueTheHostIgnoresFailsAndOneItTakesIsKnownAsHeld() {
+        using DimensionStyle style = new() { TextHeight = 3d };
+        Fault<RhinoReason> ignored = (await EditStage.InPlace<DimensionStyle>().Apply(style, [Step.Set(static (DimensionStyle row) => row.TextHeight, -1d)])
+            .RequireFailureAsync()).Single<Fault<RhinoReason>>();
+        Assert.Equal((Some(RhinoReason.Declined), 3d), (ignored.Reason, style.TextHeight));
+
+        Step<DimensionStyle> taken = Step.Set(static (DimensionStyle row) => row.TextHeight, 5d);
+        Assert.False(EditStage.Held(style, [taken]));
+        DimensionStyle written = await RhinoHost.RunAsync(EditStage.InPlace<DimensionStyle>().Apply(style, [taken]));
+        Assert.Equal((5d, true), (written.TextHeight, EditStage.Held(written, [taken])));
     }
 
     // --- [FAILED_REPLACEMENTS]

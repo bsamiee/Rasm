@@ -440,21 +440,17 @@ public static class Lights {
             from plan in IO.lift(() => RowPlan.Of(held, lights, static row => row.Slot, static light => light.Slot, StringComparer.Ordinal, Some(Prune.Delete)))
             let retained = plan.Choose(static step => step is RowPlan<(string Slot, LightObject Light), (string Slot, LightSpec Spec)>.Change change
                 ? Some(change.Row.Light.Id) : None).Strict()
-            from changes in plan.MapM(step => step switch {
-                RowPlan<(string Slot, LightObject Light), (string Slot, LightSpec Spec)>.Create create =>
+            from result in RowPlan.Apply(doc, plan,
+                create: spec =>
                     (from attributes in use(doc.CreateDefaultAttributes)
-                     from keyed in IO.lift(() => Fault.Unless(attributes.SetUserString(key, create.Spec.Slot), RhinoReason.Unwritable, create.Spec.Slot))
-                     from added in Added(doc, create.Spec.Spec.Written(gamma), Some(attributes))
-                     select new RowChanges { Created = [ComponentIdentity.Of(added)] }).Bracket(),
-                RowPlan<(string Slot, LightObject Light), (string Slot, LightSpec Spec)>.Change change =>
-                    Edited(doc, change.Row.Light, change.Spec.Spec.Written(gamma)),
-                RowPlan<(string Slot, LightObject Light), (string Slot, LightSpec Spec)>.Remove remove =>
-                    from identity in IO.lift(() => ComponentIdentity.Of(remove.Row.Light))
-                    from removed in Deleted(doc, remove.Row.Light)
-                    select new RowChanges { Removed = [identity] },
-                RowPlan<(string Slot, LightObject Light), (string Slot, LightSpec Spec)>.Order => IO.pure(new RowChanges()),
-            })
-            let result = RowChanges.All(changes)
+                     from keyed in IO.lift(() => Fault.Unless(attributes.SetUserString(key, spec.Slot), RhinoReason.Unwritable, spec.Slot))
+                     from added in Added(doc, spec.Spec.Written(gamma), Some(attributes))
+                     select ComponentIdentity.Of(added)).Bracket(),
+                change: (row, spec) => Edited(doc, row.Light, spec.Spec.Written(gamma)).Map(static changes => changes.Changed.Head),
+                remove: (row, _) =>
+                    from identity in IO.lift(() => ComponentIdentity.Of(row.Light))
+                    from removed in Deleted(doc, row.Light)
+                    select Some(identity))
             select (result, retained + result.Created.Map(static item => item.Id)));
 
     private static IO<Unit> Rewritten(RhinoDoc doc, Seq<LightState> before, Seq<LightState> after) {

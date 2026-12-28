@@ -125,7 +125,7 @@ public static unsafe class ClippingPlanes {
             .Bind(found => IO.lift(() => { surface.DimensionStyleId = found.Id; })));
 
     public static Step<ClippingPlaneSurface> DimensionStyle(Option<Guid> id)
-        => Step.Set<ClippingPlaneSurface, Guid>(static surface => surface.DimensionStyleId, static (surface, wanted) => surface.DimensionStyleId = wanted, Conversions.Unset(id));
+        => Step.Set(static (ClippingPlaneSurface surface) => surface.DimensionStyleId, Conversions.Unset(id));
 
     public static Step<ClippingPlaneSurface> Viewports(Seq<Guid> viewports) {
         HashSet<Guid> wanted = toHashSet(viewports);

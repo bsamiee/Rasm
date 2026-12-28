@@ -48,7 +48,7 @@ public sealed class AttributesTests {
             from attributes in use(static () => new ObjectAttributes { Name = "original" })
             let id = doc.Objects.AddPoint(new Point3d(1, 2, 3), attributes)
             from result in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([skipped, id]), static _ => [
-                Step.Set<ObjectAttributes, string>(static row => row.Name, static (row, name) => row.Name = name, "changed"),
+                Step.Set(static (ObjectAttributes row) => row.Name, "changed"),
                 Step.Of<ObjectAttributes>(static _ => false),
             ]).Try().Run().As()
             select (id, result, Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Name)));
