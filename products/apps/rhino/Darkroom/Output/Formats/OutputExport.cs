@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
+using System.Linq.Expressions;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -61,6 +62,24 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
            from rendered in MetalRenderer.Default.Bind(renderer => renderer.Rendered(transform.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), Low, High, samples), samples))
            select rendered;
 }
+
+[SmartEnum<string>]
+internal sealed partial class ExportKind {
+    public static readonly ExportKind Lut = new(nameof(Lut), static () => Under(static edit => edit.Lut), static edit => new OutputExport.Lut(edit.Lut));
+    public static readonly ExportKind StMap = new(nameof(StMap), static () => [], static _ => new OutputExport.StMap());
+    public static readonly ExportKind Legend = new(nameof(Legend), static () => Under(static edit => edit.Legend), static edit => new OutputExport.Legend(edit.Legend));
+
+    [UseDelegateFromConstructor]
+    public partial Seq<Property<ExportEdit>> Settings();
+
+    [UseDelegateFromConstructor]
+    public partial OutputExport Export(ExportEdit edit);
+
+    private static Seq<Property<ExportEdit>> Under<T>(Expression<Func<ExportEdit, T>> settings) where T : notnull
+        => Property.Derived<T>().Map(property => property.Under(Property.Of(settings))).Strict();
+}
+
+internal sealed record ExportEdit(ExportKind Type, EffectLut Lut, LegendChoice Legend);
 
 internal closed record OutputExport {
     internal sealed record Lut(EffectLut Table) : OutputExport {
@@ -205,21 +224,16 @@ internal closed record OutputExport {
 
     // --- [COMMANDS]
 
-    public static Seq<CommandDefinition> Commands { get; } = [
-        Asked("DarkroomExportLut", "Export.LutPrompt", Lut.Default.Table, static table => new Lut(table)),
-        Asked("DarkroomExportStMap", "Export.StMapPrompt", new StMap(), static map => map),
-        Asked("DarkroomFalseColorLegend", "Export.LegendPrompt", new LegendChoice(), static choice => new Legend(choice)),
-    ];
-
-    private static CommandDefinition Asked<TChoice>(string name, string promptKey, TChoice fallback, Func<TChoice, OutputExport> export) where TChoice : notnull
-        => new(name, run => {
-            Seq<Property<TChoice>> properties = Property.Derived<TChoice>();
-            Preference<TChoice> stored = run.Stored(properties, fallback);
-            return from held in stored.Read
-                   from chosen in (Stages.Edit(held, Wording.Write(LocalText.Culture, promptKey), static choice => choice)
-                       with { Properties = properties }).Ask(run.Document)
-                   from kept in stored.Write(chosen)
-                   from ran in export(chosen).Run(run.Document)
-                   select ran;
-        });
+    public static CommandDefinition Command { get; } = new("DarkroomExport", static run => {
+        Property<ExportEdit> type = Property.Of(static (ExportEdit edit) => edit.Type);
+        Preference<ExportEdit> stored = run.Stored(type.Cons(toSeq(ExportKind.Items).Bind(static kind => kind.Settings())),
+            new ExportEdit(ExportKind.Lut, Lut.Default.Table, new LegendChoice()));
+        return from held in stored.Read
+               from chosen in (Stages.Edit(held, Wording.Write(LocalText.Culture, "Export.Prompt"), static edit => edit) with {
+                   PropertiesAt = Some<Func<ExportEdit, Seq<Property<ExportEdit>>>>(edit => type.Cons(edit.Type.Settings())),
+               }).Ask(run.Document)
+               from kept in stored.Write(chosen)
+               from ran in chosen.Type.Export(chosen).Run(run.Document)
+               select ran;
+    });
 }

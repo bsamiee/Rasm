@@ -116,15 +116,6 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
 }
 
 internal sealed record OutputEdit(OutputCapture Capture, int Current) {
-    private sealed class CaseProperties : IShapeReader<Seq<Property<OutputEdit>>> {
-        internal static CaseProperties Instance { get; } = new();
-
-        public Seq<Property<OutputEdit>> Read<T>() where T : notnull
-            => Property.Derived<T>().Map(static property => property.Under<OutputEdit>(
-                static edit => edit.Target.Bind(static target => target is T held ? Some(held) : None),
-                static (edit, held) => Conversions.Cast<OutputTarget>(held).Bind(target => edit.Edited(_ => target))));
-    }
-
     private Option<OutputTarget> Target => Capture.Targets.At(Current);
 
     private Fin<OutputEdit> Edited(Func<OutputTarget, Option<OutputTarget>> change)
@@ -138,7 +129,8 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
         Property.Of(static (OutputEdit held) => held.Capture.Overwrite),
         Property.Of(static (OutputEdit held) => held.Capture.ExportLut),
         Property.Of(static (OutputEdit held) => held.Capture.ExportStMap),
-        .. edit.Target.Map(static target => StateShape.Of(target.GetType()).Read(CaseProperties.Instance)).IfNone([]),
+        .. edit.Target.ToSeq().Bind(static target => Property.Derived(target))
+            .Map(static property => property.Under<OutputEdit>(static held => held.Target, static (held, target) => held.Edited(_ => target))),
     ];
 
     private static Item<OutputTarget> Worded(OutputEdit edit, OutputTarget target)
