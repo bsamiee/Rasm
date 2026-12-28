@@ -82,10 +82,12 @@ public static class EditorOperations {
 
     internal static IO<Unit> Registered(Editor editor, Seq<CanvasCommand> commands) {
         Canvas canvas = editor.Canvas;
-        Seq<CanvasCommand> menu = commands.Choose(static command => Placed(command, static placed => placed.Menu)).Strict();
-        ILookup<Keys, CanvasCommand> shortcuts = commands.Bind(static command => Shortcuts(command)).ToLookup(static command => command.Shortcut);
+        Seq<CanvasCommand> menu = commands.Choose(static command => command.Placed(static placed => placed.Menu)).Strict();
+        Seq<CanvasCommand> leaves = commands.Bind(static command => command.Leaves).Strict();
+        ILookup<Keys, CanvasCommand> shortcuts = leaves.Filter(static command => command.Shortcut is not Keys.None
+            && command.Action is not CanvasAction.Choice && (command.Action is CanvasAction.Picked || !command.Menu)).ToLookup(static command => command.Shortcut);
         return from added in when(!menu.IsEmpty, Menued(editor, canvas, menu)).As()
-               from contextual in when(commands.Exists(HasContext),
+               from contextual in when(leaves.Exists(static command => command.Context.IsSome),
                    from listed in RegisteredPanels(canvas, new PanelCommands(commands))
                    from opened in HostEvent.Of<PopulateContextMenuEventArgs>(handler => canvas.PopulateContextMenu += handler, handler => canvas.PopulateContextMenu -= handler)
                        .Within(args => Contextual(canvas, commands, args))
@@ -115,14 +117,14 @@ public static class EditorOperations {
            select unit;
 
     private static Seq<CanvasCommand> Contributed(Atom<Seq<PanelCommands>> registrations, SelectionResult pick)
-        => registrations.Value.Bind(batch => batch.Items.Choose(command => Placed(command, placed => Matches(placed, pick)))
+        => registrations.Value.Bind(batch => batch.Items.Choose(command => command.Placed(placed => Matches(placed, pick)))
             .Map(command => command with { Enabled = held => registrations.Value.Exists(live => ReferenceEquals(live, batch)) && command.Enabled(held) }));
 
     private static IO<Unit> Appended(Canvas canvas, InputPanel panel, CanvasCommand command, SelectionResult pick)
         => command.Action switch {
-            CanvasAction.Group categoryAction => (
+            CanvasAction.Group => (
                 from category in Scopes.Acquired(IO.lift(() => panel.BeginCategory(command.Nomen.Name)))
-                from buttons in categoryAction.Commands.MapM(child => Appended(canvas, panel, child.Under(command), pick))
+                from buttons in command.Children.MapM(child => Appended(canvas, panel, child, pick))
                 select unit).Bracket(),
             CanvasAction.Choice choice =>
                 from radios in command.Radios(choice, canvas, Some(pick), (name, active, choose) =>
@@ -178,7 +180,7 @@ public static class EditorOperations {
             Pick.ForegroundObject or Pick.BackgroundObject => !canvas.AllowedActions.AllowObjectMenu,
             _ => !canvas.AllowedActions.AllowObjectMenu || hit.Document.Objects.Find(hit.ObjectUnderPick) is null,
         }))
-           from items in found.Traverse(pick => commands.Choose(command => Placed(command, placed => Matches(placed, pick)))
+           from items in found.Traverse(pick => commands.Choose(command => command.Placed(placed => Matches(placed, pick)))
                .MapM(command => command.Items(canvas, Some(pick), None)).Map(static nested => nested.Flatten().Strict())).As()
            from added in items.Filter(static held => !held.IsEmpty).Traverse(held =>
                from separated in when(args.IsMenu, IO.lift(() => args.Menu.AddSeparator()).Map(unit)).As()
@@ -202,16 +204,6 @@ public static class EditorOperations {
 
     // --- [SHORTCUTS]
 
-    private static Seq<CanvasCommand> Shortcuts(CanvasCommand command, Option<CanvasCommand> parent = default) {
-        CanvasCommand placed = Inheriting(command, parent);
-        return placed.Action switch {
-            CanvasAction.Group group => group.Commands.Bind(child => Shortcuts(child.Under(placed), placed)),
-            CanvasAction.Choice => [],
-            CanvasAction.Run or CanvasAction.Picked or CanvasAction.Toggle or CanvasAction.Number
-                => placed.Shortcut is Keys.None || (placed.Action is not CanvasAction.Picked && placed.Menu) ? [] : [placed],
-        };
-    }
-
     private static IO<Unit> Keyed(Canvas canvas, IEnumerable<CanvasCommand> commands, KeyEventArgs args) {
         Lazy<Option<SelectionResult>> hovered = new(() => Hovered(canvas));
         return toSeq(commands).Choose(command => Targeted(command, hovered).Filter(pick => command.Available(canvas, pick)).Map(pick => (Command: command, Pick: pick))).Head
@@ -231,23 +223,6 @@ public static class EditorOperations {
     }
 
     // --- [PLACES]
-
-    private static bool HasContext(CanvasCommand command)
-        => command.Context.IsSome || (command.Action is CanvasAction.Group group && group.Commands.Exists(HasContext));
-
-    private static CanvasCommand Inheriting(CanvasCommand command, Option<CanvasCommand> parent)
-        => command.Menu || command.Context.IsSome ? command : parent.Fold(command, static (held, outer) => held with { Menu = outer.Menu, Context = outer.Context });
-
-    private static Option<CanvasCommand> Placed(CanvasCommand command, Func<CanvasCommand, bool> included, Option<CanvasCommand> parent = default) {
-        CanvasCommand placed = Inheriting(command, parent);
-        return placed.Action switch {
-            CanvasAction.Group group => group.Commands.Choose(child => Placed(child, included, placed)).Strict() switch {
-                [] => None,
-                var children => Some(placed with { Action = new CanvasAction.Group(children) }),
-            },
-            CanvasAction.Run or CanvasAction.Picked or CanvasAction.Toggle or CanvasAction.Number or CanvasAction.Choice => Conversions.Present(included(placed), placed),
-        };
-    }
 
     private static bool Matches(CanvasCommand command, SelectionResult pick) => command.Context.Exists(shown => shown(pick));
 

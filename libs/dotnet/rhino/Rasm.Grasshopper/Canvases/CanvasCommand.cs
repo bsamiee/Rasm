@@ -78,12 +78,30 @@ public sealed record CanvasCommand {
                 _ => false,
             });
 
+    // --- [GROUPS]
+
+    [Description("What a command inside a group takes from the group: its conditions, and its place unless it states one")]
     internal CanvasCommand Under(CanvasCommand parent)
         => this with {
+            Menu = Menu || (Context.IsNone && parent.Menu),
+            Context = Menu ? Context : Context || parent.Context,
             Requires = actions => parent.Requires(actions) && Requires(actions),
             Enabled = canvas => parent.Enabled(canvas) && Enabled(canvas),
             EnabledAt = pick => parent.EnabledAt(pick) && EnabledAt(pick),
         };
+
+    internal Seq<CanvasCommand> Children => Action is CanvasAction.Group group ? group.Commands.Map(child => child.Under(this)).Strict() : [];
+
+    internal Seq<CanvasCommand> Leaves => Action is CanvasAction.Group ? Children.Bind(static child => child.Leaves).Strict() : [this];
+
+    internal Option<CanvasCommand> Placed(Func<CanvasCommand, bool> included)
+        => (Action, Children.Choose(child => child.Placed(included)).Strict()) switch {
+            (CanvasAction.Group, []) => None,
+            (CanvasAction.Group, var children) => Some(this with { Action = new CanvasAction.Group(children) }),
+            _ => Conversions.Present(included(this), this),
+        };
+
+    // --- [EFFECT]
 
     public IO<Unit> Apply(Canvas canvas, Option<SelectionResult> pick = default)
         => IO.lift(() => Fault.Unless(Available(canvas, pick), RhinoReason.Declined, Nomen.Name)).Bind(_ => Effect(canvas, pick)).OnMainThread;
@@ -200,9 +218,9 @@ public sealed record CanvasCommand {
 
     internal IO<Seq<MenuItem>> Items(Canvas canvas, Option<SelectionResult> pick, Option<SubMenuItem> menu, Option<HostEvent<Unit>> refresh = default)
         => Action switch {
-            CanvasAction.Group submenu =>
+            CanvasAction.Group =>
                 from parent in IO.lift(() => new SubMenuItem { Text = Nomen.Name, ToolTip = Nomen.Info, Image = Image })
-                from nested in submenu.Commands.MapM(command => command.Under(this).Items(canvas, pick, menu.Map(_ => parent), refresh))
+                from nested in Children.MapM(command => command.Items(canvas, pick, menu.Map(_ => parent), refresh))
                 from added in IO.lift(() => parent.Items.AddRange(nested.Flatten()))
                 from watched in EnabledOn(value => parent.Enabled = value, canvas, pick, menu, refresh)
                 select Seq<MenuItem>(parent),
