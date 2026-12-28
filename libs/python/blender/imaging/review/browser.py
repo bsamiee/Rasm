@@ -65,7 +65,7 @@ from rasm.records.progress import continued
 from rasm.render.capture.results import RENDERS
 from rasm.render.previews.feeds import PictureFeed
 from rasm.review.comparison import Captioned, ImageComparison
-from rasm.review.frames import Frame, Frames, FrameSource, Picture, PictureFile, Place, Plane
+from rasm.review.frames import Frame, Frames, FrameSource, PackedPicture, Picture, PictureFile, Place, Plane
 from rasm.review.history import HISTORY
 from rasm.review.stored_renders import StoredRender
 
@@ -449,6 +449,8 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             match version.after.source.picture:
                 case PictureFile(path=path):
                     return load_image(path, ImageSettings(use_view_as_render=version.light)).bind(partial(show_image, context))
+                case PackedPicture(image=image):
+                    return image.resolve().bind(partial(show_image, context))
                 case int() as number:
                     return _open_slot(addon, context, number)
                 case key:

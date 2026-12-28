@@ -1685,7 +1685,6 @@ name = "rasm-blender-review"
 version = "0.1.0"
 source = { editable = "imaging/review" }
 dependencies = [
-    { name = "cachetools" },
     { name = "expression" },
     { name = "msgspec" },
     { name = "numpy" },

@@ -11,7 +11,7 @@ from typing import ClassVar, Final, Self
 from uuid import uuid4
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 import PyOpenColorIO
@@ -29,12 +29,12 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import display_view
-from rasm.image_data.images import load_image, read_image
+from rasm.image_data.images import load_image
 from rasm.image_data.settings import ImageSettings
-from rasm.rasters.color.viewing import converted_image, DisplayView
-from rasm.rasters.files.buffers import Depth, rgba
+from rasm.rasters.color.viewing import DisplayView
+from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
-from rasm.rasters.files.images import ImageFile, read_file
+from rasm.rasters.files.images import read_file
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
@@ -73,9 +73,10 @@ class RenderHistory:
         """Returns the number of a render in every enum of this session, from 1."""
         return self._items.setdefault(key, len(self._items) + 1)
 
-    def completed(self, render: StoredRender, config: PyOpenColorIO.Config, /) -> Outcome[CompletedRender]:
-        """Opens the frame of a stored render under the color definitions of a config, reading its headers alone."""
-        current, files = config.getCacheID(config.getCurrentContext()), self.stored.files(render.key)
+    def completed(self, render: StoredRender, /) -> Outcome[CompletedRender]:
+        """Opens the frame of a stored render under the color definitions of the moment, reading its headers alone."""
+        config, files = PyOpenColorIO.GetCurrentConfig(), self.stored.files(render.key)
+        current = config.getCacheID(config.getCurrentContext())
 
         def opened(file: Multilayer) -> CompletedRender:
             frame = msgspec.structs.replace(
@@ -90,9 +91,9 @@ class RenderHistory:
             case _:
                 return Multilayer.read(files.frame).map(opened)
 
-    def opened(self, image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[Option[CompletedRender]]:
-        """Returns the frame of an image opened from the history, Nothing for any other image."""
-        return self._tagged(image).bind(self.stored.get).map(lambda render: self.completed(render, config).map(Some)).default_value(Ok(NOTHING))
+    def key(self, image: bpy.types.Image, /) -> Option[ContentHash]:
+        """Returns the key of the render an image was opened from, Nothing for any other image."""
+        return self.images.tag(self.addon.manifest.id, image).bind(lambda mark: option.of_optional(mark.content))
 
     def shown(self, context: bpy.types.Context, /) -> Option[StoredRender]:
         """Returns the stored render an Image Editor shows, opened from the history or still in a render slot."""
@@ -101,7 +102,7 @@ class RenderHistory:
             space = context_member(context, bpy.types.SpaceImageEditor).to_option()
             return space.bind(lambda editor: option.of_optional(RENDERS[self.addon].shown(context.scene, editor))).bind(lambda number: option.of_optional(self._keys.get(number)))
 
-        return shown_image(context.space_data).bind(self._tagged).or_else_with(produced).bind(self.stored.get)
+        return shown_image(context.space_data).bind(self.key).or_else_with(produced).bind(self.stored.get)
 
     def latest(self, scene: bpy.types.Scene, /) -> Option[StoredRender]:
         """Returns the last render of a scene through its camera, made by this session or a queue."""
@@ -119,46 +120,24 @@ class RenderHistory:
         slots = ((f"Render {number}", number) for number, made in held.items() if number not in self._keys and made.scene_name == origin.scene_name and alike(made))
         return (*stored, *slots)
 
-    def displayed(self, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
-        """Returns the editor's image and its stored render for drawing over it. Commands writing or measuring the picture read `selected`."""
-        missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
-        frame = self.shown(context).to_result_with(missing).bind(lambda render: self.completed(render, PyOpenColorIO.GetCurrentConfig()))
-        return combined(shown_image(context.space_data).to_result_with(missing), frame).outcome
+    def selected(self, context: bpy.types.Context, /) -> Outcome[StoredRender]:
+        """Returns the stored render an Image Editor shows, for a command that writes or measures it, refusing a render slot that holds another picture by now."""
 
-    def selected(self, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
-        """Returns the editor's image and its stored render, refusing a render slot that holds another picture by now."""
-
-        def confirmed(render: StoredRender) -> Outcome[bool]:
+        def confirmed(render: StoredRender) -> Outcome[StoredRender]:
             slot = context_member(context, bpy.types.SpaceImageEditor).to_option().bind(lambda space: shown_slot(context.scene, space))
-            return slot.map(lambda pair: holds_picture(*pair, render.picture)).default_value(Ok(True))
+            same = slot.map(lambda pair: holds_picture(*pair, render.picture)).default_value(Ok(True))
+            return same.filter_with(bool, lambda _: Fault.of(Reason.UNMET, context.space_data, member="the picture its stored render holds")).map(lambda _: render)
 
-        missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
-        same = self.shown(context).to_result_with(missing).bind(confirmed)
-        return same.filter_with(bool, lambda _: Fault.of(Reason.UNMET, context.space_data, member="the picture its stored render holds")).bind(lambda _: self.displayed(context))
+        return self.shown(context).to_result_with(partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")).bind(confirmed)
 
     def finished(self, render: StoredRender, /) -> FinishedPicture:
         """Returns a stored render to deliver under the scene, camera, version and frame it was made with."""
-        return FinishedPicture(opened=lambda: self.completed(render, PyOpenColorIO.GetCurrentConfig()), origin=render.origin)
+        return FinishedPicture(opened=lambda: self.completed(render), origin=render.origin)
 
     def delivered(self, context: bpy.types.Context, /) -> Outcome[tuple[FinishedPicture, ...]]:
         """Returns the render an Image Editor shows to deliver, or the latest of the scene from any other editor."""
-        missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
-        shown = self.selected(context).bind(lambda _: self.shown(context).to_result_with(missing))
-        latest = shown.or_else_with(lambda faults: context_member(context, bpy.types.Scene).bind(lambda scene: self.latest(scene).to_result_with(lambda: faults)))
+        latest = self.selected(context).or_else_with(lambda faults: context_member(context, bpy.types.Scene).bind(lambda scene: self.latest(scene).to_result_with(lambda: faults)))
         return latest.map(lambda render: (self.finished(render),))
-
-    def image(self, image: bpy.types.Image, config: PyOpenColorIO.Config, /, *, raw: bool = False) -> Outcome[ImageFile]:
-        """Reads scene-linear pixels of an image opened from the history or any other, `raw` for a render before its effects."""
-
-        def ordinary() -> Outcome[ImageFile]:
-            match image.type, raw:
-                case (("RENDER_RESULT" | "COMPOSITING" | "MULTILAYER"), True):
-                    return Error(Fault.of(Reason.UNMET, image, member="explicit captured file and pass source"))
-                case _:
-                    return read_image(image, config)
-
-        pixels = self.opened(image, config).bind(lambda held: held.map(lambda frame: scene_linear(frame, raw=raw)).default_with(ordinary))
-        return pixels.map(lambda file: msgspec.structs.replace(file, pixels=rgba(file.pixels)) if raw else file)
 
     def show(self, context: bpy.types.Context, render: StoredRender, /) -> Outcome[bpy.types.Image]:
         """Opens a stored render in the current Image Editor, or in the one showing renders from any other editor."""
@@ -183,11 +162,8 @@ class RenderHistory:
                         return write(space, {"image": at.window.scene.render_image})
 
         held = tuple((at, space) for at in image_editors().areas() if isinstance(space := at.area.spaces.active, bpy.types.SpaceImageEditor))
-        shows = ((at, space) for at, space in held if space.image is not None and (space.image.type == "RENDER_RESULT" or self._tagged(space.image).is_some()))
+        shows = ((at, space) for at, space in held if space.image is not None and (space.image.type == "RENDER_RESULT" or self.key(space.image).is_some()))
         return accumulated(starmap(followed, shows)).map(lambda _: None)
-
-    def _tagged(self, image: bpy.types.Image, /) -> Option[ContentHash]:
-        return self.images.tag(self.addon.manifest.id, image).bind(lambda mark: option.of_optional(mark.content))
 
     def _named(self, scene: int, /) -> str:
         return f"{self._session}-{scene}"
@@ -271,13 +247,6 @@ class RenderHistory:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def scene_linear(render: CompletedRender, /, *, raw: bool = False, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
-    """Reads a render in the scene-linear space of its config, `raw` before its effects."""
-    return combined((render.source if raw else render.read)(view=view), render.source_encoding if raw else render.encoding).bind(
-        lambda pixels, encoding: converted_image(render.config, PyOpenColorIO.ROLE_SCENE_LINEAR, pixels, source=encoding)
-    )
-
-
 def scene_referred(config: PyOpenColorIO.Config, space: str, /) -> bool:
     """Whether colors of a space are light of the scene, which a view still shows, and not the colors of a display or data."""
     found = option.of_optional(config.getColorSpace(space)).filter(lambda held: not held.isData())
@@ -312,4 +281,4 @@ HISTORY: Final = Resource[RenderHistory](made=_history, renewed=RenderHistory.re
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["HISTORY", "RenderHistory", "scene_linear"]
+__all__ = ["HISTORY", "RenderHistory"]
