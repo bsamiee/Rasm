@@ -36,7 +36,7 @@ ROWS(material_followed);
 
 typedef struct material_following {
     field_control_rows controls MEANING("Controls of the stage, each naming the entry of followed it answers, counted from 1");
-    material_fields followed MEANING("One entry for each field, lane and reach the controls answer");
+    material_followed_rows followed MEANING("One entry for each field, lane and reach the controls answer");
 } material_following;
 
 typedef struct material_held_surface {
