@@ -94,7 +94,7 @@ public closed record ImageFilter {
         [Description("Meters to what each place shows, in red, which the lens turns into a blur")]
         public Option<Picture> Depth { get; init; }
         [Description("Focus of the lens and the view it looks through")]
-        public Option<(LensFocus Focus, Projection View)> Lens { get; init; }
+        public Option<(LensFocus Focus, LensProjection View)> Lens { get; init; }
         [Description("Blur of each place in pixels, in red and below 0 in front of the focus, measured elsewhere")]
         public Option<Picture> Radii { get; init; }
         [Description("Share of the blur at each place, from 0 to 1 in red")]
@@ -296,7 +296,7 @@ public closed record ImageFilter {
     [Description("Lines along the marks of other pictures, the first over the others. They lie on a paper or on a picture in linear light, as large as the filtered one")]
     public sealed record Outlines(params Seq<ContourLine> Lines) : ImageFilter {
         [Description("Meters to what each place shows, in red. It tells the nearer side of an edge from the farther one, and tapers and widths in the scene need it")] public Option<Picture> Depth { get; init; }
-        [Description("Lens the depth is seen through. Without one it is seen in perspective, and no width can count in the scene")] public Option<Projection> Lens { get; init; }
+        [Description("Lens the depth is seen through. Without one it is seen in perspective, and no width can count in the scene")] public Option<LensProjection> Lens { get; init; }
         [Description("Light under the lines where no picture lies there")] public Vector4 Paper { get; init; }
         [Description("Picture under the lines")] public Option<Picture> Under { get; init; }
         [Description("Share of that picture that stays")][Range(0d, 1d)] public float Kept { get; init; } = 1f;

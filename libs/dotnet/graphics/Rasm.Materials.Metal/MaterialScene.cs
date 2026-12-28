@@ -202,11 +202,11 @@ public sealed record DepthRange(UnitsNet.Length Zero, UnitsNet.Length One) {
 
     internal static DepthRange Around(Camera camera, (Vector3 Least, Vector3 Most) bounds) {
         double reach = Vector3.Distance(camera.ViewToWorld.Translation, Vector3.Lerp(bounds.Least, bounds.Most, 0.5f)) + 0.5d * Vector3.Distance(bounds.Least, bounds.Most);
-        return camera.Lens is Projection.Orthographic ? new(Meters(reach), UnitsNet.Length.Zero) : new(Meters(double.PositiveInfinity), Meters(reach / 1000d));
+        return camera.Lens is LensProjection.Orthographic ? new(Meters(reach), UnitsNet.Length.Zero) : new(Meters(double.PositiveInfinity), Meters(reach / 1000d));
     }
 
-    internal shading_camera_depth Parameters(Projection lens) {
-        bool even = Linear || lens is Projection.Orthographic;
+    internal shading_camera_depth Parameters(LensProjection lens) {
+        bool even = Linear || lens is LensProjection.Orthographic;
         (double zero, double one) = ((double)Zero.Meters, (double)One.Meters);
         (double first, double last) = even ? (zero, one) : (1d / zero, 1d / one);
         return new() { scale = (float)(last - first), offset = (float)first, empty = zero > one ? 0f : 1f, reciprocal = even ? 0u : 1u };

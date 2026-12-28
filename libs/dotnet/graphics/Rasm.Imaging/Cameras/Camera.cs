@@ -64,14 +64,14 @@ public sealed partial record LensFocus {
     };
 
     [Description("Lens that blurs what is far away by this share of the picture's height")]
-    public static Fin<LensFocus> Blurring(Projection view, UnitsNet.Length distance, double blur) {
+    public static Fin<LensFocus> Blurring(LensProjection view, UnitsNet.Length distance, double blur) {
         LensFocus open = new LensFocus { FocalLength = UnitsNet.Length.FromMeters(double.Min(0.05d, (double)distance.Meters / 8d)), Distance = distance, FNumber = 1f }.On(view);
         return (open with { FNumber = CameraTypes.lens_f_number(open.Optics, (float)blur) }).Focusing;
     }
 
     [Description("The same focus over the sensor a view looks through")]
-    public LensFocus On(Projection view)
-        => this with { SensorHeight = UnitsNet.Length.FromMeters((double)FocalLength.Meters * (view is Projection.Rectilinear flat ? flat.Window.Size.Y : 1d)) };
+    public LensFocus On(LensProjection view)
+        => this with { SensorHeight = UnitsNet.Length.FromMeters((double)FocalLength.Meters * (view is LensProjection.Rectilinear flat ? flat.Window.Size.Y : 1d)) };
 
     [Description("The same focus with the lens turned until a plane is sharp, its normal toward the right, the top and the camera")]
     public LensFocus Facing(Vector3 normal)
@@ -132,7 +132,7 @@ public sealed partial class LensDistortion {
         => validationError = TensorPrimitives.IsFiniteAll([(float)k1, (float)k2, (float)p1, (float)p2, (float)k3]) ? null : Fault.Of(ImagingReason.Range, (k1, k2, p1, p2, k3));
 }
 
-public sealed record Camera(Matrix4x4 ViewToWorld, Projection Lens, Option<LensFocus> Focus) {
+public sealed record Camera(Matrix4x4 ViewToWorld, LensProjection Lens, Option<LensFocus> Focus) {
     internal Quaternion Orientation => Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(ViewToWorld));
 
     internal Quaternion Turned(Camera other) => Quaternion.Concatenate(other.Orientation, Quaternion.Conjugate(Orientation));
@@ -142,13 +142,13 @@ public sealed record Camera(Matrix4x4 ViewToWorld, Projection Lens, Option<LensF
         => from held in Focus.ToFin(Fault.Of(ImagingReason.Missing, this))
            let pulled = held.Pulled(to, share)
            let scale = pulled.Breathing(squeeze) / held.Breathing(squeeze) * (float)((double)held.FocalLength.Meters / (double)pulled.FocalLength.Meters)
-           select this with { Lens = Rectilinear.Map(Projection (flat) => flat with { Window = flat.Window.Scaled(scale) }).IfNone(Lens), Focus = pulled };
+           select this with { Lens = Rectilinear.Map(LensProjection (flat) => flat with { Window = flat.Window.Scaled(scale) }).IfNone(Lens), Focus = pulled };
 
     [Description("Camera of a larger picture, of which this one shows the part from a pixel on")]
     internal Fin<Camera> Around(PixelExtent whole, Point origin) {
         return Lens switch {
-            Projection.Rectilinear flat => Placed(flat.Window).Map(window => this with { Lens = new Projection.Rectilinear(whole, window, flat.Distortion) }),
-            Projection.Orthographic flat => Placed(flat.Window).Map(window => this with { Lens = new Projection.Orthographic(whole, window) }),
+            LensProjection.Rectilinear flat => Placed(flat.Window).Map(window => this with { Lens = new LensProjection.Rectilinear(whole, window, flat.Distortion) }),
+            LensProjection.Orthographic flat => Placed(flat.Window).Map(window => this with { Lens = new LensProjection.Orthographic(whole, window) }),
             _ => Fault.Of(ImagingReason.Unsupported, Lens),
         };
 
@@ -165,7 +165,7 @@ public sealed record Camera(Matrix4x4 ViewToWorld, Projection Lens, Option<LensF
             && TensorPrimitives.IsFiniteAll(MemoryMarshal.Cast<Matrix4x4, float>(new ReadOnlySpan<Matrix4x4>(in inverse)))
                 ? inverse
                 : Fault.Of(ImagingReason.Range, ViewToWorld);
-    public Option<Projection.Rectilinear> Rectilinear => Lens is Projection.Rectilinear rectilinear ? Some(rectilinear) : None;
+    public Option<LensProjection.Rectilinear> Rectilinear => Lens is LensProjection.Rectilinear rectilinear ? Some(rectilinear) : None;
 }
 
 public sealed partial record SensorCapture : IEffect<SensorCapture> {

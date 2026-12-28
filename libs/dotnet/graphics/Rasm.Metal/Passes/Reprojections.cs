@@ -82,7 +82,7 @@ internal static class Reprojections {
         };
     }
 
-    private static Matrix4x4[] Posed(Option<(Projection.Rectilinear Lens, Quaternion Turn)> turned, Vector2 shares)
+    private static Matrix4x4[] Posed(Option<(LensProjection.Rectilinear Lens, Quaternion Turn)> turned, Vector2 shares)
         => turned.Match<Matrix4x4[]>(
             Some: held => {
                 double angle = 2d * double.Acos(double.Min(double.Abs(held.Turn.W), 1d)) * double.Abs(shares.Y - shares.X);

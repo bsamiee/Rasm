@@ -12,20 +12,20 @@ public sealed record PanoramaView(Angle Heading, Angle Elevation, Angle Roll) {
     public Quaternion Rotation => Quaternion.CreateFromYawPitchRoll(-(float)Heading.Radians, (float)Elevation.Radians, (float)Roll.Radians);
 }
 
-public closed record Projection {
-    public sealed record Rectilinear(PixelExtent Extent, ViewWindow Window, Option<LensDistortion> Distortion = default) : Projection(Extent);
+public closed record LensProjection {
+    public sealed record Rectilinear(PixelExtent Extent, ViewWindow Window, Option<LensDistortion> Distortion = default) : LensProjection(Extent);
 
-    public sealed record Fitted(Rectilinear Distorted, float Alpha) : Projection(Distorted.Extent) {
+    public sealed record Fitted(Rectilinear Distorted, float Alpha) : LensProjection(Distorted.Extent) {
         public Rectilinear Distorted { get; } = Distorted;
     }
 
-    public sealed record Orthographic(PixelExtent Extent, ViewWindow Window) : Projection(Extent);
+    public sealed record Orthographic(PixelExtent Extent, ViewWindow Window) : LensProjection(Extent);
 
-    public sealed record Equirectangular(PixelExtent Extent) : Projection(Extent);
+    public sealed record Equirectangular(PixelExtent Extent) : LensProjection(Extent);
 
-    public sealed record Cylindrical(PixelExtent Extent, ViewWindow Window) : Projection(Extent);
+    public sealed record Cylindrical(PixelExtent Extent, ViewWindow Window) : LensProjection(Extent);
 
-    public sealed record Equidistant : Projection {
+    public sealed record Equidistant : LensProjection {
         public Angle Sweep { get; }
 
         private Equidistant(PixelExtent extent, Angle sweep) : base(extent) => Sweep = sweep;
@@ -34,7 +34,7 @@ public closed record Projection {
         public static Fin<Equidistant> Validated(PixelExtent extent, Angle sweep) => Opening(sweep, double.PositiveInfinity).Map(angle => new Equidistant(extent, angle));
     }
 
-    public sealed record Equisolid : Projection {
+    public sealed record Equisolid : LensProjection {
         public Angle Sweep { get; }
         public double FocalRatio { get; }
 
@@ -49,7 +49,7 @@ public closed record Projection {
                 : Fault.Of(ImagingReason.Range, (sweep, focalRatio));
     }
 
-    public sealed record Stereographic : Projection {
+    public sealed record Stereographic : LensProjection {
         public Angle Sweep { get; }
 
         private Stereographic(PixelExtent extent, Angle sweep) : base(extent) => Sweep = sweep;
@@ -58,7 +58,7 @@ public closed record Projection {
         public static Fin<Stereographic> Validated(PixelExtent extent, Angle sweep) => Opening(sweep, double.Tau).Map(angle => new Stereographic(extent, angle));
     }
 
-    public sealed record Panini : Projection {
+    public sealed record Panini : LensProjection {
         public Angle Field { get; }
         public float Distance { get; }
         public float Compression { get; }
@@ -80,7 +80,7 @@ public closed record Projection {
 
     public PixelExtent Extent { get; }
 
-    private Projection(PixelExtent extent) => Extent = extent;
+    private LensProjection(PixelExtent extent) => Extent = extent;
 
     public bool Upright => this is Equirectangular or Cylindrical or Panini;
     public (WrapMode Across, WrapMode Down) Wrap => this is Equirectangular ? (WrapMode.Periodic, WrapMode.Clamp) : (WrapMode.Black, WrapMode.Black);
