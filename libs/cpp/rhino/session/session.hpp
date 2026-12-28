@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdint>
 #include <memory>
 #include <stop_token>
 
@@ -47,9 +46,8 @@ struct Session final : values::Protected_region::Retire_node {
     const std::unique_ptr<rhino::render::Display_updates> render;
     const std::shared_ptr<rhino::viewport::Displays> viewport;
     const std::unique_ptr<rhino::widgets::State> widgets;
-    const std::uint32_t first_pool;
 
-    Session(const ON_UUID& product, std::uint32_t first);
+    explicit Session(const ON_UUID& product);
     ~Session() noexcept;
 };
 
