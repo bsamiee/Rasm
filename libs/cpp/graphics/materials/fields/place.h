@@ -34,8 +34,7 @@ typedef struct material_standing {
 ROWS(material_standing);
 
 typedef enum __attribute__((enum_extensibility(closed))) material_setting_quantity : uint32_t {
-    material_setting_quantity_years
-    MEANING("Years of the span in x, years since it ended in y, 0 while it goes on, its days of rain in z, and in w the years the air alone kept a face wet and free of frost"),
+    material_setting_quantity_years MEANING("Years of the span in x, years since it ended in y, 0 while it goes on, and its days of rain in z"),
     material_setting_quantity_light MEANING("Light on the face over open daylight, 90 Mlx h a year, in x, and the share of the ultraviolet kept from it in y"),
     material_setting_quantity_drying
     MEANING("Meters of water a year the air takes from the wet face in x and from the one that looks the other way in y, and midsummer over that rate in z, as a share of it"),
@@ -43,7 +42,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_setting_quanti
     material_setting_quantity_storm MEANING("Rain of one such day on an upright face, on an object the mean of all around it: meters it moves to the right in x and down in y for each meter it comes "
                                             "closer, meters of water the air takes meanwhile in z, and the depth it brings in w"),
     material_setting_quantity_frost MEANING("Days a year that freeze and thaw a face wet by the air or by rain in x, and all such days in y"),
-    material_setting_quantity_air MEANING("Kelvin in x and relative humidity in y"),
+    material_setting_quantity_air MEANING("Kelvin in x, relative humidity in y, and in z the share of the year the air alone keeps a face wet and free of frost"),
     material_setting_quantity_fallout
     MEANING("What settles, in mg/m2 a day: sulfur dioxide in x, sea salt chloride in y and dust on a level face in z. Hydrogen sulfide in w, as a share of the volume of the air")
 } material_setting_quantity;
@@ -57,6 +56,7 @@ typedef struct ROLE(field, 1.0F) SUBJECT(age) material_setting {
         100000.0F,
         "Calendar years it counts from and to, 0 from the building on and 0 while it still goes on, as no calendar has a year 0. A layer laid later counts from its own year");
     float season PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Time of the year the air and the drying are read at: 1 midsummer, -1 midwinter, 0 their mean");
+    float relief PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the relief that turns a face to its light, 0 for all of it. A cover as wide as this looks one way") USUAL(0.0F, 0.1F);
     uint32_t surface SURFACE("Surface that stands there");
 #ifdef __METAL_VERSION__
     template <typename Read>
@@ -65,7 +65,7 @@ typedef struct ROLE(field, 1.0F) SUBJECT(age) material_setting {
 } material_setting;
 
 static_assert(sizeof(material_place) == 128U && sizeof(material_standing) == 188U);
-static_assert(sizeof(material_setting) == 56U && alignof(material_setting) == 8U && __builtin_offsetof(material_setting, quantity) == 32U);
+static_assert(sizeof(material_setting) == 56U && alignof(material_setting) == 8U && __builtin_offsetof(material_setting, relief) == 48U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -133,7 +133,7 @@ template <typename Read>
 [[gnu::always_inline]] inline auto material_setting::operator()(const Field_site, const Read read) const -> Field_sample {
     constexpr uint most = 16U;
     const Surface_state held = read.surface(surface);
-    const float3 normal = quantity == material_setting_quantity_light ? slope_normal(metric_relief(held.site, held.height).slope) : float3(0.0F, 0.0F, 1.0F);
+    const float3 normal = quantity == material_setting_quantity_light ? slope_normal(relief > 0.0F ? held.shape(relief).slope : metric_relief(held.site, held.height).slope) : float3(0.0F, 0.0F, 1.0F);
     const auto counted = fold(Steps<most>(standings.count), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
         const material_standing standing = standings.first[index];
         const float years = material_place_years(standing.place, span);

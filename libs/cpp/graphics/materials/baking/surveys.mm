@@ -12,7 +12,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/relief/measurement.h"
-#include "graphics/materials/fields/surroundings.h"
+#include "graphics/materials/fields/reading.h"
 #include "graphics/scheduling/plan.h"
 
 using graphics::scheduling::bytes;

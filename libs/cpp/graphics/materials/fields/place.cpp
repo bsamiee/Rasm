@@ -1,10 +1,11 @@
 #include "place.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <numbers>
 #include <ranges>
 #include <span>
@@ -18,9 +19,11 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto stated(const void* setting) -> material_setting {
-    material_setting held{};
-    std::memcpy(&held, setting, sizeof(held));
-    return held;
+    std::array<std::byte, sizeof(material_setting)> bytes{};
+#pragma clang unsafe_buffer_usage begin
+    std::ranges::copy(std::span{static_cast<const std::byte*>(setting), bytes.size()}, bytes.begin());
+#pragma clang unsafe_buffer_usage end
+    return std::bit_cast<material_setting>(bytes);
 }
 
 auto places_of(const material_setting& held) -> std::span<const material_place> {
@@ -57,7 +60,7 @@ auto brought(const material_standing& stood, material_setting_quantity quantity,
     const auto on = [&](const packed_float4& sum, std::uint32_t side) { return sum_of(sum, storm_on(stood, static_cast<float>(side) * 0.5F * std::numbers::pi_v<float>), 1.0F / around); };
     switch (quantity) {
     case material_setting_quantity_years:
-        return {1.0F, 0.0F, climate.rain_days, year.wet};
+        return {1.0F, 0.0F, climate.rain_days, 0.0F};
     case material_setting_quantity_light:
         return material_standing_light(stood, upright(place.bearing));
     case material_setting_quantity_drying:
@@ -69,7 +72,7 @@ auto brought(const material_standing& stood, material_setting_quantity quantity,
     case material_setting_quantity_frost:
         return {year.frosts_wet, year.frosts, 0.0F, 0.0F};
     case material_setting_quantity_air:
-        return {climate.temperature + season * climate.temperature_season, std::clamp(climate.humidity + season * climate.humidity_season, 0.0F, 1.0F), 0.0F, 0.0F};
+        return {climate.temperature + season * climate.temperature_season, std::clamp(climate.humidity + season * climate.humidity_season, 0.0F, 1.0F), year.wet, 0.0F};
     case material_setting_quantity_fallout:
         return {climate.sulfur, climate.chloride, climate.dust, climate.sulfide};
     }
