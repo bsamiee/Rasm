@@ -1225,7 +1225,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     const material_constituent mineral = filling.body.stated() ? filling.body : filling.core.stated() ? filling.core : filling.margin;
     const material_constituent residual = filling.margin.stated() ? filling.margin : mineral;
     const material_constituent interior = filling.core.stated() ? filling.core : mineral;
-    const Dual<2> blur = found.stock.footprint(metal::float3x3(0.0F));
+    const Dual<2> blur = found.stock.pixel();
     const Dual<2> split = filling.feathered_share() * found.opening;
     const Dual<2> bare = found.presence.value > 0.0F ? shape_coverage((found.edge + found.opening) * found.side) * filling.asymmetry : 0.0F;
     const Dual<2> batter = filling.batter * (1.0F - filling.asymmetry + bare);

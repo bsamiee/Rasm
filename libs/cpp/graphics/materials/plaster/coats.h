@@ -129,7 +129,7 @@ struct Plaster_sample {
     const float crumbled = material_texel_unformed().hardness / metal::max(ground.hardness.value, softest);
     const Layer_hold hold{.thickness = standing / thickness, .rate = metal::exp(-fibers.tie) * crumbled * thickness / (hollow + thickness)};
     const Layer_loss gone = failing.age + failing.share > 0.0F ? failing.lost(ground, checks, crack, hold) : Layer_loss{};
-    return drums.share * drums.radius > 0.0F ? gone.joined(drums(ground.site, metal::float3x3(0.0F), branch(mix.seed, drumming))) : gone;
+    return drums.share * drums.radius > 0.0F ? gone.joined(drums(ground.site, branch(mix.seed, drumming))) : gone;
 }
 
 // --- [COAT]

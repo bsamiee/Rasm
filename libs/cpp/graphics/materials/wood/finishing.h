@@ -183,7 +183,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
 [[gnu::always_inline]] inline auto material_charring::lost(const Surface_state held, const Fractured crack) const -> Dual<2> {
     const auto opened = [&] {
         const Dual<2> closed = metal::isfinite(crack.edge.value) ? 1.0F - crack.within(crack.opening) : Dual<2>(1.0F);
-        return crown * crack.influence(reach) + slotted(split(), crack, crack.stock.footprint(metal::float3x3(0.0F)), 1.0F).depth - crack.lift(motion, closed) - crack.settled * closed;
+        return crown * crack.influence(reach) + slotted(split(), crack, crack.stock.pixel(), 1.0F).depth - crack.lift(motion, closed) - crack.settled * closed;
     };
     const Dual<2> fallen = crack.presence.value + crack.unseen.value > 0.0F ? opened() : Dual<2>();
     return (Wood_sample::met(held).softness() * depth + fallen) * degree;
@@ -208,7 +208,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         const Surface_state toned = redyed(held, [&](const Band_spectrum own) { return mix(own * (1.0F + browning * heated), black, coal); });
         const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::haze>(
             toned.surface, mixed_roughness(held.surface.roughness, roughness, coal), float4(held.surface.haze.rgb, held.surface.haze.a * (1.0F - coal)));
-        const float light = crack.presence.value + crack.unseen.value > 0.0F ? slotted(split(), crack, crack.stock.footprint(metal::float3x3(0.0F)), 1.0F).light : 1.0F;
+        const float light = crack.presence.value + crack.unseen.value > 0.0F ? slotted(split(), crack, crack.stock.pixel(), 1.0F).light : 1.0F;
         const Dual<2> firm = saturate((held.hardness * (1.0F - weakening * coal) - wood_hardness.x) * (1.0F / wood_hardness.y));
         return Wood_sample::celled(toned, firm, wood.pore)
             .with<&Surface_state::surface, &Surface_state::heat, &Surface_state::local_visibility>(face, metal::max(held.heat, heat), held.local_visibility * metal::mix(1.0F, light, degree));

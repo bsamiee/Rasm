@@ -233,7 +233,7 @@ static inline auto sample_creases(const material_creases& set, const Surface_loc
     };
 
     const auto& lines = set.lines;
-    const Dual<2> pixel = max(at.footprint(metal::float3x3(0.0F)), FLT_MIN);
+    const Dual<2> pixel = max(at.pixel(), FLT_MIN);
     const Fracture_frame frame = crease_frame(lines, at, coarseness, 0.5F * lines.finest);
     const auto met = [&](const Fracture_approach near, const Fracture& found, const Trace& held, const float radius) {
         const Dual<2> open = near.open;
@@ -282,7 +282,7 @@ static inline auto sample_grain_pattern(const material_grain_pattern& grain, con
 
     const Dual<2> along = plane_axis(at, float2(1.0F, 0.0F));
     const Dual<2> counted = skin.counted + (plane_axis(at, float2(0.0F, 1.0F)) - skin.across) / skin.width;
-    const Dual<2> pixel = max(at.footprint(metal::float3x3(0.0F)), FLT_MIN);
+    const Dual<2> pixel = max(at.pixel(), FLT_MIN);
     const auto axes = rotation(grain.turn);
     const Dual<2> patched = grain.patch * grain.patching > 0.0F
                                 ? wander<3U>(skin.at.point, grain.patch, brownian, 1.0F, pixel.value, branch(grain.seed, material_grain_pattern_sets)).uneven(0, skin.at).standard * grain.patching

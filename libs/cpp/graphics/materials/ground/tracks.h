@@ -62,7 +62,7 @@ inline auto material_traffic::pressed(const Surface_location at, const Pattern_p
     const float load = indenter.pressure * metal::powr(metal::max(passes, 1.0F), repeated * strength.stiffening);
     const auto section = [&](const float carried, const Dual<2>& packed) { return strength.under(load * carried, print.breadth, moisture, packed); };
     const float margin = print.reach + section(metal::exp(heaviest * unevenness), 0.0F).reach() + strewn * strength.crumb;
-    const Dual<2> pixel = at.footprint(metal::float3x3(0.0F));
+    const Dual<2> pixel = at.pixel();
     const Dual<2> ragged = strength.crumbled(at, print.breadth, branch(lanes.seed, 1U));
     const auto landed = [&](const Impression& before, const Dual_vector<2, 2>& place, const float draw, const uint name, const float rest) {
         const auto sunk = [&] { return indenter.pressed(before, place, section(unevenness > 0.0F ? lognormal(unevenness, normal_quantile(draw)) : 1.0F, before.pressed), ragged, name, rest); };

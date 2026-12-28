@@ -25,7 +25,7 @@ typedef struct ROLE(join, 0.3F) material_mounting {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_mounting::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
-    const Layer_loss loose = blisters.share * blisters.radius > 0.0F ? blisters(second.stock, second.stock.curvature, seed) : Layer_loss{};
+    const Layer_loss loose = blisters.share * blisters.radius > 0.0F ? blisters(second.stock, seed) : Layer_loss{};
     const Dual<2> stuck = max(1.0F - loose.lift * safe_div(1.0F, blisters.rise), 0.0F);
     const shading::Sheet behind = shading::sheet_light(held.surface);
     const auto mounted = with<&metal_surface_properties::thin_wall, &metal_surface_properties::thickness, &metal_surface_properties::opacity>(
