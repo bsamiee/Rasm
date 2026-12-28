@@ -62,7 +62,7 @@ public sealed record ReferenceLighting {
     [Description("Form a saved setup takes in every host. A gel, or a part of the setup, can also stand there by the name of a stock one")]
     public static JsonTypeInfo<ReferenceLighting> Json { get; } = (JsonTypeInfo<ReferenceLighting>)ReferenceDocument.Options.GetTypeInfo(typeof(ReferenceLighting));
 
-    [Description("Setup with the light of a photograph: the even light, and as many lamps as change the picture by more than a trace")]
+    [Description("Setup with the light of a photograph: the even light, and as many lamps as change the picture by more than a trace. A sun or a bare bulb comes first, with all the light it gives")]
     public static Fin<ReferenceLighting> Of(PixelFrame photograph, PictureRegion region, int lamps = 3)
         => from asked in Fault.Unless(lamps is >= 0 and <= 16, ImagingReason.Range, lamps)
            from swatch in region.Swatch(photograph, shortSide: 32)

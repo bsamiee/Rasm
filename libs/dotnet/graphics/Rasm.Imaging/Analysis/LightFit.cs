@@ -14,24 +14,42 @@ internal sealed class LightFit {
 
     private sealed record Fitted(Arr<Glow> Glows, Seq<Vector<double>> Shares, Seq<Matrix<double>> Left, double Error);
 
+    private readonly record struct Glare(Vector2 At, Vector3 Light) {
+        internal float Level => Vector3.Dot(Gamut.StandardRgb.Luminance, Light);
+    }
+
+    private const double Outshining = 16d;
+    private const float Reach = 0.3f;
+    private const int Settling = 16;
     private const double Trace = 0.02d;
     private const int Sweeps = 4;
 
     private readonly Vector<double> _across;
     private readonly Vector<double> _down;
+    private readonly Matrix<double> _covered;
+    private readonly Seq<Glare> _glare;
+    private readonly double _trace;
     private readonly Seq<Matrix<double>> _light;
     private readonly Matrix<double> _weight;
     private readonly Seq<Scale> _scales;
 
     internal LightFit(PixelFrame swatch) {
         (int rows, int columns) = (swatch.Size.Height, swatch.Size.Width);
-        Matrix<double> level = Cells(static cell => double.Max(Vector3.Dot(Gamut.StandardRgb.Luminance, cell.AsVector3()), 0d));
-        Matrix<double> covered = Cells(static cell => cell.W);
-        double usual = double.Max(Dot(level, covered) / covered.RowSums().Sum(), double.Exp2(-30));
+        Matrix<double> level = Cells(static cell => Vector3.Dot(Gamut.StandardRgb.Luminance, Light(cell)));
+        _covered = Cells(static cell => cell.W);
+        double cover = _covered.RowSums().Sum();
+        double lit = Dot(level, _covered);
+        double usual = toSeq(Range(0, Settling)).Fold(lit / cover, (held, _) => Dot(level.PointwiseMinimum(Outshining * held), _covered) / cover);
+        double most = Outshining * usual;
+        _trace = Trace * lit;
         _across = Vector<double>.Build.Dense(columns, column => (2d * column + 1d) / columns - 1d);
         _down = Vector<double>.Build.Dense(rows, row => 1d - (2d * row + 1d) / rows);
-        _light = Seq(0, 1, 2).Map(lane => Cells(cell => double.Max(cell[lane], 0d))).Strict();
-        _weight = covered.PointwiseDivide((level + usual).PointwisePower(2d));
+        _glare = toSeq(level.EnumerateIndexed().Where(cell => cell.Item3 > most && _covered[cell.Item1, cell.Item2] > 0d)).Map(cell => new Glare(
+            Place(cell.Item1, cell.Item2),
+            Light(swatch[cell.Item1 * columns + cell.Item2]) * (float)((1d - most / cell.Item3) * _covered[cell.Item1, cell.Item2]))).Strict();
+        Matrix<double> kept = level.Map(at => at > most ? most / at : 1d, Zeros.Include);
+        _light = Seq(0, 1, 2).Map(lane => Cells(cell => Light(cell)[lane]).PointwiseMultiply(kept)).Strict();
+        _weight = _covered.PointwiseDivide((level.PointwiseMinimum(most) + double.Max(usual, double.Exp2(-30))).PointwisePower(2d));
         double whole = _weight.RowSums().Sum();
         _scales = toSeq(Range(0, 19)).Map(step => {
             double sharpness = double.Exp2(0.5d * step - 3d);
@@ -42,28 +60,55 @@ internal sealed class LightFit {
 
         Matrix<double> Cells(Func<Vector4, double> read) => Matrix<double>.Build.Dense(rows, columns, (row, column) => read(swatch[row * columns + column]));
 
+        static Vector3 Light(Vector4 cell) => Vector3.MinNumber(Vector3.MaxNumber(cell.AsVector3(), Vector3.Zero), new Vector3((float)Half.MaxValue));
+
         static Matrix<double> Falling(Vector<double> places, double sharpness)
             => Matrix<double>.Build.Dense(places.Count, places.Count, (at, center) => double.Exp(-sharpness * (places[at] - places[center]) * (places[at] - places[center])));
     }
 
     internal ReferenceLighting Setup(int lamps) {
+        Seq<Highlight> suns = Suns(_glare, lamps);
         Fitted even = Solved([]);
-        Fitted found = Lit(even, lamps, Trace * even.Error);
-        (Gel tint, float level) = Colored(0);
+        Fitted found = Lit(even, lamps - suns.Count, Trace * even.Error);
+        (Gel tint, float level) = Fit(0);
         return new() {
             Tint = tint,
             Level = level,
-            Highlights = toSeq(found.Glows.AsEnumerable().Index()).Map(row => {
-                (Gel gel, float intensity) = Colored(row.Index + 1);
-                return new Highlight(new((float)_across[row.Item.Column], (float)_down[row.Item.Row]), (float)_scales[row.Item.Scale].Sharpness, intensity, gel);
-            }).Filter(static lamp => lamp.Intensity > 0f).Strict(),
+            Highlights = (suns + toSeq(found.Glows.AsEnumerable().Index()).Map(row => {
+                (Gel gel, float intensity) = Fit(row.Index + 1);
+                return new Highlight(Place(row.Item.Row, row.Item.Column), (float)_scales[row.Item.Scale].Sharpness, intensity, gel);
+            }).Filter(static lamp => lamp.Intensity > 0f)).Strict(),
         };
 
-        (Gel Gel, float Light) Colored(int at) {
-            Vector3 light = new((float)found.Shares[0][at], (float)found.Shares[1][at], (float)found.Shares[2][at]);
-            float most = float.Max(float.Max(light.X, light.Y), light.Z);
-            return most > 0f ? (new Gel(light / most), most) : (Gel.Neutral, 0f);
-        }
+        (Gel Gel, float Light) Fit(int at) => Colored(new((float)found.Shares[0][at], (float)found.Shares[1][at], (float)found.Shares[2][at]));
+    }
+
+    private static (Gel Gel, float Light) Colored(Vector3 light) {
+        float most = float.Max(float.Max(light.X, light.Y), light.Z);
+        return most > 0f ? (new Gel(light / most), most) : (Gel.Neutral, 0f);
+    }
+
+    private Vector2 Place(int row, int column) => new((float)_across[column], (float)_down[row]);
+
+    // --- [SUNS]
+
+    private Seq<Highlight> Suns(Seq<Glare> glare, int lamps) {
+        if (lamps is 0 || glare.IsEmpty)
+            return [];
+
+        Glare peak = glare.MaxBy(static cell => cell.Level);
+        (Seq<Glare> near, Seq<Glare> far) = glare.Partition(cell => Vector2.Distance(cell.At, peak.At) < Reach);
+        float level = near.Sum(static cell => cell.Level);
+        if (level <= _trace)
+            return Suns(far, lamps);
+
+        Vector2 center = near.Fold(Vector2.Zero, static (sum, cell) => sum + cell.Level * cell.At) / level;
+        float spread = near.Sum(cell => cell.Level * Vector2.DistanceSquared(cell.At, center)) / level;
+        float sharpness = 1f / float.Max(spread, 1f / (float)_scales[_scales.Count - 1].Sharpness);
+        double glow = Dot(_covered, Matrix<double>.Build.Dense(_down.Count, _across.Count,
+            (row, column) => double.Exp(-sharpness * Vector2.DistanceSquared(Place(row, column), center))));
+        (Gel gel, float intensity) = Colored(near.Fold(Vector3.Zero, static (sum, cell) => sum + cell.Light) / (float)glow);
+        return new Highlight(center, sharpness, intensity, gel).Cons(Suns(far, lamps - 1));
     }
 
     // --- [LAMPS]

@@ -58,6 +58,21 @@ public sealed class ReferenceLightingTests {
         Assert.Empty(found.Highlights);
     }
 
+    [Theory]
+    [InlineData(4000f)]
+    [InlineData(float.PositiveInfinity)]
+    public void ASunIsALampAtItsPlaceAndTheRestOfThePhotographKeepsItsLight(float sun) {
+        PixelFrame photograph = Photograph(at => new Vector3(
+            Vector2.Distance(at, new(-0.5f, 0.6f)) < 0.05f ? sun : Vector2.Distance(at, new(0.7f, -0.6f)) < 0.01f ? float.NaN : 0.2f));
+
+        ReferenceLighting found = ReferenceLighting.Of(photograph, PictureRegion.Whole(s_extent), lamps: 1).ThrowIfFail();
+
+        Highlight lamp = found.Highlights[0];
+        Expect.Close(new Vector2(-0.5f, 0.6f), lamp.Center, 0.03);
+        Assert.InRange(found.Level, 0.18f, 0.22f);
+        Assert.InRange(lamp.Intensity * float.Pi / (4f * lamp.Sharpness), 7f, float.IsFinite(sun) ? 9f : float.MaxValue);
+    }
+
     // --- [FILES]
 
     [Fact]
