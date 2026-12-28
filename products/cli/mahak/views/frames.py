@@ -94,12 +94,14 @@ class Frame(Conditions, frozen=True, kw_only=True):
 
     @property
     def attributes(self) -> frozenset[Attribute]:
-        """What it can show: what its view does or, square on a surface of known width, what the views from its whole down to its own pixels do.
+        """What it can show: what its map or its view does or, square on a surface of known width, what the views from its whole down to its own pixels do.
 
-        Without either it can show all but motion, which a clip alone does.
+        Without any of these it can show all but motion, which a clip alone does.
         """
+        if self.channel is not None:
+            return frozenset(self.channel.attributes)
         shot, finest = self.shot, (self.width or 0.0) * min(1.0, CROP / max(self.columns, 1))
-        square = self.form is not Form.OBJECT and self.channel is None and not self.moving and (self.elevation is None or self.elevation >= 75.0) and (self.view is None or shot.square)
+        square = self.form is not Form.OBJECT and not self.moving and (self.elevation is None or self.elevation >= 75.0) and (self.view is None or shot.square)
         near = (held for view in View if (held := view.shot).square and held.rate is None and held.across is not None and finest / SPAN <= held.across <= SPAN * (self.width or 0.0))
         shown = (*((shot,) if self.view is not None and shot.across is None else ()), *near) if square and self.width is not None else (shot,)
         still = not self.moving and (self.view is None or shot.rate is not None)
@@ -236,6 +238,13 @@ class Condition(msgspec.Struct, frozen=True):
     open: Callable[[Frame, Medium, Frame], bool] = lambda *_: False
     agrees: Callable[[Frame, Frame], bool] = lambda *_: True
 
+    def doubts(self, frame: Frame, medium: Medium, beside: Frame, /) -> Iterator[str]:
+        """Says what a picture beside another lacks of it, or that what it states is a guess."""
+        if self.open(frame, medium, beside):
+            yield self.lacks
+        elif self.name in frame.estimated:
+            yield f"only an estimate of the {self.name}"
+
     @staticmethod
     def near(read: Callable[[Frame], tuple[float | None, ...] | None], /, *, share: float = 0.0, within: float = 0.0) -> Callable[[Frame, Frame], bool]:
         """Compares numbers of two pictures by a share of the larger or by an amount, apart from those either does not state."""
@@ -273,6 +282,7 @@ CONDITIONS: Final = (
         lambda own, other: own.rig is None or other.rig is None or own.rig.alike(other.rig),
     ),
     Condition("lamps", _SHAPE, "no angles of the lamps", lambda frame, *_: frame.light in {Light.SUN, Light.STUDIO, Light.RAKING} and frame.rig is None),
+    Condition("path", (Attribute.MOTION,), "no angles of the lamps its turn starts from", lambda frame, *_: frame.moving and frame.shot.turn > 0.0 and frame.rig is None),
     Condition(
         "elevation", _SHAPE, "no elevation of the camera", lambda frame, medium, _: frame.elevation is None and _lights(frame, medium) > 0, Condition.near(lambda frame: (frame.elevation,), within=2.0)
     ),
@@ -312,7 +322,7 @@ CONDITIONS: Final = (
 
 def _lights(frame: Frame, medium: Medium, /) -> int:
     """How many lights a picture can have been taken in, none where it brings a light of its own."""
-    return len(frame.shot.lights) if frame.view is not None else len(Light) if medium.lit else int(frame.light is not None)
+    return len(frame.shot.lights) if frame.view is not None or frame.channel is not None else len(Light) if medium.lit else int(frame.light is not None)
 
 
 def differences(own: Frame, other: Frame, /) -> tuple[str, ...]:

@@ -13,7 +13,7 @@ from rasm.mahak.rubric.attributes import CONTESTS
 from rasm.mahak.views.frames import Frame, requested, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.matching import crops, tracks, watched
-from rasm.mahak.views.shots import Form, Scale, View
+from rasm.mahak.views.shots import Form, Scale, SPAN, View
 from rasm.records.iterables import grouped, reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -23,6 +23,7 @@ _FIELD: Final = 8.0
 _SPREAD: Final = (0.7548776662466927, 0.5698402909980532)
 _STANDOFF: Final = 8.0
 _AROUND: Final = 3.0
+_WITHIN: Final = 1.0 - 1e-9
 _SCALES: Final = sorted(((view, view.shot.across) for view in View if view.shot.across is not None), key=lambda row: row[1])
 _FIELDS: Final[Mapping[View | None, tuple[float, float]]] = {view: (left, scale) for (view, scale), left in zip(_SCALES, accumulate((scale for _, scale in _SCALES), initial=0.0), strict=False)}
 
@@ -84,7 +85,7 @@ def planned(
         opposite: Frames of the other side.
 
     Returns:
-        Windows of each view, without views the surface is too small for and pictures no width is known of. Every frame states its lamps, what a white surface is to read under them, and its camera distance where it looks along the plane.
+        Windows of each view, without views the surface is far too small for and pictures no width is known of. Every frame states its lamps, what a white surface is to read under them, and its camera distance where it looks along the plane.
     """
     chosen, facing = frozenset(views), tuple(opposite)
     asked = facing or requested(side, (view for view in View if view in chosen), thickness=thickness, pixels=pixels)
@@ -98,6 +99,7 @@ def followed(track: tuple[Frame, ...], side: Side, lights: frozenset[Light], lim
     """States the drawings that stand beside a still, or beside the pictures of a clip a judge looks at: taken as those were, under the first light asked for where they name none, and no larger than a limit."""
     first, last = (track[at].time or 0.0 for at in (0, -1))
     shot = track[0].shot
+    turn = shot.turn if len({frame.rig for frame in track}) == 1 else 0.0
     assumed = next((light for light in (*shot.lights, *Light) if light in lights), Light.OVERCAST)
     for frame in watched(track):
         reduced = min(1.0, limit / max(frame.columns, frame.rows))
@@ -105,10 +107,19 @@ def followed(track: tuple[Frame, ...], side: Side, lights: frozenset[Light], lim
         begun = Frame.of(side, frame, place=frame.place)
         height = 90.0 if begun.elevation is None else begun.elevation
         taken = copy.replace(
-            begun, specimen="", light=frame.light or assumed, form=begun.form or Form.PANEL, scale=Scale.STATED, slowdown=frame.slowdown or 1.0, elevation=height, columns=columns, rows=rows
+            begun,
+            specimen="",
+            estimated=frozenset(),
+            light=frame.light or assumed,
+            form=begun.form or Form.PANEL,
+            scale=Scale.STATED,
+            slowdown=frame.slowdown or 1.0,
+            elevation=height,
+            columns=columns,
+            rows=rows,
         )
         share = ((frame.time or 0.0) - first) / (last - first) if last > first else 0.0
-        rig = None if frame.channel is not None or taken.lighting is None else taken.lighting.turned(shot.turn * share if frame.rig is None else 0.0)
+        rig = None if frame.channel is not None or taken.lighting is None else taken.lighting.turned(turn * share)
         yield copy.replace(taken, light=frame.light, rig=rig)
 
 
@@ -134,7 +145,8 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
 
     A surface without bounds gives every place a field of its own, so no two of them share any of it, near enough
     to the start that a 32 bit float tells its texels apart. A bounded one spreads its places as evenly as it can,
-    where a frame keeps an origin the bounds hold, and a view of the whole thing takes its size from them.
+    where a frame keeps an origin the bounds hold, and a view of the whole thing takes its size from them. A view
+    somewhat too wide for them is drawn narrower, down to the width of the next one.
 
     Yields:
         Windows of each place, their frames naming the `sample` of the surface they show, one for all windows that share some of it, as only places apart are draws of their own.
@@ -155,7 +167,10 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
         whole = held[0].shot.whole > 0
         left, far, right, near = (max(lengths) for lengths in zip(*(frame.reach for frame in held), strict=True))
         size = left + right, far + near
-        if not whole and bounds is not None and (size[0] > bounds[0] or size[1] > bounds[1]):
+        share = 1.0 if whole or bounds is None else min(bounds[0] / size[0], bounds[1] / size[1])
+        if share < 1.0:
+            narrower = (copy.replace(frame, width=(frame.width or 0.0) * share * _WITHIN, distance=None if frame.distance is None else frame.distance * share * _WITHIN) for frame in held)
+            yield from windows(view, place, tuple(narrower)) if share * SPAN >= 1.0 else ()
             return
         start = numpy.random.default_rng([seed, len(View) if view is None else tuple(View).index(view)]).random(2)
         shares = numpy.zeros(2) if whole else numpy.modf(start + place * numpy.array(_SPREAD))[0]

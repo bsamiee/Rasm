@@ -32,12 +32,12 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
             Coverage, with nothing lacking only where every attribute is settled and the candidate shows all the reference does.
         """
         seen = tuple(
-            (own, tuple((frame.side, condition) for frame, beside in ((own, other), (other, own)) if frame.channel is None for condition in CONDITIONS if condition.open(frame, medium, beside)))
+            (own, tuple((frame.side, said, condition.holds) for frame, beside in ((own, other), (other, own)) for condition in CONDITIONS for said in condition.doubts(frame, medium, beside)))
             for own, other in matching.pairs
             if not own.crop
         )
-        settled = frozenset(attribute for own, doubts in seen for attribute in own.attributes if all(attribute not in condition.holds for _, condition in doubts))
-        left = grouped((condition, (side, own.title)) for own, doubts in seen for side, condition in doubts if not settled.issuperset(own.attributes.intersection(condition.holds)))
+        settled = frozenset(attribute for own, doubts in seen for attribute in own.attributes if all(attribute not in holds for *_, holds in doubts))
+        left = grouped(((said, frozenset(holds) - settled), (side, own.title)) for own, doubts in seen for side, said, holds in doubts if not settled.issuperset(own.attributes.intersection(holds)))
         unmet = tuple(frame for frame in matching.alone if frame.side is Side.REFERENCE)
         lone = grouped((frame.width is None and medium.scaled, frame.title) for frame in unmet)
         shown = frozenset(attribute for frame in (*(own for own, _ in seen), *(own for own, _, _ in matching.apart), *unmet) for attribute in frame.attributes)
@@ -46,10 +46,7 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
             lacking=(
                 *(f"{names} differs in {listed(causes)}" for names, causes in dict.fromkeys((own.title, causes) for own, _, causes in matching.apart)),
                 *(f"{Side.REFERENCE} states no width in {listed(names)}, so nothing is drawn beside it" if unscaled else f"{Side.CANDIDATE} lacks {listed(names)}" for unscaled, names in lone.items()),
-                *(
-                    f"{listed(sorted(side for side, _ in held))}: {condition.lacks} in {listed(name for _, name in held)}, which leaves {worded(set(condition.holds) - settled)} open"
-                    for condition, held in left.items()
-                ),
+                *(f"{listed(sorted(side for side, _ in held))}: {said} in {listed(name for _, name in held)}, which leaves {worded(kept)} open" for (said, kept), held in left.items()),
                 *asked(medium, frozenset(Attribute) - shown, thickness=thickness),
             ),
             scope=scoped(own for own, _ in seen),

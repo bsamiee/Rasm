@@ -247,10 +247,11 @@ Views of each medium:
 
 ### [04.1]-[MATCHING]
 
-Pictures of one view, light, setting and place stand beside each other. Pictures without a light stand beside the other whatever that one says, and those without a view beside any that has no partner.
+Pictures of one view, light, setting and place stand beside each other. Pictures without a light can stand beside the other whatever that one says, and those without a view beside any. Where several fit, the one that shares most names is taken, then the one that agrees in most conditions.
 
 - Drawings take the width, camera, light, thickness, exposure, pixel count and moments of the picture opposite, up to 8192 pixels a side or `--pixels`
 - Drawings beside a picture without a light stand in the first `--light`, else in `overcast`
+- Map sets a little too small for a view are drawn narrower, down to a third of its width
 - Pictures of different widths are cropped to the meters both hold, around the middle
 - Finer pictures are reduced once, in linear light, to the texel size of the coarser. No picture is enlarged
 - Pictures of an object, and those of a camera that looks along the plane, keep their frame and need equal widths
@@ -273,11 +274,14 @@ Attributes are settled once a matched pair shows them and nothing that decides t
 |  [02]   | Exposure                                              | Color                       |
 |  [03]   | Light                                                 | Relief, Shine, Light within |
 |  [04]   | Lamp angles in sun, studio or raking light            | Relief, Shine               |
-|  [05]   | Elevation of the camera, or distance of a slanted one | Relief, Shine               |
-|  [06]   | Thickness in transmitted light                        | Light within                |
-|  [07]   | Fewer than 960 pixels a side, or than the reference   | Detail                      |
-|  [08]   | Cadence, slowdown, or a slower clip than the real one | Motion                      |
+|  [05]   | Lamp angles a turning light starts from               | Motion                      |
+|  [06]   | Elevation of the camera, or distance of a slanted one | Relief, Shine               |
+|  [07]   | Thickness in transmitted light                        | Light within                |
+|  [08]   | Fewer than 960 pixels a side, or than the reference   | Detail                      |
+|  [09]   | Cadence, slowdown, or a slower clip than the real one | Motion                      |
 
+- Conditions that are stated and only guessed stay open as well. Name them in the capture, `"estimated": ["lamps"]`, among `exposure`, `light`, `lamps`, `elevation`, `distance`, `thickness`, `cadence` and `speed`. A guessed width is `"scale": "estimated"`
+- Color maps show Color and Formation, roughness maps Shine and Formation, and height maps Relief and Formation
 - `--plan` names what the reference leaves open, then the fewest pictures that would settle the rest, before anything is drawn or judged
 - Width matters to materials, effects, prints and patterns. Films, scenes and interfaces bring their own scale
 - Candidates must show every picture of the reference they can stand beside

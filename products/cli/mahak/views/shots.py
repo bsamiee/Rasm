@@ -3,7 +3,7 @@
 from enum import auto, StrEnum
 from itertools import product
 import math
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 
 import msgspec
 
@@ -29,12 +29,14 @@ class Form(StrEnum):
     OBJECT = auto()
 
 
-class Channel(StrEnum):
-    """One map the maps view shows, without light."""
+class Channel(FieldEnum):
+    """One map the maps view shows, without light, with the attributes it can show."""
 
-    COLOR = auto()
-    ROUGHNESS = auto()
-    HEIGHT = auto()
+    COLOR = "color", (Attribute.COLOR, Attribute.FORMATION)
+    ROUGHNESS = "roughness", (Attribute.SHINE, Attribute.FORMATION)
+    HEIGHT = "height", (Attribute.RELIEF, Attribute.FORMATION)
+
+    attributes: tuple[Attribute, ...]
 
 
 class Scale(StrEnum):
@@ -177,7 +179,7 @@ class Conditions(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     crosses in it. `elevation` is the camera's height above the surface in degrees, and `rig` states lamps that stand
     apart from those of its `light`. `white` is the linear Rec.709 a white surface reads that lies in the plane of the
     thing with its face to the lamps, which holds both exposure and color balance. A renderer states it, and a card in
-    a photograph settles it.
+    a photograph settles it. `estimated` names what is stated here and only guessed, which settles nothing.
     """
 
     specimen: str = ""
@@ -198,6 +200,7 @@ class Conditions(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     thickness: Positive | None = None
     white: tuple[Positive, Positive, Positive] | None = None
     origin: tuple[Finite, Finite] | None = None
+    estimated: frozenset[Literal["exposure", "light", "lamps", "elevation", "distance", "thickness", "cadence", "speed"]] = frozenset()
 
     @property
     def names(self) -> tuple[str, ...]:
