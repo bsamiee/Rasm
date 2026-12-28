@@ -78,7 +78,7 @@ public closed record CurveForm : ISingleOperation<Plane, Curve> {
             Appended(joins.Zip(joins.Tail, (start, end) => Scopes.Transfer(Calls.Of(() => {
                 using LineCurve span = new(new Line(new Point3d(start, 0d, 0d), new Point3d(end, 0d, 0d)), start, end);
                 return span.ToNurbsCurve();
-            }), trace.Edited)))).Bracket();
+            }), trace.Stepped<NurbsCurve>().Run)))).Bracket();
 
     private static IO<NurbsCurve> Appended(Seq<IO<NurbsCurve>> pieces)
         => pieces switch {

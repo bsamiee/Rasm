@@ -137,8 +137,8 @@ public static unsafe class ObjectEdits {
             from written in geometry switch {
                 Light light => IO.lift(() => Conversions.Cast<LightObject>(found, id)).Bind(row => Lights.Modified(doc, row, light)).Map(_ => id),
                 _ => (preserveGrips && Native.Available
-                        ? +(IO.lift(() => SetGeometry(doc, id, id, geometry, ignoresModes: modes.Ignores)).Map(unit)
-                            | @catch(static error => error.Only(RhinoReason.Declined), _ => swapped))
+                        ? IO.lift(() => SetGeometry(doc, id, id, geometry, ignoresModes: modes.Ignores)).Map(unit)
+                            | @catch(static error => error.Only(RhinoReason.Declined), _ => swapped)
                         : swapped)
                     .Map(_ => id)
                     | @catch(static error => error.Only(RhinoReason.Declined), _ => Readded(doc, found, geometry, modes)),
