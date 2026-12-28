@@ -19,6 +19,7 @@ internal static partial class RhinoPlatform {
     }
 
     internal static partial string[] Enter(DirectoryInfo home) {
+        _ = Claim("Rhinoceros") ? unit : throw new InvalidOperationException("The Rhino host could not claim Rhino on this Mac.");
         DirectoryInfo library = home.CreateSubdirectory("Library");
         RhinoProfile.Seed(library.CreateSubdirectory("Application Support"), SdkBuild.Major);
         Redirect("HOME", home.FullName);
@@ -94,6 +95,11 @@ internal static partial class RhinoPlatform {
     [LibraryImport("librasm-background.dylib", EntryPoint = "background_license_progress_set")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial void SetLicenseProgress(int active);
+
+    [LibraryImport("librasm-background.dylib", EntryPoint = "background_claim", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static partial bool Claim(string executable);
 
     [LibraryImport("librasm-background.dylib", EntryPoint = "background_install", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
