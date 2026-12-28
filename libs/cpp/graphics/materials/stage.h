@@ -451,7 +451,7 @@ struct Surface_state {
     soaked_beside(const shading_surface_properties& other, const shading::Soaked_face wet, const float open, const float left, const float share) const -> shading::Soaked_face {
         const auto matte = [](const auto& at) { return (1.0F - at.conductor.a) * (1.0F - at.transmission.a) * at.base.a * at.opacity; };
         const Mixture sides = Mixture::of(share, {matte(surface), matte(other)});
-        const float filled = shading::filled_pores(moisture.value > 0.0F ? moisture.value : 1.0F);
+        const float filled = shading::filled_pores(moisture.value > 0x1p-10F ? moisture.value : 1.0F);
         const auto drunk = [&](const float3 color, const float index, const float thin, const float hollow) {
             const float clearing = shading::drinking_share(hollow) * (1.0F - thin) * filled;
             return kubelka_munk_reflectance(kubelka_munk_ratio(color), float3(shading::imbibed_scattering(index, clearing, moisture_ior)));
