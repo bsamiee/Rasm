@@ -245,13 +245,14 @@ typedef struct SUBJECT(pattern) material_log_grain {
 // --- [DEFECTS]
 
 typedef struct SUBJECT(age) material_shakes {
-    uint32_t count PARAMETER(parameter_unit_one, 0U, 32U, "Splits that run outward from the pith, and from the middle of every knot, 0 for sound wood");
+    uint32_t count PARAMETER(parameter_unit_one, 0U, 32U, "Radial splits in the stem and each knot, 0 for sound wood");
+    float inward PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share that open at the bark and taper toward the pith, the rest opening at the pith");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Median distance they run in the stem, a knot scaling it by its growth") USUAL(0.02F, 0.3F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Halvings and doublings that distance reaches either side of the median") USUAL(0.0F, 1.5F);
-    float width PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Mean opening at the pith, closing toward the bark") USUAL(0.0005F, 0.004F);
+    float width PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Mean opening at the wide end of a split") USUAL(0.0005F, 0.004F);
     float depth PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Depth of a split over its width") USUAL(2.0F, 10.0F);
 #ifdef __METAL_VERSION__
-    auto opened(const struct Grain_point& at, const float scale, const uint field) const -> struct Lumen_sample;
+    auto opened(const struct Grain_point& at, const Dual<2> beyond, const float scale, const uint field) const -> struct Lumen_sample;
 #endif
 } material_shakes;
 
@@ -974,7 +975,7 @@ inline auto material_log_anatomy::tissue(const float ripe) const -> float3 {
 
 static inline auto kept_to(const float sapwood, const float ripe) -> float { return metal::mix(1.0F, sapwood < 0.0F ? ripe : 1.0F - ripe, metal::abs(sapwood)); }
 
-[[gnu::always_inline]] inline auto material_shakes::opened(const Grain_point& at, const float scale, const uint field) const -> Lumen_sample {
+[[gnu::always_inline]] inline auto material_shakes::opened(const Grain_point& at, const Dual<2> beyond, const float scale, const uint field) const -> Lumen_sample {
     const float turns = float(count);
     const Dual<2> radius = length(at.across, at.through);
     const Dual<2> place = turn(at.across, at.through) * turns;
@@ -982,7 +983,8 @@ static inline auto kept_to(const float sapwood, const float ripe) -> float { ret
     const float4 draw = unit_draws(int4(int(number - turns * metal::floor(number / turns)), 0, 0, 0), field);
     const Dual<2> beside = (place - (number + 0.25F + 0.5F * draw.x)) * radius * (math_tau / turns);
     const float farthest = reach * scale * metal::exp2(spread * triangular_quantile(draw.y));
-    const Dual<2> gape = max(1.0F - radius / farthest, 0.0F) * (width * scale * (0.5F + draw.z));
+    const Dual<2> travel = draw.w < inward ? abs(beyond) : radius;
+    const Dual<2> gape = max(1.0F - travel / farthest, 0.0F) * (width * scale * (0.5F + draw.z));
     const Dual<2> share = gape.value > 0.0F ? outline_coverage(beside, gape) : Dual<2>();
     return {share, share * gape * depth};
 }
@@ -1107,8 +1109,9 @@ inline auto material_log_stain::reached(const Grain_point& at, const float radiu
             };
             return tunneled(wound, facing, 1.0F - borers.crossing, 16U) + tunneled({wound.growth, wound.through, wound.along, wound.across}, float2(met(point.along), facing.x), borers.crossing, 19U);
         };
+        const Dual<2> beyond = (straight.growth - stem.radius) * point.size;
         const bool shaken = defects.shakes.count > 0U && defects.shakes.reach * defects.shakes.width > 0.0F;
-        const Lumen_sample split = shaken ? defects.shakes.opened(wound, point.size, branch(body, 17U)) : Lumen_sample{};
+        const Lumen_sample split = shaken ? defects.shakes.opened(wound, beyond, point.size, branch(body, 17U)) : Lumen_sample{};
         const Lumen_sample tunnel = defects.borers.diameter * defects.borers.spacing > 0.0F ? bored() : Lumen_sample{};
         const Dual<2> parted = saturate(split.share);
         const Dual<2> eaten = saturate(tunnel.share) * (1.0F - parted);
@@ -1184,7 +1187,6 @@ inline auto material_log_stain::reached(const Grain_point& at, const float radiu
                 packed_float3(outward),
                 radiating.value});
         const auto ended = [&]() __attribute__((always_inline)) {
-            const Dual<2> beyond = (straight.growth - stem.radius) * point.size;
             const Surface_location axis = point.limb != 0U ? straight.location(cut.outward) : at;
             return faced.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::stock>(
                 with<&shading_surface_properties::opacity>(faced.surface, faced.surface.opacity * shape_coverage(beyond).value), max(faced.edge, beyond), axis);
