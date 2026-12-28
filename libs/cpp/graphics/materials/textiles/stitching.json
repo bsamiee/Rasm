@@ -429,8 +429,8 @@
             "seed": 4
         },
         "cross_stitch": { "source": "14 stitches to the inch", "lines": { "pitch": [0.001814, 0.0], "stitch": 0.001814 }, "cord": "floss", "stitch": "cross", "width": 0.001814, "sinking": 0.0001, "pull": 5e-5, "unevenness": 0.02, "seed": 5 },
-        "chain_scroll": { "source": "Every size is an estimate", "lines": { "path": "scroll", "stitch": 0.0034 }, "cord": "crewel_wool", "stitch": "chain", "width": 0.0019, "sinking": 0.0002, "gather": 0.0015, "pull": 8e-5, "unevenness": 0.04, "seed": 6 },
-        "stem_scroll": { "base": "chain_scroll", "lines": { "stitch": 0.0032 }, "stitch": "stem", "width": 0.0011, "seed": 7 },
+        "chain_scroll": { "source": "Every size is an estimate", "lines": { "path": "scroll", "stitch": 0.0028 }, "cord": "crewel_wool", "stitch": "chain", "width": 0.0019, "sinking": 0.0002, "gather": 0.0015, "pull": 8e-5, "unevenness": 0.04, "seed": 6 },
+        "stem_scroll": { "base": "chain_scroll", "lines": { "stitch": 0.003 }, "stitch": "stem", "width": 0.0011, "seed": 7 },
         "satin_leaves": {
             "source": "Threads 0.4 mm apart, stitchtoolbox.com. The column draws its cloth in by 0.25 mm, stitchfile.app",
             "lines": { "path": "leaf", "stitch": 0.0004 },

@@ -8,9 +8,9 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -536,9 +536,9 @@ inline auto material_laid_work::operator()(const Surface_state held) const -> Su
                     const auto mean = [&] {
                         const device material_cord& cord = cords.first[entry - 1U];
                         const Cord_form own = cord.formed();
-                        const float wide = 2.0F * own.breadth * average_yarn_width(cord.strand) / cord.strand.diameter;
+                        const Dual<2> cover = rows.covered(line, 2.0F * own.breadth * average_yarn_width(cord.strand) / cord.strand.diameter, width, lines_seen);
                         const float left = 1.0F - wear.missing(rubbed, cord.breaking, 2.0F * own.rise, length);
-                        return sum + cord.averaged(own, line.heading, rubbed.depth.value) * (rows.covered(line, wide, width, lines_seen) * (left * metal::saturate(1.0F - sum.cover)));
+                        return cover.value > 0.0F ? sum + cord.averaged(own, line.heading, rubbed.depth.value) * (cover * (left * metal::saturate(1.0F - sum.cover))) : sum;
                     };
                     return entry > 0U ? mean() : sum;
                 };
@@ -665,7 +665,8 @@ inline auto material_stitching::threaded(const Surface_state ground, const threa
         const auto sewn = [&](const Cloth_sample sum, const Stitch_line line) {
             const float band = 2.0F * (spread() * line.width + form.breadth);
             const float filled = metal::saturate(shown.x * 2.0F * form.breadth / (lines.stitch * band));
-            return sum + cord.averaged(form, rotation(line.heading) * bearing(leaning)) * (rows.covered(line, band, pixel) * (filled * metal::saturate(1.0F - sum.cover)));
+            const Dual<2> cover = rows.covered(line, band, pixel) * (filled * metal::saturate(1.0F - sum.cover));
+            return cover.value > 0.0F ? sum + cord.averaged(form, rotation(line.heading) * bearing(leaning)) * cover : sum;
         };
         return rows.visited(ground.site.point.xy, breadth() + form.breadth + pixel, Cloth_sample{}, sewn) * plane_field(ground.site, lines.covering(ground.site));
     };
