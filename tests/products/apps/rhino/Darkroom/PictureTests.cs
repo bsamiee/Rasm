@@ -6,15 +6,16 @@ using Darkroom.Grading;
 using Darkroom.Pictures;
 using Darkroom.Queue.Planning;
 using Rasm.Drafting.Sheets;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Print;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
@@ -179,7 +180,7 @@ public sealed class PictureTests(Fixtures fixtures) {
         Effect print = EffectSamples.Entry(Posterize.Default);
         EffectChain stack = EffectChain.Validated([masked, light, extra, formation, print]).ThrowIfFail();
         Workspace workspace = Studio.Room(doc) with { Stack = stack };
-        Snapshot<Workspace> snapshot = await RhinoHost.RunAsync(use(Rasm.Skia.Editing.Store.Open(StateSource.Held(workspace), new(CultureInfo.InvariantCulture)))
+        Snapshot<Workspace> snapshot = await RhinoHost.RunAsync(use(Rasm.Editing.Store.Open(StateSource.Held(workspace), new(CultureInfo.InvariantCulture)))
             .Bind(static store => store.Now).Bracket());
         Property<Workspace, Seq<Effect>> films = EffectRows.Films(snapshot, new Arrangement.List()).Member;
 
@@ -214,7 +215,7 @@ public sealed class PictureTests(Fixtures fixtures) {
         Workspace workspace = Studio.Room(doc) with { Stack = stack, View = new WorkspaceView { Tool = Some<PictureTool>(new PictureTool.Light()) } };
 
         (EffectChain dragged, EffectChain released) = await RhinoHost.RunAsync((
-            from store in use(Rasm.Skia.Editing.Store.Open(StateSource.Held(workspace), new(CultureInfo.InvariantCulture)))
+            from store in use(Rasm.Editing.Store.Open(StateSource.Held(workspace), new(CultureInfo.InvariantCulture)))
             from before in store.Now
             let hand = LightPoint.Warmth.In(before)
             from started in hand.Write(EditPhase.Begin, new(3200d))

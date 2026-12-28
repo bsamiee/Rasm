@@ -151,12 +151,12 @@ public closed class PixelPass {
                 PositionalOperation.Channels channels when channels.Alpha == ChannelSource.SourceAlpha
                     && pass.Input.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
                     => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
-                PositionalOperation.Channels or PositionalOperation.Halftone => pass.Input.Content,
+                PositionalOperation.Channels or Print.Screening => pass.Input.Content,
                 PositionalOperation.Opaque => pass.Input.Content.WithAlpha(AlphaConvention.Opaque),
                 PositionalOperation.Unpremultiply => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
             },
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
-            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Effects.Printing and not Effects.Printing.Sheet)
+            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Sheet or Print.Printing.Engraving))
                 or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
                 or ProceduralField.FilmTable or ProceduralField.FlickerStops or Effects.Finishing.EncodeGain or Effects.Reprojection.Flow or Effects.Reprojection.Velocity ? s_values : s_colors,
             Placed => s_values,

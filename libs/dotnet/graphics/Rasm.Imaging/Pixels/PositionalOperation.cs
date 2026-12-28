@@ -1,11 +1,10 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Media;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
-using Rasm.Skia.Editing.Values;
 using UnitsNet;
 
 namespace Rasm.Imaging.Pixels;
@@ -122,5 +121,4 @@ public closed record PositionalOperation {
             }) { }
     }
     public sealed record Reciprocal : PositionalOperation;
-    public sealed record Halftone(Print_process Process, Vector2 Corner, int Rounds) : PositionalOperation;
 }

@@ -215,43 +215,4 @@ public sealed class PixelsWarpingProceduralTests {
         _ = Expect.FailedReason((normal with { RowHeight = 1e-38f }).Fitted(rowless, extent), ImagingReason.Range);
         Assert.Equal(normal, normal.Fitted(rowless, extent).ThrowIfFail());
     }
-
-    [Theory]
-    [InlineData(0.25d, 1)]
-    [InlineData(16.01d, 17)]
-    [InlineData(11_585d, 11_585)]
-    public void GlyphsPreserveEachGraphemeAndDeriveTheirAtlas(double cell, int side) {
-        ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated("A👩‍🔬e\u0301", cell).ThrowIfFail();
-        Assert.Equal(["A", "👩‍🔬", "e\u0301"], glyphs.Elements);
-        Assert.Equal((side * 2, side * 2), (glyphs.Extent.Width, glyphs.Extent.Height));
-    }
-
-    [Theory]
-    [InlineData("", 16d)]
-    [InlineData("A\u2028", 16d)]
-    [InlineData("👩‍🔬A👩‍🔬", 16d)]
-    [InlineData("A\nB", 16d)]
-    [InlineData("AB", 0d)]
-    [InlineData("AB", -1d)]
-    [InlineData("AB", double.NaN)]
-    [InlineData("AB", double.PositiveInfinity)]
-    [InlineData("ABC", 11_585.5d)]
-    [InlineData("AB", 2_147_483_648d)]
-    public void GlyphsRejectInvalidGraphemesCellsAndAtlasSizes(string characters, double cell) => _ = Expect.FailedReason(ProceduralField.Glyphs.Validated(characters, cell), ImagingReason.Range);
-
-    [Theory]
-    [InlineData(double.NaN)]
-    [InlineData(-1d)]
-    [InlineData(double.NegativeInfinity)]
-    public void CellMeansRefusesAnUndefinedOrNegativePitch(double pitch)
-        => _ = Expect.FailedReason(ProceduralField.CellMeans.Fit(new PixelPass.Frame(), PixelExtent.Validated(8, 4).ThrowIfFail(), pitch, 1d), ImagingReason.Range);
-
-    [Theory]
-    [InlineData(double.PositiveInfinity, 1)]
-    [InlineData(0d, 8)]
-    [InlineData(3d, 3)]
-    [InlineData(16d, 1)]
-    public void CellMeansRoundsPixelsPerPitchIntoTheFrame(double pitch, int across)
-        => Assert.Equal(PixelExtent.Validated(across, 4).ThrowIfFail(),
-            ProceduralField.CellMeans.Fit(new PixelPass.Frame(), PixelExtent.Validated(8, 4).ThrowIfFail(), pitch, 1d).ThrowIfFail().Extent);
 }

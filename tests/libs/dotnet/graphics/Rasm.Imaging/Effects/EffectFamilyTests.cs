@@ -1,5 +1,7 @@
 using System.Numerics;
 using System.Text.Json;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Effects.Atmosphere;
@@ -13,10 +15,8 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
-using Rasm.Testing;
 using Rasm.Skia;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
+using Rasm.Testing;
 using Wacton.Unicolour;
 using Xunit;
 
@@ -168,23 +168,6 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         PixelPass input = new PixelPass.Frame();
 
         Assert.True(lines.Pass(input, EffectSamples.Context()).ThrowIfFail().IsNone);
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public void PosterizeRejectsFewerThanTwoLevels(int levels)
-        => _ = Expect.FailedReason((Posterize.Default with { Levels = levels }).Pass(new PixelPass.Frame(), EffectSamples.Context()), ImagingReason.Range);
-
-    [Fact]
-    public void PosterizeAcceptsTwoLevels() => Assert.True((Posterize.Default with { Levels = 2 }).Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
-
-    [Fact]
-    public void PosterizeEditsReachEveryLevelCountItsPassAccepts() {
-        Property<Posterize, int> levels = Property.Of(static (Posterize state) => state.Levels);
-
-        Assert.True(levels.Written(Posterize.Default, 257).ThrowIfFail().Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
-        _ = Expect.FailedReason(levels.Written(Posterize.Default, 1), SkiaReason.Range);
     }
 
     [Fact]

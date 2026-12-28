@@ -8,7 +8,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using SixLabors.ImageSharp.Processing.Processors.Quantization;
 
 namespace Rasm.Imaging.Quantization;
 
@@ -112,36 +111,12 @@ public sealed partial class Dither {
     public Either<ThresholdMap, DiffusionKernel> Pattern { get; }
 }
 
-public closed record PaletteSource {
-    public sealed record Reduced(Option<int> Colors) : PaletteSource {
-        public int Count => int.Clamp(Colors.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors);
-    }
-
-    public sealed record Mapped(PixelPass Lights) : PaletteSource;
-}
-
 public closed record QuantizationScheme {
     public sealed record Uniform(Quantizer Levels, Dither Method, float Amount, uint Period = 0u) : QuantizationScheme {
         public Transfer Encoding { get; init; } = new Transfer.Linear();
         public float Evenness { get; init; }
     }
 
-    public sealed record Posterized : QuantizationScheme {
-        public Quantizer Levels { get; }
-        public float Amount { get; }
-        public float PreserveHue { get; }
-        public float Cell { get; }
-        public Transfer Encoding { get; init; } = new Transfer.Linear();
-
-        private Posterized(Quantizer levels, float amount, float preserveHue, float cell) => (Levels, Amount, PreserveHue, Cell) = (levels, amount, preserveHue, cell);
-
-        [MethodShape]
-        public static Fin<Posterized> Validated(Quantizer levels, float amount, float preserveHue, float cell)
-            => Fault.Unless(cell > 0f && TensorPrimitives.IsFiniteAll([cell, amount, preserveHue]), ImagingReason.Range,
-                (amount, preserveHue, cell)).Map(_ => new Posterized(levels, amount, preserveHue, cell));
-    }
-
-    public sealed record Palette(PaletteSource Source, Dither Method, float Strength, uint Period = 0u) : QuantizationScheme;
     public sealed record Jpeg(RasterCodec.Jpeg Codec, int Generations, Option<PixelExtent> Coded, Transfer Encoding) : QuantizationScheme {
         public Option<PixelExtent> Shown { get; init; }
     }

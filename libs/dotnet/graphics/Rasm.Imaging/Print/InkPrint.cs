@@ -1,58 +1,24 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using static Rasm.Imaging.Media.MediaTypes;
 
-namespace Rasm.Imaging.Effects;
+namespace Rasm.Imaging.Print;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("Fixed marks a print head sets one by one")]
 public sealed record Rasterizing(Print_raster Marks, Plate_diffusion Diffusion);
 
-public closed record Printing : ProceduralField {
-    public sealed record InkFilms(Print_process Process) : Printing;
-
-    public sealed record ScreenTile(Print_screen Screen, int Rounds, Option<PixelPass> Picture = default) : Printing;
-
-    public sealed record ScreenTiles(Seq<PixelPass> Tiles) : Printing;
-
-    public sealed record SeparationTable(Print_process Process) : Printing;
-
-    public sealed record SheetRelief(Print_process Process, Paper_sheet Paper) : Printing;
-
-    public sealed record LampTable(Print_illuminant Illumination) : Printing;
-
-    public sealed record SheetMaterial(Sheet Print) : Printing {
-        public (PixelPass Reflectance, PixelPass Relief, PixelPass Transmission) Planes(PixelExtent extent) {
-            PixelPass whole = new PixelPass.Generated(extent, this);
-            return (Plane(0), Plane(1), Plane(2));
-
-            PixelPass Plane(int index) => new PixelPass.Generated(extent, new Slice(whole, index));
-        }
-    }
-
-    public sealed record Sheet(PixelPass Picture, Print_process Process, Paper_sheet Paper, int Rounds) : Printing {
-        public Option<Rasterizing> Raster { get; init; }
-        public Option<PixelPass> Bends { get; init; }
-        public Option<PixelPass> ScreenPicture { get; init; }
-        public Option<PixelPass> Relief { get; init; }
-        public Seq<Photocopier> Copies { get; init; }
-        public Option<Scanned_sheet> Scan { get; init; }
-        public Option<Print_illuminant> Illumination { get; init; }
-    }
-}
-
 public sealed record InkPrint(
     [property: Description("Inks, plates with their screens, press and stock")] Print_process Process) : IEffect<InkPrint>, IDomains<InkPrint> {
     public static Seq<DomainRule<InkPrint>> Domains { get; } = [
-        DomainRule.Of(static (InkPrint state) => state.Width, static _ => Scale.Length.Above(0d) with { Usual = Some((0.03d, 0.6d)) }),
         DomainRule.Of(static (InkPrint state) => state.Generations, static _ => Scale.Count.Above(0d) with { Usual = Some((1d, 8d)) }),
         DomainRule.Of(static (InkPrint state) => state.Relief, static _ => EffectFiles.Picture),
     ];
@@ -98,12 +64,12 @@ public sealed record InkPrint(
 
     private static InkPrint Struck(Print_process process, Print_raster marks, Plate_diffusion diffusion) => new(process) { Raster = Some(new Rasterizing(marks, diffusion)) };
 
-    private static InkPrint On(Paper_sheet sheet) => Default with { Sheet = sheet, Width = UnitsNet.Length.FromMeters((decimal)sheet.size.X) };
+    private static InkPrint On(Paper_sheet sheet) => Default with { Sheet = sheet };
 
     // --- [SETTINGS]
 
-    [Description("Width of sheet the picture shows, smaller widths enlarging every dot, fiber and crease")]
-    public UnitsNet.Length Width { get; init; } = UnitsNet.Length.FromMeters(0.1m);
+    [Description("Width of the whole picture on paper, in place of the size it is printed at. Smaller widths enlarge every dot, fiber and crease")]
+    public Option<UnitsNet.Length> Width { get; init; }
 
     [Description("Folds, wear, age and light of the printed sheet")]
     public Paper_sheet Sheet { get; init; } = paper_sheet_flat;
@@ -144,7 +110,7 @@ public sealed record InkPrint(
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         PixelExtent canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent);
-        double width = Width.Meters.ToDouble();
+        double width = (Width || context.PrintWidth).Map(static across => across.Meters.ToDouble()).IfNone(Sheet.size.X);
         float texel = (float)(width / canvas.Width);
         Paper_sheet sheet = Fitted ? Sheet with { size = new Vector2(canvas.Width, canvas.Height) * texel } : Sheet;
         ColorEncoding light = ColorMetadata.LinearSrgb.Encoding;

@@ -7,6 +7,7 @@ using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using NodaTime;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Print;
 using Rasm.Imaging.Quantization;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Render;

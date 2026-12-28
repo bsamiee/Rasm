@@ -9,6 +9,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Print;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
@@ -256,7 +257,7 @@ public static partial class ShaderTypes {
 
     internal static partial Light_leak Parameters(this LightLeak source, Vector3 color, float angle, float time, float exposure);
 
-    internal static partial Engraving Parameters(this Finishing.Engraving source, uint relief);
+    internal static partial Engraving Parameters(this Printing.Engraving source, uint relief);
 
     internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
 
@@ -290,9 +291,9 @@ public static partial class ShaderTypes {
 
     internal static partial Foreground_estimate Parameters(this ImageFilter.Foreground source, uint refined);
 
-    internal static partial Mosaic_finish Finish(this ProceduralField.MosaicCells source);
+    internal static partial Mosaic_finish Finish(this Tiling.MosaicCells source);
 
-    internal static partial Mosaic_finish Finish(this ProceduralField.MosaicSites source);
+    internal static partial Mosaic_finish Finish(this Tiling.MosaicSites source);
 
     internal static metal_distribution_parameters Parameters(this Distribution source, Func<PixelPass, metal_table_texture> bind)
         => source switch {

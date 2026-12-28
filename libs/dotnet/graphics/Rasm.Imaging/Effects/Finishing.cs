@@ -1,13 +1,12 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -21,8 +20,6 @@ public closed record Finishing : ProceduralField {
     public sealed record EncodeGain(PixelPass Standard, PixelPass Alternate, GainMap Map, Gamut Gamut) : Finishing;
     public sealed record DecodeGain(PixelPass Standard, PixelPass Gain, GainMap Map, float Weight) : Finishing;
     public sealed record Leak(LightLeak Settings, Vector3 Color, float Time, float Exposure) : Finishing;
-    public sealed record Engraving(PixelPass Picture, PixelPass Palette, Option<(EngravingRelief Kind, PixelPass Picture)> Relief,
-        Engraved_lines First, Engraved_lines Crossing, float Spacing, float Bend) : Finishing;
 }
 
 public sealed record Deband(
@@ -158,36 +155,4 @@ public sealed record LightLeak([property: Range(0d, double.PositiveInfinity)] fl
            select exposure is 0f || Openings is 0
                ? Option<EffectResult>.None
                : Some(context.Light(new Finishing.Leak(this, context.Working.Linear(Color).AsVector3(), (float)Clock.At(context).Held.TotalSeconds, exposure)));
-}
-
-[SmartEnum]
-public sealed partial class EngravingRelief {
-    public static readonly EngravingRelief Height = new();
-    public static readonly EngravingRelief Normal = new();
-}
-
-public sealed record LineEngraving : IEffect<LineEngraving>, IDomains<LineEngraving> {
-    public static LineEngraving Default { get; } = new();
-
-    public static Seq<DomainRule<LineEngraving>> Domains { get; } = [
-        DomainRule.Of(static (LineEngraving state) => state.Map, static _ => EffectFiles.Picture),
-    ];
-
-    public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
-    public Engraved_lines First { get; init; } = MediaTypes.engraved_lines_first;
-    public Engraved_lines Crossing { get; init; } = MediaTypes.engraved_lines_crossing;
-    public Unicolour Ink { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);
-    public Unicolour Paper { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
-    public float Bend { get; init; } = 1f;
-    public Option<string> Map { get; init; }
-    public EngravingRelief Relief { get; init; } = EngravingRelief.Height;
-
-    public EffectNeeds Needs => new() { Images = Map.ToSeq() };
-
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => from valid in Fault.Unless((float)Spacing > 0f && float.IsFinite(Bend), ImagingReason.Range, (Spacing, Bend))
-           from map in Map.Traverse(context.Image).As()
-           from palette in context.Table([Ink, Paper])
-           select Some(context.Picture(new Finishing.Engraving(
-               input, palette, map.Map(frame => (Relief, PixelPass.Of(frame))), First, Crossing, (float)Spacing.Pixels(context.Extent), Bend)));
 }
