@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
 public import ShadingLayout
@@ -12,19 +13,18 @@ internal enum FinishFunction: String, EffectFunction {
     case glitter
     case coat = "metallic_coat"
     case sweep = "specular_sweep"
-    case glare = "point_glare"
 
     var usage: Shader.UsageType {
         switch self {
         case .foil, .glitter: .layerEffect
-        case .coat, .sweep, .glare: .colorEffect
+        case .coat, .sweep: .colorEffect
         }
     }
 
     var dithersColor: Bool {
         switch self {
         case .foil, .coat: true
-        case .glitter, .sweep, .glare: false
+        case .glitter, .sweep: false
         }
     }
 }
@@ -224,10 +224,17 @@ public enum SurfaceFinishEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(tint) }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = shader_glare(
-                center: position.resolve(frame.context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(max(intensity, 0)) : 0, arms: Float(max(arms, 0)),
-                sharpness: max(sharpness, 0), core: max(core, 0.001), star: max(star, 0))
-            return EffectDraw(FinishFunction.glare, record, colors: [frame.context.resolveRGBA(tint ?? .white)])
+            let side = Float(max(1, frame.bounds.size.shortSide))
+            let color = frame.context.resolveLinearSRGB(tint ?? .white)
+            let place = position.resolve(frame.context)
+            let size = (radius.isFinite ? Float(max(radius, 0)) : 0) / side
+            let middle = max(core, 0.001) * size
+            var spikes = imaging_flare_element(.star, light: SIMD3(repeating: max(star, 0)), size: size)
+            (spikes.spikes, spikes.sharpness, spikes.falloff) = (UInt32(max(arms, 0)), max(sharpness, 0), 2)
+            let lamp = imaging_lamp(
+                at: UnitPoint(x: CGFloat(place.x), y: CGFloat(place.y)), in: frame.bounds.size,
+                light: SIMD3(color.x, color.y, color.z) * color.w * (intensity.isFinite ? Float(max(intensity, 0)) : 0), radius: 0.25 * middle)
+            return EffectDraw(lamp: lamp, through: Lens_pupil(), elements: [imaging_flare_element(.glow, light: .one, size: middle)] + (arms > 0 ? [spikes] : []))
         }
     }
 }

@@ -6,41 +6,6 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum ImageLightPath: Sendable {
-    public static func visibility(_ record: Flare_occlusion, through depth: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
-        let diameter = (2 * Double(record.radius)).rounded(.up)
-        let extent =
-            switch Int(exactly: diameter) {
-            case let diameter? where diameter >= 0 && diameter < depth.device.maximumTexture2DExtent: diameter + 1
-            default: throw RenderingError.unmet(.parameters)
-            }
-        let aperture = try ImageGPU.surface(depth, width: extent, height: extent)
-        let measured = try record.passes(through: depth, into: aperture)
-        switch extent {
-        case 1: return (aperture, measured)
-        default:
-            let columns = try ImageGPU.surface(aperture, height: 1)
-            let visible = try ImageGPU.surface(columns, width: 1)
-            return (visible, measured + [ImageGPU.kernel("image_sum", into: columns, reading: [aperture]), ImageGPU.kernel("image_sum", into: visible, reading: [columns])])
-        }
-    }
-
-    public static func reflections(of faces: [Lens_face], on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
-        try RenderingError.require(2...Lens_prescription.maximumFaces ~= faces.count, .capacity(faces.count, limit: Lens_prescription.maximumFaces))
-        var lens = Lens_prescription()
-        lens.count = UInt32(faces.count)
-        withUnsafeMutableBytes(of: &lens.faces) { bytes in faces.withUnsafeBytes { source in unsafe bytes.copyMemory(from: source) } }
-        return try reflections(of: lens, on: device)
-    }
-
-    public static func reflections(of lens: Lens_prescription, on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
-        let faces = Int(lens.count)
-        try RenderingError.require(2...Lens_prescription.maximumFaces ~= faces, .capacity(faces, limit: Lens_prescription.maximumFaces))
-        let table = try ImageGPU.texture(on: device, width: Lens_prescription.reflectionColumns, height: faces * (faces - 1) / 2, format: .rgba32Float, storage: .private, usage: [.shaderRead, .shaderWrite])
-        return (table, [ImageGPU.kernel("lens_ghosts", into: table, buffers: [.value(lens)])])
-    }
-}
-
 public struct DefocusLevels: Sendable {
     private static let widestGather: Float = 5
 
@@ -137,13 +102,6 @@ public enum ImageOptics: Sendable {
         }
     }
 
-    public static func ghosts(narrow: any MTLTexture, wide: any MTLTexture, into target: any MTLTexture, settings: Ghost_copies) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([narrow, wide], target)
-        try RenderingError.require(
-            (0...).contains(settings.count) && (0...1).contains(settings.modulation) && settings.first.isFinite && settings.last.isFinite && settings.shift.isFinite, .parameters)
-        return [ImageGPU.kernel("ghost_copies", into: target, reading: [narrow, wide], buffers: [.value(settings)])]
-    }
-
     public static func radiusMagnitudes(from signedRadii: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([signedRadii], target)
         return [ImageGPU.kernel("defocus_magnitude", into: target, reading: [signedRadii])]
@@ -226,73 +184,6 @@ public enum ImageOptics: Sendable {
         try RenderingError.require(target.pixelFormat == .r16Float, .pixelFormat(.r16Float))
         try RenderingError.require(target.width == 1 && target.height == 1, .parameters)
         return [ImageGPU.kernel("present_copy", into: target, reading: [meter])]
-    }
-}
-
-// --- [LIGHT] ---------------------------------------------------------------------------
-
-extension Flare_layer: ImageKernel {
-    public static let function = "flare_layer"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        let limit = Int(flare_ghost_limit)
-        try RenderingError.require(Int(ghost_count) <= limit, .capacity(Int(ghost_count), limit: limit))
-        try RenderingError.require(
-            bar_falloff.isFinite && bar_falloff >= 0 && ghost_count >= 0 && (ghost_count == 0 || (ghost_spacing.isFinite && ghost_spacing > 0)) && (0...1).contains(ghost_variation)
-                && ghost_softness.isFinite && ghost_softness >= 0 && starburst_density.isFinite && starburst_density >= 0
-                && (starburst_gain == 0 || (starburst_sharpness.isFinite && starburst_sharpness >= 0)) && lens.pupil.isUsable, .parameters)
-    }
-
-    public func passes(spectrum: ImageColorTable, visibility: (any MTLTexture)? = nil, reflections: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let ramps = [spectra.hotspot, spectra.starburst, spectra.bar, spectra.ring, spectra.ghosts]
-        try RenderingError.require(
-            spectrum.texture.height == 1
-                && ramps.allSatisfy { (ramp: Flare_ramp) in
-                    let samples = UInt64(ramp.first)..<(UInt64(ramp.first) + UInt64(ramp.count))
-                    return samples.isEmpty || (samples.upperBound <= UInt64(spectrum.count) && (0...0.5).contains(ramp.offset))
-                }, .parameters)
-        try ImageGPU.match([], target, sampling: [spectrum.texture, visibility, reflections].compactMap(\.self))
-        return [try Pass(self, into: target, reading: [spectrum.texture, visibility], attaching: [(\.reflections, reflections)])]
-    }
-
-    public func passes(
-        spectrum: ImageColorTable, occludedBy depth: any MTLTexture, reflections: (any MTLTexture)? = nil, radius: Float? = nil, into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] {
-        let aperture = Flare_occlusion(anchor: anchor, radius: radius ?? hotspot_size * Float(min(target.width, target.height)))
-        let visible = try ImageLightPath.visibility(aperture, through: depth)
-        return try visible.passes + passes(spectrum: spectrum, visibility: visible.texture, reflections: reflections, into: target)
-    }
-}
-
-extension Flare_occlusion: ImageKernel {
-    public static let function = "flare_occlusion"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(radius.isFinite && radius >= 0, .parameters) }
-
-    public func passes(through depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, sampling: [depth])] }
-}
-
-extension Ray_occlusion: ImageKernel {
-    public static let function = "ray_occlusion"
-
-    public func passes(from light: any MTLTexture, through depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try ImageGPU.pass(self, into: target, matching: [light], sampling: [depth])]
-    }
-}
-
-extension Ray_march: ImageKernel {
-    public static let function = "ray_march"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        let limit = Int(ray_sample_limit)
-        try RenderingError.require(1...limit ~= Int(samples), .capacity(Int(samples), limit: limit))
-        try RenderingError.require(
-            falloff.isFinite && falloff >= 0 && reach.isFinite && reach >= 0 && gain.isFinite && gain >= 0 && (0...1).contains(jitter) && density.isFinite && density >= 0, .parameters)
-    }
-
-    public func passes(from light: any MTLTexture, tint: ImageColorTable? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([light], target, sampling: [tint?.texture].compactMap(\.self))
-        return [try Pass(self, into: target, reading: [light, tint?.texture])]
     }
 }
 

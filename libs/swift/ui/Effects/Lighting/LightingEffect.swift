@@ -74,21 +74,11 @@ public enum LightingEffect: Sendable {
         public var fringe: Float = 0.055
         public var followsPointer: Bool = true
 
-        fileprivate func sampled(fitting width: Int = .max) -> (spectra: Flare_spectra, colors: [SIMD4<Float>]) {
+        fileprivate func sampled(tint: SIMD4<Float>, ghosts tinted: SIMD4<Float>) -> (ramps: [imaging_flare_ramp], colors: [SIMD4<Float>]) {
             let stages = [hotspot, starburst, bar, ring, ghosts]
-            let counts = stages.map { stage -> Int in stage.samples.count }
-            let limit = width / stages.count
-            let fits = counts.reduce(0, +) <= width
-            let ramps = stages.map { stage -> [SIMD4<Float>] in
-                switch (fits, stage.samples.count) {
-                case (false, let count) where count > limit: Stage(spectrum: stage.spectrum, sampleCount: limit).samples
-                default: stage.samples
-                }
-            }
-            let sizes = ramps.map(\.count)
-            let starts = sizes.reductions(0, +)
-            let records = zip(starts, sizes).map { first, count in Flare_ramp(first: UInt32(first), count: UInt32(count), offset: 0) }
-            return (Flare_spectra(hotspot: records[0], starburst: records[1], bar: records[2], ring: records[3], ghosts: records[4]), ramps.flatMap(\.self))
+            let starts = stages.map(\.samples.count).reductions(0, +)
+            let ramps = zip(starts, stages).map { first, stage in imaging_flare_ramp(first: UInt32(first), count: UInt32(stage.samples.count), offset: 0) }
+            return (ramps, stages.dropLast().flatMap { stage in stage.samples.map { color in color * tint } } + ghosts.samples.map { color in color * tinted })
         }
     }
 
@@ -323,7 +313,7 @@ public enum LightingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct LensFlare: RenderedEffect {
+    @MemberwiseInit(.public) public struct LensFlare: DrawnEffect {
         public var lightOrigin: UnitPoint = UnitPoint(x: 0.3, y: 0.4)
         public var intensity: CGFloat = 1
         public var streakScale: CGFloat = 0.486 * 16 / 9
@@ -345,65 +335,45 @@ public enum LightingEffect: Sendable {
         public var drivers: EffectDriver { (appearance.followsPointer ? EffectDriver.hover : []).union(appearance.shimmerRate != 0 && appearance.starburst.gain > 0 ? .clock : []) }
         public var authoredColors: Set<Color> { .stated(primaryTint, ghostTint) }
 
-        private func record(pixels: SIMD2<Float>, spectra: Flare_spectra, context: EffectContext) -> Flare_layer {
-            let origin = appearance.followsPointer ? context.interaction.location(resting: lightOrigin) : lightOrigin
-            let side = max(1, pixels.min())
-            var record = Flare_layer()
-            record.lens.pupil = Lens_pupil(iris: iris.record, axial_color: appearance.fringe, spherical: 0, coma: 0, astigmatism: 0, barrel: 0, swirl: 0)
-            record.anchor.position = SIMD2(Float(origin.x), Float(origin.y)) * pixels
-            record.streaks = .field(octaves: 1)
-            record.field = metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Self.self)
-            record.draws = metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Flare_layer.self)
-            record.frame = GeneratedLayer.centered(in: pixels).frame
-            record.spectra = spectra
-            let gain = { (stage: FlareAppearance.Stage) in max(0, stage.gain) * Float(max(0, intensity)) }
-            (record.hotspot_gain, record.hotspot_size, record.hotspot_band) = (
-                gain(appearance.hotspot), Float(max(0, hotspotRadius)), max(0, appearance.hotspotSoftness) * Float(max(0, hotspotRadius)) * side
-            )
-            (record.starburst_gain, record.starburst_length) = (gain(appearance.starburst), max(0, appearance.starburstLength))
-            (record.starburst_density, record.starburst_sharpness) = (max(0, appearance.starburstDensity), max(0, appearance.starburstSharpness))
-            record.shimmer = Float(context.time) * appearance.shimmerRate
-            (record.bar_gain, record.bar_length, record.bar_thickness) = (gain(appearance.bar), Float(max(0, streakScale)), Float(max(0, barWidth)) * side)
-            (record.bar_turn, record.bar_falloff) = (appearance.barDirection.direction, Float(max(0, barFalloff)))
-            (record.ring_gain, record.ring_radius, record.ring_width) = (gain(appearance.ring), Float(max(0, ringRadius)), Float(max(0, ringWidth)))
-            (record.ring_band, record.ring_magnification) = (max(1, 0.25 * Float(max(0, ringWidth)) * side), appearance.ringMagnification)
-            (record.ghost_gain, record.ghost_size, record.ghost_softness) = (gain(appearance.ghosts), Float(max(0, ghostRadius)) * side, Float(max(0, ghostSoftness)))
-            (record.ghost_first, record.ghost_last) = (appearance.ghostSpan.x, appearance.ghostSpan.y)
-            (record.ghost_variation, record.ghost_count) = (min(max(0, appearance.ghostVariation), 1), Int32(min(max(0, ghosts), Int(flare_ghost_limit))))
-            record.ghost_spacing = Float(max(0.01, ghostSpacing))
-            return record
+        private func elements(_ ramps: [imaging_flare_ramp], at time: Double) -> [imaging_flare_element] {
+            func placed(_ index: Int, _ stage: FlareAppearance.Stage, _ shape: imaging_flare_shape, size: CGFloat, from first: Float = 1, to last: Float? = nil) -> imaging_flare_element {
+                var element = imaging_flare_element(shape, light: SIMD3(repeating: max(0, stage.gain)), size: Float(max(0, size)), from: first, to: last)
+                element.colors = ramps[index]
+                element.seed = metal_seed_parameters(seed: Int32(bitPattern: seed), draw: UInt32(index), stream: Self.self)
+                return element
+            }
+            var glow = placed(0, appearance.hotspot, .glow, size: hotspotRadius)
+            glow.softness = max(0, appearance.hotspotSoftness) * glow.size
+            var star = placed(1, appearance.starburst, .star, size: CGFloat(appearance.starburstLength))
+            (star.falloff, star.rays, star.sharpness) = (2, max(0, appearance.starburstDensity), max(0, appearance.starburstSharpness))
+            star.shimmer = Float(time) * appearance.shimmerRate
+            var streak = placed(2, appearance.bar, .streak, size: streakScale)
+            (streak.width, streak.falloff, streak.turn) = (Float(max(0, barWidth)), Float(max(0, barFalloff)), Float((appearance.barDirection - .degrees(90)).radians))
+            var ring = placed(3, appearance.ring, .ring, size: ringRadius, from: appearance.ringMagnification)
+            (ring.width, ring.softness) = (Float(max(0, ringWidth)), 0.25 * Float(max(0, ringWidth)))
+            var opening = placed(4, appearance.ghosts, .opening, size: ghostRadius, from: appearance.ghostSpan.x, to: appearance.ghostSpan.y)
+            (opening.copies, opening.spacing) = (UInt32(min(max(0, ghosts), Int(imaging_flare_copy_limit))), Float(max(0.01, ghostSpacing)))
+            (opening.variation, opening.softness) = (min(max(0, appearance.ghostVariation), 1), Float(max(0, ghostSoftness)) * opening.size)
+            return [glow, star, streak, ring, opening].filter { element in element.light.x > 0 && element.size > 0 && element.copies > 0 }
         }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let coatings = appearance.sampled()
+            let origin = appearance.followsPointer ? frame.context.interaction.location(resting: lightOrigin) : lightOrigin
+            let coatings = appearance.sampled(tint: frame.context.resolveLinearSRGB(primaryTint ?? .white), ghosts: frame.context.resolveLinearSRGB(ghostTint ?? .white))
             return EffectDraw(
-                LightFunction.lensFlare, record(pixels: SIMD2(Float(frame.bounds.size.width), Float(frame.bounds.size.height)), spectra: coatings.spectra, context: frame.context),
-                payload: Data(elements: coatings.colors), colors: [frame.context.resolveRGBA(primaryTint ?? .white), frame.context.resolveRGBA(ghostTint ?? .white)])
-        }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            try textures.destination.requireExtent(of: [source])
-            let coatings = appearance.sampled(fitting: graph.commandQueue.device.maximumTexture2DExtent)
-            let tints = (frame.context.resolveLinearSRGB(primaryTint ?? .white), frame.context.resolveLinearSRGB(ghostTint ?? .white))
-            let tinted = coatings.colors.enumerated().map { index, color in SIMD4(color.x, color.y, color.z, 1) * (UInt32(index) >= coatings.spectra.ghosts.first ? tints.1 : tints.0) }
-            let flare = record(pixels: SIMD2(Float(source.width), Float(source.height)), spectra: coatings.spectra, context: frame.context)
-            let format = LightingEffect.spreadFormat(source, textures.destination)
-            let layer = try textures.session.resources(of: Self.self, for: (source.width, source.height, format), in: graph) { allocator throws(RenderingError) in
-                try allocator.texture(width: source.width, height: source.height, pixelFormat: format, label: "Light.Flare")
-            }
-            let table = try ImageColorTable(tinted, on: graph.commandQueue.device)
-            let settings = LightingEffect.join(frame.context, source: source, destination: textures.destination, intensity: 1)
-            try EffectLibrary.encode(
-                flare.passes(spectrum: table, into: layer) + ImageOptics.glareJoin(source, spread: layer, into: textures.destination, settings: settings), into: &graph, label: "Effects.LensFlare")
+                lamp: imaging_lamp(at: origin, in: frame.bounds.size, light: SIMD3(repeating: Float(max(0, intensity))), radius: Float(max(0, hotspotRadius))),
+                through: Lens_pupil(iris: iris.record, axial_color: appearance.fringe, spherical: 0, coma: 0, astigmatism: 0, barrel: 0, swirl: 0),
+                elements: elements(coatings.ramps, at: frame.context.time), colors: coatings.colors)
         }
     }
 
-    @MemberwiseInit(.public) public struct GodRays: RenderedEffect {
+    @MemberwiseInit(.public) public struct GodRays: DrawnEffect {
         public var lightOrigin: UnitPoint = .center
         public var density: CGFloat = 1
         public var decay: CGFloat = 1
         public var weight: CGFloat = 0.55
+        public var lampRadius: CGFloat = 0
+        public var shade: CGFloat = 0
         public var tint: Color? = .white
         public var thresholdStops: CGFloat = CGFloat(log2(0.6))
         public var falloff: CGFloat = 2
@@ -415,45 +385,25 @@ public enum LightingEffect: Sendable {
         public var drivers: EffectDriver { from.drivers }
         public var authoredColors: Set<Color> { .stated(tint) }
 
-        private func march(over extent: SIMD2<Float>, in frame: EffectFrame) -> Ray_march {
-            let position = SIMD2(Float(lightOrigin.x), Float(lightOrigin.y)) * extent
-            return Ray_march(
-                anchor: .init(camera: .init(), target: .zero, position: position, projected: 0), seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Self.self),
-                reach: simd_length(extent) * Float(min(max(reach, 0), 1)), jitter: Float(min(max(jitter, 0), 1)), gain: Float(max(weight, 0)),
-                falloff: Float(max(falloff, 0)) - Float(log2(min(max(decay, 0.001), 1))), samples: UInt32(min(frame.reads(), Int(ray_sample_limit))), density: Float(min(max(density, 0), 1.5)))
+        private func shafts(over extent: SIMD2<Float>, in frame: EffectFrame) -> imaging_shafts {
+            let lamp = imaging_lamp(
+                at: lightOrigin, in: CGSize(width: CGFloat(extent.x), height: CGFloat(extent.y)), light: SIMD3(repeating: Float(max(weight, 0))), radius: Float(max(lampRadius, 0)))
+            return imaging_shafts(
+                lamp: lamp, reach: simd_length(extent) / max(extent.min(), 1) * Float(min(max(reach, 0), 1)), density: Float(min(max(density, 0), 1.5)),
+                falloff: Float(max(falloff, 0)) - Float(log2(min(max(decay, 0.001), 1))), jitter: Float(min(max(jitter, 0), 1)),
+                samples: UInt32(min(frame.reads(), Int(imaging_shafts_sample_limit))), shade: Float(min(max(shade, 0), 1)), seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Self.self))
         }
 
         private func emission(in context: EffectContext) -> shader_light_source { LightingEffect.emission(Float(exp2(thresholdStops)), knee: 0.1, coverage: from, context: context) }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = EffectsLayout.shader_god_rays(source: emission(in: frame.context), march: march(over: SIMD2(Float(frame.bounds.size.width), Float(frame.bounds.size.height)), in: frame))
-            let span = CGFloat(record.march.density)
+            let record = EffectsLayout.shader_god_rays(source: emission(in: frame.context), shafts: shafts(over: SIMD2(Float(frame.bounds.size.width), Float(frame.bounds.size.height)), in: frame))
+            let span = CGFloat(record.shafts.density)
             let reach = CGSize(
                 width: frame.bounds.size.width * max(abs(lightOrigin.x), abs(1 - lightOrigin.x)) * span, height: frame.bounds.size.height * max(abs(lightOrigin.y), abs(1 - lightOrigin.y)) * span)
             return EffectDraw(LightFunction.godRays, record, colors: [frame.context.resolveColor(tint, fallback: \.primaryInk)], images: [from.picture(in: frame.bounds.size)?.image], reach: reach)
         }
 
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            try RenderingError.require(!from.readsPicture || textures.picture != nil, .requiredInput)
-            try textures.destination.requireExtent(of: [source])
-            let march = march(over: SIMD2(Float(source.width), Float(source.height)), in: frame)
-            let color = EffectContext.convertLinearDisplayP3(frame.context.resolveColor(tint, fallback: \.primaryInk), to: .extendedLinearSRGB)
-            switch (march.gain, color.w) {
-            case (...0, _), (_, ...0): try EffectDraw.unchanged.encode(source: source, destination: textures.destination, context: frame.context, into: &graph)
-            default:
-                let format = LightingEffect.spreadFormat(source, textures.destination)
-                let selected = try LightingEffect.extracted(
-                    source, mask: textures.picture, selection: emission(in: frame.context), format: format, context: frame.context, session: textures.session, into: &graph)
-                let rays = try textures.session.resources(of: Self.self, for: (source.width, source.height, format), in: graph) { allocator throws(RenderingError) in
-                    try allocator.texture(width: source.width, height: source.height, pixelFormat: format, label: "Light.Rays")
-                }
-                let settings = LightingEffect.join(frame.context, source: source, destination: textures.destination, intensity: 1)
-                try EffectLibrary.encode(
-                    march.passes(from: selected, into: rays) + ImageOptics.glareJoin(source, spread: rays, into: textures.destination, settings: settings, tint: color), into: &graph,
-                    label: "Effects.LightRays")
-            }
-        }
     }
 
     @MemberwiseInit(.public) public struct RimLight: DrawnEffect {
@@ -667,6 +617,32 @@ public enum LightingEffect: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGSize { fileprivate var shortSide: Float { Float(max(1, min(width, height))) } }
+
+extension imaging_flare_element {
+    internal init(_ shape: imaging_flare_shape, light: SIMD3<Float>, size: Float, from first: Float = 1, to last: Float? = nil) {
+        self.init()
+        (self.shape, self.copies, self.light, self.size) = (shape, 1, .init(light), size)
+        (self.first, self.last, self.spacing) = (first, last ?? first, 1)
+    }
+}
+
+extension imaging_lamp {
+    internal init(at place: UnitPoint, in size: CGSize, light: SIMD3<Float>, radius: Float) {
+        self.init()
+        anchor.position = SIMD2(Float(place.x * size.width), Float(place.y * size.height))
+        (self.light, self.radius) = (.init(light), radius)
+    }
+}
+
+extension EffectDraw {
+    internal init(lamp: imaging_lamp, through pupil: Lens_pupil, elements: [imaging_flare_element], colors: [SIMD4<Float>] = []) {
+        var record = shader_lens_flare(flare: imaging_flare(), lamp: lamp, colors: UInt32(colors.count))
+        record.flare.lens.pupil = pupil
+        record.flare.dust = .field(octaves: 1)
+        record.flare.elements = UInt32(elements.count)
+        self.init(LightFunction.lensFlare, record, payload: Data(elements: colors) + Data(elements: elements))
+    }
+}
 
 extension SurfaceEffect where Self == LightingEffect.Bloom { public static var bloom: Self { Self() } }
 extension SurfaceEffect where Self == LightingEffect.Halation { public static var halation: Self { Self() } }
