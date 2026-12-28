@@ -50,10 +50,9 @@ extension LayerSurface {
     internal var passes: Bool { backing.opacity > 0 && effect_layer_passes(material.surface, content) }
 
     internal func solid(showing content: effect_layer_content) -> Self {
-        let straight = LayerLamp(placement: .distant(toward: SIMD3(0, 0, 1), radius: .degrees(1)), intensity: .pi)
-        return Self(
+        Self(
             profile: LayerProfile(center: profile.center, stretch: profile.stretch, feather: profile.feather, growth: profile.growth), material: .opaque(.theme(\.surface), roughness: 1, index: 1),
-            backing: LayerBacking(thickness: 0), content: content, lighting: LayerLighting(lamps: [straight], room: LayerRoom(intensity: 0)))
+            backing: LayerBacking(thickness: 0), content: content, lighting: .falling(.one, from: .distant(toward: SIMD3(0, 0, 1), radius: .degrees(1))))
     }
 
     internal var colors: Set<Color> { (material.color?.authored ?? []).union(lighting?.colors ?? []) }
