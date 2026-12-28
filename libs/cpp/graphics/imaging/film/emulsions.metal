@@ -91,20 +91,11 @@ struct Film_response {
 };
 
 struct Film_curve {
+    static constexpr constant uint halvings = FLT_MANT_DIG;
     const constant Film_stock* stock;
     Film_development development;
     float grade = 1.0F;
     float4 pivot = 0.0F;
-
-    template <typename Below>
-    static auto bisected(const float4 low, const float4 high, const Below below) -> float4 {
-        const metal::float2x4 found = fold(Steps<24U>(), metal::float2x4(low, high), [&](const uint, const metal::float2x4 held) {
-            const float4 middle = 0.5F * (held[0] + held[1]);
-            const bool4 under = below(middle);
-            return metal::float2x4(metal::select(held[0], middle, under), metal::select(middle, held[1], under));
-        });
-        return 0.5F * (found[0] + found[1]);
-    }
 
     // --- [LAYERS]
 
@@ -177,7 +168,7 @@ struct Film_curve {
     auto inverse(const float4 image) const -> float4 {
         const float2 range = span();
         const float rising = unexposed() ? -1.0F : 1.0F;
-        return bisected(float4(range.x), float4(range.y), [&](const float4 exposure) { return rising * ((*this)(exposure)-image) < 0.0F; });
+        return bisected<halvings>(Bisection<float4>{float4(range.x), float4(range.y)}, [&](const float4 exposure) { return rising * ((*this)(exposure)-image) < 0.0F; }).middle();
     }
 
     // --- [INHIBITION]
@@ -196,7 +187,7 @@ struct Film_curve {
             return lanes_of<film_layer_limit, float>([&](const int layer) { return exposure[layer] - (lost * developed(float4(exposure[layer])))[layer]; });
         };
         const float widest = metal::max(metal::max3(most.x, most.y, most.z), most.w);
-        return (*this)(widest > 0.0F ? bisected(target, target + widest, [&](const float4 exposure) { return left(exposure) < target; }) : target);
+        return (*this)(widest > 0.0F ? bisected<halvings>(Bisection<float4>{target, target + widest}, [&](const float4 exposure) { return left(exposure) < target; }).middle() : target);
     }
 
     // --- [LIGHT]

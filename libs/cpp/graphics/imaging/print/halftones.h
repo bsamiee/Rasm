@@ -400,13 +400,9 @@ inline auto Screen_mark::reached(const float2 at) const -> float {
     constexpr uint halvings = 14U;
     const float2 full = 0.5F * float2(size);
     const auto beyond = [&](const float share) { return distance(full * metal::powr(float2(share), float2(growth)), at); };
-    const auto halved = [&](const uint, const float2 held) {
-        const float middle = 0.5F * (held.x + held.y);
-        return beyond(middle) > 0.0F ? float2(middle, held.y) : float2(held.x, middle);
-    };
     const auto grown = [&] {
         const float past = beyond(largest);
-        return past > 0.0F ? largest + past : fold(Steps<halvings>(), float2(0.0F, largest), halved).y;
+        return past > 0.0F ? largest + past : bisected<halvings>(Bisection<float>{0.0F, largest}, [&](const float share) { return beyond(share) > 0.0F; }).after;
     };
     return ring > 0.0F ? 2.0F * metal::abs(distance(full * ring, at)) : grown();
 }

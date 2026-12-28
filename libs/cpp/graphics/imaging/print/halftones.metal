@@ -147,11 +147,8 @@ inline auto share_under(const metal::texture2d<float, metal::access::read> sorte
     const float2 ends = fold(Steps<screen_tile_side>(extent.y), float2(INFINITY, -INFINITY), [&](const uint row, const float2 held) {
         return float2(metal::min(held.x, sorted.read(uint2(0U, row)).x), metal::max(held.y, sorted.read(uint2(extent.x - 1U, row)).x));
     });
-    const float2 found = fold(Steps<halvings>(), ends, [&](const uint, const float2 held) {
-        const float middle = 0.5F * (held.x + held.y);
-        return share_under(sorted, middle) < share ? float2(middle, held.y) : float2(held.x, middle);
-    });
-    output.write(float4(found.y), position);
+    const auto found = bisected<halvings>(Bisection<float>{ends.x, ends.y}, [&](const float level) { return share_under(sorted, level) < share; });
+    output.write(float4(found.after), position);
 }
 
 // --- [PLATES]
