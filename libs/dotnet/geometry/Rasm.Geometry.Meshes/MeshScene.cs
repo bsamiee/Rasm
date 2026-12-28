@@ -32,11 +32,10 @@ public sealed unsafe class MeshScene : IDisposable {
             from shapes in placements.TraverseM(static placed => placed.Shape.Held).As()
             let origin = placements.Head.Map(static placed => placed.Origin).IfNone(default((double X, double Y, double Z)))
             from scene in IO.lift(() => {
-                mesh_placement[] stated = Rows<mesh_placement>(placements.Count);
-                placements.Map((placed, index) => new mesh_placement {
+                mesh_placement[] stated = Rows(placements.Map((placed, index) => new mesh_placement {
                     shape = (mesh_shape*)shapes[index], identity = placed.Identity, shelters = placed.Shelters ? 1u : 0u,
                     frame = PinnedMesh.FrameOf(placed.Frame with { Translation = placed.Frame.Translation + From(origin, placed.Origin) }),
-                }).AsSpan().CopyTo(stated);
+                }));
                 nuint refused = 0;
                 nuint* at = &refused;
                 mesh_scene* made = null;
@@ -57,45 +56,31 @@ public sealed unsafe class MeshScene : IDisposable {
     [Description("Nearest place to each point of the scene with its distance in meters, the largest number where none is within reach")]
     public IO<(ReadOnlyMemory<mesh_site> Sites, ReadOnlyMemory<float> Distances)> Nearest(
         ReadOnlyMemory<Vector3> points, float reach, Option<int> body = default, Option<int> except = default, Option<IProgress<double>> progress = default)
-        => from token in cancelToken
-           from found in IO.lift(() => {
-               (mesh_site[] sites, float[] distances) = (Rows<mesh_site>(points.Length), Rows<float>(points.Length));
-               using MemoryHandle pinned = points.Pin();
-               Vector3* first = (Vector3*)pinned.Pointer;
-               return Native.Retained(scene => NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => Checked(NativeMethods.mesh_sites_find(
-                       (mesh_scene*)scene, first, (nuint)points.Length, Index(body), Index(except), reach, cancelled, share, First(sites), First(distances)), reach)))
-                   .Map(_ => ((ReadOnlyMemory<mesh_site>)sites, (ReadOnlyMemory<float>)distances));
+        => Native.Walked(progress, (scene, cancelled, share) => {
+            (mesh_site[] sites, float[] distances) = (Rows<mesh_site>(points.Length), Rows<float>(points.Length));
+            using MemoryHandle pinned = points.Pin();
+            return Checked(NativeMethods.mesh_sites_find((mesh_scene*)scene, (Vector3*)pinned.Pointer, (nuint)points.Length, Index(body), Index(except), reach, cancelled, share, First(sites), First(distances)), reach)
+                .Map(_ => ((ReadOnlyMemory<mesh_site>)sites, (ReadOnlyMemory<float>)distances));
 
-               static uint Index(Option<int> stated) => stated.Match(Some: static index => (uint)index, None: static () => uint.MaxValue);
-           })
-           select found;
+            static uint Index(Option<int> stated) => stated.Match(Some: static index => (uint)index, None: static () => uint.MaxValue);
+        });
 
     [Description("Follows rain over every body, down each face and from one body to the next. The drainage of a scene before a change gives over what no changed body stands in the way of")]
     public IO<MeshDrainage> Drainage(mesh_rain rain, Option<MeshDrainage> before = default, Option<IProgress<double>> progress = default)
-        => from token in cancelToken
-           from followed in IO.lift(() => Native.Retained(scene => {
-               return before.Match(Some: earlier => earlier.Native.Retained(Followed), None: () => Followed(0));
+        => Native.Walked(progress, (scene, cancelled, share) => {
+            return before.Match(Some: earlier => earlier.Native.Retained(Followed), None: () => Followed(0));
 
-               Fin<MeshDrainage> Followed(nint earlier)
-                   => NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => {
-                       mesh_rain stated = rain;
-                       mesh_drainage* made = null;
-                       mesh_drainage** drainage = &made;
-                       return Checked(NativeMethods.mesh_drainage_create((mesh_scene*)scene, &stated, (mesh_drainage*)earlier, cancelled, share, drainage), rain)
-                           .Map(_ => new MeshDrainage((nint)(*drainage)));
-                   });
-           }))
-           select followed;
+            Fin<MeshDrainage> Followed(nint earlier) => Made(rain, static drainage => new MeshDrainage(drainage), made => {
+                mesh_rain stated = rain;
+                return NativeMethods.mesh_drainage_create((mesh_scene*)scene, &stated, (mesh_drainage*)earlier, cancelled, share, (mesh_drainage**)made);
+            });
+        });
 
     public IO<MeshLines> Edges(mesh_edge_search search, Option<IProgress<double>> progress = default)
-        => from token in cancelToken
-           from found in IO.lift(() => Native.Retained(scene => NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => {
-               mesh_edge_search stated = search;
-               mesh_lines* made = null;
-               mesh_lines** lines = &made;
-               return Checked(NativeMethods.mesh_lines_find((mesh_scene*)scene, &stated, cancelled, share, lines), search).Map(_ => new MeshLines((nint)(*lines)));
-           })))
-           select found;
+        => Native.Walked(progress, (scene, cancelled, share) => Made(search, static lines => new MeshLines(lines), made => {
+            mesh_edge_search stated = search;
+            return NativeMethods.mesh_lines_find((mesh_scene*)scene, &stated, cancelled, share, (mesh_lines**)made);
+        }));
 }
 
 public sealed unsafe class MeshLines : IDisposable {
@@ -107,15 +92,11 @@ public sealed unsafe class MeshLines : IDisposable {
 
     [Description("Drawn curves and painted strokes, each a dab where it has one point. A closed one joins its last point to its first")]
     public static IO<MeshLines> Of(params Seq<(ReadOnlyMemory<mesh_line_point> Points, bool Closed)> strokes)
-        => IO.lift(() => {
+        => Loaded.Bind(_ => IO.lift(() => {
             using PinnedMemory pins = new();
-            mesh_line[] stated = [.. strokes.Map(stroke => new mesh_line {
-                points = pins.Of(stroke.Points), count = (nuint)stroke.Points.Length, closed = stroke.Closed ? 1u : 0u,
-            })];
-            mesh_lines* made = null;
-            mesh_lines** lines = &made;
-            return Checked(NativeMethods.mesh_lines_create(pins.Of<mesh_line>(stated), (nuint)stated.Length, lines), nameof(mesh_line)).Map(_ => new MeshLines((nint)(*lines)));
-        }).MapFail(Absent);
+            mesh_line[] stated = Rows(strokes.Map(stroke => new mesh_line { points = pins.Of(stroke.Points), count = (nuint)stroke.Points.Length, closed = stroke.Closed ? 1u : 0u }));
+            return Made(nameof(mesh_line), static lines => new MeshLines(lines), made => NativeMethods.mesh_lines_create(First(stated), (nuint)stated.Length, (mesh_lines**)made));
+        }));
 
     public ReadOnlyMemory<mesh_segment> Segments
         => Native.Retained(static lines => {
