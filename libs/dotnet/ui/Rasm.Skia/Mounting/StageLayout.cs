@@ -616,7 +616,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                     .Bind(held => shown.FocusRing(held.Node)
                         .Map(ring => (ring, Tweens.Fades.Find(new LiveState(held.Node, StyleState.Focused)).Map(fade => (float)fade.At(now)).IfNone(1f)))),
                 Pointer = from at in pointers.At(shown.Pane) from path in pointers.Hover.Head select (path, at),
-                Backed = toHashSet(shown.Index.Values.ToSeq().Filter(static layout => layout.Style.Backdrop.IsSome).Map(static layout => layout.Path)),
+                Backed = shown.Backed,
                 Entering = entering.Filter(session => session.Pane == shown.Pane),
             }) {
             Region = frame.Region,

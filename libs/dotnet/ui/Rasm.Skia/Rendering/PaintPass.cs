@@ -1,4 +1,5 @@
 using Rasm.Editing;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -73,12 +74,13 @@ internal sealed record PaintContext(SKMatrix Device) {
 
 internal sealed record PaintPass(PaintCache Cache, ResourceLease Resources, Painting Painting, PaintAssets Assets) {
     internal Option<(Option<SKImage> Image, SKRect Frame, SKMatrix Device)> Backdrop { get; init; }
+    internal Func<BackdropShape, Option<(SKImage Picture, SKRect Frame)>> Finished { get; init; } = static _ => None;
     internal Option<SKMatrix> RecordingDevice { get; init; }
 
     internal HashSet<Seq<Key>> Moving { get; } = Enclosing(Painting.Shifts.Keys.ToSeq());
 
     private HashSet<Seq<Key>> Changing { get; } = Enclosing(Painting.Shifts.Keys.ToSeq() + Painting.Tones.Keys.ToSeq() + Painting.Scrollers.Keys.ToSeq()
-        + Painting.Overlays.Keys.ToSeq() + Painting.InFlight.ToSeq() + Painting.Backed.ToSeq());
+        + Painting.Overlays.Keys.ToSeq() + Painting.InFlight.ToSeq() + Painting.Backed.Keys.ToSeq());
 
     internal SKMatrix DeviceOf(SKCanvas canvas)
         => RecordingDevice.Fold(canvas.TotalMatrix, static (local, device) => device.PreConcat(local));

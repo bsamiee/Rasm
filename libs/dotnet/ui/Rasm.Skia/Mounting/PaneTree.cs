@@ -19,7 +19,7 @@ namespace Rasm.Skia.Mounting;
 
 internal sealed record PaneTree {
     private readonly Lazy<Seq<(Seq<Key> Path, LivePicture Live, SKSize Footprint, SKRect Frame, SKRect Clip)>> _pictured;
-    private readonly Lazy<(Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
+    private readonly Lazy<(HashMap<Seq<Key>, BackdropShape> Backed, Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
     private readonly Lazy<(HashMap<Seq<Key>, Scroller> Scrollers, HashMap<Seq<Key>, SKPoint> Shifts)> _scrolling;
     private readonly Lazy<SpatialIndex<PlacedNode>> _spatial;
 
@@ -71,6 +71,8 @@ internal sealed record PaneTree {
     internal Seq<LayoutNode> Transiting => Bearing(NodeTrait.Transiting);
     internal Seq<LayoutNode> Shortcuts => Bearing(NodeTrait.Shortcut);
     internal Seq<Seq<Key>> Highlighted => Bearing(NodeTrait.Highlighted).Map(static layout => layout.Path);
+    internal HashMap<Seq<Key>, BackdropShape> Backed => _hosting.Value.Backed;
+
     internal Seq<BackdropShape> Backdrops => _hosting.Value.Backdrops;
     internal HashMap<Key, (SKRect Frame, SKRect Clip)> Placed => _hosting.Value.Placed;
     internal Seq<(SKRect Reach, SKRect Bounds)> Sampling => _hosting.Value.Sampling;
@@ -274,17 +276,24 @@ internal sealed record PaneTree {
         => view.Case<LivePicture>().Bind(static live => live.Rules.Footprint)
             || view.Case<View.Image>().Bind(static image => image.Rules.Footprint);
 
-    private (Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling) Hosting() {
+    private (HashMap<Seq<Key>, BackdropShape> Backed, Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed,
+        Seq<(SKRect Reach, SKRect Bounds)> Sampling) Hosting() {
         Seq<PlacedNode> hosting = Bearing(NodeTrait.Hosting).Choose(layout => At(layout.Path)).Strict();
         SolvedTheme theme = Layout.Cascade.Theme;
         Seq<(PlacedNode Node, BackdropShape Shape)> backdrops = hosting.Choose(held => held.Layout.Style.Backdrop.Map(backdrop => (held, backdrop switch {
             Backdrop.Blur blur => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground) { Radius = theme.Points(blur.Radius) },
             Backdrop.Glass glass => new BackdropShape(backdrop, held.Frame, held.Layout.Corners,
-                held.Layout.Style.Curve, Colors.Ground) { Spacing = theme.Points(glass.Spacing) },
+                held.Layout.Style.Curve, Colors.Ground) {
+                Spacing = theme.Points(glass.Spacing),
+                Transmission = glass.Sheet.Bind(static sheet => sheet.Tint).Bind(tint => held.Layout.Style.Pigment(tint)),
+            },
             Backdrop.Solid => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground),
         }))).Strict();
+        Seq<(Seq<Key> Path, BackdropShape Shape)> placed = backdrops.Map(static held => (held.Node.Layout.Path,
+            Shape: held.Shape with { Frame = held.Node.Place.Transform.MapRect(held.Shape.Frame) })).Strict();
         return (
-            backdrops.Map(static held => held.Shape with { Frame = held.Node.Place.Transform.MapRect(held.Shape.Frame) }).Strict(),
+            toHashMap(placed),
+            placed.Map(static held => held.Shape).Strict(),
             toHashMap(hosting.Choose(static held => held.Layout.View.Case<View.Native>().Map(native =>
                 (native.Control, (held.Place.Transform.MapRect(held.Frame), held.Place.Transform.MapRect(held.Place.Clip)))))),
             backdrops.Choose(static held =>

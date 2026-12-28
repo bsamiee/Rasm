@@ -1,4 +1,5 @@
 using Rasm.Editing;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -25,7 +26,7 @@ public sealed record Painting {
     internal HashMap<Seq<Key>, HashMap<StyleState, float>> Tones { get; init; }
     internal Option<(PlacedNode Node, float Weight)> Ring { get; init; }
     internal Option<(Seq<Key> Path, SKPoint At)> Pointer { get; init; }
-    internal HashSet<Seq<Key>> Backed { get; init; }
+    internal HashMap<Seq<Key>, BackdropShape> Backed { get; init; }
     internal Option<TextSession> Entering { get; init; }
 
     internal Painting(LayoutNode root, Shaping shaping, NodaTime.Duration now) => (Root, Shaping, Now) = (root, shaping, now);

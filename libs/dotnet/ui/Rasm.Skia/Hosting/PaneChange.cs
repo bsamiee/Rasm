@@ -44,6 +44,7 @@ public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corn
     public float Radius { get; init; }
     public float Spacing { get; init; }
     public float Opacity { get; init; } = 1f;
+    public Option<Unicolour> Transmission { get; init; }
 
     public Option<SKRect> Visible(SKRect clip)
         => Some(SKRect.Intersect(Frame, clip)).Filter(static visible => visible is { Width: > 0f, Height: > 0f } && SpatialIndex.Finite(visible));
@@ -52,7 +53,7 @@ public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corn
         Option<float> margin = Backdrop switch {
             Backdrop.Solid => None,
             Backdrop.Blur => Some(Radius * FilterFunction.Blur.Reach),
-            Backdrop.Glass glass => Some(glass.Refraction.Map(static scale => float.Abs(scale) / 2f).IfNone(0f)),
+            Backdrop.Glass glass => Some(glass.Sheet.Map(sheet => sheet.Bend(Corners.Largest)).IfNone(0f)),
         };
         return from padding in margin
                from visible in Visible(clip)

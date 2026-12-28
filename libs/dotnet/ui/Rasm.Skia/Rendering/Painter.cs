@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
@@ -25,6 +26,14 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 
     public IO<Unit> Draw(SKCanvas canvas, Painting painting, Seq<SKRect> damage, Option<(SKImage Image, SKRect Frame)> backdrop = default, bool nativeBackdrop = false)
         => DrawRetained(canvas, painting, damage, backdrop, nativeBackdrop).Map(static lease => lease.Using(static _ => unit));
+
+    public IO<ResourceLease> Render(SKCanvas canvas, Painting painting, PaneBackdrop backdrop, Option<Seq<SKRect>> damage = default, float opacity = 1f)
+        => IO.lift(() => Retaining(resources => float.Clamp(opacity, 0f, 1f) switch {
+            > 0f and var alpha => Painted(canvas, _cache, resources, painting, backdrop.Native ? None : Some(backdrop.Behind.Match(
+                Some: static held => (Image: Some(held.Picture), held.Frame),
+                None: () => (Image: Option<SKImage>.None, Frame: painting.Bounds))), alpha, damage, finished: backdrop.Drawn),
+            _ => unit,
+        }));
 
     public IO<ResourceLease> DrawRetained(SKCanvas canvas, Painting painting, Seq<SKRect> damage, Option<(SKImage Image, SKRect Frame)> backdrop = default, bool nativeBackdrop = false)
         => IO.lift(() => Retaining(resources => Painted(canvas, _cache, resources, painting, backdrop.Match(
@@ -67,7 +76,8 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
     // --- [PANES]
 
     internal static Fin<Unit> Painted(SKCanvas canvas, PaintCache cache, ResourceLease resources, Painting painting,
-        Option<(Option<SKImage> Image, SKRect Frame)> backdrop, float opacity = 1f, Option<Seq<SKRect>> damage = default, float requestScale = 1f) {
+        Option<(Option<SKImage> Image, SKRect Frame)> backdrop, float opacity = 1f, Option<Seq<SKRect>> damage = default, float requestScale = 1f,
+        Func<BackdropShape, Option<(SKImage Picture, SKRect Frame)>>? finished = null) {
         SKMatrix device = canvas.TotalMatrix;
         SKMatrix requests = requestScale is 1f ? device : device.PostConcat(SKMatrix.CreateScale(requestScale, requestScale));
         return cache.Retain(resources, painting, requests).Map(assets => {
@@ -85,7 +95,10 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
                     : SKRect.Empty;
                 cache.Group(resources, canvas, hint, opacity, isolate: painting.Blends);
             });
-            return Drawn(canvas, new PaintPass(cache, resources, painting, assets) { Backdrop = backdrop.Map(held => (held.Image, held.Frame, device)) });
+            return Drawn(canvas, new PaintPass(cache, resources, painting, assets) {
+                Backdrop = backdrop.Map(held => (held.Image, held.Frame, device)),
+                Finished = finished ?? (static _ => None),
+            });
         });
     }
 
@@ -358,7 +371,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
                 .Map(paint => (Source: source, Paint: paint))).Somes().Strict();
         bool geometricShadow = !fills.IsEmpty || (!style.Strokes.IsEmpty && layout.Children.IsEmpty && layout.View is not (View.Text or View.Glyph or View.Image or View.Mark));
         Elevated(canvas, pass, layout, frame, geometricShadow ? Shadows(style) : [], () => {
-            if (pass.Backdrop.IsNone && pass.Painting.Backed.Contains(layout.Path))
+            if (pass.Backdrop.IsNone && pass.Painting.Backed.ContainsKey(layout.Path))
                 shape.Draw(canvas, s_clearPaint);
 
             fills.Iter(fill => Fills.Draw(canvas, shape, frame, fill.Source, fill.Paint));

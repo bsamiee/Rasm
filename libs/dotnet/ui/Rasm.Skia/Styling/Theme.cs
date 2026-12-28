@@ -325,7 +325,7 @@ public closed record Backdrop {
 
     public sealed record Glass(GlassStyle Style) : Backdrop {
         public Metric Spacing { get; init; } = Gap.Float;
-        public Option<float> Refraction { get; init; }
+        public Option<GlassSheet> Sheet { get; init; }
         public Seq<Filter> Filters { get; init; }
     }
 
@@ -333,8 +333,60 @@ public closed record Backdrop {
         Blur { Saturation: not 1d and var saturation } blur
             => Filter.Css.Validated(FilterFunction.Saturate, (float)saturation).Map(static Filter (css) => css).ToOption().ToSeq() + blur.Filters,
         Blur blur => blur.Filters,
-        Glass glass => glass.Filters,
+        Glass glass => glass.Sheet.Map(static sheet => sheet.Effects).IfNone([]) + glass.Filters,
         Solid => [],
+    };
+}
+
+public sealed record GlassSheet {
+    public float Thickness { get; init => field = float.MaxNumber(0f, value); } = 6f;
+    public float Distance { get; init => field = float.MaxNumber(0f, value); }
+    public float Radius { get; init => field = float.MaxNumber(0f, value); }
+    public float BackRadius { get; init => field = float.MaxNumber(0f, value); }
+    public float Index { get; init => field = float.MaxNumber(1f, value); } = 1.5f;
+    public float Dispersion { get; init => field = float.MaxNumber(0f, value); }
+    public Option<ColorValue> Tint { get; init; }
+    public float Saturation { get; init => field = float.MaxNumber(0f, value); } = 1f;
+    public float Brightness { get; init => field = float.MaxNumber(0f, value); } = 1f;
+    public Fraction Legibility { get; init; }
+    public (float Least, Fraction Share) Bezel { get; init; } = (4f, Fraction.Half);
+    public float Rise { get; init => field = float.MaxNumber(0f, value); } = 3f;
+    public float Dome { get; init => field = float.MaxNumber(0f, value); }
+    public Seq<Lamp> Lamps { get; init; }
+    public Fraction Room { get; init; } = Fraction.MaxValue;
+    public Fraction Surroundings { get; init; }
+
+    internal Seq<Filter> Effects
+        => Seq((Function: FilterFunction.Blur, Amount: float.Max(Radius, BackRadius), Neutral: 0f),
+                (Function: FilterFunction.Saturate, Amount: Saturation, Neutral: 1f),
+                (Function: FilterFunction.Brightness, Amount: Brightness, Neutral: 1f))
+            .Filter(static row => row.Amount.CompareTo(row.Neutral) is not 0)
+            .Choose(static row => Filter.Css.Validated(row.Function, row.Amount).Map(static Filter (css) => css).ToOption()).Strict();
+
+    internal bool Mirrors => Room > Fraction.MinValue;
+
+    internal float Rim(float corner) => float.Max(1f, float.MaxNumber(Bezel.Least, (float)Bezel.Share * corner));
+
+    internal float Slope(float corner) => float.Min(Rise, Thickness) / Rim(corner);
+
+    internal float Bend(float corner)
+        => Slope(corner) * (Thickness * (1f - 1f / Index) + Distance * (Index - 1f)) * (1f - (float)Legibility);
+}
+
+public closed record Lamp(UnitPoint At) {
+    public sealed record Sphere(UnitPoint At) : Lamp(At) {
+        public float Radius { get; init => field = float.MaxNumber(0f, value); } = 24f;
+    }
+
+    public sealed record Panel(UnitPoint At, SKSize Size, UnitPoint Faces) : Lamp(At);
+
+    public float Height { get; init => field = float.MaxNumber(0f, value); } = 80f;
+    public Unicolour Color { get; init; } = Css.White;
+    public float Strength { get; init => field = float.MaxNumber(0f, value); } = 1f;
+
+    internal float Reach => this switch {
+        Sphere sphere => sphere.Radius,
+        Panel panel => float.Sqrt(panel.Size.Width * panel.Size.Height) / 2f,
     };
 }
 
