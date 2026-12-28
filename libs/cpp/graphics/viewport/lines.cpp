@@ -9,20 +9,20 @@
 #include <expected>
 #include <limits>
 #include <new>
-#include <numbers>
 #include <numeric>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/scheduling/limits.hpp"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/vectors.h"
 #include "graphics/vector/chains.hpp"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/ribbons.h"
@@ -36,20 +36,14 @@ namespace {
 
 using data::outcomes::borrowed;
 using scheduling::as_role;
-using scheduling::constant;
 using scheduling::every;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::unlimited;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Counted {
-    Resource starts;
-    Resource used;
-};
 
 struct Edge_use {
     std::uint32_t high;
@@ -58,12 +52,29 @@ struct Edge_use {
     auto operator<=>(const Edge_use&) const = default;
 };
 
-struct Found {
-    Resource bodies;
-    Counted entries;
-    Resource segments;
-    Resource chains;
-    Resource chain_count;
+struct Rows {
+    std::uint32_t most;
+    Resource count;
+    Resource starts;
+    scheduling::Groups groups;
+
+    static auto of(Plan& plan, std::uint32_t most, Resource count, Resource starts = Resource::none) -> Rows {
+        return {.most = most, .count = count, .starts = starts, .groups = scheduling::grouped(plan, most, scheduling_group_threads, count)};
+    }
+
+    static auto summed(Plan& plan, Resource counts, std::uint32_t entries, Resource entry_count, std::uint32_t room, std::uint32_t parts = 1U) -> Rows {
+        const auto sums = scheduling::summed(plan, counts, entries, entry_count);
+        const auto used = plan.run({.function = "viewport_line_room", .grid = {1U, 1U, 1U}},
+            scheduling::buffer(sizeof(std::uint32_t)),
+            scheduling::counting({.resources = {sums}, .records = {Record{room}, Record{parts}}}, entries, entry_count));
+        return of(plan, room, used, sums);
+    }
+
+    auto over(const char* function) const -> scheduling_pass { return groups.over({.function = function}); }
+
+    auto reads(std::vector<Resource> resources, std::vector<Record> records = {}) const -> scheduling::Reads {
+        return scheduling::counting({.resources = std::move(resources), .records = std::move(records)}, most, count);
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -91,24 +102,58 @@ auto welded(std::span<const packed_float3> positions) -> std::vector<std::uint32
     return first;
 }
 
-auto edged(const viewport_mesh& mesh, viewport_edge* edges, std::uint32_t* sides, std::uint32_t* marks) -> std::uint32_t {
+auto edged(const viewport_mesh& mesh, viewport_edge* edges, std::uint32_t* sides, std::uint32_t* marks) -> viewport_edge_counts {
     const auto corners = 3U * mesh.triangle_count;
     const auto places = corners + mesh.line_count;
+    const auto positions = borrowed(mesh.positions, mesh.vertex_count);
     const auto vertices = borrowed(mesh.triangles, corners);
     const auto authored = borrowed(mesh.lines, 2UZ * mesh.line_count);
+    const auto normals = borrowed(mesh.normals, corners);
+    const auto slots = borrowed(mesh.slots, mesh.triangle_count);
+    const auto parts = borrowed(mesh.parts, mesh.triangle_count);
     const auto written = borrowed(edges, places);
     const auto sided = borrowed(sides, corners);
     const auto marked = borrowed(marks, places);
-    const auto first = welded(borrowed(mesh.positions, mesh.vertex_count));
+    const auto first = welded(positions);
+    const auto after = [](std::uint32_t corner) static { return (corner / 3U * 3U) + ((corner + 1U) % 3U); };
     const auto ends = [&](std::uint32_t place) {
         const auto joined = [&](std::uint32_t from, std::uint32_t to) { return std::minmax({first[from], first[to]}); };
         const auto line = 2U * std::size_t{place - corners};
-        return place < corners ? joined(vertices[place], vertices[(place / 3U * 3U) + ((place + 1U) % 3U)]) : joined(authored[line], authored[line + 1U]);
+        return place < corners ? joined(vertices[place], vertices[after(place)]) : joined(authored[line], authored[line + 1U]);
     };
     const auto spans = [&](std::uint32_t triangle) {
         const auto corner = [&](std::uint32_t at) { return first[vertices[(3U * triangle) + at]]; };
         return corner(0U) != corner(1U) && corner(1U) != corner(2U) && corner(2U) != corner(0U);
     };
+
+    // --- [SMOOTH]
+
+    const auto normal = [&](std::uint32_t corner) {
+        const auto vector = [](const packed_float3& held) static { return simd_make_float3(held.x, held.y, held.z); };
+        const auto place = [&](std::uint32_t at) { return vector(positions[vertices[at]]); };
+        const auto flat = [&] { return simd_cross(place(after(corner)) - place(corner), place(after(after(corner))) - place(corner)); };
+        const auto stored = normals.empty() ? simd_float3{} : vector(normals[corner]);
+        const auto leaning = simd_length_squared(stored) > 0.0F ? stored : flat();
+        return leaning / simd_length(leaning);
+    };
+    const auto alike = [&](std::uint32_t one, std::uint32_t other) {
+        const auto level = normal(one);
+        const auto beside = normal(other);
+        return simd_length(simd_cross(level, beside)) <= 0x1p-18F && simd_dot(level, beside) > 0.0F;
+    };
+    const auto is_smooth = [&](auto uses) {
+        const auto one = uses.front().place;
+        const auto other = uses.back().place;
+        const auto same = [&](std::span<const std::uint32_t> column) { return column.empty() || column[one / 3U] == column[other / 3U]; };
+        const auto joined = [&] {
+            const bool ahead = first[vertices[one]] == first[vertices[other]];
+            return spans(one / 3U) && spans(other / 3U) && same(slots) && same(parts) && alike(one, ahead ? other : after(other)) && alike(after(one), ahead ? after(other) : other);
+        };
+        return std::ranges::distance(uses) == 2 && other < corners && joined();
+    };
+
+    // --- [NUMBERS]
+
     std::vector<std::uint32_t> starts(mesh.vertex_count + 1UZ);
     std::ranges::for_each(std::views::indices(places), [&](std::uint32_t place) { starts[ends(place).first + 1UZ] += 1U; });
     std::inclusive_scan(starts.begin(), starts.end(), starts.begin());
@@ -120,181 +165,122 @@ auto edged(const viewport_mesh& mesh, viewport_edge* edges, std::uint32_t* sides
         next[low] += 1U;
     });
     const auto around = [&](std::uint32_t low) { return std::span{uses}.subspan(starts[low], starts[low + 1UZ] - starts[low]); };
-    const auto vertex_numbers = std::views::indices(mesh.vertex_count);
-    std::ranges::for_each(vertex_numbers, [&](std::uint32_t low) { std::ranges::sort(around(low)); });
-    const auto numbered = [&](std::uint32_t edge, std::uint32_t low, auto same) {
-        const auto drawn = std::ranges::subrange{std::ranges::lower_bound(same, corners, {}, &Edge_use::place), same.end()};
-        const auto faces = std::ranges::subrange{same.begin(), drawn.begin()};
+    const auto each_edge = [&](auto visit) {
+        std::ranges::for_each(std::views::indices(mesh.vertex_count), [&](std::uint32_t low) {
+            std::ranges::for_each(around(low) | std::views::chunk_by([](const Edge_use& one, const Edge_use& other) static { return one.high == other.high; }), [&](auto same) { visit(low, same); });
+        });
+    };
+    std::ranges::for_each(std::views::indices(mesh.vertex_count), [&](std::uint32_t low) { std::ranges::sort(around(low)); });
+    std::vector<std::uint8_t> smooth{};
+    each_edge([&](std::uint32_t, auto same) { smooth.push_back(std::uint8_t{is_smooth(same)}); });
+    const auto drawn = static_cast<std::uint32_t>(std::ranges::count(smooth, 0U));
+    std::array<std::uint32_t, 2> numbers{0U, drawn};
+    each_edge([&, kind = smooth.begin()](std::uint32_t low, auto same) mutable {
+        const auto edge = numbers[*kind]++;
+        const auto lines = std::ranges::subrange{std::ranges::lower_bound(same, corners, {}, &Edge_use::place), same.end()};
+        const auto faces = std::ranges::subrange{same.begin(), lines.begin()};
         const auto triangles = faces | std::views::transform([](const Edge_use& use) static { return use.place / 3U; });
         std::array<std::uint32_t, 2> beside{};
         beside.fill(triangles.empty() || std::ranges::any_of(triangles, spans) ? std::uint32_t{viewport_none} : triangles.front());
         std::ranges::copy(triangles | std::views::filter(spans) | std::views::take(2), beside.begin());
         written[edge] = {.ends = {low, same.front().high}, .faces = {beside[0], beside[1]}};
         std::ranges::for_each(faces | std::views::take(sided.empty() ? 0 : std::ranges::distance(faces)), [&](const Edge_use& use) { sided[use.place] = edge; });
-        std::ranges::fill(marked | std::views::drop(edge) | std::views::take(1), drawn.empty() ? 0U : 1U);
-        return edge + 1U;
-    };
-    return std::ranges::fold_left(vertex_numbers, 0U, [&](std::uint32_t before, std::uint32_t low) {
-        const auto pairs = around(low) | std::views::chunk_by([](const Edge_use& one, const Edge_use& other) static { return one.high == other.high; });
-        return std::ranges::fold_left(pairs, before, [&](std::uint32_t edge, auto same) { return numbered(edge, low, same); });
+        std::ranges::fill(marked | std::views::drop(edge) | std::views::take(1), lines.empty() ? 0U : 1U);
+        ++kind;
     });
+    return {.written = numbers[1], .drawn = drawn};
 }
 
 // --- [PASSES]
 
 template <typename Row>
-constexpr auto rows(std::uint64_t count, bool zeroed = false) -> scheduling_resource {
-    return scheduling::buffer(count * sizeof(Row), zeroed);
+constexpr auto rows(std::uint32_t count, bool zeroed = false) -> scheduling_resource {
+    return scheduling::buffer(std::uint64_t{count} * sizeof(Row), zeroed);
 }
-
-constexpr auto entries_of(const viewport_lines& lines) -> std::uint64_t { return lines.edges + (std::uint64_t{lines.triangles} * lines.levels); }
 
 auto accepted(const viewport_drawing& drawing) -> std::expected<void, scheduling_refusal> {
     constexpr auto most = std::numeric_limits<std::uint32_t>::max() - 1.0;
     const auto& lines = drawing.lines;
-    return every(within("section.camera.camera.lens", shading_camera_matrices_of(drawing.section.camera).exact, 1.0, 1.0),
-        within("lines.bodies", lines.bodies, 1.0, most),
-        within("lines.edges", lines.edges, 1.0, most),
-        within("lines.vertices", lines.vertices, 1.0, most),
-        within("lines.pens", lines.pens, 1.0, viewport_most_pens),
-        within("lines.levels", lines.levels, 0.0, drawing.levels != nullptr ? double{viewport_most_levels} : 0.0))
-        .and_then([&] { return within("lines.triangles", static_cast<double>(entries_of(lines)), 0.0, most); })
-        .and_then([&] { return within("lines.segments", lines.segments, 1.0, 1U << 30U); })
-        .and_then([&] {
-            return every(within("lines.samples", lines.samples, 1.0, most),
-                within("lines.joints", lines.joints, 1.0, most),
-                within("lines.ribbons", lines.ribbons, 1.0, most),
-                within("lines.crease", lines.crease, 0.0, std::numbers::pi_v<float>),
-                within("lines.spacing", double{lines.spacing}, 0.125, unlimited),
-                within("lines.margin", double{lines.margin}, 0.0, unlimited),
-                within("lines.bias", double{lines.bias}, 0.0, 1.0),
-                within("lines.steadied", lines.steadied, 0.0, 16.0),
-                within("lines.stations", lines.stations, 0.0, viewport_most_samples),
-                within("lines.reach", double{lines.reach}, 0.0, unlimited),
-                within("section.count", drawing.section.count, 0.0, viewport_section_most_planes));
-        });
-}
-
-auto over(Plan& plan, std::string_view function, std::uint32_t capacity, Resource count) -> scheduling_pass {
-    return scheduling::grouped(plan, capacity, scheduling_group_threads, count).over({.function = function.data()});
-}
-
-auto roomed(Plan& plan, Resource counts, std::uint32_t capacity, Resource count, std::uint32_t room, std::uint32_t parts = 1U) -> Counted {
-    const auto starts = scheduling::summed(plan, counts, capacity, count);
-    return {
-        .starts = starts,
-        .used = plan.run(
-            {.function = "viewport_line_room", .grid = {1U, 1U, 1U}}, rows<std::uint32_t>(1U), scheduling::counting({.resources = {starts}, .records = {Record{room}, Record{parts}}}, capacity, count))
-    };
-}
-
-auto found(Plan& plan, const viewport_drawing& drawing) -> Found {
-    const auto& lines = drawing.lines;
-    const auto entries = static_cast<std::uint32_t>(entries_of(lines));
-    const auto bodies = plan.required(viewport_drawing_role_bodies, rows<viewport_body>(lines.bodies));
-    const auto topologies = plan.required(viewport_drawing_role_topologies, rows<viewport_topology>(lines.bodies));
-    const std::vector notched{constant(viewport_section_constant_notched, drawing.notched != 0U)};
-    const auto pass = [&](const char* function, std::uint32_t across, std::uint32_t down) {
-        return scheduling_pass{.function = function, .grid = {across, down, 1U}, .cut = static_cast<scheduling_axis_flags>(scheduling_axis_flags_x | scheduling_axis_flags_y)};
-    };
-    const Record section{drawing.section};
-    const Record settings{lines};
-    const Record pens{borrowed(drawing.pens, lines.pens)};
-    const std::vector levels(lines.triangles > 0U && lines.levels > 0U ? 1U : 0U, Record{borrowed(drawing.levels, lines.levels)});
-
-    const auto counts = plan.scratch(scheduling::counts(entries));
-    plan.update(pass("viewport_edge_counts", lines.edges, 1U), counts, {.resources = {bodies, topologies}, .records = {section, settings, pens}, .constants = notched}, scheduling_access_written);
-    std::ranges::for_each(levels, [&](const Record& given) {
-        plan.update(pass("viewport_level_counts", lines.triangles, lines.levels), counts, {.resources = {bodies, topologies}, .records = {section, settings, pens, given}, .constants = notched});
-    });
-    const auto placed = roomed(plan, counts, entries, Resource::none, lines.segments);
-
-    const auto loose = plan.scratch(rows<viewport_segment>(lines.segments));
-    const std::vector reads{placed.starts, placed.used, bodies, topologies};
-    plan.update(pass("viewport_edge_lines", lines.edges, 1U), loose, {.resources = reads, .records = {section, settings, pens}, .constants = notched}, scheduling_access_written);
-    std::ranges::for_each(levels, [&](const Record& given) {
-        plan.update(pass("viewport_level_lines", lines.triangles, lines.levels), loose, {.resources = reads, .records = {section, settings, pens, given}, .constants = notched});
-    });
-
-    const auto junctions = plan.scratch(rows<viewport_junction>(std::uint64_t{lines.pens} * lines.vertices, true));
-    const auto counting = [&](std::vector<Resource> resources, std::vector<Record> records = {}) {
-        return scheduling::counting({.resources = std::move(resources), .records = std::move(records)}, lines.segments, placed.used);
-    };
-    plan.update(over(plan, "viewport_line_joints", lines.segments, placed.used), junctions, counting({loose, topologies}, {settings}));
-    const auto links =
-        plan.run(over(plan, "viewport_line_links", lines.segments, placed.used), rows<Chain_link>(lines.segments), counting({loose, junctions, placed.starts, bodies, topologies}, {settings}));
-    const auto chained = vector::chained(plan, {.links = links, .count = placed.used, .capacity = lines.segments, .contours = lines.segments, .undirected = true});
-    const std::array ordered{as_role(viewport_drawing_role_segments, rows<viewport_segment>(lines.segments)), rows<vector_contour>(lines.segments)};
-    const auto written = plan.run(over(plan, "viewport_line_order", lines.segments, placed.used), ordered, counting({loose, chained.places, chained.contours}));
-    return {.bodies = bodies, .entries = placed, .segments = written[0], .chains = written[1], .chain_count = chained.count};
+    return every(within("lines.section.camera.camera.lens", shading_camera_matrices_of(lines.section.camera).exact, 1.0, 1.0),
+        within("lines.levels", lines.levels, 0.0, drawing.levels != nullptr ? double{viewport_most_levels} : 0.0),
+        within("lines.edges", lines.edges, lines.triangles > 0U ? 0.0 : 1.0, most),
+        within("lines.triangles", lines.triangles, 0.0, most - lines.edges),
+        within("lines.vertices", double{lines.vertices} * lines.pens, 1.0, most),
+        within_limits(drawing));
 }
 
 auto planned(const viewport_drawing& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return accepted(drawing).transform([&] {
         const auto& lines = drawing.lines;
+        const auto entries = lines.edges + (lines.levels > 0U || lines.edges == 0U ? lines.triangles : 0U);
         Plan plan{request, viewport_drawing_role_ribbons};
-        const Record section{drawing.section};
         const Record settings{lines};
         const Record pens{borrowed(drawing.pens, lines.pens)};
-        const auto model = found(plan, drawing);
-        const auto segments = model.entries.used;
-        const auto counting = [](std::uint32_t capacity, Resource count, std::vector<Resource> resources, std::vector<Record> records = {}) static {
-            return scheduling::counting({.resources = std::move(resources), .records = std::move(records)}, capacity, count);
-        };
+
+        // --- [SEGMENTS]
+
+        const auto bodies = plan.required(viewport_drawing_role_bodies, rows<viewport_body>(lines.bodies));
+        const auto topologies = plan.required(viewport_drawing_role_topologies, rows<viewport_topology>(lines.bodies));
+        const std::vector model{settings, pens, scheduling::listed(borrowed(drawing.levels, lines.levels), viewport_level{})};
+        const auto each_entry = [&](const char* function) { return scheduling_pass{.function = function, .grid = {entries, 1U, 1U}, .cut = scheduling_axis_flags_x}; };
+        const auto counts = plan.run(each_entry("viewport_lines_counted"), scheduling::counts(entries), {.resources = {bodies, topologies}, .records = model});
+        const auto segments = Rows::summed(plan, counts, entries, Resource::none, lines.segments);
+        const auto loose = plan.run(each_entry("viewport_lines_found"), rows<viewport_segment>(lines.segments), {.resources = {segments.starts, segments.count, bodies, topologies}, .records = model});
+
+        // --- [CHAINS]
+
+        const auto table = 4U * std::bit_ceil(lines.segments);
+        const Record last{table - 1U};
+        const auto junctions = plan.scratch(rows<viewport_junction>(table, true));
+        plan.update(segments.over("viewport_line_junctions"), junctions, segments.reads({loose, topologies}, {settings, last}));
+        const auto links = plan.run(segments.over("viewport_line_links"), rows<Chain_link>(lines.segments), segments.reads({loose, junctions, segments.starts, bodies, topologies}, {settings, last}));
+        const auto chained = vector::chained(plan, {.links = links, .count = segments.count, .capacity = lines.segments, .contours = lines.segments, .undirected = true});
+        const auto ordered = plan.run(segments.over("viewport_line_order"),
+            std::array{as_role(viewport_drawing_role_segments, rows<viewport_segment>(lines.segments)), rows<vector_contour>(lines.segments)},
+            segments.reads({loose, chained.places, chained.contours}));
+        const auto contours = Rows::of(plan, lines.segments, chained.count);
 
         // --- [SAMPLES]
 
-        const auto surface = [&](viewport_surface_role role, scheduling_format format) { return plan.supplied(role, plan.picture(format)); };
-        const auto lengths = plan.run(
-            over(plan, "viewport_line_sample_counts", lines.segments, segments), scheduling::counts(lines.segments), counting(lines.segments, segments, {model.segments}, {section, settings}));
-        const auto sampled = roomed(plan, lengths, lines.segments, segments, lines.samples);
-        const auto samples = plan.run(over(plan, "viewport_line_samples", lines.samples, sampled.used),
+        const auto lengths = plan.run(segments.over("viewport_line_sample_counts"), scheduling::counts(lines.segments), segments.reads({ordered[0]}, {settings}));
+        const auto sampled = Rows::summed(plan, lengths, lines.segments, segments.count, lines.samples);
+        const auto samples = plan.run(sampled.over("viewport_line_samples"),
             rows<viewport_line_sample>(lines.samples),
-            counting(lines.samples,
-                sampled.used,
-                {model.segments,
-                    sampled.starts,
-                    segments,
-                    model.bodies,
-                    surface(viewport_surface_role_positions, scheduling_format_any),
-                    surface(viewport_surface_role_identities, scheduling_format_rg32_uint),
-                    surface(viewport_surface_role_depths, scheduling_format_any)},
-                {section, settings}));
+            sampled.reads({ordered[0],
+                              sampled.starts,
+                              segments.count,
+                              bodies,
+                              plan.supplied(viewport_surface_role_positions),
+                              plan.supplied(viewport_surface_role_identities, plan.picture(scheduling_format_rg32_uint)),
+                              plan.supplied(viewport_surface_role_depths)},
+                {settings}));
 
         // --- [JOINTS]
 
-        const auto pieces = plan.run(over(plan, "viewport_line_joint_counts", lines.segments, segments),
-            scheduling::counts(lines.segments),
-            counting(lines.segments, segments, {model.segments, sampled.starts, model.chains, sampled.used}, {settings}));
-        const auto joined = roomed(plan, pieces, lines.segments, segments, lines.joints);
-        const auto joints = plan.run(over(plan, "viewport_line_joint_rows", lines.joints, joined.used),
+        const auto pieces =
+            plan.run(segments.over("viewport_line_joint_counts"), scheduling::counts(lines.segments), segments.reads({ordered[0], sampled.starts, ordered[1], sampled.count}, {settings}));
+        const auto joined = Rows::summed(plan, pieces, lines.segments, segments.count, lines.joints);
+        const auto joints = plan.run(joined.over("viewport_line_joint_rows"),
             as_role(viewport_drawing_role_joints, rows<vector_joint>(lines.joints)),
-            counting(lines.joints, joined.used, {model.segments, sampled.starts, joined.starts, samples, segments}, {section, settings}));
-        const auto paths = plan.run(over(plan, "viewport_line_paths", lines.segments, model.chain_count),
-            as_role(viewport_drawing_role_paths, rows<vector_ribbon_path>(lines.segments)),
-            counting(lines.segments, model.chain_count, {model.chains, joined.starts}));
-
+            joined.reads({ordered[0], sampled.starts, joined.starts, samples, segments.count}, {settings}));
+        const auto paths = plan.run(contours.over("viewport_line_paths"), as_role(viewport_drawing_role_paths, rows<vector_ribbon_path>(lines.segments)), contours.reads({ordered[1], joined.starts}));
         vector::measured(plan,
-            {.joints = joints, .paths = paths, .joint_count = joined.used, .path_count = model.chain_count, .joint_capacity = lines.joints, .path_capacity = lines.segments},
+            {.joints = joints, .paths = paths, .joint_count = joined.count, .path_count = contours.count, .joint_capacity = lines.joints, .path_capacity = lines.segments},
             as_role(viewport_drawing_role_distances, rows<float>(lines.joints)));
 
         // --- [RUNS]
 
-        const std::array read{scheduling::counts(lines.samples), scheduling::counts(lines.samples), rows<std::uint32_t>(lines.segments, true)};
-        const auto states = plan.run(over(plan, "viewport_line_states", lines.samples, sampled.used),
-            read,
-            counting(lines.samples, sampled.used, {samples, model.segments, sampled.starts, model.chains, segments, joined.used}, {settings, pens}));
-        plan.update(over(plan, "viewport_line_rounds", lines.segments, model.chain_count),
-            states[1],
-            counting(lines.segments, model.chain_count, {states[2], states[0], sampled.starts, model.chains, joined.used}));
-        const auto parted = roomed(plan, states[1], lines.samples, sampled.used, lines.ribbons, 2U);
-        plan.output(over(plan, "viewport_line_ribbons", lines.samples, sampled.used),
+        const auto states = plan.run(sampled.over("viewport_line_states"),
+            std::array{scheduling::counts(lines.samples), scheduling::counts(lines.samples), rows<std::uint32_t>(lines.segments, true)},
+            sampled.reads({samples, ordered[0], sampled.starts, ordered[1], segments.count, joined.count}, {settings, pens}));
+        plan.update(contours.over("viewport_line_rounds"), states[1], contours.reads({states[2], states[0], sampled.starts, ordered[1], joined.count}));
+        const auto parted = Rows::summed(plan, states[1], lines.samples, sampled.count, lines.ribbons, 2U);
+        plan.output(sampled.over("viewport_line_ribbons"),
             as_role(viewport_drawing_role_ribbons, rows<vector_ribbon>(lines.ribbons)),
-            counting(lines.samples, sampled.used, {states[0], parted.starts, samples, model.segments, sampled.starts, joined.starts, model.chains, segments, parted.used}, {section, settings, pens}));
+            sampled.reads({states[0], parted.starts, samples, ordered[0], sampled.starts, joined.starts, ordered[1], segments.count, parted.count}, {settings, pens}));
         plan.output({.function = "viewport_line_totals", .grid = {1U, 1U, 1U}},
             as_role(viewport_drawing_role_counts, rows<viewport_line_counts>(1U)),
-            {.resources = {model.entries.starts, sampled.starts, joined.starts, parted.starts, model.chain_count, segments, sampled.used, parted.used},
-                .records = {Record{static_cast<std::uint32_t>(entries_of(lines))}}});
+            {.resources = {segments.starts, sampled.starts, joined.starts, parted.starts, contours.count, segments.count, sampled.count, parted.count}, .records = {Record{entries}}});
         return plan;
     });
 }
@@ -303,10 +289,10 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
 
 // --- [INTERFACE]
 
-extern "C" auto viewport_edges_write(const viewport_mesh* mesh, viewport_edge* edges, std::uint32_t* sides, std::uint32_t* marks) noexcept -> std::uint32_t try {
+extern "C" auto viewport_edges_write(const viewport_mesh* mesh, viewport_edge* edges, std::uint32_t* sides, std::uint32_t* marks) noexcept -> viewport_edge_counts try {
     return edged(*mesh, edges, sides, marks);
 } catch (const std::bad_alloc&) {
-    return 0U;
+    return {};
 }
 
 extern "C" auto viewport_drawing_plan(const viewport_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

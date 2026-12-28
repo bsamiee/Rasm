@@ -12,6 +12,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/scheduling/limits.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
@@ -33,14 +34,14 @@ using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto accepted(const viewport_terrain_view& view) -> std::expected<void, scheduling_refusal> {
-    return every(within("columns", view.columns, 1.0, grid_longest_side),
-        within("rows", view.rows, 1.0, grid_longest_side),
-        within("exposure.suns", view.exposure.suns, 0.0, view.suns != nullptr ? double{viewport_exposure_most_total} : 0.0),
-        within("exposure.rays", view.exposure.rays, 0.0, viewport_exposure_most_total));
+    return every(within("exposure.suns", view.exposure.suns, 0.0, view.suns != nullptr ? double{viewport_exposure_most_total} : 0.0),
+        within("exposure.rays", view.exposure.rays, 0.0, viewport_exposure_most_total),
+        within_limits(view, view.terrain, view.columns, view.rows));
 }
 
 auto overhead(const viewport_plane& plane) -> shading_camera_view {

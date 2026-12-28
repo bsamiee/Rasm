@@ -65,7 +65,6 @@ extension ModelSection {
     }
 
     func record(in camera: Camera, width: Int, height: Int) throws(RenderingError) -> viewport_section {
-        let cut = try cut(from: camera.origin)
-        return viewport_section(camera: try camera.view(width: width, height: height), planes: cut.planes, count: cut.count, tolerance: max(0, tolerance))
+        viewport_section(camera: try camera.view(width: width, height: height), cut: try cut(from: camera.origin), tolerance: max(0, tolerance))
     }
 }

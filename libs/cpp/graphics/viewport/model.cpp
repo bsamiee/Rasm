@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/scheduling/limits.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
@@ -25,12 +26,14 @@ namespace {
 
 using data::outcomes::borrowed;
 using scheduling::constant;
+using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::Plan;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -48,7 +51,6 @@ struct Drawn {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto accepted(const viewport_model& model) -> std::expected<void, scheduling_refusal> {
-    constexpr auto most = std::numeric_limits<std::uint32_t>::max();
     const auto shown = borrowed(model.shown, model.shown_count);
     const auto rows = shown.empty() ? model.bodies : model.shown_count;
     const auto& camera = model.section.camera;
@@ -56,22 +58,21 @@ auto accepted(const viewport_model& model) -> std::expected<void, scheduling_ref
     return every(within("section.camera.camera.lens", shading_camera_matrices_of(camera).exact, 1.0, 1.0),
         within("section.camera.depth.reciprocal", camera.depth.reciprocal, divides, divides),
         within("section.camera.depth.empty", camera.depth.empty, 0.0, 1.0),
-        within("section.count", model.section.count, 0.0, viewport_section_most_planes),
-        within("bodies", model.bodies, 1.0, most),
-        within("batch_count", model.batch_count, 0.0, model.batches != nullptr ? double{most} : 0.0))
+        within("batch_count", model.batch_count, 0.0, model.batches != nullptr ? double{std::numeric_limits<std::uint32_t>::max()} : 0.0),
+        within_limits(model))
         .and_then([&] { return within("shown", shown.empty() ? 0U : std::ranges::max(shown), 0.0, model.bodies - 1.0); })
         .and_then([&] {
             return scheduling::each_row(borrowed(model.batches, model.batch_count), [=](const viewport_batch& batch, std::uint32_t row) {
-                return within("batches.first", batch.first, 0.0, rows - 1.0, row).and_then([&] { return within("batches.count", batch.count, 1.0, rows - batch.first, row); }).and_then([&] {
-                    return within("batches.triangles", batch.triangles, 1.0, most / viewport_section_curve_vertices, row);
-                });
+                return every(within("batches.first", batch.first, 0.0, rows - 1.0, row),
+                    within("batches.count", batch.count, 1.0, double{rows} - batch.first, row),
+                    entry_within_limits<&viewport_model::batches>(batch, row));
             });
         });
 }
 
 auto drawn_by(const viewport_model& model) -> std::vector<Drawn> {
     const auto batches = borrowed(model.batches, model.batch_count);
-    const auto planes = model.section.count;
+    const auto planes = model.section.cut.count;
     const auto with = [batches](viewport_batch_flags work, bool runs = true) { return batches | std::views::filter([=](const viewport_batch& batch) { return runs && (batch.work & work) != 0U; }); };
     const auto cleared = planes > 0U || with(viewport_batch_flags_faces).empty();
     const auto nearer = std::is_eq(model.section.camera.depth.empty <=> 0.0F) ? scheduling_comparison_greater : scheduling_comparison_less;
@@ -135,7 +136,7 @@ auto planned(const viewport_model& model, const scheduling_request& request) -> 
         };
         const Reads reads{
             .records = {Record{model.section}.read_by(scheduling_stage_main, scheduling_stage_vertex), shown.empty() ? Record{} : Record{shown}.read_by(scheduling_stage_vertex)},
-            .constants = {constant(viewport_section_constant_notched, model.notched != 0U), constant(viewport_section_constant_colored, !colors.empty())}
+            .constants = {constant(viewport_section_constant_notched, model.section.cut.notched != 0U), constant(viewport_section_constant_colored, !colors.empty())}
         };
         std::ranges::for_each(drawn_by(model), [&](const Drawn& step) {
             const auto target = [](Resource into, scheduling_access access, float clear = 0) static {

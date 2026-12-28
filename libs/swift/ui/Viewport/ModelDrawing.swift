@@ -104,7 +104,6 @@ final class ModelTurns: Sendable {
 
 struct ModelDrawing {
     private let record: viewport_section
-    private let isNotched: Bool
     private let rows: Int
     private let shown: [UInt32]
     private let buffer: any MTLBuffer
@@ -112,7 +111,6 @@ struct ModelDrawing {
 
     init(_ draws: ModelDraws, of bodies: ModelBodies, in buffer: any MTLBuffer, from camera: Camera, cut section: ModelSection, width: Int, height: Int) throws(RenderingError) {
         record = try section.record(in: camera, width: width, height: height)
-        isNotched = section.removal == .beyondEveryPlane
         (rows, shown, self.buffer, materials) = (max(1, bodies.rows.count), draws.shown, buffer, bodies.numbering.materials)
     }
 
@@ -126,11 +124,11 @@ struct ModelDrawing {
         return Pass.Plan(
             reading: [SurfaceRole(viewport_model_role.bodies): .buffer(buffer, accesses: reached)], writing: written.compactMapValues { texture in texture.map { texture in .texture(texture) } },
             library: SurfacePicture.library
-        ) { [record, isNotched, rows, shown] request, storage, size, refusal in
+        ) { [record, rows, shown] request, storage, size, refusal in
             unsafe shown.withUnsafeBufferPointer { shown in
                 unsafe batches.withUnsafeBufferPointer { batches in
                     let model = unsafe viewport_model(
-                        section: record, notched: isNotched ? 1 : 0, bodies: UInt32(rows), shown: shown.baseAddress, batches: batches.baseAddress, shown_count: UInt32(shown.count),
+                        section: record, bodies: UInt32(rows), shown: shown.baseAddress, batches: batches.baseAddress, shown_count: UInt32(shown.count),
                         batch_count: UInt32(batches.count))
                     return unsafe withUnsafePointer(to: model) { model in unsafe viewport_model_plan(model, request, storage, size, refusal) }
                 }
@@ -149,7 +147,7 @@ struct ModelDrawing {
         func command(_ vertex: String, _ fragment: String, _ draw: Pass.Draw, vertexBindings: [Pass.Binding: Pass.Argument] = [:], with own: [Pass.Binding: Pass.Argument], resolves: Bool) -> Pass.RenderCommand {
             .draw(
                 .functions(
-                    vertex: vertex, fragment: fragment, library: SurfacePicture.library, constants: [Int(viewport_section_constant_notched.rawValue): .bool(isNotched)],
+                    vertex: vertex, fragment: fragment, library: SurfacePicture.library, constants: [Int(viewport_section_constant_notched.rawValue): .bool(record.cut.notched != 0)],
                     writeMasks: (0..<6).map { index in (index == 0) == resolves ? .all : [] }), draw, vertexBindings: vertexBindings, fragmentBindings: own, state: RenderState())
         }
         return zip(layers, draws).filter { _, batches in !batches.isEmpty }.map { layer, batches in

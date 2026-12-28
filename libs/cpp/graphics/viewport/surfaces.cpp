@@ -19,11 +19,11 @@
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/imaging/analysis/scores.hpp"
+#include "graphics/scheduling/limits.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/strokes.h"
-#include "graphics/shading/kernel.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/vectors.h"
 #include "marks.h"
@@ -42,6 +42,7 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
@@ -49,8 +50,8 @@ using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::unlimited;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -112,11 +113,8 @@ auto planned(const viewport_measuring& measuring, const scheduling_request& requ
     const auto& measure = measuring.measure;
     return every(flat("measure.camera.camera.lens", measure.camera),
         within("measure.reading", measure.reading, viewport_reading_angle, viewport_reading_light),
-        within("measure.tolerance", measure.tolerance, 0.0, unlimited),
-        within("measure.reach", measure.reach, 0.0, unlimited),
-        within("measure.ambient", measure.ambient, 0.0, unlimited),
-        within("measure.aspect", measure.aspect, 0.0, 1.0),
-        within("measure.lamps", measure.lamps, 0.0, measuring.lamps != nullptr ? double{metal_most_lamps} : 0.0))
+        within("measure.lamps", measure.lamps, 0.0, measuring.lamps != nullptr ? double{metal_most_lamps} : 0.0),
+        within_limits(measuring))
         .transform([&] {
             const auto lit = measure.reading == viewport_reading_light ? static_cast<float>(measure.lamps) : 0.0F;
             return drawn(request,
@@ -127,7 +125,7 @@ auto planned(const viewport_measuring& measuring, const scheduling_request& requ
 }
 
 auto planned(const viewport_normal_fit& fit, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(flat("camera.camera.lens", fit.camera), within("reach", fit.reach, 0.0, unlimited), within("samples", fit.samples, 1.0, viewport_normal_most_samples)).transform([&] {
+    return every(flat("camera.camera.lens", fit.camera), within_limits(fit)).transform([&] {
         return drawn(request, {.function = "viewport_normals_fitted", .result = viewport_normal_role_picture, .weight = 1.0F + static_cast<float>(fit.samples)}, {}, {Record{fit}});
     });
 }
@@ -139,10 +137,8 @@ auto planned(const viewport_toning& toning, const scheduling_request& request) -
     return every(flat("table.camera.camera.lens", table.camera),
         within("table.across.tone", table.across.tone, viewport_tone_right, viewport_tone_measure),
         within("table.down.tone", table.down.tone, viewport_tone_right, viewport_tone_measure),
-        within("table.material", table.material, 0.0, 1.0),
-        within("table.highlight", table.highlight, 0.0, unlimited),
-        within("table.shininess", table.shininess, 1.0, unlimited),
-        within("table.colors", table.colors, 0.0, toning.colors != nullptr ? 0xFFFFFFF : 0.0))
+        within("table.colors", table.colors, 0.0, toning.colors != nullptr ? 0xFFFFFFF : 0.0),
+        within_limits(toning))
         .transform([&] {
             const auto colors = borrowed(static_cast<const float*>(static_cast<const void*>(toning.colors)), 4UZ * table.colors);
             return drawn(request,
@@ -154,40 +150,27 @@ auto planned(const viewport_toning& toning, const scheduling_request& request) -
 
 auto planned(const viewport_lighting& lighting, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto taps = 4.0F;
-    return every(flat("camera.camera.lens", lighting.camera),
-        within("gain", lighting.gain, 0.0, unlimited),
-        within("tolerance", lighting.tolerance, 0.0, 1.0),
-        within("surroundings", lighting.surroundings, 0.0, 1.0))
-        .transform([&] {
-            return drawn(request,
-                {.function = "viewport_lit", .result = viewport_lit_role_picture, .weight = 1.0F + (2.0F * taps)},
-                {{.role = viewport_lit_role_light, .required = true, .any_size = true},
-                    {.role = viewport_lit_role_light_depths, .required = true, .any_size = true},
-                    {.role = viewport_lit_role_light_identities, .any_size = true, .format = scheduling_format_rg32_uint},
-                    {.role = viewport_lit_role_tint},
-                    {.role = viewport_lit_role_scene}},
-                {Record{lighting}});
-        });
+    return every(flat("camera.camera.lens", lighting.camera), within_limits(lighting)).transform([&] {
+        return drawn(request,
+            {.function = "viewport_lit", .result = viewport_lit_role_picture, .weight = 1.0F + (2.0F * taps)},
+            {{.role = viewport_lit_role_light, .required = true, .any_size = true},
+                {.role = viewport_lit_role_light_depths, .required = true, .any_size = true},
+                {.role = viewport_lit_role_light_identities, .any_size = true, .format = scheduling_format_rg32_uint},
+                {.role = viewport_lit_role_tint},
+                {.role = viewport_lit_role_scene}},
+            {Record{lighting}});
+    });
 }
 
 auto planned(const viewport_relief& relief, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto around = 8.0F;
     const auto rings = std::is_eq(relief.near_radius <=> relief.far_radius) || relief.far_share <= 0.0F || relief.far_share >= 1.0F ? 1.0F : 2.0F;
-    return every(flat("camera.camera.lens", relief.camera),
-        within("pixel", relief.pixel, 0x1p-10, 1024.0),
-        within("ridge", relief.ridge, 0.0, unlimited),
-        within("valley", relief.valley, 0.0, unlimited),
-        within("edge", relief.edge, 0.0, unlimited),
-        within("reach", relief.reach, 0.0, unlimited),
-        within("near_radius", relief.near_radius, 0.0, unlimited),
-        within("far_radius", relief.far_radius, 0.0, unlimited),
-        within("far_share", relief.far_share, 0.0, 1.0))
-        .transform([&] {
-            return drawn(request,
-                {.function = "viewport_relieved", .result = viewport_relief_role_picture, .weight = 1.0F + (around * rings)},
-                {{.role = viewport_relief_role_color, .required = true}},
-                {Record{relief}});
-        });
+    return every(flat("camera.camera.lens", relief.camera), within_limits(relief)).transform([&] {
+        return drawn(request,
+            {.function = "viewport_relieved", .result = viewport_relief_role_picture, .weight = 1.0F + (around * rings)},
+            {{.role = viewport_relief_role_color, .required = true}},
+            {Record{relief}});
+    });
 }
 
 // --- [MARKS]
@@ -267,22 +250,11 @@ auto planned(const viewport_marking& marking, const scheduling_request& request)
     const auto rows = borrowed(marking.rows, stated.count);
     const auto sheets = borrowed(marking.sheets, marking.sheet_count);
     const auto fewest = stated.paper == viewport_paper_screen ? 0.0 : stated.paper == viewport_paper_cut ? 2.0 : 1.0;
-    return every(flat("marks.camera.camera.lens", stated.camera),
-        within("marks.count", stated.count, 1.0, viewport_most_marks),
-        within("marks.pixel", stated.pixel, 0x1p-10, 1024.0),
-        within("marks.unit", stated.unit, least_normal, unlimited),
-        within("marks.least", stated.least, 0.0, unlimited),
-        within("marks.growth", stated.growth, 2.0, unlimited),
-        within("marks.steps", stated.steps, 0.0, unlimited),
-        within("marks.aspect", stated.aspect, 0.0, 1.0),
-        within("marks.gamma", stated.gamma, least_normal, unlimited),
-        within("marks.outline_width", stated.outline_width, 0.0, unlimited),
-        within("visible", marking.visible, 0.0, std::numeric_limits<double>::max()),
-        within("sheet_count", sheets.size(), fewest, 1.0 + double{viewport_section_most_planes}))
+    return every(flat("marks.camera.camera.lens", stated.camera), within_limits(marking), within("sheet_count", sheets.size(), fewest, 1.0 + double{viewport_section_most_planes}))
         .and_then([&] {
             return each_row(rows, [](const viewport_mark& mark, std::uint32_t row) static {
-                return every(within("rows.family.spacing", mark.family.spacing, least_normal, greatest_finite, row),
-                    within("rows.family.dashes", mark.family.dashes, 0.0, hatch_most_dashes, row),
+                return every(entry_within_limits<&viewport_marking::rows>(mark, row),
+                    within("rows.family.spacing", mark.family.spacing, least_normal, greatest_finite, row),
                     within("rows.family.lengths", repeat_of(mark.family), least_normal, greatest_finite, row));
             });
         })
@@ -354,16 +326,7 @@ auto starts_of(const viewport_texturing& texturing) -> std::vector<viewport_text
 auto planned(const viewport_texturing& texturing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto copies = 3.0F;
     const auto& texture = texturing.texture;
-    return every(flat("texture.camera.camera.lens", texture.camera),
-        within("columns", texturing.columns, 1.0, grid_longest_side),
-        within("rows", texturing.rows, 1.0, grid_longest_side),
-        within("texture.tile", texture.tile, 0x1p-20, unlimited),
-        within("texture.sharpness", texture.sharpness, 1.0, 32.0),
-        within("texture.shifting", texture.shifting, 0.0, 1.0),
-        within("texture.turning", texture.turning, 0.0, 1.0),
-        within("texture.blend", texture.blend, 1.0, 16.0),
-        within("texture.relief", texture.relief, 0.0, unlimited),
-        within("texture.map", texture.map, viewport_texture_map_color, viewport_texture_map_signed_normal))
+    return every(flat("texture.camera.camera.lens", texture.camera), within_limits(texturing), within("texture.map", texture.map, viewport_texture_map_color, viewport_texture_map_signed_normal))
         .transform([&] {
             const auto plain = texture.shifting <= 0.0F && texture.turning <= 0.0F;
             auto laid = texture;
@@ -378,25 +341,18 @@ auto planned(const viewport_texturing& texturing, const scheduling_request& requ
 }
 
 auto planned(const viewport_board& board, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(flat("camera.camera.lens", board.camera),
-        within("size.x", board.size.x, least_normal, greatest_finite),
-        within("size.y", board.size.y, least_normal, greatest_finite),
-        within("opacity", board.opacity, 0.0, 1.0),
-        within("hidden", board.hidden, 0.0, 1.0),
-        within("back", board.back, 0.0, 1.0),
-        within("bias", board.bias, 0.0, 1.0))
-        .transform([&] {
-            return drawn(request,
-                {.function = "viewport_boarded", .result = viewport_board_role_result},
-                {{.role = viewport_board_role_picture, .required = true, .any_size = true}, {.role = viewport_board_role_scene}, {.role = viewport_board_role_nearest}},
-                {Record{board}});
-        });
+    return every(flat("camera.camera.lens", board.camera), within_limits(board)).transform([&] {
+        return drawn(request,
+            {.function = "viewport_boarded", .result = viewport_board_role_result},
+            {{.role = viewport_board_role_picture, .required = true, .any_size = true}, {.role = viewport_board_role_scene}, {.role = viewport_board_role_nearest}},
+            {Record{board}});
+    });
 }
 
 // --- [VISIBILITY]
 
 auto planned(const viewport_occlusion& occlusion, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return flat("camera.camera.lens", occlusion.camera).transform([&] {
+    return every(flat("camera.camera.lens", occlusion.camera), within_limits(occlusion)).transform([&] {
         Plan plan{request, viewport_occlusion_role_picture};
         const auto surface = surface_of(plan);
         const auto plane = [&](viewport_occlusion_role role) { return as_role(role, plan.picture(scheduling_format_rgba16_float)); };
@@ -413,7 +369,7 @@ auto planned(const viewport_occlusion& occlusion, const scheduling_request& requ
 }
 
 auto planned(const viewport_shadow& shadow, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return flat("camera.camera.lens", shadow.camera).transform([&] {
+    return every(flat("camera.camera.lens", shadow.camera), within_limits(shadow)).transform([&] {
         return drawn(request,
             {.function = "viewport_shadowed", .result = viewport_shadow_role_picture, .weight = static_cast<float>(shadow.samples) * static_cast<float>(shadow.contact.steps)},
             {{.role = viewport_shadow_role_scene}},
@@ -422,7 +378,7 @@ auto planned(const viewport_shadow& shadow, const scheduling_request& request) -
 }
 
 auto planned(const viewport_reflection& reflection, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return flat("camera.camera.lens", reflection.camera).transform([&] {
+    return every(flat("camera.camera.lens", reflection.camera), within_limits(reflection)).transform([&] {
         Plan plan{request, viewport_reflection_role_picture};
         const auto surface = surface_of(plan);
         const auto meters = plan.picture(scheduling_format_r32_float);
