@@ -1,4 +1,4 @@
-"""Surfaces a folder of maps holds, measured in meters."""
+"""Texture map sets recognized from a folder of image channels and optional `source.json`."""
 
 import copy
 from functools import partial
@@ -10,7 +10,7 @@ import msgspec
 
 from rasm.mahak.rendering.drawings import Drawing, Mapped
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Capture, pictures, STILLS, told
+from rasm.mahak.subjects.captures import Capture, media_files, parse_specifiers, STILL_SUFFIXES
 from rasm.mahak.subjects.sources import Lookup, Place, Provenance, Route, Subject
 from rasm.mahak.views.frames import Conditions, Factor
 from rasm.records.faults import accumulated, combined, Outcome
@@ -23,14 +23,12 @@ from rasm.textures.materials.texture_sets import HeightRange, texture_files, Tex
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SUPPLIED: Final = "source.json"
+SOURCE_MANIFEST: Final = "source.json"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Supplied(msgspec.Struct, frozen=True):
-    """What a supplier states of a set in the `source.json` beside its maps, in meters."""
-
+class _MapSource(msgspec.Struct, frozen=True):
     size_m: tuple[Positive, Positive] | None = None
     width_m: Positive | None = None
     height_scale_m: NonNegative | None = None
@@ -41,16 +39,15 @@ class Supplied(msgspec.Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def mapped(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
-    """Recognizes relief or color beside another map. An explicit photograph or render takes precedence over file names."""
-    files = tuple(file for file in pictures(place.files) if place.path.is_dir() and file.suffix.lower() in STILLS and {"preview", "sphere"}.isdisjoint(words(file.stem.casefold())))
+def recognize_maps(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
+    """Recognizes a texture map directory unless explicitly overridden as a photograph or render."""
+    files = tuple(file for file in media_files(place.files) if place.path.is_dir() and file.suffix.lower() in STILL_SUFFIXES and {"preview", "sphere"}.isdisjoint(words(file.stem.casefold())))
 
-    def read(known: Capture, /) -> Outcome[Subject]:
-        stated = RecordFile(path=place.path / SUPPLIED, decoder=msgspec.json.Decoder(Supplied)).found().map(lambda found: found.default_value(Supplied()))
-        return combined(stated, TextureSet.read(files)).bind(partial(measured, layered(known, Conditions(width=lookup.width))))
+    def load_set(known: Capture, /) -> Outcome[Subject]:
+        stated = RecordFile(path=place.path / SOURCE_MANIFEST, decoder=msgspec.json.Decoder(_MapSource)).found().map(lambda found: found.default_value(_MapSource()))
+        return combined(stated, TextureSet.read(files)).bind(partial(build_subject, layered(known, Conditions(width=lookup.width))))
 
-    def measured(known: Capture, supplied: Supplied, textures: TextureSet, /) -> Outcome[Subject]:
-        """Takes the meters a person knows, else those of the supplier or the files, else one across. A known width scales the supplier's relief with it."""
+    def build_subject(known: Capture, supplied: _MapSource, textures: TextureSet, /) -> Outcome[Subject]:
         name, (columns, rows) = f"{place.path.parent.name}/{place.path.name}", textures.extents[next(iter(textures.files))]
         lone = None if supplied.width_m is None else (supplied.width_m, supplied.width_m * rows / columns)
         own, asked = supplied.size_m or lone or textures.size, known.width_for(columns)
@@ -62,7 +59,7 @@ def mapped(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
         origin = layered(lookup.provenance, known.provenance, supplied.provenance, Provenance(route=Route.MAPS, specimen=place.path.name, input=name))
         settings = {**origin.settings, "width": f"{said} (estimated)" if guessed else said}
 
-        def subject(found: HeightRange, hashes: tuple[bytes, ...], /) -> Subject:
+        def finish(found: HeightRange, hashes: tuple[bytes, ...], /) -> Subject:
             depth = found.depth if supplied.height_scale_m is None else supplied.height_scale_m * across / wide
             relief = 0.0 if found.agreement is not None and found.agreement < 0.5 else depth
             drawing = Mapped(
@@ -76,10 +73,10 @@ def mapped(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
             )
             return Subject(name=name, word=place.word, source=drawing, medium=Medium.MATERIAL, reference=supplied.reference, folder=place.path)
 
-        return combined(sized.relief(), accumulated(map(file_hash, sized.files))).map(subject)
+        return combined(sized.relief(), accumulated(map(file_hash, sized.files))).map(finish)
 
-    known, named = told(place.said), texture_files(files) if files else Ok({})
+    known, named = parse_specifiers(place.said), texture_files(files) if files else Ok({})
     maps = tuple(filter(None, named.default_value({}).values()))
     tells = named.is_error() or any(file.holds("slope") or file.holds("height") for file in maps) or (len(maps) > 1 and any(file.holds("base_color") for file in maps))
-    pictured = known.map(lambda held: layered(lookup.provenance, held.provenance).route in {Route.PHOTOGRAPH, Route.RENDER}).default_value(value=True)
-    return () if pictured or not tells else (named.bind(lambda _: known.bind(read)),)
+    is_direct = known.map(lambda held: layered(lookup.provenance, held.provenance).route in {Route.PHOTOGRAPH, Route.RENDER}).default_value(value=True)
+    return () if is_direct or not tells else (named.bind(lambda _: known.bind(load_set)),)

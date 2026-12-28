@@ -148,7 +148,7 @@ async def draw(
 
     def ready() -> tuple[Outcome[tuple[Piece, ...]], ...]:
         with looked.catalog(folders.cache) as catalog:
-            return tuple(named.bind(prepared) for named in chain.from_iterable(map(catalog.subjects, subjects)))
+            return tuple(named.bind(prepared) for named in chain.from_iterable(map(catalog.resolve_all, subjects)))
 
     lights = await to_thread.run_sync(chosen.lights, folders.cache)
     match combined(lights.map(asked), await drawing.opened(folders.cache)).outcome:
@@ -183,4 +183,4 @@ def prepared(subject: Subject, /) -> Outcome[tuple[Piece, ...]]:
             case drawings:
                 return Ok(tuple(Piece(subject="-".join(filter(None, (subject.name, name))), drawing=drawing) for name, drawing in drawings.items()))
 
-    return subject.source.shown(subject.name).bind(pieces)
+    return subject.source.load(subject.name).bind(pieces)

@@ -15,7 +15,7 @@ import numpy
 
 from rasm.mahak.rubric.attributes import CONTEST_PAIRS, MAX_TRIALS
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import displayed, visited
+from rasm.mahak.subjects.captures import read_frame, visit_frames
 from rasm.mahak.subjects.sources import Anchor, Evidence, Provenance
 from rasm.mahak.views.frames import Factor, Frame, Side
 from rasm.mahak.views.lights import Light
@@ -191,7 +191,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
 
     def assembled(self, sides: Mapping[Side, Evidence], /) -> "Outcome[Comparison]":
         """Pairs both sides and shuffles the trials. Film and screen frames are the work itself, so even a monochrome frame keeps its color."""
-        whole, pictured = Evidence.joined(tuple(sides.values())), self.medium not in {Medium.FILM, Medium.INTERFACE}
+        whole, pictured = Evidence.merge(tuple(sides.values())), self.medium not in {Medium.FILM, Medium.INTERFACE}
         frames = tuple(
             copy.replace(frame, side=side, content=frame.content or frame.source, specimen=frame.specimen or own.identity, gray=frame.gray if pictured else None)
             for side, own in sides.items()
@@ -251,7 +251,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
             return copy.replace(self, matching=copy.replace(self.matching, pairs=pairs))
 
         frames = ((frame, self.source(frame)) for pair in unlit for frame in pair)
-        return visited(frames, lambda _, codes: Ok(float(linear[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1]))).map(shown)
+        return visit_frames(frames, lambda _, codes: Ok(float(linear[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1]))).map(shown)
 
     def measured(self) -> "Comparison":
         """Measures the textures of both sides over the flat crops they share, and over squares of pictures too small for crops. Black and white says nothing of a palette. What cannot be measured keeps nobody from judging, and is named among what is left out."""
@@ -263,7 +263,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
             source = self.source(frame)
             files = {channel: source.with_name(f"{channel}.npy") for channel in Channel}
             if frame.bounds is not None or not files[Channel.COLOR].is_file():
-                return displayed(frame, source).map(lambda codes: Texture.of(srgb_eotf(codes / 255.0)))
+                return read_frame(frame, source).map(lambda codes: Texture.of(srgb_eotf(codes / 255.0)))
             planes = keyed((channel, read_with(partial(numpy.load, mmap_mode="r"), file)) for channel, file in files.items() if file.is_file())
             return planes.map(lambda held: Texture.of(held[Channel.COLOR], roughness=held.get(Channel.ROUGHNESS), height=held.get(Channel.HEIGHT)))
 

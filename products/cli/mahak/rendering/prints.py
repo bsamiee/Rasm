@@ -86,13 +86,13 @@ class Print(msgspec.Struct, frozen=True, kw_only=True):
     lookup: Lookup
     press: Callable[[], Outcome[Shaders]]
 
-    def described(self, _medium: Medium, /) -> str:
+    def describe(self, _medium: Medium, /) -> str:
         """States the stages and number of sheets."""
         stages = " + ".join("/".join(str(stage[key]) for key in ("stage", "base") if key in stage) for stage in self.document.stages)
         count = len(self.document.variants)
         return f"design of {stages}{f' on {count} sheets' if count > 1 else ''}"
 
-    def shown(self, subject: str, /) -> Outcome[Mapping[str, Drawing]]:
+    def load(self, subject: str, /) -> Outcome[Mapping[str, Drawing]]:
         """Forms each sheet of the edition."""
         pieces = {name: self.document.sheet(name) for name in self.document.variants} or {"": Ok(self.document)}
         return combined(keyed(pieces.items()), self.press()).bind(lambda held, source: keyed((name, printed(copy.replace(self, document=piece), source, subject)) for name, piece in held.items()))
@@ -167,7 +167,7 @@ def printed(design: Print, source: Shaders, subject: str, /) -> Outcome[Drawing]
             return source.listed(out, header).map(lambda _: re.sub(r"^#(?:pragma|include) .*\n", "", out.read_text(encoding="utf-8"), flags=re.MULTILINE))
 
     def given(picture: Picture, /) -> Outcome[tuple[str, NDArray[numpy.float16]]]:
-        return design.lookup.found(picture.file).bind(lambda path: combined(file_hash(path), picture.read(path)).map(lambda digest, plane: (f"{picture.file} {digest.hex()[:12]}", plane)))
+        return design.lookup.locate(picture.file).bind(lambda path: combined(file_hash(path), picture.read(path)).map(lambda digest, plane: (f"{picture.file} {digest.hex()[:12]}", plane)))
 
     def drawing(listing: bytes, stated: str, limits: bytes, read: tuple[tuple[tuple[str, NDArray[numpy.float16]], ...], ...], /) -> Drawing:
         library = {**reached, LIMITS: limits}

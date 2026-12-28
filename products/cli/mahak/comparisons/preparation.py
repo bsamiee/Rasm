@@ -19,9 +19,9 @@ from rasm.mahak.rendering.drawings import Drawing, Mapped
 from rasm.mahak.rendering.settings import Selection
 from rasm.mahak.rendering.workers import drawing_code, Renderer
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import visited
-from rasm.mahak.subjects.catalog import Catalog, owned
-from rasm.mahak.subjects.designs import Material
+from rasm.mahak.subjects.captures import visit_frames
+from rasm.mahak.subjects.catalog import Catalog, scope_faults
+from rasm.mahak.subjects.designs import MaterialDesign
 from rasm.mahak.subjects.sources import Evidence, Subject
 from rasm.mahak.views.frames import Conditions, Factor, Frame, Side
 from rasm.mahak.views.lights import Light
@@ -67,7 +67,7 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
 
 def both(captured: Mapping[Side, Evidence], made: Iterable[tuple[Side, Evidence]], /) -> Mapping[Side, Evidence]:
     """Stands the pictures of a captured side beside those of one made of pieces, the candidate first."""
-    sides = {**captured, **{side: Evidence.joined(pieces) for side, pieces in grouped(made).items()}}
+    sides = {**captured, **{side: Evidence.merge(pieces) for side, pieces in grouped(made).items()}}
     return {side: sides[side] for side in Side if side in sides}
 
 
@@ -106,7 +106,7 @@ def framed_alike(comparison: Comparison, recorded: Mapping[Side, Evidence], /) -
 
         return {side: copy.replace(own, frames=tuple((shown(side, frame), path) for frame, path in own.frames)) for side, own in recorded.items()}
 
-    return visited(((frame.reduced(512.0 / min(frame.size)), comparison.source(frame)) for pair in chosen for frame in pair), lambda _, codes: Ok(codes.mean(-1))).map(cut)
+    return visit_frames(((frame.reduced(512.0 / min(frame.size)), comparison.source(frame)) for pair in chosen for frame in pair), lambda _, codes: Ok(codes.mean(-1))).map(cut)
 
 
 def prepared(catalog: Catalog, subject: Subject, selection: Selection, /, *, study: str, home: Path, reference: str | None = None) -> Outcome[Prepared]:
@@ -148,8 +148,8 @@ def prepared(catalog: Catalog, subject: Subject, selection: Selection, /, *, stu
         foreseen = tuple(
             (side, Evidence(frames=tuple((frame, Path()) for window in shown for frame in window.frames), identity=own.name, provenance=own.provenance)) for (side, _), (own, shown) in drawings.items()
         )
-        synonyms = (name for item in subjects.values() if isinstance(item.source, Material) for name in item.source.synonyms)
-        own, described = subjects[Side.CANDIDATE], {side: item.source.described(medium) for side, item in subjects.items()}
+        synonyms = (name for item in subjects.values() if isinstance(item.source, MaterialDesign) for name in item.source.synonyms)
+        own, described = subjects[Side.CANDIDATE], {side: item.source.describe(medium) for side, item in subjects.items()}
 
         def known(captured: Mapping[Side, Evidence], held: Comparison, /) -> Prepared:
             """Names the comparison. A name of a file or a specimen counts by where it comes again alone, as that decides what stands beside what and what is one sample."""
@@ -190,9 +190,9 @@ def prepared(catalog: Catalog, subject: Subject, selection: Selection, /, *, stu
         """Goes on in the medium of both sides, which one can state for the other."""
         match tuple(dict.fromkeys(item.medium for item in (subject, *beside.values()) if item.medium is not None)):
             case (medium,):
-                own = Ok(subject) if subject.medium is medium else copy.replace(catalog, medium=medium).subject(subject.word)
+                own = Ok(subject) if subject.medium is medium else copy.replace(catalog, medium=medium).resolve(subject.word)
                 sides = own.map(lambda held: {Side.CANDIDATE: held, **beside})
-                return sides.bind(lambda held: combined(selection.lights(catalog.cache), completed(item.source.shown(item.name) for item in held.values())).bind(partial(read, medium, held)))
+                return sides.bind(lambda held: combined(selection.lights(catalog.cache), completed(item.source.load(item.name) for item in held.values())).bind(partial(read, medium, held)))
             case ():
                 asked = "; ".join(f"`{medium}` for {medium.lead.removeprefix('Judge ').partition(',')[0].rstrip('.')}" for medium in Medium)
                 return Error(Fault.of(Reason.UNMET, subject.name, f"Name what both are graded as: {asked}", member="--medium"))
@@ -202,9 +202,9 @@ def prepared(catalog: Catalog, subject: Subject, selection: Selection, /, *, stu
     near = copy.replace(catalog, medium=subject.medium, width=subject.width or catalog.width)
     match reference, subject.reference:
         case str(word), _:
-            other = near.subject(word)
+            other = near.resolve(word)
         case _, "":
             return opposed({})
         case _, own:
-            other = copy.replace(near, folder=subject.folder).subject(own).map_error(partial(owned, subject.name))
+            other = copy.replace(near, folder=subject.folder).resolve(own).map_error(partial(scope_faults, subject.name))
     return other.bind(lambda held: opposed({Side.REFERENCE: held}))

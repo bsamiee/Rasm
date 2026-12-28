@@ -19,8 +19,7 @@ import PyOpenColorIO
 from rasm.bindings.library import Progress
 from rasm.bindings.metal import Queue, Texture, Volume
 from rasm.mahak.filming.shoots import Camera, ColorDecision, filled, Ground, Reached, Reel, Shoot, Take, Transfer
-from rasm.mahak.subjects.captures import Capture, MANIFEST
-from rasm.mahak.subjects.designs import Entry
+from rasm.mahak.subjects.captures import Capture, CAPTURE_MANIFEST, Entry
 from rasm.mahak.subjects.sources import Provenance, Route
 from rasm.rasters.color.processors import REC709_SCENE
 from rasm.rasters.files.buffers import applied, Coding, Depth, reduced, srgb_curve
@@ -235,13 +234,13 @@ def taken(libraries: Libraries, source: Path, shoot: Shoot, named: str, take: Ta
     def written(digest: bytes, runs: tuple[Run, ...], /) -> Outcome[Clips]:
         def whole(held: Path, /) -> Outcome[Path]:
             held.mkdir()
-            ledger = RecordFile(path=held / MANIFEST, decoder=msgspec.json.Decoder(Entry))
+            ledger = RecordFile(path=held / CAPTURE_MANIFEST, decoder=msgspec.json.Decoder(Entry))
             pieces = completed(map(partial(recorded, libraries, take, source.parent, held), runs))
             return combined(identity, pieces).bind(lambda identity, pieces: ledger.write(msgspec.structs.replace(told(identity, digest, runs[0]), captures=tuple(chain.from_iterable(pieces)))))
 
         used = filter(None, (libraries.effects, runs[0].solvers))
         identity = accumulated(library.identity for library in used).map(lambda hashes: "-".join(held.hex()[:12] for held in hashes))
-        return atomic_write(folder, whole).map(lambda path: Clips(subject=shoot.name, take=named, manifest=path / MANIFEST, clips=sum(len(run.clips) for run in runs), pictures=take.count))
+        return atomic_write(folder, whole).map(lambda path: Clips(subject=shoot.name, take=named, manifest=path / CAPTURE_MANIFEST, clips=sum(len(run.clips) for run in runs), pictures=take.count))
 
     if shoot.waits:
         return Error(Fault.of(Reason.UNMET, shoot.name, member=shoot.waits))

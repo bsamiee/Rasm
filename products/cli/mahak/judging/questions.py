@@ -16,7 +16,7 @@ import numpy
 from rasm.mahak.comparisons.comparison import Comparison, mixed, Pair, Position, Role
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, Severity, GRADE_STEPS, rubric_tables
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Codes, visited
+from rasm.mahak.subjects.captures import ImageCodes, visit_frames
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.matching import CLIP_RUN, CLIP_RUNS
@@ -364,12 +364,12 @@ def drawn(comparison: Comparison, sessions: Iterable[Session], /) -> Outcome[tup
     lacking = {path: (session.pictures[name], name == session.spoiled) for session in sessions for name, path in session.files(Path(comparison.home)).items() if not path.is_file()}
     rows = tuple(lacking.items())
 
-    def kept(at: int, codes: Codes, /) -> Outcome[Path]:
+    def kept(at: int, codes: ImageCodes, /) -> Outcome[Path]:
         path, (_, spoiled) = rows[at]
         down, across = (numpy.arange(count) // 6 * 6 for count in codes.shape[:2])
         return write_codes(path, codes[down][:, across] // 32 * 32 + 16 if spoiled else codes)
 
-    return visited(((frame, comparison.source(frame)) for _, (frame, _) in rows), kept)
+    return visit_frames(((frame, comparison.source(frame)) for _, (frame, _) in rows), kept)
 
 
 def _numbered(comparison: Comparison, frames: Iterable[Frame], /) -> tuple[str, ...]:

@@ -1,4 +1,4 @@
-"""What a word can name: a thing by its origin and what shows it, and the lookup that leads from a word to a place."""
+"""Subject provenance, evidence records, source protocol, and path lookup."""
 
 from collections.abc import Iterator, Mapping
 import copy
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 
 class Route(StrEnum):
-    """How the reference was made. A picture of unknown origin counts as made."""
+    """Production route of a source; unstated routes count as synthetic."""
 
     PICTURE = auto()
     PHOTOGRAPH = auto()
@@ -44,12 +44,12 @@ class Route(StrEnum):
 
     @property
     def recorded(self) -> bool:
-        """Whether judges compare likeness to a direct recording of the subject."""
+        """Whether this route is a direct optical recording (photograph or scan)."""
         return self in {Route.PHOTOGRAPH, Route.SCAN}
 
 
 class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """The origin of a source."""
+    """Recorded origin and rendering metadata of a source."""
 
     route: Route = Route.PICTURE
     producer: str = ""
@@ -61,15 +61,15 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
     settings: Mapping[str, str] = {}
 
     @classmethod
-    def agreed(cls, *found: Self) -> Self:
-        """The route and settings some pictures share, and each other name where all have one."""
+    def common(cls, *found: Self) -> Self:
+        """Intersection of routes, settings, and populated fields across multiple provenances."""
         routes, shared = {origin.route for origin in found}, set.intersection(*(set(origin.settings.items()) for origin in found))
         texts = {name: dict.fromkeys(getattr(origin, name) for origin in found) for name in cls.__struct_fields__ if name not in {"route", "settings"}}
         return cls(route=routes.pop() if len(routes) == 1 else Route.PICTURE, settings=dict(sorted(shared)), **{name: ", ".join(held) for name, held in texts.items() if all(held)})
 
 
 class Anchor(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """A calibration step names the untouched original, the loss applied to a copy, its amount in just noticeable differences and the attributes it lowers."""
+    """Calibration anchor naming an original, applied degradation, JND difference, and affected attributes."""
 
     original: Name
     loss: Name
@@ -79,17 +79,17 @@ class Anchor(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forb
 
 
 class Source(Protocol):
-    """One kind of thing a word can name. A new kind is such a class and a function in `KINDS` that recognizes it."""
+    """Contract for any resolved subject source (captured evidence, material design, print, or map set)."""
 
-    def described(self, medium: Medium, /) -> str:
-        """Says what was read."""
+    def describe(self, medium: Medium, /) -> str:
+        """Human-readable summary of what was read."""
 
-    def shown(self, subject: str, /) -> "Outcome[Evidence | Mapping[str, Drawing]]":
-        """Gives its pictures, or a surface to draw for each piece by the name of its specimen."""
+    def load(self, subject: str, /) -> "Outcome[Evidence | Mapping[str, Drawing]]":
+        """Returns captured evidence directly, or drawable surfaces keyed by specimen name."""
 
 
 class Evidence(msgspec.Struct, frozen=True, kw_only=True):
-    """The pictures of one source with their files, captured or drawn, and what reading or drawing them found. `said` holds the content of each captured file, the specimen it shows and all that is stated of it, before anything is worked out from that."""
+    """Captured or rendered frames with backing paths, content identity, provenance, and diagnostics."""
 
     frames: tuple[tuple[Frame, Path], ...]
     identity: str
@@ -101,15 +101,15 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def rasters(self) -> Mapping[str, str]:
-        """The file behind each source."""
+        """Mapping from frame source ID to local file path."""
         return {frame.source: str(path) for frame, path in self.frames}
 
-    def shown(self, _subject: str, /) -> "Outcome[Evidence]":
-        """Gives the pictures as they are."""
+    def load(self, _subject: str, /) -> "Outcome[Evidence]":
+        """Returns this evidence unchanged."""
         return Ok(self)
 
-    def described(self, medium: Medium, /) -> str:
-        """The files, how far the width of each can be trusted, and the views they show."""
+    def describe(self, medium: Medium, /) -> str:
+        """Summary of files, physical width certainty, and views represented."""
         files, settings = grouped((path, frame) for frame, path in self.frames), self.provenance.settings
         (first, *rest), held = files, tuple(shown for shown, *_ in files.values())
         filmed = Clip.plays(first)
@@ -130,8 +130,8 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
         return ", ".join(filter(None, parts))
 
     @classmethod
-    def joined(cls, parts: "tuple[Evidence, ...]", /) -> "Evidence":
-        """Brings together several pieces, under the origin of the first and the inputs of all."""
+    def merge(cls, parts: "tuple[Evidence, ...]", /) -> "Evidence":
+        """Combines multiple specimen pieces under the first piece's provenance and merged diagnostics."""
         motion = grouped(chain.from_iterable(part.motion.items() for part in parts))
         return cls(
             frames=tuple(chain.from_iterable(part.frames for part in parts)),
@@ -143,8 +143,8 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-class Stated(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """What a person states of a thing: the word it stands beside, the meters both span and light from behind crosses, more names that count as recognizing it, and what it cannot show yet."""
+class SubjectSpec(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
+    """Authored metadata shared by comparison entries, capture manifests, and resolved subjects."""
 
     name: str = ""
     medium: Medium | None = None
@@ -156,8 +156,8 @@ class Stated(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forb
     missing: str = ""
 
 
-class Subject(Stated, frozen=True, kw_only=True):
-    """A thing to compare. `word` names it again from any folder of any machine, and the path of its reference starts at `folder`."""
+class Subject(SubjectSpec, frozen=True, kw_only=True):
+    """Resolved subject with its portable specifier, source implementation, and base folder."""
 
     word: str
     source: Source
@@ -165,7 +165,7 @@ class Subject(Stated, frozen=True, kw_only=True):
 
 
 class Place(msgspec.Struct, frozen=True, kw_only=True):
-    """Where a `word` leads from any folder: a file, or a folder with its `files`, and what is `said` behind the `#`."""
+    """Resolved filesystem target with its non-hidden files, portable specifier, and trailing `#` qualifier."""
 
     path: Path
     word: str
@@ -173,14 +173,14 @@ class Place(msgspec.Struct, frozen=True, kw_only=True):
     said: str = ""
 
     @classmethod
-    def of(cls, path: Path, said: str = "", /) -> Self:
-        """Looks into a path, past hidden files."""
+    def from_path(cls, path: Path, said: str = "", /) -> Self:
+        """Inspects `path`, listing non-hidden direct children when it is a directory."""
         files = sorted(file for file in path.iterdir() if not file.name.startswith(".")) if path.is_dir() else (path,)
-        return cls(path=path, word="#".join(filter(None, (spelled(path), said))), files=tuple(files), said=said)
+        return cls(path=path, word="#".join(filter(None, (portable_path(path), said))), files=tuple(files), said=said)
 
 
 class Lookup(msgspec.Struct, frozen=True, kw_only=True):
-    """Where words are looked up: from a `folder`, or by title in a `library`. `width` wins over a supplier, a scanner and a camera, a `rate` plays numbered pictures as a clip, and a row states the `provenance` of its candidate."""
+    """Search context for locating paths, library titles, and default capture overrides."""
 
     cache: Path
     folder: Path = Path()
@@ -190,22 +190,22 @@ class Lookup(msgspec.Struct, frozen=True, kw_only=True):
     rate: float | None = None
     provenance: Provenance = Provenance()
 
-    def found(self, name: str, /) -> Outcome[Path]:
-        """Finds a path from the folder, below a root of the library, or by the title of a folder there, `title/picture.tif`."""
+    def locate(self, name: str, /) -> Outcome[Path]:
+        """Locates `name` relative to `folder`, under `library` roots, or by library folder title."""
         path = Path(name).expanduser()
 
-        def places() -> Iterator[Iterator[Path]]:
+        def candidates() -> Iterator[Iterator[Path]]:
             yield iter((self.folder / path,))
             yield (root / path for root in self.library)
-            yield (folder.joinpath(*path.parts[1:]) for folder in _titles(self.library).get(path.parts[0], ()))
+            yield (folder.joinpath(*path.parts[1:]) for folder in _library_folders(self.library).get(path.parts[0], ()))
 
-        match next(filter(None, (tuple(filter(Path.exists, held)) for held in places())), ()):
+        match next(filter(None, (tuple(filter(Path.exists, held)) for held in candidates())), ()):
             case (only,):
                 return Ok(only.resolve())
             case ():
                 sought = (self.folder / path).resolve()
                 near = nearest_folder(sought.parent)
-                close = get_close_matches(sought.relative_to(near).parts[0], dict.fromkeys(chain((entry.name for entry in near.iterdir()), _titles(self.library))))
+                close = get_close_matches(sought.relative_to(near).parts[0], dict.fromkeys(chain((entry.name for entry in near.iterdir()), _library_folders(self.library))))
                 return Error(Fault.of(Reason.ABSENT, near, f"Close: {', '.join(close)}" if close else None, member=name))
             case several:
                 return Error(Fault.of(Reason.INVALID, name, f"It names {', '.join(map(str, several))}"))
@@ -215,12 +215,11 @@ class Lookup(msgspec.Struct, frozen=True, kw_only=True):
 
 
 @cache
-def _titles(library: tuple[Path, ...], /) -> Mapping[str, tuple[Path, ...]]:
-    """Folders by title, each once even where library roots overlap."""
+def _library_folders(library: tuple[Path, ...], /) -> Mapping[str, tuple[Path, ...]]:
     return grouped((folder.name, folder) for folder in dict.fromkeys(folder for root in library for folder in root.rglob("*/")))
 
 
-def spelled(path: Path, /) -> str:
-    """Spells a path from the home folder where it lies below it, so another machine finds it too."""
+def portable_path(path: Path, /) -> str:
+    """Formats `path` relative to `~/` when under the user's home directory."""
     home = Path.home().resolve()
     return f"~/{path.relative_to(home)}" if path.is_relative_to(home) else str(path)

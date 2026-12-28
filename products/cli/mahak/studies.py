@@ -30,8 +30,8 @@ from rasm.mahak.rendering.settings import Configured, Machines, Selection, Sourc
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.catalog import lasting, LIST, owned
-from rasm.mahak.subjects.sources import spelled, Subject
+from rasm.mahak.subjects.catalog import COMPARISON_LIST, portable_spec, scope_faults
+from rasm.mahak.subjects.sources import portable_path, Subject
 from rasm.mahak.views.frames import Side
 from rasm.records.faults import combined, completed, Fault, Faults, Outcome, Reason
 from rasm.records.files import RecordFile
@@ -52,7 +52,7 @@ class Typed(tuple[str, ...]):
 class Settings(Selection):
     """What a study compares by, kept beside its answers so that its name alone resumes it."""
 
-    reference: Annotated[str | None, Parameter(converter=lambda _, tokens: lasting(tokens[0].value), help="What every candidate stands beside, in place of what each names itself.")] = None
+    reference: Annotated[str | None, Parameter(converter=lambda _, tokens: portable_spec(tokens[0].value), help="What every candidate stands beside, in place of what each names itself.")] = None
     medium: Annotated[Medium | None, Parameter(help="What loose pictures are graded as.")] = None
     width: Annotated[PositiveFloat | None, Parameter(help="Meters across that pictures and map sets span where neither their word nor file says, ahead of a camera or scanner.")] = None
     rate: Annotated[PositiveFloat | None, Parameter(help="Frames per second for numbered pictures. Consecutive frames of films, effects and interfaces also play by number without a rate.")] = None
@@ -164,7 +164,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             return Ok(None) if plan else Study.file(self.home).write(copy.replace(self.study, materials=revision))
 
         with self.study.sources.catalog(self.cache, medium=settings.medium, width=settings.width, rate=settings.rate, materials=self.study.materials, remember=remember) as catalog:
-            read = await gathered(*(to_thread.run_sync(catalog.subjects, word) for word in words))
+            read = await gathered(*(to_thread.run_sync(catalog.resolve_all, word) for word in words))
 
             def foreseen(subject: Subject, /) -> Outcome[Step]:
                 return prepared(catalog, subject, settings, study=self.study.name, home=self.home, reference=settings.reference).map(self.resumed)
@@ -258,7 +258,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
 
 
 async def compare(
-    *candidates: Annotated[str, Parameter(converter=lambda _, tokens: lasting(tokens[0].value))],
+    *candidates: Annotated[str, Parameter(converter=lambda _, tokens: portable_spec(tokens[0].value))],
     settings: Settings = Settings(),
     sources: Sources | None = None,
     study: str | None = None,
@@ -358,7 +358,7 @@ async def _apart[T](name: str, step: Callable[[], Awaitable[Outcome[T]]], /) -> 
     except Exception as error:  # ruff: ignore[catch-exception-or-base-exception]
         structlog.get_logger(__name__).error("Comparison stopped", subject=name, exc_info=error)
         outcome = Error(Fault.of(Reason.FAILED, name, repr(error)))
-    return outcome.map_error(partial(owned, name))
+    return outcome.map_error(partial(scope_faults, name))
 
 
 def _followed(advice: str, faults: Faults, /) -> Faults:
@@ -372,11 +372,11 @@ def _called(studies: Path, study: str | None, words: tuple[str, ...], reference:
     match study:
         case str() if len(Path(study).parts) > 1 or Study.file(Path(study)).path.is_file():
             home = Path(study).expanduser().resolve()
-            return home, shlex.quote(spelled(home))
+            return home, shlex.quote(portable_path(home))
         case str():
             return studies / study, shlex.quote(study)
         case None:
             first = Path(words[0].partition("#")[0])
-            title = re.sub(r"[^\w+.]+", "-", first.parent.name if first.name == LIST else first.stem).strip("-.")[:40]
+            title = re.sub(r"[^\w+.]+", "-", first.parent.name if first.name == COMPARISON_LIST else first.stem).strip("-.")[:40]
             name = "-".join(filter(None, (title, named(words, reference)[:6])))
             return studies / name, name

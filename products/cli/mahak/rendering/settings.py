@@ -17,7 +17,7 @@ from rasm.mahak.rendering.drawings import LIBRARY, packed
 from rasm.mahak.rendering.shaders import Shaders, shaders
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.catalog import Catalog, lasting
+from rasm.mahak.subjects.catalog import Catalog, portable_spec
 from rasm.mahak.views.frames import Conditions
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
@@ -55,7 +55,7 @@ class Selection:
             show_default=False,
             group=DRAWING,
             completer=lambda _: tuple(Light),
-            converter=lambda _, tokens: tuple(lasting(token.value) for token in tokens),
+            converter=lambda _, tokens: tuple(portable_spec(token.value) for token in tokens),
             help=f"Lights to draw in: {', '.join(Light)}, each in the views that have it, or a photographed sky by its file or its name at Poly Haven, such as `kloofendal_43d_clear`, in every view with a light. Those of each view when omitted.",
         ),
     ] = ()
@@ -82,7 +82,7 @@ class Sources:
         Parameter(
             consume_multiple=True,
             show_default=False,
-            converter=lambda _, tokens: tuple(Path(lasting(token.value)) for token in tokens),
+            converter=lambda _, tokens: tuple(Path(portable_spec(token.value)) for token in tokens),
             help="Search these folders and their subfolders for a reference by folder title or title/file.",
         ),
     ] = ()

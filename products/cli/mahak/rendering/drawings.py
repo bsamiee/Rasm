@@ -108,13 +108,13 @@ class Mapped(Drawing, frozen=True, kw_only=True):
     textures: TextureSet
     relief: float = 0.0
 
-    def described(self, _medium: Medium, /) -> str:
+    def describe(self, _medium: Medium, /) -> str:
         """The maps, the meters they span and the files left over."""
         named = ", ".join(file.suffix.replace("_", " ") for file in self.textures.files.values())
         unread = ", ".join(file.name for file in self.textures.unmatched)
         return ", ".join(filter(None, (f"maps of {named}", self.provenance.settings["width"], unread and f"unused files: {unread}")))
 
-    def shown(self, _subject: str, /) -> Outcome[Mapping[str, Drawing]]:
+    def load(self, _subject: str, /) -> Outcome[Mapping[str, Drawing]]:
         """Shows the set as one surface."""
         return Ok({"": self})
 

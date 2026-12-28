@@ -22,7 +22,7 @@ from rasm.mahak.judging.judges import Judgment
 from rasm.mahak.judging.questions import Defect, Difference, rubric, stated
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, HALF_STEP_LIMIT
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Codes, displayed
+from rasm.mahak.subjects.captures import ImageCodes, read_frame
 from rasm.mahak.subjects.sources import Anchor, Provenance
 from rasm.mahak.views.frames import Factor, Frame, Side
 from rasm.mahak.views.matching import CLIP_RUN, format_attributes
@@ -441,13 +441,13 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             parts = tuple(frame.crop_around(defect.x, defect.y, max(CROP_SIZE // 2, 2 * defect.across + 32)) for frame in views)
             place = defect.moved(views[0], parts[0], target.name)
 
-            def beside(shown: tuple[Codes, ...], /) -> Codes:
+            def beside(shown: tuple[ImageCodes, ...], /) -> ImageCodes:
                 rows, columns = numpy.ogrid[: parts[0].rows, : parts[0].columns]
                 ring = numpy.abs(numpy.hypot(columns - place.x, rows - place.y) - place.across / 2.0 - 4.0) < 1.5
                 gap = numpy.full((parts[0].rows, 16, 3), 128, numpy.uint8)
                 return numpy.hstack((numpy.where(ring[..., None], numpy.array((255, 0, 255), numpy.uint8), shown[0]), *chain.from_iterable((gap, codes) for codes in shown[1:])))
 
-            return completed(displayed(part, comparison.source(part)) for part in parts).map(beside).bind(lambda codes: write_codes(target, codes))
+            return completed(read_frame(part, comparison.source(part)) for part in parts).map(beside).bind(lambda codes: write_codes(target, codes))
 
         def located(judge: str, held: Difference, /) -> Finding:
             frame, defect = comparison.pictures[held.defect.picture], held.defect
