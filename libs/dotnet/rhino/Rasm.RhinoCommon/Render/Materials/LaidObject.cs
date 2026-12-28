@@ -97,7 +97,7 @@ public sealed record LaidObject {
            from painted in PaintedStrokes.Record.Read([held.Placed])
            let points = measured.Mesh.Vertices.ToPoint3dArray()
            let triangles = measured.Mesh.Faces.ToIntArray(asTriangles: true)
-           from shares in Shares(doc, finish, measured, held.Placed.Object, points, triangles)
+           from shares in finish.Repeats(doc, held.Placed with { Placement = measured.Placement }, toSeq(triangles).Map(corner => points[corner]).Strict())
            let repeat = finish.Formed.Meters.ToDouble()
            select new LaidObject(measured, held.Units, new PaintedStrokes(painted[0].Value), finish.Scale, measures, Quantities.From(1d, units.Length).Meters.ToDouble(),
                [.. shares.Map(share => new Vector2((float)(share.X * repeat), (float)((1d - share.Y) * repeat)))],
@@ -106,29 +106,6 @@ public sealed record LaidObject {
     private static Vector3 Facing(Transform placement, Point3d a, Point3d b, Point3d c) {
         Vector3d facing = Vector3d.CrossProduct(placement * (b - a), placement * (c - a)) * double.Sign(placement.Determinant);
         return facing.Unitize() ? new Vector3((float)facing.X, (float)facing.Y, (float)facing.Z) : Vector3.Zero;
-    }
-
-    [Description("Coordinates of the finish at each corner, counted in repeats. A triangle is read inside its borders, as two faces that share an edge can lie in different places of the material")]
-    private static IO<Seq<Point3d>> Shares(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, RhinoObject wearer, Point3d[] points, int[] triangles) {
-        const double Inset = 0.1d;
-        Transform standing = finish.IsMapped ? Transform.Identity : measured.Placement;
-        Seq<(Point3d, Vector3d)> samples = toSeq(triangles.Chunk(3)).Bind(corners => {
-            Seq<Point3d> at = toSeq(corners).Map(corner => standing * points[corner]).Strict();
-            Vector3d sum = (Vector3d)at[0] + (Vector3d)at[1] + (Vector3d)at[2];
-            Vector3d normal = Vector3d.CrossProduct(at[1] - at[0], at[2] - at[0]) * double.Sign(standing.Determinant);
-            _ = normal.Unitize();
-            return at.Map(corner => (Point3d.Origin + ((1d - (3d * Inset)) * (Vector3d)corner) + (Inset * sum), normal)).Strict();
-        }).Strict();
-        return (from placement in finish.IsMapped
-                    ? TexturePlacement.Read(wearer).Bind(held => IO.lift(held.Find(row => row.Channel == finish.MappingChannel).ToFin(Fault.Of(RhinoReason.Missing, finish.MappingChannel))))
-                    : TexturePlacement.WorldBox().Map(static mapping => new TexturePlacement(1, mapping))
-                from local in IO.lift(() => finish.Projected(finish.Formed).Local(doc)).OnMainThread
-                from found in placement.Evaluate(samples)
-                select toSeq(found.Chunk(3)).Bind(read => {
-                    Seq<Vector3d> inner = toSeq(read).Map(row => (Vector3d)(local * row.Texture)).Strict();
-                    Vector3d sum = inner[0] + inner[1] + inner[2];
-                    return inner.Map(at => Point3d.Origin + ((at - (Inset * sum)) / (1d - (3d * Inset)))).Strict();
-                }).Strict()).Bracket();
     }
 
     // --- [CHARTS]
