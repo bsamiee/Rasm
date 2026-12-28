@@ -162,7 +162,7 @@ public sealed record Stripes(
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    private Option<Coverage> Square => Longest.Filter(_ => Profile == WaveProfile.Square);
+    private Option<Coverage> Square => Longest.Filter(_ => Profile is WaveProfile.Square);
 
     public EffectNeeds Needs => Square.Map(static held => held.Needs).IfNone(EffectNeeds.None) + (Speed is not 0f || Warp.Exists(static held => held.Noise.Animated) ? Clock.Needs : EffectNeeds.None);
 
@@ -192,7 +192,7 @@ public sealed record Stripes(
                var share => Field.Lerp(straight, rings, share),
            }
            let phase = (way + (float)(start - double.Floor(start)) * Wavelength).Repeated(Wavelength).Y
-           select duties.Filter(_ => Profile == WaveProfile.Square).Match(
+           select duties.Filter(_ => Profile is WaveProfile.Square).Match(
                Some: duty => Field.Lerp(colors.Knots[0].Value, colors.Knots[^1].Value, Field.Above(phase, 1f - duty)),
                None: () => phase.Through(Waved(colors)));
 
