@@ -45,16 +45,16 @@ public struct SimulationStep: Hashable, Sendable {
 
     fileprivate func first(for target: Double, after held: Double, remembering past: @escaping (SimulationStep) -> Pass.Plan.Past?) -> Double {
         let asked: (UInt64) -> Pass.Plan.Past? = { tick in past(step(Int(tick), at: Double(tick))) }
-        return Double(
-            withUnsafePointer(to: asked) { asked in
-                unsafe scheduling_first_frame(
-                    UInt64(target), UInt64(held),
-                    { asked, tick, carried in
-                        let past = unsafe asked?.assumingMemoryBound(to: ((UInt64) -> Pass.Plan.Past?).self).pointee(tick)
-                        unsafe carried.pointee = past?.carried ?? 0
-                        return UInt32(clamping: past?.pictures ?? 0)
-                    }, UnsafeMutableRawPointer(mutating: asked))
-            })
+        let found: UInt64 = withUnsafePointer(to: asked) { asked in
+            unsafe scheduling_first_frame(
+                UInt64(target), UInt64(held),
+                { asked, tick, carried in
+                    let past = unsafe asked?.assumingMemoryBound(to: ((UInt64) -> Pass.Plan.Past?).self).pointee(tick)
+                    unsafe carried.pointee = past?.carried ?? 0
+                    return UInt32(clamping: past?.pictures ?? 0)
+                }, UnsafeMutableRawPointer(mutating: asked))
+        }
+        return Double(found)
     }
 }
 
@@ -168,7 +168,8 @@ internal struct SolverCourse: Sendable {
         let first = search.first ?? past.map { past in first(toward: search.goal, remembering: past) } ?? 0
         let way = resumed(to: target, from: first, in: search)
         search.first = first
-        search.isTurn = search.isTurn || search.asked.map { asked in target >= asked } ?? (target == way?.next)
+        let isDue: Bool = search.asked.map { asked in target >= asked } ?? (target == way?.next)
+        search.isTurn = search.isTurn || isDue
         let next = way.flatMap { way in search.isTurn && way.next <= target ? way : nil }
         search.beginnings += next?.begins == true ? 1 : 0
         self.search = search
@@ -203,7 +204,8 @@ internal struct SolverCourse: Sendable {
     }
 
     func steps(along way: Way, until time: Double, reading isRead: Bool = false) -> [SimulationStep] {
-        let index = way.begins ? 0 : (way.slot.flatMap { slot in kept[slot] } ?? reached).map { state in state.step.index + 1 } ?? 0
+        let last: State? = way.slot.flatMap { slot in kept[slot] } ?? reached
+        let index = way.begins ? 0 : last.map { state in state.step.index + 1 } ?? 0
         let limit: Double = isRead ? clock.reach : max(0, clock.most - Double(taken))
         let owed: Double = clock.tick(reaching: time) - way.next + 1
         let count = Int(max(0, min(owed, way.begins ? limit + 1 : limit)))
@@ -215,7 +217,8 @@ internal struct SolverCourse: Sendable {
     private func search(for goal: Double) -> Search { search.flatMap { search in search.goal == goal ? search : nil } ?? Search(goal: goal) }
 
     private func first(toward goal: Double, remembering past: @escaping @Sendable (SimulationStep) -> Pass.Plan.Past?) -> Double {
-        let ticks = ([reached] + kept).compactMap(\.self).filter { state in state.serves(from: 0) }.map { state in clock.tick(of: state.step) }
+        let states: [State?] = [reached] + kept
+        let ticks = states.compactMap(\.self).filter { state in state.serves(from: 0) }.map { state in clock.tick(of: state.step) }
         let whole = ticks.filter { tick in tick <= goal }.max() ?? 0
         let found = clock.first(for: goal, after: whole, remembering: past)
         return found > whole ? found : 0
