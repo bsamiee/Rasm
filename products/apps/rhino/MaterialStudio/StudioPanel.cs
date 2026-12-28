@@ -76,7 +76,7 @@ public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(d
         Collapses = false,
         WhileHeld = Some(Fraction.MinValue),
         Panel = Some(ToolSheet.Drawn),
-        UndockedAt = new(UnitPoint.Trailing, UnitPoint.Leading) { Region = Region.Active, Movable = true },
+        UndockedAt = new(UnitPoint.Trailing, UnitPoint.Leading, UnitPoint.TopTrailing, UnitPoint.Start) { Region = Region.Active, Movable = true },
         Panes = [MaterialBar.Overlay],
         Commands = [MaterialBar.Apply, MaterialBar.ApplyTo, MaterialBar.Material, MaterialBar.Original, Comparison.Flick],
         Hide = Some<Shortcut>(new Shortcut.Pressed('/')),
