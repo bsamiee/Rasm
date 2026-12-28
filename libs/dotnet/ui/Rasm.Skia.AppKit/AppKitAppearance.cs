@@ -62,9 +62,11 @@ public static class AppKitAppearance {
     public static IO<IDisposable> Watch(IO<Unit> changed) {
         return Seq(NSColor.SystemColorsChanged, NSLocale.CurrentLocaleDidChangeNotification, NSApplication.DidChangeScreenParametersNotification)
             .Traverse(name => Observing(name, _ => Updated())).As()
-            .Bind(_ => use(IO.lift(() => DisplayChoice.Changed += Chosen), _ => DisplayChoice.Changed -= Chosen)).Retained;
-
-        void Chosen(object? sender, EventArgs args) => Updated();
+            .Bind(_ => use(() => {
+                EventHandler chosen = (_, _) => Updated();
+                DisplayChoice.Changed += chosen;
+                return chosen;
+            }, static chosen => DisplayChoice.Changed -= chosen)).Retained;
 
         void Updated() => ignore(AppKitPaneHost.Main.Run(() => {
             CultureInfo.CurrentCulture.ClearCachedData();
