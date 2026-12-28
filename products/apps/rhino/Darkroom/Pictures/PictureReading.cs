@@ -86,6 +86,15 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         public Option<Guid> SessionId => session;
         public bool Final => final;
 
+        public IO<Unit> Paper(RhinoDoc doc)
+            => frame.Traverse(graded =>
+                from whole in kept.Traverse(static held => KeptFrames.Metadata(held, KeptSize.Print)).As()
+                let pixels = whole.Flatten().Bind(static header => header.Camera).Map(static camera => camera.Pixels).IfNone(graded.Camera.Pixels)
+                from stated in kept.Traverse(held => ViewList.Read(doc).Map(list => list.Entries.Find(entry => entry.Id == held.Entry).Bind(static entry => entry.Print))).As()
+                from resolution in stated.Flatten().Match(Some: IO.pure, None: () => RenderSettingsSource.Read(doc, static settings => IO.lift(() => PrintResolution.Of(settings))))
+                from printed in graded.Print(resolution.Paper(pixels).Map(static paper => paper.Width))
+                select printed).As().Map(static _ => unit);
+
         public IO<PictureReading> Read(long revision, EffectChain stack, EffectChain displayed, Option<ScopeKind> scope)
             => frame.Map(graded => Read(graded, new Grade(revision, stack, scope), displayed))
                 .IfNone(static () => IO.pure(new PictureReading(None)));
@@ -315,6 +324,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                             mark => OpenLive(mark, found, stack, final, completed), Some(found), final)).Map(Some),
                         None: () => IO.pure(held.Filter(static prior => prior.SessionId.IsSome))))
             from previous in Compared(saved.Filter(_ => shown.Held<PictureTool.Compare>().IsSome).Bind(static pair => pair.Previous))
+            from papered in selected.Traverse(exposure => exposure.Paper(doc)).As()
             from revision in revisions.ValueIO
             from picture in selected.Traverse(exposure => exposure.Read(revision, stack, displayed, shown.Held<PictureTool.Stops>().Map(_ => shown.Scope))).As()
             from sceneMark in Held(scene, Conversions.Present(shown.ViewportComparison.IsSome || shown.ComparedModel.IsSome, unit),
@@ -354,7 +364,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 Reaches = cache.Reaches(result.SourceId, result.Revision, stack),
             };
         HostEvent<Unit> renderChanged = RenderingEvent.Events.Of<RenderingEvent.Cloned>().Signal()
-            + RenderingEvent.Events.Of<RenderingEvent.EngineStateChanged>().Signal() + RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal();
+            + RenderingEvent.Events.Of<RenderingEvent.EngineStateChanged>().Signal()
+            + (RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal() + RenderingEvent.Events.Of<RenderingEvent.RhinoSettingsChanged>().In(doc).Signal());
         return new StateReading<PictureReading>(cache.Read(read),
             Source.merge(view.Changed, stacks.Changed, cache.Changed, arrived.Source, live.Changed,
                 model.Feed, cameras.Feed, projections.Feed, styles.Feed, KeptFrames.Changed.Signal().Feed, renderChanged.Feed,
