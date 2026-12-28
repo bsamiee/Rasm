@@ -127,34 +127,26 @@ public static class FilePublication {
     [Description("Writes a new folder of files, which appears with all of them or not at all")]
     public static IO<Seq<FileReceipt>> WriteDirectory(FolderPath target, Seq<(string Key, BlobSource Source)> files, Option<DigestKind> digest = default,
         Durability durability = Durability.ContentAndDirectory) {
-        return from parsed in IO.lift(
-                   from nonEmpty in Fault.Unless(!files.IsEmpty, StorageReason.Invalid, target)
-                   from keys in files.Traverse(static file => FolderAddress.Parts(file.Key).Map(parts => (Parts: parts, file.Key, file.Source))).As()
-                   let names = files.Map(static file => file.Key).ToFrozenSet(StringComparer.OrdinalIgnoreCase)
-                   from unique in Fault.Unless(names.Count == files.Count, StorageReason.Invalid, target)
-                   from noAncestors in files.Traverse(file => Fault.Unless(!FolderAddress.HasPrefixParent(file.Key, names), StorageReason.Invalid, file.Key)).As()
-                   select keys)
+        return from distinct in IO.lift(Fault.Unless(!files.IsEmpty && files.DistinctBy(static file => file.Key, StringComparer.OrdinalIgnoreCase).Count() == files.Count,
+                   StorageReason.Invalid, target))
                from parent in IO.lift(FolderPath.From(Path.GetDirectoryName(target.To()) ?? target.To()))
                from created in NativeFiles.OffUi(NativeFiles.Answered(parent, IO.lift(() => Directory.CreateDirectory(parent))))
                from receipts in FileStage.Reserved(parent).Using(
                    scratch =>
-                       from staged in parsed.MapM(file => Written(scratch, file.Parts, file.Key, file.Source))
-                       from distinct in DistinctDestinations(staged.Map(static row => row.Path))
-                       from synced in durability.Flush(staged.Bind(row => Within(row.Path.Folder, scratch)))
+                       from placed in IO.lift(files.Traverse(file => FolderAddress.Parts(file.Key).Bind(scratch.File).Map(path => (Target: path, file.Source))).As())
+                       from written in Together(placed, FileWriteMode.CreateNew, durability)
+                       from synced in durability.Flush(placed.Bind(file => Within(file.Target.Folder, scratch)))
+                       from receipts in files.Zip(placed).MapM(row => Received(row.First.Key, row.Second.Target))
                        from published in PublishDirectory(scratch, target, durability)
-                       select staged.Map(static row => row.Receipt),
+                       select receipts,
                    FileStage.Removed)
                select receipts;
 
-        IO<(FilePath Path, FileReceipt Receipt)> Written(FolderPath scratch, Seq<NamePart> parts, string key, BlobSource source)
-            => from path in IO.lift(scratch.File(parts))
-               from written in Together([(path, source)], FileWriteMode.CreateNew, durability is Durability.Atomic ? Durability.Atomic : Durability.Content)
-               from receipt in (
-                   from stream in use(path.OpenRead)
-                   from fileId in Identity(stream.SafeFileHandle, path)
-                   from hashed in FolderEntries.HashedStream(stream, digest.IfNone(DigestKind.Xxh128))
-                   select new FileReceipt(key, hashed.ByteCount, hashed.Digest, fileId)).Bracket()
-               select (Path: path, Receipt: receipt);
+        IO<FileReceipt> Received(string key, FilePath path)
+            => (from stream in use(path.OpenRead)
+                from fileId in Identity(stream.SafeFileHandle, path)
+                from hashed in FolderEntries.HashedStream(stream, digest.IfNone(DigestKind.Xxh128))
+                select new FileReceipt(key, hashed.ByteCount, hashed.Digest, fileId)).Bracket();
 
         static Seq<FolderPath> Within(FolderPath folder, FolderPath root)
             => folder == root || Path.GetDirectoryName(folder.To()) is not { Length: > 0 } parent ? [] : folder.Cons(Within(FolderPath.Of(parent), root));
