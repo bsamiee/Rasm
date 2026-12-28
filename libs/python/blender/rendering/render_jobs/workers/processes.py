@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack, nullcontext
 import contextvars
 from functools import partial
+from gzip import GzipFile
 from io import BytesIO, DEFAULT_BUFFER_SIZE
 import math
 import os
@@ -33,9 +34,9 @@ from rasm.render_jobs.errors import JobReason
 UNNAMED: Final = re.compile(r"[^A-Z0-9_]|^(?=[0-9]|$)")
 
 DONE: Final = ".done"
-SCRIPT: Final = f"""set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; trap 'exit 1' HUP INT TERM; cd "$job"; tar -xzf -; : >{DONE}; tar -cf - {DONE}
+SCRIPT: Final = f"""set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; trap 'exit 1' HUP INT TERM; cd "$job"; tar -xzf -; : >{DONE}; tar -czf - {DONE}
 {{{{ set +e; {{program}} </dev/null; echo $? >.status; }}}} | while IFS= read -r line; do
-if [ -e "$line" ]; then tar -cf - -- "$line" {DONE}; else printf '%s\\n' "$line" >&2; fi
+if [ -e "$line" ]; then tar -czf - -- "$line" {DONE}; else printf '%s\\n' "$line" >&2; fi
 done; exit "$(cat .status)\""""
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -300,8 +301,12 @@ def _send(stream: IO[bytes], files: Mapping[str, bytes | Path], /) -> None:
 
 
 def _results(stream: IO[bytes], folder: Path, received: Callable[[str, Path], Outcome[object]], /) -> Iterator[Outcome[object]]:
-    """Unpacks consecutive archives, handing over what each held once its closing marker has arrived."""
-    with tarfile.open(fileobj=stream, mode="r|", ignore_zeros=True) as archive:  # ruff: ignore[tarfile-ignore-zeros-true]
+    """Unpacks consecutive archives, handing over what each held once its closing marker has arrived. They travel compressed, as some commands rewrite paths in the text they pass on."""
+    with (
+        open(stream.fileno(), "rb", buffering=0, closefd=False) as arriving,
+        GzipFile(fileobj=arriving) as sent,
+        tarfile.open(fileobj=sent, mode="r|", ignore_zeros=True) as archive,  # ruff: ignore[tarfile-ignore-zeros-true]
+    ):
         name: str | None = None
         for member in archive:
             match member.name, name:
