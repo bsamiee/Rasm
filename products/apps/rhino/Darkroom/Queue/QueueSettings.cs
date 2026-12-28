@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using NodaTime;
@@ -28,19 +27,20 @@ internal sealed record QueueSettings : IDomains<QueueSettings> {
         DomainRule.Of(static (QueueSettings settings) => settings.Folder, static _ => new FileRules(FileChoice.Folder)),
     ];
 
-    [DisplayName("Folder shared with other Macs")] public Option<FolderPath> Folder { get; init; }
-    [DisplayName("Render views other Macs queue")] public bool Stays { get; init; }
-    [DisplayName("When a view fails")] public JobFailure Failure { get; init; } = new JobFailure.Last();
-    [DisplayName("Tries to open a model before a view is given up"), Range(0, int.MaxValue)] public int Retries { get; init; } = 3;
-    [DisplayName("Wait before another try")] public NodaTime.Duration Delay { get; init; } = NodaTime.Duration.FromSeconds(1);
-    [DisplayName("Look for new work every")] public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(3);
-    [DisplayName("Take over a view when its Mac is silent for")] public NodaTime.Duration Silence { get; init; } = NodaTime.Duration.FromSeconds(30);
-    [DisplayName("Frames of every view to render first, for an estimate"), Range(0, int.MaxValue)] public int Lead { get; init; } = 2;
-    [DisplayName("Keep this Mac awake while rendering")] public bool KeepAwake { get; init; } = true;
-    [DisplayName("After the last view")] public Option<MachinePower> After { get; init; }
-    [DisplayName("Notices")] public NoticeSettings Notices { get; init; } = NoticeSettings.Default;
-    [DisplayName("Disk space to leave free, in bytes")] public long FreeSpace { get; init; } = 256L << 20;
-    [DisplayName("Longest side of a kept preview, in pixels"), Range(1, int.MaxValue)] public int PreviewSide { get; init; } = PixelExtent.Reference.Width;
+    [Display(Name = "Folder shared with other Macs")] public Option<FolderPath> Folder { get; init; }
+    [Display(Name = "Render views other Macs queue")] public bool Stays { get; init; }
+    [Display(Name = "When a view fails")] public JobFailure Failure { get; init; }
+    [Display(Name = "Tries at a frame before its view is given up"), Range(0, int.MaxValue)] public int FrameRetries { get; init; }
+    [Display(Name = "Tries to open a model before a view is given up"), Range(0, int.MaxValue)] public int Retries { get; init; } = 3;
+    [Display(Name = "Wait before another try")] public NodaTime.Duration Delay { get; init; } = NodaTime.Duration.FromSeconds(1);
+    [Display(Name = "Look for new work every")] public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(3);
+    [Display(Name = "Take over a view when its Mac is silent for")] public NodaTime.Duration Silence { get; init; } = NodaTime.Duration.FromSeconds(30);
+    [Display(Name = "Frames of every view to render first, for an estimate"), Range(0, int.MaxValue)] public int Lead { get; init; } = 2;
+    [Display(Name = "Keep this Mac awake while rendering")] public bool KeepAwake { get; init; } = true;
+    [Display(Name = "After the last view")] public Option<MachinePower> After { get; init; }
+    [Display(Name = "Notices")] public NoticeSettings Notices { get; init; } = NoticeSettings.Default;
+    [Display(Name = "Disk space to leave free, in bytes")] public long FreeSpace { get; init; } = 256L << 20;
+    [Display(Name = "Longest side of a kept preview, in pixels"), Range(1, int.MaxValue)] public int PreviewSide { get; init; } = PixelExtent.Reference.Width;
 
     internal static IO<QueueSettings> Read => PlugInSettings.Stored.Read.Map(static settings => settings.Queue);
 
@@ -107,11 +107,11 @@ internal closed record QueueNotice {
 }
 
 internal sealed record NoticeSettings(
-    [property: DisplayName("Server that reaches my phone (ntfy)")] Uri Server,
-    [property: DisplayName("Topic my phone subscribes to")] Option<string> Topic) {
-    [DisplayName("Tell my phone")] public bool Phone { get; init; } = true;
-    [DisplayName("Tell me in Rhino")] public bool Here { get; init; } = true;
-    [DisplayName("Give the server this long to answer")] public NodaTime.Duration Wait { get; init; } = NodaTime.Duration.FromSeconds(10);
+    [property: Display(Name = "Server that reaches my phone (ntfy)")] Uri Server,
+    [property: Display(Name = "Topic my phone subscribes to")] Option<string> Topic) {
+    [Display(Name = "Tell my phone")] public bool Phone { get; init; } = true;
+    [Display(Name = "Tell me in Rhino")] public bool Here { get; init; } = true;
+    [Display(Name = "Give the server this long to answer")] public NodaTime.Duration Wait { get; init; } = NodaTime.Duration.FromSeconds(10);
 
     public static NoticeSettings Default { get; } = new(new Uri("https://ntfy.sh"), None);
 }

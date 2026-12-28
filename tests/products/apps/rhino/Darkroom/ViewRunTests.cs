@@ -82,7 +82,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
 
         (Fin<Unit> start, RunReading refused) = await RhinoHost.RunAsync((
             from listed in ViewList.Of(doc).Write(new Commit<ViewList>("Leave out", static queue => queue.Added(Studio.Shot("Off") with { Active = false })))
-            from result in QueueRun.Act(doc, new RunAct.Start(new QueueTarget.Here())).Try().runFin.As()
+            from result in QueueRun.Start(doc, new QueueTarget.Here()).Try().runFin.As()
             from state in QueueRun.Reading.Read(doc)
             select (result, state)).OnMainThread);
 
@@ -104,7 +104,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
             from listed in ViewList.Of(doc).Write(new Commit<ViewList>("Queue draft", _ => new ViewList([entry], capture)))
             from rendered in RhinoHost.Observed(
                 QueueRun.Reading.Changed(doc).Choose(change => change.After.Kept.Find(entry.Id).Map(kept => (Run: change.After, Kept: kept))),
-                QueueRun.Act(doc, new RunAct.RenderView(entry)))
+                RenderPreview.Render(doc, entry))
             from print in Studio.Opened(doc, rendered.Kept)
             select (added, rendered.Run, print.Stamp)).OnMainThread);
 
@@ -127,9 +127,9 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
             from added in IO.lift(() => doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5)))
             from saved in LookLibrary.Edit(doc, new LookEdit.Saved(look), "Save Evening")
             from listed in ViewList.Of(doc).Write(new Commit<ViewList>("List the views", _ => views))
-            from sent in QueueRun.Act(doc, new RunAct.Start(new QueueTarget.JobFile(capture.Folder)))
-            from reading in queue.Read(ViewRendering.Program)
-            let jobs = Assert.Single(ViewRun.Of(reading, ViewRendering.Program)).Jobs
+            from sent in QueueRun.Start(doc, new QueueTarget.JobFile(capture.Folder))
+            from queued in queue.Read(ViewRendering.Program)
+            let jobs = Assert.Single(ViewRun.Of(queued)).Jobs
             from model in IO.lift(queue.Model(jobs[0].Job.Submission))
             from reopened in new DocumentSource.Read(model).Use(copy =>
                 from planned in jobs.MapM(job => QueuePlan.Inspect(copy, job.Work.Alone, new QueueSettings()))
@@ -168,7 +168,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
             })
             from listed in ViewList.AddedAnimation(doc, AnimationProperties.CaptureTypes.DaySunStudy, draft)
             from placed in ViewList.Of(doc).Write(new Commit<ViewList>("Place the files", views => views with { Output = capture }))
-            from sent in QueueRun.Act(doc, new RunAct.Start(new QueueTarget.JobFile(capture.Folder)))
+            from sent in QueueRun.Start(doc, new QueueTarget.JobFile(capture.Folder))
             select added).OnMainThread);
 
         ViewJob stopped = await WorkedAsync(unitIO);
@@ -188,7 +188,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
 
         async Task<ViewJob> WorkedAsync(IO<Unit> before) {
             await RhinoHost.RunAsync(Studio.DisableAutoSave >> before >> worker.Run);
-            return Assert.Single(Assert.Single(ViewRun.Of(await RhinoHost.RunAsync(queue.Read(ViewRendering.Program)), ViewRendering.Program)).Jobs);
+            return Assert.Single(Assert.Single(ViewRun.Of(await RhinoHost.RunAsync(queue.Read(ViewRendering.Program)))).Jobs);
         }
     }
 }

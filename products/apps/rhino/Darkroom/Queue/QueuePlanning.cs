@@ -5,12 +5,11 @@ using NodaTime;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
-using Rasm.Processes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
-using Rasm.RhinoCommon.Render.Queues;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Collections;
@@ -138,15 +137,15 @@ internal static class QueuePlanning {
                     && issues.ContainsKey(entry.Id)) ? "Queue.RenderOther" : "Queue.RenderCount", ("count", chosen.Count)));
         Fin<IO<Unit>> render = from some in guard<Error>(!chosen.IsEmpty, static () => Wording.Reason(LocalText.Culture, "Queue.NoViewOn")).ToFin()
                                from ready in new RenderFindings(run.Findings.Found.Filter(static finding => finding.Jobs.IsEmpty)).Accepted
-                               select QueueRun.Act(workspace.Document, new RunAct.Start(workspace.Queue.Target));
+                               select QueueRun.Start(workspace.Document, workspace.Queue.Target);
         return PanelLayout.Stage(layout, title, [
             .. run.Other.Map(other => Other(other, form)).ToSeq(),
             overview, views,
             .. workspace.Chosen.Map(entry => CameraRows.Section(workspace, entry)).ToSeq(),
             .. run.Findings.Found.IsEmpty && workspace.View.Region.IsNone ? Seq<View>() : Seq<View>(form with { Groups = [Checks, Region] }),
-            Schedule(workspace),
+            Schedule(workspace, form.State.Format),
         ], [PanelLayout.Button(verb, render), .. Conversions.Present(run.CanResume,
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "Run.Resume"), QueueRun.Act(workspace.Document, new RunAct.Resume()))).ToSeq(),
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "Run.Resume"), QueueRun.Resume(workspace.Document))).ToSeq(),
             .. Conversions.Present(run.Work.Exists(static work => work.Started.IsSome),
                 PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Review"), QueueSession.Review(workspace.Document))).ToSeq()], hint);
     }
@@ -159,7 +158,7 @@ internal static class QueuePlanning {
                                           from doc in IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)).OnMainThread
                                           from states in Workspace.Of(doc).Read
                                           from state in IO.lift(states.Head.ToFin(Fault.Of(FinishingReason.Missing, serial)))
-                                          from image in QueueSession.RunPicture(state, entry, state.Run.ProgressOf(entry.Id), state.Run.Grade(entry, state.Looks, state.Stack)).Render(size)
+                                          from image in QueueSession.RunPicture(state, entry, state.Run.Grade(entry, state.Looks, state.Stack)).Render(size)
                                           select image);
         Option<IO<Unit>> show = other.DocumentSerial.Map(QueueRun.ActivateOther);
         return new(new Bound<Seq<OtherRun>>(key, other.Name, Some(Seq(other)), static _ => unitIO),
@@ -187,7 +186,7 @@ internal static class QueuePlanning {
 
     // --- [SCHEDULE]
 
-    internal static View Schedule(Workspace workspace) {
+    internal static View Schedule(Workspace workspace, QuantityFormat format) {
         QueueSettings settings = workspace.Run.Settings;
         bool locked = Active(workspace.Run);
         NoticeSettings notice = settings.Notices;
@@ -195,39 +194,23 @@ internal static class QueuePlanning {
         LocalTime shown = workspace.Queue.Starts.IfNone(() => DarkroomPlugIn.Now.InZone(DarkroomPlugIn.Zone).TimeOfDay);
         Bound<LocalTime> clock = Bound.OnCommit(new Key.Named(nameof(ViewList.Starts)), start, shown, at => SetStart(Some(at)));
         IO<Unit> SetStart(Option<LocalTime> at) => ViewRows.Edited(workspace.Document, start, queue => queue with { Starts = at });
-        View Preference<T>(string key, T value, Seq<T> choices, Func<T, string> label, Func<QueueSettings, T, QueueSettings> change) where T : notnull
-            => locked ? PanelLayout.Line(Wording.Write(LocalText.Culture, key), new View.Text(label(value)))
-                : PanelLayout.Setting(Wording.Write(LocalText.Culture, key), value, choices, label, next =>
-                    from prior in PlugInSettings.Stored.Read
-                    from saved in PlugInSettings.Stored.Write(prior with { Queue = change(prior.Queue, next) })
-                    from refreshed in QueueInspection.Refresh(workspace.Document)
-                    select unit);
+        IO<Unit> Changed(Func<QueueSettings, Fin<QueueSettings>> change)
+            => from prior in PlugInSettings.Stored.Read
+               from next in IO.lift(change(prior.Queue))
+               from saved in PlugInSettings.Stored.Write(prior with { Queue = next })
+               from refreshed in QueueInspection.Refresh(workspace.Document)
+               select unit;
 
         string place = Wording.Write(LocalText.Culture, "Queue.RunIn");
         View target = locked ? PanelLayout.Line(place, new View.Text(PlaceText(workspace.Queue.Target)))
             : PanelLayout.Setting(place, workspace.Queue.Target, QueueTarget.All(workspace.Queue.Output), PlaceText,
                 next => ViewRows.Edited(workspace.Document, place, queue => queue with { Target = next }));
-        View failure = Preference("Queue.OnFailure", settings.Failure,
-            [new JobFailure.Skip(), new JobFailure.Last(), new JobFailure.Stop()],
-            static failure => Wording.Write(LocalText.Culture, failure switch {
-                JobFailure.Skip => "Queue.Failure.Skip",
-                JobFailure.Last => "Queue.Failure.Last",
-                JobFailure.Stop => "Queue.Failure.Stop",
-            }),
-            static (held, value) => held with { Failure = value });
-        View after = Preference("Queue.Afterwards", settings.After,
-            [None, Some<MachinePower>(new MachinePower.Sleep()), Some<MachinePower>(new MachinePower.ShutDown(NodaTime.Duration.FromMinutes(1)))],
-            static choice => Wording.Write(LocalText.Culture, choice.Map(static power => power switch {
-                MachinePower.Sleep => "Queue.After.Sleep",
-                MachinePower.ShutDown => "Queue.After.ShutDown",
-            }).IfNone("Queue.After.StayOn")),
-            static (held, value) => held with { After = value });
-        View notify = Preference("Queue.Notify", notice,
-            [notice with { Here = true, Phone = false }, notice with { Here = false, Phone = false },
+        View notify = PanelLayout.Setting(Wording.Write(LocalText.Culture, "Queue.Notify"), notice,
+            locked ? [] : [notice with { Here = true, Phone = false }, notice with { Here = false, Phone = false },
                 .. Conversions.Present(notice.Topic.IsSome, notice with { Here = true, Phone = true }).ToSeq()],
             static settings => Wording.Write(LocalText.Culture,
                 settings.Phone && settings.Topic.IsSome ? "Queue.Tells.Phone" : settings.Here ? "Queue.Tells.Rhino" : "Queue.Tells.Nobody"),
-            static (held, value) => held with { Notices = value });
+            next => Changed(held => held with { Notices = next }));
         return PanelLayout.Section(Wording.Write(LocalText.Culture, locked ? "Queue.Session" : "Queue.Schedule"), [
             .. locked ? Seq<View>() : Seq(PanelLayout.Line(start, new View.Opening(
                 new View.Flex(PhysicalAxis.Horizontal, new View.Text(Wording.StartText(workspace.Queue.Starts, LocalText.Culture)),
@@ -236,7 +219,11 @@ internal static class QueuePlanning {
                     PanelLayout.Button(Wording.Write(LocalText.Culture, "Queue.Start.Now"), SetStart(None)),
                     PanelLayout.Button(Wording.Write(LocalText.Culture, "Queue.Midnight"), SetStart(Some(LocalTime.Midnight))),
                     new DateField<LocalTime>(clock)))))),
-            target, failure, after, notify,
+            target,
+            .. PanelLayout.Settings(settings, [Property.Of(static (QueueSettings held) => held.Failure), Property.Of(static (QueueSettings held) => held.After)],
+                new Key.Named(nameof(QueueSettings)), Wording.Catalog.Scoped("Queue.Setting"), format,
+                Conversions.Present<Func<string, Func<QueueSettings, Fin<QueueSettings>>, IO<Unit>>>(!locked, (_, change) => Changed(change))),
+            notify,
         ]) with {
             Behavior = Behavior.None with {
                 Menu = [
@@ -260,7 +247,7 @@ internal static class QueuePlanning {
            let choices = Seq(
                (Caption: Wording.Write(LocalText.Culture, "Queue.ClearRuns", ("size", Wording.FormatBytes(jobs, LocalText.Culture))), Run: queue.Clear() >> ViewRendering.Signal),
                (Caption: Wording.Write(LocalText.Culture, "Queue.ClearPictures", ("size", Wording.FormatBytes(pictures, LocalText.Culture))),
-                   Run: queue.Read(ViewRendering.Program).Bind(static reading => KeptFrames.Clear(toHashSet(ViewRun.Of(reading, ViewRendering.Program)
+                   Run: queue.Read(ViewRendering.Program).Bind(static jobs => KeptFrames.Clear(toHashSet(ViewRun.Of(jobs)
                        .Bind(static run => run.Jobs).Filter(static job => !job.Job.Ended).Map(static job => job.Entry.Id)))) >> ViewRendering.Signal),
                (Caption: Wording.Write(LocalText.Culture, "Queue.ClearDeliveries", ("size", Wording.FormatBytes(deliveries, LocalText.Culture))),
                    Run: DeliveryReceipt.Clear >> DeliveryReading.Refresh(workspace.Document)))

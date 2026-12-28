@@ -52,12 +52,13 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
         EncodedBytes grade = ViewWork.Encoded(EffectCatalog.Standard.Initial).ThrowIfFail();
         return new(submission, views.Map(view => {
             ViewWork work = new(submission, view.Entry, grade, OutputCapture.Default);
-            JobProgress progress = new(Instant.FromUnixTimeSeconds(0), toSeq(Range(0, view.Saved)).Map(static index => new FrameReceipt(SequenceNumber.From(index).ToOption(), None)).Strict());
+            Instant opened = Instant.FromUnixTimeSeconds(0);
             return new ViewJob(ViewRendering.Program.Job(view.Entry.Label, view.Entry.Frames, work).ThrowIfFail() with {
                 Id = Guid.CreateVersion7(),
                 Submission = submission,
                 State = view.State,
-                Progress = Conversions.Present(view.Saved > 0, progress),
+                Started = Conversions.Present(view.Saved > 0, opened),
+                Rendered = toSeq(Range(0, view.Saved)).Map(index => new QueuedFrame(SequenceNumber.From(index).ThrowIfFail(), new WorkerId("studio", 1, opened), opened)).Strict(),
             }, work, []);
         }).Strict());
     }

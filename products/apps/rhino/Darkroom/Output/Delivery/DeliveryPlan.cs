@@ -129,8 +129,8 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
             return new(workspace.Queue.Output, workspace.Deliverable.Strict(), workspace.Looks, workspace.ActiveLook, workspace.Stack,
                 Conversions.Present(retained, workspace.Run.Committed), retained ? workspace.Run.Grades : [], workspace.Run.Work.Filter(_ => retained).Map(static work => work.Id)) {
                 Published = retained ? workspace.Run.Published : [],
-                Versions = retained ? toHashMap(workspace.Deliverable.Choose(entry => workspace.Run.ProgressOf(entry.Id)
-                    .Bind(static held => held.Version).Map(version => (entry.Id, version)))) : [],
+                Versions = retained ? toHashMap(workspace.Deliverable.Choose(entry => workspace.Run.JobOf(entry.Id)
+                    .Bind(static held => held.Job.OutputVersion).Map(version => (entry.Id, version)))) : [],
             };
         }
 

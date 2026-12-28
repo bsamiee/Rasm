@@ -48,10 +48,10 @@ public sealed class QueueTests {
     public void ARunCanBeResumedOnlyWhileNobodyRendersItAndSomethingIsLeft() {
         Seq<(JobState State, bool Working, bool Running, bool Resumable)> cases = [
             (new JobState.Rendering(new WorkerId("studio", 1, s_at)), false, true, false),
-            (new JobState.Waiting(new JobWait.Person()), true, true, false),
-            (new JobState.Waiting(new JobWait.Turn([])), true, false, false),
-            (new JobState.Waiting(new JobWait.Turn([])), false, false, true),
-            (new JobState.Waiting(new JobWait.Machine("laptop", s_at)), false, false, true),
+            (new JobState.Rendering(new WorkerId("studio", 1, s_at)) { Paused = true }, true, true, false),
+            (new JobState.Waiting([]), true, false, false),
+            (new JobState.Waiting([]), false, false, true),
+            (new JobState.Rendering(new WorkerId("laptop", 1, s_at)) { Silent = Some(s_at) }, false, false, true),
             (new JobState.Cancelled(s_at), false, false, true),
             (new JobState.Failed(s_at, "Out of memory"), false, false, false),
             (new JobState.Finished(s_at), false, false, false),

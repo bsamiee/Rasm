@@ -84,7 +84,7 @@ internal closed record OutputProof(FilePath Path) {
 
         internal static IO<Unit> Use(RhinoDoc doc, PlannedFile.Print current, EarlierRender chosen)
             => from replaced in EarlierRender.Read(current.Source)
-               from used in QueueRun.Act(doc, new RunAct.Use(chosen.Kept))
+               from used in QueueRun.Use(doc, chosen.Kept)
                from moved in Change(doc, held => held with {
                    Prints = held.Prints.Map(row => row.View != current.View || row.Moment != current.Moment ? row
                        : row with { Render = row.Render == Some(chosen) ? None : row.Render || Some(replaced) }).Strict(),
